@@ -457,7 +457,8 @@ def _character_line(meta):
         form = character_store.form_of(character_store.spec(meta["id"], meta["versions"][-1]["version"]))
     except LookupError:
         form = "2d"
-    kind = {"3d": "3D, for stage beats", "voxel": "blocky, for voxel beats", "block": "classic block, for story beats and classic voxel beats"}.get(form, "2D, for scene beats")
+    kind = {"3d": "3D, for stage beats", "voxel": "blocky, for voxel beats", "block": "classic block, for story beats and classic voxel beats",
+            "flat": "flat people, for scene beats"}.get(form, "2D, for scene beats")
     return f"- {meta['name']} ({meta['family']}, {kind}), id {meta['id']}: {versions}"
 
 
@@ -468,6 +469,7 @@ def _character_line(meta):
 async def _characters(args, ctx):
     lines = ["Characters:"] + ([_character_line(m) for m in character_store.list_all()] or ["- none yet; make one with character_make."])
     lines += ["Families (starting designs): " + ", ".join(f"{f} ({character_store.STARTERS[f]['name']})" for f in character_store.FAMILIES),
+              "Flat people (form flat) starting designs: " + ", ".join(f"{f} ({s['name']}, a {s['kind']})" for f, s in character_store.STARTERS_FLAT.items()),
               "Settings: " + ", ".join(style_packs.SETTINGS), "Palettes: " + ", ".join(style_packs.PALETTES),
               "Props: " + ", ".join(style_packs.PROPS), "Actions: " + ", ".join(video_store.ACTIONS),
               "Views: " + ", ".join(character_store.VIEWS), "Expressions: " + ", ".join(character_store.EXPRESSIONS),
@@ -499,13 +501,19 @@ def _taken_names():
           "hair, hair_style short|long|tuft|bald, shirt, detail, detail_style none|zip|stripe|heart|star|pocket, pants, shoes, eyes; a "
           "speaker colour; a voice {id, speed 0.8-1.35, pitch -4 to 6 semitones}; starting designs Rook (square), Fenn (round) and Juno "
           "(triangle)). Never a look-alike of another game's default skins or another channel's characters. "
+          "form flat makes a flat people character for scene beats (a modern flat-vector look: solid fills, one flat shade, no outline by "
+          "default): changes give kind person or robot, build slim|average|broad|round, outline 0 or 4-14, and outfit: a person {skin, hair, "
+          "hair_style short|messy|curly|long|bun|buzz|bald, top, top_style hoodie|tee|jacket|sweater, detail, pants, shoes, shoe_style "
+          "sneakers|boots, eyes}, a robot {shell, belly, screen, glow, joints, feet}; its palette and proportions come from the outfit and "
+          "build. Starting designs Mara (round, a person), Theo (triangle, a person) and Rivet (square, a robot). Design from the person's "
+          "references in our own design. "
           "Change: character_id and changes. "
           "Never copy another channel's or brand's character; names on a format card's do-not-use list are refused. "
           "Then character_sheet sends the sheet to the person; only they approve it.",
           _object({"character_id": _str("A character to change; leave out to make a new one"),
                    "family": {"type": "string", "enum": list(character_store.FAMILIES)}, "name": _str("The character's name"),
-                   "form": {"type": "string", "enum": list(character_store.FORMS), "description": "2d (Pack A, default), 3d (Pack B), voxel (Pack C) or block (Pack C classic)"},
-                   "changes": {"type": "object", "description": "palette, proportions, outline, accessory or name; for form block also outfit, colour and voice"},
+                   "form": {"type": "string", "enum": list(character_store.FORMS), "description": "2d (Pack A, default), 3d (Pack B), voxel (Pack C), block (Pack C classic) or flat (flat people)"},
+                   "changes": {"type": "object", "description": "palette, proportions, outline, accessory or name; for form block also outfit, colour and voice; for form flat kind, build, outline and outfit"},
                    "note": _str("What changed and why")}), surfaces=ALL, effect=WRITE)
 @_guard
 async def _design(args, ctx):
@@ -535,3 +543,106 @@ async def _sheet(args, ctx):
     sheet = character_store.sheet_path(meta["id"], args["version"])
     return ToolResult(_safe(ctx, f"The sheet of {meta['name']} version {args['version']} is waiting for the person's approval in "
                                  "Studio > Content > Characters."), [sheet.read_bytes()], image_fallback="")
+
+
+# -- style packs from any chat (Flat People build spec, unit 4b) -----------------------------------------------------
+# Any chat (Kairos, Kip, any bot) can list the account's video styles, propose one (from a brief, as a duplicate or as a
+# new version) and render its sample. They write drafts only: no tool approves a style or a character; the person does
+# in Studio > Content > Styles and Characters. They act in the current account, as character_make and character_sheet do.
+# The Content Studio team's own tools (content_studio_*, core/bot_content_studio_tools.py) stay gated to its roles.
+
+def _style_line(meta):
+    from core import style_pack_store
+    data = style_pack_store.spec(meta["id"], style_pack_store.latest(meta)["version"])
+    versions = ", ".join(f"v{v['version']} {v['status'].replace('_', ' ')}" for v in meta["versions"])
+    return (f"- {meta['name']} (id {meta['id']}, {data['base']}, outline {data['look']['outline']}, "
+            f"{len(data['characters'])} characters): {versions}. {data['summary']}")
+
+
+@register("style_list", "List this account's video styles (user-made style packs) with each version's status, the built-in starter "
+          "styles, and the character kits a style can cast: geometric mascots, flat people (people and robots in a flat-vector look, "
+          "no outlines), glossy 3D, blocky and classic block. Pass pack_id for one style's full data and director brief.",
+          _object({"pack_id": _str("A style pack id for its full data"), "version": {"type": "integer"}}), surfaces=ALL, effect=READ)
+@_guard
+async def _style_list(args, ctx):
+    from core import style_pack_store
+    lines = ["Styles:"] + ([_style_line(m) for m in style_pack_store.list_all()] or ["- none yet; propose one with style_propose."])
+    lines += ["Starter styles (Studio > Content > Styles installs them): " + ", ".join(s["name"] for s in style_pack_store.starters()),
+              "Character kits: 2d geometric mascots (round, square, triangle; outline 4-14); flat people (form flat: kind person or "
+              "robot, build, outfit; outline 0 by default); 3d (glossy-3d); voxel (voxel-3d); block (block-classic)."]
+    if args.get("pack_id"):
+        meta = style_pack_store.get(args["pack_id"])
+        version = args.get("version") or style_pack_store.latest(meta)["version"]
+        lines.append("Pack data (version %d): %s" % (version, json.dumps(style_pack_store.spec(meta["id"], version), ensure_ascii=False)))
+        lines.append("Could not match from its brief: " + ("; ".join(style_pack_store.origin_limits(meta.get("origin"))) or "nothing noted"))
+    return _safe(ctx, "\n".join(lines))
+
+
+def _style_schema():
+    from core import style_pack_brief
+    look = ("design_look (a Studio look id), palette (dawn, mint, dusk, night, paper or {sky: [top, bottom], far, mid, near, ground, "
+            "prop, ink, glow} as hex), families (round, square, triangle), outline (4-14, or 0 for no outlines with a flat people "
+            "cast), lighting (flat, soft, glow)")
+    return _object({
+        "brief": _str("The person's written brief in their words, kept as the director brief (needed for a new style)"),
+        "duplicate_of": _str("A style pack id to copy into a new draft style"), "pack_id": _str("A style pack id to make a new version of"),
+        "name": _str("Our own name; never a real channel's or brand's"), "summary": _str("One or two sentences on the look"),
+        "base": {"type": "string", "enum": ["flat-2d", "motion-type"], "description": "flat-2d for characters in scenes, motion-type for type"},
+        "look": {"type": "object", "description": look},
+        "characters": {"type": "array", "maxItems": 6, "items": _object({"character": _str(), "version": {"type": "integer"}}, ("character", "version")),
+                       "description": "Existing character ids and versions (character_list)"},
+        "scenes": {"type": "object", "description": "settings, shots, props, cameras, transitions: the subsets the style uses"},
+        "pacing": {"type": "object", "description": "words_per_second (1.5-4), shot_seconds [shortest, longest], hook_seconds"},
+        "captions": {"type": "object", "description": "on (true/false), case (sentence or upper)"},
+        "music": {"type": "object", "description": "mood (energetic, calm, warm, dark, playful), volume 0-1"},
+        "voice": {"type": "object", "description": "voice: a Kokoro voice id"},
+        "cast": style_pack_brief.CAST_SCHEMA, "cannot_match": style_pack_brief.LIMITS_SCHEMA,
+        "note": _str("What changed and why")})
+
+
+@register("style_propose", "Propose a video style (a style pack) from any chat: new from the person's brief (turn it and any reference images "
+          "into the fields yourself: look, palette, scenes, pacing, captions, music, voice, and a flat people cast designed from their "
+          "references as cast), or duplicate_of a style with changes, or pack_id for a new version. Flat people are people and robots in a "
+          "flat-vector look with no outlines (look.outline 0). List in cannot_match what the brief asks for that no kit can draw; the reply "
+          "lists it, and you must tell the person plainly instead of approximating. Our own designs only: never copy or name a real channel's "
+          "or game's characters, logos or scenes. Always a draft: then style_sample renders its sample and sends any character sheets, and "
+          "only the person approves, in Studio > Content > Styles.",
+          _style_schema(), surfaces=ALL, effect=WRITE)
+@_guard
+async def _style_propose(args, ctx):
+    from core import style_pack_brief, style_pack_store
+    fields = {k: args[k] for k in style_pack_brief.FIELDS if k in args}
+    taken = _taken_names()
+    if str(fields.get("name", "")).strip().lower() in taken:
+        raise ValueError("name: that name belongs to a source channel on a format card; give the style our own name.")
+    for design in args.get("cast") or []:
+        if isinstance(design, dict) and str(design.get("name", "")).strip().lower() in taken:
+            raise ValueError("cast: a design's name belongs to a source channel on a format card; give it our own name.")
+    meta, found = style_pack_brief.propose(fields, args.get("brief") or "", args.get("cast"), args.get("cannot_match"),
+                                           pack_id=args.get("pack_id"), duplicate_of=args.get("duplicate_of"),
+                                           note=args.get("note", ""), by="model")
+    v = style_pack_store.latest(meta)["version"]
+    return _safe(ctx, _style_line(meta) + f"\nVersion {v} is a draft. Run style_sample with pack_id {meta['id']} and version {v} to send "
+                      "its character sheets and render its sample for the person's approval." + style_pack_brief.limits_text(found))
+
+
+@register("style_sample", "Render a style version's sample (a short narrated video in the style) and send it for the person's approval in "
+          "Studio > Content > Styles. Character sheets in the style that are not approved yet are rendered and sent to the person first (the "
+          "reply shows them), and the sample waits for those approvals; run it again after. Needs the desktop app. Only the person approves.",
+          _object({"pack_id": _str("Style pack id"), "version": {"type": "integer"}}, ("pack_id", "version")), surfaces=ALL, effect=WRITE)
+@_guard
+async def _style_sample(args, ctx):
+    from core import style_pack_sample, style_pack_store
+    meta = await style_pack_sample.make(args["pack_id"], args["version"], owner=_owner(ctx), by="model")
+    sample = style_pack_store.version_of(meta, args["version"])["sample"] or {}
+    if meta["step"] == "sheets":
+        data = style_pack_store.spec(meta["id"], args["version"])
+        sheets = [p.read_bytes() for p in (character_store.sheet_path(e["character"], e["version"]) for e in data["characters"]) if p.is_file()]
+        return ToolResult(_safe(ctx, f"The sample waits for the person to approve the character sheets of {', '.join(sample.get('waiting', []))} "
+                                     "(sent to Studio > Content > Characters). Show them the sheets; run style_sample again once they approve."),
+                          sheets[:3], image_fallback="")
+    notes = sample.get("notes") or []
+    sheet = style_pack_store.sample_path(meta["id"], args["version"], "sheet")
+    return ToolResult(_safe(ctx, f"The sample of {meta['name']} version {args['version']} is rendered ({sample.get('seconds')} s) and waits for "
+                                 "the person's approval in Studio > Content > Styles." + ("\nRender notes:\n" + "\n".join(notes) if notes else "")),
+                      [sheet.read_bytes()] if sheet.is_file() else [], image_fallback="")

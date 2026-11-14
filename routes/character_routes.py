@@ -27,6 +27,7 @@ class Body(BaseModel):
 
 class CreateBody(Body):
     family: str = Field(max_length=20)
+    form: str = Field("2d", max_length=10)
     name: Optional[str] = Field(None, max_length=40)
     changes: dict[str, Any] = Field(default_factory=dict)
 
@@ -62,7 +63,7 @@ def _public(meta):
 @router.get("")
 def list_characters(user: str = Depends(require_user)):
     return {"characters": [_public(m) for m in character_store.list_all()], "pending": character_store.pending(),
-            "families": list(character_store.FAMILIES), "starters": character_store.STARTERS}
+            "families": list(character_store.FAMILIES), "starters": character_store.STARTERS, "starters_flat": character_store.STARTERS_FLAT}
 
 
 @router.post("")
@@ -70,7 +71,9 @@ def create_character(body: CreateBody, user: str = Depends(require_user)):
     changes = dict(body.changes)
     if body.name:
         changes["name"] = body.name
-    data = _call(character_store.starter, body.family, **changes)
+    if body.form not in character_store.FORMS:
+        raise HTTPException(422, "form: choose " + ", ".join(character_store.FORMS) + ".")
+    data = _call(character_store.starter_for, body.form, body.family, **changes)
     return _public(_call(character_store.create, data, by=user))
 
 

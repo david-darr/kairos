@@ -689,7 +689,7 @@ def _cast(p, beats):
             if member["character"] not in pinned:
                 _error(f"beats[{i}].scene.cast[{j}].character", "add this character to the project's cast with its version first.")
             if forms.get(member["character"]) in ("3d", "voxel"):
-                _error(f"beats[{i}].scene.cast[{j}].character", "this is a 3D character or a blocky one; it plays stage or voxel beats. Cast a flat (2D) character in a scene.")
+                _error(f"beats[{i}].scene.cast[{j}].character", "this is a 3D character or a blocky one; it plays stage or voxel beats. Cast a flat (2D) character or a flat person in a scene.")
         for j, member in enumerate(b["stage"]["cast"] if b["kind"] == "stage" else []):
             if member["character"] not in pinned:
                 _error(f"beats[{i}].stage.cast[{j}].character", "add this character to the project's cast with its version first.")
