@@ -16,6 +16,12 @@ Pack B's 3D characters (form 3d) are lit glossy shapes with no outline, so they 
   has the hue of the spec's body and head colours (light changes brightness, not hue), and is not grey;
 - per shot type, the figure's projected height against the frame's short side (STAGE_BANDS).
 The body plan numbers repeat static/motion/stage.js bodyPlan (stage_plan); a test keeps them equal.
+
+Flat people (form flat, static/motion/flatpeople.js) are drawn in solid fills with one flat shade per part and usually no
+outline, so their body is measured by its own colours: straight down from the body's centre (flat_body, the same numbers
+as flatpeople.js flatGeometry), the run of top colours (a person: top, detail and the top's shade; a robot: shell, belly,
+their shades, and the plate's lights) ends at the body's lower edge. An outline is measured after it only when the spec
+has one, and the outline colour's share counts only then.
 """
 from __future__ import annotations
 
@@ -228,6 +234,88 @@ def body_centre(spec, height):
     return (top + bottom) / 2, bottom - top
 
 
+def flat_body(spec, height):
+    """A flat character's body centre below the feet (pixels up, negative) and its height, as flatpeople.js flatGeometry."""
+    p, robot = spec["proportions"], spec.get("kind") == "robot"
+    top = -height + p["head"] * height * (1.06 if robot else 1.04)
+    bottom = -p["limb_length"] * height * (.96 if robot else .9)
+    return (top + bottom) / 2, bottom - top
+
+
+def _flat_colours(spec):
+    from core.character_store import shade
+    o = spec["outfit"]
+    if spec.get("kind") == "robot":
+        base = [o["shell"], o["belly"], o["glow"], o["screen"]]
+        return base + [shade(o["shell"], .86), shade(o["belly"], .86), shade(o["shell"], .78)]
+    return [o["top"], o["detail"], shade(o["top"]), shade(o["top"], .9), shade(o["top"], .88)]
+
+
+FLAT_SHEET_TOL = 8       # a sheet is an exact PNG with crisp flat fills; a light shirt or shell can sit near its background
+
+
+def _flat_measure(pixels, spec, cx, cy, tol=TOL, background=None, cap=None):
+    """Walk down from a flat body's centre through its own colours: the body's half height below the centre and the
+    outline run after it (0 without one). None when the walk does not start on the body or runs past `cap` pixels (a
+    light body over a ground of nearly its colour cannot be told apart there)."""
+    h, w = pixels.shape[:2]
+    cy, cx = int(round(cy)), int(round(cx))
+    if not (0 <= cy < h and 0 <= cx < w):
+        return None
+    column = pixels[:, cx]
+    inside = np.zeros(h, dtype=bool)
+    for colour in _flat_colours(spec):
+        inside |= _near(column, _rgb(colour), tol)
+    if background is not None:
+        inside &= ~_near(column, background, 6)
+    if not inside[max(0, cy - 3):cy + 4].any():
+        return None
+    y, gap = cy, 0
+    while y < h and gap <= 2:
+        gap = 0 if inside[y] else gap + 1
+        y += 1
+    end = y - gap
+    if cap is not None and end - cy > cap:
+        return None
+    outline = 0
+    if spec.get("outline"):
+        ring = _near(column, _rgb(spec["palette"]["outline"]), OUTLINE_TOL)
+        y = end
+        while y < h and not ring[y] and y - end < 4:
+            y += 1
+        start = y
+        while y < h and ring[y]:
+            y += 1
+        outline = float(y - start)
+    return {"outline_px": outline, "half_px": float(end - cy)}
+
+
+def _flat_sheet_metrics(pixels, spec, layout, cell, region, found, metrics):
+    problems = []
+    height = cell["height"]
+    centre, body_h = flat_body(spec, height)
+    row = _flat_measure(pixels, spec, cell["x"] + cell["w"] / 2, cell["feet"] + centre, FLAT_SHEET_TOL, _rgb(layout["background"]))
+    if row:
+        metrics["outline_ratio"] = round(row["outline_px"] / height, 4)
+        metrics["body_ratio"] = round(row["half_px"] / height, 3)
+        want = body_h / 2 / height
+        expected = spec["outline"] / 1000
+        if expected and abs(metrics["outline_ratio"] - expected) > max(expected * OUTLINE_SPREAD, 1.6 / height):
+            problems.append(f"The sheet's outline measures {row['outline_px']:.1f} px; the spec asks {expected * height:.1f} px.")
+        if abs(metrics["body_ratio"] - want) > want * BODY_SPREAD:
+            problems.append("The sheet's body size is off the spec's proportions.")
+    else:
+        problems.append("The sheet's body could not be measured below its centre.")
+    for key, least in MIN_SHARE.items():
+        if key == "outline" and not spec["outline"]:
+            continue
+        if found[key] < least:
+            problems.append(f"The sheet's front view shows too little of its {key} colour ({spec['palette'][key]}).")
+    metrics["problems"] = problems
+    metrics["ok"] = not problems
+    return metrics
+
+
 def _column_measure(pixels, palette, cx, cy):
     """Walk down from the body's centre: the outline run at its lower edge, and how far that edge is. Straight down
     from the centre there are no arms or eyes (arms hang at the sides, legs start off-centre), so the first
@@ -282,6 +370,8 @@ def sheet_metrics(png: bytes, spec: dict, layout: dict) -> dict:
     found = shares(region[ys.min():ys.max() + 1, xs.min():xs.max() + 1], spec["palette"])
     metrics = {"ok": True, "height_px": height, "silhouette_ratio": round((ys.max() - ys.min() + 1) / height, 3),
                "shares": {k: round(v, 4) for k, v in found.items()}}
+    if spec.get("form") == "flat":
+        return _flat_sheet_metrics(pixels, spec, layout, cell, region, found, metrics)
     expected = spec["outline"] / 1000
     if row:
         metrics["outline_ratio"] = round(row["outline_px"] / height, 4)
@@ -328,8 +418,11 @@ def frame_notes(frame: bytes, boxes: list[dict], cast: dict) -> list[str]:
         if x1 - x0 < 8 or y1 - y0 < 8:
             continue
         found = shares(pixels[y0:y1, x0:x1], spec["palette"])
+        flat = spec.get("form") == "flat"
         for key, least in MIN_SHARE.items():
             if key == "head" and box.get("view") == "back":
+                continue
+            if key == "outline" and flat and not spec["outline"]:
                 continue
             if found[key] < least * .6:
                 notes.append(f"{label}'s {key} colour is off the approved sheet ({spec['palette'][key]} covers {found[key]:.1%} of the figure).")
@@ -338,7 +431,12 @@ def frame_notes(frame: bytes, boxes: list[dict], cast: dict) -> list[str]:
         bottom = min(fh, box.get("clip") or fh)    # a close shot cuts the figure at the near ground
         if box.get("action") == "walk" or cy + box["body"]["h"] / 2 + 4 > bottom or any(b["x"] <= cx <= b["x"] + b["w"] and b["y"] <= cy + box["body"]["h"] and cy <= b["y"] + b["h"] for b in others):
             continue      # crossing legs, the body running off the frame or behind the near ground, or a figure, prop or caption over its lower edge
-        row = _column_measure(pixels, spec["palette"], cx, cy)
+        if flat:
+            row = _flat_measure(pixels, spec, cx, cy, cap=box["body"]["h"] * .8)
+            if row is None:
+                continue      # the body's lower edge cannot be told from what is behind it here
+        else:
+            row = _column_measure(pixels, spec["palette"], cx, cy)
         if row is None:
             notes.append(f"{label}'s body could not be found where the rig drew it; check the frame.")
             continue
@@ -346,9 +444,9 @@ def frame_notes(frame: bytes, boxes: list[dict], cast: dict) -> list[str]:
         # The outline is compared with the approved spec's weight: the sheet is captured through a resize, which thins
         # its anti-aliased edge, so its own measurement is kept as a record rather than used as the yardstick.
         ratio, want = row["outline_px"] / height, spec["outline"] / 1000
-        if abs(ratio - want) > max(want * OUTLINE_SPREAD, 1.6 / height):
+        if (want or not flat) and abs(ratio - want) > max(want * OUTLINE_SPREAD, 1.6 / height):
             notes.append(f"{label}'s outline measures {row['outline_px']:.1f} px against the approved {want * height:.1f} px.")
-        body_want = sheet.get("body_ratio") or body_centre(spec, 1)[1] / 2
+        body_want = sheet.get("body_ratio") or (flat_body if flat else body_centre)(spec, 1)[1] / 2
         if abs(row["half_px"] / height - body_want) > body_want * BODY_SPREAD:
             notes.append(f"{label}'s body size is off the approved sheet ({row['half_px'] * 2:.0f} px body at {height:.0f} px tall).")
     return list(dict.fromkeys(notes))
