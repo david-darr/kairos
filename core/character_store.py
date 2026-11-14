@@ -39,13 +39,13 @@ PROPORTIONS = {"head": (.30, .55), "body_width": (.35, .80), "limb_length": (.18
 OUTLINE = (4, 14)          # outline weight in thousandths of the character's height
 STATES = ("draft", "awaiting_approval", "approved", "rejected")
 SPEC_FIELDS = {"name", "family", "proportions", "palette", "outline", "accessory", "parts", "views", "expressions", "mouths", "form",
-               "outfit", "colour", "voice"}
+               "outfit", "colour", "voice", "kind", "build"}
 # A character is drawn flat by the 2D rig (Pack A), built in 3D by static/motion/stage.js (Pack B), or built from boxes by
 # static/motion/voxel.js (Pack C, `voxel`, the pastel look) or static/motion/classic.js (Pack C classic, `block`: the
 # classic box proportions, per-face pixel textures drawn in code from its `outfit`). The form is part of the spec, so each
 # form is its own approved sheet: approving the flat Pip does not approve a 3D or a blocky Pip. A spec without `form` is
 # 2D (every spec before Pack B).
-FORMS = ("2d", "3d", "voxel", "block")
+FORMS = ("2d", "3d", "voxel", "block", "flat")
 # Pack C classic (David, 2026-11-10): a block character's outfit, drawn as pixel textures on every box face
 # (static/motion/blocks.js): skin, hair and its style, shirt and its front detail, pants, shoes and eye colour. Its palette
 # is derived from the outfit (body = shirt, body_shade = detail, head = skin, limb = pants, eye = eyes, outline = hair,
@@ -54,6 +54,32 @@ OUTFIT_COLOURS = ("skin", "hair", "shirt", "detail", "pants", "shoes", "eyes")
 HAIR_STYLES = ("short", "long", "tuft", "bald")
 DETAIL_STYLES = ("none", "zip", "stripe", "heart", "star", "pocket")
 MOUTH_COLOUR = "#481e1c"
+# Flat people (`flat`, David 2026-11-14; static/motion/flatpeople.js): a modern flat-vector explainer look, drawn in code
+# with solid fills, one flat darker shade per part and no gradient. A flat character is a person or a robot (`kind`), with
+# an outfit like a block character's and a `build` that sets its proportions. Its palette is derived from the outfit, so the
+# sheet and frame checks read the same keys: a person's body = top, body_shade = detail, head = skin, limb = pants,
+# eye = eyes, outline = hair, accent = shoes, cheek = a blush from the skin; a robot's body = shell, body_shade = belly,
+# head = screen (the visor), limb = joints, eye and mouth = glow, outline = a dark tone of the shell, accent = feet,
+# cheek = the glow over the screen. Its outline may be 0 (no outline, the default) or 4 to 14 like the other forms.
+FLAT_KINDS = ("person", "robot")
+FLAT_BUILDS = ("slim", "average", "broad", "round")
+PERSON_COLOURS = ("skin", "hair", "top", "detail", "pants", "shoes", "eyes")
+PERSON_STYLES = {"hair_style": ("short", "messy", "curly", "long", "bun", "buzz", "bald"),
+                 "top_style": ("hoodie", "tee", "jacket", "sweater"), "shoe_style": ("sneakers", "boots")}
+ROBOT_COLOURS = ("shell", "belly", "screen", "glow", "joints", "feet")
+# Proportions per kind and build, as shares of the height (the head includes the hair or the head box, not the antenna).
+# static/motion/flatpeople.js reads them from the spec; core/character_checks.flat_body places the body from them.
+FLAT_PROPORTIONS = {
+    "person": {"slim": {"head": .31, "body_width": .36, "limb_length": .36, "limb_width": .046, "eye_size": .021},
+               "average": {"head": .31, "body_width": .42, "limb_length": .34, "limb_width": .052, "eye_size": .021},
+               "broad": {"head": .30, "body_width": .5, "limb_length": .33, "limb_width": .06, "eye_size": .021},
+               "round": {"head": .31, "body_width": .54, "limb_length": .31, "limb_width": .058, "eye_size": .022}},
+    "robot": {"slim": {"head": .36, "body_width": .38, "limb_length": .3, "limb_width": .034, "eye_size": .03},
+              "average": {"head": .36, "body_width": .44, "limb_length": .29, "limb_width": .036, "eye_size": .03},
+              "broad": {"head": .35, "body_width": .52, "limb_length": .28, "limb_width": .04, "eye_size": .03},
+              "round": {"head": .36, "body_width": .56, "limb_length": .27, "limb_width": .04, "eye_size": .031}},
+}
+FLAT_OUTLINE = (0, 14)
 # A character's own voice (any form; the Story Short gives each speaker one): a Kokoro voice id, a speed for Kokoro and a
 # pitch shift in semitones (a rate change, then the tempo back, so the speed holds; core/video_narration.py).
 VOICE_SPEED, VOICE_PITCH = (.8, 1.35), (-4.0, 6.0)
@@ -122,10 +148,16 @@ def validate(spec: dict) -> dict:
         _error("family", "choose " + ", ".join(FAMILIES) + ".")
     form = s.pop("form", "2d")
     if form not in FORMS:
-        _error("form", "choose 2d (the flat rig), 3d (the glossy 3D studio), voxel (the pastel blocky world) or block (the classic block world).")
-    if form in ("3d", "voxel", "block"):
+        _error("form", "choose 2d (the geometric mascots), 3d (the glossy 3D studio), voxel (the pastel blocky world), block (the classic "
+                       "block world) or flat (flat-vector people and robots).")
+    if form in ("3d", "voxel", "block", "flat"):
         s["form"] = form
-    if form == "block":
+    for key in ("kind", "build"):
+        if key in s and form != "flat":
+            _error(key, "only a flat character (form flat) has a kind and a build.")
+    if form == "flat":
+        _flat(s)
+    elif form == "block":
         s["outfit"] = _outfit(s.get("outfit"))
         o = s["outfit"]
         s.setdefault("colour", "#b05aff")
@@ -137,7 +169,8 @@ def validate(spec: dict) -> dict:
     else:
         for key in ("outfit", "colour"):
             if key in s:
-                _error(key, "only a block character (form block, Pack C classic) has an outfit and a speaker colour.")
+                _error(key, "only a block character (form block, Pack C classic) has a speaker colour, and only a block or flat "
+                            "character (form flat) has an outfit.")
     if "voice" in s:
         s["voice"] = _voice(s["voice"])
     if s["accessory"] not in ACCESSORIES:
@@ -157,11 +190,66 @@ def validate(spec: dict) -> dict:
         palette[key] = value
     if len(set(palette.values())) < 6:
         _error("palette", "use at least 6 different colours so the parts read apart.")
-    _number(s.get("outline"), "outline", *OUTLINE)
+    if form == "flat":
+        _number(s.get("outline"), "outline", *FLAT_OUTLINE)
+        if 0 < s["outline"] < OUTLINE[0]:
+            _error("outline", f"a flat character has no outline (0) or one of {OUTLINE[0]} to {OUTLINE[1]} thousandths of its height.")
+    else:
+        _number(s.get("outline"), "outline", *OUTLINE)
     for key, allowed in (("parts", PARTS), ("views", VIEWS), ("expressions", EXPRESSIONS), ("mouths", MOUTHS)):
         if s[key] != list(allowed):
             _error(key, "the rig draws exactly " + ", ".join(allowed) + "; keep this list as it is.")
     return s
+
+
+def shade(colour: str, k: float = .8) -> str:
+    """The one flat darker shade of a colour, as static/motion/flatpeople.js shade() draws it (each channel times k)."""
+    return "#" + "".join(f"{min(255, round(int(colour[i:i + 2], 16) * k)):02x}" for i in (1, 3, 5))
+
+
+def mix(a: str, b: str, k: float) -> str:
+    """Colour a blended toward b by k, as flatpeople.js mix() does."""
+    return "#" + "".join(f"{round(int(a[i:i + 2], 16) * (1 - k) + int(b[i:i + 2], 16) * k):02x}" for i in (1, 3, 5))
+
+
+def _flat(s: dict) -> None:
+    """A flat character's kind, build, outfit, derived proportions and palette (in place)."""
+    s.setdefault("kind", "person")
+    s.setdefault("build", "average")
+    s.setdefault("outline", 0)
+    if s["kind"] not in FLAT_KINDS:
+        _error("kind", "choose person or robot.")
+    if s["build"] not in FLAT_BUILDS:
+        _error("build", "choose " + ", ".join(FLAT_BUILDS) + ".")
+    if s.get("accessory", "none") != "none":
+        _error("accessory", "a flat character's look is its outfit; keep accessory none.")
+    if "colour" in s:
+        _error("colour", "only a block character has a speaker colour.")
+    value, robot = s.get("outfit"), s["kind"] == "robot"
+    colours, styles = (ROBOT_COLOURS, {}) if robot else (PERSON_COLOURS, PERSON_STYLES)
+    fields = ", ".join(colours + tuple(styles))
+    if not isinstance(value, dict):
+        _error("outfit", f"give a {s['kind']}'s {fields}.")
+    for key in value.keys() - set(colours) - set(styles):
+        _error(f"outfit.{key}", f"unknown {s['kind']} outfit field; use {fields}.")
+    o = {}
+    for key in colours:
+        colour = value.get(key)
+        if not isinstance(colour, str) or not HEX.fullmatch(colour.lower()):
+            _error(f"outfit.{key}", "a colour like #5e2b8c.")
+        o[key] = colour.lower()
+    for key, choices in styles.items():
+        o[key] = value.get(key, choices[0])
+        if o[key] not in choices:
+            _error(f"outfit.{key}", "choose " + ", ".join(choices) + ".")
+    s["outfit"] = o
+    s["proportions"] = dict(FLAT_PROPORTIONS[s["kind"]][s["build"]])
+    if robot:
+        s["palette"] = {"body": o["shell"], "body_shade": o["belly"], "head": o["screen"], "limb": o["joints"], "eye": o["glow"],
+                        "mouth": o["glow"], "outline": shade(o["shell"], .45), "accent": o["feet"], "cheek": mix(o["screen"], o["glow"], .35)}
+    else:
+        s["palette"] = {"body": o["top"], "body_shade": o["detail"], "head": o["skin"], "limb": o["pants"], "eye": o["eyes"],
+                        "mouth": MOUTH_COLOUR, "outline": o["hair"], "accent": o["shoes"], "cheek": mix(o["skin"], "#e8505b", .35)}
 
 
 def _outfit(value) -> dict:
@@ -261,13 +349,43 @@ def starter_block(family: str, **changes) -> dict:
     return merged(STARTERS_BLOCK[family], changes)
 
 
+# Flat people's own cast (2026-11-14): two original people and one robot, our own designs (not the references' people or
+# robot, and no channel's or game's characters). Their family only places them in a pack's families (Mara round, Theo
+# triangle, Rivet square). Palette and proportions are derived from the outfit and build when validated.
+_FLAT_BASE = {"accessory": "none", "outline": 0, "form": "flat", "palette": STARTERS["round"]["palette"],
+              "proportions": STARTERS["round"]["proportions"]}
+STARTERS_FLAT = {
+    "round": {**_FLAT_BASE, "name": "Mara", "family": "round", "kind": "person", "build": "average",
+              "outfit": {"skin": "#c98a62", "hair": "#2a1b16", "hair_style": "curly", "top": "#ef8a3c", "top_style": "hoodie",
+                         "detail": "#ffd9a8", "pants": "#34406b", "shoes": "#4a9fd8", "shoe_style": "sneakers", "eyes": "#22160f"}},
+    "triangle": {**_FLAT_BASE, "name": "Theo", "family": "triangle", "kind": "person", "build": "slim",
+                 "outfit": {"skin": "#f2cfb1", "hair": "#6b3f22", "hair_style": "messy", "top": "#3fa58b", "top_style": "jacket",
+                            "detail": "#f4f1e6", "pants": "#c9a777", "shoes": "#3b3a46", "shoe_style": "sneakers", "eyes": "#2b2421"}},
+    "square": {**_FLAT_BASE, "name": "Rivet", "family": "square", "kind": "robot", "build": "average",
+               "outfit": {"shell": "#e9edf2", "belly": "#7fc4e8", "screen": "#1f2a3d", "glow": "#7ff0d2", "joints": "#5d6b80",
+                          "feet": "#f2a03d"}},
+}
+
+
+def starter_flat(family: str, **changes) -> dict:
+    if family not in STARTERS_FLAT:
+        _error("family", "choose " + ", ".join(FAMILIES) + ".")
+    base = STARTERS_FLAT[family]
+    if isinstance(changes.get("kind"), str) and changes["kind"] != base["kind"]:
+        # A robot in the round slot (or a person in the square one) starts from that kind's own design.
+        other = next((s for s in STARTERS_FLAT.values() if s["kind"] == changes["kind"]), None)
+        if other:
+            base = {**other, "family": family}
+    return merged(base, changes)
+
+
 def starter_for(form: str, family: str, **changes) -> dict:
-    """Kairos's starting design of a family in a form (2d, 3d, voxel or block)."""
-    return {"3d": starter_3d, "voxel": starter_voxel, "block": starter_block}.get(form, starter)(family, **changes)
+    """Kairos's starting design of a family in a form (2d, 3d, voxel, block or flat)."""
+    return {"3d": starter_3d, "voxel": starter_voxel, "block": starter_block, "flat": starter_flat}.get(form, starter)(family, **changes)
 
 
 def form_of(spec: dict) -> str:
-    return spec.get("form") if spec.get("form") in ("3d", "voxel", "block") else "2d"
+    return spec.get("form") if spec.get("form") in ("3d", "voxel", "block", "flat") else "2d"
 
 
 def merged(base: dict, changes: dict) -> dict:
