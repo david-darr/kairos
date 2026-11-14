@@ -82,7 +82,7 @@ function serve(req, res) {
     res.writeHead(image ? 200 : 404, { 'Content-Type': 'image/svg+xml' }); res.end(image || ''); return;
   }
   const name = path.posix.basename(url.pathname);
-  if (url.pathname === `/static/motion/${name}` && ['engine.js', 'kit.js', 'layout.js', 'rig.js', 'scene.js', 'stage.js', 'overlay.js', 'voxel.js',
+  if (url.pathname === `/static/motion/${name}` && ['engine.js', 'kit.js', 'layout.js', 'rig.js', 'flatpeople.js', 'scene.js', 'stage.js', 'overlay.js', 'voxel.js',
     'blocks.js', 'classic.js', 'classic3d.js', 'story.js'].includes(name)) {
     res.setHeader('Content-Type', 'text/javascript'); res.end(fs.readFileSync(path.join(root, 'static/motion', name))); return;
   }

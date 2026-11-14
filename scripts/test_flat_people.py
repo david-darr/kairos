@@ -196,6 +196,41 @@ class FlatChecks(unittest.TestCase):
             self.assertAlmostEqual(h, body_h, 6)
 
 
+class RenderWorker(unittest.TestCase):
+    @unittest.skipUnless(NODE, "node is not installed")
+    def test_the_render_worker_loads_every_module_the_sheet_and_player_import(self):
+        # The desktop app's render worker (electron/designRender.js) allows only listed /static/motion modules: rig.js now
+        # imports flatpeople.js, so a sheet or video without it in the list would fail to draw.
+        motion = ROOT / "static" / "motion"
+
+        def imports(entry):
+            seen, todo = set(), [entry]
+            while todo:
+                name = todo.pop()
+                if name in seen:
+                    continue
+                seen.add(name)
+                text = (motion / name).read_text(encoding="utf-8")
+                todo += re.findall(r"""(?:from|import\()\s*['"]\./([a-z0-9]+\.js)['"]""", text)
+            return seen
+        sheet, player = sorted(imports("sheet.js")), sorted(imports("engine.js"))
+        self.assertIn("flatpeople.js", sheet)
+        self.assertIn("flatpeople.js", player)
+        code = r"""
+const fs = require('fs'), vm = require('vm');
+const sandbox = { require: () => ({}), module: { exports: {} }, URL };
+vm.runInNewContext(fs.readFileSync('electron/designRender.js', 'utf8'), sandbox);
+const { allowedRequest } = sandbox.module.exports, origin = 'http://localhost:9999', id = '012345abcdef';
+const [sheet, player] = JSON.parse(process.argv[1]);
+const blocked = [...sheet.filter(n => !allowedRequest(`${origin}/static/motion/${n}`, origin, '', '', '/x', '', id)),
+  ...player.filter(n => !allowedRequest(`${origin}/static/motion/${n}`, origin, '', id, '/x', 'sport'))];
+console.log(JSON.stringify(blocked));"""
+        out = subprocess.run([NODE, "-e", code, json.dumps([sheet, player])], capture_output=True, text=True, check=True, cwd=ROOT).stdout
+        self.assertEqual(json.loads(out), [], "every module the sheet and the player import is allowed in the render worker")
+        from core import video_longform
+        self.assertIn("flatpeople.js", video_longform.ENGINE_FILES, "a change to the flat drawing renders long videos' parts again")
+
+
 class FlatPacks(Accounts):
     def flat_cast(self):
         return [store._character_for(cs.starter_flat(f), "test") for f in ("round", "square")]
