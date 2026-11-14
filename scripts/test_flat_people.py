@@ -400,6 +400,14 @@ class GeneralStyleTools(Accounts):
         self.assertEqual(store.get(meta["id"])["versions"][0]["status"], "draft")
 
 
+    def test_a_team_cannot_make_style_sample_internal(self):
+        # Review finding (2026-11-14): style_sample renders the same sample as content_studio_style_pack_sample,
+        # which always asks; a team template must not be able to make the any-chat alias skip that.
+        from core import bot_policy
+        self.assertIsNotNone(bot_policy.internal_tool_problem("style_sample"))
+        self.assertIsNotNone(bot_policy.internal_tool_problem("content_studio_style_pack_sample"))
+
+
 class CharacterRoutes(Accounts):
     def test_studio_makes_a_flat_character_and_changes_its_outfit(self):
         client = self.clients["david"]

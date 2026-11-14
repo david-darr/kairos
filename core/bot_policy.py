@@ -561,7 +561,8 @@ CONTENT_STUDIO_INTERNAL_TOOLS = frozenset({
 HANDS_OFF_PUBLISH_TOOLS = frozenset({"content_studio_publish_youtube", "content_studio_publish_instagram"})
 CONTENT_STUDIO_ASKS = frozenset({"content_studio_prepare_post", "content_studio_publish_youtube",
                                  "content_studio_publish_instagram", "content_studio_read_analytics",
-                                 "content_studio_style_pack_sample"})
+                                 "content_studio_style_pack_sample",
+                                 "style_sample"})  # the any-chat alias renders the same sample (review finding, 2026-11-14)
 # Handing work to a teammate. Inside one team these go ahead; a bot outside the team, or a person, still asks.
 TEAM_HANDOFF_TOOLS = frozenset({"coordinate_bots", "agent_assign", "agent_answer_assignment"})
 DESTRUCTIVE_TOKENS = frozenset("delete remove drop destroy purge wipe erase revoke trash kill uninstall reset clear "
