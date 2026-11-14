@@ -662,6 +662,21 @@ export function buildImport(rows, mapping, posts, { defaultLength = null } = {})
 // A character version moves draft -> waiting for your OK (its sheet was rendered) -> approved or rejected.
 export const FAMILIES = [['round', 'Round'], ['square', 'Square'], ['triangle', 'Triangle']];
 export const ACCESSORIES = [['none', 'None'], ['scarf', 'Scarf'], ['antenna', 'Antenna'], ['leaf', 'Leaf'], ['cap', 'Cap'], ['bow', 'Bow']];
+// Kairos's own starting designs, as form:family (core/character_store.py STARTERS and STARTERS_FLAT).
+export const STARTING_DESIGNS = [['2d:round', 'Pip, a round mascot'], ['2d:square', 'Bo, a square mascot'], ['2d:triangle', 'Tilly, a triangle mascot'],
+  ['flat:round', 'Mara, a flat person'], ['flat:triangle', 'Theo, a flat person'], ['flat:square', 'Rivet, a flat robot']];
+export const FLAT_BUILDS = [['slim', 'Slim'], ['average', 'Average'], ['broad', 'Broad'], ['round', 'Round']];
+const choices = list => list.map(v => [v, v[0].toUpperCase() + v.slice(1)]);
+// The style choices of an outfit: a flat character's (people) or a block character's (Pack C classic).
+export function outfitStyles(spec) {
+  if (spec.form === 'flat') {
+    return spec.kind === 'robot' ? {} : { hair_style: choices(['short', 'messy', 'curly', 'long', 'bun', 'buzz', 'bald']),
+      top_style: choices(['hoodie', 'tee', 'jacket', 'sweater']), shoe_style: choices(['sneakers', 'boots']) };
+  }
+  return { hair_style: choices(['short', 'long', 'tuft', 'bald']), detail_style: choices(['none', 'zip', 'stripe', 'heart', 'star', 'pocket']) };
+}
+// The outfit's colour fields, in the spec's own order.
+export const outfitColours = spec => Object.keys(spec.outfit || {}).filter(key => /^#[0-9a-f]{6}$/.test(spec.outfit[key]));
 export function characterStatus(status) {
   return ({ draft: ['Draft, no sheet yet', 'muted'], awaiting_approval: ['Waiting for your OK', 'accent'], approved: ['Approved', 'ok'],
     rejected: ['Rejected', 'warn'] })[status] || [status || '', 'muted'];
@@ -673,11 +688,21 @@ export function castableText(character) {
   return v ? `Videos can cast version ${v}.` : 'No approved version yet, so no video can use it.';
 }
 // Only the colours the dialog changed become a new version's changes.
+// A character with an outfit (flat people, classic block) changes its outfit instead: its palette is derived from it.
 export function characterChanges(spec, form) {
-  const changes = {}, palette = {};
-  for (const key of ['body', 'body_shade', 'head', 'accent']) {
-    const value = String(form[key] || '').toLowerCase();
-    if (/^#[0-9a-f]{6}$/.test(value) && value !== spec.palette[key]) palette[key] = value;
+  const changes = {}, palette = {}, outfit = {};
+  if (spec.outfit) {
+    for (const [key, current] of Object.entries(spec.outfit)) {
+      const value = String(form[`outfit.${key}`] ?? current).toLowerCase();
+      if (value !== current && (/^#[0-9a-f]{6}$/.test(value) || !/^#/.test(current))) outfit[key] = value;
+    }
+    if (Object.keys(outfit).length) changes.outfit = outfit;
+    if (spec.form === 'flat' && form.build && form.build !== spec.build) changes.build = form.build;
+  } else {
+    for (const key of ['body', 'body_shade', 'head', 'accent']) {
+      const value = String(form[key] || '').toLowerCase();
+      if (/^#[0-9a-f]{6}$/.test(value) && value !== spec.palette[key]) palette[key] = value;
+    }
   }
   if (Object.keys(palette).length) changes.palette = palette;
   if (form.accessory && form.accessory !== spec.accessory) changes.accessory = form.accessory;

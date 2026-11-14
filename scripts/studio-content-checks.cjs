@@ -962,11 +962,12 @@ app.whenReady().then(async () => {
     await wait("!document.querySelector('.sc-dialog')");
     assert.deepEqual(last('/api/characters/abcdefabcdef/versions').body, { changes: { accessory: 'cap' }, note: 'A cap for winter' });
     await click('.sc button', 'New character');
-    await wait("!!document.querySelector('.sc-dialog [aria-label=Family]')");
-    await fill('Family', 'square'); await fill('Name', 'Bo');
+    await wait("!!document.querySelector('.sc-dialog [aria-label=\"Starting design\"]')");
+    // Flat people (2026-11-14): a starting design is a form and a family, here the flat robot.
+    await fill('Starting design', 'flat:square'); await fill('Name', 'Bo');
     await click('.sc-dialog-panel button', 'Make character');
     await wait("!document.querySelector('.sc-dialog')");
-    assert.deepEqual(last('/api/characters').body, { family: 'square', name: 'Bo' });
+    assert.deepEqual(last('/api/characters').body, { form: 'flat', family: 'square', name: 'Bo' });
     assert.ok(!(await bodyText()).includes('—'), 'No em-dashes in the copy');
     await pause(1100);
 

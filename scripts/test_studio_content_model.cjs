@@ -173,6 +173,17 @@ const { pathToFileURL } = require('node:url');
   assert.deepEqual(M.characterChanges(spec, { body: '#F4A259', accent: '#123456', accessory: 'leaf', name: 'Pip' }), { palette: { accent: '#123456' } });
   assert.deepEqual(M.characterChanges(spec, { body: 'red', accessory: 'cap', name: ' Pippa ' }), { accessory: 'cap', name: 'Pippa' });
   assert.deepEqual(M.characterChanges(spec, {}), {});
+  // Flat people (2026-11-14): a character with an outfit changes its outfit and build; its palette follows from them.
+  const mara = { name: 'Mara', form: 'flat', kind: 'person', build: 'average', palette: { body: '#ef8a3c' },
+    outfit: { skin: '#c98a62', hair: '#2a1b16', hair_style: 'curly', top: '#ef8a3c', top_style: 'hoodie', shoes: '#4a9fd8' } };
+  assert.deepEqual(M.characterChanges(mara, { 'outfit.top': '#3366FF', 'outfit.top_style': 'tee', 'outfit.hair': '#2a1b16', build: 'slim', body: '#000000', name: 'Mara' }),
+    { outfit: { top: '#3366ff', top_style: 'tee' }, build: 'slim' });
+  assert.deepEqual(M.characterChanges(mara, { 'outfit.top': 'red' }), {}, 'a bad colour is not a change');
+  assert.deepEqual(M.outfitColours(mara), ['skin', 'hair', 'top', 'shoes']);
+  assert.deepEqual(Object.keys(M.outfitStyles(mara)), ['hair_style', 'top_style', 'shoe_style']);
+  assert.deepEqual(M.outfitStyles({ form: 'flat', kind: 'robot' }), {});
+  assert.deepEqual(Object.keys(M.outfitStyles({ form: 'block' })), ['hair_style', 'detail_style']);
+  assert.ok(M.STARTING_DESIGNS.some(([v]) => v === 'flat:square') && M.STARTING_DESIGNS.length === 6);
 
   // Style packs: status pills by sample progress, what channels can do with a pack, its origin, facts and channel options.
   assert.deepEqual(M.packStatus({ status: 'draft', sample: null }), ['Draft, no sample yet', 'muted']);

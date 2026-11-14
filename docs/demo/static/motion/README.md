@@ -159,3 +159,17 @@ Captions stay clear of characters: a captioned scene stands its figures 3% of th
 caption band, and a close shot cuts the cast at the near ground layer (`castClip`), so a close
 figure is framed from the chest up and its box in `layout()` carries that `clip`. The render notes
 name any caption that still covers a character (core/video_checks.caption_clear_notes).
+
+## Flat people (character form `flat`)
+
+`flatpeople.js` draws a flat character (core/character_store.py: `kind` person or robot, `build`, an `outfit` whose colours
+give the palette) in a modern flat-vector look: solid fills, one flat darker shade shape per part (`shade`: each channel
+times 0.8, the same as core/character_store.shade), crisp edges, no gradient and no outline unless the spec has one.
+People: a rounded torso in a hoodie, tee, jacket or sweater, a skin face with dot eyes and brows, bold hair shapes kept
+above a hairline per view, mitten hands with a thumb, sneakers or boots with a sole stripe. Robots: a rounded-box head
+with a dark visor showing glowing eyes and mouth, ear discs, an antenna ball, a belly plate, thin jointed arms and
+chunky feet. `drawFlat`, `flatBox` and `flatGeometry` keep rig.js's contract (four views, five expressions, six mouths,
+poseAt's actions, seeded blinks); rig.js `drawCharacter`, `figureBox` and `geometry` dispatch to them by `spec.form`, so
+scene.js, lip sync and the sheet are unchanged. core/character_checks.flat_body repeats the body numbers (a test keeps
+them equal) and measures a flat body by its own colours, outline only when the spec has one. Run
+`node scripts/test_flat_people.cjs` and `scripts/flat-people-checks.cjs` (Electron, under the shared lock).

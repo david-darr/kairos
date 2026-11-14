@@ -1083,15 +1083,16 @@ export async function mountContent(host, { signal, openVideos } = {}) {
   }
 
   function newCharacterDialog() {
-    const family = selectOf('Family', M.FAMILIES, 'round');
+    const design = selectOf('Starting design', M.STARTING_DESIGNS, '2d:round');
     const name = textInput('Name', { maxlength: '40', placeholder: 'For example, Pip' });
     const status = el('p', { class: 'set-error', role: 'alert' });
     const body = el('div', { class: 'sc-dialog' }, [
-      note('Kairos starts from its own round, square or triangle design with dot eyes. Change the colours in a new version. Never another channel\'s characters.'),
-      group({}, [row({ title: 'Family', control: family }), row({ title: 'Name', control: name, stack: true })]), status]);
+      note('Kairos starts from one of its own designs: a round, square or triangle mascot with dot eyes, or a flat person or robot in a flat-vector look. Change the colours and outfit in a new version. Never another channel\'s characters.'),
+      group({}, [row({ title: 'Starting design', control: design }), row({ title: 'Name', control: name, stack: true })]), status]);
     const make = btn('Make character', async () => {
       status.textContent = '';
-      try { await sendTo(CHARACTERS, { family: family.value, ...(name.value.trim() ? { name: name.value.trim() } : {}) }); }
+      const [form, family] = design.value.split(':');
+      try { await sendTo(CHARACTERS, { form, family, ...(name.value.trim() ? { name: name.value.trim() } : {}) }); }
       catch (error) { status.textContent = M.loadFailure(error); return; }
       dialog.close(); toast('Character made. Make its sheet to send it for approval.'); await draw();
     }, 'primary');
@@ -1100,18 +1101,26 @@ export async function mountContent(host, { signal, openVideos } = {}) {
 
   async function versionDialog(character) {
     const got = await api(`${CHARACTERS}/${character.id}`), spec = got.spec;
-    const colour = (key, label) => { const node = el('input', { type: 'color', 'aria-label': label, value: spec.palette[key] }); return [key, label, node]; };
-    const colours = [colour('body', 'Body'), colour('body_shade', 'Body shade'), colour('head', 'Head'), colour('accent', 'Accent')];
-    const accessory = selectOf('Accessory', M.ACCESSORIES, spec.accessory);
+    // A character with an outfit (flat people, classic block) is changed through its outfit; its palette follows from it.
+    const label = key => key[0].toUpperCase() + key.slice(1).replace('_', ' ');
+    const colour = (key, title, value) => { const node = el('input', { type: 'color', 'aria-label': title, value }); return [key, title, node]; };
+    const colours = spec.outfit ? M.outfitColours(spec).map(key => colour(`outfit.${key}`, label(key), spec.outfit[key]))
+      : [colour('body', 'Body', spec.palette.body), colour('body_shade', 'Body shade', spec.palette.body_shade), colour('head', 'Head', spec.palette.head), colour('accent', 'Accent', spec.palette.accent)];
+    const styles = spec.outfit ? Object.entries(M.outfitStyles(spec)).filter(([key]) => key in spec.outfit)
+      .map(([key, options]) => [`outfit.${key}`, label(key), selectOf(label(key), options, spec.outfit[key])]) : [];
+    const build = spec.form === 'flat' ? selectOf('Build', M.FLAT_BUILDS, spec.build) : null;
+    const accessory = spec.outfit ? null : selectOf('Accessory', M.ACCESSORIES, spec.accessory);
     const name = textInput('Name', { value: spec.name, maxlength: '40' });
     const why = textInput('What changed', { maxlength: '300', placeholder: 'For example, warmer orange for the autumn series' });
     const status = el('p', { class: 'set-error', role: 'alert' });
     const body = el('div', { class: 'sc-dialog' }, [note('Any change makes a new version. Older versions stay as they were, and videos keep the version they cast.'),
-      group({}, [row({ title: 'Name', control: name, stack: true }), ...colours.map(([, label, node]) => row({ title: label, control: node })),
-        row({ title: 'Accessory', control: accessory }), row({ title: 'What changed', control: why, stack: true })]), status]);
+      group({}, [row({ title: 'Name', control: name, stack: true }), ...[...colours, ...styles].map(([, title, node]) => row({ title, control: node })),
+        build ? row({ title: 'Build', control: build }) : null, accessory ? row({ title: 'Accessory', control: accessory }) : null,
+        row({ title: 'What changed', control: why, stack: true })].filter(Boolean)), status]);
     const save = btn('Save new version', async () => {
       status.textContent = '';
-      const changes = M.characterChanges(spec, { ...Object.fromEntries(colours.map(([key, , node]) => [key, node.value])), accessory: accessory.value, name: name.value });
+      const changes = M.characterChanges(spec, { ...Object.fromEntries([...colours, ...styles].map(([key, , node]) => [key, node.value])),
+        ...(accessory ? { accessory: accessory.value } : {}), ...(build ? { build: build.value } : {}), name: name.value });
       if (!Object.keys(changes).length) { status.textContent = 'Change something first.'; return; }
       try { await sendTo(`${CHARACTERS}/${character.id}/versions`, { changes, note: why.value.trim() }); }
       catch (error) { status.textContent = M.loadFailure(error); return; }
@@ -1185,9 +1194,13 @@ export async function mountContent(host, { signal, openVideos } = {}) {
       status.textContent = '';
       if (!brief.value.trim()) { status.textContent = 'Write the brief first.'; return; }
       status.textContent = 'Turning the brief into a pack...';
-      try { await sendTo(STYLES, { source: 'brief', brief: brief.value.trim(), name: name.value.trim() }); }
+      let made;
+      try { made = await sendTo(STYLES, { source: 'brief', brief: brief.value.trim(), name: name.value.trim() }); }
       catch (error) { status.textContent = M.loadFailure(error); return; }
-      dialog.close(); toast('Pack made as a draft. Render its sample to send it for your OK.'); await reload();
+      dialog.close();
+      // What the brief asked for that no kit can draw is said plainly, and stays on the pack's card.
+      toast(made?.cannot_match?.length ? `Pack made as a draft. It cannot match ${made.cannot_match.length} thing${made.cannot_match.length === 1 ? '' : 's'} in the brief; see its card.`
+        : 'Pack made as a draft. Render its sample to send it for your OK.'); await reload();
     }, 'primary');
     const dialog = openPanelDialog({ title: 'New style pack from a brief', body, footer: el('div', {}, [make]), className: 'sc-dialog-panel' });
   }
@@ -1300,6 +1313,9 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     for (const pack of got.packs) {
       const spec = pack.spec;
       const rows = M.packFacts(spec, got.renderers).map(([k, v]) => row({ title: k, description: v, stack: true }));
+      if (pack.origin?.cannot_match?.length) {
+        rows.push(row({ title: 'What Kairos cannot draw from the brief', stack: true, below: el('ul', { class: 'sc-limits' }, pack.origin.cannot_match.map(text => el('li', { text }))) }));
+      }
       if (spec?.director_brief) {
         rows.push(row({ title: 'Director brief', stack: true, below: el('details', { class: 'sc-brief' }, [el('summary', { text: 'Show the brief' }), el('p', { class: 'sc-text', text: spec.director_brief })]) }));
       }
