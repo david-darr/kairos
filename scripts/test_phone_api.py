@@ -349,7 +349,12 @@ class TokenSignIn(Base):
                     ("POST", "/api/auth/users/ben/admin", {"is_admin": True}), ("DELETE", "/api/auth/users/ben", None),
                     ("POST", "/api/auth/logout", None), ("POST", "/api/auth/login", {"username": "ana", "password": PASSWORDS["ana"]}),
                     ("GET", "/api/remote/status", None), ("POST", "/api/remote/disable", None), ("POST", "/api/remote/enable", {}),
-                    ("GET", "/api/system/backup/full", None), ("POST", "/api/system/wipe", {"kinds": []}), ("GET", "/api/system/wipe-kinds", None)]
+                    ("GET", "/api/system/backup/full", None), ("POST", "/api/system/wipe", {"kinds": []}), ("GET", "/api/system/wipe-kinds", None),
+                    ("GET", "/api/browse/passwords", None), ("POST", "/api/browse/passwords/unlock", {"password": PASSWORDS["ana"]}),
+                    ("POST", "/api/browse/passwords/abc123/reveal", None), ("DELETE", "/api/browse/passwords/abc123", None),
+                    ("POST", "/api/browse/passwords/import", {"csv": ""}), ("POST", "/api/browse/passwords/bots", {"enabled": True}),
+                    ("POST", "/api/forge/sessions/s1/terminals", {}), ("POST", "/api/forge/sessions/s1/terminals/t1/input", {"data": "dir\r"}),
+                    ("GET", "/api/forge/sessions/s1/terminals/t1/output", None), ("DELETE", "/api/forge/sessions/s1/terminals/t1", None)]
         for method, path, body in refusals:
             r = self.ana.request(method, path, json=body)
             self.assertEqual((r.status_code, r.json()), (403, {"detail": phone_devices.DESKTOP_ONLY_MESSAGE}), f"{method} {path}")
@@ -359,13 +364,30 @@ class TokenSignIn(Base):
         self.assertFalse(phone_devices.pairing_waiting("ana"), "a phone cannot start pairing another phone")
         self.assertEqual(self.ana.get("/api/auth/status").status_code, 200, "who am I stays open")
 
+    def test_a_phone_turns_the_remote_terminal_off_but_never_on(self):
+        settings_store.update_settings(forge_terminal_remote=False)
+        self.addCleanup(settings_store.update_settings, forge_terminal_remote=False)
+        r = self.ana.put("/api/forge/terminal/settings", json={"enabled": True})
+        self.assertEqual((r.status_code, r.json()), (403, {"detail": phone_devices.DESKTOP_ONLY_MESSAGE}))
+        self.assertFalse(settings_store.get_setting("forge_terminal_remote"), "an admin's phone cannot open a shell to the outside")
+        self.assertEqual(self.ana.get("/api/forge/terminal/settings").json(), {"forge_terminal_remote": False})
+        on = BROWSERS["ana"].put("/api/forge/terminal/settings", json={"enabled": True})
+        self.assertEqual((on.status_code, on.json()), (200, {"forge_terminal_remote": True}), "the signed-in desktop still can")
+        off = self.ana.put("/api/forge/terminal/settings", json={"enabled": False})
+        self.assertEqual((off.status_code, off.json()), (200, {"forge_terminal_remote": False}), "narrowing stays open to the phone")
+        self.assertFalse(settings_store.get_setting("forge_terminal_remote"))
+
     def test_no_spelling_of_a_desktop_only_path_slips_past(self):
         for path in ("/api/auth/users/", "/api/auth//users", "//api/auth/users", "/api/remote/", "/api/remote",
                      "/api/auth/status/x", "/api/system/backup", "/api/system/backup/full/", "/api/phone/pair/start/",
-                     "/api/phone//pair/start", "/api/auth/cli/session"):
+                     "/api/phone//pair/start", "/api/auth/cli/session",
+                     "/api/browse/passwords", "/api/browse/passwords/", "/api/browse//passwords/generate", "/api/browse/passwords/desktop/fill",
+                     "/api/forge/sessions/s1/terminals", "/api/forge/sessions/s1/terminals/", "/api/forge/sessions/s1//terminals/t1/input"):
             self.assertFalse(phone_devices.route_allowed(path), path)
         for path in ("/api/auth/status", "/api/auth/status/", "/api/notes", "/api/phone/pair/claim", "/api/phone/devices", "/api/system/status",
-                     "/api/authors", "/api/remotes"):
+                     "/api/authors", "/api/remotes",
+                     "/api/browse/profile", "/api/browse/shared", "/api/browse/passwordsx", "/api/forge/sessions/s1", "/api/forge/sessions/s1/files",
+                     "/api/forge/terminal/settings"):
             self.assertTrue(phone_devices.route_allowed(path), path)
         for path in ("/api/auth/users/", "/api/remote/status/", "/api/phone/pair/start/"):
             r = self.ana.request("POST" if path.endswith("start/") else "GET", path, follow_redirects=False)

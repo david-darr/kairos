@@ -22,7 +22,8 @@ The rules that keep this door narrow:
   A code therefore faces at most five guesses in a million before it is gone, however many addresses
   the guesser has.
 - A phone token never opens the routes that mint or manage sign-ins (DESKTOP_ONLY): making another
-  pairing code, passwords, two-step codes, users, the remote access switches, backups and wipes.
+  pairing code, passwords, two-step codes, users, the remote access switches, backups and wipes. Nor
+  the two that would hand over the computer itself: the saved website passwords and a Forge terminal.
 - Unpairing, a password change or reset, and deleting the account end the token at once and close the
   streams and websockets opened with it (ended_listeners; core/middleware.py listens).
 """
@@ -60,7 +61,11 @@ TOO_MANY_TRIES = "Too many tries. Make a new code on your desktop."
 # manages a sign-in stays with the desktop: another pairing code (a stolen token must not be able to pair
 # a second phone that survives the first being removed), passwords, two-step codes, the account switcher
 # and user management (all of /api/auth but the "who am I" read), the remote access switches, the push
-# relay address, and the whole-install backup, restore and wipe.
+# relay address, and the whole-install backup, restore and wipe. Two more would give a lost phone the
+# computer rather than the account: the saved website passwords (list, add, edit, import, unlock and the
+# plain-text reveal) and a Forge terminal, which is a shell with the account's rights. Turning the
+# terminal on over Remote Access is refused to a phone in the route itself (routes/forge_routes.py),
+# because the same address also reads the switch and turns it off, which a phone may do.
 DESKTOP_ONLY = (
     re.compile(r"/api/phone/pair/start"),
     re.compile(r"/api/phone/push/relay"),
@@ -68,6 +73,8 @@ DESKTOP_ONLY = (
     re.compile(r"/api/remote(/.*)?"),
     re.compile(r"/api/system/backup(/.*)?"),
     re.compile(r"/api/system/wipe(-kinds)?"),
+    re.compile(r"/api/browse/passwords(/.*)?"),
+    re.compile(r"/api/forge/sessions/[^/]+/terminals(/.*)?"),
 )
 DESKTOP_ONLY_MESSAGE = "Do this in Kairos on your desktop. A paired phone cannot."
 

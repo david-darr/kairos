@@ -8,7 +8,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, StrictBool
 from typing import Literal
 
-from core.middleware import require_admin
+from core import phone_devices
+from core.middleware import phone_device, require_admin
 from services import forge_git
 from services.forge_projects import forge_projects, forge_root, set_root, vet_project
 from services.forge_sessions import forge_sessions, ReviewConflict, NoCommits
@@ -494,7 +495,11 @@ def terminal_settings():
 
 
 @router.put('/terminal/settings')
-def save_terminal_settings(body: TerminalRemoteRequest):
+def save_terminal_settings(body: TerminalRemoteRequest, request: Request):
+    # A paired phone may turn the terminal off over Remote Access, never on: turning it on is how a
+    # shell becomes reachable from outside this computer, so that choice is made at the desktop.
+    if body.enabled and phone_device(request) is not None:
+        raise HTTPException(403, phone_devices.DESKTOP_ONLY_MESSAGE)
     settings_store.update_settings(forge_terminal_remote=body.enabled)
     if not body.enabled:
         forge_terminals.stop_remote()

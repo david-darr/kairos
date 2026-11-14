@@ -79,9 +79,14 @@ Each is the stricter of the choices that were open.
 10. **Codes are compared in constant time**, against every waiting code, with no early exit.
 11. **Desktop-only routes.** A phone token never opens: `POST /api/phone/pair/start`, `/api/phone/push/relay`, all
     of `/api/auth/*` except `GET /api/auth/status`, all of `/api/remote/*`, `/api/system/backup/*`,
-    `/api/system/wipe` and `/api/system/wipe-kinds`. The reason for the first is that a stolen token must not be able
+    `/api/system/wipe` and `/api/system/wipe-kinds`, all of `/api/browse/passwords*` (the saved website passwords:
+    list, add, edit, import, unlock and the plain-text reveal) and all of `/api/forge/sessions/{id}/terminals*` (a
+    shell with the account's rights). The reason for the first is that a stolen token must not be able
     to pair a second phone that survives the first being removed. The rest mint or manage sign-ins (passwords,
-    two-step codes, users, the switcher), open or close the door itself, or export or erase the whole install. The
+    two-step codes, users, the switcher), open or close the door itself, export or erase the whole install, or
+    would hand a lost phone the computer rather than the account. One switch is judged in its own route:
+    `PUT /api/forge/terminal/settings` answers a phone `403` for `enabled: true` and still lets it turn the
+    terminal over Remote Access off. The
     list is `DESKTOP_ONLY` in `core/phone_devices.py`; `get_current_user()` enforces it too, so a route is refused
     even where the middleware is not mounted.
 12. **What ends a token.** Unpairing it (from the phone or the desktop), a password change, an admin's password
