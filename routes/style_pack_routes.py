@@ -93,16 +93,21 @@ async def create_pack(body: CreateBody, user: str = Depends(require_user)):
     if body.source != "brief":
         raise HTTPException(422, "source: choose brief, duplicate or starter.")
     try:
-        data = await style_pack_brief.draft(body.brief, body.endpoint_id)
+        drafted = await style_pack_brief.draft_full(body.brief, body.endpoint_id)
+        data = drafted["pack"]
     except LookupError as error:
         raise HTTPException(409, str(error).strip("'")) from None
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
     if body.name.strip():
         data["name"] = body.name.strip()
+    # A flat cast the brief designed is made as draft characters first; any family still empty gets a default.
+    data = _call(style_pack_brief.make_cast, data, drafted["cast"], by=user)
     data = _call(style_pack_store.default_cast, data, by=user)
-    return _public(_call(style_pack_store.create, data, by=user, note="From a brief.",
-                         origin={"kind": "brief", "from": user, "brief": body.brief}))
+    out = _public(_call(style_pack_store.create, data, by=user, note="From a brief.",
+                        origin={"kind": "brief", "from": user, "brief": body.brief, "cannot_match": drafted["cannot_match"]}))
+    out["cannot_match"] = drafted["cannot_match"]       # what the brief asked for that no kit can draw, said plainly
+    return out
 
 
 @router.post("/import")

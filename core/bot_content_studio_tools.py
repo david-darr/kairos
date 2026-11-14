@@ -632,32 +632,20 @@ def _propose_pack(args, ctx, bot, role):
     """A new pack from a written brief (the bot turns the brief into pack data), a duplicate of a pack, or a new version
     of a pack; always a draft until the person approves its sample."""
     from core import style_pack_brief, style_pack_store
-    brief = (args.get("brief") or "").strip()
     fields = {k: args[k] for k in _PACK_KEYS if k in args}
     try:
-        if args.get("pack_id"):
-            if brief:
-                fields["director_brief"] = brief
-            meta = style_pack_store.new_version(args["pack_id"], fields, by=bot["name"], note=args.get("note", ""))
-        elif args.get("duplicate_of"):
-            meta = style_pack_store.duplicate(args["duplicate_of"], name=fields.pop("name", ""), by=bot["name"])
-            if fields or brief:
-                meta = style_pack_store.new_version(meta["id"], {**fields, **({"director_brief": brief} if brief else {})},
-                                                    by=bot["name"], note=args.get("note", ""))
-        else:
-            if not brief:
-                raise StudioError("a new pack starts from a written brief (brief), or duplicate_of an existing pack")
-            data = style_pack_store.default_cast(style_pack_brief.from_fields(brief, fields), by=bot["name"])
-            meta = style_pack_store.create(data, by=bot["name"], note=args.get("note", "") or "From a brief.",
-                                           origin={"kind": "brief", "from": bot["name"], "brief": brief})
+        meta, found = style_pack_brief.propose(fields, args.get("brief") or "", args.get("cast"), args.get("cannot_match"),
+                                               pack_id=args.get("pack_id"), duplicate_of=args.get("duplicate_of"),
+                                               note=args.get("note", ""), by=bot["name"])
     except LookupError as error:
         raise StudioError(str(error).strip("'"))
     except ValueError as error:
         raise StudioError(str(error))
     v = style_pack_store.latest(meta)["version"]
-    return _data(ctx, "content studio style pack", _pack_line(meta)) + (
+    return _data(ctx, "content studio style pack", {**_pack_line(meta), "cannot_match": found}) + (
         f" Version {v} is a draft. Render its sample with content_studio_style_pack_sample (pack_id {meta['id']}, version {v}); "
-        "then the person approves or rejects it in Studio > Content > Styles. Tell the Producer it waits for them.")
+        "then the person approves or rejects it in Studio > Content > Styles. Tell the Producer it waits for them."
+        + style_pack_brief.limits_text(found))
 
 
 async def _pack_sample(args, ctx, bot, role):
@@ -892,13 +880,24 @@ _add("content_studio_record_metrics", "Executor: record metrics snapshots for po
          "taken_at": {"type": "number", "description": "Unix time the numbers were read; defaults to now"}},
          ("post_id", "views", "avg_view_duration_s", "video_length_s"))}}, ("rows",)),
      WRITE, ("executor",), _metrics)
+def _cast_schema():
+    from core import style_pack_brief
+    return style_pack_brief.CAST_SCHEMA
+
+
+def _limits_schema():
+    from core import style_pack_brief
+    return style_pack_brief.LIMITS_SCHEMA
+
+
 _PACK_SCHEMA = {
     "name": _str(60, "The pack's name. A pack we propose never carries a real channel's name"),
     "summary": _str(300, "One or two sentences on the look"),
     "renderer": {"type": "string", "enum": ["2d-engine", "blender", "threejs"], "description": "Only 2d-engine renders today"},
     "base": {"type": "string", "enum": ["motion-type", "flat-2d"], "description": "flat-2d for characters in scenes, motion-type for type"},
     "look": {"type": "object", "description": "design_look (a Studio look id), palette (dawn, mint, dusk, night, paper, or {sky: [top, bottom], far, mid, "
-                                              "near, ground, prop, ink, glow} as hex), families (round, square, triangle), outline (4-14), lighting (flat, soft, glow)"},
+                                              "near, ground, prop, ink, glow} as hex), families (round, square, triangle), outline (4-14, or 0 for no "
+                                              "outlines with a flat people cast), lighting (flat, soft, glow)"},
     "characters": {"type": "array", "maxItems": 6, "items": _obj({"character": _str(12), "version": _int()}, ("character", "version")),
                    "description": "Character ids and versions from character_list (flat-2d only)"},
     "scenes": {"type": "object", "description": "settings, shots, props, cameras, transitions: the subsets the pack uses"},
@@ -912,11 +911,14 @@ _add("content_studio_style_packs", "Read the style packs: the built-in ones, thi
      _obj({"pack_id": _str(12), "version": _int()}), READ, ANY, _style_packs)
 _add("content_studio_propose_style_pack", "Producer or Editor: propose a user-made style pack. New: give the person's written brief as brief and turn it "
      "into the pack fields yourself (look, scenes, pacing, captions, music, voice, characters); the brief stays attached as the director brief. "
-     "Or duplicate_of an existing pack with changes, or pack_id to make a new version (a change to the brief too). Use our own geometric "
-     "characters only; never name or copy a real channel's characters, logos, artwork or scenes, and never put a real channel's name on a "
-     "pack we propose. Always a draft: render its sample next; only the person approves a pack.",
+     "Or duplicate_of an existing pack with changes, or pack_id to make a new version (a change to the brief too). Characters: our own "
+     "geometric mascots, or flat people (people and robots in a flat-vector look, no outlines) designed as cast. Never name or copy a real "
+     "channel's characters, logos, artwork or scenes, and never put a real channel's name on a pack we propose. List in cannot_match what "
+     "the brief asks for that the kits cannot draw; the reply lists it, and you tell the person plainly instead of approximating. Always a "
+     "draft: render its sample next; only the person approves a pack.",
      _obj({"brief": _str(12000, "The written brief, kept as the director brief"), "duplicate_of": _str(12), "pack_id": _str(12),
-           "note": _str(300, "What changed and why"), **_PACK_SCHEMA}), WRITE, ("producer", "editor"), _propose_pack)
+           "note": _str(300, "What changed and why"), **_PACK_SCHEMA, "cast": _cast_schema(), "cannot_match": _limits_schema()}),
+     WRITE, ("producer", "editor"), _propose_pack)
 _add("content_studio_style_pack_sample", "Producer or Editor: render a style pack version's sample (a short narrated video in the pack, through the app's "
      "own render path) and send it for the person's approval. Character sheets in the pack that are not approved yet are rendered and sent "
      "to the person first, and the sample waits for them. Needs the desktop app. Only the person approves.",

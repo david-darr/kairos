@@ -190,7 +190,9 @@ def validate(spec: dict) -> dict:
     look["palette"] = _palette(look.get("palette", "dawn"), "look.palette")
     look["families"] = _subset(look.get("families", list(character_store.FAMILIES)), "look.families", character_store.FAMILIES)
     look.setdefault("outline", 7)
-    _number(look["outline"], "look.outline", *character_store.OUTLINE)
+    # Outline 0 (no outlines) is for a flat-2d pack whose cast is flat people (check_characters holds the cast to it).
+    if not (s["base"] == "flat-2d" and look["outline"] == 0 and not isinstance(look["outline"], bool)):
+        _number(look["outline"], "look.outline", *character_store.OUTLINE)
     look.setdefault("lighting", "soft")
     if look["lighting"] not in LIGHTING:
         _error("look.lighting", "choose " + ", ".join(LIGHTING) + ".")
@@ -261,7 +263,9 @@ def validate(spec: dict) -> dict:
 
 # Which character form each base casts, and the plain names used in messages.
 FORM_OF_BASE = {"flat-2d": "2d", "glossy-3d": "3d", "voxel-3d": "voxel", "block-classic": "block"}
-FORM_NAMES = {"2d": "flat (2D)", "3d": "glossy 3D", "voxel": "blocky", "block": "classic block"}
+# A flat-2d pack casts the geometric mascots (2d) or flat people (flat, 2026-11-14): both are drawn by the 2D engine.
+FORMS_OF_BASE = {**{base: (form,) for base, form in FORM_OF_BASE.items()}, "flat-2d": ("2d", "flat")}
+FORM_NAMES = {"2d": "flat (2D)", "3d": "glossy 3D", "voxel": "blocky", "block": "classic block", "flat": "flat people"}
 BASE_NAMES = {"flat-2d": "flat 2D", "glossy-3d": "glossy 3D", "voxel-3d": "blocky world", "block-classic": "classic block"}
 
 
@@ -278,11 +282,21 @@ def check_characters(spec) -> list[str]:
         if data["family"] not in spec["look"]["families"]:
             out.append(f"{meta['name']} is a {data['family']} character; this pack's families are "
                        + ", ".join(spec["look"]["families"]) + ".")
-        form, want = character_store.form_of(data), FORM_OF_BASE.get(spec["base"])
-        if want and form != want:
-            out.append(f"{meta['name']} is a {FORM_NAMES[form]} character; a {BASE_NAMES[spec['base']]} pack casts {FORM_NAMES[want]} "
-                       f"characters (form {want}), approved on their own sheet.")
+        form, want = character_store.form_of(data), FORMS_OF_BASE.get(spec["base"])
+        if want and form not in want:
+            out.append(f"{meta['name']} is a {FORM_NAMES[form]} character; a {BASE_NAMES[spec['base']]} pack casts "
+                       + " or ".join(f"{FORM_NAMES[w]} characters (form {w})" for w in want) + ", approved on their own sheet.")
+        elif spec["look"]["outline"] == 0 and form != "flat":
+            out.append(f"{meta['name']} is a {FORM_NAMES[form]} character with outlines; a pack with no outlines (look.outline 0) "
+                       "casts only flat people (form flat). Cast flat characters or give the pack an outline of 4 to 14.")
     return out
+
+
+def cast_form(data: dict) -> str:
+    """The character form a pack's default cast is made in: flat people for a flat-2d pack with no outlines."""
+    if data["base"] == "flat-2d" and data["look"]["outline"] == 0:
+        return "flat"
+    return FORM_OF_BASE[data["base"]]
 
 
 # -- the store ---------------------------------------------------------------------------------------------------
@@ -367,16 +381,25 @@ def create(data: dict, by: str = "", note: str = "", origin: dict | None = None)
     if len(list_all()) >= MAX_PACKS:
         raise ValueError(f"An account keeps at most {MAX_PACKS} style packs.")
     data["name"] = _unique_name(data["name"])
-    origin = dict(origin or {"kind": "duplicate"})
+    origin_in = origin = dict(origin or {"kind": "duplicate"})
     if origin.get("kind") not in ORIGINS:
         raise ValueError("origin: unknown way of making a pack.")
     origin = {"kind": origin["kind"], "from": str(origin.get("from") or "")[:120],
               "brief": _text(origin.get("brief") or "", "brief", BRIEF_LIMIT)}
+    # What the brief asked for that no kit can draw (core/style_pack_brief.limits), kept so Studio can show it.
+    limits = [CONTROL.sub(" ", str(item))[:200] for item in origin_limits(origin_in)]
+    if limits:
+        origin["cannot_match"] = limits
     pack_id = secrets.token_hex(6)
     folder(pack_id).mkdir(parents=True, exist_ok=True)
     meta = {"id": pack_id, "name": data["name"], "created": time.time(), "updated": time.time(), "origin": origin, "versions": []}
     with _lock("style-pack:" + pack_id):
         return _write_version(meta, data, by, note or "First version.")
+
+
+def origin_limits(origin) -> list:
+    items = (origin or {}).get("cannot_match")
+    return [item for item in items if isinstance(item, str) and item.strip()][:10] if isinstance(items, list) else []
 
 
 def merged(base: dict, changes: dict) -> dict:
@@ -737,11 +760,12 @@ def _character_for(data: dict, by: str) -> dict:
 
 def default_cast(data: dict, by: str = "") -> dict:
     """A flat-2d, glossy-3d or voxel-3d pack with no character set gets one per family it allows (up to three): the newest
-    approved character of that family and form (flat for 2D, 3D for Pack B, blocky for Pack C) in this account, else
+    approved character of that family and form (flat for 2D, flat people for a flat-2d pack with no outlines, 3D for Pack B,
+    blocky for Pack C) in this account, else
     Kairos's own starting design for it (made here as a draft)."""
     if data["base"] not in FORM_OF_BASE or data["characters"]:
         return data
-    form = FORM_OF_BASE[data["base"]]
+    form = cast_form(data)
     cast = []
     for family in data["look"]["families"][:3]:
         found = None
