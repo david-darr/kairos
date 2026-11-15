@@ -420,6 +420,19 @@ class Isolation(Accounts):
         with self.assertRaisesRegex(sr.ReferenceError, "too large or too thin"):
             sr.analyse(changing, transcribe=False)
         self.assertIn("-max_pixels", sr._input(changing))
+        # Fifth review (2026-11-14): FFprobe's own stream discovery carries the same limits.
+        seen = []
+        real_run = subprocess.run
+        def recording(argv, *a, **k):
+            seen.append(list(argv))
+            return real_run(argv, *a, **k)
+        with patch.object(sr.subprocess, "run", recording):
+            sr.probe(changing)
+        probe_argv = next(a for a in seen if "ffprobe" in Path(a[0]).name.lower())
+        for flag in ("-max_pixels", "-protocol_whitelist", "-f"):
+            self.assertIn(flag, probe_argv)
+        with patch.object(sr, "MAX_PIXELS", 1000), self.assertRaisesRegex(sr.ReferenceError, "too large"):
+            sr.probe(changing)
 
     def test_a_report_belongs_to_its_account(self):
         ref, out = self.reference()

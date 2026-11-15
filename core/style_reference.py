@@ -305,8 +305,10 @@ def probe(path) -> dict:
     and frame rate, the first sound stream's index, and the duration. A picture too large or too thin to read safely is
     refused here, before any frame is decoded; every decode maps exactly this stream."""
     try:
-        result = subprocess.run([_ffprobe(), "-v", "error", "-protocol_whitelist", "file", "-f", CONTAINERS[container(path)],
-                                 "-show_streams", "-show_format", "-of", "json", "file:" + str(path)],
+        # The same limits as every FFmpeg read (fifth review, 2026-11-14): one local file, the recognised container, and
+        # the decoder's pixel cap, since finding the streams decodes a few frames before frame_size_ok can look.
+        result = subprocess.run([_ffprobe(), "-v", "error", "-protocol_whitelist", "file", "-max_pixels", str(MAX_PIXELS),
+                                 "-f", CONTAINERS[container(path)], "-show_streams", "-show_format", "-of", "json", "file:" + str(path)],
                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=60, creationflags=_NO_WINDOW)
     except subprocess.TimeoutExpired:
         raise RuntimeError("FFprobe took too long to read the video.") from None
@@ -317,6 +319,8 @@ def probe(path) -> dict:
     streams = [x for x in data.get("streams") or [] if isinstance(x, dict)]
     video = next((x for x in streams if x.get("codec_type") == "video" and not (x.get("disposition") or {}).get("attached_pic")), None)
     sound = next((x for x in streams if x.get("codec_type") == "audio"), None)
+    if "exceeds specified max pixel count" in result.stderr.decode("utf-8", "replace"):
+        raise ReferenceError("The video's picture is too large to read.")
     if result.returncode or video is None:
         raise ReferenceError("That file has no readable video.")
     width, height = video.get("width"), video.get("height")
