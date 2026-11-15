@@ -341,6 +341,14 @@ class Isolation(Accounts):
             with accounts.as_account(self.bea), self.assertRaisesRegex(sr.ReferenceError, "Kairos's own data|outside your own folders"):
                 sr.resolve_source(path=os.path.relpath(Path(DATA_DIR) / "vault" / "x.mp4", DATA_DIR), session_id="any")
 
+    def test_a_picture_too_large_or_too_thin_is_refused(self):
+        # Security review (2026-11-14): a 16x4096 video would make 320x81920 analysis frames; both sides are bounded.
+        thin = CLIPS / "thin.mp4"
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=16x1024:d=1:r=5", "-c:v", "libx264",
+                        "-pix_fmt", "yuv420p", str(thin)], check=True, capture_output=True)
+        with self.assertRaisesRegex(sr.ReferenceError, "too large or too thin"):
+            sr.analyse(thin, transcribe=False)
+
     def test_a_report_belongs_to_its_account(self):
         ref, out = self.reference()
         self.assertEqual(sr.get(ref)["id"], ref)

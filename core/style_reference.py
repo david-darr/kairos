@@ -199,6 +199,7 @@ def _run(argv, what, binary=False):
 # is told that demuxer (-f) and may open only this one local file (-protocol_whitelist file), and the MP4 demuxer's
 # external data references stay off (its default).
 CONTAINERS = {"mov": "mov", "matroska": "matroska", "avi": "avi"}
+MAX_SIDE, MAX_PIXELS, MAX_ASPECT = 8192, 40_000_000, 8
 
 
 def container(path) -> str:
@@ -221,7 +222,8 @@ def _input(path) -> list[str]:
 
 
 def probe(path) -> dict:
-    """Duration, size, frame rate and whether there is sound, from FFmpeg's own description of the file."""
+    """Duration, size, frame rate and whether there is sound, from FFmpeg's own description of the file. A picture too
+    large or too thin to read safely is refused here, before any frame is decoded."""
     try:
         result = subprocess.run([_exe(), "-hide_banner", *_input(path)], stdin=subprocess.DEVNULL, capture_output=True,
                                 timeout=60, creationflags=_NO_WINDOW)
@@ -233,6 +235,10 @@ def probe(path) -> dict:
     if not found or not video:
         raise ReferenceError("That file has no readable video.")
     fps = re.search(r"Video:[^\n]*?(\d+(?:\.\d+)?) fps", text)
+    width, height = int(video.group(1)), int(video.group(2))
+    if not (16 <= width <= MAX_SIDE and 16 <= height <= MAX_SIDE and width * height <= MAX_PIXELS
+            and max(width, height) / min(width, height) <= MAX_ASPECT):
+        raise ReferenceError(f"The video's picture ({width}x{height}) is too large or too thin to read.")
     h, m, s = found.groups()
     return {"seconds": round(int(h) * 3600 + int(m) * 60 + float(s), 3), "width": int(video.group(1)), "height": int(video.group(2)),
             "fps": float(fps.group(1)) if fps else None, "audio": bool(re.search(r"Stream #[^\n]*Audio:", text))}
@@ -243,7 +249,7 @@ def cuts(path, span) -> list[float]:
     between scenes in one palette) scores lower than a hard cut on any one frame, so frames over SCENE_FLOOR within
     GROUP seconds are one change, a cut when its strongest frame passes SCENE_CUT; flashes under MIN_SHOT apart are dropped."""
     text = _run([_exe(), "-hide_banner", "-nostats", "-t", f"{span:.3f}", *_input(path), "-an", "-sn",
-                 "-vf", f"scale=320:-2,select='gt(scene,{SCENE_FLOOR})',metadata=print", "-f", "null", "-"], "find the cuts")
+                 "-vf", f"scale=320:320:force_original_aspect_ratio=decrease,select='gt(scene,{SCENE_FLOOR})',metadata=print", "-f", "null", "-"], "find the cuts")
     scored = [(float(t), float(v)) for t, v in re.findall(r"pts_time:\s*(\d+(?:\.\d+)?)[^\n]*\n[^\n]*scene_score=(\d+(?:\.\d+)?)", text)]
     groups = []
     for t, v in scored:
@@ -307,7 +313,7 @@ def frames(path, span) -> np.ndarray:
 
 def keyframe(path, t) -> bytes:
     return _run([_exe(), "-hide_banner", "-nostats", "-v", "error", "-ss", f"{t:.3f}", *_input(path), "-frames:v", "1", "-an", "-sn",
-                 "-vf", f"scale={KEYFRAME_WIDTH}:-2", "-q:v", "3", "-f", "image2pipe", "-c:v", "mjpeg", "-"], "take a keyframe", binary=True)
+                 "-vf", f"scale={KEYFRAME_WIDTH}:{KEYFRAME_WIDTH}:force_original_aspect_ratio=decrease", "-q:v", "3", "-f", "image2pipe", "-c:v", "mjpeg", "-"], "take a keyframe", binary=True)
 
 
 def audio(path, span) -> np.ndarray:
