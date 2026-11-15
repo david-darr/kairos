@@ -249,6 +249,7 @@ def from_reference(reference_id, fields: dict, brief: str, designs, match: str =
         raise ValueError("match: choose inspired (the default) or exact.")
     report = style_reference.get(reference_id)                    # this account's reports only
     measured, matched, ref_limits = style_reference.map_fields(report)
+    style_reference.remember_marks(report["id"], seen_text)
     names = style_reference.names_in(report, seen_text)
     texts = [fields.get("name"), fields.get("summary")] + [d.get("name") for d in designs or [] if isinstance(d, dict)]
     taken = style_reference.carried_over(texts, names)
@@ -298,6 +299,20 @@ def propose(fields: dict, brief: str = "", designs=None, reported=None, pack_id=
     record, extra, asked_for, names = None, [], brief, set()
     if reference:
         fields, brief, extra, record, names = from_reference(reference, fields, brief, designs, match, seen_text)
+    # A change to a pack made from a reference is held to that reference's names and marks, with or without `reference`
+    # in this call (third review, 2026-11-14).
+    from core import style_reference
+    for existing in (pack_id, duplicate_of):
+        if existing:
+            names = names | style_reference.pack_names(style_pack_store.get(existing))
+    if names and not reference:
+        taken = style_reference.carried_over([fields.get("name"), fields.get("summary")]
+                                             + [d.get("name") for d in designs or [] if isinstance(d, dict)], names)
+        if taken:
+            raise ValueError("names: " + ", ".join(taken) + " come from the reference this style was made from; give the "
+                             "style and its characters our own names.")
+        if brief:
+            brief = _scrub(brief, names)
     found = list(dict.fromkeys(limits(asked_for, reported) + extra))[:10]
     cast = cast_designs(designs)
 

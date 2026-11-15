@@ -964,9 +964,35 @@ def names_in(report, seen=None) -> set[str]:
     stem = Path(str((report.get("source") or {}).get("name") or "")).stem
     out |= {_word(w) for w in re.findall(r"[A-Za-z][A-Za-z0-9']{2,}", stem) if w.lower() not in _COMMON}
     out = {w for w in out if len(w) >= 3}
-    for item in seen or []:
+    # The marks named for this reference before (kept in its report) and now.
+    for item in list(report.get("seen_marks") or []) + list(seen or []):
         if isinstance(item, str):
             out |= mark_names(item)
+    return out
+
+
+def remember_marks(reference_id, seen) -> None:
+    """Keep the on-screen marks the model read with the reference's report (this account's own, never in a pack), so
+    every later change to a pack made from it is held to them too (third review, 2026-11-14)."""
+    marks = [str(m)[:120] for m in seen or [] if isinstance(m, str) and m.strip()]
+    if not marks:
+        return
+    report = get(reference_id)
+    report["seen_marks"] = list(dict.fromkeys(list(report.get("seen_marks") or []) + marks))[:200]
+    write_json_atomic(str(folder(reference_id) / "report.json"), report)
+
+
+def pack_names(meta) -> set[str]:
+    """Every name and mark protected for a pack: from each reference its origin or any version was made from (reports in
+    this account; a missing one protects nothing)."""
+    ids = {((meta.get("origin") or {}).get("reference") or {}).get("id")}
+    ids |= {(v.get("reference") or {}).get("id") for v in meta.get("versions") or []}
+    out = set()
+    for reference_id in ids - {None}:
+        try:
+            out |= names_in(get(reference_id))
+        except LookupError:
+            continue
     return out
 
 

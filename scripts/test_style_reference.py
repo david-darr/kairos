@@ -547,8 +547,19 @@ class Proposing(Accounts):
             self.assertTrue(out.startswith("Not run: names: the style's name carries glimmerverse"), out)
             self.assertEqual(len(store.list_all()), before, "nothing is made")
         self.assertEqual(len(store.get(old["id"])["versions"]), 1)
-        out = self.call("style_propose", {"reference": ref, "pack_id": old["id"], "name": "Our facts", "summary": "Calmer."})
+        out = self.call("style_propose", {"reference": ref, "pack_id": old["id"], "name": "Our facts", "summary": "Calmer.",
+                                          "seen_text": ["Kappa Studio"]})
         self.assertIn("Version 2 is a draft", out)
+        # Third review (2026-11-14): a later change without `reference` is still held to the reference's names and to the
+        # marks named for it before (kept with the report), for updates and duplicates alike.
+        self.assertIn("Kappa Studio", sr.get(ref)["seen_marks"])
+        for args in ({"pack_id": old["id"], "name": "Glimmerverse again"}, {"pack_id": old["id"], "summary": "Kappa explains."},
+                     {"duplicate_of": old["id"], "name": "Kappa facts"}):
+            out = self.call("style_propose", args)
+            self.assertTrue(out.startswith("Not run: names:"), out)
+        out = self.call("style_propose", {"pack_id": old["id"], "summary": "Calmer still.", "brief": "Like Glimmerverse, calmer."})
+        self.assertIn("Version 3 is a draft", out)
+        self.assertNotIn("Glimmerverse", store.spec(old["id"], 3)["director_brief"])
 
     def test_the_tools_ask_like_the_other_style_tools(self):
         spec = tool_registry._REGISTRY["style_reference"]
