@@ -159,6 +159,20 @@ class Report(unittest.TestCase):
             sr.frames(path, 8.0)
         self.assertFalse(sr._ONE_AT_A_TIME.locked())
 
+    def test_a_slow_wipe_between_flat_colours_is_a_cut(self):
+        path = CLIPS / "wipe.mp4"
+        info = fixture.make_wipe(path)
+        report, _, _ = sr.analyse(path, transcribe=False)
+        self.assertEqual(len(report["shots"]["cuts"]), 1, report["shots"]["cuts"])
+        self.assertAlmostEqual(report["shots"]["cuts"][0], info["cuts"][0], delta=.35)
+        self.assertEqual(report["transitions"]["counts"], {"wipe": 1})
+        self.assertEqual(report["camera"]["per_shot"], ["still", "still"], "a wipe is not a camera move")
+        fields, _, limits = sr.map_fields(report)
+        self.assertEqual(fields["scenes"]["transitions"], ["cut", "wipe"])
+        self.assertEqual(limits, [], "the renderer has wipes")
+        # The colour detector adds only what the scene score missed: a hard cut is never counted twice.
+        self.assertEqual(sr.merge_cuts([2.0, 4.5], [1.7, 4.4, 7.0], 9.0), [2.0, 4.5, 7.0])
+
     def test_not_a_video(self):
         bad = CLIPS / "note.mp4"
         bad.write_text("not a video", encoding="utf-8")
@@ -451,6 +465,62 @@ class Scorecard(Accounts):
             out = self.call("style_sample", {"pack_id": meta["id"], "version": 1})
         self.assertIn("2 of 4 measures came close", text_of(out))
         self.assertEqual(store.get(meta["id"])["versions"][0]["sample"]["scorecard"]["of"], 4, "the scorecard is kept on the pack")
+
+
+class Pacing(unittest.TestCase):
+    """The sample follows its pack's pacing: shot lengths cut the script, words a second set the narrator's speed."""
+    @classmethod
+    def setUpClass(cls):
+        cls.cast = [{"character": cs.create(cs.starter_flat(f, name=f"Pace {f}"))["id"], "version": 1} for f in ("round", "square")]
+
+    def pack(self, **changes):
+        return store.validate({**store.STARTER, "characters": self.cast, **changes})
+
+    def test_a_pack_that_fits_keeps_its_script(self):
+        data = self.pack()
+        beats = style_pack_sample.beats(data)
+        self.assertEqual([b["id"] for b in beats], ["hook", "closer", "tilt", "toward", "days", "winter", "end"], "the starter's sample is unchanged")
+        self.assertEqual(style_pack_sample.narrator_speed(data), 1)
+        self.assertNotIn("speed", style_pack_sample.project_options(data, "c" * 12, 1)["narration"])
+
+    def test_short_shots_cut_the_script_and_speed_the_narrator(self):
+        data = self.pack(pacing={"words_per_second": 3.45, "shot_seconds": [1.6, 2.4], "hook_seconds": 2.5}, voice={"speed": 1.33})
+        speed = style_pack_sample.narrator_speed(data)
+        self.assertEqual(speed, 1.33)
+        beats = style_pack_sample.beats(data)
+        spoken = [b for b in beats if b.get("say")]
+        self.assertGreater(len(spoken), 9)
+        self.assertTrue(style_pack_sample.fits(beats, data))
+        self.assertEqual(" ".join(b["say"] for b in spoken).split(),
+                         " ".join(b["say"] for b in style_pack_sample.beats(self.pack()) if b.get("say")).split(), "the same words")
+        self.assertEqual(beats[-1]["kind"], "end")
+        self.assertEqual(len({b["id"] for b in beats}), len(beats))
+        options = style_pack_sample.project_options(data, "c" * 12, 1)
+        self.assertEqual(options["narration"]["speed"], 1.33)
+        from core import video_store
+        project = video_store.create("Paced", owner="test", beats=beats, **{k: v for k, v in options.items() if k != "style_pack"})
+        self.assertEqual(video_store.beat_voice(project, project["beats"][0])["speed"], 1.33)
+        self.assertEqual(style_pack_store_rule_strays(project, data), [])
+        # Without a voice speed the pack's words a second set it, inside Kokoro's range.
+        self.assertEqual(style_pack_sample.narrator_speed(self.pack(pacing={"words_per_second": 4})), cs.VOICE_SPEED[1])
+        with self.assertRaisesRegex(ValueError, "narration.speed"):
+            video_store.create("Too fast", look="nordic", owner="test", beats=[{"id": "a", "kind": "title", "text": "Hi", "say": "Hello there."}], narration={"voice": "af_heart", "speed": 2})
+        with self.assertRaisesRegex(ValueError, "voice.speed"):
+            self.pack(voice={"speed": 3})
+        self.assertNotIn("speed", self.pack(voice={"speed": 1})["voice"], "speed 1 is the default and is not stored")
+
+    @unittest.skipUnless(FFMPEG, "FFmpeg is not installed")
+    def test_the_reference_sets_the_voice_speed(self):
+        _, _, report, _, _ = analysed()
+        fields, matched, _ = sr.map_fields(report)
+        if report["audio"]["speech"].get("words_per_second"):
+            self.assertEqual(fields["voice"]["speed"], sr.voice_speed(report))
+            self.assertIn("voice speed", matched)
+
+
+def style_pack_store_rule_strays(project, data):
+    """The render notes' pacing complaints about a sample before it is spoken (its lengths estimated)."""
+    return [n for n in store.rule_notes(project, data) if "keeps shots" in n or "hook" in n]
 
 
 class Shapes(unittest.TestCase):

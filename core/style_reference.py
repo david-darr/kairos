@@ -51,6 +51,7 @@ KEYFRAME_WIDTH = 640
 SCENE_FLOOR = .06               # a frame this different from the last may be part of a change
 SCENE_CUT = .11                # a change whose strongest frame passes this is a cut
 GROUP = .6                     # frames over the floor this close together are one change
+COLOUR_CUT = .35               # share of the colours that changes across a second: a scene change, not a camera move
 MIN_SHOT = .25                 # cuts closer than this to the previous one are flashes, not shots
 TIMEOUT = 300                  # seconds for any one FFmpeg call
 WAIT = 600                     # seconds a second read waits for the first
@@ -212,6 +213,43 @@ def cuts(path, span) -> list[float]:
         t, v = max(group, key=lambda item: item[1])
         if v >= SCENE_CUT and MIN_SHOT <= t <= span - MIN_SHOT / 2 and (not out or t - out[-1] >= MIN_SHOT):
             out.append(round(t, 3))
+    return out
+
+
+def _histogram(frame) -> np.ndarray:
+    """A coarse colour histogram (4 levels a channel), as shares."""
+    q = (frame.reshape(-1, 3) // 64).astype(int)
+    counts = np.bincount(q[:, 0] * 16 + q[:, 1] * 4 + q[:, 2], minlength=64)
+    return counts / max(1, counts.sum())
+
+
+def colour_cuts(stream) -> list[float]:
+    """Changes of scene the scene score can miss: a slow wipe or fade between flat colours changes every frame only a
+    little, but the colours a second apart differ. A pan or a moving figure keeps its colours, so it is not counted."""
+    if len(stream) < 3:
+        return []
+    hist = np.stack([_histogram(f) for f in stream])
+    k = max(1, SAMPLE_FPS // 2)
+    change = np.zeros(len(stream))
+    for i in range(k, len(stream) - k):
+        change[i] = np.abs(hist[i + k] - hist[i - k]).sum() / 2
+    out, start = [], None
+    for i, value in enumerate(list(change) + [0.]):
+        if value >= COLOUR_CUT and start is None:
+            start = i
+        elif value < COLOUR_CUT and start is not None:
+            out.append(round((start + i - 1) / 2 / SAMPLE_FPS, 3))      # the middle of the change
+            start = None
+    return out
+
+
+def merge_cuts(scene, colour, span) -> list[float]:
+    """The scene score's cuts (exact to the frame) plus the colour changes it missed (none within a second of one)."""
+    extra = [t for t in colour if all(abs(t - c) > 1. for c in scene) and MIN_SHOT <= t <= span - MIN_SHOT / 2]
+    out = []
+    for t in sorted(scene + extra):
+        if not out or t - out[-1] >= MIN_SHOT:
+            out.append(t)
     return out
 
 
@@ -408,7 +446,9 @@ def transitions(stream, cut_times) -> list[dict]:
         kind = "cut"
         before = grey[max(0, i - 2)], grey[max(0, i - 1)]
         dx, dy, strength = _shift(*before)
-        if abs(dx) >= 6 or abs(dy) >= 4:
+        if raised >= 3 and _wipes(grey, lo, hi):
+            kind = "wipe"
+        elif abs(dx) >= 6 or abs(dy) >= 4:
             kind = "whip"
         elif raised >= 4:
             kind = "dissolve"
@@ -416,6 +456,22 @@ def transitions(stream, cut_times) -> list[dict]:
             kind = "zoom"
         out.append({"at": t, "kind": kind})
     return out
+
+
+def _wipes(grey, lo, hi) -> bool:
+    """Whether a change sweeps across the frame: the share of columns (or rows) already changed from the first frame
+    grows step by step, where a dissolve changes every column a little at once."""
+    first, last = grey[max(0, lo - 1)], grey[min(len(grey) - 1, hi)]
+    moved = np.abs(last - first) > 12
+    if moved.mean() < .3:
+        return False
+    for axis in (0, 1):
+        shares = [float(((np.abs(grey[j] - first) > 12) & moved).any(axis=axis).mean()) for j in range(lo, hi + 1)]
+        steps = [b - a for a, b in zip(shares, shares[1:])]
+        partial = [s for s in shares if .1 < s < .9]
+        if partial and all(s >= -.02 for s in steps):
+            return True
+    return False
 
 
 def captions(images) -> dict:
@@ -511,10 +567,10 @@ def analyse(path, transcribe=True) -> dict:
     span = min(info["seconds"], MAX_SECONDS)
     if span < .5:
         raise ReferenceError("The video is shorter than half a second.")
-    cut_times = cuts(path, span)
+    stream = frames(path, span)
+    cut_times = merge_cuts(cuts(path, span), colour_cuts(stream), span)
     bounds = [0.] + cut_times + [round(span, 3)]
     lengths = [round(b - a, 3) for a, b in zip(bounds, bounds[1:])]
-    stream = frames(path, span)
     times = keyframe_times(bounds)
     images = [keyframe(path, t) for t in times]
     images = [raw for raw in images if raw.startswith(b"\xff\xd8")]
@@ -685,7 +741,7 @@ def map_fields(report) -> tuple[dict, list[str], list[str]]:
         limits.append(f"Captions at the {placement} of the frame: Kairos burns captions in at the bottom.")
     cams = [c for c in ("still", "push", "pull", "pan", "shake") if report["camera"]["counts"].get(c)]
     kinds = report["transitions"]["counts"]
-    moves = ["cut"] + [k for k in ("whip", "zoom") if kinds.get(k)]
+    moves = ["cut"] + [k for k in ("whip", "zoom", "wipe") if kinds.get(k)]
     fields["scenes"] = {"cameras": list(dict.fromkeys(["still"] + cams)), "transitions": moves}
     matched += ["camera moves", "transitions"]
     if kinds.get("dissolve"):
@@ -701,6 +757,10 @@ def map_fields(report) -> tuple[dict, list[str], list[str]]:
         fields["music"] = {"mood": "calm", "volume": 0}
         fields["captions"]["on"] = placement != "none"
         matched.append("no sound")
+    speed = voice_speed(report)
+    if speed:
+        fields["voice"] = {"speed": speed}
+        matched.append("voice speed")
     if report["look"].get("drawn") is False:
         limits.append("Photo or filmed footage: every frame here is drawn in code, so the footage itself cannot be matched, only its pacing and palette.")
     return fields, list(dict.fromkeys(matched)), limits

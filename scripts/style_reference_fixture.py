@@ -65,6 +65,31 @@ def frame(t: float, captions: bool = True) -> Image.Image:
     return im
 
 
+def make_wipe(out: Path) -> dict:
+    """Six seconds of two flat scenes joined by a slow wipe (0.8 s, left to right, from 2.6 s): no frame differs much
+    from the one before, so only the colours a second apart show the change."""
+    from core import ffmpeg_tools
+    a, b = (63, 123, 200), (239, 138, 60)
+    argv = [ffmpeg_tools.find(), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", str(out)]
+    proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    for n in range(6 * FPS):
+        t = n / FPS
+        edge = int(W * min(1, max(0, (t - 2.6) / .8)))
+        im = Image.new("RGB", (W, H), a)
+        d = ImageDraw.Draw(im)
+        d.rectangle([0, int(H * .62), W, H], fill=(91, 179, 106))
+        if edge:
+            d.rectangle([0, 0, edge, H], fill=b)
+            d.rectangle([0, int(H * .62), edge, H], fill=(242, 230, 200))
+        proc.stdin.write(im.tobytes())
+    proc.stdin.close()
+    if proc.wait(timeout=120):
+        raise RuntimeError(proc.stderr.read().decode("utf-8", "replace"))
+    proc.stderr.close()
+    return {"cuts": (3.0,), "wipe": (2.6, 3.4)}
+
+
 def voice_wav(path: Path) -> bool:
     """The line spoken by Windows' own synthesizer into a WAV, or False when it is not available."""
     script = ("Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate = 1; "
