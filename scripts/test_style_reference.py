@@ -404,15 +404,22 @@ class Proposing(Accounts):
 
     def test_exact_needs_the_persons_ask_and_says_the_notice_once(self):
         ref, _ = self.reference()
-        refused = self.call("style_propose", {"brief": "Like this.", "reference": ref, "match": "exact"})
-        self.assertTrue(refused.startswith("Not run: match exact is only for"), refused)
-        refused = self.call("style_propose", {"brief": "Like this.", "reference": ref, "match": "exact", "asked": "make it nice"})
-        self.assertTrue(refused.startswith("Not run"), refused)
-        # In a chat, the quoted words must be the person's own from that chat.
-        chat = {"messages": [{"role": "user", "content": "Here is a video, make something calm."}]}
+        # Security review (2026-11-14): only the person's own messages authorize exact. With none readable, a model's
+        # quote is not enough and the style is made inspired; a negated ask ("do not match it exactly") is not an ask.
+        down = self.call("style_propose", {"brief": "Like this.", "reference": ref, "match": "exact", "asked": "match it exactly",
+                                           "name": "Fabricated exact"})
+        self.assertIn("Made inspired, not exact", down)
+        self.assertNotIn(sr.EXACT_NOTICE, down)
+        self.assertEqual(next(m for m in store.list_all() if m["name"] == "Fabricated exact")["origin"]["reference"]["match"], "inspired")
+        chat = {"messages": [{"role": "user", "content": "Here is a video. Do not match it exactly, and I don't want the same characters."}]}
         with patch("core.session_manager.session_manager.get_session", return_value=chat):
-            refused = self.call("style_propose", {"brief": "Like this.", "reference": ref, "match": "exact", "asked": "match it exactly"})
-        self.assertIn("quote the person's own words", refused)
+            down = self.call("style_propose", {"brief": "Like this.", "reference": ref, "match": "exact", "asked": "match it exactly",
+                                               "name": "Negated exact"})
+        self.assertIn("has not asked", down)
+        self.assertEqual(next(m for m in store.list_all() if m["name"] == "Negated exact")["origin"]["reference"]["match"], "inspired")
+        for text, want in (("Please match it exactly.", True), ("do not match it exactly", False), ("No need to copy it, just the vibe", False),
+                           ("Recreate it 1:1 please", True), ("make it look nice", False)):
+            self.assertIs(sr.affirmative_exact(text), want, text)
         chat["messages"].append({"role": "user", "content": "Please match it exactly, the same characters 1 to 1."})
         with patch("core.session_manager.session_manager.get_session", return_value=chat):
             out = self.call("style_propose", {"brief": "Match the reference exactly.", "reference": ref, "match": "exact",
@@ -474,7 +481,7 @@ class Proposing(Accounts):
                                 agent_id="bot-producer")
         self.assertIn("is a draft", out)
         self.assertIn(f"Made from reference {ref} (inspired)", out)
-        self.assertIn("Not run", refused)
+        self.assertIn("Made inspired, not exact", refused, "a bot run with no message from the person stays inspired")
         meta = next(m for m in store.list_all() if m["name"] == "Team clouds")
         self.assertEqual(meta["origin"]["kind"], "reference")
 

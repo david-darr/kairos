@@ -656,7 +656,7 @@ async def _style_propose(args, ctx):
     for design in args.get("cast") or []:
         if isinstance(design, dict) and str(design.get("name", "")).strip().lower() in taken:
             raise ValueError("cast: a design's name belongs to a source channel on a format card; give it our own name.")
-    match = reference_match(args, ctx)
+    match, downgraded = reference_match(args, ctx)
     meta, found = style_pack_brief.propose(fields, args.get("brief") or "", args.get("cast"), args.get("cannot_match"),
                                            pack_id=args.get("pack_id"), duplicate_of=args.get("duplicate_of"),
                                            note=args.get("note", ""), by="model", reference=args.get("reference"), match=match,
@@ -664,11 +664,12 @@ async def _style_propose(args, ctx):
     v = style_pack_store.latest(meta)["version"]
     return _safe(ctx, _style_line(meta) + f"\nVersion {v} is a draft. Run style_sample with pack_id {meta['id']} and version {v} to send "
                       "its character sheets and render its sample for the person's approval." + style_pack_brief.limits_text(found)
-                 + reference_text(meta, v))
+                 + reference_text(meta, v) + downgraded)
 
 
-def reference_match(args, ctx) -> str:
-    """The match level a propose call may use: exact only when the person asked for it (their words, from this chat)."""
+def reference_match(args, ctx) -> tuple[str, str]:
+    """(the match level a propose call uses, a note when exact was asked for but not allowed). Exact only when the
+    person's own message in this chat asks for it; otherwise the style is made inspired and the note says why."""
     from core import style_reference
     match = args.get("match") or "inspired"
     if match not in style_reference.MATCHES:
@@ -678,8 +679,8 @@ def reference_match(args, ctx) -> str:
             raise ValueError("match: exact needs a reference (style_reference first).")
         problem = style_reference.exact_problem(ctx.session_id, args.get("asked"))
         if problem:
-            raise ValueError(problem)
-    return match
+            return "inspired", f"\nMade inspired, not exact: {problem} Tell the person; they can ask for an exact match in their own words."
+    return match, ""
 
 
 def reference_text(meta, version) -> str:

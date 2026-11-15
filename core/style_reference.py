@@ -936,20 +936,35 @@ EXACT_NOTICE = ("A plain note before you use this: matching another creator's ch
                 "is your call.")
 
 
-def exact_problem(session_id, asked) -> str | None:
-    """Why an exact match may not be made, or None. The person's own words asking for it (`asked`) must say so (exact,
-    1 to 1, the same characters, match it...) and, in a chat, be in one of their recent messages there."""
-    text = " ".join(str(asked or "").split())
-    if not text or not EXACT_ASK.search(text):
-        return ("match exact is only for when the person asks to match the reference exactly or closely; quote their words in "
-                "asked, or use match inspired (the default: the same treatment with original characters).")
+NEGATION = re.compile(r"\b(?:don'?t|do not|doesn'?t|not|never|no need to|without|shouldn'?t|rather than|instead of|"
+                      r"no)\b(?:\W+\w+){0,4}\W*$", re.I)
+
+
+def affirmative_exact(text) -> bool:
+    """Whether a message asks for an exact or close match (an ask that is not negated just before it, as in "do not
+    match it exactly")."""
+    text = " ".join(str(text or "").split())
+    for found in EXACT_ASK.finditer(text):
+        before = re.split(r"[.!?;]", text[:found.start()])[-1]
+        if not NEGATION.search(before):
+            return True
+    return False
+
+
+def exact_problem(session_id, asked=None) -> str | None:
+    """Why an exact match may not be made, or None (security review, 2026-11-14). Only the person's own messages in this
+    chat authorize it: one of their recent ones must ask for an exact or close match without negating it. A model's
+    quote (`asked`) is never enough on its own, and with no readable messages from the person the match is inspired."""
+    said = []
     if session_id:
         try:
             from core.session_manager import session_manager
             session = session_manager.get_session(session_id) or {}
         except Exception:
             session = {}
-        said = [" ".join(str(m.get("content") or "").split()).lower() for m in (session.get("messages") or []) if m.get("role") == "user"][-12:]
-        if said and not any(text.lower() in s for s in said):
-            return "asked: quote the person's own words from this chat that ask for an exact or close match."
+        said = [str(m.get("content") or "") for m in (session.get("messages") or []) if m.get("role") == "user"][-12:]
+    if not said:
+        return "an exact match needs the person's own ask in this chat, and none of their messages can be read here."
+    if not any(affirmative_exact(s) for s in said):
+        return "the person has not asked in this chat to match the reference exactly or closely."
     return None

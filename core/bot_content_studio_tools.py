@@ -635,7 +635,7 @@ def _propose_pack(args, ctx, bot, role):
     from core import video_tools
     fields = {k: args[k] for k in _PACK_KEYS if k in args}
     try:
-        match = video_tools.reference_match(args, ctx)
+        match, downgraded = video_tools.reference_match(args, ctx)
         meta, found = style_pack_brief.propose(fields, args.get("brief") or "", args.get("cast"), args.get("cannot_match"),
                                                pack_id=args.get("pack_id"), duplicate_of=args.get("duplicate_of"),
                                                note=args.get("note", ""), by=bot["name"], reference=args.get("reference"),
@@ -648,7 +648,7 @@ def _propose_pack(args, ctx, bot, role):
     return _data(ctx, "content studio style pack", {**_pack_line(meta), "cannot_match": found}) + (
         f" Version {v} is a draft. Render its sample with content_studio_style_pack_sample (pack_id {meta['id']}, version {v}); "
         "then the person approves or rejects it in Studio > Content > Styles. Tell the Producer it waits for them."
-        + style_pack_brief.limits_text(found) + video_tools.reference_text(meta, v))
+        + style_pack_brief.limits_text(found) + video_tools.reference_text(meta, v) + downgraded)
 
 
 async def _pack_sample(args, ctx, bot, role):
