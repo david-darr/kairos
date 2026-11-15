@@ -383,9 +383,15 @@ def paced(out, data) -> list[dict]:
             chunks[-1] += current
         else:
             chunks.append(current)
-    beats = []
+    beats, n = [], 0
     for i, chunk in enumerate(chunks):
-        beat = copy.deepcopy(scenes[i % len(scenes)])
+        # Each shot its own place where the pack has more than one: the next scene whose setting differs from the last.
+        for _ in range(len(scenes)):
+            pick = scenes[n % len(scenes)]
+            n += 1
+            if not beats or pick["scene"]["setting"] != beats[-1]["scene"]["setting"]:
+                break
+        beat = copy.deepcopy(pick)
         beat.update(id=f"s{i + 1}", say=" ".join(chunk))
         beats.append(beat)
     return beats + [b for b in out if b["kind"] == "end"]

@@ -495,6 +495,8 @@ class Pacing(unittest.TestCase):
                          " ".join(b["say"] for b in style_pack_sample.beats(self.pack()) if b.get("say")).split(), "the same words")
         self.assertEqual(beats[-1]["kind"], "end")
         self.assertEqual(len({b["id"] for b in beats}), len(beats))
+        settings = [b["scene"]["setting"] for b in spoken]
+        self.assertTrue(all(x != y for x, y in zip(settings, settings[1:])), "each shot its own place: " + str(settings))
         options = style_pack_sample.project_options(data, "c" * 12, 1)
         self.assertEqual(options["narration"]["speed"], 1.33)
         from core import video_store
