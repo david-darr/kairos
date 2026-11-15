@@ -398,6 +398,10 @@ class Proposing(Accounts):
             self.assertTrue({"reference", "match", "asked", "seen_text"} <= set(props), name)
             self.assertIn("exact", tool_registry._REGISTRY[name].description)
         self.assertIn("Links are not fetched", spec.description)
+        # Review of the full run: importing core.video_tools first must not loop through the Content Studio tools.
+        fresh = subprocess.run([sys.executable, "-B", "-c", "import core.video_tools"], cwd=ROOT, capture_output=True, text=True,
+                               env={**os.environ, "PYTHONPATH": str(ROOT)})
+        self.assertEqual(fresh.returncode, 0, fresh.stderr[-600:])
 
     def test_the_producer_proposes_from_a_reference(self):
         ref, _ = self.reference()

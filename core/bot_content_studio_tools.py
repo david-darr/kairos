@@ -895,8 +895,8 @@ def _limits_schema():
 
 
 def _reference_schema():
-    from core import video_tools
-    return video_tools.REFERENCE_SCHEMA
+    from core import style_pack_brief
+    return style_pack_brief.REFERENCE_SCHEMA
 
 
 _PACK_SCHEMA = {

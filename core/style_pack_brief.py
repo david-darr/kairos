@@ -333,3 +333,16 @@ CAST_SCHEMA = {
 LIMITS_SCHEMA = {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 200},
                  "description": "Plain sentences naming what the brief or the references ask for that the kits cannot draw "
                                 "(photo-real people, AI images, furnished interiors, effects the renderer lacks); [] when all fits"}
+
+# A reference video's report and how closely to follow it (Reference Video Styles unit 2): style_propose and the Content
+# Studio team's propose tool.
+REFERENCE_SCHEMA = {
+    "reference": {"type": "string", "description": "A reference report id from style_reference: its measured palette, pacing, captions, camera, "
+                                "transitions and sound go under your own fields"},
+    "match": {"type": "string", "enum": ["inspired", "exact"],
+              "description": "inspired (default): the reference's treatment with original characters. exact: only when the person "
+                             "asks to match it exactly, 1 to 1 or closely; the cast follows the reference as closely as the kits draw"},
+    "asked": {"type": "string", "maxLength": 500, "description": "For match exact: the person's own words asking for an exact or close match, quoted from this chat"},
+    "seen_text": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 120},
+                  "description": "Names, logos, watermarks, channel marks and on-screen text you read in the reference's keyframes, so "
+                                 "Kairos keeps every one of them out of the style"}}
