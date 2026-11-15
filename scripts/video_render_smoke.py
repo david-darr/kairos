@@ -37,6 +37,13 @@ renders and checks their classic block sheets through the worker, test-approves 
 pack's sample, a 9:16 Story Short (pure dialogue in each character's own voice, word captions, two sepia flashbacks), with
 core/style_pack_sample.make, three.js. --preview works for it too.
 
+Reference Video Styles (2026-11-14): --reference makes a small reference clip here (scripts/style_reference_fixture.py: our own
+flat shapes, known cuts and colours, a caption, a voice), reads it with core/style_reference.analyse, proposes an exact-match
+pack from it with a flat cast using the new shape fields (core/style_pack_brief.propose, as style_propose does), renders and
+checks the cast's sheets through the worker, test-approves them, makes the pack's sample with core/style_pack_sample.make
+and reports the scorecard against the reference. --speech-models points the speech engine at a whisper model folder (read
+only) so the reference's and the sample's words are heard; without it the sample's pace comes from its script.
+
 Content Studio Editor steps 5 to 7: --motion puts keyframed overlays (a title that slides in, a badge that pops and
 turns, an arrow that blinks), a video clip from a file "uploaded" through the store (a sky gradient FFmpeg makes here,
 standing in for the person's own file) and word captions (the box style; word times aligned from the narration with
@@ -416,6 +423,9 @@ async def main(args):
     from routes import character_routes, design_routes, video_routes
 
     real_voice = bool(args.models)
+    if args.speech_models:
+        from core import video_align
+        video_align.MODEL_DIR = args.speech_models      # read only: the reference's and the sample's words are heard
     if real_voice:
         speech_optional.OPTIONAL_DIR = args.models
         # Word captions use the whisper.cpp model next to Kokoro's folder (speech_models), read only.
@@ -441,6 +451,9 @@ async def main(args):
             raise RuntimeError("Electron's render worker did not connect.")
         spec = PACK_A if args.pack_a else SAMPLE if args.sample else SMOKE
         pack3d = args.pack_b or args.pack_c or args.story
+        reference_pack = await reference_setup(result) if args.reference else None
+        if reference_pack:
+            args.style_pack = True
         if args.style_pack or args.long_form or pack3d:
             spec = {"aspects": [style_pack_sample.ASPECT_STORY if args.story else style_pack_sample.ASPECT], "characters": [], "beats": []}
         starter_id = style_pack_store.STARTER_CLASSIC_ID if args.story else style_pack_store.STARTER_VOXEL_ID if args.pack_c else style_pack_store.STARTER_3D_ID
@@ -475,7 +488,7 @@ async def main(args):
             return
         if args.style_pack or args.long_form or pack3d:
             if not pack3d:
-                pack = style_pack_store.install_starter(by="smoke")
+                pack = reference_pack or style_pack_store.install_starter(by="smoke")
             for entry in style_pack_store.spec(pack["id"], pack_version)["characters"]:
                 meta = await character_sheet.submit(entry["character"], entry["version"])
                 sheets.append({"id": meta["id"], "name": meta["name"], "metrics": character_store.version_of(meta, entry["version"])["metrics"]})
@@ -560,6 +573,11 @@ async def main(args):
                 result["pack"] = {"id": pack["id"], "name": meta["name"], "step": meta["step"], "version": pack_version,
                                   "renderer": style_pack_store.spec(pack["id"], pack_version)["renderer"],
                                   "status": style_pack_store.version_of(meta, pack_version)["status"]}
+                if reference_pack:
+                    sample = style_pack_store.version_of(meta, pack_version)["sample"]
+                    result["reference"]["scorecard"] = sample.get("scorecard")
+                    result["reference"]["scorecard_text"] = style_pack_sample.scorecard_line(sample)
+                    result["reference"]["origin"] = meta.get("origin", {}).get("reference")
             elif args.long_form:
                 job = await long_form_run(project, result)
             else:
@@ -648,6 +666,35 @@ async def main(args):
         os._exit(0 if result["ok"] else 1)
 
 
+REFERENCE_CAST = [
+    {"name": "Nell", "kind": "person", "build": "slim",
+     "outfit": {"skin": "#f2cfb1", "hair": "#2b1d16", "hair_style": "bob", "top": "#ef8a3c", "top_style": "tee", "detail": "#ffffff",
+                "pants": "#34406b", "shoes": "#4a9fd8", "eyes": "#1d1d1d"},
+     "shape": {"head_shape": "round", "head_size": 1.2, "eye_style": "oval", "nose_style": "none", "limb_thickness": .8}},
+    {"name": "Cog", "kind": "robot", "outfit": {"shell": "#e9edf2", "belly": "#7fc4e8", "screen": "#1f2a3d", "glow": "#7ff0d2",
+                                               "joints": "#5d6b80", "feet": "#f2a03d"},
+     "shape": {"head_shape": "dome", "eye_style": "bar", "mouth_style": "grille", "antenna": "twin", "hand_style": "claw"}}]
+
+
+async def reference_setup(result):
+    """--reference: the fixture clip read into a report and an exact-match pack proposed from it, as style_propose does."""
+    from core import style_pack_brief, style_reference
+    from scripts import style_reference_fixture as fixture
+    clip = Path(tempfile.mkdtemp(prefix="reference-clip-")) / "reference.mp4"
+    made = fixture.make(clip)
+    began = time.time()
+    report, images, sheet = await asyncio.to_thread(style_reference.analyse_locked, clip, True)
+    report = style_reference.save(report, images, sheet, by="render smoke")
+    meta, found = style_pack_brief.propose({"name": "Reference clouds", "summary": "Flat people explain clouds, matched to a reference."},
+                                           "Match this clip exactly: the same look and pacing, characters as close as you can.",
+                                           REFERENCE_CAST, [], by="render smoke", reference=report["id"], match="exact")
+    result["reference"] = {"id": report["id"], "voice": made["voice"], "analyse_seconds": round(time.time() - began, 1),
+                           "cuts": report["shots"]["cuts"], "camera": report["camera"]["per_shot"], "captions": report["captions"]["placement"],
+                           "words_per_second": (report["audio"].get("speech") or {}).get("words_per_second"),
+                           "palette": [c["hex"] for c in report["palette"]["colours"]], "cannot_match": found}
+    return meta
+
+
 async def long_form_run(project, result):
     """The long render through the app's own path, with one deliberate stop and resume: the plan is sent and test-approved
     (only the person approves in the app), the render starts, is cancelled halfway into its second chapter, and is
@@ -714,6 +761,8 @@ if __name__ == "__main__":
     parser.add_argument("--motion", action="store_true")
     parser.add_argument("--fps60", action="store_true")
     parser.add_argument("--exports", action="store_true")
+    parser.add_argument("--reference", action="store_true")
+    parser.add_argument("--speech-models", dest="speech_models")
     parsed = parser.parse_args()
     data = tempfile.mkdtemp(prefix="video-render-smoke-")
     os.environ["JARVIS_DATA_DIR"] = data

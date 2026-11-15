@@ -1,5 +1,7 @@
 // A real narrated video render through the app's own render path. Run via run-electron-test.cjs:
-//   node scripts/run-electron-test.cjs video-render-smoke [--sample | --pack-a | --style-pack | --long-form | --pack-b | --pack-c | --story] [--tracks] [--models <kokoro folder>] [--keep <folder>] [--name <stem>]
+//   node scripts/run-electron-test.cjs video-render-smoke [--sample | --pack-a | --style-pack | --long-form | --pack-b | --pack-c | --story | --reference] [--tracks] [--models <kokoro folder>] [--speech-models <whisper folder>] [--keep <folder>] [--name <stem>]
+// --reference (Reference Video Styles) reads a fixture reference clip, proposes an exact-match pack from it with a shaped flat
+// cast, renders the sample and checks its scorecard against the reference.
 // --tracks (Content Studio Editor step 3) puts an overlay track, a shape track and an audio clip over the beats and checks
 // they reach the encoded video and the soundtrack.
 // --long-form renders a 3 to 5 minute chaptered video in the starter pack, stops it in its second chapter and resumes it (up to an hour).
@@ -60,8 +62,9 @@ app.whenReady().then(async () => {
   if (args.includes('--story')) py.push('--story');
   if (args.includes('--preview')) py.push('--preview');
   if (args.includes('--tracks')) py.push('--tracks');
+  if (args.includes('--reference')) py.push('--reference');
   for (const name of ['--motion', '--fps60', '--exports']) if (args.includes(name)) py.push(name);
-  for (const name of ['--models', '--keep', '--name', '--renderer']) if (flag(name)) py.push(name, flag(name));
+  for (const name of ['--models', '--keep', '--name', '--renderer', '--speech-models']) if (flag(name)) py.push(name, flag(name));
   backend = spawn(python, py, { cwd: ROOT, env: { ...process.env, KAIROS_RENDER_TOKEN: token }, stdio: 'inherit', windowsHide: true });
   const exited = new Promise(resolve => backend.on('exit', code => resolve(code)));
   const backendUrl = `http://127.0.0.1:${port}`;
@@ -77,7 +80,8 @@ app.whenReady().then(async () => {
   const summary = { seconds: job.seconds, render_seconds: result.render_seconds, real_voice: result.real_voice, loudness: job.loudness,
     narration: job.narration, notes: job.notes, sheets: result.sheets, sheet_match: result.sheet_match, pack: result.pack || null, kept: result.kept || null, long: result.long || null,
     renderer: job.renderer || null, capture_fps: job.capture_fps || null, capture_seconds: job.capture_seconds || null, frames: job.frames || null, fps: job.fps || null,
-    measured: job.measured || null, overlay: result.overlay || null, motion: result.motion || null, exports: result.exports || null };
+    measured: job.measured || null, overlay: result.overlay || null, motion: result.motion || null, exports: result.exports || null,
+    reference: result.reference || null };
   console.log(JSON.stringify(summary, null, 2));
   if (args.includes('--preview')) return finish(0, 'Preview frames kept in ' + result.kept);
   if (!job.narration || !job.narration.lines) return finish(1, 'The render has no narration track.');
@@ -100,6 +104,17 @@ app.whenReady().then(async () => {
     const strays = (job.notes || []).filter(n => /pack (does not use|keeps shots)|outside the .* pack|opening beat runs past/.test(n));
     if (strays.length) return finish(1, 'The sample strays from its own pack: ' + strays.join(' '));
     if (!(job.seconds >= 20 && job.seconds <= 30)) return finish(1, `The sample runs ${job.seconds} s, outside 20 to 30 s.`);
+  }
+  // A reference pack: read from the fixture (its cuts, its pan and its bottom caption), made as an exact match with the rights
+  // notice recorded, its shaped cast's sheets passed their checks, and the sample came back with a scorecard of four measures.
+  if (args.includes('--reference')) {
+    const r = result.reference || {};
+    if (!r.cuts || r.cuts.length !== 3 || r.captions !== 'bottom' || !(r.camera || []).includes('pan')) return finish(1, 'The reference clip was misread: ' + JSON.stringify(r));
+    if (!r.origin || r.origin.match !== 'exact' || !r.origin.notice) return finish(1, 'The pack does not record its exact reference: ' + JSON.stringify(r.origin));
+    const card = r.scorecard || {};
+    if (card.error || (card.rows || []).length !== 4) return finish(1, 'The sample has no scorecard: ' + JSON.stringify(card));
+    if (!(card.rows.find(x => x.measure === 'caption placement') || {}).close) return finish(1, 'The sample\'s captions are not where the reference has them.');
+    console.log(r.scorecard_text);
   }
   // Pack B: the 3D sheet passed its own checks, the sample went to the person, it is 20 to 30 s, and it rendered with the
   // renderer asked for (Blender only when installed; otherwise three.js with a plain note).
