@@ -64,6 +64,12 @@ def _ready(voice):
     return kokoro_voice
 
 
+# Kokoro's own pace at speed 1, in words a second: 3.38 measured on the starter pack's sample in af_heart (2026-11-14,
+# six lines, 60 words in 17.7 s of speech). The style samples cut and time their shots with it, and a reference's pace
+# becomes a voice speed against it; the render smoke's stand-in voice speaks at it so its timing matches the real voice.
+KOKORO_PACE = 3.4
+
+
 def speak(say, voice, synthesize=None, speed=1.):
     """(int16 samples at 24 kHz, parts) for one line; parts are [start, end, text] in seconds from the line start."""
     if synthesize is None:

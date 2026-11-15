@@ -35,6 +35,7 @@ import re
 import shutil
 
 from core import character_sheet, character_store, style_pack_store, video_render, video_store
+from core.video_narration import KOKORO_PACE      # words a second Kokoro speaks at speed 1, measured
 
 ASPECT = "16:9"
 TITLE = "Why summer is warm"
@@ -342,14 +343,11 @@ def beats(data) -> list[dict]:
 
 # -- the pack's pacing (Reference Video Styles): the sample's shots follow the pack's shot lengths and speech pace ------
 
-KOKORO_PACE = 2.6        # words a second Kokoro speaks at speed 1 (core/video_store.estimate)
-
-
 def narrator_speed(data) -> float:
-    """The narrator's speed for a pack's sample: the pack's own voice speed, else its words a second over Kokoro's pace."""
+    """The narrator's speed for a pack's sample: the pack's own voice speed (a reference sets it from its measured pace),
+    else Kokoro's own pace (1), as every sample before voice speeds."""
     low, high = character_store.VOICE_SPEED
-    wanted = data["voice"].get("speed") or data["pacing"]["words_per_second"] / KOKORO_PACE
-    return round(max(low, min(high, wanted)), 3)
+    return round(max(low, min(high, data["voice"].get("speed") or 1.)), 3)
 
 
 def _shot(words, speed) -> float:

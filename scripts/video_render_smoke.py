@@ -396,13 +396,15 @@ def overlay_frame(path, t, box, keep=None):
 
 
 def tone_voice():
-    """A stand-in for Kokoro when its model is not on this machine: a soft tone as long as the words."""
+    """A stand-in for Kokoro when its model is not on this machine: a soft tone as long as the words take Kokoro to say
+    (core/video_narration.KOKORO_PACE, measured), so sample lengths match the real voice."""
+    from core.video_narration import KOKORO_PACE
     import numpy as np
 
     class Fake:
         @staticmethod
         def synthesize(text, voice, speed=1.):
-            seconds = max(.4, len(text.split()) / (2.6 * speed))
+            seconds = max(.4, len(text.split()) / (KOKORO_PACE * speed))
             t = np.arange(int(seconds * 24000)) / 24000
             wave = np.sin(2 * np.pi * 180 * t) * np.minimum(1, t / .05) * np.minimum(1, (seconds - t) / .05) * .3
             return (wave * 32767).astype("<i2").tobytes()

@@ -767,9 +767,10 @@ def map_fields(report) -> tuple[dict, list[str], list[str]]:
 
 
 def voice_speed(report):
-    """The Kokoro speed a character voice would need to talk at the reference's pace (2.6 words a second is speed 1)."""
+    """The Kokoro speed a voice needs to talk at the reference's pace (core/video_narration.KOKORO_PACE is speed 1)."""
+    from core.video_narration import KOKORO_PACE
     wps = ((report["audio"].get("speech") or {}).get("words_per_second"))
-    return round(max(.8, min(1.35, wps / 2.6)), 2) if wps else None
+    return round(max(.8, min(1.35, wps / KOKORO_PACE)), 2) if wps else None
 
 
 # -- the guardrails: nothing of the reference's own carried into a pack --------------------------------------------------

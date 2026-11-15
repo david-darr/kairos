@@ -511,8 +511,11 @@ class Pacing(unittest.TestCase):
         project = video_store.create("Paced", owner="test", beats=beats, **{k: v for k, v in options.items() if k != "style_pack"})
         self.assertEqual(video_store.beat_voice(project, project["beats"][0])["speed"], 1.33)
         self.assertLessEqual(len(style_pack_store_rule_strays(project, data)), 2, "only the one-clause shots run long")
-        # Without a voice speed the pack's words a second set it, inside Kokoro's range.
-        self.assertEqual(style_pack_sample.narrator_speed(self.pack(pacing={"words_per_second": 4})), cs.VOICE_SPEED[1])
+        # Without a voice speed the narrator keeps Kokoro's own pace; a speed is kept inside Kokoro's range.
+        self.assertEqual(style_pack_sample.narrator_speed(self.pack(pacing={"words_per_second": 4})), 1)
+        from core import video_narration
+        self.assertEqual(sr.voice_speed({"audio": {"speech": {"words_per_second": video_narration.KOKORO_PACE}}}), 1)
+        self.assertEqual(sr.voice_speed({"audio": {"speech": {"words_per_second": 9}}}), cs.VOICE_SPEED[1])
         with self.assertRaisesRegex(ValueError, "narration.speed"):
             video_store.create("Too fast", look="nordic", owner="test", beats=[{"id": "a", "kind": "title", "text": "Hi", "say": "Hello there."}], narration={"voice": "af_heart", "speed": 2})
         with self.assertRaisesRegex(ValueError, "voice.speed"):
