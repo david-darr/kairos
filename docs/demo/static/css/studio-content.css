@@ -95,6 +95,9 @@
   .sc-dialog-panel input, .sc-dialog-panel select, .sc-dialog-panel textarea, .sc-dialog-panel .btn { min-height: 44px; }
   .sc .set-row-control > select, .sc .set-row-control > input:not([type=file]) { min-height: 44px; }
   .sc [data-youtube] .set-row-control > select { width: 100%; }
+  /* A style or character card's tools (Edit, Duplicate, Export, Share, Delete) go under its name and wrap. */
+  .sc :is(.sc-style-pack, .sc-character, .sc-trash) > .set-section-head { flex-direction: column; align-items: stretch; }
+  .sc :is(.sc-style-pack, .sc-character, .sc-trash) .set-section-actions { flex-wrap: wrap; flex-shrink: 1; }
 }
 @media (prefers-reduced-motion: reduce) { .sc * { transition: none; animation: none; } }
 

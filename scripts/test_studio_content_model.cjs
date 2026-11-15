@@ -206,6 +206,12 @@ const { pathToFileURL } = require('node:url');
   assert.deepEqual(M.exactRequests({ versions: [{ version: 1, exact_request: { status: 'pending' } }, { version: 2, exact_request: { status: 'granted' } }, { version: 3 }] }).map(v => v.version), [1]);
   assert.equal(M.exactGrantText({ by: 'david', surface: 'phone', version: 2, from_version: 1 }), 'Exact match chosen by david on the iPhone for version 2 (from version 1).');
   assert.equal(M.exactGrantText(null), '');
+  // Recently deleted: days left to restore, the rows of one kind, and the styles a style in use can switch to.
+  assert.match(M.trashText({ days_left: 30, deleted_at: 1763200000 }), /^Deleted .+\. 30 days left to restore it\.$/);
+  assert.equal(M.trashText({ days_left: 1 }), '1 day left to restore it.');
+  assert.equal(M.trashText({ days_left: 0 }), 'Removed for good at the next sweep.');
+  assert.deepEqual(M.trashOf([{ kind: 'character', id: 'a' }, { kind: 'style_pack', id: 'b' }], 'style_pack').map(i => i.id), ['b']);
+  assert.deepEqual(M.switchTargets([{ id: 'motion-type', name: 'Motion type' }, { id: 'cccccccccccc', name: 'Night' }], 'cccccccccccc'), [['motion-type', 'Motion type']]);
   assert.ok(!/—/.test(M.referenceText({ match: 'inspired', matched: [] })), 'no em-dashes');
 
   // Style packs: status pills by sample progress, what channels can do with a pack, its origin, facts and channel options.

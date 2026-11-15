@@ -20,6 +20,10 @@ import { ICONS } from './icons.js';
 // Styles lists the account's own style packs (routes/style_pack_routes.py): make one from a written brief, duplicate one,
 // add the starter pack or import a pack file; edit the brief (a new version), render its sample, export it, share it, and
 // approve or reject it. A pack waiting for you is also in Approvals. Channels pick their pack in Look.
+// Delete (Delete Characters and Styles, 2026-11-15): a character or style card's Delete asks the backend first
+// (routes/content_trash_routes.py); one in use shows where, and a style offers to switch those uses to another style; else
+// the desktop shell prompts natively naming it and moves it to the account's trash (electron/content-trash.js). Recently
+// deleted, under Characters and under Styles, restores an item for 30 days; after that it is removed for good.
 // Long videos (Video Styles unit 4): a long video's shot plan waits in Approvals before it renders (approved at
 // /api/videos/<id>/plan); a YouTube channel sets its long videos a week in Look (one by default); an approval card shows the
 // chapter list that goes into the YouTube description.
@@ -34,6 +38,7 @@ import { ICONS } from './icons.js';
 const BASE = '/api/content-studio';
 const CHARACTERS = '/api/characters';
 const STYLES = '/api/style-packs';
+const TRASH = '/api/content-trash';
 const sendTo = (path, body = {}) => api(path, { method: 'POST', body: JSON.stringify(body), toast: false });
 const get = path => api(BASE + path);
 const send = (path, body = {}) => api(BASE + path, { method: 'POST', body: JSON.stringify(body), toast: false });
@@ -1064,6 +1069,74 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     return node;
   }
 
+  // -- deleting and restoring (core/content_trash.py) -------------------------------------------------------
+
+  // The page only asks for a one-time code; the desktop shell shows its own prompt naming the item and acts with its
+  // secret. In a plain browser (no shell) it says where to do it instead.
+  async function trashAct(body) {
+    let asked;
+    try { asked = await sendTo(`${TRASH}/ask`, body); } catch (error) { toast(M.loadFailure(error), 'error'); return null; }
+    if (!asked.nonce) return { refused: asked };
+    const shell = window.jarvis?.contentTrash;
+    if (!shell) { toast('Delete and restore in Studio in the Kairos desktop app or the iPhone app.'); return null; }
+    const done = await shell.act({ nonce: asked.nonce });
+    clearSharedReads();   // the shell changed things outside api(), so the next read must not reuse a cached one
+    if (!done?.ok) {
+      if (done?.uses?.length) return { refused: { ...asked, uses: done.uses, switchable: body.kind === 'style_pack' } };
+      if (!done?.cancelled) toast(done?.message || 'That did not work.', 'error');
+      return null;
+    }
+    return { done: done.result || {}, asked };
+  }
+
+  async function deleteItem(kind, item) {
+    const out = await trashAct({ action: 'delete', kind, id: item.id });
+    if (out?.refused) { inUseDialog(kind, item, out.refused); return; }
+    if (!out) return;
+    toast(`${item.name} moved to Recently deleted. You can restore it there for 30 days.`);
+    await reload();
+  }
+
+  // Where an item is still used; a style can switch those uses to another style and be deleted in one step.
+  function inUseDialog(kind, item, refused) {
+    const what = kind === 'character' ? 'character' : 'style';
+    const list = el('ul', { class: 'sc-problems', 'data-in-use': item.id }, (refused.uses || []).map(u => el('li', { text: u.label })));
+    const parts = [note(`The ${what} ${item.name} is still used here, so it was not deleted.`), list];
+    let footer = el('div', {}, [btn('Close', () => dialog.close(), 'quiet')]);
+    const targets = kind === 'style_pack' && refused.switchable ? M.switchTargets(data.styles?.available, item.id) : [];
+    if (targets.length) {
+      const to = selectOf('Switch to', targets, targets[0][0]);
+      parts.push(note('Posted posts and rendered videos keep their style. Everything else listed switches.'), group({}, [row({ title: 'Switch to', control: to })]));
+      footer = el('div', {}, [btn('Switch and delete', async () => {
+        const out = await trashAct({ action: 'switch', kind: 'style_pack', id: item.id, to: to.value });
+        if (!out?.done) { if (out?.refused) toast('It is still in use. Reload and try again.', 'error'); return; }
+        dialog.close(); toast(`Switched to ${out.asked.to_name} and moved ${item.name} to Recently deleted.`); await reload();
+      }, 'danger', { 'aria-label': `Switch the uses of ${item.name} and delete it` })]);
+    } else if (kind === 'character') {
+      parts.push(note('Take it out of those styles and videos first. A rendered video keeps its files and does not count.'));
+    }
+    const dialog = openPanelDialog({ title: `${item.name} is in use`, body: el('div', { class: 'sc-dialog' }, parts), footer, className: 'sc-dialog-panel' });
+  }
+
+  // Recently deleted for one kind: each item with its days left and Restore; Remove expired now when something is past 30 days.
+  async function trashGroup(kind) {
+    let items = [];
+    try { items = M.trashOf((await api(TRASH)).items, kind); } catch { return null; }
+    if (!items.length) return null;
+    const rows = items.map(item => row({ title: item.name, description: M.trashText(item), attrs: { 'data-trash-item': item.id },
+      control: btn('Restore', async () => {
+        const out = await trashAct({ action: 'restore', kind, id: item.id });
+        if (!out?.done) return;
+        toast(out.done.message || `Restored ${item.name}.`); await reload();
+      }, '', { 'aria-label': `Restore ${item.name}` }) }));
+    const actions = items.some(item => !item.days_left) ? [btn('Remove expired now', async () => {
+      const out = await trashAct({ action: 'purge' });
+      if (!out?.done) return;
+      toast('Removed what was past 30 days.'); await reload();
+    }, 'quiet danger')] : [];
+    return group({ title: 'Recently deleted', description: 'Restore within 30 days. After that it is removed for good.', cls: 'sc-trash', actions }, rows);
+  }
+
   // -- characters (Pack A) -------------------------------------------------------------------------
 
   // A sheet waiting for the person: the picture, then Approve or Reject with a note.
@@ -1161,8 +1234,11 @@ export async function mountContent(host, { signal, openVideos } = {}) {
           control: controls, below, attrs: { 'data-character-version': `${character.id}-${v.version}` } });
       });
       out.push(group({ title: character.name, description: `${character.family[0].toUpperCase() + character.family.slice(1)} family. ${M.castableText(character)}`, cls: 'sc-character',
-        actions: [btn('New version', () => versionDialog(character), 'quiet', { 'aria-label': `New version of ${character.name}` })] }, rows));
+        actions: [btn('New version', () => versionDialog(character), 'quiet', { 'aria-label': `New version of ${character.name}` }),
+          btn('Delete', () => deleteItem('character', character), 'quiet danger', { 'aria-label': `Delete ${character.name}` })] }, rows));
     }
+    const deleted = await trashGroup('character');
+    if (deleted) out.push(deleted);
     return out;
   }
 
@@ -1364,11 +1440,14 @@ export async function mountContent(host, { signal, openVideos } = {}) {
         btn('Duplicate', () => duplicateDialog(pack), 'quiet', { 'aria-label': `Duplicate ${pack.name}` }),
         el('a', { class: 'btn quiet', href: latest.export_url.replace(/v=\d+$/, `v=${pack.approved_version || latest.version}`), download: '', text: 'Export', 'aria-label': `Export ${pack.name}` })];
       if (pack.approved_version) tools.push(libraryShareButton('style_pack', pack.id, { text: 'Share' }));
+      tools.push(btn('Delete', () => deleteItem('style_pack', pack), 'quiet danger', { 'aria-label': `Delete ${pack.name}` }));
       out.push(group({ title: pack.name, description: [spec?.summary, M.packOriginText(pack.origin), M.packUseText(pack)].filter(Boolean).join(' '), cls: 'sc-style-pack',
         actions: tools }, rows));
     }
     const built = got.built_in.map(p => row({ title: p.name, description: p.note, control: pill(p.available ? 'Available' : 'Not built yet', p.available ? 'ok' : 'muted'), attrs: { 'data-pack': p.id } }));
     out.push(group({ title: 'Built into Kairos', description: 'The engines every pack is drawn by.' }, built));
+    const deleted = await trashGroup('style_pack');
+    if (deleted) out.push(deleted);
     return out;
   }
 

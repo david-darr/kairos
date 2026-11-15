@@ -797,6 +797,20 @@ export function exactGrantText(grant) {
   const where = grant.surface === 'phone' ? 'on the iPhone' : 'on the desktop';
   return `Exact match chosen by ${grant.by} ${where} for version ${grant.version} (from version ${grant.from_version}).`;
 }
+// Recently deleted (core/content_trash.py): what a row says about an item in the trash, and whose trash rows a view shows.
+export function trashText(item) {
+  const left = Number(item?.days_left) || 0;
+  const when = item?.deleted_at ? new Date(item.deleted_at * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+  const rest = left > 0 ? `${left} day${left === 1 ? '' : 's'} left to restore it.` : 'Removed for good at the next sweep.';
+  return (when ? `Deleted ${when}. ` : '') + rest;
+}
+export function trashOf(items, kind) {
+  return (items || []).filter(item => item.kind === kind);
+}
+// The styles a style's uses can switch to before it is deleted: every usable style but itself.
+export function switchTargets(available, packId) {
+  return (available || []).filter(p => p.id !== packId).map(p => [p.id, p.name]);
+}
 // The sample's scorecard against its reference: one line per measure.
 export function scorecardLines(card) {
   if (!card) return [];
