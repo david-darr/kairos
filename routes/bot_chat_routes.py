@@ -18,8 +18,10 @@ router = APIRouter(prefix="/api/bot-chat", tags=["bot-chat"])
 
 
 def _by_hand(request: Request) -> dict:
-    """A send from the desktop marks a turn a person started there (core/mobile_activity.py _quiet_reply)."""
-    return {} if phone_device(request) is not None else {"by_hand": True}
+    """A send from the desktop marks a turn a person started there (core/mobile_activity.py _quiet_reply); one from a
+    paired phone (signed in with its device token) is the person typing on their phone, marked from_phone, so its
+    message counts as theirs (core/bot_chat_store.append_accepted from_person) and its reply always gets a push."""
+    return {"from_phone": True} if phone_device(request) is not None else {"by_hand": True}
 
 
 class Body(BaseModel):

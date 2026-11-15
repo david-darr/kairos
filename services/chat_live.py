@@ -287,7 +287,7 @@ def start(session_id: str, text: str, attachment_ids: list[str], is_admin: bool,
           reference_context: str, references: list[dict], *, user: str = SINGLE_USER,
           request_id: str | None = None, turn_id: str | None = None, accepted_index: int | None = None,
           claimed: bool = False, turn_note: str = "", chunk_filter=None, from_phone: bool = False,
-          by_hand: bool = False) -> dict:
+          by_hand: bool = False, from_person: bool = False) -> dict:
     """Begin a server-owned turn. The Bots admission door (services/bot_chat_service.py)
     passes the pieces it already settled: `turn_id` (its generation), the saved
     message's `accepted_index` (so the turn does not append it again), `claimed`
@@ -309,7 +309,9 @@ def start(session_id: str, text: str, attachment_ids: list[str], is_admin: bool,
            "handoffs": None, "runId": None, "error": None, "revision": 1,
            "provider": (chat_service._resolve_endpoint(session_id) or {}).get("name") or "",
            "waitingSince": time.time(), "providerDetail": None, "_ollama": _ollama_target(session_id),
-           "_agent_id": session.get("agent_id"), "_owner": user, "_filter": chunk_filter}
+           "_agent_id": session.get("agent_id"), "_owner": user, "_filter": chunk_filter,
+           # The person typed it (the live chat route, desktop or paired phone): its saved message is marked from_person.
+           "_from_person": from_person is True}
     _runs[session_id] = run
     if run.get("_agent_id"):
         from core import bot_policy
@@ -384,7 +386,8 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
     try:
         stream = chat_service.stream_message(session_id, run["prompt"], attachment_ids, is_admin,
                                              reference_context, references, claimed=True,
-                                             accepted_index=accepted_index, turn_note=turn_note)
+                                             accepted_index=accepted_index, turn_note=turn_note,
+                                             from_person=run.get("_from_person") is True)
         async with contextlib.aclosing(stream):
             async for item in stream:
                 # Output after a request used to mean it was settled. A Codex

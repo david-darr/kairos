@@ -583,6 +583,27 @@ class PersonMessages(Accounts):
         users = [m for m in session_manager.get_session(session["id"])["messages"] if m["role"] == "user"]
         self.assertEqual([m.get("from_person") for m in users], [True, None])
         self.assertIsNone(sr.exact_problem(session["id"]))
+        # The live chat route (what the app and the iPhone app send through) marks the person's message too.
+        live = session_manager.create_session("Live chat", owner_user="david")
+        with patch.object(chat_service, "_resolve_endpoint", return_value=None):
+            r = client.post("/api/chat/live", json={"session_id": live["id"], "message": "Recreate it 1:1 please."})
+            self.assertEqual(r.status_code, 200, r.text)
+            import time as _time
+            for _ in range(100):
+                users = [m for m in session_manager.get_session(live["id"])["messages"] if m["role"] == "user"]
+                if users:
+                    break
+                _time.sleep(.05)
+        self.assertEqual([m.get("from_person") for m in users], [True])
+        # A paired phone's send to a bot on the bot's own route is the person typing (from_phone), a desktop send by hand;
+        # both mark the message, and automated Bots sends (no flag, a goal step, setup) do not.
+        from routes import bot_chat_routes
+        with patch.object(bot_chat_routes, "phone_device", return_value={"id": "phone-1"}):
+            self.assertEqual(bot_chat_routes._by_hand(None), {"from_phone": True})
+        with patch.object(bot_chat_routes, "phone_device", return_value=None):
+            self.assertEqual(bot_chat_routes._by_hand(None), {"by_hand": True})
+        from services import bot_chat_service
+        self.assertTrue(bot_chat_service._clean_payload({"send_id": "p" * 8, "text": "hi", "mode": None, "from_phone": True})["from_phone"])
         from core import bot_chat_store
         for payload, want in (({"by_hand": True}, True), ({"from_phone": True}, True), ({}, None), ({"by_hand": True, "goal_step": "g1"}, None)):
             index = bot_chat_store.append_accepted(session["id"], {"send_id": "s" * 8, "text": "hi", "mode": None, **payload})
