@@ -464,7 +464,11 @@ class Proposing(Accounts):
         self.assertIn("has not asked", down)
         self.assertEqual(next(m for m in store.list_all() if m["name"] == "Negated exact")["origin"]["reference"]["match"], "inspired")
         for text, want in (("Please match it exactly.", True), ("do not match it exactly", False), ("No need to copy it, just the vibe", False),
-                           ("Recreate it 1:1 please", True), ("make it look nice", False)):
+                           ("Recreate it 1:1 please", True), ("make it look nice", False),
+                           # Second review (2026-11-14): curly apostrophes, long asides, a late "No", full-width letters.
+                           ("Don’t match it exactly", False), ("Do not, under any circumstances whatsoever, match it exactly", False),
+                           ("Match it exactly? No.", False), ("I never said to match it exactly", False),
+                           ("Ｍａｔｃｈ it exactly", True), ("Please make the same characters as the video.", True)):
             self.assertIs(sr.affirmative_exact(text), want, text)
         chat["messages"].append({"role": "user", "content": "Please match it exactly, the same characters 1 to 1."})
         with patch("core.session_manager.session_manager.get_session", return_value=chat):

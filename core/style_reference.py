@@ -1043,17 +1043,29 @@ EXACT_NOTICE = ("A plain note before you use this: matching another creator's ch
                 "is your call.")
 
 
-NEGATION = re.compile(r"\b(?:don'?t|do not|doesn'?t|not|never|no need to|without|shouldn'?t|rather than|instead of|"
-                      r"no)\b(?:\W+\w+){0,4}\W*$", re.I)
+# Words that turn a request around anywhere in its sentence (second review, 2026-11-14): a negation is looked for in the
+# whole sentence that holds the ask, before or after it, so a long aside ("Do not, under any circumstances whatsoever,
+# match it exactly") or a late one ("match it exactly? No.") is caught; when in doubt the style stays inspired.
+NEGATION = re.compile(r"\b(?:don't|dont|do not|doesn't|does not|didn't|not|never|no|nope|without|shouldn't|should not|"
+                      r"mustn't|must not|can't|cannot|won't|wouldn't|avoid|stop|instead|rather|neither|nor|except|"
+                      r"unlike|different|differently|less)\b", re.I)
+_QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u02bc": "'", "\u2032": "'", "`": "'",
+                         "\u00b4": "'", "\u201c": '"', "\u201d": '"', "\u201e": '"'})
+
+
+def plain_text(text) -> str:
+    """A message as the ask is judged: Unicode folded (NFKC), every apostrophe and quote mark plain, spaces collapsed."""
+    import unicodedata
+    return " ".join(unicodedata.normalize("NFKC", str(text or "")).translate(_QUOTES).split())
 
 
 def affirmative_exact(text) -> bool:
-    """Whether a message asks for an exact or close match (an ask that is not negated just before it, as in "do not
-    match it exactly")."""
-    text = " ".join(str(text or "").split())
-    for found in EXACT_ASK.finditer(text):
-        before = re.split(r"[.!?;]", text[:found.start()])[-1]
-        if not NEGATION.search(before):
+    """Whether a message asks for an exact or close match: an ask in a sentence with no negation anywhere in it, not
+    taken back by the sentence after it ("Match it exactly? No.")."""
+    sentences = [x for x in re.split(r"(?<=[.!?;])\s+", plain_text(text)) if x]
+    for i, sentence in enumerate(sentences):
+        after = sentences[i + 1] if i + 1 < len(sentences) else ""
+        if EXACT_ASK.search(sentence) and not NEGATION.search(sentence) and not NEGATION.match(after):
             return True
     return False
 
