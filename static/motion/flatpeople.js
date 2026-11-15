@@ -293,8 +293,10 @@ function facePath(g, geo, view, headShape = 'pill') {
 function hair(g, d, spec, geo, view, behind) {
   const o = spec.outfit, style = o.hair_style, w = geo.faceW, h = geo.faceH, ft = geo.faceTop, top = geo.headTop;
   if (style === 'bald') return;
-  const colour = o.hair, sx = view === 'side' ? -w * .06 : view === 'three_quarter' ? -w * .04 : 0;
-  const rx = w * (style === 'buzz' ? .53 : style === 'curly' ? .62 : style === 'afro' ? .78 : .58), cy = ft + h * .42, ry = cy - top;
+  // An afro's mass sits back on the head when it turns, so it never covers the face in profile.
+  const afroBack = style === 'afro' ? { side: -w * .2, three_quarter: -w * .08 }[view] || 0 : 0;
+  const colour = o.hair, sx = (view === 'side' ? -w * .06 : view === 'three_quarter' ? -w * .04 : 0) + afroBack;
+  const rx = w * (style === 'buzz' ? .53 : style === 'curly' ? .62 : style === 'afro' ? (view === 'side' ? .66 : .78) : .58), cy = ft + h * .42, ry = cy - top;
   if (behind) {
     if (style === 'ponytail' && view !== 'front') {
       // The tail hangs behind the head on the far side.
