@@ -145,6 +145,11 @@ async def lifespan(_app: FastAPI):
             tool_access.sweep_screens()
             image_gen.sweep_scratch()
             call_voices.sweep_old_filler_cache()   # thinking fillers were removed (2026-11-11): drop their cached clips
+            from core import content_trash
+            try:
+                content_trash.purge_expired()      # characters and styles in the trash for 30 days or more
+            except Exception:
+                logging.getLogger(__name__).exception("content trash: the startup sweep failed")
     vault_sync.sync_on_startup()
     if _RESTORED:  # a backup swapped in before the imports (core/backup.py)
         from core import events
@@ -177,6 +182,8 @@ async def lifespan(_app: FastAPI):
     from services import background_tasks; background_tasks.start()
     # Public price lists for cost estimates (Session Usage and Model Tracking): daily, only with API connections.
     from core import price_feeds; price_feeds.start()
+    # Deleted characters and styles: removed for good after 30 days in the trash, swept daily (core/content_trash.py).
+    from core import content_trash as _content_trash; _content_trash.start()
     # Bot conversations: reconcile uncertain dispatches and restart waiting queues.
     from services import bot_chat_service; await bot_chat_service.startup()
     from services import bot_skill_library
@@ -253,6 +260,7 @@ async def lifespan(_app: FastAPI):
             await agent_calls.shutdown()
             await background_tasks.stop()
             await price_feeds.stop()
+            await _content_trash.stop()
             session_manager_store.stop_background_migration()
             task_scheduler.stop()
             bot_app_events.stop()
@@ -380,6 +388,8 @@ _video_middleware._OWN_POLICY_PATHS += (character_routes.SHEET_PAGE_PATH,)
 app.include_router(character_routes.router)
 from routes import style_pack_routes  # user-made style packs: brief, duplicate, starter, import/export, the person's approval
 app.include_router(style_pack_routes.router)
+from routes import content_trash_routes  # deleting, restoring and purging characters and styles: the person's own act
+app.include_router(content_trash_routes.router)
 app.include_router(design_routes.router)
 app.include_router(design_routes.systems_router)
 app.include_router(design_routes.render_router)

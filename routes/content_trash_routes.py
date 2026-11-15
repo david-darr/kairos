@@ -1,0 +1,193 @@
+"""Deleting, restoring and purging characters and style packs (Delete Characters and Styles, 2026-11-15; core/content_trash.py).
+
+The person's own acts, reachable the way the exact-match choice is (routes/style_pack_routes.py, fifth review):
+
+- The app asks first: POST /api/content-trash/ask (the signed-in person, JSON, this site only) says what would happen
+  (the item's name, and for a delete every place it is used) and, when it can go ahead, gives a one-time code bound to
+  this account, this person, the action and the item. A code alone does nothing.
+- The desktop app's card hands the code to the Electron main process (electron/content-trash.js), which reads what the
+  code is for from the backend (/internal/describe), shows its own native prompt naming the item, and sends it to
+  /internal/act with its per-launch secret (routes/bot_approval_routes._desktop_only). No page, terminal or tool holds it.
+- The paired iPhone app sends the code to /act with its own device token.
+
+A terminal's CLI token never opens any of these (core/cli_access.COOKIE_ONLY), a model's tool token is refused, and no
+model tool reaches core/content_trash.py, so no bot, routine or chat deletes anything.
+"""
+from __future__ import annotations
+
+import secrets
+import time
+from typing import Literal, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from core import accounts, character_store, content_trash, style_pack_store
+from core.middleware import phone_device, require_user
+
+router = APIRouter(prefix="/api/content-trash", tags=["content-trash"])
+
+NONCE_SECONDS = 300
+MAX_NONCES = 500
+_nonces: dict[str, dict] = {}
+
+
+class Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class AskBody(Body):
+    action: Literal["delete", "restore", "purge", "switch"]
+    kind: Optional[Literal["character", "style_pack"]] = None
+    id: Optional[str] = Field(None, pattern="^[a-f0-9]{12}$")
+    to: Optional[str] = Field(None, min_length=1, max_length=40)
+
+
+class ActBody(Body):
+    nonce: str = Field(min_length=20, max_length=80)
+
+
+def _from_the_app(request: Request) -> None:
+    """JSON from this site (or the phone app, which sends no Origin), never a model's tool token."""
+    if request.headers.get("X-JARVIS-Tool-Token"):
+        raise HTTPException(403, "A model's tool access cannot do this.")
+    if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
+        raise HTTPException(403, "Do this in the Kairos app.")
+    origin = request.headers.get("origin")
+    if origin and origin.rstrip("/") != str(request.base_url).rstrip("/"):
+        raise HTTPException(403, "Do this in the Kairos app.")
+    site = request.headers.get("sec-fetch-site")
+    if site and site not in ("same-origin", "none"):
+        raise HTTPException(403, "Do this in the Kairos app.")
+
+
+def _desktop_only(request: Request) -> None:
+    from routes import bot_approval_routes
+    bot_approval_routes._desktop_only(request)
+
+
+def _issue(user: str, action: str, kind, item_id, to, name: str) -> str:
+    now = time.time()
+    for key in [k for k, held in _nonces.items() if held["expires"] < now]:
+        _nonces.pop(key, None)
+    while len(_nonces) >= MAX_NONCES:
+        _nonces.pop(next(iter(_nonces)))
+    nonce = secrets.token_urlsafe(24)
+    _nonces[nonce] = {"account": accounts.effective_account(), "user": str(user), "action": action, "kind": kind, "id": item_id,
+                      "to": to, "name": name, "expires": now + NONCE_SECONDS}
+    return nonce
+
+
+def _held(nonce: str, take: bool) -> dict:
+    held = (_nonces.pop if take else _nonces.get)(nonce, None)
+    if not held or held["expires"] < time.time():
+        raise HTTPException(409, "This has expired. Reload Studio and try again.")
+    return held
+
+
+def _call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except content_trash.InUse as error:
+        raise HTTPException(409, {"message": str(error), "uses": error.uses, "switchable": error.switchable}) from None
+    except PermissionError as error:
+        raise HTTPException(403, str(error)) from None
+    except LookupError as error:
+        raise HTTPException(404, str(error).strip("'")) from None
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+
+
+def _item_name(kind, item_id) -> str:
+    if kind == "character":
+        return character_store.get(item_id)["name"]
+    return style_pack_store.get(item_id)["name"]
+
+
+@router.get("")
+def list_trash(user: str = Depends(require_user)):
+    """This account's Recently deleted: each item with its days left before it is removed for good."""
+    return {"items": content_trash.list_trash(), "retention_days": content_trash.RETENTION_DAYS}
+
+
+@router.post("/ask", dependencies=[Depends(_from_the_app)])
+def ask(body: AskBody, request: Request, user: str = Depends(require_user)):
+    """What an action would do, and a one-time code for the app to carry it out. A delete of something in use answers
+    with every use and no code; a style's uses can be switched instead (action switch, with `to`)."""
+    if body.action != "purge" and (body.kind is None or body.id is None):
+        raise HTTPException(422, "kind and id are needed.")
+    if body.action == "switch" and (body.kind != "style_pack" or not body.to):
+        raise HTTPException(422, "Switching is for a style, with the style to switch to.")
+    out = {"action": body.action, "kind": body.kind, "id": body.id}
+    if body.action == "purge":
+        expired = [i for i in content_trash.list_trash() if i["days_left"] == 0]
+        out.update(name="", expired=len(expired))
+    elif body.action == "restore":
+        item = next((i for i in content_trash.list_trash() if i["kind"] == body.kind and i["id"] == body.id), None)
+        if item is None:
+            raise HTTPException(404, "No such item in Recently deleted.")
+        out.update(name=item["name"])
+    else:
+        name = _call(_item_name, body.kind, body.id)
+        uses = _call(content_trash.character_uses if body.kind == "character" else content_trash.style_pack_uses, body.id)
+        out.update(name=name, uses=uses, switchable=body.kind == "style_pack" and any(u["kind"] != "sample" for u in uses))
+        if body.action == "switch":
+            target = _call(content_trash._usable_target, body.to)
+            if target["id"] == body.id:
+                raise HTTPException(422, "Choose another style to switch to.")
+            out.update(to=target["id"], to_name=target["name"])
+        elif uses:
+            return out                          # in use: the app shows where, and offers the switch for a style
+    out["nonce"] = _issue(user, body.action, body.kind, body.id, out.get("to"), out["name"])
+    return out
+
+
+def _run(held: dict, surface: str):
+    action, kind, item_id = held["action"], held["kind"], held["id"]
+    if action == "delete":
+        return _call(content_trash.delete, kind, item_id, held["user"], surface)
+    if action == "restore":
+        return _call(content_trash.restore, kind, item_id, held["user"], surface)
+    if action == "switch":
+        return _call(content_trash.switch_and_delete, item_id, held["to"], held["user"], surface)
+    return {"removed": _call(content_trash.purge_now, held["user"], surface)}
+
+
+def _phone_only(request: Request) -> None:
+    if phone_device(request) is None:
+        raise HTTPException(403, "Delete and restore in Studio in the Kairos desktop app or the iPhone app.")
+    _from_the_app(request)
+
+
+@router.post("/act", dependencies=[Depends(_phone_only)])
+def act_phone(body: ActBody, request: Request, user: str = Depends(require_user)):
+    """The paired iPhone app's own token, JSON and the code: the code's action, as this phone's person."""
+    held = _held(body.nonce, take=True)
+    if (held["account"], held["user"]) != (accounts.effective_account(), user):
+        raise HTTPException(409, "This has expired. Reload Studio and try again.")
+    return _run(held, "phone")
+
+
+@router.post("/internal/describe", dependencies=[Depends(_desktop_only)])
+def describe_desktop(body: ActBody):
+    """What a code is for, read by the desktop shell before its own prompt: its words come from here, not the page."""
+    held = _held(body.nonce, take=False)
+    return {k: held[k] for k in ("action", "kind", "id", "name")} | {"to_name": _target_name(held)}
+
+
+def _target_name(held) -> Optional[str]:
+    if not held.get("to"):
+        return None
+    with accounts.as_account(held["account"]):
+        from core import style_packs
+        pack = style_packs.get(held["to"])
+        return pack["name"] if pack else held["to"]
+
+
+@router.post("/internal/act", dependencies=[Depends(_desktop_only)])
+def act_desktop(body: ActBody):
+    """The desktop card's action, sent by the Electron main process after its own prompt. The code says whose it was;
+    it runs in that account, as that person."""
+    held = _held(body.nonce, take=True)
+    with accounts.as_account(held["account"]):
+        return _run(held, "desktop")

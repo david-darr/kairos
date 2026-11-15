@@ -589,6 +589,8 @@ def new_version(pack_id, changes: dict, by: str = "", note: str = "", reference:
     with _lock("style-pack:" + pack_id):
         meta = get(pack_id)
         current = spec(pack_id, latest(meta)["version"])
+        if isinstance(changes, dict) and "name" not in changes and meta["name"] != current["name"]:
+            changes = {**changes, "name": meta["name"]}     # renamed on a restore from the trash (core/content_trash.py)
         data = merged(current, changes)
         if data == current:
             _error("changes", "nothing changed; a new version needs a change.")

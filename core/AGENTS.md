@@ -39,7 +39,8 @@ where state lives. Routes and services call into it; it never imports `tabs/`.
   `ollama_client.py`, `llamacpp_engine.py`, `claude_cli.py`, `codex_cli.py`.
 - **Design canvas:** the `design_*.py` files. **Computer use:** `computer*.py`.
 - **Storage:** `settings.py`, `constants.py`, `atomic_io.py`, `vault.py`,
-  `backup.py`, `system_admin.py`.
+  `backup.py`, `system_admin.py`. Deleted characters and styles: `content_trash.py` (the account's trash,
+  30 days, the in-use guards; the person's own act only).
 
 ## Rules
 

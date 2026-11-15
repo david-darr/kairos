@@ -533,6 +533,8 @@ def new_version(character_id, changes: dict, by: str = "", note: str = "") -> di
     """Any change to a character is a new version (a draft), from the latest one; older versions stay as they were."""
     with _lock("character:" + character_id):
         meta = get(character_id)
+        if isinstance(changes, dict) and "name" not in changes and meta["name"] != spec(character_id, latest(meta)["version"])["name"]:
+            changes = {**changes, "name": meta["name"]}     # renamed on a restore from the trash (core/content_trash.py)
         data = merged(spec(character_id, latest(meta)["version"]), changes)
         if data["name"].lower() != meta["name"].lower() and any(
                 m["name"].lower() == data["name"].lower() for m in list_all() if m["id"] != character_id):

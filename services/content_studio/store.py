@@ -479,6 +479,43 @@ class Store:
             self._update("channels", channel_id, **changes)
         return self.get_channel(channel_id)
 
+    # -- a style pack in use (Delete Characters and Styles, 2026-11-15; core/content_trash.py) ----------------------
+    # Where a style pack is used in this record: channels that default to it (live or archived: an archived channel can
+    # come back), every post not posted yet (drafted, waiting, approved or rejected: a rejected post can be redrafted),
+    # and every port still proposed or accepted (it becomes a post in its pack). Posted posts keep their files and do not
+    # count.
+
+    def style_pack_uses(self, pack_id):
+        pack_id = str(pack_id)
+        return {
+            "channels": self._rows("SELECT id, platform, handle, status FROM channels WHERE style_pack = ? ORDER BY id", (pack_id,)),
+            "posts": self._rows("SELECT p.id, p.title, p.state, c.handle, c.platform FROM posts p JOIN channels c ON c.id = p.channel_id "
+                                "WHERE p.style_pack = ? AND p.state != 'posted' ORDER BY p.id", (pack_id,)),
+            "ports": self._rows("SELECT id, subject, status FROM ports WHERE style_pack = ? AND status IN ('proposed', 'accepted') "
+                                "ORDER BY id", (pack_id,)),
+        }
+
+    def switch_style_pack(self, old, new):
+        """Every use of the style pack `old` (style_pack_uses) moves to `new`, in one transaction. Posted posts keep theirs.
+        Called only by core/content_trash.switch_and_delete, which checks `new` first."""
+        old, new = str(old), str(new)
+        if not new or new == old:
+            raise StudioError("choose another style to switch to")
+        with self.lock:
+            try:
+                counts = {
+                    "channels": self.db.execute("UPDATE channels SET style_pack = ? WHERE style_pack = ?", (new, old)).rowcount,
+                    "posts": self.db.execute("UPDATE posts SET style_pack = ? WHERE style_pack = ? AND state != 'posted'",
+                                             (new, old)).rowcount,
+                    "ports": self.db.execute("UPDATE ports SET style_pack = ? WHERE style_pack = ? AND status IN ('proposed', 'accepted')",
+                                             (new, old)).rowcount,
+                }
+                self.db.commit()
+            except Exception:
+                self.db.rollback()
+                raise
+        return counts
+
     def archive_channel(self, channel_id, reason="", now=None):
         now = time.time() if now is None else now
         if self.get_channel(channel_id)["status"] == "archived":

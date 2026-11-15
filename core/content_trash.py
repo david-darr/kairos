@@ -1,0 +1,460 @@
+"""Deleting characters and style packs: the account's trash (Delete Characters and Styles build spec, 2026-11-15).
+
+This module is the only way a character (core/character_store.py) or a style pack (core/style_pack_store.py) leaves its
+store, so every check lives here and no caller can skip one:
+
+- In-use guard. A style used as a channel's default, by a post not posted yet, by a proposed or accepted port, or by a
+  video project not rendered yet cannot be deleted; nor can a character cast in any version of any style, or in a video
+  project not rendered yet. The refusal (InUse) lists every use. A style's uses can be switched to another style and the
+  style deleted in one step (switch_and_delete). Rendered videos and posted posts keep their files and do not count.
+- Trash, not removal. Deleting moves the item's whole folder, with one rename, into the account's own trash folder
+  (<account>/trash/characters/<id>, <account>/trash/style_packs/<id>): the same account, the same disk, never another
+  account's. Restore renames it back; a name taken meanwhile gets a free one ("Pip 2"), and the answer says so.
+- Purge. An item is removed for good only when it has been in the trash for RETENTION_SECONDS (30 days) or more:
+  at startup and once a day for every account (start/stop, sweep_all_accounts), or when the person asks for the
+  expired ones now (purge_expired). Nothing younger than 30 days is ever purged. The clock is injectable (`now`).
+- The person's own act. Every function that changes anything takes the surface it came from and refuses any but the
+  desktop app's own window or the paired phone (SURFACES); routes/content_trash_routes.py reaches them only with the
+  desktop shell's per-launch secret or a paired phone's token. No model tool, bot, routine or terminal token calls them.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+import os
+import re
+import shutil
+import time
+from pathlib import Path
+
+from core import accounts, character_store, style_pack_store
+from core.atomic_io import read_json, write_json_atomic
+
+logger = logging.getLogger(__name__)
+
+DAY = 86400.0
+RETENTION_DAYS = 30
+RETENTION_SECONDS = RETENTION_DAYS * DAY
+SWEEP_SECONDS = DAY
+SURFACES = ("desktop", "phone")
+KINDS = ("character", "style_pack")
+RECORD = "trashed.json"
+ID = re.compile(r"[a-f0-9]{12}")
+_task: asyncio.Task | None = None
+
+
+class InUse(ValueError):
+    """The item is used somewhere that still needs it; `uses` lists each place as {kind, id, label}."""
+
+    def __init__(self, message: str, uses: list[dict], switchable: bool = False):
+        super().__init__(message)
+        self.uses, self.switchable = uses, switchable
+
+
+def _now() -> float:
+    return time.time()
+
+
+def _surface(surface) -> None:
+    if surface not in SURFACES:
+        raise PermissionError("Delete, restore and purge are done by you in the Kairos app on the desktop or the paired iPhone.")
+
+
+def _kind(kind) -> None:
+    if kind not in KINDS:
+        raise ValueError("kind: character or style_pack.")
+
+
+def _live_root(kind) -> Path:
+    return character_store.root() if kind == "character" else style_pack_store.root()
+
+
+def _live_folder(kind, item_id) -> Path:
+    return character_store._folder(item_id) if kind == "character" else style_pack_store.folder(item_id)
+
+
+def trash_root(kind) -> Path:
+    """This account's trash for a kind: beside the live store, inside the same account folder."""
+    _kind(kind)
+    return _live_root(kind).parent / "trash" / ("characters" if kind == "character" else "style_packs")
+
+
+def _trash_folder(kind, item_id) -> Path:
+    if not isinstance(item_id, str) or not ID.fullmatch(item_id):
+        raise LookupError("No such item in Recently deleted.")
+    return trash_root(kind) / item_id
+
+
+def _same_account(src: Path, dst: Path) -> None:
+    """A move stays inside one account's folder: both ends under the folder that holds the live store."""
+    home = src.resolve().parent.parent
+    if dst.resolve().parent.parent.parent != home:
+        raise PermissionError("An item moves only within its own account.")
+
+
+# -- where an item is used ---------------------------------------------------------------------------------------
+
+def _videos() -> list[dict]:
+    from core import video_store
+    try:
+        return video_store._list()
+    except OSError:
+        return []
+
+
+def _rendered(project) -> bool:
+    """A video counts as rendered once a finished render file exists and no render of it is running."""
+    from core import video_store
+    try:
+        renders = video_store._folder(project["id"]) / "renders"
+        done = any(not p.name.endswith(".partial.mp4") for p in renders.glob("*.mp4"))
+    except (LookupError, OSError):
+        return False
+    if not done:
+        return False
+    try:
+        from core import video_render
+        live = [j for j in video_render.jobs_for(project["id"])
+                if j.get("status") not in ("ready", "paused") and not str(j.get("status", "")).startswith("failed:")]
+    except Exception:
+        live = []
+    return not live
+
+
+def _video_label(project) -> str:
+    return f"the video project \"{project.get('title') or project['id']}\" (not rendered yet)"
+
+
+def style_pack_uses(pack_id) -> list[dict]:
+    """Every place in this account that still needs the style pack."""
+    meta = style_pack_store.get(pack_id)
+    uses = []
+    from services.content_studio import studio
+    record = studio.style_pack_uses(meta["id"])
+    for c in record["channels"]:
+        state = " (archived)" if c["status"] == "archived" else ""
+        uses.append({"kind": "channel", "id": c["id"], "label": f"the default style of {c['handle']} on {c['platform'].title()}{state}"})
+    for p in record["posts"]:
+        uses.append({"kind": "post", "id": p["id"], "label": f"the post \"{p['title']}\" for {p['handle']} ({p['state'].replace('_', ' ')})"})
+    for p in record["ports"]:
+        uses.append({"kind": "port", "id": p["id"], "label": f"the planned format port \"{p['subject']}\" ({p['status']})"})
+    for project in _videos():
+        if (project.get("style_pack") or {}).get("id") == meta["id"] and not _rendered(project):
+            uses.append({"kind": "video", "id": project["id"], "label": _video_label(project)})
+    for v in meta["versions"]:
+        if (v.get("sample") or {}).get("status") == "rendering":
+            uses.append({"kind": "sample", "id": v["version"], "label": f"its own sample for version {v['version']}, rendering now"})
+    return uses
+
+
+def character_uses(character_id) -> list[dict]:
+    """Every style (any version) and unrendered video project in this account that casts the character."""
+    meta = character_store.get(character_id)
+    uses = []
+    for pack in style_pack_store.list_all():
+        versions = []
+        for v in pack["versions"]:
+            try:
+                cast = style_pack_store.spec(pack["id"], v["version"])["characters"]
+            except LookupError:
+                continue
+            if any(e.get("character") == meta["id"] for e in cast):
+                versions.append(v["version"])
+        if versions:
+            which = "version" if len(versions) == 1 else "versions"
+            uses.append({"kind": "style", "id": pack["id"],
+                         "label": f"the style \"{pack['name']}\" ({which} {', '.join(map(str, versions))})"})
+    for project in _videos():
+        if any(e.get("character") == meta["id"] for e in project.get("cast") or []) and not _rendered(project):
+            uses.append({"kind": "video", "id": project["id"], "label": _video_label(project)})
+    return uses
+
+
+def _refusal(name, what, uses, switchable) -> InUse:
+    listed = "; ".join(u["label"] for u in uses[:12]) + (f"; and {len(uses) - 12} more" if len(uses) > 12 else "")
+    tail = " Switch those to another style, then delete it." if switchable else " Take it out of those first."
+    return InUse(f"The {what} {name} is in use, so it was not deleted: {listed}.{tail}", uses, switchable)
+
+
+# -- delete, restore, purge ----------------------------------------------------------------------------------------
+
+def _name(kind, item_id) -> str:
+    return (character_store.get(item_id) if kind == "character" else style_pack_store.get(item_id))["name"]
+
+
+def _lock(kind, item_id):
+    return (character_store._lock if kind == "character" else style_pack_store._lock)(
+        ("character:" if kind == "character" else "style-pack:") + item_id)
+
+
+def _move_to_trash(kind, item_id, name, by, surface, now) -> dict:
+    src, dst = _live_folder(kind, item_id), _trash_folder(kind, item_id)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    _same_account(src, dst)
+    if dst.exists():
+        raise ValueError("An item with this id is already in Recently deleted.")
+    try:
+        os.rename(src, dst)               # one rename on the same disk: the item is either here or there
+    except OSError as error:
+        raise ValueError(f"Kairos could not move {name} to Recently deleted ({error.strerror or error}). Close anything "
+                         "using it and try again.") from None
+    record = {"kind": kind, "id": item_id, "name": name, "deleted_at": now, "deleted_by": str(by or "")[:80],
+              "surface": surface, "account": accounts.effective_account()}
+    try:
+        write_json_atomic(str(dst / RECORD), record)
+    except OSError:
+        os.rename(dst, src)
+        raise
+    return _public(record, now)
+
+
+def delete(kind, item_id, by: str, surface: str, now: float | None = None) -> dict:
+    """Move a character or style pack to this account's trash, unless something still needs it (InUse)."""
+    _surface(surface)
+    _kind(kind)
+    now = _now() if now is None else now
+    with _lock(kind, item_id):
+        name = _name(kind, item_id)
+        uses = character_uses(item_id) if kind == "character" else style_pack_uses(item_id)
+        if uses:
+            switchable = kind == "style_pack" and any(u["kind"] != "sample" for u in uses)
+            raise _refusal(name, "character" if kind == "character" else "style", uses, switchable)
+        return _move_to_trash(kind, item_id, name, by, surface, now)
+
+
+def _usable_target(to) -> dict:
+    from core import style_packs
+    pack = style_packs.get(str(to or ""))
+    if pack is None:
+        raise LookupError("Choose another style from this account's styles or the built-in ones.")
+    if not pack["available"]:
+        raise ValueError(f"{pack['name']} cannot be used yet: {pack.get('note', '')}".strip())
+    return {**pack, "id": str(to)}
+
+
+def switch_and_delete(pack_id, to, by: str, surface: str, now: float | None = None) -> dict:
+    """Move every use of a style pack to another usable style (a built-in or an approved pack of this account), then
+    delete it. Video projects are checked before anything changes; posted posts and rendered videos keep theirs."""
+    _surface(surface)
+    now = _now() if now is None else now
+    from core import video_store
+    with _lock("style_pack", pack_id):
+        meta = style_pack_store.get(pack_id)
+        if to == meta["id"]:
+            raise ValueError("Choose another style to switch to.")
+        target = _usable_target(to)
+        uses = style_pack_uses(pack_id)
+        if any(u["kind"] == "sample" for u in uses):
+            raise _refusal(meta["name"], "style", [u for u in uses if u["kind"] == "sample"], False)
+        pin = {"id": target["id"], "version": target["approved_version"]} if target.get("user") else None
+        projects = []
+        for use in [u for u in uses if u["kind"] == "video"]:
+            project = video_store.get(use["id"])
+            changed = {k: v for k, v in project.items() if k not in video_store.META}
+            changed["style_pack"] = pin
+            try:
+                video_store.validate(changed)
+            except ValueError as error:
+                raise ValueError(f"The video project \"{project.get('title')}\" cannot switch to {target['name']}: {error}") from None
+            projects.append((project["id"], changed))
+        from services.content_studio import studio
+        counts = studio.switch_style_pack(meta["id"], target["id"])
+        for video_id, changed in projects:
+            video_store.save(video_id, changed)
+        counts["videos"] = len(projects)
+        out = _move_to_trash("style_pack", meta["id"], meta["name"], by, surface, now)
+        return {**out, "switched_to": {"id": target["id"], "name": target["name"]}, "switched": counts}
+
+
+def _read_record(folder: Path, kind, now) -> dict | None:
+    record = read_json(str(folder / RECORD), None)
+    if not isinstance(record, dict) or not isinstance(record.get("deleted_at"), (int, float)) or record.get("id") != folder.name:
+        # A trashed folder without a readable record (a crash mid-move): its 30 days start now, never sooner.
+        record = {"kind": kind, "id": folder.name, "name": _folder_name(folder, kind), "deleted_at": now, "deleted_by": "",
+                  "surface": "", "account": accounts.effective_account()}
+        try:
+            write_json_atomic(str(folder / RECORD), record)
+        except OSError:
+            return None
+    return record
+
+
+def _folder_name(folder: Path, kind) -> str:
+    meta = read_json(str(folder / "meta.json"), None)
+    return str(meta.get("name")) if isinstance(meta, dict) and meta.get("name") else folder.name
+
+
+def _public(record, now) -> dict:
+    left = max(0.0, record["deleted_at"] + RETENTION_SECONDS - now)
+    return {"kind": record["kind"], "id": record["id"], "name": record["name"], "deleted_at": record["deleted_at"],
+            "deleted_by": record.get("deleted_by", ""), "days_left": math.ceil(left / DAY) if left else 0,
+            "purge_at": record["deleted_at"] + RETENTION_SECONDS}
+
+
+def list_trash(now: float | None = None) -> list[dict]:
+    """This account's trash, newest first, with the days left before each item is purged."""
+    now = _now() if now is None else now
+    out = []
+    for kind in KINDS:
+        base = trash_root(kind)
+        if not base.is_dir():
+            continue
+        for folder in base.iterdir():
+            if folder.is_dir() and ID.fullmatch(folder.name):
+                record = _read_record(folder, kind, now)
+                if record:
+                    out.append(_public({**record, "kind": kind}, now))
+    return sorted(out, key=lambda r: r["deleted_at"], reverse=True)
+
+
+def _free_character_name(name: str) -> str:
+    taken = {m["name"].lower() for m in character_store.list_all()}
+    if name.lower() not in taken:
+        return name
+    for n in range(2, 1000):
+        candidate = f"{name[:36].rstrip()} {n}"
+        if candidate.lower() not in taken:
+            return candidate
+    raise ValueError("name: this account already has characters with that name; rename one first.")
+
+
+def restore(kind, item_id, by: str, surface: str, now: float | None = None) -> dict:
+    """Put a trashed item back where it was. A name taken meanwhile gets a free one, and `renamed` says so. A style whose
+    characters are in the trash brings them back too (`restored_with`)."""
+    _surface(surface)
+    _kind(kind)
+    now = _now() if now is None else now
+    src = _trash_folder(kind, item_id)
+    if not src.is_dir():
+        raise LookupError("No such item in Recently deleted.")
+    with _lock(kind, item_id):
+        dst = _live_folder(kind, item_id)
+        if dst.exists():
+            raise ValueError("Something with this id is already back in place.")
+        if kind == "style_pack" and len(style_pack_store.list_all()) >= style_pack_store.MAX_PACKS:
+            raise ValueError(f"An account keeps at most {style_pack_store.MAX_PACKS} style packs; delete one first.")
+        meta = read_json(str(src / "meta.json"), None)
+        if not isinstance(meta, dict) or meta.get("id") != item_id:
+            raise ValueError("This item in Recently deleted is damaged and cannot be restored.")
+        old = meta["name"]
+        new = _free_character_name(old) if kind == "character" else style_pack_store._unique_name(old)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        _same_account(dst, src)
+        if new != old:
+            meta["name"] = new
+            meta["renamed_from"] = old
+            write_json_atomic(str(src / "meta.json"), meta)
+        try:
+            (src / RECORD).unlink()
+        except FileNotFoundError:
+            pass
+        try:
+            os.rename(src, dst)
+        except OSError as error:
+            raise ValueError(f"Kairos could not restore {old} ({error.strerror or error}). Try again.") from None
+    out = {"kind": kind, "id": item_id, "name": new, "renamed": new != old, "renamed_from": old if new != old else None,
+           "restored_with": [], "missing": []}
+    if kind == "style_pack":
+        out.update(_restore_cast(item_id, by, surface, now))
+    out["message"] = _restore_message(out)
+    return out
+
+
+def _restore_cast(pack_id, by, surface, now) -> dict:
+    """The characters a restored style casts in any version: those in the trash come back too; those purged are named."""
+    meta = style_pack_store.get(pack_id)
+    wanted = []
+    for v in meta["versions"]:
+        try:
+            wanted += [e["character"] for e in style_pack_store.spec(pack_id, v["version"])["characters"]]
+        except LookupError:
+            continue
+    back, missing = [], []
+    for character_id in dict.fromkeys(wanted):
+        try:
+            character_store.get(character_id)
+            continue
+        except LookupError:
+            pass
+        if _trash_folder("character", character_id).is_dir():
+            done = restore("character", character_id, by, surface, now)
+            back.append(done["name"] + (f" (renamed from {done['renamed_from']})" if done["renamed"] else ""))
+        else:
+            missing.append(character_id)
+    return {"restored_with": back, "missing": missing}
+
+
+def _restore_message(out) -> str:
+    what = "character" if out["kind"] == "character" else "style"
+    text = (f"Restored the {what} as {out['name']}, because {out['renamed_from']} is taken." if out["renamed"]
+            else f"Restored the {what} {out['name']}.")
+    if out["restored_with"]:
+        text += " Its characters came back too: " + ", ".join(out["restored_with"]) + "."
+    if out["missing"]:
+        text += (f" {len(out['missing'])} of its characters were removed for good; make a new version of it with other "
+                 "characters before using it.")
+    return text
+
+
+def purge_expired(now: float | None = None) -> list[dict]:
+    """Remove for good every item of this account that has been in the trash for 30 days or more. Never younger."""
+    now = _now() if now is None else now
+    removed = []
+    for item in list_trash(now):
+        if now - item["deleted_at"] < RETENTION_SECONDS:
+            continue
+        folder = _trash_folder(item["kind"], item["id"])
+        if folder.resolve().parent != trash_root(item["kind"]).resolve():
+            continue
+        try:
+            shutil.rmtree(folder)
+            removed.append(item)
+        except OSError:
+            logger.warning("content trash: could not remove %s %s yet", item["kind"], item["id"])
+    return removed
+
+
+def purge_now(by: str, surface: str, now: float | None = None) -> list[dict]:
+    """The person's "Remove expired now": the same 30-day rule, run at once for this account."""
+    _surface(surface)
+    return purge_expired(now)
+
+
+def sweep_all_accounts(now: float | None = None) -> int:
+    """The automatic purge for every account, each inside its own account. Returns how many items went."""
+    total = 0
+    for account in accounts.all_accounts():
+        try:
+            with accounts.as_account(account):
+                total += len(purge_expired(now))
+        except Exception:
+            logger.exception("content trash: the sweep failed for an account")
+    return total
+
+
+async def _loop() -> None:
+    while True:
+        await asyncio.sleep(SWEEP_SECONDS)
+        try:
+            await asyncio.to_thread(sweep_all_accounts)
+        except Exception:
+            logger.exception("content trash: the daily sweep failed")
+
+
+def start() -> None:
+    """The daily sweep (the startup sweep runs in app.py's start-up, once per account)."""
+    global _task
+    if _task is None or _task.done():
+        _task = asyncio.get_running_loop().create_task(_loop())
+
+
+async def stop() -> None:
+    global _task
+    if _task is not None:
+        _task.cancel()
+        try:
+            await _task
+        except (asyncio.CancelledError, Exception):
+            pass
+        _task = None
