@@ -983,7 +983,7 @@ def mark_names(item: str) -> set[str]:
         return {"=" + tokens[0] if caps(tokens[0]) else _word(tokens[0])}
     out = {" ".join(_word(w) for w in tokens)}
     for w in tokens:
-        if caps(w) and w.lower() not in _COMMON:     # "Made by Q" protects Q, not the article in "A Channel"
+        if caps(w):      # every short capitals token of a mark, common word or not ("Made by IT" protects IT)
             out.add("=" + w)
         elif len(w) >= 3 and w.lower() not in _COMMON:
             out.add(_word(w))

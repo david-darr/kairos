@@ -222,7 +222,11 @@ class Report(unittest.TestCase):
         self.assertEqual(sr.carried_over(["HP explains clouds"], marks), ["HP"])
         self.assertIn("q tv", sr.carried_over(["The Q TV way"], marks))
         self.assertEqual(sr.carried_over(["Our own clouds"], marks), [])
-        self.assertEqual(sr.carried_over(["A calm style by us"], sr.names_in({}, ["A Channel by Q"])), [], "function words name nobody")
+        self.assertEqual(sr.carried_over(["a calm style by us"], sr.names_in({}, ["A Channel by Q"])), [], "lower-case words stay usable")
+        # Third review (2026-11-14): short capitals inside a longer mark are protected too, common words included.
+        made = sr.names_in({}, ["Made by IT", "US Weekly"])
+        self.assertTrue({"=IT", "=US", "made by it", "us weekly", "weekly"} <= made, made)
+        self.assertEqual(sr.carried_over(["IT explains", "The US way", "it and us"], made), ["IT", "US"])
         # Second review (2026-11-14): a mark that is also a common word is protected as given: IT and US as written
         # (case-sensitive whole words), so "it" and "us" stay usable; a single-word mark like Today in any case.
         marks = sr.names_in({}, ["IT", "US", "Today", "The Verge"])
