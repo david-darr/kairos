@@ -1,0 +1,72 @@
+// Deleting, restoring and purging characters and styles in the desktop shell (electron/content-trash.js): only the app
+// window's own top frame may ask, the prompt's words come from the backend's description of the code (never the page),
+// cancelling sends nothing, and the act goes out with the per-launch secret. Run: node scripts/test_content_trash_shell.cjs
+const assert = require('node:assert/strict');
+const shell = require('../electron/content-trash.js');
+
+(async () => {
+  const nonce = 'n'.repeat(32);
+  assert.ok(shell.valid({ nonce }));
+  for (const bad of [null, {}, { nonce: 'short' }, { nonce: 'x'.repeat(81) }, { nonce: 'a b'.repeat(10) }])
+    assert.equal(shell.valid(bad), false, JSON.stringify(bad));
+
+  // The prompt names the item the backend described, and says it can be restored for 30 days.
+  const del = shell.promptFor({ action: 'delete', kind: 'style_pack', name: 'Night sky' });
+  assert.equal(del.message, 'Delete the style "Night sky"?');
+  assert.match(del.detail, /restore it there for 30 days/);
+  assert.deepEqual([del.buttons, del.defaultId, del.cancelId], [['Cancel', 'Delete'], 0, 0]);
+  assert.equal(shell.promptFor({ action: 'delete', kind: 'character', name: 'Pip' }).message, 'Delete the character "Pip"?');
+  const sw = shell.promptFor({ action: 'switch', kind: 'style_pack', name: 'Old', to_name: 'New' });
+  assert.match(sw.message, /Switch everything that uses the style "Old" to "New", then delete "Old"\?/);
+  assert.match(shell.promptFor({ action: 'purge' }).detail, /30 days or more/);
+
+  const calls = [];
+  const described = { action: 'delete', kind: 'character', id: 'abcdefabcdef', name: 'Pip from the backend', to_name: null };
+  const fetch = async (url, init) => {
+    calls.push({ url, init });
+    if (url.endsWith('/describe')) return { ok: true, json: async () => described };
+    return { ok: true, json: async () => ({ kind: 'character', id: 'abcdefabcdef', name: 'Pip from the backend', days_left: 30 }) };
+  };
+  const dialog = answer => ({ prompts: [], async showMessageBox(_parent, options) { this.prompts.push(options); return { response: answer }; } });
+
+  // Cancelled at the shell's own prompt: only the description was read, nothing acted.
+  let d = dialog(0);
+  let out = await shell.createAct({ dialog: d, fetch, backendUrl: 'http://127.0.0.1:1', secret: 's3cret' })({ nonce, name: 'Page text' });
+  assert.deepEqual([out.ok, out.cancelled, calls.length, d.prompts.length], [false, true, 1, 1]);
+  assert.equal(d.prompts[0].message, 'Delete the character "Pip from the backend"?', 'the backend\'s name, never the page\'s');
+  assert.equal(calls[0].url, 'http://127.0.0.1:1/api/content-trash/internal/describe');
+  // Confirmed: acted with the secret, sending only the code.
+  calls.length = 0;
+  d = dialog(1);
+  out = await shell.createAct({ dialog: d, fetch, backendUrl: 'http://127.0.0.1:1', secret: 's3cret' })({ nonce, action: 'purge', extra: 'x' });
+  assert.equal(out.ok, true);
+  assert.deepEqual(calls.map(c => c.url), ['http://127.0.0.1:1/api/content-trash/internal/describe', 'http://127.0.0.1:1/api/content-trash/internal/act']);
+  for (const c of calls) {
+    assert.equal(c.init.headers['X-Kairos-Desktop'], 's3cret');
+    assert.deepEqual(JSON.parse(c.init.body), { nonce });
+  }
+  // Restore needs no prompt.
+  described.action = 'restore';
+  d = dialog(0);
+  out = await shell.createAct({ dialog: d, fetch, backendUrl: 'http://127.0.0.1:1', secret: 's3cret' })({ nonce });
+  assert.deepEqual([out.ok, d.prompts.length], [true, 0]);
+  // A refusal from the backend comes back as its message and uses.
+  const refusing = async url => url.endsWith('/describe') ? { ok: true, json: async () => ({ ...described, action: 'delete' }) }
+    : { ok: false, json: async () => ({ detail: { message: 'In use: the default style of @cooks.', uses: [{ kind: 'channel', id: 1, label: 'x' }] } }) };
+  out = await shell.createAct({ dialog: dialog(1), fetch: refusing, backendUrl: 'x', secret: 's3cret' })({ nonce });
+  assert.deepEqual([out.ok, out.message, out.uses.length], [false, 'In use: the default style of @cooks.', 1]);
+  // No secret (a copy without the desktop shell): refused before anything is sent.
+  calls.length = 0;
+  out = await shell.createAct({ dialog: dialog(1), fetch, backendUrl: 'x', secret: null })({ nonce });
+  assert.deepEqual([out.ok, calls.length], [false, 0]);
+
+  // Only the app window's own top frame may ask.
+  const handlers = {};
+  shell.install({ ipcMain: { handle: (name, fn) => { handlers[name] = fn; } }, dialog: dialog(1), BrowserWindow: null, backendUrl: 'http://127.0.0.1:1',
+    secret: 's3cret', fromAppTopFrame: event => event.top === true, fetch });
+  const before = calls.length;
+  assert.deepEqual(await handlers['content-trash:act']({ top: false }, { nonce }), { ok: false, message: 'Not allowed.' });
+  assert.equal(calls.length, before, 'a webview or the side browser sends nothing');
+  assert.equal((await handlers['content-trash:act']({ top: true }, { nonce })).ok, true);
+  console.log('content trash shell ok');
+})().catch(error => { console.error(error); process.exit(1); });

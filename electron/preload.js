@@ -154,6 +154,9 @@ const appBridge = {
   // An exact match of a reference video: the desktop shell prompts and sends the choice itself (electron/exact-choice.js).
   styleExact: { choose: request => ipcRenderer.invoke("style-packs:exact-choice", request) },
 
+  // Deleting, restoring and purging characters and styles: the desktop shell prompts and acts itself (electron/content-trash.js).
+  contentTrash: { act: request => ipcRenderer.invoke("content-trash:act", request) },
+
   browse: browseBridge(),
 
   // Side browser (David's ask 2026-09-15). Controls only: nothing here can
