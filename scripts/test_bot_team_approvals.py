@@ -66,6 +66,15 @@ class PersonFileReads(TeamCase):
         own = os.path.join(agents_dir(), bot, "clip.mp4")
         self.assertEqual(self.outcome(bot, "style_reference", {"path": own}).action, "allow", "a file in the bot's own folder")
         self.assertIsNotNone(bot_policy.internal_tool_problem("style_reference"))
+        # Second review (2026-11-14): the policy reads a path the way the tool does (one shared normaliser). A path with a
+        # leading space is no path to either, so it asks; a model-given cwd never moves the base.
+        spaced = " " + own
+        self.assertEqual(bot_policy.classify("style_reference", {"path": spaced}).path, "")
+        self.assertEqual(self.outcome(bot, "style_reference", {"path": spaced}).action, "ask")
+        self.assertEqual(self.outcome(bot, "style_reference", {"path": "clip.mp4", "cwd": os.path.dirname(own)}).action, "ask")
+        from core import style_reference
+        with self.assertRaises(style_reference.ReferenceError):
+            style_reference.resolve_source(path=spaced)
 
 
 class TeamInternal(TeamCase):

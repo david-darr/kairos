@@ -626,15 +626,21 @@ def classify(tool: str, arguments=None, mcp: Optional[tuple] = None) -> Operatio
     if name in PERSON_FILE_READ_TOOLS:
         # Reading one of the person's files (security review, 2026-11-14): judged like a file edit by its real target, so
         # at Edits it goes ahead only inside the bot's own folders and otherwise asks; never an internal change.
-        attachment = args.get("attachment")
-        target = path
-        if not target and isinstance(attachment, str) and re.fullmatch(r"[a-f0-9]{12}", attachment):
+        # The path is read exactly as core/style_reference.resolve_source reads it (one shared normaliser): a path it
+        # would not accept has no target here, so it asks.
+        from core import style_reference
+        attachment, raw = args.get("attachment"), args.get("path")
+        target = None
+        if raw is not None:
+            clean = style_reference.clean_path(raw)
+            target = os.path.realpath(clean) if clean and os.path.isabs(clean) else clean
+        elif isinstance(attachment, str) and re.fullmatch(r"[a-f0-9]{12}", attachment):
             try:
                 from core import attachments
                 target = os.path.join(attachments.staging_dir(), attachment)
             except Exception:
                 target = None
-        return Operation(EDIT, "file", name, label, command, target or "", cwd)
+        return Operation(EDIT, "file", name, label, command, target or "", None)   # never a model-given cwd: the same base resolve_source uses
     if name.startswith(catalog.PROXY_PREFIX):
         words = catalog.tokens(name[len(catalog.PROXY_PREFIX):])
         return _by_words(build, words, catalog.classify_name(name[len(catalog.PROXY_PREFIX):]), "external")

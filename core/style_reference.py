@@ -132,6 +132,30 @@ def own_data(real: str) -> None:
         raise ReferenceError("That file is in a sensitive folder.")
 
 
+PATH_PROBLEM = ("path: give the video file's path exactly, with no spaces or quotes around it, no ~, no link and no "
+                "control characters.")
+
+
+def clean_path(raw) -> str | None:
+    """The one way a reference path is read (security review, 2026-11-14), shared by resolve_source() and the approval
+    policy (core/bot_policy.classify) so both judge the same file: the text exactly as given (no surrounding whitespace or
+    quotes, no control characters, no ~ to expand, no link), or None when it is not such a path."""
+    if not isinstance(raw, str) or not raw or len(raw) > 1000 or raw != raw.strip() or re.search(r"[\x00-\x1f\x7f]", raw):
+        return None
+    if raw[0] in "\"'~" or raw[-1] in "\"'" or re.match(r"^[a-z][a-z0-9+.-]*:(?![\\/])", raw, re.I) \
+            or raw.lower().startswith(("www.", "data:", "\\\\?\\", "\\\\.\\")):
+        return None
+    return raw
+
+
+def real_target(raw, base) -> str | None:
+    """The real absolute file a cleaned path names (relative to `base`, links and junctions followed), or None."""
+    clean = clean_path(raw)
+    if clean is None:
+        return None
+    return os.path.realpath(clean if os.path.isabs(clean) else os.path.join(base or "", clean))
+
+
 def resolve_source(path=None, attachment=None, session_id=None, agent_id=None) -> Path:
     """The video file a reference is read from, or a ReferenceError saying why not. `attachment` is a chat attachment's id
     (this account's uploads only); `path` is relative to the chat's working folder (an attachment's .attachments/... path)
@@ -149,14 +173,13 @@ def resolve_source(path=None, attachment=None, session_id=None, agent_id=None) -
         candidate = info[0]
         own_data(os.path.realpath(candidate))
     else:
-        if not isinstance(path, str) or not path.strip() or "\x00" in path or len(path) > 1000:
-            raise ReferenceError("path: give the video file's path.")
-        raw = path.strip().strip('"')
-        if re.match(r"^[a-z][a-z0-9+.-]*://", raw, re.I) or raw.lower().startswith(("www.", "data:")):
+        if isinstance(path, str) and re.match(r"^\s*(?:[a-z][a-z0-9+.-]*://|www\.)", path, re.I):
             raise ReferenceError("Links are not fetched (downloading from video sites breaks their terms). Download the video "
                                  "yourself, then attach it or give its path on this computer.")
         roots = allowed_roots(session_id, agent_id)
-        candidate = raw if os.path.isabs(raw) else os.path.join(roots[0], raw)
+        candidate = real_target(path, roots[0])
+        if candidate is None:
+            raise ReferenceError(PATH_PROBLEM)
         if not _inside(candidate, roots) and not accounts.has_machine_access():
             raise ReferenceError("That file is outside your own folders. Attach the video in the chat, or put it in your "
                                  "workspace, and try again.")

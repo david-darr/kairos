@@ -312,6 +312,13 @@ class Isolation(Accounts):
             sr.resolve_source(path=str(theirs))
         with self.assertRaisesRegex(sr.ReferenceError, "path"):
             sr.resolve_source(path="clip\x00.mp4")
+        # Second review (2026-11-14): one normaliser for the tool and the policy; surrounding spaces, quotes, ~ and
+        # drive-relative paths are refused, not quietly cleaned into another file.
+        for bad in (" " + str(outside), str(outside) + " ", '"' + str(outside) + '"', "~/clip.mp4", "C:clip.mp4", "file:clip.mp4"):
+            self.assertIsNone(sr.clean_path(bad), bad)
+            with self.assertRaisesRegex(sr.ReferenceError, "exactly"):
+                sr.resolve_source(path=bad)
+        self.assertEqual(sr.real_target(str(outside), "C:/elsewhere"), os.path.realpath(str(outside)))
 
     def test_a_manifest_named_like_a_video_pulls_in_nothing(self):
         # Security review (2026-11-14): a "clip.mp4" that is a DASH manifest (or an HLS playlist or a concat list) naming
