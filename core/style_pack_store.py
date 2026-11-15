@@ -346,7 +346,28 @@ def list_all() -> list[dict]:
     return sorted(out, key=lambda m: m["created"])
 
 
-def _write_version(meta, data, by, note):
+def reference_record(value) -> dict | None:
+    """A pack's record of the reference video it was made from (Reference Video Styles): the report id, the match level
+    (inspired or exact) and what was matched, as plain short phrases. Nothing of the video itself."""
+    if not isinstance(value, dict):
+        return None
+    ref_id, match = value.get("id"), value.get("match", "inspired")
+    if not isinstance(ref_id, str) or not PACK_ID.fullmatch(ref_id) or match not in ("inspired", "exact"):
+        raise ValueError("reference: give a reference report id and a match of inspired or exact.")
+    matched = [CONTROL.sub(" ", str(m))[:80] for m in value.get("matched") or [] if isinstance(m, str) and m.strip()][:12]
+    return {"id": ref_id, "match": match, "matched": matched, "notice": bool(value.get("notice"))}
+
+
+def reference_of(meta, version) -> dict | None:
+    """The reference a version was made from: its own record, else the pack's origin."""
+    try:
+        own = version_of(meta, version).get("reference")
+    except LookupError:
+        own = None
+    return own or (meta.get("origin") or {}).get("reference")
+
+
+def _write_version(meta, data, by, note, reference=None):
     n = (meta["versions"][-1]["version"] + 1) if meta["versions"] else 1
     if n > MAX_VERSIONS:
         raise ValueError(f"A style pack keeps at most {MAX_VERSIONS} versions; duplicate it into a new pack instead.")
@@ -355,6 +376,9 @@ def _write_version(meta, data, by, note):
     meta["versions"].append({"version": n, "status": "draft", "created": time.time(), "by": str(by or "")[:80],
                              "note": str(note or "")[:300], "sample": None, "submitted_at": None, "decided_at": None,
                              "decided_by": None, "reason": ""})
+    record = reference_record(reference)
+    if record:
+        meta["versions"][-1]["reference"] = record
     meta["name"] = data["name"]
     meta["updated"] = time.time()
     write_json_atomic(str(base / "meta.json"), meta)
@@ -390,6 +414,9 @@ def create(data: dict, by: str = "", note: str = "", origin: dict | None = None)
     limits = [CONTROL.sub(" ", str(item))[:200] for item in origin_limits(origin_in)]
     if limits:
         origin["cannot_match"] = limits
+    record = reference_record(origin_in.get("reference"))
+    if record:
+        origin["reference"] = record
     pack_id = secrets.token_hex(6)
     folder(pack_id).mkdir(parents=True, exist_ok=True)
     meta = {"id": pack_id, "name": data["name"], "created": time.time(), "updated": time.time(), "origin": origin, "versions": []}
@@ -415,7 +442,7 @@ def merged(base: dict, changes: dict) -> dict:
     return validate(out)
 
 
-def new_version(pack_id, changes: dict, by: str = "", note: str = "") -> dict:
+def new_version(pack_id, changes: dict, by: str = "", note: str = "", reference: dict | None = None) -> dict:
     """Any change to a pack is a new draft version, from the latest one; older versions stay as they were."""
     with _lock("style-pack:" + pack_id):
         meta = get(pack_id)
@@ -427,7 +454,7 @@ def new_version(pack_id, changes: dict, by: str = "", note: str = "") -> dict:
         if problems:
             raise ValueError("characters: " + " ".join(problems))
         data["name"] = _unique_name(data["name"], skip=pack_id)
-        return _write_version(meta, data, by, note)
+        return _write_version(meta, data, by, note, reference)
 
 
 def duplicate(pack_id, version=None, name: str = "", by: str = "") -> dict:

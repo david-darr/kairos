@@ -1,0 +1,830 @@
+"""Reading a reference video (Reference Video Styles build spec, unit 1) and checking a sample against it (unit 4).
+
+The person attaches a video in a chat (or points at one on disk) and asks for a style like it. analyse() measures it
+with FFmpeg (core/ffmpeg_tools.find, never installed by Kairos) and the speech engine Kairos already ships
+(core/video_align.heard, whisper.cpp on this computer):
+
+- cuts by scene-change detection, so shot lengths (mean, median, the spread) and the opening shot;
+- keyframes, one per shot plus evenly spaced fills, capped at MAX_KEYFRAMES, and a contact sheet of them, for the model
+  to look at (it reads the characters, the on-screen text and the caption case from them);
+- the colour palette, k-means over the keyframes, overall and by band (top, middle, bottom), and how much of each frame
+  is flat fill (drawn art) rather than texture (photo or filmed footage);
+- camera hints from frame-to-frame motion inside each shot (still, pan, push, pull, shake) and a guess at each
+  transition (cut, whip, zoom, dissolve);
+- caption placement (top, middle or bottom: the band where text-like edges sit across the keyframes);
+- the audio: the transcript and words per second (when a speech model is downloaded), loudness and whether sound or
+  music runs under the speech.
+
+Work is capped so a long video cannot hang the app: only the first MAX_SECONDS are read, the analysis stream is small
+(ANALYSIS_SIZE at SAMPLE_FPS), every FFmpeg call has a timeout, and callers run analyse() off the event loop. Links are
+never fetched: the input is a file this account may read (resolve_source). Reports are kept per account under
+<account>/style_references/<id>/ (report.json, kf-NN.jpg, sheet.png); another account cannot open them.
+
+The report is measurement, not instructions. Its transcript is outside text (the tool wraps it), and none of it is ever
+copied into a pack: names, logos, watermarks, channel marks and on-screen text stay behind (core/style_pack_brief).
+"""
+from __future__ import annotations
+
+import io
+import json
+import math
+import os
+import re
+import secrets
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+from core import accounts, ffmpeg_tools
+from core.atomic_io import read_json, write_json_atomic
+
+REFERENCES_DIR = None          # test override; normally the current account's style_references folder
+MAX_SECONDS = 180.0            # the most of a video that is read
+MAX_KEYFRAMES = 12
+MAX_BYTES = 4 * 1024 ** 3
+SAMPLE_FPS = 6                 # the analysis stream's frame rate
+ANALYSIS_SIZE = (160, 90)      # and its size
+KEYFRAME_WIDTH = 640
+SCENE_THRESHOLD = .3
+MIN_SHOT = .25                 # cuts closer than this to the previous one are flashes, not shots
+TIMEOUT = 300                  # seconds for any one FFmpeg call
+WAIT = 600                     # seconds a second read waits for the first
+VIDEO_EXTENSIONS = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi")
+REFERENCE_ID = re.compile(r"[a-f0-9]{12}")
+FLAT_ART = .5                  # below this share of flat fill, the reference looks like photo or filmed footage
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+class ReferenceError(ValueError):
+    """The message is for the person or the model as-is."""
+
+
+def root() -> Path:
+    return Path(REFERENCES_DIR or os.path.join(accounts.account_dir(), "style_references"))
+
+
+def folder(reference_id) -> Path:
+    if not isinstance(reference_id, str) or not REFERENCE_ID.fullmatch(reference_id):
+        raise LookupError("No such reference report.")
+    return root() / reference_id
+
+
+# -- which file: an attachment of this account, or a path in the person's own folders -----------------------------------
+
+def _inside(path: str, roots) -> bool:
+    real = os.path.normcase(os.path.realpath(path))
+    for item in roots:
+        base = os.path.normcase(os.path.realpath(item))
+        try:
+            if os.path.commonpath([real, base]) == base:
+                return True
+        except ValueError:          # another drive
+            continue
+    return False
+
+
+def allowed_roots(session_id=None, agent_id=None) -> list[str]:
+    """The folders a reference may come from: the chat's working folder (its workspace, else this account's vault, where
+    the chat's attachments are copied), this account's staged uploads, and a bot's own folder."""
+    from core import attachments
+    from core.vault import resolve_vault_dir
+    session = None
+    if session_id:
+        try:
+            from core.session_manager import session_manager
+            session = session_manager.get_session(session_id)
+        except Exception:
+            session = None
+    workspace = (session or {}).get("workspace_dir")
+    roots = [workspace if isinstance(workspace, str) and workspace else resolve_vault_dir(), attachments.staging_dir()]
+    if agent_id:
+        try:
+            from services.agent_service import agents_dir
+            if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(agent_id)):
+                roots.append(os.path.join(agents_dir(), agent_id))
+        except Exception:
+            pass
+    return roots
+
+
+def resolve_source(path=None, attachment=None, session_id=None, agent_id=None) -> Path:
+    """The video file a reference is read from, or a ReferenceError saying why not. `attachment` is a chat attachment's id
+    (this account's uploads only); `path` is relative to the chat's working folder (an attachment's .attachments/... path)
+    or absolute. A path outside the person's own folders needs this account's machine access, and never reaches Kairos's
+    own data (other accounts live there), a sensitive folder, a link or a non-video file."""
+    from core import attachments, workspace
+    from core.constants import DATA_DIR
+    if (path is None) == (attachment is None):
+        raise ReferenceError("Give the video as an attachment id or a path, one of them.")
+    if attachment is not None:
+        if not isinstance(attachment, str) or not re.fullmatch(r"[a-f0-9]{12}", attachment):
+            raise ReferenceError("attachment: give the id of a file attached in this chat.")
+        info = attachments.staged_file_info(attachment)
+        if not info:
+            raise ReferenceError("That attachment is not in this account; attach the video again.")
+        candidate = info[0]
+    else:
+        if not isinstance(path, str) or not path.strip() or "\x00" in path or len(path) > 1000:
+            raise ReferenceError("path: give the video file's path.")
+        raw = path.strip().strip('"')
+        if re.match(r"^[a-z][a-z0-9+.-]*://", raw, re.I) or raw.lower().startswith(("www.", "data:")):
+            raise ReferenceError("Links are not fetched (downloading from video sites breaks their terms). Download the video "
+                                 "yourself, then attach it or give its path on this computer.")
+        roots = allowed_roots(session_id, agent_id)
+        candidate = raw if os.path.isabs(raw) else os.path.join(roots[0], raw)
+        if not _inside(candidate, roots):
+            own = accounts.account_dir()
+            if not accounts.has_machine_access():
+                raise ReferenceError("That file is outside your own folders. Attach the video in the chat, or put it in your "
+                                     "workspace, and try again.")
+            if _inside(candidate, [DATA_DIR]) and not _inside(candidate, [own]):
+                raise ReferenceError("That file is in Kairos's own data, which a reference cannot read.")
+            if workspace._is_sensitive_path(os.path.realpath(candidate)):
+                raise ReferenceError("That file is in a sensitive folder.")
+    candidate = os.path.abspath(candidate)
+    if os.path.islink(candidate) or not os.path.isfile(candidate):
+        raise ReferenceError("No video file is at that path.")
+    if os.path.splitext(candidate)[1].lower() not in VIDEO_EXTENSIONS:
+        raise ReferenceError("That is not a video file (" + ", ".join(VIDEO_EXTENSIONS) + ").")
+    size = os.path.getsize(candidate)
+    if not 0 < size <= MAX_BYTES:
+        raise ReferenceError(f"The video must be between 1 byte and {MAX_BYTES // 1024 ** 3} GB.")
+    return Path(os.path.realpath(candidate))
+
+
+# -- FFmpeg -----------------------------------------------------------------------------------------------------------
+
+def _exe() -> str:
+    exe = ffmpeg_tools.find()
+    if not exe:
+        raise RuntimeError(ffmpeg_tools.MISSING)
+    return exe
+
+
+def _run(argv, what, binary=False):
+    try:
+        result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT, creationflags=_NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"FFmpeg took too long to {what}.") from None
+    if result.returncode:
+        raise RuntimeError(f"FFmpeg could not {what}: " + result.stderr.decode("utf-8", "replace")[-800:])
+    return result.stdout if binary else result.stderr.decode("utf-8", "replace")
+
+
+def probe(path) -> dict:
+    """Duration, size, frame rate and whether there is sound, from FFmpeg's own description of the file."""
+    try:
+        result = subprocess.run([_exe(), "-hide_banner", "-i", str(path)], stdin=subprocess.DEVNULL, capture_output=True,
+                                timeout=60, creationflags=_NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("FFmpeg took too long to read the video.") from None
+    text = result.stderr.decode("utf-8", "replace")
+    found = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", text)
+    video = re.search(r"Stream #[^\n]*Video:[^\n]*?(\d{2,5})x(\d{2,5})", text)
+    if not found or not video:
+        raise ReferenceError("That file has no readable video.")
+    fps = re.search(r"Video:[^\n]*?(\d+(?:\.\d+)?) fps", text)
+    h, m, s = found.groups()
+    return {"seconds": round(int(h) * 3600 + int(m) * 60 + float(s), 3), "width": int(video.group(1)), "height": int(video.group(2)),
+            "fps": float(fps.group(1)) if fps else None, "audio": bool(re.search(r"Stream #[^\n]*Audio:", text))}
+
+
+def cuts(path, span) -> list[float]:
+    """Cut times (seconds) by FFmpeg's scene-change score, flashes under MIN_SHOT apart dropped."""
+    text = _run([_exe(), "-hide_banner", "-nostats", "-t", f"{span:.3f}", "-i", str(path), "-an", "-sn",
+                 "-vf", f"scale=320:-2,select='gt(scene,{SCENE_THRESHOLD})',showinfo", "-f", "null", "-"], "find the cuts")
+    out = []
+    for value in re.findall(r"pts_time:\s*(\d+(?:\.\d+)?)", text):
+        t = float(value)
+        if MIN_SHOT <= t <= span - MIN_SHOT / 2 and (not out or t - out[-1] >= MIN_SHOT):
+            out.append(round(t, 3))
+    return out
+
+
+def frames(path, span) -> np.ndarray:
+    """The small analysis stream: (n, h, w, 3) uint8 at SAMPLE_FPS."""
+    w, h = ANALYSIS_SIZE
+    raw = _run([_exe(), "-hide_banner", "-nostats", "-v", "error", "-t", f"{span:.3f}", "-i", str(path), "-an", "-sn",
+                "-vf", f"fps={SAMPLE_FPS},scale={w}:{h}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], "read the frames", binary=True)
+    n = len(raw) // (w * h * 3)
+    return np.frombuffer(raw[:n * w * h * 3], dtype=np.uint8).reshape(n, h, w, 3)
+
+
+def keyframe(path, t) -> bytes:
+    return _run([_exe(), "-hide_banner", "-nostats", "-v", "error", "-ss", f"{t:.3f}", "-i", str(path), "-frames:v", "1", "-an", "-sn",
+                 "-vf", f"scale={KEYFRAME_WIDTH}:-2", "-q:v", "3", "-f", "image2pipe", "-c:v", "mjpeg", "-"], "take a keyframe", binary=True)
+
+
+def audio(path, span) -> np.ndarray:
+    raw = _run([_exe(), "-hide_banner", "-nostats", "-v", "error", "-t", f"{span:.3f}", "-i", str(path), "-vn", "-sn",
+                "-ac", "1", "-ar", "16000", "-f", "s16le", "-"], "read the sound", binary=True)
+    return np.frombuffer(raw[:len(raw) // 2 * 2], dtype="<i2")
+
+
+# -- measurements -----------------------------------------------------------------------------------------------------
+
+def _stats(values) -> dict:
+    if not values:
+        return {"mean": None, "median": None, "min": None, "max": None, "p10": None, "p90": None}
+    a = np.array(values, dtype=float)
+    return {"mean": round(float(a.mean()), 2), "median": round(float(np.median(a)), 2), "min": round(float(a.min()), 2),
+            "max": round(float(a.max()), 2), "p10": round(float(np.percentile(a, 10)), 2), "p90": round(float(np.percentile(a, 90)), 2)}
+
+
+def keyframe_times(bounds, cap=None) -> list[float]:
+    """One time per shot (its middle), evenly thinned to `cap` (MAX_KEYFRAMES), plus evenly spaced fills when there are few shots."""
+    cap = cap or MAX_KEYFRAMES
+    mids = [round((a + b) / 2, 3) for a, b in zip(bounds, bounds[1:]) if b - a > 0]
+    if len(mids) > cap:
+        mids = [mids[round(i * (len(mids) - 1) / (cap - 1))] for i in range(cap)]
+    span = bounds[-1]
+    want = min(cap, max(len(mids), 6))
+    fills = [round(span * (i + .5) / want, 3) for i in range(want)]
+    for t in fills:
+        if len(mids) >= want:
+            break
+        if all(abs(t - m) > .5 for m in mids):
+            mids.append(t)
+    return sorted(dict.fromkeys(mids))[:cap]
+
+
+def _hex(rgb) -> str:
+    return "#" + "".join(f"{int(max(0, min(255, round(v)))):02x}" for v in rgb)
+
+
+def _lab(rgb):
+    """CIE Lab (D65) of sRGB colours, an (n, 3) array in 0..255."""
+    c = np.asarray(rgb, dtype=float) / 255
+    c = np.where(c > .04045, ((c + .055) / 1.055) ** 2.4, c / 12.92)
+    xyz = c @ np.array([[.4124, .2126, .0193], [.3576, .7152, .1192], [.1805, .0722, .9505]])
+    xyz /= np.array([.95047, 1., 1.08883])
+    f = np.where(xyz > .008856, np.cbrt(xyz), 7.787 * xyz + 16 / 116)
+    return np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
+
+
+def kmeans(pixels, k=6, rounds=25):
+    """Deterministic k-means (k-means++ start from a fixed seed) over (n, 3) pixels. Returns (centres, shares, labels)."""
+    x = np.asarray(pixels, dtype=float)
+    if not len(x):
+        return np.zeros((0, 3)), np.zeros(0), np.zeros(0, int)
+    rng = np.random.RandomState(7)
+    k = min(k, len(np.unique(x, axis=0)))
+    centres = [x[rng.randint(len(x))]]
+    for _ in range(1, k):
+        d = np.min(((x[:, None, :] - np.array(centres)[None]) ** 2).sum(-1), axis=1)
+        centres.append(x[rng.choice(len(x), p=d / d.sum())] if d.sum() > 0 else x[rng.randint(len(x))])
+    centres = np.array(centres)
+    for _ in range(rounds):
+        labels = ((x[:, None, :] - centres[None]) ** 2).sum(-1).argmin(1)
+        moved = np.array([x[labels == i].mean(0) if np.any(labels == i) else centres[i] for i in range(len(centres))])
+        if np.allclose(moved, centres, atol=.5):
+            centres = moved
+            break
+        centres = moved
+    labels = ((x[:, None, :] - centres[None]) ** 2).sum(-1).argmin(1)
+    shares = np.bincount(labels, minlength=len(centres)) / len(x)
+    order = np.argsort(-shares)
+    remap = np.empty_like(order)
+    remap[order] = np.arange(len(order))
+    return centres[order], shares[order], remap[labels]
+
+
+def palette(images, k=6) -> dict:
+    """The palette over the keyframes (shares of all their pixels), the dominant colour per band, and the flat share."""
+    small, flat = [], []
+    for raw in images:
+        from PIL import Image
+        with Image.open(io.BytesIO(raw)) as im:
+            a = np.asarray(im.convert("RGB").resize((96, 54)), dtype=np.int16)
+            big = np.asarray(im.convert("L").resize((320, 180)), dtype=np.int16)
+        small.append(a)
+        # Flat fill: a pixel whose neighbours right and below are (nearly) the same tone; JPEG keeps a little noise.
+        still = (np.abs(np.diff(big, axis=1))[:-1, :] <= 3) & (np.abs(np.diff(big, axis=0))[:, :-1] <= 3)
+        flat.append(float(still.mean()))
+    if not small:
+        return {"colours": [], "bands": {}, "flat_share": None}
+    stack = np.stack(small)                                        # (n, 54, 96, 3)
+    centres, shares, labels = kmeans(stack.reshape(-1, 3), k)
+    labels = labels.reshape(stack.shape[:3])
+    bands = {}
+    for name, rows in (("top", slice(0, 18)), ("middle", slice(18, 36)), ("bottom", slice(36, 54))):
+        counts = np.bincount(labels[:, rows].ravel(), minlength=len(centres))
+        bands[name] = [_hex(centres[i]) for i in np.argsort(-counts)[:2] if counts[i]]
+    return {"colours": [{"hex": _hex(c), "share": round(float(s), 3)} for c, s in zip(centres, shares)], "bands": bands,
+            "flat_share": round(float(np.mean(flat)), 3)}
+
+
+def _shift(a, b):
+    """The (dx, dy) that best moves grey frame a onto b, by phase correlation, and its peak strength."""
+    win = np.outer(np.hanning(a.shape[0]), np.hanning(a.shape[1]))
+    fa, fb = np.fft.fft2(a * win), np.fft.fft2(b * win)
+    r = fa.conj() * fb
+    r /= np.abs(r) + 1e-9
+    corr = np.fft.ifft2(r).real
+    y, x = np.unravel_index(int(corr.argmax()), corr.shape)
+    h, w = a.shape
+    dy, dx = (y - h if y > h // 2 else y), (x - w if x > w // 2 else x)
+    return float(dx), float(dy), float(corr.max())
+
+
+def _zoom_error(a, b, k):
+    """How far b is from a scaled about its centre by k (k > 1: b is a closer view of a)."""
+    h, w = a.shape
+    ys = np.clip(((np.arange(h) - h / 2) / k + h / 2).round().astype(int), 0, h - 1)
+    xs = np.clip(((np.arange(w) - w / 2) / k + w / 2).round().astype(int), 0, w - 1)
+    m = slice(h // 6, h - h // 6), slice(w // 6, w - w // 6)
+    return float(np.abs(a[np.ix_(ys, xs)][m] - b[m]).mean())
+
+
+def camera(stream, bounds) -> list[str]:
+    """A camera hint for each shot from frame-to-frame motion inside it: still, pan, push, pull or shake."""
+    grey = stream.astype(float).mean(-1) if len(stream) else stream
+    out = []
+    for a, b in zip(bounds, bounds[1:]):
+        i0, i1 = int(math.ceil(a * SAMPLE_FPS)) + 1, int(b * SAMPLE_FPS) - 1    # skip the frames at the cuts
+        idx = [i for i in range(max(0, i0), min(len(grey) - 1, i1))]
+        if len(idx) < 2:
+            out.append("still")
+            continue
+        shifts, diffs, zoom_in, zoom_out = [], [], 0, 0
+        for i in idx:
+            f, g = grey[i], grey[i + 1]
+            diff = float(np.abs(f - g).mean())
+            diffs.append(diff)
+            if diff < .4:
+                shifts.append((0., 0.))
+                continue
+            dx, dy, _ = _shift(f, g)
+            shifts.append((dx, dy))
+            if abs(dx) < .5 and abs(dy) < .5:
+                plain, closer, wider = _zoom_error(f, g, 1.), _zoom_error(f, g, 1.03), _zoom_error(f, g, 1 / 1.03)
+                if closer < plain * .9 and closer <= wider:
+                    zoom_in += 1
+                elif wider < plain * .9:
+                    zoom_out += 1
+        s = np.array(shifts)
+        moving = np.hypot(s[:, 0], s[:, 1]) >= .5
+        if np.median(diffs) < .4:
+            out.append("still")
+        elif moving.mean() >= .5:
+            signs = np.sign(s[moving][:, 0]) if np.abs(s[moving][:, 0]).sum() >= np.abs(s[moving][:, 1]).sum() else np.sign(s[moving][:, 1])
+            flips = float(np.mean(signs[1:] != signs[:-1])) if len(signs) > 1 else 0
+            out.append("shake" if flips > .4 else "pan")
+        elif zoom_in + zoom_out >= len(idx) * .4:
+            out.append("push" if zoom_in >= zoom_out else "pull")
+        else:
+            out.append("still")
+    return out
+
+
+def transitions(stream, cut_times) -> list[dict]:
+    """A guess at each transition: a one-frame change is a cut; a change spread over several frames a dissolve; strong
+    sideways motion right before it a whip; a scale change a zoom."""
+    grey = stream.astype(float).mean(-1) if len(stream) else stream
+    out = []
+    for t in cut_times:
+        i = int(round(t * SAMPLE_FPS))
+        lo, hi = max(1, i - 3), min(len(grey) - 1, i + 3)
+        if hi - lo < 2:
+            out.append({"at": t, "kind": "cut"})
+            continue
+        d = [float(np.abs(grey[j] - grey[j - 1]).mean()) for j in range(lo, hi + 1)]
+        peak = max(d)
+        raised = sum(1 for v in d if v > peak * .35)
+        kind = "cut"
+        before = grey[max(0, i - 2)], grey[max(0, i - 1)]
+        dx, dy, strength = _shift(*before)
+        if abs(dx) >= 6 or abs(dy) >= 4:
+            kind = "whip"
+        elif raised >= 4:
+            kind = "dissolve"
+        elif _zoom_error(before[0], before[1], 1.08) < _zoom_error(before[0], before[1], 1.) * .8:
+            kind = "zoom"
+        out.append({"at": t, "kind": kind})
+    return out
+
+
+def captions(images) -> dict:
+    """Where on screen text sits across the keyframes: rows dense with sharp edges, as captions and titles make, by band."""
+    from PIL import Image
+    hits = {"top": 0, "middle": 0, "bottom": 0}
+    centres = []
+    for raw in images:
+        with Image.open(io.BytesIO(raw)) as im:
+            g = np.asarray(im.convert("L").resize((480, 270)), dtype=np.int16)
+        edges = np.abs(np.diff(g, axis=1)) > 70
+        rows = edges.sum(1) / g.shape[1]
+        dense = rows > .06
+        # Text is a run of dense rows (a line of type), not a single sharp border.
+        runs, start = [], None
+        for y, on in enumerate(list(dense) + [False]):
+            if on and start is None:
+                start = y
+            elif not on and start is not None:
+                if 5 <= y - start <= 70:
+                    runs.append((start, y))
+                start = None
+        if not runs:
+            continue
+        a, b = max(runs, key=lambda r: rows[r[0]:r[1]].sum())
+        centre = (a + b) / 2 / g.shape[0]
+        centres.append(centre)
+        hits["top" if centre < 1 / 3 else "middle" if centre < 2 / 3 else "bottom"] += 1
+    n = max(1, len(images))
+    best = max(hits, key=hits.get)
+    share = hits[best] / n
+    return {"placement": best if share >= .3 else "none", "share": round(share, 2), "frames_with_text": sum(hits.values()),
+            "band": round(float(np.median([c for c in centres if (c < 1 / 3 if best == "top" else c < 2 / 3 if best == "middle" else c >= 2 / 3)])), 3)
+            if share >= .3 else None}
+
+
+def sound(samples, words) -> dict:
+    """Loudness, and whether sound or music runs where nobody speaks."""
+    if samples is None or not len(samples):
+        return {"present": False}
+    x = samples.astype(float) / 32768
+    hop = 800                                           # 50 ms at 16 kHz
+    n = len(x) // hop
+    if not n:
+        return {"present": False}
+    rms = np.sqrt((x[:n * hop].reshape(n, hop) ** 2).mean(1))
+    db = 20 * np.log10(np.maximum(rms, 1e-6))
+    voiced = db > -45
+    out = {"present": bool(voiced.any()), "loudness_dbfs": round(float(20 * np.log10(max(1e-6, float(np.sqrt((x ** 2).mean()))))), 1),
+           "peak_dbfs": round(float(20 * np.log10(max(1e-6, float(np.abs(x).max())))), 1)}
+    if words:
+        speech = np.zeros(n, bool)
+        for start, end, _ in words:
+            speech[max(0, int((start - .15) * 20)):min(n, int((end + .15) * 20) + 1)] = True
+        gaps = ~speech
+        out["under_speech"] = {"seconds_without_words": round(float(gaps.sum()) / 20, 1),
+                               "sound_in_gaps": round(float(voiced[gaps].mean()) if gaps.any() else 0., 2)}
+        out["music"] = bool(gaps.sum() >= 20 and voiced[gaps].mean() >= .5)
+    else:
+        out["music"] = None                             # without a transcript, speech and music cannot be told apart
+    return out
+
+
+def speech(samples) -> dict:
+    """The transcript and words per second with the speech engine on this computer, or why not."""
+    from core import video_align
+    if samples is None or len(samples) < 3200:
+        return {"available": False, "reason": "the video has no sound"}
+    ok, why = video_align.available()
+    if not ok:
+        return {"available": False, "reason": why}
+    try:
+        words = video_align.heard(samples, 16000)
+    except Exception as error:      # the engine's own failure is reported, the rest of the report stands
+        return {"available": False, "reason": f"the speech engine could not read it ({str(error)[:120]})"}
+    words = [(round(a, 2), round(b, 2), w) for a, b, w in words if b >= a]
+    if not words:
+        return {"available": True, "words": 0, "words_per_second": None, "transcript": "", "_words": []}
+    # Speaking time: from the first word to the last, without pauses longer than a second.
+    talk = words[-1][1] - words[0][0]
+    for (_, end, _), (start, _, _) in zip(words, words[1:]):
+        if start - end > 1.:
+            talk -= start - end - 1.
+    text = " ".join(w for _, _, w in words)
+    return {"available": True, "words": len(words), "words_per_second": round(len(words) / talk, 2) if talk > .5 else None,
+            "transcript": text[:4000], "_words": words}
+
+
+def analyse(path, transcribe=True) -> dict:
+    """The measured report of a video file (blocking: run it off the event loop) and its keyframes and contact sheet:
+    (report, [jpeg bytes], png bytes)."""
+    info = probe(path)
+    span = min(info["seconds"], MAX_SECONDS)
+    if span < .5:
+        raise ReferenceError("The video is shorter than half a second.")
+    cut_times = cuts(path, span)
+    bounds = [0.] + cut_times + [round(span, 3)]
+    lengths = [round(b - a, 3) for a, b in zip(bounds, bounds[1:])]
+    stream = frames(path, span)
+    times = keyframe_times(bounds)
+    images = [keyframe(path, t) for t in times]
+    images = [raw for raw in images if raw.startswith(b"\xff\xd8")]
+    sheet = ffmpeg_tools.contact_sheet(images, 4) if images else b""
+    colours = palette(images)
+    shots = camera(stream, bounds)
+    moves = transitions(stream, cut_times)
+    samples = audio(path, span) if info["audio"] else None
+    spoken = speech(samples) if transcribe else {"available": False, "reason": "not asked"}
+    words = spoken.pop("_words", [])
+    report = {
+        "format": 1,
+        "source": {"name": Path(path).name[:120], "seconds": info["seconds"], "analysed_seconds": round(span, 3),
+                   "truncated": info["seconds"] > MAX_SECONDS, "width": info["width"], "height": info["height"], "fps": info["fps"]},
+        "shots": {"count": len(lengths), "cuts": cut_times, "lengths": lengths, "seconds": _stats(lengths),
+                  "per_minute": round(len(lengths) / span * 60, 1)},
+        "palette": colours,
+        "look": {"flat_share": colours["flat_share"], "drawn": None if colours["flat_share"] is None else colours["flat_share"] >= FLAT_ART},
+        "camera": {"per_shot": shots, "counts": {k: shots.count(k) for k in dict.fromkeys(shots)}},
+        "transitions": {"guesses": moves, "counts": {k: sum(1 for m in moves if m["kind"] == k) for k in dict.fromkeys(m["kind"] for m in moves)}},
+        "captions": captions(images),
+        "audio": {**sound(samples, words), "speech": spoken},
+        "keyframes": [{"time": t, "file": f"kf-{i + 1:02d}.jpg"} for i, t in enumerate(times[:len(images)])],
+    }
+    return report, images, sheet
+
+
+_ONE_AT_A_TIME = threading.Lock()
+
+
+def analyse_locked(path, transcribe=True):
+    """analyse() one video at a time in this process (each read is CPU heavy); a second waits up to WAIT seconds."""
+    if not _ONE_AT_A_TIME.acquire(timeout=WAIT):
+        raise RuntimeError("Another reference video is being read; try again in a few minutes.")
+    try:
+        return analyse(path, transcribe)
+    finally:
+        _ONE_AT_A_TIME.release()
+
+
+# -- the store ------------------------------------------------------------------------------------------------------------
+
+def save(report, images, sheet, by="") -> dict:
+    reference_id = secrets.token_hex(6)
+    base = folder(reference_id)
+    base.mkdir(parents=True, exist_ok=True)
+    for entry, raw in zip(report["keyframes"], images):
+        (base / entry["file"]).write_bytes(raw)
+    if sheet:
+        (base / "sheet.png").write_bytes(sheet)
+    report = {**report, "id": reference_id, "created": time.time(), "by": str(by or "")[:80]}
+    write_json_atomic(str(base / "report.json"), report)
+    return report
+
+
+def get(reference_id) -> dict:
+    report = read_json(str(folder(reference_id) / "report.json"), None)
+    if not isinstance(report, dict):
+        raise LookupError("No such reference report in this account.")
+    return report
+
+
+def sheet_bytes(reference_id) -> bytes:
+    path = folder(reference_id) / "sheet.png"
+    return path.read_bytes() if path.is_file() else b""
+
+
+def keyframe_bytes(reference_id, limit=4) -> list[bytes]:
+    report = get(reference_id)
+    out = []
+    for entry in report.get("keyframes", [])[:limit]:
+        path = folder(reference_id) / entry["file"]
+        if re.fullmatch(r"kf-\d{2}\.jpg", entry["file"]) and path.is_file():
+            out.append(path.read_bytes())
+    return out
+
+
+def measured_text(report) -> str:
+    """The report's measurements in plain lines, for the model and for a pack's director brief. No transcript."""
+    s, shots, cap, au = report["source"], report["shots"], report["captions"], report["audio"]
+    sec = shots["seconds"]
+    lines = [f"Reference {report.get('id', '')}: {s['seconds']:g} s, {s['width']}x{s['height']}"
+             + (f", first {s['analysed_seconds']:g} s read" if s.get("truncated") else "") + ".",
+             f"Shots: {shots['count']} ({shots['per_minute']:g} a minute); length mean {sec['mean']} s, median {sec['median']} s, "
+             f"shortest {sec['min']} s, longest {sec['max']} s (10th to 90th percentile {sec['p10']} to {sec['p90']} s).",
+             "Palette (share of the frame): " + ", ".join(f"{c['hex']} {c['share']:.0%}" for c in report["palette"]["colours"]) + ".",
+             "By band: " + "; ".join(f"{k} {', '.join(v)}" for k, v in report["palette"]["bands"].items()) + ".",
+             f"Flat fill: {report['look']['flat_share']:.0%} of the frame" + (" (drawn, flat art)." if report["look"]["drawn"] else
+                                                                              " (not flat fill: it looks like photo or filmed footage)."),
+             "Camera by shot: " + ", ".join(f"{k} {v}" for k, v in report["camera"]["counts"].items()) + ".",
+             "Transitions (guessed): " + (", ".join(f"{k} {v}" for k, v in report["transitions"]["counts"].items()) or "none, one shot") + ".",
+             f"Captions: {cap['placement']}" + (f" (in {cap['share']:.0%} of keyframes, centred at {cap['band']:.0%} of the height)"
+                                                if cap["placement"] != "none" else "") + "."]
+    if not au.get("present"):
+        lines.append("Sound: none.")
+    else:
+        sp = au.get("speech") or {}
+        lines.append(f"Sound: {au['loudness_dbfs']} dBFS average, peak {au['peak_dbfs']} dBFS; "
+                     + ("music or sound under the speech." if au.get("music") else "no music between the words." if au.get("music") is False
+                        else "music not told apart from speech (no transcript).")
+                     + (f" Speech: {sp['words']} words, {sp['words_per_second']} words a second." if sp.get("available") and sp.get("words")
+                        else f" Speech: not measured ({sp.get('reason', 'no words heard')})." if not sp.get("available") else " Speech: no words heard."))
+    return "\n".join(lines)
+
+
+# -- mapping to pack fields (unit 2) ------------------------------------------------------------------------------------
+
+def _distinct(colours):
+    """Nudge repeated hex colours apart (lighter by a step), so a palette's layers read as different colours."""
+    out = []
+    for colour in colours:
+        rgb = [int(colour[i:i + 2], 16) for i in (1, 3, 5)]
+        step = 0
+        while _hex(rgb) in out and step < 12:
+            rgb = [v + 14 if v < 230 else v - 30 for v in rgb]
+            step += 1
+        out.append(_hex(rgb))
+    return out
+
+
+def _sat(hex_):
+    rgb = np.array([int(hex_[i:i + 2], 16) for i in (1, 3, 5)], dtype=float)
+    return float(rgb.max() - rgb.min())
+
+
+def _lum(hex_):
+    r, g, b = (int(hex_[i:i + 2], 16) for i in (1, 3, 5))
+    return .299 * r + .587 * g + .114 * b
+
+
+def map_fields(report) -> tuple[dict, list[str], list[str]]:
+    """Pack fields measured from the report: (fields, what was matched, what no kit can draw). The model's own fields
+    (from looking at the keyframes) go over these."""
+    fields, matched, limits = {}, [], []
+    colours = [c["hex"] for c in report["palette"]["colours"]]
+    bands = report["palette"].get("bands") or {}
+    if len(colours) >= 2:
+        top, bottom, middle = bands.get("top") or colours[:2], bands.get("bottom") or colours[-2:], bands.get("middle") or colours[1:3]
+        sky = [top[0], top[1] if len(top) > 1 else top[0]]
+        ink = min(colours, key=_lum)
+        glow = max(colours, key=_lum)
+        prop = max(colours, key=_sat)
+        far, mid = (middle + colours)[0], (middle[1:] + colours[1:])[0]
+        near, ground = bottom[0], (bottom[1:] + colours)[0]
+        sky0, sky1, far, mid, near = _distinct([sky[0], sky[1], far, mid, near])
+        fields["look"] = {"palette": {"sky": [sky0, sky1], "far": far, "mid": mid, "near": near, "ground": ground, "prop": prop,
+                                      "ink": ink, "glow": glow},
+                          "lighting": "flat" if report["look"].get("drawn") else "soft"}
+        matched.append("palette")
+    sec = report["shots"]["seconds"]
+    pacing = {}
+    if sec["mean"]:
+        low = max(1., min(30., sec["p10"] or sec["min"]))
+        high = max(low, min(30., sec["p90"] or sec["max"]))
+        pacing["shot_seconds"] = [round(low, 1), round(high, 1)]
+        pacing["hook_seconds"] = round(max(1., min(15., report["shots"]["lengths"][0] + .5)), 1)
+        matched.append("shot lengths")
+    wps = ((report["audio"].get("speech") or {}).get("words_per_second"))
+    if wps:
+        pacing["words_per_second"] = round(max(1.5, min(4., wps)), 2)
+        matched.append("words per second")
+    if pacing:
+        fields["pacing"] = pacing
+    placement = report["captions"]["placement"]
+    fields["captions"] = {"on": placement != "none"}
+    matched.append("captions on" if placement != "none" else "no captions")
+    if placement in ("top", "middle"):
+        limits.append(f"Captions at the {placement} of the frame: Kairos burns captions in at the bottom.")
+    cams = [c for c in ("still", "push", "pull", "pan", "shake") if report["camera"]["counts"].get(c)]
+    kinds = report["transitions"]["counts"]
+    moves = ["cut"] + [k for k in ("whip", "zoom") if kinds.get(k)]
+    fields["scenes"] = {"cameras": list(dict.fromkeys(["still"] + cams)), "transitions": moves}
+    matched += ["camera moves", "transitions"]
+    if kinds.get("dissolve"):
+        limits.append("Cross-dissolves: the renderer cuts, whips, zooms, flips, dithers, mosaics or wipes, but does not fade one shot into the next.")
+    au = report["audio"]
+    if au.get("present"):
+        loud = au.get("loudness_dbfs") or -30
+        fast = (sec["mean"] or 9) < 2.2
+        fields["music"] = {"mood": "energetic" if fast and loud > -22 else "playful" if fast else "calm" if loud < -26 else "warm",
+                           "volume": .6 if au.get("music") else .3 if au.get("music") is None else 0}
+        matched.append("music presence")
+    else:
+        fields["music"] = {"mood": "calm", "volume": 0}
+        fields["captions"]["on"] = placement != "none"
+        matched.append("no sound")
+    if report["look"].get("drawn") is False:
+        limits.append("Photo or filmed footage: every frame here is drawn in code, so the footage itself cannot be matched, only its pacing and palette.")
+    return fields, list(dict.fromkeys(matched)), limits
+
+
+def voice_speed(report):
+    """The Kokoro speed a character voice would need to talk at the reference's pace (2.6 words a second is speed 1)."""
+    wps = ((report["audio"].get("speech") or {}).get("words_per_second"))
+    return round(max(.8, min(1.35, wps / 2.6)), 2) if wps else None
+
+
+# -- the guardrails: nothing of the reference's own carried into a pack --------------------------------------------------
+
+_COMMON = {"the", "and", "you", "your", "this", "that", "what", "with", "for", "are", "was", "but", "not", "have", "all", "can",
+           "our", "out", "now", "how", "why", "who", "when", "then", "they", "them", "his", "her", "she", "him", "its", "it's",
+           "i'm", "i'll", "i've", "let's", "don't", "today", "here", "there", "hey", "hi", "hello", "welcome", "okay", "yes", "well",
+           "so", "subscribe", "like", "channel", "video", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
+           "sunday", "january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+           "november", "december", "english", "god", "mr", "mrs", "ms", "dr"}
+
+
+def _word(word: str) -> str:
+    """A word as names are compared: lower case, a possessive 's and apostrophes dropped."""
+    return re.sub(r"'s$", "", word.lower()).replace("'", "")
+
+
+def names_in(report, seen=None) -> set[str]:
+    """Words the reference marks as its own: capitalised words inside its sentences (names, channels, brands), its file
+    name's words, and on-screen text the model read from the keyframes (`seen`). Lower case."""
+    out = set()
+    transcript = ((report.get("audio") or {}).get("speech") or {}).get("transcript") or ""
+    words = transcript.split()
+    for i, word in enumerate(words):
+        clean = re.sub(r"[^A-Za-z0-9']", "", word)
+        if i and len(clean) >= 3 and clean[0].isupper() and not re.search(r"[.!?]$", words[i - 1]):
+            if clean.lower() not in _COMMON:
+                out.add(_word(clean))
+    stem = Path(str((report.get("source") or {}).get("name") or "")).stem
+    out |= {_word(w) for w in re.findall(r"[A-Za-z][A-Za-z0-9']{2,}", stem) if w.lower() not in _COMMON}
+    for item in seen or []:
+        if isinstance(item, str):
+            out |= {_word(w) for w in re.findall(r"[A-Za-z][A-Za-z0-9']{2,}", item) if w.lower() not in _COMMON}
+    return {w for w in out if len(w) >= 3}
+
+
+def carried_over(texts, names) -> list[str]:
+    """The reference's own words found in the texts (whole words, any case)."""
+    found = []
+    for text in texts:
+        for word in re.findall(r"[A-Za-z][A-Za-z0-9']{2,}", str(text or "")):
+            if _word(word) in names and _word(word) not in found:
+                found.append(_word(word))
+    return found
+
+
+# -- the scorecard (unit 4): how close a sample came ---------------------------------------------------------------------
+
+def palette_distance(a, b) -> float | None:
+    """The mean colour distance (CIE76 delta E) from each colour of one palette to its nearest in the other, weighted by
+    share, both ways and averaged. Under about 10 reads as the same palette; over 25 as a different one."""
+    if not a or not b:
+        return None
+    la, lb = _lab([[int(c["hex"][i:i + 2], 16) for i in (1, 3, 5)] for c in a]), _lab([[int(c["hex"][i:i + 2], 16) for i in (1, 3, 5)] for c in b])
+    wa, wb = np.array([c["share"] for c in a]), np.array([c["share"] for c in b])
+    d = np.sqrt(((la[:, None] - lb[None]) ** 2).sum(-1))
+    one = float((d.min(1) * wa).sum() / max(wa.sum(), 1e-9))
+    two = float((d.min(0) * wb).sum() / max(wb.sum(), 1e-9))
+    return round((one + two) / 2, 1)
+
+
+PALETTE_CLOSE, SHOT_CLOSE, WPS_CLOSE = 15., .25, .15
+
+
+def scorecard(reference, sample, sample_words_per_second=None) -> list[dict]:
+    """How close the sample came to the reference on each measure: {measure, reference, sample, close, note}."""
+    out = []
+    distance = palette_distance(reference["palette"]["colours"], sample["palette"]["colours"])
+    out.append({"measure": "palette distance", "reference": "0", "sample": f"{distance:g}" if distance is not None else "not measured",
+                "close": distance is not None and distance <= PALETTE_CLOSE,
+                "note": f"delta E {distance:g}; {PALETTE_CLOSE:g} or less reads as the same palette" if distance is not None else "no colours measured"})
+    ref_shot, smp_shot = reference["shots"]["seconds"]["mean"], sample["shots"]["seconds"]["mean"]
+    off = abs(smp_shot - ref_shot) / ref_shot if ref_shot and smp_shot else None
+    out.append({"measure": "mean shot length", "reference": f"{ref_shot} s", "sample": f"{smp_shot} s",
+                "close": off is not None and off <= SHOT_CLOSE, "note": f"{off:.0%} apart" if off is not None else "not measured"})
+    ref_wps = (reference["audio"].get("speech") or {}).get("words_per_second")
+    smp_wps = (sample["audio"].get("speech") or {}).get("words_per_second") or sample_words_per_second
+    off = abs(smp_wps - ref_wps) / ref_wps if ref_wps and smp_wps else None
+    out.append({"measure": "words per second", "reference": f"{ref_wps}" if ref_wps else "not measured",
+                "sample": f"{smp_wps}" if smp_wps else "not measured", "close": off is not None and off <= WPS_CLOSE,
+                "note": f"{off:.0%} apart" if off is not None else "the reference's or the sample's speech was not measured"})
+    ref_cap, smp_cap = reference["captions"]["placement"], sample["captions"]["placement"]
+    out.append({"measure": "caption placement", "reference": ref_cap, "sample": smp_cap, "close": ref_cap == smp_cap,
+                "note": "same place" if ref_cap == smp_cap else "different place"})
+    return out
+
+
+def scorecard_text(card) -> str:
+    lines = ["How close the sample came to the reference:"]
+    for row in card:
+        lines.append(f"- {row['measure']}: reference {row['reference']}, sample {row['sample']}: "
+                     + ("close" if row["close"] else "not close") + f" ({row['note']}).")
+    return "\n".join(lines)
+
+
+def to_json(report) -> str:
+    return json.dumps(report, ensure_ascii=False)
+
+
+# -- match levels (unit 2): `exact` only when the person asked for it ----------------------------------------------------
+
+MATCHES = ("inspired", "exact")
+EXACT_ASK = re.compile(r"\b(exact(ly)?|identical|1\s*(?:to|:|-|for)\s*1|one[- ]to[- ]one|same (?:characters?|style|look|people|cast)|"
+                       r"match(?:es|ing)? (?:it|this|that|them|the (?:video|reference|style|characters?))|close(?:st)? (?:match|copy)|"
+                       r"as close as|replica|recreate (?:it|this|that|the)|copy (?:it|this|that|the)|pretty much the same|"
+                       r"just like (?:it|this|that|the))", re.I)
+EXACT_NOTICE = ("A plain note before you use this: matching another creator's characters this closely can infringe their rights "
+                "(copyright, and often trademark), and takedowns, lost monetisation or claims fall on whoever publishes it. Kairos "
+                "carries over no names, logos, watermarks, channel marks or on-screen text from the reference. Whether to publish "
+                "is your call.")
+
+
+def exact_problem(session_id, asked) -> str | None:
+    """Why an exact match may not be made, or None. The person's own words asking for it (`asked`) must say so (exact,
+    1 to 1, the same characters, match it...) and, in a chat, be in one of their recent messages there."""
+    text = " ".join(str(asked or "").split())
+    if not text or not EXACT_ASK.search(text):
+        return ("match exact is only for when the person asks to match the reference exactly or closely; quote their words in "
+                "asked, or use match inspired (the default: the same treatment with original characters).")
+    if session_id:
+        try:
+            from core.session_manager import session_manager
+            session = session_manager.get_session(session_id) or {}
+        except Exception:
+            session = {}
+        said = [" ".join(str(m.get("content") or "").split()).lower() for m in (session.get("messages") or []) if m.get("role") == "user"][-12:]
+        if said and not any(text.lower() in s for s in said):
+            return "asked: quote the person's own words from this chat that ask for an exact or close match."
+    return None

@@ -50,6 +50,44 @@ LINES = {
 _running: dict[tuple, asyncio.Task] = {}
 
 
+# -- how close the sample came to its reference video (Reference Video Styles unit 4) -----------------------------------
+
+def _script_pace(project) -> float | None:
+    """Words a second of the sample's narration, from its measured lines (when the speech engine cannot hear it)."""
+    words = seconds = 0
+    for beat in project.get("beats", []):
+        spoken = beat.get("spoken") or {}
+        if beat.get("say") and spoken.get("seconds"):
+            words += len(str(beat["say"]).split())
+            seconds += float(spoken["seconds"])
+    return round(words / seconds, 2) if seconds > .5 else None
+
+
+def compare_with_reference(record, mp4, project) -> dict:
+    """The scorecard of a rendered sample against the reference report it was made from (blocking). Never raises: a
+    failure is recorded on the card instead, so the sample still goes to the person."""
+    from core import style_reference
+    try:
+        reference = style_reference.get(record["id"])
+        measured, _, _ = style_reference.analyse_locked(mp4, True)
+        card = style_reference.scorecard(reference, measured, _script_pace(project))
+        return {"reference": record["id"], "match": record.get("match", "inspired"), "rows": card,
+                "close": sum(1 for row in card if row["close"]), "of": len(card)}
+    except Exception as error:      # the comparison is a report on the sample, not a gate
+        return {"reference": record.get("id"), "error": str(error)[:300]}
+
+
+def scorecard_line(sample) -> str:
+    """The scorecard as reply text ("" when the sample has none)."""
+    from core import style_reference
+    card = (sample or {}).get("scorecard")
+    if not card:
+        return ""
+    if card.get("error"):
+        return f"\nThe sample could not be compared with its reference video: {card['error']}"
+    return f"\n{card['close']} of {card['of']} measures came close to the reference ({card['match']}).\n" + style_reference.scorecard_text(card["rows"])
+
+
 def _pick(wanted, allowed, fallback=None):
     for item in wanted:
         if item in allowed:
@@ -371,9 +409,13 @@ async def make(pack_id, version, owner: str, by: str = "") -> dict:
     except Exception as error:
         style_pack_store.set_sample_status(pack_id, version, "failed: " + str(error)[:500])
         raise
-    meta = style_pack_store.submit(pack_id, version, {"video_id": project["id"], "seconds": job.get("seconds"),
-                                                      "notes": job.get("notes") or [], "loudness": job.get("loudness"),
-                                                      "by": str(by or "")[:80]})
+    sample = {"video_id": project["id"], "seconds": job.get("seconds"), "notes": job.get("notes") or [],
+              "loudness": job.get("loudness"), "by": str(by or "")[:80]}
+    record = style_pack_store.reference_of(style_pack_store.get(pack_id), version)
+    if record:
+        sample["scorecard"] = await asyncio.to_thread(compare_with_reference, record, style_pack_store.sample_path(pack_id, version, "mp4"),
+                                                      video_store.get(project["id"]))
+    meta = style_pack_store.submit(pack_id, version, sample)
     meta["notified"] = notify(meta, version)
     return {**meta, "step": "sample"}
 

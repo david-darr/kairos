@@ -5,9 +5,14 @@ the bots do it themselves through content_studio_propose_style_pack, and Studio'
 account's own model connections here (draft()). Either way the result goes through core/style_pack_store.validate, so
 nothing the model writes is trusted, and the brief stays attached to the pack as its director brief and origin.
 
-A reference-video analysis (palette, pacing, scene breakdown and motion notes from a video the person points at) is a
-later step. It will produce the same fields and call from_fields() with its notes as the brief; style_pack_store
-already names the origin "reference" for it.
+A reference video (Reference Video Styles, 2026-11-14): core/style_reference.py measures a video the person attaches
+(cuts, palette, camera, transitions, captions, speech pace, sound) into a report; propose(reference=...) maps it to pack
+fields under the model's own (which come from looking at the keyframes), adds its measurements to the director brief and
+records origin "reference" with the match level and what was matched. `match` is "inspired" (the default: the same
+treatment with original characters) or "exact" (the person asked to match it exactly or closely: the cast follows the
+reference as closely as the kits draw). Either way nothing of the reference's own is carried over: a pack name, summary or
+cast name that uses a name from the reference (its speech, its file name, or on-screen text the model read, `seen_text`)
+is refused, and those names are taken out of the director brief.
 
 Flat people (2026-11-14): a brief that wants people or robots in a flat-vector look gets a flat cast. The model may return
 `cast`, up to three flat character designs (kind person or robot, build, outfit colours and styles); make_cast() makes them
@@ -45,9 +50,9 @@ SYSTEM = (
     "outline. When the brief wants people, humans, robots or a flat vector look, use flat people: give cast, up to 3 designs, "
     "each {name (our own, 1 to 40 letters), family (round, square or triangle: only a slot, each once), kind: person or robot, "
     "build: slim, average, broad or round, outfit: for a person {skin, hair, hair_style: short, messy, curly, long, bun, buzz "
-    "or bald, top, top_style: hoodie, tee, jacket or sweater, detail (hood lining, collar or inner shirt), pants, shoes, "
-    "shoe_style: sneakers or boots, eyes}, for a robot {shell, belly (front plate), screen (the visor), glow (eyes and mouth on "
-    "the visor), joints, feet}, colours as #rrggbb}. When the brief says no outlines, set look.outline to 0 (only with a flat "
+    "or bald (also afro, ponytail, spiky, bob), top, top_style: hoodie, tee, jacket or sweater, detail (hood lining, collar or "
+    "inner shirt), pants, shoes, shoe_style: sneakers or boots, eyes}, for a robot {shell, belly (front plate), screen (the visor), "
+    "glow (eyes and mouth on the visor), joints, feet}, colours as #rrggbb, and optionally shape (optional, to follow a reference closely): a person {head_shape pill|round|oval|square, head_size 0.8-1.4, eye_style dot|oval|none, nose_style dot|line|round|none, mouth_style curve|wide|small, top_cut regular|boxy|fitted, bottom_style pants|shorts|skirt, limb_thickness 0.6-1.6, hand_style mitten|round}, a robot {head_shape box|round|dome, head_size, eye_style pill|dot|bar|none, mouth_style glow|grille|none, antenna ball|none|twin, body_shape rounded|box|barrel, limb_thickness, hand_style mitten|claw|round}}. When the brief says no outlines, set look.outline to 0 (only with a flat "
     "people cast). Design the cast from what the brief describes, in our own design; never describe or copy another "
     "channel's or game's characters, mascots, logos, artwork or scenes. "
     "Also give cannot_match: a list of short plain sentences naming each thing the brief asks for that these kits cannot draw "
@@ -214,14 +219,60 @@ def _made(designs, by):
     return [style_pack_store._character_for(spec, by) for spec in designs]
 
 
+def _under(measured: dict, given: dict) -> dict:
+    """The model's fields over the measured ones: objects merge key by key (a palette or a list is the model's whole)."""
+    out = {**measured}
+    for key, value in given.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = {**out[key], **value}
+        else:
+            out[key] = value
+    return out
+
+
+def _scrub(text: str, names) -> str:
+    """The text with the reference's own names taken out."""
+    for name in sorted(names, key=len, reverse=True):
+        text = re.sub(r"\b" + re.escape(name) + r"\b", "[a name from the reference]", text, flags=re.I)
+    return text
+
+
+def from_reference(reference_id, fields: dict, brief: str, designs, match: str = "inspired", seen_text=None):
+    """(fields, brief, extra cannot_match, the origin's reference record) for a pack made from a reference report. Raises
+    ValueError when a name, summary or cast name carries a name over from the reference."""
+    from core import style_reference
+    if match not in style_reference.MATCHES:
+        raise ValueError("match: choose inspired (the default) or exact.")
+    report = style_reference.get(reference_id)                    # this account's reports only
+    measured, matched, ref_limits = style_reference.map_fields(report)
+    names = style_reference.names_in(report, seen_text)
+    texts = [fields.get("name"), fields.get("summary")] + [d.get("name") for d in designs or [] if isinstance(d, dict)]
+    taken = style_reference.carried_over(texts, names)
+    if taken:
+        raise ValueError("names: " + ", ".join(taken) + " come from the reference (its speech, file name or on-screen text); "
+                         "give the style and its characters our own names.")
+    if designs:
+        matched.append("characters, as close as the kits draw" if match == "exact" else "characters: original designs in the reference's treatment")
+    brief = _scrub(brief or "A video style from a reference video.", names)
+    brief = (brief + "\n\nFrom the reference video (measured by Kairos; " + ("matched as closely as the kits draw" if match == "exact"
+             else "inspired by it, with original characters") + "):\n" + style_reference.measured_text(report))[:style_pack_store.BRIEF_LIMIT]
+    record = {"id": report["id"], "match": match, "matched": matched, "notice": match == "exact"}
+    return _under(measured, fields), brief, ref_limits, record
+
+
 def propose(fields: dict, brief: str = "", designs=None, reported=None, pack_id=None, duplicate_of=None, note: str = "",
-            by: str = "") -> tuple[dict, list[str]]:
+            by: str = "", reference=None, match: str = "inspired", seen_text=None) -> tuple[dict, list[str]]:
     """A draft pack from a chat: new from a brief (the model turned it into `fields`), a duplicate of a pack with changes,
     or a new version of one. `designs` is an optional flat cast (made as draft characters, replacing the cast) and
-    `reported` the model's own cannot_match list. Returns (the pack's meta, what no kit can draw). Never approves."""
+    `reported` the model's own cannot_match list. `reference` is a reference report id (core/style_reference.py) whose
+    measurements go under the fields, with `match` inspired or exact (the caller checks the person asked for exact).
+    Returns (the pack's meta, what no kit can draw). Never approves."""
     brief = (brief or "").strip()
     fields = {k: v for k, v in (fields or {}).items() if k in FIELDS}
-    found = limits(brief, reported)
+    record, extra, asked_for = None, [], brief
+    if reference:
+        fields, brief, extra, record = from_reference(reference, fields, brief, designs, match, seen_text)
+    found = list(dict.fromkeys(limits(asked_for, reported) + extra))[:10]
     cast = cast_designs(designs)
 
     def with_cast(changes, current):
@@ -235,22 +286,29 @@ def propose(fields: dict, brief: str = "", designs=None, reported=None, pack_id=
         meta = style_pack_store.get(pack_id)
         current = style_pack_store.spec(pack_id, style_pack_store.latest(meta)["version"])
         changes = with_cast({**fields, **({"director_brief": brief} if brief else {})}, current)
-        meta = style_pack_store.new_version(pack_id, changes, by=by, note=note)
+        meta = style_pack_store.new_version(pack_id, changes, by=by, note=note, reference=record)
     elif duplicate_of:
         meta = style_pack_store.duplicate(duplicate_of, name=fields.pop("name", ""), by=by)
         current = style_pack_store.spec(meta["id"], 1)
         changes = with_cast({**fields, **({"director_brief": brief} if brief else {})}, current)
         if changes:
-            meta = style_pack_store.new_version(meta["id"], changes, by=by, note=note)
+            meta = style_pack_store.new_version(meta["id"], changes, by=by, note=note, reference=record)
     else:
         if not brief:
             raise ValueError("brief: a new pack starts from a written brief, or duplicate_of an existing pack.")
         if cast:
             fields.setdefault("base", "flat-2d")
+        if record:
+            # A reference's look is drawn in scenes with flat people and no outlines, unless the model says otherwise.
+            fields.setdefault("base", "flat-2d")
+            if fields["base"] == "flat-2d":
+                fields["look"] = {"outline": 0, **(fields.get("look") or {})}
         data = make_cast(from_fields(brief, fields), cast, by)
         data = style_pack_store.default_cast(data, by=by)
-        meta = style_pack_store.create(data, by=by, note=note or "From a brief.",
-                                       origin={"kind": "brief", "from": by, "brief": brief, "cannot_match": found})
+        origin = {"kind": "reference" if record else "brief", "from": by, "brief": brief, "cannot_match": found}
+        if record:
+            origin["reference"] = record
+        meta = style_pack_store.create(data, by=by, note=note or ("From a reference video." if record else "From a brief."), origin=origin)
     return meta, found
 
 
@@ -268,8 +326,9 @@ CAST_SCHEMA = {
     "description": "Flat people (base flat-2d): up to 3 original designs made as draft characters for the pack's cast. Each {name, "
                    "family (round, square or triangle: a slot, each once), kind person|robot, build slim|average|broad|round, outfit: "
                    "person {skin, hair, hair_style short|messy|curly|long|bun|buzz|bald, top, top_style hoodie|tee|jacket|sweater, "
-                   "detail, pants, shoes, shoe_style sneakers|boots, eyes}; robot {shell, belly, screen, glow, joints, feet}; hex "
-                   "colours}. Use with look.outline 0 for no outlines. Design from the person's references in our own design.",
+                   "detail, pants, shoes, shoe_style sneakers|boots, eyes} (hair_style also afro|ponytail|spiky|bob); robot {shell, belly, screen, "
+                   "glow, joints, feet}; hex colours; optional shape (optional, to follow a reference closely): a person {head_shape pill|round|oval|square, head_size 0.8-1.4, eye_style dot|oval|none, nose_style dot|line|round|none, mouth_style curve|wide|small, top_cut regular|boxy|fitted, bottom_style pants|shorts|skirt, limb_thickness 0.6-1.6, hand_style mitten|round}, a robot {head_shape box|round|dome, head_size, eye_style pill|dot|bar|none, mouth_style glow|grille|none, antenna ball|none|twin, body_shape rounded|box|barrel, limb_thickness, hand_style mitten|claw|round}}. Use with look.outline 0 for no outlines. Design from the "
+                   "person's references in our own design (or, when they asked to match a reference exactly, as close to it as the kit draws).",
     "items": {"type": "object"}}
 LIMITS_SCHEMA = {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 200},
                  "description": "Plain sentences naming what the brief or the references ask for that the kits cannot draw "
