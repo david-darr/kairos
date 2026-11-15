@@ -113,13 +113,31 @@ def allowed_roots(session_id=None, agent_id=None) -> list[str]:
     return roots
 
 
+def own_data(real: str) -> None:
+    """Refuse a real path in Kairos's data folder outside this account's own folder, vault and uploads, in another
+    account's vault wherever it is, or in a sensitive folder (security review, 2026-11-14)."""
+    from core import attachments, workspace
+    from core.constants import DATA_DIR
+    from core.vault import chosen_vault_dir
+    mine = [accounts.account_dir(), chosen_vault_dir(), attachments.staging_dir()]
+    if _inside(real, [DATA_DIR]) and not _inside(real, mine):
+        raise ReferenceError("That file is in Kairos's own data, which a reference cannot read.")
+    try:
+        others = [chosen_vault_dir(a) for a in accounts.all_accounts() if a != accounts.effective_account()]
+    except Exception:
+        others = []
+    if any(_inside(real, [v]) and not _inside(real, mine) for v in others if v):
+        raise ReferenceError("That file is in another account's vault.")
+    if workspace._is_sensitive_path(real):
+        raise ReferenceError("That file is in a sensitive folder.")
+
+
 def resolve_source(path=None, attachment=None, session_id=None, agent_id=None) -> Path:
     """The video file a reference is read from, or a ReferenceError saying why not. `attachment` is a chat attachment's id
     (this account's uploads only); `path` is relative to the chat's working folder (an attachment's .attachments/... path)
     or absolute. A path outside the person's own folders needs this account's machine access, and never reaches Kairos's
     own data (other accounts live there), a sensitive folder, a link or a non-video file."""
-    from core import attachments, workspace
-    from core.constants import DATA_DIR
+    from core import attachments
     if (path is None) == (attachment is None):
         raise ReferenceError("Give the video as an attachment id or a path, one of them.")
     if attachment is not None:
@@ -129,6 +147,7 @@ def resolve_source(path=None, attachment=None, session_id=None, agent_id=None) -
         if not info:
             raise ReferenceError("That attachment is not in this account; attach the video again.")
         candidate = info[0]
+        own_data(os.path.realpath(candidate))
     else:
         if not isinstance(path, str) or not path.strip() or "\x00" in path or len(path) > 1000:
             raise ReferenceError("path: give the video file's path.")
@@ -138,15 +157,12 @@ def resolve_source(path=None, attachment=None, session_id=None, agent_id=None) -
                                  "yourself, then attach it or give its path on this computer.")
         roots = allowed_roots(session_id, agent_id)
         candidate = raw if os.path.isabs(raw) else os.path.join(roots[0], raw)
-        if not _inside(candidate, roots):
-            own = accounts.account_dir()
-            if not accounts.has_machine_access():
-                raise ReferenceError("That file is outside your own folders. Attach the video in the chat, or put it in your "
-                                     "workspace, and try again.")
-            if _inside(candidate, [DATA_DIR]) and not _inside(candidate, [own]):
-                raise ReferenceError("That file is in Kairos's own data, which a reference cannot read.")
-            if workspace._is_sensitive_path(os.path.realpath(candidate)):
-                raise ReferenceError("That file is in a sensitive folder.")
+        if not _inside(candidate, roots) and not accounts.has_machine_access():
+            raise ReferenceError("That file is outside your own folders. Attach the video in the chat, or put it in your "
+                                 "workspace, and try again.")
+        # Every path, inside the person's folders too (a workspace may hold Kairos's data folder): the real file, links and
+        # junctions followed, must not be another account's or Kairos's own data, nor in a sensitive folder.
+        own_data(os.path.realpath(candidate))
     candidate = os.path.abspath(candidate)
     if os.path.islink(candidate) or not os.path.isfile(candidate):
         raise ReferenceError("No video file is at that path.")

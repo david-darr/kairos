@@ -306,6 +306,20 @@ class Isolation(Accounts):
         with self.assertRaisesRegex(sr.ReferenceError, "path"):
             sr.resolve_source(path="clip\x00.mp4")
 
+    def test_a_workspace_holding_kairos_data_reaches_no_other_account(self):
+        # Security review (2026-11-14): the account-data exclusion holds inside the person's folders too.
+        from core.constants import DATA_DIR
+        with accounts.as_account(self.bea):
+            theirs = attachments.stage_file("private.mp4", analysed()[0].read_bytes())
+            from core.attachments import staged_file_info
+            target = staged_file_info(theirs["id"])[0]
+        relative = os.path.relpath(target, DATA_DIR)
+        with patch("core.session_manager.session_manager.get_session", return_value={"workspace_dir": DATA_DIR}):
+            with self.assertRaisesRegex(sr.ReferenceError, "Kairos's own data"):
+                sr.resolve_source(path=relative, session_id="any")
+            with accounts.as_account(self.bea), self.assertRaisesRegex(sr.ReferenceError, "Kairos's own data|outside your own folders"):
+                sr.resolve_source(path=os.path.relpath(Path(DATA_DIR) / "vault" / "x.mp4", DATA_DIR), session_id="any")
+
     def test_a_report_belongs_to_its_account(self):
         ref, out = self.reference()
         self.assertEqual(sr.get(ref)["id"], ref)
