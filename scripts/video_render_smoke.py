@@ -401,8 +401,8 @@ def tone_voice():
 
     class Fake:
         @staticmethod
-        def synthesize(text, voice):
-            seconds = max(.4, len(text.split()) / 2.6)
+        def synthesize(text, voice, speed=1.):
+            seconds = max(.4, len(text.split()) / (2.6 * speed))
             t = np.arange(int(seconds * 24000)) / 24000
             wave = np.sin(2 * np.pi * 180 * t) * np.minimum(1, t / .05) * np.minimum(1, (seconds - t) / .05) * .3
             return (wave * 32767).astype("<i2").tobytes()

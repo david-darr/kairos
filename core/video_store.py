@@ -836,8 +836,8 @@ def _narration(value):
     value = {"voice": DEFAULT_VOICE, "captions": True} if value is None else value
     if not isinstance(value, dict):
         _error("narration", "give voice and captions.")
-    for key in value.keys() - {"voice", "captions", "caption_style"}:
-        _error("narration." + key, "unknown narration field; use voice, captions or caption_style.")
+    for key in value.keys() - {"voice", "captions", "caption_style", "speed"}:
+        _error("narration." + key, "unknown narration field; use voice, captions, caption_style or speed.")
     out = {"voice": value.get("voice", DEFAULT_VOICE), "captions": value.get("captions", True)}
     if not isinstance(out["voice"], str) or not VOICE_ID.fullmatch(out["voice"]):
         _error("narration.voice", "use a Kokoro voice id such as af_heart or bm_george.")
@@ -848,6 +848,14 @@ def _narration(value):
         _error("narration.caption_style", "choose line, highlight (the word being said in the accent colour) or box (on an accent box).")
     if style != "line":
         out["caption_style"] = style     # the line style is the default and is not stored, so older videos stay as they were
+    # The narrator's Kokoro speed (a style pack's voice speed, Reference Video Styles); 1 is the default and is not stored.
+    speed = value.get("speed", 1)
+    from core import character_store
+    low, high = character_store.VOICE_SPEED
+    if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not low <= speed <= high:
+        _error("narration.speed", f"give the narrator's speed from {low} to {high} (1 is Kokoro's own pace).")
+    if round(float(speed), 3) != 1:
+        out["speed"] = round(float(speed), 3)
     return out
 
 
@@ -876,7 +884,7 @@ def beat_voice(project, beat) -> dict:
         voice = (spec or {}).get("voice")
         if voice:
             return {"id": voice["id"], "speed": voice.get("speed", 1.), "pitch": voice.get("pitch", 0.)}
-    return {"id": narrator, "speed": 1., "pitch": 0.}
+    return {"id": narrator, "speed": float((project.get("narration") or {}).get("speed", 1.)), "pitch": 0.}
 
 
 def lead_of(beat) -> float:
@@ -934,7 +942,10 @@ def _timing(b, narration, path, voice=None):
             _error(path + ".spoken", "leave spoken to the narration step (video_narrate); it is measured, not written.")
         if spoken["key"] != speech_key(voice_key(voice) if voice else narration["voice"], b["say"]):
             b.pop("spoken")       # the line or the voice changed: the next narration pass measures it again
-    speech = b["spoken"]["seconds"] if "spoken" in b else estimate(b["say"])
+    # Before it is spoken, a narrated line's length is estimated at the narrator's speed (a pack's narrator may speak
+    # faster); a story line keeps the estimate it always had.
+    pace = 1. if b["kind"] == "story" else float((voice or {}).get("speed", 1) or 1)
+    speech = b["spoken"]["seconds"] if "spoken" in b else estimate(b["say"]) / pace
     if b["kind"] == "story":
         b["seconds"] = math.ceil((LEAD + speech + b["gap"]) * 30 - 1e-6) / 30
         return

@@ -336,11 +336,69 @@ def beats(data) -> list[dict]:
                    "props": _props(["moon", "star", "cloud"], props, [{"x": .78, "y": .18, "size": .11}])}},
         {"id": "end", "kind": "end", "text": "Seasons come from a tilt", "sub": "An original Kairos sample", "bars": 1.5},
     ]
-    return out
+    return out if fits(out, data) else paced(out, data)
+
+
+# -- the pack's pacing (Reference Video Styles): the sample's shots follow the pack's shot lengths and speech pace ------
+
+KOKORO_PACE = 2.6        # words a second Kokoro speaks at speed 1 (core/video_store.estimate)
+
+
+def narrator_speed(data) -> float:
+    """The narrator's speed for a pack's sample: the pack's own voice speed, else its words a second over Kokoro's pace."""
+    low, high = character_store.VOICE_SPEED
+    wanted = data["voice"].get("speed") or data["pacing"]["words_per_second"] / KOKORO_PACE
+    return round(max(low, min(high, wanted)), 3)
+
+
+def _shot(words, speed) -> float:
+    """A narrated beat's expected length: its words at the narrator's pace, plus the lead and tail around a line."""
+    return words / (KOKORO_PACE * speed) + video_store.LEAD + video_store.TAIL
+
+
+def fits(out, data) -> bool:
+    """Whether every spoken beat of a sample lands inside the pack's shot lengths (as the render notes judge them)."""
+    low, high = data["pacing"]["shot_seconds"]
+    speed = narrator_speed(data)
+    return all(low - .5 <= _shot(len(b["say"].split()), speed) <= high + .5 for b in out if b.get("say") and b["kind"] != "end")
+
+
+def paced(out, data) -> list[dict]:
+    """The sample's script cut into shots of the pack's length: the same words, each chunk its own scene (the scenes cycle),
+    breaking at punctuation where it can. Used when the fixed beats would run outside the pack's shot lengths."""
+    low, high = data["pacing"]["shot_seconds"]
+    speed = narrator_speed(data)
+    target = max(.4, (low + high) / 2 - video_store.LEAD - video_store.TAIL)
+    size = max(2, round(target * KOKORO_PACE * speed))
+    scenes = [b for b in out if b["kind"] != "end" and b.get("say")]
+    words = " ".join(b["say"] for b in scenes).split()
+    chunks, current = [], []
+    for word in words:
+        current.append(word)
+        if len(current) >= size + 2 or (len(current) >= size and word[-1] in ".,?!;:"):
+            chunks.append(current)
+            current = []
+    if current:
+        if len(current) < 2 and chunks:
+            chunks[-1] += current
+        else:
+            chunks.append(current)
+    beats = []
+    for i, chunk in enumerate(chunks):
+        beat = copy.deepcopy(scenes[i % len(scenes)])
+        beat.update(id=f"s{i + 1}", say=" ".join(chunk))
+        beats.append(beat)
+    return beats + [b for b in out if b["kind"] == "end"]
 
 
 def project_options(data, pack_id, version) -> dict:
     options = style_pack_store.video_defaults(data)
+    if data["base"] != "block-classic":
+        # Story Shorts speak in their characters' own voices; every other sample's narrator speaks at the pack's pace.
+        speed = narrator_speed(data)
+        options["narration"] = {k: v for k, v in options["narration"].items() if k != "speed"}
+        if speed != 1:
+            options["narration"]["speed"] = speed
     if data["base"] == "flat-2d" and data["characters"]:
         options["palette"] = data["look"]["palette"] if isinstance(data["look"]["palette"], str) else "dawn"
     elif data["base"] not in ("glossy-3d", "voxel-3d", "block-classic") or not data["characters"]:

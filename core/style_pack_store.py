@@ -254,10 +254,16 @@ def validate(spec: dict) -> dict:
         _error("music.mood", "choose " + ", ".join(MOODS) + ".")
     _number(music["volume"], "music.volume", 0, 1)
     voice = s.setdefault("voice", {})
-    _fields(voice, "voice", ("voice",))
+    _fields(voice, "voice", ("voice", "speed"))
     voice.setdefault("voice", "af_heart")
     if not isinstance(voice["voice"], str) or not VOICE_ID.fullmatch(voice["voice"]):
         _error("voice.voice", "a Kokoro voice id such as af_heart or bm_george.")
+    # The narrator's speed (Reference Video Styles): 1 is Kokoro's own pace (about 2.6 words a second) and is not stored.
+    if "speed" in voice:
+        _number(voice["speed"], "voice.speed", *character_store.VOICE_SPEED)
+        voice["speed"] = round(float(voice["speed"]), 3)
+        if voice["speed"] == 1:
+            voice.pop("speed")
     return s
 
 
@@ -559,7 +565,8 @@ def render_look(data) -> dict:
 def video_defaults(data) -> dict:
     """The project options a pack sets when a video is made in it (the caller's own choices win)."""
     out = {"look": data["look"]["design_look"], "music": dict(data["music"]),
-           "narration": {"voice": data["voice"]["voice"], "captions": data["captions"]["on"]}}
+           "narration": {"voice": data["voice"]["voice"], "captions": data["captions"]["on"],
+                         **({"speed": data["voice"]["speed"]} if data["voice"].get("speed") else {})}}
     if data["characters"]:
         out["cast"] = [dict(e) for e in data["characters"]]
     if data["base"] == "glossy-3d":
