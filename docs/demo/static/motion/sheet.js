@@ -21,7 +21,11 @@ export function drawSheet(g, data) {
     : spec.kind === 'robot' ? `Flat robot, ${spec.build} build.`
     : `Flat person, ${spec.build} build: ${o.hair_style === 'bald' ? 'bald' : `${o.hair_style} hair`}, ${o.top_style}, ${o.shoe_style}.`;
   const line = spec.outline ? `Outline ${spec.outline}/1000 of height.` : 'No outline.';
-  label(g, `Character sheet, version ${version}${status ? ` (${status})` : ''}. ${about} ${line}`, 60, 124, 26, DIM, 'left', 500);
+  // A flat character's shape (Reference Video Styles unit 3) gets its own line under the header, only when it has one.
+  const shape = flat && spec.shape && Object.keys(spec.shape).length
+    ? 'Shape: ' + Object.entries(spec.shape).map(([key, value]) => `${key.replace('_', ' ')} ${value}`).join(', ') + '.' : '';
+  label(g, `Character sheet, version ${version}${status ? ` (${status})` : ''}. ${about} ${line}`, 60, shape ? 112 : 124, shape ? 22 : 26, DIM, 'left', 500);
+  if (shape) label(g, shape, 60, 142, 20, DIM, 'left', 500);
   g.strokeStyle = '#ddd5ca'; g.lineWidth = 2;
   for (const cell of [...L.views, ...L.expressions, ...L.mouths]) g.strokeRect(cell.x + 8, cell.y + 8, cell.w - 16, cell.h - 16);
   for (const cell of L.views) {

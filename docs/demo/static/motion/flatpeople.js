@@ -21,6 +21,17 @@ export const shade = (c, k = .8) => '#' + channels(c).map(v => hex2(v * k)).join
 export const mix = (a, b, k) => { const x = channels(a), y = channels(b); return '#' + x.map((v, i) => hex2(v * (1 - k) + y[i] * k)).join(''); };
 const light = c => { const [r, g, b] = channels(c); return (r * .299 + g * .587 + b * .114) / 255; };
 
+// A flat character's shape (Reference Video Styles unit 3; core/character_store.FLAT_SHAPE_CHOICES): each field's first
+// choice is how the kit drew before shapes existed, so a spec without `shape` draws exactly as it always did. Head size
+// and limb thickness are already in the spec's proportions.
+const SHAPE_DEFAULTS = {
+  person: { head_shape: 'pill', eye_style: 'dot', nose_style: 'dot', mouth_style: 'curve', top_cut: 'regular', bottom_style: 'pants', hand_style: 'mitten' },
+  robot: { head_shape: 'box', eye_style: 'pill', mouth_style: 'glow', antenna: 'ball', body_shape: 'rounded', hand_style: 'mitten' },
+};
+export const shapeOf = spec => ({ ...SHAPE_DEFAULTS[spec.kind === 'robot' ? 'robot' : 'person'], ...(spec.shape || {}) });
+// A person's face width for its head shape, as a share of the head height.
+const FACE_WIDTH = { pill: .74, round: .84, oval: .64, square: .76 };
+
 // The figure's geometry in pixels for a height H, feet at (0, 0), y up negative. core/character_checks.flat_body places
 // the body from the same numbers.
 export function flatGeometry(spec, H, view = 'front') {
@@ -31,7 +42,7 @@ export function flatGeometry(spec, H, view = 'front') {
   const bodyH = bodyBottom - bodyTop, bodyW = p.body_width * H * narrow, limbW = p.limb_width * H;
   const footH = H * (robot ? .075 : .056), hipY = bodyBottom - bodyH * .08, ankle = -footH * .78;
   // A person's head: hair adds volume above the face (headH includes it); the face is a rounded pill.
-  const faceH = headH * .86, faceW = headH * .74 * turn, faceTop = -H + headH * .12;
+  const faceH = headH * .86, faceW = headH * (FACE_WIDTH[shapeOf(spec).head_shape] ?? .74) * turn, faceTop = -H + headH * .12;
   const headW = robot ? headH * 1.22 * turn : faceW;
   return { H, L, robot, headH, headW, faceH, faceW, faceTop, headTop: -H, headCY: robot ? -H + headH / 2 : faceTop + faceH / 2,
     bodyTop, bodyBottom, bodyH, bodyW, bodyCY: bodyTop + bodyH / 2, limbW,
@@ -72,10 +83,24 @@ function chain(x, y, side, bone, [a1, a2]) {
 }
 
 // A mitten hand with a thumb at the end of an arm, pointing along the forearm; the thumb on the side toward the body.
-function mitten(g, d, at, dir, side, size, colour) {
+function mitten(g, d, at, dir, side, size, colour, style = 'mitten') {
   const ang = Math.atan2(dir[1], dir[0]), n = [-dir[1] * side, dir[0] * side];
   const [x, y] = at, len = size * 1.2, wid = size * .92;
   const cx = x + dir[0] * len * .32, cy = y + dir[1] * len * .32;
+  if (style === 'round') {
+    // A ball hand, no thumb.
+    part(g, d, () => g.arc(cx, cy, size * .5, 0, TAU), colour, () => g.arc(cx - n[0] * size * .22, cy - n[1] * size * .22, size * .4, 0, TAU), shade(colour, .88));
+    return;
+  }
+  if (style === 'claw') {
+    // A robot's two-pronged gripper.
+    for (const s of [-1, 1]) {
+      const bx = x + n[0] * wid * .28 * s, by = y + n[1] * wid * .28 * s;
+      tube(g, d, [[bx, by], [bx + dir[0] * len * .7 - n[0] * wid * .1 * s, by + dir[1] * len * .7 - n[1] * wid * .1 * s]], size * .26, colour);
+    }
+    blob(g, d, () => g.arc(x, y, size * .36, 0, TAU), shade(colour, .9));
+    return;
+  }
   // The thumb first, so the palm sits over its root.
   blob(g, d, () => g.ellipse(cx + n[0] * wid * .46 - dir[0] * len * .06, cy + n[1] * wid * .46 - dir[1] * len * .06, len * .3, wid * .2,
     ang - side * .7, 0, TAU), colour);
@@ -84,7 +109,7 @@ function mitten(g, d, at, dir, side, size, colour) {
 }
 
 // A rounded torso: shoulders `w` wide at `top`, hips `wb` wide at `bot`.
-function torsoPath(g, w, wb, top, bot, r = .32, rb = .08) {
+function torsoShape(g, w, wb, top, bot, r = .32, rb = .08) {
   g.moveTo(0, top);
   g.arcTo(w / 2, top, wb / 2, bot, w * r); g.arcTo(wb / 2, bot, -wb / 2, bot, w * rb);
   g.arcTo(-wb / 2, bot, -w / 2, top, w * rb); g.arcTo(-w / 2, top, 0, top, w * r); g.closePath();
@@ -116,8 +141,19 @@ function shoe(g, d, spec, geo, view, at, side) {
 }
 
 function leg(g, d, spec, geo, view, x, side, angles, far) {
-  const k = chain(x, geo.hipY, side, geo.legBone, angles), o = spec.outfit;
+  const k = chain(x, geo.hipY, side, geo.legBone, angles), o = spec.outfit, bottom = geo.robot ? 'pants' : shapeOf(spec).bottom_style;
   const colour = geo.robot ? o.joints : o.pants, tone = far ? shade(colour, .86) : colour;
+  if (bottom !== 'pants') {
+    // Bare legs below shorts or a skirt (the skirt itself is drawn over both legs by drawFlat).
+    const skin = far ? shade(o.skin, .88) : o.skin;
+    tube(g, d, [k.a, k.b, k.c], geo.legW * .78, skin, 'butt');
+    if (bottom === 'shorts') {
+      const knee = [k.a[0] + (k.b[0] - k.a[0]) * .62, k.a[1] + (k.b[1] - k.a[1]) * .62];
+      tube(g, d, [[k.a[0], k.a[1] - geo.legW * .2], knee], geo.legW * 1.12, tone, 'butt');
+    }
+    shoe(g, d, spec, geo, view, k.c, side);
+    return;
+  }
   tube(g, d, [k.a, k.b, k.c], geo.legW, tone, geo.robot ? 'round' : 'butt');
   if (!geo.robot && !far && view !== 'back') {
     // The pant crease: a narrow shade strip down the inner side of the leg.
@@ -137,7 +173,7 @@ function arm(g, d, spec, geo, view, x, side, angles, far) {
     tube(g, d, [k.a, k.b, k.c], geo.armW, far ? shade(o.joints, .86) : o.joints);
     blob(g, d, () => g.arc(k.a[0], k.a[1], geo.armW * 1.7, 0, TAU), far ? shade(o.shell) : shade(o.shell, .92));
     blob(g, d, () => g.arc(k.b[0], k.b[1], geo.armW * 1.05, 0, TAU), far ? shade(o.shell) : o.shell);
-    mitten(g, d, k.c, k.dir, side, geo.armW * 2.6, far ? shade(o.shell) : o.shell);
+    mitten(g, d, k.c, k.dir, side, geo.armW * 2.6, far ? shade(o.shell) : o.shell, shapeOf(spec).hand_style);
     return;
   }
   const sleeve = far ? shade(o.top) : o.top, skin = far ? shade(o.skin, .88) : o.skin;
@@ -159,13 +195,25 @@ function arm(g, d, spec, geo, view, x, side, angles, far) {
     const back = geo.armW * .5;
     tube(g, d, [[k.c[0] - k.dir[0] * back, k.c[1] - k.dir[1] * back], [k.c[0] - k.dir[0] * back * .1, k.c[1] - k.dir[1] * back * .1]], geo.armW * 1.04, cuff, 'butt');
   }
-  mitten(g, d, k.c, k.dir, side, geo.armW * 1.05, skin);
+  mitten(g, d, k.c, k.dir, side, geo.armW * 1.05, skin, shapeOf(spec).hand_style);
+}
+
+// A skirt over both legs, from the hips to above the knees, in the pants colour with one shade fold.
+function skirt(g, d, spec, geo, view) {
+  const o = spec.outfit, w = geo.bodyW * (view === 'side' ? .62 : .9), top = geo.bodyBottom - geo.bodyH * .12, len = geo.legBone * 1.05;
+  const x = view === 'side' ? geo.bodyW * .04 : 0;
+  part(g, d, () => { g.moveTo(x - w * .42, top); g.lineTo(x + w * .42, top); g.lineTo(x + w * .62, top + len); g.lineTo(x - w * .62, top + len); g.closePath(); },
+    o.pants, () => g.rect(x + w * .14, top - 1, w, len + 2), shade(o.pants));
 }
 
 // -- torso -----------------------------------------------------------------------------------------------------------
 
+const CUTS = { regular: [.93, .32, .08], boxy: [1, .14, .06], fitted: [.8, .4, .12] };
+
 function personTorso(g, d, spec, geo, view) {
-  const o = spec.outfit, w = geo.bodyW, wb = w * .93, top = geo.bodyTop, bot = geo.bodyBottom, h = geo.bodyH;
+  const [taper, r, rb] = CUTS[shapeOf(spec).top_cut] || CUTS.regular;
+  const o = spec.outfit, w = geo.bodyW, wb = w * taper, top = geo.bodyTop, bot = geo.bodyBottom, h = geo.bodyH;
+  const torsoPath = (g_, w_, wb_, top_, bot_) => torsoShape(g_, w_, wb_, top_, bot_, r, rb);
   const style = o.top_style, dark = shade(o.top), back = view === 'back', side = view === 'side';
   const shift = view === 'three_quarter' ? w * .12 : side ? w * .26 : 0;
   // The under-arm shade on the far side, and a hem band on a hoodie or sweater.
@@ -209,7 +257,8 @@ function personTorso(g, d, spec, geo, view) {
 function robotTorso(g, d, spec, geo, view) {
   const o = spec.outfit, w = geo.bodyW, top = geo.bodyTop, bot = geo.bodyBottom, h = geo.bodyH;
   const shift = view === 'three_quarter' ? w * .1 : view === 'side' ? w * .22 : 0;
-  part(g, d, () => g.roundRect(-w / 2, top, w, h, w * .22), o.shell,
+  const radius = { rounded: w * .22, box: w * .08, barrel: Math.min(w, h) * .46 }[shapeOf(spec).body_shape] ?? w * .22;
+  part(g, d, () => g.roundRect(-w / 2, top, w, h, radius), o.shell,
     () => g.rect(view === 'back' ? -w : view === 'side' ? -w * .5 : w * .28, top - 1, w * (view === 'side' ? .26 : .5), h + 2), shade(o.shell, .86));
   if (view === 'back') {
     // A vent panel on the back.
@@ -228,9 +277,11 @@ function robotTorso(g, d, spec, geo, view) {
 
 const FEATURE_SHIFT = { front: 0, three_quarter: .17, side: .3, back: 0 };
 
-function facePath(g, geo, view) {
+function facePath(g, geo, view, headShape = 'pill') {
   const w = geo.faceW, h = geo.faceH, top = geo.faceTop, x = view === 'side' ? w * .04 : 0;
-  g.roundRect(x - w / 2, top, w, h, [w * .5, w * .5, w * .44, w * .44]);
+  if (headShape === 'round' || headShape === 'oval') g.ellipse(x, top + h / 2, w / 2, h / 2, 0, 0, TAU);
+  else if (headShape === 'square') g.roundRect(x - w / 2, top, w, h, [w * .26, w * .26, w * .2, w * .2]);
+  else g.roundRect(x - w / 2, top, w, h, [w * .5, w * .5, w * .44, w * .44]);
 }
 
 // The hair over the face: a volume shape kept above a hairline (a clip), per style and view. `behind` draws the hair
@@ -239,8 +290,15 @@ function hair(g, d, spec, geo, view, behind) {
   const o = spec.outfit, style = o.hair_style, w = geo.faceW, h = geo.faceH, ft = geo.faceTop, top = geo.headTop;
   if (style === 'bald') return;
   const colour = o.hair, sx = view === 'side' ? -w * .06 : view === 'three_quarter' ? -w * .04 : 0;
-  const rx = w * (style === 'buzz' ? .53 : style === 'curly' ? .62 : .58), cy = ft + h * .42, ry = cy - top;
+  const rx = w * (style === 'buzz' ? .53 : style === 'curly' ? .62 : style === 'afro' ? .78 : .58), cy = ft + h * .42, ry = cy - top;
   if (behind) {
+    if (style === 'ponytail' && view !== 'front') {
+      // The tail hangs behind the head on the far side.
+      const tx = view === 'side' ? -w * .52 : view === 'three_quarter' ? -w * .5 : w * .02;
+      blob(g, d, () => g.ellipse(tx, ft + h * .62, w * .16, h * .4, view === 'side' ? .25 : 0, 0, TAU), shade(colour, .84));
+    }
+    if (style === 'bob' && view !== 'side') blob(g, d, () => g.roundRect(-w * .6 + sx, ft + h * .2, w * 1.2, h * .66, [w * .3, w * .3, w * .06, w * .06]), shade(colour, .84));
+    if (style === 'afro') blob(g, d, () => g.ellipse(sx, cy + h * .06, rx * 1.02, ry * .92, 0, 0, TAU), shade(colour, .84));
     if (style === 'long' && view !== 'side') blob(g, d, () => g.roundRect(-w * .64 + sx, ft + h * .2, w * 1.28, h * .98, [w * .3, w * .3, w * .2, w * .2]), shade(colour, .84));
     if (style === 'long' && view === 'side') blob(g, d, () => g.roundRect(-w * .66, ft + h * .2, w * .62, h * 1, [w * .3, w * .1, w * .2, w * .2]), shade(colour, .84));
     return;
@@ -250,18 +308,19 @@ function hair(g, d, spec, geo, view, behind) {
   const line = view === 'back' ? [[-w, ft + h * .78], [w, ft + h * .78]]
     : view === 'side' ? [[-w, ft + h * .76], [-w * .3, ft + h * .7], [-w * .1, ft + h * .52], [w * .02, ft + h * .3], [w * .25, ft + h * .2], [w * .7, ft + h * .16]]
     : style === 'buzz' ? [[-w, ft + h * .38], [-w * .48 + f, ft + h * .34], [f, ft + h * .16], [w * .48 + f, ft + h * .34], [w, ft + h * .38]]
-    : style === 'long' || style === 'bun' ? [[-w, ft + h * .6], [-w * .47 + f, ft + h * .42], [-w * .3 + f, ft + h * .22], [f, ft + h * .12], [w * .3 + f, ft + h * .22], [w * .47 + f, ft + h * .42], [w, ft + h * .6]]
+    : style === 'long' || style === 'bun' || style === 'bob' || style === 'ponytail' ? [[-w, ft + h * .6], [-w * .47 + f, ft + h * .42], [-w * .3 + f, ft + h * .22], [f, ft + h * .12], [w * .3 + f, ft + h * .22], [w * .47 + f, ft + h * .42], [w, ft + h * .6]]
     : style === 'messy' ? [[-w, ft + h * .4], [-w * .47 + f, ft + h * .38], [-w * .3 + f, ft + h * .2], [-w * .2 + f, ft + h * .3], [-w * .02 + f, ft + h * .18], [w * .1 + f, ft + h * .29], [w * .26 + f, ft + h * .17], [w * .47 + f, ft + h * .36], [w, ft + h * .4]]
-    : style === 'curly' ? [[-w, ft + h * .62], [-w * .64 + f, ft + h * .56], [-w * .42 + f, ft + h * .2], [w * .42 + f, ft + h * .2], [w * .64 + f, ft + h * .56], [w, ft + h * .62]]
+    : style === 'curly' || style === 'afro' ? [[-w, ft + h * .62], [-w * .64 + f, ft + h * .56], [-w * .42 + f, ft + h * .2], [w * .42 + f, ft + h * .2], [w * .64 + f, ft + h * .56], [w, ft + h * .62]]
     : [[-w, ft + h * .44], [-w * .48 + f, ft + h * .4], [-w * .26 + f, ft + h * .16], [w * .2 + f, ft + h * .26], [w * .48 + f, ft + h * .36], [w, ft + h * .4]];
   g.save(); g.beginPath(); g.moveTo(-w * 2, top - h); g.lineTo(w * 2, top - h); g.lineTo(w * 2, line.at(-1)[1]);
   for (const q of [...line].reverse()) g.lineTo(...q);
   g.lineTo(-w * 2, line[0][1]); g.closePath(); g.clip();
   g.fillStyle = colour; g.beginPath();
   g.ellipse(sx, cy, rx, ry, 0, 0, TAU);
-  if (style === 'curly') {
-    // A ring of curls around the crown.
-    for (let i = 0; i <= 8; i++) { const a = Math.PI * (1.02 + i * .12); g.moveTo(sx + Math.cos(a) * rx + w * .13, cy + Math.sin(a) * ry); g.arc(sx + Math.cos(a) * rx, cy + Math.sin(a) * ry, w * .13, 0, TAU); }
+  if (style === 'curly' || style === 'afro') {
+    // A ring of curls around the crown (bigger puffs for an afro).
+    const puff = style === 'afro' ? w * .17 : w * .13;
+    for (let i = 0; i <= 8; i++) { const a = Math.PI * (1.02 + i * .12); g.moveTo(sx + Math.cos(a) * rx + puff, cy + Math.sin(a) * ry); g.arc(sx + Math.cos(a) * rx, cy + Math.sin(a) * ry, puff, 0, TAU); }
   }
   g.fill();
   if (d.o > 0) { g.lineWidth = d.o; g.strokeStyle = shade(colour, .6); g.stroke(); }
@@ -279,6 +338,23 @@ function hair(g, d, spec, geo, view, behind) {
   } else if (style === 'bun') {
     g.beginPath(); g.arc(view === 'side' ? -w * .3 : sx, top + h * .02, w * .2, 0, TAU); g.fill();
     g.fillStyle = shade(colour, .8); g.beginPath(); g.ellipse(view === 'side' ? -w * .26 : sx, top + h * .14, w * .14, h * .03, 0, 0, TAU); g.fill();
+  } else if (style === 'spiky') {
+    // Sharp spikes across the crown.
+    const spikes = view === 'side' ? [-.34, -.16, .02, .2] : [-.32, -.16, 0, .16, .32];
+    for (const x of spikes) {
+      g.beginPath(); g.moveTo(sx + w * (x - .1), top + h * .14); g.lineTo(sx + w * (x + (view === 'side' ? .1 : .02)), top - h * .12); g.lineTo(sx + w * (x + .1), top + h * .14); g.closePath(); g.fill();
+    }
+  } else if (style === 'ponytail' && view !== 'back' && view !== 'front') {
+    // The band where the tail is tied, at the back of the head.
+    g.fillStyle = shade(colour, .7); g.beginPath(); g.ellipse(view === 'side' ? -w * .46 : -w * .44, ft + h * .32, w * .05, h * .05, 0, 0, TAU); g.fill();
+  } else if (style === 'bob' && view !== 'back') {
+    // A blunt bob: side panels to the jaw, cut straight.
+    g.save(); g.beginPath(); g.rect(-w, ft + h * .3, w * 2, h * .5); g.clip();
+    for (const s of view === 'side' ? [-1] : [-1, 1]) {
+      const x = view === 'side' ? -w * .24 : s * w * .48 + f * .5;
+      g.beginPath(); g.rect(x - w * .14, ft + h * .2, w * .28, h * .6); g.fill();
+    }
+    g.restore();
   } else if (style === 'long' && view !== 'back') {
     // Curtains framing the face, down to the jaw.
     g.save(); g.beginPath(); g.rect(-w, ft + h * .3, w * 2, h * .62); g.clip();
@@ -312,7 +388,8 @@ function personNeck(g, d, spec, geo, view) {
 function personHead(g, d, spec, geo, view, state) {
   const o = spec.outfit, skin = o.skin, w = geo.faceW, h = geo.faceH, ft = geo.faceTop;
   if (view !== 'side') ears(g, d, geo, view, skin);
-  part(g, d, () => facePath(g, geo, view), skin, view === 'back' ? null : () => {
+  const sh = shapeOf(spec);
+  part(g, d, () => facePath(g, geo, view, sh.head_shape), skin, view === 'back' ? null : () => {
     // A flat shade down the far side of the face.
     const x = view === 'side' ? -w * .92 : view === 'three_quarter' ? -w * .84 : w * .78;
     g.ellipse(x, ft + h * .55, w * .36, h * .7, 0, 0, TAU);
@@ -326,25 +403,38 @@ function personHead(g, d, spec, geo, view, state) {
   for (const x of view === 'side' ? [f + w * .02] : view === 'three_quarter' ? [f - w * .22, f + w * .26] : [-w * .27, w * .27]) {
     g.beginPath(); g.ellipse(x, ft + h * .66, w * .075, h * .04, 0, 0, TAU); g.fill();
   }
-  dotEyes(g, spec, geo, view, expression, state.blink || 0, o.eyes, o.hair_style === 'bald' ? shade(skin, .6) : o.hair);
-  g.fillStyle = shade(skin, .82); g.beginPath();
-  if (view === 'side') { g.moveTo(w * .5, ft + h * .5); g.quadraticCurveTo(w * .66, ft + h * .62, w * .5, ft + h * .66); g.closePath(); g.fillStyle = skin; g.fill(); }
-  else g.ellipse(f + (view === 'three_quarter' ? w * .05 : 0), ft + h * .63, w * .06, h * .035, 0, 0, TAU), g.fill();
-  personMouth(g, spec, geo, view, state.mouth && state.mouth !== 'rest' ? state.mouth : 'rest', expression);
+  dotEyes(g, spec, geo, view, expression, state.blink || 0, o.eyes, o.hair_style === 'bald' ? shade(skin, .6) : o.hair, sh.eye_style);
+  const nx = f + (view === 'three_quarter' ? w * .05 : 0);
+  if (sh.nose_style === 'dot') {
+    g.fillStyle = shade(skin, .82); g.beginPath();
+    if (view === 'side') { g.moveTo(w * .5, ft + h * .5); g.quadraticCurveTo(w * .66, ft + h * .62, w * .5, ft + h * .66); g.closePath(); g.fillStyle = skin; g.fill(); }
+    else g.ellipse(nx, ft + h * .63, w * .06, h * .035, 0, 0, TAU), g.fill();
+  } else if (sh.nose_style === 'round') {
+    g.fillStyle = shade(skin, .84); g.beginPath();
+    if (view === 'side') g.arc(w * .5, ft + h * .6, w * .08, 0, TAU); else g.ellipse(nx, ft + h * .61, w * .085, h * .06, 0, 0, TAU);
+    g.fill();
+  } else if (sh.nose_style === 'line') {
+    g.strokeStyle = shade(skin, .74); g.lineWidth = Math.max(1, w * .025); g.lineCap = 'round'; g.beginPath();
+    if (view === 'side') { g.moveTo(w * .46, ft + h * .5); g.lineTo(w * .56, ft + h * .63); g.lineTo(w * .48, ft + h * .65); }
+    else { g.moveTo(nx + w * .02, ft + h * .52); g.lineTo(nx - w * .03, ft + h * .63); g.lineTo(nx + w * .03, ft + h * .65); }
+    g.stroke();
+  }
+  personMouth(g, spec, geo, view, state.mouth && state.mouth !== 'rest' ? state.mouth : 'rest', expression, sh.mouth_style);
 }
 
-function dotEyes(g, spec, geo, view, expression, blink, colour, brow) {
+function dotEyes(g, spec, geo, view, expression, blink, colour, brow, style = 'dot') {
   const w = geo.faceW, h = geo.faceH, y = geo.faceTop + h * .5, f = FEATURE_SHIFT[view] * w, r = geo.eye * (expression === 'surprised' ? 1.25 : 1);
   const gap = w * .19, list = view === 'side' ? [[f + w * .08, 1]] : view === 'three_quarter' ? [[f - gap * .82, .86], [f + gap * .95, 1]] : [[-gap, 1], [gap, 1]];
   const look = expression === 'thinking' ? [r * .5, -r * .6] : [0, 0];
   for (const [x, scale] of list) {
     g.fillStyle = colour; g.strokeStyle = colour; g.lineCap = 'round';
-    if (expression === 'happy') { g.beginPath(); g.arc(x, y + r * .7, r * 1.05 * scale, Math.PI * 1.15, Math.PI * 1.85); g.lineWidth = r * .7; g.stroke(); }
+    if (style === 'none') { /* no eyes: the brows carry the expression */ }
+    else if (expression === 'happy') { g.beginPath(); g.arc(x, y + r * .7, r * 1.05 * scale, Math.PI * 1.15, Math.PI * 1.85); g.lineWidth = r * .7; g.stroke(); }
     else {
-      const open = Math.max(0, Math.min(1, 1 - blink));
+      const open = Math.max(0, Math.min(1, 1 - blink)), [ex, ey] = style === 'oval' ? [.72, 1.7] : [.92, 1.08];
       g.beginPath();
       if (open < .2) { g.moveTo(x - r * scale, y); g.lineTo(x + r * scale, y); g.lineWidth = r * .55; g.stroke(); }
-      else { g.ellipse(x + look[0], y + look[1], r * scale * .92, r * 1.08 * open, 0, 0, TAU); g.fill(); }
+      else { g.ellipse(x + look[0], y + look[1], r * scale * ex, r * ey * open, 0, 0, TAU); g.fill(); }
     }
     // Brows in the hair colour carry every expression.
     const by = y - r * 2.6, bw = r * 1.5 * scale, inner = view === 'side' ? 1 : x < f ? 1 : -1;
@@ -358,8 +448,8 @@ function dotEyes(g, spec, geo, view, expression, blink, colour, brow) {
   }
 }
 
-function personMouth(g, spec, geo, view, shape, expression) {
-  const w = geo.faceW * .3, f = FEATURE_SHIFT[geo.robot ? 'front' : view] * geo.faceW;
+function personMouth(g, spec, geo, view, shape, expression, style = 'curve') {
+  const w = geo.faceW * .3 * ({ wide: 1.35, small: .7 }[style] || 1), f = FEATURE_SHIFT[geo.robot ? 'front' : view] * geo.faceW;
   const x = view === 'side' ? geo.faceW * .34 : f + (view === 'three_quarter' ? geo.faceW * .04 : 0), y = geo.faceTop + geo.faceH * .76;
   const s = view === 'side' ? .55 : 1, c = spec.palette.mouth, tongue = mix(spec.palette.cheek, '#e86a6a', .4), lw = Math.max(1.5, w * .1);
   g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = c; g.fillStyle = c;
@@ -391,12 +481,21 @@ function personMouth(g, spec, geo, view, shape, expression) {
 }
 
 function robotHead(g, d, spec, geo, view, state) {
-  const o = spec.outfit, hw = geo.headW, hh = geo.headH, top = geo.headTop, side = view === 'side';
+  const o = spec.outfit, hw = geo.headW, hh = geo.headH, top = geo.headTop, side = view === 'side', sh = shapeOf(spec);
+  const headRadius = { box: hh * .3, round: Math.min(hw, hh) * .5, dome: [hw * .5, hw * .5, hh * .14, hh * .14] }[sh.head_shape] ?? hh * .3;
   const f = view === 'three_quarter' ? hw * .1 : side ? hw * .2 : 0;
   // The antenna behind the head, then the neck joint.
   const ax = side ? -hw * .1 : view === 'three_quarter' ? -hw * .04 : 0;
-  tube(g, d, [[ax, top + hh * .1], [ax, top - hh * .26]], geo.limbW * .7, o.joints);
-  blob(g, d, () => g.arc(ax, top - hh * .3, hh * .085, 0, TAU), o.glow);
+  if (sh.antenna === 'ball') {
+    tube(g, d, [[ax, top + hh * .1], [ax, top - hh * .26]], geo.limbW * .7, o.joints);
+    blob(g, d, () => g.arc(ax, top - hh * .3, hh * .085, 0, TAU), o.glow);
+  } else if (sh.antenna === 'twin') {
+    for (const s of side ? [1] : [-1, 1]) {
+      const bx = ax + s * hw * (side ? .02 : .24), tx = bx + s * hw * (side ? .06 : .1);
+      tube(g, d, [[bx, top + hh * .1], [tx, top - hh * .22]], geo.limbW * .55, o.joints);
+      blob(g, d, () => g.arc(tx, top - hh * .25, hh * .06, 0, TAU), o.glow);
+    }
+  }
   part(g, d, () => g.roundRect(-hw * .16, top + hh * .9, hw * .32, geo.bodyTop - top - hh * .86, hw * .05), o.joints,
     () => g.rect(-hw, top + hh * .9, hw * 2, (geo.bodyTop - top - hh * .9) * .5), shade(o.joints, .8));
   // Ear discs (one on the side of the head in profile).
@@ -405,7 +504,7 @@ function robotHead(g, d, spec, geo, view, state) {
     blob(g, d, () => g.arc(x, top + hh * .5, hh * .17 * k, 0, TAU), o.joints);
     blob(g, d, () => g.arc(x, top + hh * .5, hh * .09 * k, 0, TAU), shade(o.shell, .9));
   }
-  part(g, d, () => g.roundRect(-hw / 2, top, hw, hh, hh * .3), o.shell,
+  part(g, d, () => g.roundRect(-hw / 2, top, hw, hh, headRadius), o.shell,
     () => g.rect(view === 'back' ? -hw : side ? -hw * .5 : hw * .3, top - 1, hw * (side ? .22 : .5), hh + 2), shade(o.shell, .86));
   if (side) for (const [x] of discs) { blob(g, d, () => g.arc(x, top + hh * .5, hh * .15, 0, TAU), o.joints); blob(g, d, () => g.arc(x, top + hh * .5, hh * .08, 0, TAU), shade(o.shell, .9)); }
   if (view === 'back') { g.fillStyle = shade(o.shell, .78); for (let i = 0; i < 3; i++) { g.beginPath(); g.roundRect(-hw * .22, top + hh * (.34 + i * .12), hw * .44, hh * .05, hh * .025); g.fill(); } return; }
@@ -417,8 +516,21 @@ function robotHead(g, d, spec, geo, view, state) {
   const eyes = side ? [cx + vw * .14] : view === 'three_quarter' ? [cx - gap * .8, cx + gap * .95] : [cx - gap, cx + gap];
   const look = expression === 'thinking' ? [r * .4, -r * .5] : [0, 0];
   g.fillStyle = o.glow; g.strokeStyle = o.glow; g.lineCap = 'round';
-  for (const x of eyes) {
+  const bar = sh.eye_style === 'bar' && expression !== 'happy';
+  if (bar) {
+    // One glowing bar across the visor; it thins to a line on a blink.
+    const open = Math.max(.2, Math.min(1, 1 - blink)), bw = (eyes.at(-1) - eyes[0]) + r * 2.4;
+    g.beginPath(); g.roundRect(eyes[0] - r * 1.2 + look[0], ey - r * .6 * open + look[1] + (expression === 'worried' ? r * .3 : 0), bw, r * 1.2 * open, r * .6 * open); g.fill();
+  }
+  for (const x of sh.eye_style === 'none' || bar ? [] : eyes) {
     g.beginPath();
+    if (sh.eye_style === 'dot' && expression !== 'happy') {
+      const open = Math.max(0, Math.min(1, 1 - blink));
+      if (open < .2) { g.moveTo(x - r, ey); g.lineTo(x + r, ey); g.lineWidth = r * .5; g.stroke(); continue; }
+      g.ellipse(x + look[0], ey + look[1], r * .95, r * .95 * open, 0, 0, TAU); g.fill();
+      if (expression === 'worried') { const inner = x < cx ? 1 : -1; g.beginPath(); g.moveTo(x - r * inner, ey - r * 1.5); g.lineTo(x + r * .6 * inner, ey - r * 2.2); g.lineWidth = r * .4; g.stroke(); }
+      continue;
+    }
     if (expression === 'happy') { g.arc(x, ey + r * .6, r * 1.1, Math.PI * 1.15, Math.PI * 1.85); g.lineWidth = r * .6; g.stroke(); continue; }
     const open = Math.max(0, Math.min(1, 1 - blink));
     if (open < .2) { g.moveTo(x - r, ey); g.lineTo(x + r, ey); g.lineWidth = r * .5; g.stroke(); continue; }
@@ -429,6 +541,16 @@ function robotHead(g, d, spec, geo, view, state) {
   }
   const shape = state.mouth && state.mouth !== 'rest' ? state.mouth : 'rest', mx = side ? cx + vw * .1 : cx + (view === 'three_quarter' ? vw * .04 : 0);
   const my = vy + vh * .74, mw = vw * (side ? .2 : .2), lw = Math.max(1.5, r * .45);
+  if (sh.mouth_style === 'none') return;
+  if (sh.mouth_style === 'grille') {
+    // A speaker grille: five bars whose height follows the mouth shape.
+    const open = { rest: .3, A: 1, E: .7, O: .85, MBP: .12, FV: .45 }[shape] ?? .3, smile = shape === 'rest' && expression === 'happy' ? .2 : 0;
+    for (let i = 0; i < 5; i++) {
+      const edge = i === 0 || i === 4, bx = mx - mw * .8 + i * mw * .4, bh = mw * (.25 + open * .55) * (edge ? .7 : 1);
+      g.beginPath(); g.roundRect(bx - mw * .08, my - bh / 2 - (edge ? smile * mw : 0), mw * .16, bh, mw * .08); g.fill();
+    }
+    return;
+  }
   g.lineWidth = lw; g.beginPath();
   if (shape === 'rest') {
     if (expression === 'happy') { g.moveTo(mx - mw, my - mw * .2); g.quadraticCurveTo(mx, my + mw * .9, mx + mw, my - mw * .2); g.closePath(); g.fill(); }
@@ -458,6 +580,7 @@ export function drawFlat(g, spec, x, y, H, state) {
   if (turned) arm(g, d, spec, geo, view, left * geo.shoulderX * (view === 'side' ? .15 : .66), left, pose.arm[0], true);
   leg(g, d, spec, geo, view, left * geo.hipX, left, pose.leg[0], view === 'side');
   leg(g, d, spec, geo, view, right * geo.hipX, right, pose.leg[1], false);
+  if (!geo.robot && shapeOf(spec).bottom_style === 'skirt') skirt(g, d, spec, geo, view);
   if (geo.robot) robotTorso(g, d, spec, geo, view);
   else {
     // The head's neck and hood sit under the torso's collar line, so they are drawn in the head pass below; the torso first.

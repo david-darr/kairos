@@ -39,7 +39,7 @@ PROPORTIONS = {"head": (.30, .55), "body_width": (.35, .80), "limb_length": (.18
 OUTLINE = (4, 14)          # outline weight in thousandths of the character's height
 STATES = ("draft", "awaiting_approval", "approved", "rejected")
 SPEC_FIELDS = {"name", "family", "proportions", "palette", "outline", "accessory", "parts", "views", "expressions", "mouths", "form",
-               "outfit", "colour", "voice", "kind", "build"}
+               "outfit", "colour", "voice", "kind", "build", "shape"}
 # A character is drawn flat by the 2D rig (Pack A), built in 3D by static/motion/stage.js (Pack B), or built from boxes by
 # static/motion/voxel.js (Pack C, `voxel`, the pastel look) or static/motion/classic.js (Pack C classic, `block`: the
 # classic box proportions, per-face pixel textures drawn in code from its `outfit`). The form is part of the spec, so each
@@ -64,9 +64,26 @@ MOUTH_COLOUR = "#481e1c"
 FLAT_KINDS = ("person", "robot")
 FLAT_BUILDS = ("slim", "average", "broad", "round")
 PERSON_COLOURS = ("skin", "hair", "top", "detail", "pants", "shoes", "eyes")
-PERSON_STYLES = {"hair_style": ("short", "messy", "curly", "long", "bun", "buzz", "bald"),
+PERSON_STYLES = {"hair_style": ("short", "messy", "curly", "long", "bun", "buzz", "bald", "afro", "ponytail", "spiky", "bob"),
                  "top_style": ("hoodie", "tee", "jacket", "sweater"), "shoe_style": ("sneakers", "boots")}
 ROBOT_COLOURS = ("shell", "belly", "screen", "glow", "joints", "feet")
+# Closer character matching (Reference Video Styles unit 3, 2026-11-14): a flat character's optional `shape`, the controls
+# a reference's people and robots need. Each choice's first option, and each size's 1, is how the kit drew before shapes
+# existed, so a spec without `shape` (every flat spec before this) draws exactly as it did; validate() keeps only the
+# fields that differ from those defaults, so an old spec validates to itself. head_size and limb_thickness scale the
+# derived proportions (head and limb_width), so core/character_checks.flat_body and flatpeople.js stay in step.
+FLAT_SHAPE_CHOICES = {
+    "person": {"head_shape": ("pill", "round", "oval", "square"), "eye_style": ("dot", "oval", "none"),
+               "nose_style": ("dot", "line", "round", "none"), "mouth_style": ("curve", "wide", "small"),
+               "top_cut": ("regular", "boxy", "fitted"), "bottom_style": ("pants", "shorts", "skirt"),
+               "hand_style": ("mitten", "round")},
+    "robot": {"head_shape": ("box", "round", "dome"), "eye_style": ("pill", "dot", "bar", "none"),
+              "mouth_style": ("glow", "grille", "none"), "antenna": ("ball", "none", "twin"),
+              "body_shape": ("rounded", "box", "barrel"), "hand_style": ("mitten", "claw", "round")},
+}
+FLAT_SHAPE_SIZES = {"head_size": (.8, 1.4), "limb_thickness": (.6, 1.6)}
+# The proportion ranges a flat character may reach through its shape (the other forms keep PROPORTIONS).
+FLAT_PROPORTION_RANGES = {**PROPORTIONS, "head": (.22, .55), "limb_width": (.02, .1)}
 # Proportions per kind and build, as shares of the height (the head includes the hair or the head box, not the antenna).
 # static/motion/flatpeople.js reads them from the spec; core/character_checks.flat_body places the body from them.
 FLAT_PROPORTIONS = {
@@ -152,9 +169,9 @@ def validate(spec: dict) -> dict:
                        "block world) or flat (flat-vector people and robots).")
     if form in ("3d", "voxel", "block", "flat"):
         s["form"] = form
-    for key in ("kind", "build"):
+    for key in ("kind", "build", "shape"):
         if key in s and form != "flat":
-            _error(key, "only a flat character (form flat) has a kind and a build.")
+            _error(key, "only a flat character (form flat) has a kind, a build and a shape.")
     if form == "flat":
         _flat(s)
     elif form == "block":
@@ -178,7 +195,7 @@ def validate(spec: dict) -> dict:
     props = s.get("proportions")
     if not isinstance(props, dict) or set(props) != set(PROPORTIONS):
         _error("proportions", "give " + ", ".join(PROPORTIONS) + ".")
-    for key, (low, high) in PROPORTIONS.items():
+    for key, (low, high) in (FLAT_PROPORTION_RANGES if form == "flat" else PROPORTIONS).items():
         _number(props[key], f"proportions.{key}", low, high)
     palette = s.get("palette")
     if not isinstance(palette, dict) or set(palette) != set(PALETTE_KEYS):
@@ -243,13 +260,48 @@ def _flat(s: dict) -> None:
         if o[key] not in choices:
             _error(f"outfit.{key}", "choose " + ", ".join(choices) + ".")
     s["outfit"] = o
+    shape = _shape(s.pop("shape", None), s["kind"])
+    if shape:
+        s["shape"] = shape
     s["proportions"] = dict(FLAT_PROPORTIONS[s["kind"]][s["build"]])
+    s["proportions"]["head"] = round(s["proportions"]["head"] * shape.get("head_size", 1), 4)
+    s["proportions"]["limb_width"] = round(s["proportions"]["limb_width"] * shape.get("limb_thickness", 1), 4)
     if robot:
         s["palette"] = {"body": o["shell"], "body_shade": o["belly"], "head": o["screen"], "limb": o["joints"], "eye": o["glow"],
                         "mouth": o["glow"], "outline": shade(o["shell"], .45), "accent": o["feet"], "cheek": mix(o["screen"], o["glow"], .35)}
     else:
         s["palette"] = {"body": o["top"], "body_shade": o["detail"], "head": o["skin"], "limb": o["pants"], "eye": o["eyes"],
                         "mouth": MOUTH_COLOUR, "outline": o["hair"], "accent": o["shoes"], "cheek": mix(o["skin"], "#e8505b", .35)}
+
+
+def shape_defaults(kind: str) -> dict:
+    """A flat character's shape with every field at its default (how the kit drew before shapes existed)."""
+    return {**{key: choices[0] for key, choices in FLAT_SHAPE_CHOICES[kind].items()}, **{key: 1 for key in FLAT_SHAPE_SIZES}}
+
+
+def _shape(value, kind) -> dict:
+    """The fields of a flat character's shape that differ from the defaults (an empty dict draws the original kit)."""
+    if value is None:
+        return {}
+    choices = FLAT_SHAPE_CHOICES[kind]
+    fields = ", ".join(list(choices) + list(FLAT_SHAPE_SIZES))
+    if not isinstance(value, dict):
+        _error("shape", f"give a {kind}'s {fields}.")
+    for key in value.keys() - set(choices) - set(FLAT_SHAPE_SIZES):
+        _error(f"shape.{key}", f"unknown {kind} shape field; use {fields}.")
+    out = {}
+    for key, allowed in choices.items():
+        if key in value:
+            if value[key] not in allowed:
+                _error(f"shape.{key}", "choose " + ", ".join(allowed) + ".")
+            if value[key] != allowed[0]:
+                out[key] = value[key]
+    for key, (low, high) in FLAT_SHAPE_SIZES.items():
+        if key in value:
+            _number(value[key], f"shape.{key}", low, high)
+            if round(float(value[key]), 3) != 1:
+                out[key] = round(float(value[key]), 3)
+    return out
 
 
 def _outfit(value) -> dict:
@@ -394,7 +446,7 @@ def merged(base: dict, changes: dict) -> dict:
         _error("changes", "give an object.")
     out = copy.deepcopy(base)
     for key, value in changes.items():
-        if key in ("proportions", "palette", "outfit", "voice") and isinstance(value, dict) and isinstance(out.get(key), dict):
+        if key in ("proportions", "palette", "outfit", "voice", "shape") and isinstance(value, dict) and isinstance(out.get(key), dict):
             out[key] = {**out[key], **value}
         else:
             out[key] = copy.deepcopy(value)
