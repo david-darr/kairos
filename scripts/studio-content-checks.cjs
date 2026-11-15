@@ -330,6 +330,42 @@ function stylePacks(method, p, body) {
   return [200, k];
 }
 
+// Deleting and restoring (routes/content_trash_routes.py): the page asks for a one-time code; the stand-in desktop shell
+// below acts on it, as electron/content-trash.js does after its own prompt. Flat science explainer is in use by a channel.
+const trash = { items: [], codes: {} };
+function contentTrash(method, p, body) {
+  if (p === '/api/content-trash' && method === 'GET') return [200, { items: trash.items, retention_days: 30 }];
+  if (p === '/api/content-trash/ask') {
+    const list = body.kind === 'character' ? cast.characters : styles.packs;
+    const item = body.action === 'restore' ? trash.items.find(i => i.id === body.id) : list.find(x => x.id === body.id);
+    if (!item) return [404, { detail: 'Not found.' }];
+    const out = { action: body.action, kind: body.kind, id: body.id, name: item.name };
+    if (body.action === 'delete' && body.id === 'aaaaaaaaaaaa') {
+      return [200, { ...out, switchable: true, uses: [{ kind: 'channel', id: 1, label: 'the default style of @cooks on Youtube' },
+        { kind: 'post', id: 31, label: 'the post "Why bread rises" for @cooks (drafted)' }] }];
+    }
+    const nonce = 'c'.repeat(24) + Object.keys(trash.codes).length;
+    trash.codes[nonce] = { ...body, name: item.name };
+    return [200, { ...out, nonce, ...(body.to ? { to: body.to, to_name: styles.available.find(x => x.id === body.to)?.name } : {}) }];
+  }
+  if (p === '/api/content-trash/internal/act') {
+    const held = trash.codes[body.nonce];
+    if (!held) return [409, { detail: 'This has expired. Reload Studio and try again.' }];
+    delete trash.codes[body.nonce];
+    const list = held.kind === 'character' ? cast.characters : styles.packs;
+    if (held.action === 'restore') {
+      const item = trash.items.find(i => i.id === held.id);
+      trash.items = trash.items.filter(i => i !== item); list.push(item.record);
+      return [200, { kind: held.kind, id: held.id, name: item.name, renamed: false, message: `Restored the ${held.kind === 'character' ? 'character' : 'style'} ${item.name}.` }];
+    }
+    const index = list.findIndex(x => x.id === held.id), [record] = list.splice(index, 1);
+    const item = { kind: held.kind, id: held.id, name: record.name, deleted_at: Date.now() / 1000, days_left: 30, record };
+    trash.items.unshift(item);
+    return [200, { kind: item.kind, id: item.id, name: item.name, days_left: 30, ...(held.action === 'switch' ? { switched_to: { id: held.to } } : {}) }];
+  }
+  return [404, { detail: 'Not found.' }];
+}
+
 function json(res, value, status = 200) { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); }
 async function serve(req, res) {
   const url = new URL(req.url, 'http://localhost'), p = url.pathname;
@@ -344,6 +380,11 @@ async function serve(req, res) {
     if (p.startsWith('/api/characters')) { const [status, value] = characters(req.method, p, body); return json(res, value, status); }
     if (/^\/api\/style-packs\/[a-f0-9]{12}\/versions\/\d+\/sample(\.mp4|-sheet\.png)$/.test(p)) { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(PIXEL); return; }
     if (p.startsWith('/api/style-packs')) { const [status, value] = stylePacks(req.method, p, body); return json(res, value, status); }
+    if (p.startsWith('/api/content-trash')) {
+      const [status, value] = contentTrash(req.method, p, body);
+      if (p === '/api/content-trash') return json(res, { ...value, items: value.items.map(({ record, ...item }) => item) }, status);
+      return json(res, value, status);
+    }
     // A long video's plan decision is the person's own route on the video (routes/video_routes.py).
     if (/^\/api\/videos\/[a-f0-9]{12}\/plan\/(approve|reject)$/.test(p)) { store.plans = store.plans.filter(v => !p.includes(v.video_id)); return json(res, { status: p.endsWith('approve') ? 'approved' : 'rejected' }); }
     if (p.startsWith('/api/content-studio/')) { const [status, value] = content(req.method, p.slice('/api/content-studio'.length), body); return json(res, value, status); }
@@ -1083,6 +1124,49 @@ app.whenReady().then(async () => {
     assert.ok(!(await bodyText()).includes('—'), 'No em-dashes in the copy');
     await pause(1100);
 
+    // 5e. Delete and restore (Delete Characters and Styles): the card asks the backend for a one-time code and hands it to
+    // the desktop shell (electron/content-trash.js), never acting over HTTP itself; here a stand-in shell records the code
+    // and acts as main would after its own prompt naming the item. A style in use lists where and offers to switch.
+    await js(`window.__trashAsked = []; window.jarvis = { ...(window.jarvis || {}), contentTrash: { act: async request => {
+      window.__trashAsked.push(request); const r = await fetch('/api/content-trash/internal/act', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) });
+      const data = await r.json(); return r.ok ? { ok: true, result: data } : { ok: false, message: data.detail }; } } }; true`);
+    await click('.sc button', 'Delete Ocean calm');
+    await wait("!!document.querySelector('[data-trash-item=\"ddddddddddd2\"]')");
+    assert.deepEqual(last('/api/content-trash/ask').body, { action: 'delete', kind: 'style_pack', id: 'ddddddddddd2' });
+    assert.deepEqual(await js('window.__trashAsked'), [{ nonce: 'c'.repeat(24) + '0' }], 'the card hands only the code to the shell');
+    assert.ok(!(await js("[...document.querySelectorAll('.sc-style-pack')].some(g => g.textContent.includes('Ocean calm'))")), 'gone from the styles');
+    const trashRow = await js("document.querySelector('[data-trash-item=\"ddddddddddd2\"]').closest('.sc-trash').textContent");
+    for (const part of ['Recently deleted', 'Restore within 30 days', 'Ocean calm', '30 days left to restore it.']) assert.ok(trashRow.includes(part), part);
+    await js("document.querySelector('.sc-trash').scrollIntoView({ block: 'center' })"); await pause(150);
+    await capture('library-styles-recently-deleted'); await noOverflow(); await labels();
+    // A style in use: the refusal lists where, and Switch and delete moves those uses to another style first.
+    await click('.sc button', 'Delete Flat science explainer');
+    await wait("!!document.querySelector('[data-in-use=\"aaaaaaaaaaaa\"]')");
+    const inUse = await js("document.querySelector('.sc-dialog-panel').textContent");
+    for (const part of ['Flat science explainer is in use', 'is still used here, so it was not deleted', 'the default style of @cooks on Youtube',
+      'the post "Why bread rises" for @cooks (drafted)', 'Posted posts and rendered videos keep their style']) assert.ok(inUse.includes(part), part);
+    assert.equal(await js('window.__trashAsked.length'), 1, 'nothing goes to the shell while it is in use');
+    await capture('library-styles-in-use'); await labels();
+    assert.deepEqual(await js("[...document.querySelector('.sc-dialog-panel [aria-label=\"Switch to\"]').options].map(o => o.value)"), ['motion-type', 'flat-2d']);
+    await click('.sc-dialog-panel button', 'Switch the uses of Flat science explainer and delete it');
+    await wait("!document.querySelector('[data-in-use]') && !!document.querySelector('[data-trash-item=\"aaaaaaaaaaaa\"]')");
+    assert.deepEqual(last('/api/content-trash/ask').body, { action: 'switch', kind: 'style_pack', id: 'aaaaaaaaaaaa', to: 'motion-type' });
+    // Restore puts it back and says so.
+    await click('.sc button', 'Restore Ocean calm');
+    await wait("![...document.querySelectorAll('[data-trash-item]')].some(n => n.dataset.trashItem === 'ddddddddddd2') && [...document.querySelectorAll('.sc-style-pack')].some(g => g.textContent.includes('Ocean calm'))");
+    assert.deepEqual(last('/api/content-trash/ask').body, { action: 'restore', kind: 'style_pack', id: 'ddddddddddd2' });
+    // A character: Delete on its card, then it is in Recently deleted under Characters.
+    await scopeTo('lib:characters');
+    await click('.sc button', 'Delete Bo');
+    await wait("!!document.querySelector('[data-trash-item=\"bbbbbbbbbbbb\"]')");
+    assert.deepEqual(last('/api/content-trash/ask').body, { action: 'delete', kind: 'character', id: 'bbbbbbbbbbbb' });
+    assert.ok(!(await js("[...document.querySelectorAll('.sc-character')].some(g => g.querySelector('.set-section-title')?.textContent === 'Bo')")), 'gone from the characters');
+    assert.ok(!(await js("!!document.querySelector('[data-trash-item=\"aaaaaaaaaaaa\"]')")), 'Characters shows only deleted characters');
+    await capture('library-characters-recently-deleted'); await noOverflow(); await labels();
+    assert.equal(await js('window.__trashAsked.length'), 4);
+    assert.ok(!(await bodyText()).includes('—'), 'No em-dashes in the copy');
+    await pause(1100);
+
     // 6. Analytics: the scoreboard (needs more data, scores, top posts, decisions with Confirm / Reject, team settings), then one channel's.
     await scopeTo('all'); await tab('analytics');
     await wait("!!document.querySelector('[data-score-row=Cooking]')");
@@ -1316,7 +1400,7 @@ app.whenReady().then(async () => {
     store.forbidden = false;
 
     assert.deepEqual(errors, []); assert.deepEqual(outside, []);
-    console.log(JSON.stringify({ ok: true, output, writes: writes.length, checks: ['empty state and template deep link', 'add channel', 'rail and overview dashboard', 'channel dashboard and tabs', 'channel settings', 'connections library', 'channel pipeline, calendar, approvals, publishing routes, analytics', 'dark base', 'editor from the rail', 'phone channel picker', 'warning shown and resolved', 'archive and restore', 'youtube connections and privacy', 'channel look', 'pipeline board', 'details', 'post to youtube', 'approve', 'edit', 'reject with note', 'redraft', 'batch approval', 'scoreboard needs more data', 'niche proposal', 'team settings', 'decisions confirm and reject', 'publishing dashboard, checklist, prepare, schedule, open upload page, mark posted, week calendar, page-read switches', 'format cards and ports', 'characters and sheet approval', 'style packs: brief, duplicate, edit, import, sample, approval, exact match choice', 'channel style pack', 'report', 'csv mapping and import', '390 phone', 'content setup: checklist, YouTube APIs off and Check again, Settings rows, one cycle now, routines, hide and set up, new Google project', '403', 'offline'] }));
+    console.log(JSON.stringify({ ok: true, output, writes: writes.length, checks: ['empty state and template deep link', 'add channel', 'rail and overview dashboard', 'channel dashboard and tabs', 'channel settings', 'connections library', 'channel pipeline, calendar, approvals, publishing routes, analytics', 'dark base', 'editor from the rail', 'phone channel picker', 'warning shown and resolved', 'archive and restore', 'youtube connections and privacy', 'channel look', 'pipeline board', 'details', 'post to youtube', 'approve', 'edit', 'reject with note', 'redraft', 'batch approval', 'scoreboard needs more data', 'niche proposal', 'team settings', 'decisions confirm and reject', 'publishing dashboard, checklist, prepare, schedule, open upload page, mark posted, week calendar, page-read switches', 'format cards and ports', 'characters and sheet approval', 'style packs: brief, duplicate, edit, import, sample, approval, exact match choice', 'delete, in use and switch, recently deleted, restore', 'channel style pack', 'report', 'csv mapping and import', '390 phone', 'content setup: checklist, YouTube APIs off and Check again, Settings rows, one cycle now, routines, hide and set up, new Google project', '403', 'offline'] }));
   } catch (error) {
     console.error(error.stack);
     if (win && !win.isDestroyed()) fs.writeFileSync(path.join(output, 'failure.png'), (await win.webContents.capturePage()).toPNG());

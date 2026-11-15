@@ -63,6 +63,8 @@ const AREAS = [
     files: [/^static\/js\/(appModes|commandPalette|shortcuts|sidebar|sidebarNav|redesignShell|notch|workspace|floatingProgress|waitNotice)/, /^static\/css\/redesign-(shell|sidebar|tabbar|workspaces)\.css$/, /^scripts\/(app-shell|app-shell-gap|interface|interface-detail|desktop-layout)-checks\.cjs$/] },
   { name: 'Usage overlay', runs: [['usage-overlay-smoke']],
     files: [/^static\/(js\/usage-overlay\.js|css\/usage-overlay\.css|usage-overlay\.html)$/, /^scripts\/usage-overlay-smoke\.cjs$/] },
+  { name: 'Studio Content', runs: [['studio-content-checks']],
+    files: [/^static\/js\/studioContent(Model)?\.js$/, /^static\/css\/studio-content\.css$/, /^scripts\/studio-content-checks\.cjs$/] },
   { name: 'CRM tab', runs: [['crm-smoke']],
     files: [/^tabs\/crm\//, /^scripts\/crm-smoke\.cjs$/] },
 ];
