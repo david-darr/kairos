@@ -676,6 +676,25 @@ class ExactChoice(Accounts):
         self.assertEqual(store.get(meta["id"])["origin"]["exact_grants"][0]["surface"], "phone")
         self.assertEqual(client.post(path, json={"choice": "exact", "nonce": nonce}, headers=self.APP).status_code, 409, "used once")
 
+    def test_the_exact_version_is_made_from_the_chosen_version_itself(self):
+        # Fourth review (2026-11-14): a bot's later version does not leak into the exact one, and only the newest request
+        # can be chosen; from_version says which version it came from.
+        meta, _ = self.requested("Snapshot clouds")
+        store.new_version(meta["id"], {"summary": "A bot changed this later."}, by="bot")
+        client = self.client()
+        r = self.choose(client, meta["id"], "exact")
+        self.assertEqual(r.status_code, 200, r.text)
+        meta = store.get(meta["id"])
+        self.assertEqual(store.spec(meta["id"], 3)["summary"], store.spec(meta["id"], 1)["summary"], "a snapshot of version 1")
+        self.assertEqual(meta["origin"]["exact_grants"][0]["from_version"], 1)
+        two, _ = self.requested("Two requests")
+        ref = store.reference_of(two, 1)["id"]
+        self.call("style_propose", {"pack_id": two["id"], "reference": ref, "match": "exact", "summary": "Again.", "cast": Proposing.CAST})
+        self.assertEqual([p["version"] for p in store.pending_exact(store.get(two["id"]))], [1, 2])
+        self.assertEqual(self.choose(client, two["id"], "exact", version=1).status_code, 409, "only the newest request")
+        self.assertEqual(self.choose(client, two["id"], "exact", version=2).status_code, 200)
+        self.assertEqual(store.get(two["id"])["origin"]["exact_grants"][0]["from_version"], 2)
+
     def test_held_designs_are_checked_when_asked_and_when_made(self):
         ref, _ = self.reference()
         from core.atomic_io import write_json_atomic

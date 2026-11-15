@@ -453,30 +453,41 @@ def decide_exact(pack_id, version, choice: str, user: str, surface: str) -> dict
         pending = v.get("exact_request") or {}
         if pending.get("status") != "pending":
             raise ApprovalError("There is no exact match waiting for your choice on this version.")
+        newest = max(p["version"] for p in pending_exact(meta))
+        if version != newest:
+            raise ApprovalError(f"A newer exact match waits for your choice on version {newest}; choose there.")
+        designs = pending.get("designs", [])
+        base = spec(pack_id, version)            # the chosen version's own full spec, whatever came after it
+        ids = reference_ids(meta) + [pending.get("reference")]
+        names = protected_names([i for i in ids if i])
         if choice == "exact":
-            # The held cast is checked again before anything is made (fourth review, 2026-11-14); new_version checks the rest.
-            check_protected(protected_names(reference_ids(meta) + [pending.get("reference")]), {}, designs=pending.get("designs", []))
+            # The held cast is checked again before any character is made, and the whole version after.
+            check_protected(names, base, designs=designs)
         pending.update(status="declined" if choice == "original" else "granted", decided_at=time.time(),
                        decided_by=str(user)[:80], surface=surface)
-        designs = pending.pop("designs", [])
+        pending.pop("designs", None)
         meta["updated"] = time.time()
         write_json_atomic(str(folder(pack_id) / "meta.json"), meta)
-    if choice == "original":
-        return get(pack_id)
-    base = spec(pack_id, version)
-    cast = [_character_for(d, user) for d in designs] or base["characters"]
-    families = list(dict.fromkeys(base["look"]["families"] + [character_store.spec(e["character"], e["version"])["family"] for e in cast]))
-    record = dict(reference_of(meta, version) or {"id": pending.get("reference"), "matched": []})
-    record.update(match="exact", notice=True,
-                  matched=list(dict.fromkeys([m for m in record.get("matched") or [] if not m.startswith("characters")]
-                                             + (["characters, as close as the kits draw"] if designs else []))))
-    brief = base["director_brief"].replace("inspired by it, with original characters", "matched as closely as the kits draw")
-    meta = new_version(pack_id, {"characters": cast, "look": {"families": families}, "director_brief": brief}, by=user,
-                       note=f"Exact match of the reference, chosen by {user} in the app ({surface}).", reference=record)
-    grant = {"version": latest(meta)["version"], "from_version": version, "by": str(user)[:80], "at": time.time(),
-             "surface": surface}
-    with _lock("style-pack:" + pack_id):
-        meta = get(pack_id)
+        if choice == "original":
+            return meta
+        cast = [_character_for(d, user) for d in designs] or base["characters"]
+        families = list(dict.fromkeys(base["look"]["families"] + [character_store.spec(e["character"], e["version"])["family"] for e in cast]))
+        record = dict(reference_of(meta, version) or {"id": pending.get("reference"), "matched": []})
+        record.update(match="exact", notice=True,
+                      matched=list(dict.fromkeys([m for m in record.get("matched") or [] if not m.startswith("characters")]
+                                                 + (["characters, as close as the kits draw"] if designs else []))))
+        data = validate({**base, "characters": cast, "look": {**base["look"], "families": families},
+                         "director_brief": base["director_brief"].replace("inspired by it, with original characters",
+                                                                          "matched as closely as the kits draw")})
+        problems = check_characters(data)
+        if problems:
+            raise ValueError("characters: " + " ".join(problems))
+        check_protected(names, data)
+        data["name"] = _unique_name(data["name"], skip=pack_id)
+        meta = _write_version(meta, data, user, f"Exact match of version {version} of the reference, chosen by {user} in the app "
+                                                f"({surface}).", record)
+        grant = {"version": latest(meta)["version"], "from_version": version, "by": str(user)[:80], "at": time.time(),
+                 "surface": surface}
         meta.setdefault("origin", {}).setdefault("exact_grants", []).append(grant)
         version_of(meta, grant["version"])["exact_grant"] = grant
         meta["updated"] = time.time()
