@@ -29,6 +29,8 @@ const SHAPE_DEFAULTS = {
   robot: { head_shape: 'box', eye_style: 'pill', mouth_style: 'glow', antenna: 'ball', body_shape: 'rounded', hand_style: 'mitten' },
 };
 export const shapeOf = spec => ({ ...SHAPE_DEFAULTS[spec.kind === 'robot' ? 'robot' : 'person'], ...(spec.shape || {}) });
+// A robot's joint discs and hands grow with the square root of its limb thickness, so a thick limb does not balloon them.
+const jointScale = spec => 1 / Math.sqrt((spec.shape || {}).limb_thickness || 1);
 // A person's face width for its head shape, as a share of the head height.
 const FACE_WIDTH = { pill: .74, round: .84, oval: .64, square: .76 };
 
@@ -161,7 +163,7 @@ function leg(g, d, spec, geo, view, x, side, angles, far) {
     g.lineCap = 'round'; g.beginPath(); g.moveTo(k.a[0] + off, k.a[1] + geo.legW * .4); g.lineTo(k.b[0] + off, k.b[1]); g.lineTo(k.c[0] + off, k.c[1] - geo.legW * .2);
     g.lineWidth = geo.legW * .3; g.strokeStyle = shade(colour); g.stroke();
   }
-  if (geo.robot) blob(g, d, () => g.arc(k.b[0], k.b[1], geo.legW * .95, 0, TAU), shade(o.shell, .92));
+  if (geo.robot) blob(g, d, () => g.arc(k.b[0], k.b[1], geo.legW * .95 * jointScale(spec), 0, TAU), shade(o.shell, .92));
   shoe(g, d, spec, geo, view, k.c, side);
 }
 
@@ -170,10 +172,12 @@ function leg(g, d, spec, geo, view, x, side, angles, far) {
 function arm(g, d, spec, geo, view, x, side, angles, far) {
   const k = chain(x, geo.shoulderY, side, geo.armBone, angles), o = spec.outfit;
   if (geo.robot) {
+    // A thicker or thinner limb keeps its shoulder, elbow and hand near their original size (1 at the default thickness).
+    const j = jointScale(spec);
     tube(g, d, [k.a, k.b, k.c], geo.armW, far ? shade(o.joints, .86) : o.joints);
-    blob(g, d, () => g.arc(k.a[0], k.a[1], geo.armW * 1.7, 0, TAU), far ? shade(o.shell) : shade(o.shell, .92));
-    blob(g, d, () => g.arc(k.b[0], k.b[1], geo.armW * 1.05, 0, TAU), far ? shade(o.shell) : o.shell);
-    mitten(g, d, k.c, k.dir, side, geo.armW * 2.6, far ? shade(o.shell) : o.shell, shapeOf(spec).hand_style);
+    blob(g, d, () => g.arc(k.a[0], k.a[1], geo.armW * 1.7 * j, 0, TAU), far ? shade(o.shell) : shade(o.shell, .92));
+    blob(g, d, () => g.arc(k.b[0], k.b[1], geo.armW * 1.05 * j, 0, TAU), far ? shade(o.shell) : o.shell);
+    mitten(g, d, k.c, k.dir, side, geo.armW * 2.6 * j, far ? shade(o.shell) : o.shell, shapeOf(spec).hand_style);
     return;
   }
   const sleeve = far ? shade(o.top) : o.top, skin = far ? shade(o.skin, .88) : o.skin;
