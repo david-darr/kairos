@@ -216,6 +216,13 @@ class Report(unittest.TestCase):
         self.assertNotIn("today", names)
         self.assertEqual(sr.names_in({"source": {"name": "reference final clip v2.mp4"}}), set(), "a file name's plain words name nobody")
         self.assertEqual(sr.carried_over(["Zorblat's Lab", "Our own"], names), ["zorblat"])
+        # Security review (2026-11-14): a short on-screen mark is protected too, as a word and as the whole mark.
+        marks = sr.names_in({}, ["HP", "Q TV"])
+        self.assertTrue({"hp", "q", "tv", "q tv"} <= marks, marks)
+        self.assertEqual(sr.carried_over(["HP explains clouds"], marks), ["hp"])
+        self.assertIn("q tv", sr.carried_over(["The Q TV way"], marks))
+        self.assertEqual(sr.carried_over(["Our own clouds"], marks), [])
+        self.assertEqual(sr.carried_over(["A calm style by us"], sr.names_in({}, ["A Channel by Q"])), [], "function words name nobody")
 
     def test_scorecard(self):
         _, _, report, _, _ = analysed()
@@ -442,7 +449,7 @@ class Proposing(Accounts):
         write_json_atomic(str(sr.folder(ref) / "report.json"), report)
         for args in ({"name": "Glimmerverse clouds"}, {"name": "Our clouds", "summary": "Zorblat explains."},
                      {"name": "Our clouds", "cast": [{**self.CAST[0], "name": "Zorblat"}]},
-                     {"name": "Brightmark clouds", "seen_text": ["Brightmark TV"]}):
+                     {"name": "Brightmark clouds", "seen_text": ["Brightmark TV"]}, {"name": "HP clouds", "seen_text": ["HP"]}):
             out = self.call("style_propose", {"brief": "Like this.", "reference": ref, **args})
             self.assertTrue(out.startswith("Not run: names:"), out)
         # A name the person wrote in their brief is taken out of the director brief, not kept.

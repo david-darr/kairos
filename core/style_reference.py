@@ -833,7 +833,9 @@ _COMMON = {"the", "and", "you", "your", "this", "that", "what", "with", "for", "
            # Words a video's file name carries that name nobody (a reference.mp4 is not a channel called Reference).
            "reference", "clip", "clips", "videos", "final", "export", "exported", "copy", "edit", "edited", "untitled", "episode",
            "part", "short", "shorts", "movie", "render", "sample", "test", "new", "old", "version", "draft", "full", "raw", "cut",
-           "scene", "mp4", "mov", "webm", "screen", "recording", "download", "downloaded", "youtube", "tiktok", "instagram", "reel"}
+           "scene", "mp4", "mov", "webm", "screen", "recording", "download", "downloaded", "youtube", "tiktok", "instagram", "reel",
+           # Short function words a mark can contain ("A Channel", "Made by Q") that name nobody on their own.
+           "a", "an", "i", "of", "to", "in", "on", "at", "by", "is", "it", "or", "as", "be", "we", "my", "me", "us", "&"}
 
 
 def _word(word: str) -> str:
@@ -854,19 +856,31 @@ def names_in(report, seen=None) -> set[str]:
                 out.add(_word(clean))
     stem = Path(str((report.get("source") or {}).get("name") or "")).stem
     out |= {_word(w) for w in re.findall(r"[A-Za-z][A-Za-z0-9']{2,}", stem) if w.lower() not in _COMMON}
+    out = {w for w in out if len(w) >= 3}
+    # On-screen marks the model read are protected whatever their length (security review, 2026-11-14: "HP" is a mark):
+    # each word of one, and the whole mark as a phrase.
     for item in seen or []:
         if isinstance(item, str):
-            out |= {_word(w) for w in re.findall(r"[A-Za-z][A-Za-z0-9']{2,}", item) if w.lower() not in _COMMON}
-    return {w for w in out if len(w) >= 3}
+            tokens = [_word(w) for w in _TOKEN.findall(item)]
+            out |= {w for w in tokens if w and w not in _COMMON}
+            if len(tokens) > 1:
+                out.add(" ".join(tokens))
+    return out
+
+
+_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9']*")
 
 
 def carried_over(texts, names) -> list[str]:
-    """The reference's own words found in the texts (whole words, any case)."""
+    """The reference's own words and marks found in the texts (whole words or whole phrases, any case)."""
     found = []
     for text in texts:
-        for word in re.findall(r"[A-Za-z][A-Za-z0-9']{2,}", str(text or "")):
-            if _word(word) in names and _word(word) not in found:
-                found.append(_word(word))
+        tokens = [_word(w) for w in _TOKEN.findall(str(text or ""))]
+        joined = " " + " ".join(tokens) + " "
+        for name in sorted(names):
+            hit = (" " + name + " ") in joined if " " in name else name in tokens
+            if hit and name not in found:
+                found.append(name)
     return found
 
 
