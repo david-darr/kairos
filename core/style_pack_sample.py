@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import re
 import shutil
 
 from core import character_sheet, character_store, style_pack_store, video_render, video_store
@@ -371,11 +372,17 @@ def paced(out, data) -> list[dict]:
     target = max(.4, (low + high) / 2 - video_store.LEAD - video_store.TAIL)
     size = max(2, round(target * KOKORO_PACE * speed))
     scenes = [b for b in out if b["kind"] != "end" and b.get("say")]
-    words = " ".join(b["say"] for b in scenes).split()
+    # Shots are cut only between sentences or clauses, so no caption breaks mid-sentence: clauses are grouped until a
+    # shot holds about `size` words, and a clause longer than that is a longer shot of its own.
+    clauses = [c for b in scenes for c in video_store.clauses(b["say"]) for c in re.split(r"(?<=[,;:])\s+", c) if c.strip()]
     chunks, current = [], []
-    for word in words:
-        current.append(word)
-        if len(current) >= size + 2 or (len(current) >= size and word[-1] in ".,?!;:"):
+    for clause in clauses:
+        words = clause.split()
+        if current and len(current) + len(words) > size + 2:
+            chunks.append(current)
+            current = []
+        current += words
+        if len(current) >= size:
             chunks.append(current)
             current = []
     if current:
