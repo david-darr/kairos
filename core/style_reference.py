@@ -244,34 +244,77 @@ def _input(path) -> list[str]:
     return ["-protocol_whitelist", "file", "-f", CONTAINERS[container(path)], "-i", "file:" + str(path)]
 
 
-def probe(path) -> dict:
-    """Duration, size, frame rate and whether there is sound, from FFmpeg's own description of the file. A picture too
-    large or too thin to read safely is refused here, before any frame is decoded."""
+def _ffprobe() -> str:
+    """FFprobe, beside the FFmpeg Kairos found (its builds ship both)."""
+    exe = Path(_exe())
+    for name in (exe.name.lower().replace("ffmpeg", "ffprobe"), "ffprobe.exe", "ffprobe"):
+        candidate = exe.with_name(name)
+        if candidate.is_file():
+            return str(candidate)
+    raise RuntimeError("Reading a reference video needs FFprobe, which comes with FFmpeg; reinstall FFmpeg and try again.")
+
+
+def _rate(text) -> float | None:
     try:
-        result = subprocess.run([_exe(), "-hide_banner", *_input(path)], stdin=subprocess.DEVNULL, capture_output=True,
-                                timeout=60, creationflags=_NO_WINDOW)
+        top, _, bottom = str(text).partition("/")
+        value = float(top) / float(bottom or 1)
+        return round(value, 3) if value > 0 else None
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def probe(path) -> dict:
+    """The video stream that is decoded, as FFprobe reports it in JSON (second review, 2026-11-14: never parsed from log
+    text, which a file's own metadata can imitate): the first video stream that is not cover art, with its index, size
+    and frame rate, the first sound stream's index, and the duration. A picture too large or too thin to read safely is
+    refused here, before any frame is decoded; every decode maps exactly this stream."""
+    try:
+        result = subprocess.run([_ffprobe(), "-v", "error", "-protocol_whitelist", "file", "-f", CONTAINERS[container(path)],
+                                 "-show_streams", "-show_format", "-of", "json", "file:" + str(path)],
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=60, creationflags=_NO_WINDOW)
     except subprocess.TimeoutExpired:
-        raise RuntimeError("FFmpeg took too long to read the video.") from None
-    text = result.stderr.decode("utf-8", "replace")
-    found = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", text)
-    video = re.search(r"Stream #[^\n]*Video:[^\n]*?(\d{2,5})x(\d{2,5})", text)
-    if not found or not video:
+        raise RuntimeError("FFprobe took too long to read the video.") from None
+    try:
+        data = json.loads(result.stdout.decode("utf-8", "replace") or "{}")
+    except ValueError:
+        data = {}
+    streams = [x for x in data.get("streams") or [] if isinstance(x, dict)]
+    video = next((x for x in streams if x.get("codec_type") == "video" and not (x.get("disposition") or {}).get("attached_pic")), None)
+    sound = next((x for x in streams if x.get("codec_type") == "audio"), None)
+    if result.returncode or video is None:
         raise ReferenceError("That file has no readable video.")
-    fps = re.search(r"Video:[^\n]*?(\d+(?:\.\d+)?) fps", text)
-    width, height = int(video.group(1)), int(video.group(2))
-    if not (16 <= width <= MAX_SIDE and 16 <= height <= MAX_SIDE and width * height <= MAX_PIXELS
-            and max(width, height) / min(width, height) <= MAX_ASPECT):
+    width, height = video.get("width"), video.get("height")
+    if not (isinstance(width, int) and isinstance(height, int) and 16 <= width <= MAX_SIDE and 16 <= height <= MAX_SIDE
+            and width * height <= MAX_PIXELS and max(width, height) / min(width, height) <= MAX_ASPECT):
         raise ReferenceError(f"The video's picture ({width}x{height}) is too large or too thin to read.")
-    h, m, s = found.groups()
-    return {"seconds": round(int(h) * 3600 + int(m) * 60 + float(s), 3), "width": int(video.group(1)), "height": int(video.group(2)),
-            "fps": float(fps.group(1)) if fps else None, "audio": bool(re.search(r"Stream #[^\n]*Audio:", text))}
+    seconds = None
+    for value in ((data.get("format") or {}).get("duration"), video.get("duration")):
+        try:
+            seconds = float(value)
+            break
+        except (TypeError, ValueError):
+            continue
+    if not seconds or seconds != seconds or seconds <= 0:
+        raise ReferenceError("That file has no readable video.")
+    return {"seconds": round(seconds, 3), "width": width, "height": height, "fps": _rate(video.get("avg_frame_rate")),
+            "video": int(video["index"]), "audio": int(sound["index"]) if sound else None}
+
+
+def _map(path, kind="video") -> list[str]:
+    """FFmpeg's input and the one stream it decodes: the probed video stream (or sound stream), so what is checked is
+    what is read."""
+    info = probe(path)
+    index = info[kind]
+    if index is None:
+        raise ReferenceError("That file has no sound.")
+    return [*_input(path), "-map", f"0:{index}"]
 
 
 def cuts(path, span) -> list[float]:
     """Cut times (seconds) from FFmpeg's scene-change score. A transition spread over a few frames (a whip, a wipe, a zoom
     between scenes in one palette) scores lower than a hard cut on any one frame, so frames over SCENE_FLOOR within
     GROUP seconds are one change, a cut when its strongest frame passes SCENE_CUT; flashes under MIN_SHOT apart are dropped."""
-    text = _run([_exe(), "-hide_banner", "-nostats", "-t", f"{span:.3f}", *_input(path), "-an", "-sn",
+    text = _run([_exe(), "-hide_banner", "-nostats", "-t", f"{span:.3f}", *_map(path), "-an", "-sn",
                  "-vf", f"scale=320:320:force_original_aspect_ratio=decrease,select='gt(scene,{SCENE_FLOOR})',metadata=print", "-f", "null", "-"], "find the cuts")
     scored = [(float(t), float(v)) for t, v in re.findall(r"pts_time:\s*(\d+(?:\.\d+)?)[^\n]*\n[^\n]*scene_score=(\d+(?:\.\d+)?)", text)]
     groups = []
@@ -328,19 +371,19 @@ def merge_cuts(scene, colour, span) -> list[float]:
 def frames(path, span) -> np.ndarray:
     """The small analysis stream: (n, h, w, 3) uint8 at SAMPLE_FPS."""
     w, h = ANALYSIS_SIZE
-    raw = _run([_exe(), "-hide_banner", "-nostats", "-v", "error", "-t", f"{span:.3f}", *_input(path), "-an", "-sn",
+    raw = _run([_exe(), "-hide_banner", "-nostats", "-v", "error", "-t", f"{span:.3f}", *_map(path), "-an", "-sn",
                 "-vf", f"fps={SAMPLE_FPS},scale={w}:{h}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], "read the frames", binary=True)
     n = len(raw) // (w * h * 3)
     return np.frombuffer(raw[:n * w * h * 3], dtype=np.uint8).reshape(n, h, w, 3)
 
 
 def keyframe(path, t) -> bytes:
-    return _run([_exe(), "-hide_banner", "-nostats", "-v", "error", "-ss", f"{t:.3f}", *_input(path), "-frames:v", "1", "-an", "-sn",
+    return _run([_exe(), "-hide_banner", "-nostats", "-v", "error", "-ss", f"{t:.3f}", *_map(path), "-frames:v", "1", "-an", "-sn",
                  "-vf", f"scale={KEYFRAME_WIDTH}:{KEYFRAME_WIDTH}:force_original_aspect_ratio=decrease", "-q:v", "3", "-f", "image2pipe", "-c:v", "mjpeg", "-"], "take a keyframe", binary=True)
 
 
 def audio(path, span) -> np.ndarray:
-    raw = _run([_exe(), "-hide_banner", "-nostats", "-v", "error", "-t", f"{span:.3f}", *_input(path), "-vn", "-sn",
+    raw = _run([_exe(), "-hide_banner", "-nostats", "-v", "error", "-t", f"{span:.3f}", *_map(path, "audio"), "-vn", "-sn",
                 "-ac", "1", "-ar", "16000", "-f", "s16le", "-"], "read the sound", binary=True)
     return np.frombuffer(raw[:len(raw) // 2 * 2], dtype="<i2")
 
@@ -650,7 +693,7 @@ def analyse(path, transcribe=True) -> dict:
     colours = palette(images)
     shots = camera(stream, bounds)
     moves = transitions(stream, cut_times)
-    samples = audio(path, span) if info["audio"] else None
+    samples = audio(path, span) if info["audio"] is not None else None
     spoken = speech(samples) if transcribe else {"available": False, "reason": "not asked"}
     words = spoken.pop("_words", [])
     report = {

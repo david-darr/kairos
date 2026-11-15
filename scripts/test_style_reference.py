@@ -362,6 +362,28 @@ class Isolation(Accounts):
                         "-pix_fmt", "yuv420p", str(thin)], check=True, capture_output=True)
         with self.assertRaisesRegex(sr.ReferenceError, "too large or too thin"):
             sr.analyse(thin, transcribe=False)
+        # Second review (2026-11-14): the size comes from FFprobe's JSON for the one stream that is decoded, never from log
+        # text a file's own metadata can imitate, and every decode maps that same stream.
+        spoofed = CLIPS / "spoofed.mp4"
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=16x1024:d=1:r=5", "-metadata",
+                        "comment=Stream #0:0: Video: h264, 640x360, 30 fps", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(spoofed)],
+                       check=True, capture_output=True)
+        with self.assertRaisesRegex(sr.ReferenceError, "too large or too thin"):
+            sr.analyse(spoofed, transcribe=False)
+        two = CLIPS / "two-streams.mp4"
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=64x64:d=1:r=5", "-f", "lavfi", "-i",
+                        "color=c=red:s=16x1024:d=1:r=5", "-map", "0:v", "-map", "1:v", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(two)],
+                       check=True, capture_output=True)
+        info = sr.probe(two)
+        self.assertEqual((info["video"], info["width"], info["height"]), (0, 64, 64))
+        self.assertEqual(sr._map(two)[-2:], ["-map", "0:0"], "the decode maps the checked stream")
+        self.assertEqual(sr.frames(two, 1.0).shape[1:], (90, 160, 3))
+        thin_first = CLIPS / "thin-first.mp4"
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=16x1024:d=1:r=5", "-f", "lavfi", "-i",
+                        "color=c=blue:s=64x64:d=1:r=5", "-map", "0:v", "-map", "1:v", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(thin_first)],
+                       check=True, capture_output=True)
+        with self.assertRaisesRegex(sr.ReferenceError, "too large or too thin"):
+            sr.analyse(thin_first, transcribe=False)
 
     def test_a_report_belongs_to_its_account(self):
         ref, out = self.reference()
