@@ -193,10 +193,37 @@ def _run(argv, what, binary=False):
     return result.stdout if binary else result.stderr.decode("utf-8", "replace")
 
 
+# Only plain container files are read (security review, 2026-11-14): FFmpeg would otherwise guess the format from the
+# bytes, and a "clip.mp4" that is really a DASH or HLS manifest, a concat list or an image sequence pattern makes it open
+# other files (another account's video) or URLs. The container is recognised here from the file's own first bytes, FFmpeg
+# is told that demuxer (-f) and may open only this one local file (-protocol_whitelist file), and the MP4 demuxer's
+# external data references stay off (its default).
+CONTAINERS = {"mov": "mov", "matroska": "matroska", "avi": "avi"}
+
+
+def container(path) -> str:
+    """The FFmpeg demuxer for a plain video file (mov for MP4 and QuickTime, matroska for MKV and WebM, avi), or a
+    ReferenceError for anything else."""
+    with open(path, "rb") as handle:
+        head = handle.read(64)
+    if len(head) >= 12 and head[4:8] in (b"ftyp", b"moov", b"mdat", b"free", b"wide", b"skip", b"pnot"):
+        return "mov"
+    if head.startswith(b"\x1a\x45\xdf\xa3"):
+        return "matroska"
+    if head.startswith(b"RIFF") and head[8:12] == b"AVI ":
+        return "avi"
+    raise ReferenceError("That file is not a plain video (MP4, MOV, WebM, MKV or AVI), so it is not read.")
+
+
+def _input(path) -> list[str]:
+    """FFmpeg's arguments for reading one local video file and nothing else."""
+    return ["-protocol_whitelist", "file", "-f", CONTAINERS[container(path)], "-i", "file:" + str(path)]
+
+
 def probe(path) -> dict:
     """Duration, size, frame rate and whether there is sound, from FFmpeg's own description of the file."""
     try:
-        result = subprocess.run([_exe(), "-hide_banner", "-i", str(path)], stdin=subprocess.DEVNULL, capture_output=True,
+        result = subprocess.run([_exe(), "-hide_banner", *_input(path)], stdin=subprocess.DEVNULL, capture_output=True,
                                 timeout=60, creationflags=_NO_WINDOW)
     except subprocess.TimeoutExpired:
         raise RuntimeError("FFmpeg took too long to read the video.") from None
@@ -215,7 +242,7 @@ def cuts(path, span) -> list[float]:
     """Cut times (seconds) from FFmpeg's scene-change score. A transition spread over a few frames (a whip, a wipe, a zoom
     between scenes in one palette) scores lower than a hard cut on any one frame, so frames over SCENE_FLOOR within
     GROUP seconds are one change, a cut when its strongest frame passes SCENE_CUT; flashes under MIN_SHOT apart are dropped."""
-    text = _run([_exe(), "-hide_banner", "-nostats", "-t", f"{span:.3f}", "-i", str(path), "-an", "-sn",
+    text = _run([_exe(), "-hide_banner", "-nostats", "-t", f"{span:.3f}", *_input(path), "-an", "-sn",
                  "-vf", f"scale=320:-2,select='gt(scene,{SCENE_FLOOR})',metadata=print", "-f", "null", "-"], "find the cuts")
     scored = [(float(t), float(v)) for t, v in re.findall(r"pts_time:\s*(\d+(?:\.\d+)?)[^\n]*\n[^\n]*scene_score=(\d+(?:\.\d+)?)", text)]
     groups = []
@@ -272,19 +299,19 @@ def merge_cuts(scene, colour, span) -> list[float]:
 def frames(path, span) -> np.ndarray:
     """The small analysis stream: (n, h, w, 3) uint8 at SAMPLE_FPS."""
     w, h = ANALYSIS_SIZE
-    raw = _run([_exe(), "-hide_banner", "-nostats", "-v", "error", "-t", f"{span:.3f}", "-i", str(path), "-an", "-sn",
+    raw = _run([_exe(), "-hide_banner", "-nostats", "-v", "error", "-t", f"{span:.3f}", *_input(path), "-an", "-sn",
                 "-vf", f"fps={SAMPLE_FPS},scale={w}:{h}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], "read the frames", binary=True)
     n = len(raw) // (w * h * 3)
     return np.frombuffer(raw[:n * w * h * 3], dtype=np.uint8).reshape(n, h, w, 3)
 
 
 def keyframe(path, t) -> bytes:
-    return _run([_exe(), "-hide_banner", "-nostats", "-v", "error", "-ss", f"{t:.3f}", "-i", str(path), "-frames:v", "1", "-an", "-sn",
+    return _run([_exe(), "-hide_banner", "-nostats", "-v", "error", "-ss", f"{t:.3f}", *_input(path), "-frames:v", "1", "-an", "-sn",
                  "-vf", f"scale={KEYFRAME_WIDTH}:-2", "-q:v", "3", "-f", "image2pipe", "-c:v", "mjpeg", "-"], "take a keyframe", binary=True)
 
 
 def audio(path, span) -> np.ndarray:
-    raw = _run([_exe(), "-hide_banner", "-nostats", "-v", "error", "-t", f"{span:.3f}", "-i", str(path), "-vn", "-sn",
+    raw = _run([_exe(), "-hide_banner", "-nostats", "-v", "error", "-t", f"{span:.3f}", *_input(path), "-vn", "-sn",
                 "-ac", "1", "-ar", "16000", "-f", "s16le", "-"], "read the sound", binary=True)
     return np.frombuffer(raw[:len(raw) // 2 * 2], dtype="<i2")
 

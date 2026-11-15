@@ -306,6 +306,27 @@ class Isolation(Accounts):
         with self.assertRaisesRegex(sr.ReferenceError, "path"):
             sr.resolve_source(path="clip\x00.mp4")
 
+    def test_a_manifest_named_like_a_video_pulls_in_nothing(self):
+        # Security review (2026-11-14): a "clip.mp4" that is a DASH manifest (or an HLS playlist or a concat list) naming
+        # another account's video must not be opened through it; only plain containers are read, one local file each.
+        with accounts.as_account(self.bea):
+            theirs = attachments.stage_file("private.mp4", analysed()[0].read_bytes())
+            from core.attachments import staged_file_info
+            target = Path(staged_file_info(theirs["id"])[0]).as_posix()
+        from core.vault import resolve_vault_dir
+        manifests = {
+            "dash.mp4": f'<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT8S">'
+                        f'<Period><AdaptationSet mimeType="video/mp4"><Representation id="1" bandwidth="1000"><BaseURL>file:{target}</BaseURL>'
+                        f'</Representation></AdaptationSet></Period></MPD>',
+            "hls.mp4": f"#EXTM3U\n#EXT-X-TARGETDURATION:8\n#EXTINF:8,\nfile:{target}\n#EXT-X-ENDLIST\n",
+            "concat.mp4": f"ffconcat version 1.0\nfile '{target}'\n"}
+        for name, body in manifests.items():
+            (Path(resolve_vault_dir()) / name).write_text(body, encoding="utf-8")
+            source = sr.resolve_source(path=name)
+            with self.subTest(name), self.assertRaisesRegex(sr.ReferenceError, "not a plain video"):
+                sr.analyse(source, transcribe=False)
+        self.assertEqual(sr.container(analysed()[0]), "mov")
+
     def test_a_workspace_holding_kairos_data_reaches_no_other_account(self):
         # Security review (2026-11-14): the account-data exclusion holds inside the person's folders too.
         from core.constants import DATA_DIR
