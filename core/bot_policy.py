@@ -564,6 +564,8 @@ CONTENT_STUDIO_ASKS = frozenset({"content_studio_prepare_post", "content_studio_
                                  "content_studio_style_pack_sample",
                                  "style_sample",  # the any-chat alias renders the same sample (review finding, 2026-11-14)
                                  "style_reference"})  # reads a video file from disk and runs FFmpeg on it (Reference Video Styles)
+# Tools that read one of the person's files from disk (an attachment or a path) and are judged by that file.
+PERSON_FILE_READ_TOOLS = frozenset({"style_reference"})
 # Handing work to a teammate. Inside one team these go ahead; a bot outside the team, or a person, still asks.
 TEAM_HANDOFF_TOOLS = frozenset({"coordinate_bots", "agent_assign", "agent_answer_assignment"})
 DESTRUCTIVE_TOKENS = frozenset("delete remove drop destroy purge wipe erase revoke trash kill uninstall reset clear "
@@ -621,6 +623,18 @@ def classify(tool: str, arguments=None, mcp: Optional[tuple] = None) -> Operatio
         return build(EXECUTE, "shell", destructive=_is_destructive_command(command or ""))
     if name in FILE_EDIT_TOOLS:
         return build(EDIT, "file")
+    if name in PERSON_FILE_READ_TOOLS:
+        # Reading one of the person's files (security review, 2026-11-14): judged like a file edit by its real target, so
+        # at Edits it goes ahead only inside the bot's own folders and otherwise asks; never an internal change.
+        attachment = args.get("attachment")
+        target = path
+        if not target and isinstance(attachment, str) and re.fullmatch(r"[a-f0-9]{12}", attachment):
+            try:
+                from core import attachments
+                target = os.path.join(attachments.staging_dir(), attachment)
+            except Exception:
+                target = None
+        return Operation(EDIT, "file", name, label, command, target or "", cwd)
     if name.startswith(catalog.PROXY_PREFIX):
         words = catalog.tokens(name[len(catalog.PROXY_PREFIX):])
         return _by_words(build, words, catalog.classify_name(name[len(catalog.PROXY_PREFIX):]), "external")
