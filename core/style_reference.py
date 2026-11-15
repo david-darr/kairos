@@ -985,15 +985,8 @@ def remember_marks(reference_id, seen) -> None:
 def pack_names(meta) -> set[str]:
     """Every name and mark protected for a pack: from each reference its origin or any version was made from (reports in
     this account; a missing one protects nothing)."""
-    ids = {((meta.get("origin") or {}).get("reference") or {}).get("id")}
-    ids |= {(v.get("reference") or {}).get("id") for v in meta.get("versions") or []}
-    out = set()
-    for reference_id in ids - {None}:
-        try:
-            out |= names_in(get(reference_id))
-        except LookupError:
-            continue
-    return out
+    from core import style_pack_store
+    return style_pack_store.protected_names(style_pack_store.reference_ids(meta))
 
 
 def mark_names(item: str) -> set[str]:

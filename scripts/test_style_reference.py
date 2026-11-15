@@ -676,6 +676,41 @@ class ExactChoice(Accounts):
         self.assertEqual(store.get(meta["id"])["origin"]["exact_grants"][0]["surface"], "phone")
         self.assertEqual(client.post(path, json={"choice": "exact", "nonce": nonce}, headers=self.APP).status_code, 409, "used once")
 
+    def test_held_designs_are_checked_when_asked_and_when_made(self):
+        ref, _ = self.reference()
+        from core.atomic_io import write_json_atomic
+        report = sr.get(ref)
+        report["audio"]["speech"]["transcript"] = "Welcome to Glimmerverse, I'm Zorblat."
+        write_json_atomic(str(sr.folder(ref) / "report.json"), report)
+        held = [dict(Proposing.CAST[0], name="Zorblat")]
+        out = self.call("style_propose", {"brief": "Exact.", "reference": ref, "match": "exact", "name": "Held one", "cast": held})
+        self.assertTrue(out.startswith("Not run: names:"), out)
+        self.call("style_propose", {"brief": "Exact.", "reference": ref, "match": "exact", "name": "Held two",
+                                    "cast": [dict(Proposing.CAST[0], name="Pella")]})
+        meta = next(m for m in store.list_all() if m["name"] == "Held two")
+        sr.remember_marks(ref, ["Pella TV"])           # a mark named after the request
+        r = self.choose(self.client(), meta["id"], "exact")
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertEqual(store.pending_exact(store.get(meta["id"]))[0]["status"], "pending", "nothing made")
+
+    def test_every_write_path_holds_the_protection(self):
+        meta, ref = self.requested("Protected clouds")
+        from core.atomic_io import write_json_atomic
+        report = sr.get(ref)
+        report["audio"]["speech"]["transcript"] = "Welcome to Glimmerverse, I'm Zorblat."
+        write_json_atomic(str(sr.folder(ref) / "report.json"), report)
+        client = self.client()
+        r = client.post(f"/api/style-packs/{meta['id']}/versions", json={"changes": {"name": "Glimmerverse clouds"}})
+        self.assertEqual(r.status_code, 422, r.text)
+        with self.assertRaisesRegex(ValueError, "names:"):
+            store.new_version(meta["id"], {"summary": "Zorblat explains."})
+        with self.assertRaisesRegex(ValueError, "names:"):
+            store.duplicate(meta["id"], name="Glimmerverse copy")
+        copy_meta = store.duplicate(meta["id"], name="Our copy")
+        self.assertIn(ref, copy_meta["origin"]["references"], "a duplicate carries the reference")
+        with self.assertRaisesRegex(ValueError, "names:"):
+            store.new_version(copy_meta["id"], {"name": "Zorblat copy"})
+
     def test_a_bot_run_only_requests(self):
         ref, _ = self.reference()
         from services.agent_service import agent_service

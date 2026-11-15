@@ -352,6 +352,52 @@ def list_all() -> list[dict]:
     return sorted(out, key=lambda m: m["created"])
 
 
+# -- names and marks from a reference, checked on every write (fourth review, 2026-11-14) -----------------------------
+# A pack made from a reference video may never carry that reference's names or on-screen marks (core/style_reference
+# names_in). The check lives here, in create, new_version and the exact-match materialisation, so no caller (a tool, the
+# Studio route, a duplicate) can skip it.
+
+def reference_ids(meta) -> list[str]:
+    """Every reference a pack's origin, its carried-over references (a duplicate's) or any version was made from."""
+    origin = (meta or {}).get("origin") or {}
+    ids = [(origin.get("reference") or {}).get("id")] + list(origin.get("references") or [])
+    ids += [(v.get("reference") or {}).get("id") for v in (meta or {}).get("versions") or []]
+    return [i for i in dict.fromkeys(ids) if isinstance(i, str) and PACK_ID.fullmatch(i)]
+
+
+def protected_names(ids) -> set:
+    from core import style_reference
+    out = set()
+    for reference_id in ids:
+        try:
+            out |= style_reference.names_in(style_reference.get(reference_id))
+        except LookupError:
+            continue
+    return out
+
+
+def check_protected(names, data, characters=True, designs=()) -> None:
+    """Refuse a pack, as it will be saved, that carries a protected name: its name, summary and director brief, every
+    character in its cast, and any character designs about to be made."""
+    from core import style_reference
+    if not names:
+        return
+    fields = [("name", data.get("name")), ("summary", data.get("summary")), ("director brief", data.get("director_brief"))]
+    if characters:
+        for entry in data.get("characters") or []:
+            try:
+                fields.append(("a character's name", character_store.spec(entry["character"], entry["version"])["name"]))
+            except LookupError:
+                continue
+    fields += [("a character's name", d.get("name")) for d in designs or [] if isinstance(d, dict)]
+    for label, text in fields:
+        taken = style_reference.carried_over([text], names)
+        if taken:
+            raise ValueError(f"names: the style's {label} carries " + ", ".join(taken) + " from the reference (its speech, file "
+                             "name or on-screen text); give it our own words" + (", or a new brief" if label == "director brief"
+                                                                                  else "") + ".")
+
+
 def reference_record(value) -> dict | None:
     """A pack's record of the reference video it was made from (Reference Video Styles): the report id, the match level
     (inspired or exact) and what was matched, as plain short phrases. Nothing of the video itself."""
@@ -407,6 +453,9 @@ def decide_exact(pack_id, version, choice: str, user: str, surface: str) -> dict
         pending = v.get("exact_request") or {}
         if pending.get("status") != "pending":
             raise ApprovalError("There is no exact match waiting for your choice on this version.")
+        if choice == "exact":
+            # The held cast is checked again before anything is made (fourth review, 2026-11-14); new_version checks the rest.
+            check_protected(protected_names(reference_ids(meta) + [pending.get("reference")]), {}, designs=pending.get("designs", []))
         pending.update(status="declined" if choice == "original" else "granted", decided_at=time.time(),
                        decided_by=str(user)[:80], surface=surface)
         designs = pending.pop("designs", [])
@@ -494,6 +543,10 @@ def create(data: dict, by: str = "", note: str = "", origin: dict | None = None)
     record = reference_record(origin_in.get("reference"))
     if record:
         origin["reference"] = record
+    carried = [i for i in origin_in.get("references") or [] if isinstance(i, str) and PACK_ID.fullmatch(i)][:20]
+    if carried:
+        origin["references"] = carried
+    check_protected(protected_names(reference_ids({"origin": origin})), data)
     pack_id = secrets.token_hex(6)
     folder(pack_id).mkdir(parents=True, exist_ok=True)
     meta = {"id": pack_id, "name": data["name"], "created": time.time(), "updated": time.time(), "origin": origin, "versions": []}
@@ -531,6 +584,8 @@ def new_version(pack_id, changes: dict, by: str = "", note: str = "", reference:
         if problems:
             raise ValueError("characters: " + " ".join(problems))
         data["name"] = _unique_name(data["name"], skip=pack_id)
+        ids = reference_ids(meta) + ([reference["id"]] if isinstance(reference, dict) and reference.get("id") else [])
+        check_protected(protected_names(ids), data)
         return _write_version(meta, data, by, note, reference)
 
 
@@ -540,8 +595,10 @@ def duplicate(pack_id, version=None, name: str = "", by: str = "") -> dict:
     version = version or latest(meta)["version"]
     data = spec(pack_id, version)
     data["name"] = (name or f"{data['name'][:52]} copy").strip()
+    # The source's reference identities go with the copy (fourth review, 2026-11-14), so its protections hold there too.
     return create(data, by=by, note=f"Duplicated from {meta['name']} version {version}.",
-                  origin={"kind": "duplicate", "from": f"{meta['name']} v{version}", "brief": meta.get("origin", {}).get("brief", "")})
+                  origin={"kind": "duplicate", "from": f"{meta['name']} v{version}", "brief": meta.get("origin", {}).get("brief", ""),
+                          "references": reference_ids(meta)})
 
 
 def sample_path(pack_id, version, kind="mp4") -> Path:

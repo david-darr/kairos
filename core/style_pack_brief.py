@@ -269,22 +269,7 @@ def check_final(names, data, characters=True) -> None:
     """Refuse a pack, as it will be saved, that carries a name from the reference (second review, 2026-11-14): its name,
     summary and director brief, and the name of every character in its cast, the ones it already had included. Checked on
     the merged pack, so an update that leaves a field out cannot keep a forbidden value."""
-    from core import style_reference
-    if not names:
-        return
-    fields = [("name", data.get("name")), ("summary", data.get("summary")), ("director brief", data.get("director_brief"))]
-    if characters:
-        for entry in data.get("characters") or []:
-            try:
-                fields.append(("a character's name", character_store.spec(entry["character"], entry["version"])["name"]))
-            except LookupError:
-                continue
-    for label, text in fields:
-        taken = style_reference.carried_over([text], names)
-        if taken:
-            raise ValueError(f"names: the style's {label} carries " + ", ".join(taken) + " from the reference (its speech, file "
-                             "name or on-screen text); give it our own words" + (", or a new brief" if label == "director brief"
-                                                                                  else "") + ".")
+    style_pack_store.check_protected(names, data, characters)        # the one check every write path uses
 
 
 def propose(fields: dict, brief: str = "", designs=None, reported=None, pack_id=None, duplicate_of=None, note: str = "",
@@ -305,6 +290,8 @@ def propose(fields: dict, brief: str = "", designs=None, reported=None, pack_id=
         held, designs, match = cast_designs(designs), None, "inspired"
     if reference:
         fields, brief, extra, record, names = from_reference(reference, fields, brief, designs, match, seen_text)
+        # The cast held for the person's exact choice is checked now, as well as when it is made (fourth review).
+        style_pack_store.check_protected(names, {}, designs=held)
     # A change to a pack made from a reference is held to that reference's names and marks, with or without `reference`
     # in this call (third review, 2026-11-14).
     from core import style_reference
