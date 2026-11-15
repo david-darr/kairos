@@ -266,9 +266,18 @@ def container(path) -> str:
     raise ReferenceError("That file is not a plain video (MP4, MOV, WebM, MKV or AVI), so it is not read.")
 
 
+def frame_size_ok(width, height) -> None:
+    """Refuse a picture too large or too thin to read safely (at the probe and for every decoded frame)."""
+    if not (isinstance(width, int) and isinstance(height, int) and 16 <= width <= MAX_SIDE and 16 <= height <= MAX_SIDE
+            and width * height <= MAX_PIXELS and max(width, height) / min(width, height) <= MAX_ASPECT):
+        raise ReferenceError(f"The video's picture ({width}x{height}) is too large or too thin to read.")
+
+
 def _input(path) -> list[str]:
-    """FFmpeg's arguments for reading one local video file and nothing else."""
-    return ["-protocol_whitelist", "file", "-f", CONTAINERS[container(path)], "-i", "file:" + str(path)]
+    """FFmpeg's arguments for reading one local video file and nothing else. The decoder itself refuses any frame over
+    MAX_PIXELS (-max_pixels), so a stream that grows part way through cannot make it allocate more."""
+    return ["-protocol_whitelist", "file", "-max_pixels", str(MAX_PIXELS), "-f", CONTAINERS[container(path)],
+            "-i", "file:" + str(path)]
 
 
 def _ffprobe() -> str:
@@ -311,9 +320,7 @@ def probe(path) -> dict:
     if result.returncode or video is None:
         raise ReferenceError("That file has no readable video.")
     width, height = video.get("width"), video.get("height")
-    if not (isinstance(width, int) and isinstance(height, int) and 16 <= width <= MAX_SIDE and 16 <= height <= MAX_SIDE
-            and width * height <= MAX_PIXELS and max(width, height) / min(width, height) <= MAX_ASPECT):
-        raise ReferenceError(f"The video's picture ({width}x{height}) is too large or too thin to read.")
+    frame_size_ok(width, height)
     seconds = None
     for value in ((data.get("format") or {}).get("duration"), video.get("duration")):
         try:
@@ -341,9 +348,16 @@ def cuts(path, span) -> list[float]:
     """Cut times (seconds) from FFmpeg's scene-change score. A transition spread over a few frames (a whip, a wipe, a zoom
     between scenes in one palette) scores lower than a hard cut on any one frame, so frames over SCENE_FLOOR within
     GROUP seconds are one change, a cut when its strongest frame passes SCENE_CUT; flashes under MIN_SHOT apart are dropped."""
+    # showinfo reports every decoded frame's own size before it is scaled (third review, 2026-11-14): a stream can change
+    # resolution part way through, so the probe's size is not enough; any frame past the limits stops the read.
     text = _run([_exe(), "-hide_banner", "-nostats", "-t", f"{span:.3f}", *_map(path), "-an", "-sn",
-                 "-vf", f"scale=320:320:force_original_aspect_ratio=decrease,select='gt(scene,{SCENE_FLOOR})',metadata=print", "-f", "null", "-"], "find the cuts")
-    scored = [(float(t), float(v)) for t, v in re.findall(r"pts_time:\s*(\d+(?:\.\d+)?)[^\n]*\n[^\n]*scene_score=(\d+(?:\.\d+)?)", text)]
+                 "-vf", f"showinfo,scale=320:320:force_original_aspect_ratio=decrease,select='gt(scene,{SCENE_FLOOR})',metadata=print",
+                 "-f", "null", "-"], "find the cuts")
+    for size in set(re.findall(r"\bs:(\d+)x(\d+)\b", text)):
+        frame_size_ok(int(size[0]), int(size[1]))
+    if "exceeds specified max pixel count" in text:
+        raise ReferenceError("Part of the video's picture is too large to read.")
+    scored = [(float(t), float(v)) for t, v in re.findall(r"frame:\s*\d+\s+pts:\s*\S+\s+pts_time:\s*(\d+(?:\.\d+)?)[^\n]*\n[^\n]*scene_score=(\d+(?:\.\d+)?)", text)]
     groups = []
     for t, v in scored:
         if groups and t - groups[-1][-1][0] <= GROUP:

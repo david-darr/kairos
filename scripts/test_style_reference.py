@@ -403,6 +403,19 @@ class Isolation(Accounts):
                        check=True, capture_output=True)
         with self.assertRaisesRegex(sr.ReferenceError, "too large or too thin"):
             sr.analyse(thin_first, transcribe=False)
+        # Third review (2026-11-14): a stream that probes small and changes to a thin picture part way through is caught
+        # on the decoded frames themselves, and every decode carries the decoder's own pixel limit.
+        parts = []
+        for name, size in (("small.ts", "64x64"), ("grown.ts", "4096x16")):
+            subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=blue:s={size}:d=1:r=10", "-c:v", "libx264",
+                            "-pix_fmt", "yuv420p", "-f", "mpegts", str(CLIPS / name)], check=True, capture_output=True)
+            parts.append(str(CLIPS / name))
+        changing = CLIPS / "changing.mp4"
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-i", "concat:" + "|".join(parts), "-c", "copy", str(changing)], check=True, capture_output=True)
+        self.assertEqual((sr.probe(changing)["width"], sr.probe(changing)["height"]), (64, 64), "it probes small")
+        with self.assertRaisesRegex(sr.ReferenceError, "too large or too thin"):
+            sr.analyse(changing, transcribe=False)
+        self.assertIn("-max_pixels", sr._input(changing))
 
     def test_a_report_belongs_to_its_account(self):
         ref, out = self.reference()
