@@ -392,8 +392,16 @@ def failure_kind(error: BaseException) -> str:
                                   ("429", "rate limit", "rate_limit", "ratelimit", "too many requests")) else "model_error"
 
 
+# A message the person typed themselves (second review, 2026-11-14): set by the chat routes for the turn they start, so the
+# saved message carries from_person and a check that needs the person's own words (core/style_reference.exact_problem)
+# can tell it from automated "user" turns: a bot's handed-back result, a routine's prompt, an incident or a setup step.
+_FROM_PERSON: contextvars.ContextVar[bool] = contextvars.ContextVar("from_person", default=False)
+
+
 def _user_message_extra(references: list[dict] | None, attachment_ids: list[str] | None) -> dict:
     extra = {"references": references} if references else {}
+    if _FROM_PERSON.get():
+        extra["from_person"] = True
     if attachment_ids:
         saved = []
         for item in attachment_ids:
@@ -567,16 +575,18 @@ def _prepare_sent_text(session_id: str, index: int, text: str, attachment_ids: l
 
 async def send_message(session_id: str, text: str, attachment_ids: list[str] | None = None,
                        is_admin: bool = False, reference_context: str = "",
-                       references: list[dict] | None = None, *, claimed: bool = False) -> str:
+                       references: list[dict] | None = None, *, claimed: bool = False, from_person: bool = False) -> str:
     # Every line logged during the turn names this chat (core/logs.py), so the
     # Logs view can pull out one conversation's trail.
     tag = log_files.set_log_tag(session_id)
+    person = _FROM_PERSON.set(from_person is True)
     try:
         if claimed:
             return await _send_message(session_id, text, attachment_ids, is_admin, reference_context, references)
         async with session_operation(session_id):
             return await _send_message(session_id, text, attachment_ids, is_admin, reference_context, references)
     finally:
+        _FROM_PERSON.reset(person)
         session = session_manager.get_session(session_id) or {}
         if session.get("agent_id"):
             from services.agent_handoff import close_batch
@@ -818,11 +828,13 @@ def _turn_done(scope: Optional[dict], context: runs.RunContext, status: str, tex
 async def stream_message(session_id: str, text: str, attachment_ids: list[str] | None = None,
                          is_admin: bool = False, reference_context: str = "",
                          references: list[dict] | None = None, *, claimed: bool = False,
-                         accepted_index: int | None = None, turn_note: str = "") -> AsyncIterator[str]:
+                         accepted_index: int | None = None, turn_note: str = "", from_person: bool = False) -> AsyncIterator[str]:
     """accepted_index: the user message is already saved (a Bots send accepted
     it before dispatch, services/bot_chat_service.py), so it is not appended
-    again. turn_note: a private line sent to the model with this message only."""
+    again. turn_note: a private line sent to the model with this message only.
+    from_person: the person typed this message themselves (only the chat routes say so)."""
     tag = log_files.set_log_tag(session_id)  # see send_message
+    person = _FROM_PERSON.set(from_person is True)
     try:
         if claimed:
             async for chunk in _stream_message(session_id, text, attachment_ids, is_admin, reference_context,
@@ -834,6 +846,10 @@ async def stream_message(session_id: str, text: str, attachment_ids: list[str] |
                                                    references, accepted_index, turn_note):
                     yield chunk
     finally:
+        try:
+            _FROM_PERSON.reset(person)
+        except ValueError:       # a generator closed from another context
+            pass
         session = session_manager.get_session(session_id) or {}
         if session.get("agent_id"):
             from services.agent_handoff import close_batch

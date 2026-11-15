@@ -158,7 +158,7 @@ async def send_chat_message(body: ChatRequest, user: str = Depends(require_user)
     except ValueError as error:
         raise HTTPException(422, str(error))
     reply = await chat_service.send_message(body.session_id, body.message, body.attachment_ids, is_admin,
-                                            reference_context, chat_references.metadata(body.references))
+                                            reference_context, chat_references.metadata(body.references), from_person=True)
     return ChatResponse(reply=reply)
 
 
@@ -179,7 +179,8 @@ async def stream_chat_message(body: ChatRequest, user: str = Depends(require_use
     async def event_source():
         try:
             async for item in chat_service.stream_message(body.session_id, body.message, body.attachment_ids, is_admin,
-                                                          reference_context, chat_references.metadata(body.references)):
+                                                          reference_context, chat_references.metadata(body.references),
+                                                          from_person=True):
                 # A dict is a typed event - today, a permission request raised
                 # while the reply was being produced. Text stays exactly as it
                 # was, so nothing about the existing protocol changes.

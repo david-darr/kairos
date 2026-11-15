@@ -1081,7 +1081,10 @@ def exact_problem(session_id, asked=None) -> str | None:
             session = session_manager.get_session(session_id) or {}
         except Exception:
             session = {}
-        said = [str(m.get("content") or "") for m in (session.get("messages") or []) if m.get("role") == "user"][-12:]
+        # Only what the person typed (second review, 2026-11-14): role "user" also holds automated turns (a bot's handed
+        # back result, a routine's prompt), so a message counts only when the chat marked it from_person.
+        said = [str(m.get("content") or "") for m in (session.get("messages") or [])
+                if m.get("role") == "user" and m.get("from_person") is True][-12:]
     if not said:
         return "an exact match needs the person's own ask in this chat, and none of their messages can be read here."
     if not any(affirmative_exact(s) for s in said):

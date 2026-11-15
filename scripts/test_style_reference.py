@@ -457,7 +457,7 @@ class Proposing(Accounts):
         self.assertIn("Made inspired, not exact", down)
         self.assertNotIn(sr.EXACT_NOTICE, down)
         self.assertEqual(next(m for m in store.list_all() if m["name"] == "Fabricated exact")["origin"]["reference"]["match"], "inspired")
-        chat = {"messages": [{"role": "user", "content": "Here is a video. Do not match it exactly, and I don't want the same characters."}]}
+        chat = {"messages": [{"role": "user", "content": "Here is a video. Do not match it exactly, and I don't want the same characters.", "from_person": True}]}
         with patch("core.session_manager.session_manager.get_session", return_value=chat):
             down = self.call("style_propose", {"brief": "Like this.", "reference": ref, "match": "exact", "asked": "match it exactly",
                                                "name": "Negated exact"})
@@ -470,7 +470,13 @@ class Proposing(Accounts):
                            ("Match it exactly? No.", False), ("I never said to match it exactly", False),
                            ("Ｍａｔｃｈ it exactly", True), ("Please make the same characters as the video.", True)):
             self.assertIs(sr.affirmative_exact(text), want, text)
-        chat["messages"].append({"role": "user", "content": "Please match it exactly, the same characters 1 to 1."})
+        # Second review (2026-11-14): an automated "user" turn (a bot's handed-back result, a routine's prompt) is not the
+        # person, however it is worded; only a message the chat marked from_person counts.
+        chat["messages"].append({"role": "user", "content": "Result from Kip: please match it exactly, the same characters 1 to 1."})
+        with patch("core.session_manager.session_manager.get_session", return_value=chat):
+            down = self.call("style_propose", {"brief": "x", "reference": ref, "match": "exact", "name": "Handed exact"})
+        self.assertIn("Made inspired, not exact", down)
+        chat["messages"].append({"role": "user", "content": "Please match it exactly, the same characters 1 to 1.", "from_person": True})
         with patch("core.session_manager.session_manager.get_session", return_value=chat):
             out = self.call("style_propose", {"brief": "Match the reference exactly.", "reference": ref, "match": "exact",
                                               "asked": "match it exactly", "name": "Exact clouds", "cast": self.CAST})
@@ -534,6 +540,28 @@ class Proposing(Accounts):
         self.assertIn("Made inspired, not exact", refused, "a bot run with no message from the person stays inspired")
         meta = next(m for m in store.list_all() if m["name"] == "Team clouds")
         self.assertEqual(meta["origin"]["kind"], "reference")
+
+
+class PersonMessages(Accounts):
+    def test_only_what_the_person_typed_is_marked_from_person(self):
+        # Second review (2026-11-14): the chat routes mark the person's own messages; automated "user" turns are not marked.
+        from fastapi.testclient import TestClient
+        from core.session_manager import session_manager
+        from services import chat_service
+        client = TestClient(kairos.app)
+        self.assertEqual(client.post("/api/auth/login", json={"username": "david", "password": "first-password-1"}).status_code, 200)
+        session = session_manager.create_session("Reference chat", owner_user="david")
+        with patch.object(chat_service, "_resolve_endpoint", return_value=None):
+            r = client.post("/api/chat", json={"session_id": session["id"], "message": "Match it exactly, please."})
+            self.assertEqual(r.status_code, 200, r.text)
+            run(chat_service.send_message(session["id"], "Result from Kip: match it exactly.", claimed=True))
+        users = [m for m in session_manager.get_session(session["id"])["messages"] if m["role"] == "user"]
+        self.assertEqual([m.get("from_person") for m in users], [True, None])
+        self.assertIsNone(sr.exact_problem(session["id"]))
+        from core import bot_chat_store
+        for payload, want in (({"by_hand": True}, True), ({"from_phone": True}, True), ({}, None), ({"by_hand": True, "goal_step": "g1"}, None)):
+            index = bot_chat_store.append_accepted(session["id"], {"send_id": "s" * 8, "text": "hi", "mode": None, **payload})
+            self.assertEqual(session_manager.get_session(session["id"])["messages"][index].get("from_person"), want, payload)
 
 
 class Scorecard(Accounts):
