@@ -288,7 +288,7 @@ def check_final(names, data, characters=True) -> None:
 
 
 def propose(fields: dict, brief: str = "", designs=None, reported=None, pack_id=None, duplicate_of=None, note: str = "",
-            by: str = "", reference=None, match: str = "inspired", seen_text=None) -> tuple[dict, list[str]]:
+            by: str = "", reference=None, match: str = "inspired", seen_text=None, exact_requested: bool = False) -> tuple[dict, list[str]]:
     """A draft pack from a chat: new from a brief (the model turned it into `fields`), a duplicate of a pack with changes,
     or a new version of one. `designs` is an optional flat cast (made as draft characters, replacing the cast) and
     `reported` the model's own cannot_match list. `reference` is a reference report id (core/style_reference.py) whose
@@ -296,7 +296,13 @@ def propose(fields: dict, brief: str = "", designs=None, reported=None, pack_id=
     Returns (the pack's meta, what no kit can draw). Never approves."""
     brief = (brief or "").strip()
     fields = {k: v for k, v in (fields or {}).items() if k in FIELDS}
-    record, extra, asked_for, names = None, [], brief, set()
+    record, extra, asked_for, names, held = None, [], brief, set(), []
+    if exact_requested:
+        # Never made here (third review, 2026-11-14): the version is made inspired with original characters, and the cast
+        # drawn close to the reference waits for the person's own choice in the app (style_pack_store.request_exact).
+        if not reference:
+            raise ValueError("match: exact needs a reference (style_reference first).")
+        held, designs, match = cast_designs(designs), None, "inspired"
     if reference:
         fields, brief, extra, record, names = from_reference(reference, fields, brief, designs, match, seen_text)
     # A change to a pack made from a reference is held to that reference's names and marks, with or without `reference`
@@ -362,6 +368,8 @@ def propose(fields: dict, brief: str = "", designs=None, reported=None, pack_id=
         if record:
             origin["reference"] = record
         meta = style_pack_store.create(data, by=by, note=note or ("From a reference video." if record else "From a brief."), origin=origin)
+    if exact_requested:
+        meta = style_pack_store.request_exact(meta["id"], style_pack_store.latest(meta)["version"], reference, held, by=by)
     return meta, found
 
 
@@ -393,9 +401,9 @@ REFERENCE_SCHEMA = {
     "reference": {"type": "string", "description": "A reference report id from style_reference: its measured palette, pacing, captions, camera, "
                                 "transitions and sound go under your own fields"},
     "match": {"type": "string", "enum": ["inspired", "exact"],
-              "description": "inspired (default): the reference's treatment with original characters. exact: only when the person "
-                             "asks to match it exactly, 1 to 1 or closely; the cast follows the reference as closely as the kits draw"},
-    "asked": {"type": "string", "maxLength": 500, "description": "For match exact: the person's own words asking for an exact or close match, quoted from this chat"},
+              "description": "inspired (default): the reference's treatment with original characters. exact: when the person asks to "
+                             "match it exactly, 1 to 1 or closely; requests it (give the cast drawn as close as the kits allow), and the "
+                             "person chooses in the app; until then the style is inspired"},
     "seen_text": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 120},
                   "description": "Names, logos, watermarks, channel marks and on-screen text you read in the reference's keyframes, so "
                                  "Kairos keeps every one of them out of the style"}}

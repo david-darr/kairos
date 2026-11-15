@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from core import blender_tools, character_sheet, style_pack_brief, style_pack_sample, style_pack_store, style_packs
-from core.middleware import require_user
+from core.middleware import phone_device, require_user
 
 router = APIRouter(prefix="/api/style-packs", tags=["style-packs"])
 
@@ -42,6 +42,10 @@ class ReasonBody(Body):
     reason: str = Field("", max_length=500)
 
 
+class ExactChoiceBody(Body):
+    choice: str = Field(pattern="^(exact|original)$")
+
+
 def _call(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
@@ -60,6 +64,8 @@ def _public(meta):
     versions = []
     for v in meta["versions"]:
         ready = bool(v.get("sample") and v["sample"].get("status") == "ready")
+        if v.get("exact_request"):
+            v = {**v, "exact_request": {k: x for k, x in v["exact_request"].items() if k != "designs"}}
         versions.append({**v, "sample_url": f"{base}/{v['version']}/sample.mp4" if ready else None,
                          "sheet_url": f"{base}/{v['version']}/sample-sheet.png" if ready else None,
                          "export_url": f"/api/style-packs/{meta['id']}/export?v={v['version']}"})
@@ -201,6 +207,18 @@ def sample_video(pack_id: str, version: int, user: str = Depends(require_user)):
 @router.get("/{pack_id}/versions/{version}/sample-sheet.png")
 def sample_sheet(pack_id: str, version: int, user: str = Depends(require_user)):
     return _file(pack_id, version, "sheet", "image/png")
+
+
+@router.post("/{pack_id}/versions/{version}/exact-choice")
+def exact_choice(pack_id: str, version: int, body: ExactChoiceBody, request: Request, user: str = Depends(require_user)):
+    """The person's own choice on an exact match of a reference (third review, 2026-11-14): their click on the card in
+    Studio, or in the paired iPhone app (its device token). A terminal token cannot reach this route
+    (core/cli_access.COOKIE_ONLY), and no tool, bot, team or routine has another way to make an exact match."""
+    from core import cli_access
+    if request.headers.get(cli_access.HEADER):
+        raise HTTPException(403, "Choose an exact match in the Kairos app.")
+    surface = "phone" if phone_device(request) is not None else "desktop"
+    return _public(_call(style_pack_store.decide_exact, pack_id, version, body.choice, user, surface))
 
 
 @router.post("/{pack_id}/versions/{version}/approve")

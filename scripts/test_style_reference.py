@@ -474,48 +474,26 @@ class Proposing(Accounts):
         self.assertIn("Version 2 is a draft", out)
         self.assertEqual(store.get(meta["id"])["versions"][1]["reference"]["id"], ref)
 
-    def test_exact_needs_the_persons_ask_and_says_the_notice_once(self):
+    def test_exact_is_requested_and_the_style_stays_inspired_until_the_person_chooses(self):
+        # Third review (2026-11-14): no text, quote or chat message makes an exact match. Asking for one makes the version
+        # inspired, with Kairos's own characters, and leaves the cast drawn close to the reference waiting for the person.
         ref, _ = self.reference()
-        # Security review (2026-11-14): only the person's own messages authorize exact. With none readable, a model's
-        # quote is not enough and the style is made inspired; a negated ask ("do not match it exactly") is not an ask.
-        down = self.call("style_propose", {"brief": "Like this.", "reference": ref, "match": "exact", "asked": "match it exactly",
-                                           "name": "Fabricated exact"})
-        self.assertIn("Made inspired, not exact", down)
-        self.assertNotIn(sr.EXACT_NOTICE, down)
-        self.assertEqual(next(m for m in store.list_all() if m["name"] == "Fabricated exact")["origin"]["reference"]["match"], "inspired")
-        chat = {"messages": [{"role": "user", "content": "Here is a video. Do not match it exactly, and I don't want the same characters.", "from_person": True}]}
-        with patch("core.session_manager.session_manager.get_session", return_value=chat):
-            down = self.call("style_propose", {"brief": "Like this.", "reference": ref, "match": "exact", "asked": "match it exactly",
-                                               "name": "Negated exact"})
-        self.assertIn("has not asked", down)
-        self.assertEqual(next(m for m in store.list_all() if m["name"] == "Negated exact")["origin"]["reference"]["match"], "inspired")
-        for text, want in (("Please match it exactly.", True), ("do not match it exactly", False), ("No need to copy it, just the vibe", False),
-                           ("Recreate it 1:1 please", True), ("make it look nice", False),
-                           # Second review (2026-11-14): curly apostrophes, long asides, a late "No", full-width letters.
-                           ("Don’t match it exactly", False), ("Do not, under any circumstances whatsoever, match it exactly", False),
-                           ("Match it exactly? No.", False), ("I never said to match it exactly", False),
-                           ("Ｍａｔｃｈ it exactly", True), ("Please make the same characters as the video.", True)):
-            self.assertIs(sr.affirmative_exact(text), want, text)
-        # Second review (2026-11-14): an automated "user" turn (a bot's handed-back result, a routine's prompt) is not the
-        # person, however it is worded; only a message the chat marked from_person counts.
-        chat["messages"].append({"role": "user", "content": "Result from Kip: please match it exactly, the same characters 1 to 1."})
-        with patch("core.session_manager.session_manager.get_session", return_value=chat):
-            down = self.call("style_propose", {"brief": "x", "reference": ref, "match": "exact", "name": "Handed exact"})
-        self.assertIn("Made inspired, not exact", down)
-        chat["messages"].append({"role": "user", "content": "Please match it exactly, the same characters 1 to 1.", "from_person": True})
-        with patch("core.session_manager.session_manager.get_session", return_value=chat):
-            out = self.call("style_propose", {"brief": "Match the reference exactly.", "reference": ref, "match": "exact",
-                                              "asked": "match it exactly", "name": "Exact clouds", "cast": self.CAST})
+        out = self.call("style_propose", {"brief": "Match it exactly.", "reference": ref, "match": "exact", "name": "Exact clouds",
+                                          "cast": self.CAST})
         self.assertIn("is a draft", out)
-        self.assertEqual(out.count(sr.EXACT_NOTICE), 1, "the rights notice, once")
-        self.assertIn("publish is your call", out)
+        self.assertIn("waits for the person's own choice", out)
+        self.assertNotIn(sr.EXACT_NOTICE, out, "the notice is on the person's card, with the buttons")
         meta = next(m for m in store.list_all() if m["name"] == "Exact clouds")
-        record = meta["origin"]["reference"]
-        self.assertEqual((record["match"], record["notice"]), ("exact", True))
-        self.assertIn("characters, as close as the kits draw", record["matched"])
-        self.assertTrue(self.call("style_propose", {"brief": "x", "match": "exact", "asked": "match it exactly"}).startswith("Not run: match: exact needs a reference"))
+        self.assertEqual(meta["origin"]["reference"]["match"], "inspired")
+        names = sorted(cs.get(e["character"])["name"] for e in store.spec(meta["id"], 1)["characters"])
+        self.assertNotIn("Nell", names, "the cast drawn close to the reference is not made yet")
+        pending = store.pending_exact(meta)
+        self.assertEqual([(p["version"], p["status"], p["notice"]) for p in pending], [(1, "pending", sr.EXACT_NOTICE)])
+        self.assertEqual([d["name"] for d in store.version_of(meta, 1)["exact_request"]["designs"]], ["Nell", "Cog"])
+        # No tool can choose: no registered tool reaches decide_exact, and a second request only asks again.
+        self.assertFalse([n for n in tool_registry._REGISTRY if "exact" in n])
+        self.assertTrue(self.call("style_propose", {"brief": "x", "match": "exact"}).startswith("Not run: match: exact needs a reference"))
         self.assertTrue(self.call("style_propose", {"brief": "x", "reference": ref, "match": "copy"}).startswith("Not run: match:"))
-
     def test_nothing_of_the_references_own_carries_over(self):
         ref, _ = self.reference()
         report = sr.get(ref)
@@ -570,7 +548,8 @@ class Proposing(Accounts):
         self.assertNotIn("style_reference", bot_policy.CONTENT_STUDIO_INTERNAL_TOOLS)
         for name in ("style_propose", "content_studio_propose_style_pack"):
             props = tool_registry._REGISTRY[name].schema["properties"]
-            self.assertTrue({"reference", "match", "asked", "seen_text"} <= set(props), name)
+            self.assertTrue({"reference", "match", "seen_text"} <= set(props), name)
+            self.assertNotIn("asked", props, "no quote of the person's words decides anything")
             self.assertIn("exact", tool_registry._REGISTRY[name].description)
         self.assertIn("Links are not fetched", spec.description)
         # Review of the full run: importing core.video_tools first must not loop through the Content Studio tools.
@@ -586,56 +565,89 @@ class Proposing(Accounts):
                 patch("core.bot_content_studio_tools.team.role_of", return_value="producer"):
             out = self.call("content_studio_propose_style_pack", {"brief": "Like the video.", "reference": ref, "name": "Team clouds"},
                             agent_id="bot-producer")
-            refused = self.call("content_studio_propose_style_pack", {"brief": "Like the video.", "reference": ref, "match": "exact"},
-                                agent_id="bot-producer")
         self.assertIn("is a draft", out)
         self.assertIn(f"Made from reference {ref} (inspired)", out)
-        self.assertIn("Made inspired, not exact", refused, "a bot run with no message from the person stays inspired")
         meta = next(m for m in store.list_all() if m["name"] == "Team clouds")
         self.assertEqual(meta["origin"]["kind"], "reference")
 
 
-class PersonMessages(Accounts):
-    def test_only_what_the_person_typed_is_marked_from_person(self):
-        # Second review (2026-11-14): the chat routes mark the person's own messages; automated "user" turns are not marked.
+class ExactChoice(Accounts):
+    """The person's choice on an exact match, only through the app's route (third review, 2026-11-14)."""
+    def client(self, name="david", password="first-password-1"):
         from fastapi.testclient import TestClient
-        from core.session_manager import session_manager
-        from services import chat_service
         client = TestClient(kairos.app)
-        self.assertEqual(client.post("/api/auth/login", json={"username": "david", "password": "first-password-1"}).status_code, 200)
-        session = session_manager.create_session("Reference chat", owner_user="david")
-        with patch.object(chat_service, "_resolve_endpoint", return_value=None):
-            r = client.post("/api/chat", json={"session_id": session["id"], "message": "Match it exactly, please."})
-            self.assertEqual(r.status_code, 200, r.text)
-            run(chat_service.send_message(session["id"], "Result from Kip: match it exactly.", claimed=True))
-        users = [m for m in session_manager.get_session(session["id"])["messages"] if m["role"] == "user"]
-        self.assertEqual([m.get("from_person") for m in users], [True, None])
-        self.assertIsNone(sr.exact_problem(session["id"]))
-        # The live chat route (what the app and the iPhone app send through) marks the person's message too.
-        live = session_manager.create_session("Live chat", owner_user="david")
-        with patch.object(chat_service, "_resolve_endpoint", return_value=None):
-            r = client.post("/api/chat/live", json={"session_id": live["id"], "message": "Recreate it 1:1 please."})
-            self.assertEqual(r.status_code, 200, r.text)
-            import time as _time
-            for _ in range(100):
-                users = [m for m in session_manager.get_session(live["id"])["messages"] if m["role"] == "user"]
-                if users:
-                    break
-                _time.sleep(.05)
-        self.assertEqual([m.get("from_person") for m in users], [True])
-        # A paired phone's send to a bot on the bot's own route is the person typing (from_phone), a desktop send by hand;
-        # both mark the message, and automated Bots sends (no flag, a goal step, setup) do not.
-        from routes import bot_chat_routes
-        with patch.object(bot_chat_routes, "phone_device", return_value={"id": "phone-1"}):
-            self.assertEqual(bot_chat_routes._by_hand(None), {"from_phone": True})
-        with patch.object(bot_chat_routes, "phone_device", return_value=None):
-            self.assertEqual(bot_chat_routes._by_hand(None), {"by_hand": True})
-        from services import bot_chat_service
-        self.assertTrue(bot_chat_service._clean_payload({"send_id": "p" * 8, "text": "hi", "mode": None, "from_phone": True})["from_phone"])
-        from core import bot_chat_store
-        for payload, want in (({"by_hand": True}, True), ({"from_phone": True}, True), ({}, None), ({"by_hand": True, "goal_step": "g1"}, None)):
-            index = bot_chat_store.append_accepted(session["id"], {"send_id": "s" * 8, "text": "hi", "mode": None, **payload})
-            self.assertEqual(session_manager.get_session(session["id"])["messages"][index].get("from_person"), want, payload)
+        self.assertEqual(client.post("/api/auth/login", json={"username": name, "password": password}).status_code, 200)
+        return client
+
+    def requested(self, name):
+        ref, _ = self.reference()
+        self.call("style_propose", {"brief": "Match it exactly.", "reference": ref, "match": "exact", "name": name,
+                                    "cast": Proposing.CAST})
+        return next(m for m in store.list_all() if m["name"] == name), ref
+
+    def test_match_exactly_makes_the_exact_version_and_records_the_grant(self):
+        meta, ref = self.requested("Chosen clouds")
+        client = self.client()
+        base = f"/api/style-packs/{meta['id']}/versions/1/exact-choice"
+        listed = client.get(f"/api/style-packs/{meta['id']}").json()
+        self.assertNotIn("designs", listed["versions"][0]["exact_request"], "the held designs stay on the desktop's side")
+        r = client.post(base, json={"choice": "exact"})
+        self.assertEqual(r.status_code, 200, r.text)
+        meta = store.get(meta["id"])
+        self.assertEqual(len(meta["versions"]), 2)
+        record = meta["versions"][1]["reference"]
+        self.assertEqual((record["id"], record["match"], record["notice"]), (ref, "exact", True))
+        self.assertIn("characters, as close as the kits draw", record["matched"])
+        grant = meta["origin"]["exact_grants"][0]
+        self.assertEqual((grant["version"], grant["from_version"], grant["by"], grant["surface"]), (2, 1, "david", "desktop"))
+        self.assertEqual(meta["versions"][1]["exact_grant"], grant)
+        self.assertEqual(meta["versions"][0]["exact_request"]["status"], "granted")
+        cast = store.spec(meta["id"], 2)["characters"]
+        specs = [cs.spec(e["character"], e["version"]) for e in cast]
+        self.assertEqual(sorted(x["name"] for x in specs), ["Cog", "Nell"])
+        self.assertEqual(next(x for x in specs if x["name"] == "Nell")["shape"]["bottom_style"], "skirt")
+        self.assertEqual(client.post(base, json={"choice": "exact"}).status_code, 409, "a choice is made once")
+        self.assertIn("matched as closely as the kits draw", store.spec(meta["id"], 2)["director_brief"])
+
+    def test_keep_it_original_declines_and_changes_nothing(self):
+        meta, _ = self.requested("Original clouds")
+        r = self.client().post(f"/api/style-packs/{meta['id']}/versions/1/exact-choice", json={"choice": "original"})
+        self.assertEqual(r.status_code, 200, r.text)
+        meta = store.get(meta["id"])
+        self.assertEqual((len(meta["versions"]), meta["versions"][0]["exact_request"]["status"]), (1, "declined"))
+        self.assertNotIn("exact_grants", meta["origin"])
+
+    def test_only_the_person_in_the_app_can_choose(self):
+        meta, _ = self.requested("Guarded clouds")
+        path = f"/api/style-packs/{meta['id']}/versions/1/exact-choice"
+        from fastapi.testclient import TestClient
+        self.assertEqual(TestClient(kairos.app).post(path, json={"choice": "exact"}).status_code, 401, "nobody signed in")
+        self.assertEqual(self.client("bea", "second-password-2").post(path, json={"choice": "exact"}).status_code, 404,
+                         "another account cannot see it")
+        from core import cli_access
+        self.assertFalse(cli_access.token_route_allowed(path), "a terminal token never reaches the choice")
+        self.assertEqual(self.client().post(path, json={"choice": "exact"}, headers={cli_access.HEADER: "x"}).status_code, 403)
+        self.assertEqual(self.client().post(path, json={"choice": "maybe"}).status_code, 422)
+        with self.assertRaises(ValueError):
+            store.decide_exact(meta["id"], 1, "exact", "a bot", "routine")
+        self.assertEqual(store.pending_exact(store.get(meta["id"]))[0]["status"], "pending", "still waiting for the person")
+        # The paired iPhone app's own token is the person too, recorded as the phone.
+        from routes import style_pack_routes
+        with patch.object(style_pack_routes, "phone_device", return_value={"id": "phone-1"}):
+            r = self.client().post(path, json={"choice": "exact"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(store.get(meta["id"])["origin"]["exact_grants"][0]["surface"], "phone")
+
+    def test_a_bot_run_only_requests(self):
+        ref, _ = self.reference()
+        from services.agent_service import agent_service
+        with patch.object(agent_service, "get", return_value={"id": "bot-producer", "name": "Producer"}), \
+                patch("core.bot_content_studio_tools.team.role_of", return_value="producer"):
+            out = self.call("content_studio_propose_style_pack", {"brief": "Like the video.", "reference": ref, "match": "exact",
+                                                                  "name": "Team exact"}, agent_id="bot-producer")
+        self.assertIn("waits for the person's own choice", out)
+        meta = next(m for m in store.list_all() if m["name"] == "Team exact")
+        self.assertEqual((meta["origin"]["reference"]["match"], store.pending_exact(meta)[0]["status"]), ("inspired", "pending"))
 
 
 class Scorecard(Accounts):

@@ -1324,6 +1324,19 @@ export async function mountContent(host, { signal, openVideos } = {}) {
         rows.push(row({ title: 'What Kairos cannot draw from the brief', stack: true, below: el('ul', { class: 'sc-limits' }, pack.origin.cannot_match.map(text => el('li', { text }))) }));
       }
       if (pack.origin?.reference) rows.push(row({ title: 'Reference video', description: M.referenceText(pack.origin.reference), stack: true }));
+      // An exact match waits for the person's own click here (or in the iPhone app); no tool or chat message makes one.
+      for (const v of M.exactRequests(pack)) {
+        const choose = choice => async () => {
+          try { await sendTo(`${STYLES}/${pack.id}/versions/${v.version}/exact-choice`, { choice }); }
+          catch (error) { toast(M.loadFailure(error)); return; }
+          toast(choice === 'exact' ? 'Exact match made as a new draft version.' : 'Kept original.'); await reload();
+        };
+        rows.push(row({ title: `Exact match of the reference, version ${v.version}: your choice`, stack: true, attrs: { 'data-exact-choice': String(v.version) },
+          below: el('div', { class: 'sc-exact' }, [el('p', { class: 'sc-text', text: v.exact_request.notice || '' }),
+            el('p', { class: 'sc-text', text: 'Until you choose, this style is inspired by the reference, with original characters.' }),
+            el('div', { class: 'sc-actions' }, [btn('Match exactly', choose('exact'), 'primary'), btn('Keep it original', choose('original'), 'quiet')])]) }));
+      }
+      for (const grant of pack.origin?.exact_grants || []) rows.push(row({ title: 'Exact match', description: M.exactGrantText(grant), stack: true }));
       const card = [...pack.versions].reverse().find(v => v.sample?.scorecard)?.sample?.scorecard;
       if (card) {
         rows.push(row({ title: 'How close the sample came to the reference', stack: true, below: el('ul', { class: 'sc-limits' }, M.scorecardLines(card).map(text => el('li', { text }))) }));

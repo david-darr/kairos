@@ -1092,63 +1092,10 @@ def to_json(report) -> str:
     return json.dumps(report, ensure_ascii=False)
 
 
-# -- match levels (unit 2): `exact` only when the person asked for it ----------------------------------------------------
+# -- match levels (unit 2): exact is the person's own choice in the app (style_pack_store.decide_exact) ----------------
 
 MATCHES = ("inspired", "exact")
-EXACT_ASK = re.compile(r"\b(exact(ly)?|identical|1\s*(?:to|:|-|for)\s*1|one[- ]to[- ]one|same (?:characters?|style|look|people|cast)|"
-                       r"match(?:es|ing)? (?:it|this|that|them|the (?:video|reference|style|characters?))|close(?:st)? (?:match|copy)|"
-                       r"as close as|replica|recreate (?:it|this|that|the)|copy (?:it|this|that|the)|pretty much the same|"
-                       r"just like (?:it|this|that|the))", re.I)
 EXACT_NOTICE = ("A plain note before you use this: matching another creator's characters this closely can infringe their rights "
                 "(copyright, and often trademark), and takedowns, lost monetisation or claims fall on whoever publishes it. Kairos "
                 "carries over no names, logos, watermarks, channel marks or on-screen text from the reference. Whether to publish "
                 "is your call.")
-
-
-# Words that turn a request around anywhere in its sentence (second review, 2026-11-14): a negation is looked for in the
-# whole sentence that holds the ask, before or after it, so a long aside ("Do not, under any circumstances whatsoever,
-# match it exactly") or a late one ("match it exactly? No.") is caught; when in doubt the style stays inspired.
-NEGATION = re.compile(r"\b(?:don't|dont|do not|doesn't|does not|didn't|not|never|no|nope|without|shouldn't|should not|"
-                      r"mustn't|must not|can't|cannot|won't|wouldn't|avoid|stop|instead|rather|neither|nor|except|"
-                      r"unlike|different|differently|less)\b", re.I)
-_QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u02bc": "'", "\u2032": "'", "`": "'",
-                         "\u00b4": "'", "\u201c": '"', "\u201d": '"', "\u201e": '"'})
-
-
-def plain_text(text) -> str:
-    """A message as the ask is judged: Unicode folded (NFKC), every apostrophe and quote mark plain, spaces collapsed."""
-    import unicodedata
-    return " ".join(unicodedata.normalize("NFKC", str(text or "")).translate(_QUOTES).split())
-
-
-def affirmative_exact(text) -> bool:
-    """Whether a message asks for an exact or close match: an ask in a sentence with no negation anywhere in it, not
-    taken back by the sentence after it ("Match it exactly? No.")."""
-    sentences = [x for x in re.split(r"(?<=[.!?;])\s+", plain_text(text)) if x]
-    for i, sentence in enumerate(sentences):
-        after = sentences[i + 1] if i + 1 < len(sentences) else ""
-        if EXACT_ASK.search(sentence) and not NEGATION.search(sentence) and not NEGATION.match(after):
-            return True
-    return False
-
-
-def exact_problem(session_id, asked=None) -> str | None:
-    """Why an exact match may not be made, or None (security review, 2026-11-14). Only the person's own messages in this
-    chat authorize it: one of their recent ones must ask for an exact or close match without negating it. A model's
-    quote (`asked`) is never enough on its own, and with no readable messages from the person the match is inspired."""
-    said = []
-    if session_id:
-        try:
-            from core.session_manager import session_manager
-            session = session_manager.get_session(session_id) or {}
-        except Exception:
-            session = {}
-        # Only what the person typed (second review, 2026-11-14): role "user" also holds automated turns (a bot's handed
-        # back result, a routine's prompt), so a message counts only when the chat marked it from_person.
-        said = [str(m.get("content") or "") for m in (session.get("messages") or [])
-                if m.get("role") == "user" and m.get("from_person") is True][-12:]
-    if not said:
-        return "an exact match needs the person's own ask in this chat, and none of their messages can be read here."
-    if not any(affirmative_exact(s) for s in said):
-        return "the person has not asked in this chat to match the reference exactly or closely."
-    return None

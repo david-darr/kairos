@@ -300,6 +300,20 @@ function stylePacks(method, p, body) {
     const k = { id, name: body?.name || 'New pack', origin: { kind: body?.source || 'import' }, approved_version: null, spec: packSpec(body?.name || 'New pack'), versions: [packVersion(id, 1, 'draft')] };
     styles.packs.push(k); return [200, k];
   }
+  // An exact match of a reference is the person's own click (Reference Video Styles, third review): Match exactly makes
+  // the next version and records the grant; Keep it original declines.
+  const exact = /^\/api\/style-packs\/([a-f0-9]{12})\/versions\/(\d+)\/exact-choice$/.exec(p);
+  if (exact) {
+    const pack = styles.packs.find(x => x.id === exact[1]), v = pack && pack.versions.find(x => x.version === Number(exact[2]));
+    if (!v?.exact_request || v.exact_request.status !== 'pending') return [409, { detail: 'There is no exact match waiting for your choice on this version.' }];
+    v.exact_request.status = body.choice === 'exact' ? 'granted' : 'declined';
+    if (body.choice === 'exact') {
+      const version = pack.versions.length + 1;
+      pack.versions.push(packVersion(pack.id, version, 'draft', { note: 'Exact match of the reference.' }));
+      pack.origin.exact_grants = [{ version, from_version: v.version, by: 'david', surface: 'desktop', at: 1 }];
+    }
+    return [200, pack];
+  }
   const m = /^\/api\/style-packs\/([a-f0-9]{12})\/versions(?:\/(\d+)\/(sample|approve|reject))?$/.exec(p);
   const k = m && styles.packs.find(x => x.id === m[1]);
   if (!k) return [404, { detail: 'No such style pack.' }];
@@ -1027,6 +1041,23 @@ app.whenReady().then(async () => {
     await click('.sc-dialog-panel button', 'Import');
     await wait("!document.querySelector('.sc-dialog')");
     assert.deepEqual(last('/api/style-packs/import').body, { multipart: true });
+    // An exact match waiting for the person: the card shows the rights notice and the two choices; Match exactly makes
+    // the exact version and the card then names who chose it, where.
+    const night = styles.packs.find(x => x.id === 'cccccccccccc'), latestNight = night.versions.at(-1);
+    night.origin.reference = { id: 'eeeeeeeeeeee', match: 'inspired', matched: ['palette', 'shot lengths'], notice: false };
+    latestNight.exact_request = { status: 'pending', reference: 'eeeeeeeeeeee', notice: 'A plain note before you use this: matching the characters of another creator this closely can infringe their rights.' };
+    await pause(1100); await scopeTo('all'); await scopeTo('lib:styles');   // past api()'s 1 s shared GET
+    await wait(`!!document.querySelector('[data-exact-choice="${latestNight.version}"]')`);
+    const exactCard = await js(`document.querySelector('[data-exact-choice="${latestNight.version}"]').textContent`);
+    for (const part of ['Exact match of the reference', 'can infringe their rights', 'Until you choose, this style is inspired', 'Match exactly', 'Keep it original'])
+      assert.ok(exactCard.includes(part), part);
+    assert.ok((await bodyText()).includes('Inspired by it, with original characters. Matched: palette, shot lengths.'));
+    await js(`document.querySelector('[data-exact-choice="${latestNight.version}"]').scrollIntoView({ block: 'center' })`); await pause(150);
+    await capture('library-styles-exact-choice'); await labels();
+    await click('.sc button', 'Match exactly');
+    await wait("!document.querySelector('[data-exact-choice]')");
+    assert.deepEqual(last(`/api/style-packs/cccccccccccc/versions/${latestNight.version}/exact-choice`).body, { choice: 'exact' });
+    await wait("document.body.innerText.includes('Exact match chosen by david on the desktop')");
     await noOverflow(); await labels();
     assert.ok(!(await bodyText()).includes('—'), 'No em-dashes in the copy');
     await pause(1100);
@@ -1264,7 +1295,7 @@ app.whenReady().then(async () => {
     store.forbidden = false;
 
     assert.deepEqual(errors, []); assert.deepEqual(outside, []);
-    console.log(JSON.stringify({ ok: true, output, writes: writes.length, checks: ['empty state and template deep link', 'add channel', 'rail and overview dashboard', 'channel dashboard and tabs', 'channel settings', 'connections library', 'channel pipeline, calendar, approvals, publishing routes, analytics', 'dark base', 'editor from the rail', 'phone channel picker', 'warning shown and resolved', 'archive and restore', 'youtube connections and privacy', 'channel look', 'pipeline board', 'details', 'post to youtube', 'approve', 'edit', 'reject with note', 'redraft', 'batch approval', 'scoreboard needs more data', 'niche proposal', 'team settings', 'decisions confirm and reject', 'publishing dashboard, checklist, prepare, schedule, open upload page, mark posted, week calendar, page-read switches', 'format cards and ports', 'characters and sheet approval', 'style packs: brief, duplicate, edit, import, sample, approval', 'channel style pack', 'report', 'csv mapping and import', '390 phone', 'content setup: checklist, YouTube APIs off and Check again, Settings rows, one cycle now, routines, hide and set up, new Google project', '403', 'offline'] }));
+    console.log(JSON.stringify({ ok: true, output, writes: writes.length, checks: ['empty state and template deep link', 'add channel', 'rail and overview dashboard', 'channel dashboard and tabs', 'channel settings', 'connections library', 'channel pipeline, calendar, approvals, publishing routes, analytics', 'dark base', 'editor from the rail', 'phone channel picker', 'warning shown and resolved', 'archive and restore', 'youtube connections and privacy', 'channel look', 'pipeline board', 'details', 'post to youtube', 'approve', 'edit', 'reject with note', 'redraft', 'batch approval', 'scoreboard needs more data', 'niche proposal', 'team settings', 'decisions confirm and reject', 'publishing dashboard, checklist, prepare, schedule, open upload page, mark posted, week calendar, page-read switches', 'format cards and ports', 'characters and sheet approval', 'style packs: brief, duplicate, edit, import, sample, approval, exact match choice', 'channel style pack', 'report', 'csv mapping and import', '390 phone', 'content setup: checklist, YouTube APIs off and Check again, Settings rows, one cycle now, routines, hide and set up, new Google project', '403', 'offline'] }));
   } catch (error) {
     console.error(error.stack);
     if (win && !win.isDestroyed()) fs.writeFileSync(path.join(output, 'failure.png'), (await win.webContents.capturePage()).toPNG());

@@ -635,11 +635,11 @@ def _propose_pack(args, ctx, bot, role):
     from core import video_tools
     fields = {k: args[k] for k in _PACK_KEYS if k in args}
     try:
-        match, downgraded = video_tools.reference_match(args, ctx)
+        match, exact_requested = video_tools.reference_match(args, ctx)
         meta, found = style_pack_brief.propose(fields, args.get("brief") or "", args.get("cast"), args.get("cannot_match"),
                                                pack_id=args.get("pack_id"), duplicate_of=args.get("duplicate_of"),
                                                note=args.get("note", ""), by=bot["name"], reference=args.get("reference"),
-                                               match=match, seen_text=args.get("seen_text"))
+                                               match=match, seen_text=args.get("seen_text"), exact_requested=exact_requested)
     except LookupError as error:
         raise StudioError(str(error).strip("'"))
     except ValueError as error:
@@ -648,7 +648,7 @@ def _propose_pack(args, ctx, bot, role):
     return _data(ctx, "content studio style pack", {**_pack_line(meta), "cannot_match": found}) + (
         f" Version {v} is a draft. Render its sample with content_studio_style_pack_sample (pack_id {meta['id']}, version {v}); "
         "then the person approves or rejects it in Studio > Content > Styles. Tell the Producer it waits for them."
-        + style_pack_brief.limits_text(found) + video_tools.reference_text(meta, v) + downgraded)
+        + style_pack_brief.limits_text(found) + video_tools.reference_text(meta, v))
 
 
 async def _pack_sample(args, ctx, bot, role):
@@ -924,8 +924,9 @@ _add("content_studio_propose_style_pack", "Producer or Editor: propose a user-ma
      "geometric mascots, or flat people (people and robots in a flat-vector look, no outlines) designed as cast. Never name or copy a real "
      "channel's characters, logos, artwork or scenes, and never put a real channel's name on a pack we propose. List in cannot_match what "
      "the brief asks for that the kits cannot draw; the reply lists it, and you tell the person plainly instead of approximating. From a "
-     "reference video the person sent (read it with style_reference): give reference and match, inspired by default, exact only when the "
-     "person asked to match it exactly or closely (quote their words in asked; the reply carries a rights notice to pass on once); "
+     "reference video the person sent (read it with style_reference): give reference and match, inspired by default, or exact when the "
+     "person asked to match it exactly or closely (the style is made inspired and the exact match waits for the person's own choice in "
+     "the app); "
      "names, logos, watermarks and on-screen text never carry over (list what you read as seen_text). Always a "
      "draft: render its sample next; only the person approves a pack.",
      _obj({"brief": _str(12000, "The written brief, kept as the director brief"), "duplicate_of": _str(12), "pack_id": _str(12),

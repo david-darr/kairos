@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "1f902128abd0a7fa37668fcb4a0c934e924124b348b9c0d2e6f0748bd31918ec",
+  "app.js": "6d71ff504a241a4aa504b2dd284d65775cd02bc25ed549689e8c59bc12e93e04",
   "fixtures.js": "fa8a405ec9d9c4f68fccc72a28229caf23db05533378977f803030f485adeaf2",
   "index.html": "6dbd7a651c9f5b6ccdd585a3f6cccf9f3f223f5539516b4d4d9c24cd76a31d22",
   "shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
@@ -1576,8 +1576,8 @@
   "static/js/speechSegments.js": "b76625563cb913b6bba00a3f5a8c2284b0ee62c76a59615bd2e82b0d7e75032d",
   "static/js/storePublish.js": "58ddd702fef6e0bc429428ff7ee635cb19e5ba11c56f1c70aa71dcaacaeb4cf7",
   "static/js/studioClipForm.js": "8663c92b792fad63262d21bca9295a07797a2f426a41117deebb17b5fd3dfe6f",
-  "static/js/studioContent.js": "9990914c280f33be0af11fdac6cb625b5626a0b5e4771b0f4c145695737a3e4d",
-  "static/js/studioContentModel.js": "ab64a28ea2da74ece9c92785c0681b2e1aa47dd5337f1e2f48c7fc4b9a811193",
+  "static/js/studioContent.js": "54eb38f9078e6e7043b35900df5272f330e510119a058130a92fa305e3ffb6be",
+  "static/js/studioContentModel.js": "6784b3cfbed33cf91b9f7599c398c2439b8d9d9c7ea632c98b0cca1d52abf0ee",
   "static/js/studioEditorModel.js": "b3db738640986d32032eead14582590a0b329230dca7aa04d35c191d1119fab7",
   "static/js/studioHandsOff.js": "f90243c05bae0348d995902643e022fcf5e694fe185f3da0f59e854f4847ebc7",
   "static/js/studioSceneForm.js": "b177bbfa29b63253aa2fa9755aa26e67fa73bfb84af84d8c3160852c92206a99",

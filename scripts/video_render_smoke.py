@@ -462,7 +462,7 @@ async def main(args):
         title_3d = style_pack_sample.TITLE_STORY if args.story else style_pack_sample.TITLE_VOXEL if args.pack_c else style_pack_sample.TITLE_3D
         # Characters: made from the starting family, sheet rendered by the worker and checked, then approved here.
         cast, sheets = [], []
-        pack = None
+        pack = reference_pack
         if pack3d:
             pack = style_pack_store.install_starter(starter_id, by="smoke")
             if args.renderer == "blender" and args.pack_b:
@@ -579,7 +579,8 @@ async def main(args):
                     sample = style_pack_store.version_of(meta, pack_version)["sample"]
                     result["reference"]["scorecard"] = sample.get("scorecard")
                     result["reference"]["scorecard_text"] = style_pack_sample.scorecard_line(sample)
-                    result["reference"]["origin"] = meta.get("origin", {}).get("reference")
+                    result["reference"]["origin"] = style_pack_store.version_of(meta, pack_version).get("reference")
+                    result["reference"]["grant"] = style_pack_store.version_of(meta, pack_version).get("exact_grant")
             elif args.long_form:
                 job = await long_form_run(project, result)
             else:
@@ -680,7 +681,7 @@ REFERENCE_CAST = [
 
 async def reference_setup(result):
     """--reference: the fixture clip read into a report and an exact-match pack proposed from it, as style_propose does."""
-    from core import style_pack_brief, style_reference
+    from core import style_pack_brief, style_pack_store, style_reference
     from scripts import style_reference_fixture as fixture
     clip = Path(tempfile.mkdtemp(prefix="reference-clip-")) / "reference.mp4"
     made = fixture.make(clip)
@@ -689,7 +690,10 @@ async def reference_setup(result):
     report = style_reference.save(report, images, sheet, by="render smoke")
     meta, found = style_pack_brief.propose({"name": "Reference clouds", "summary": "Flat people explain clouds, matched to a reference."},
                                            "Match this clip exactly: the same look and pacing, characters as close as you can.",
-                                           REFERENCE_CAST, [], by="render smoke", reference=report["id"], match="exact")
+                                           REFERENCE_CAST, [], by="render smoke", reference=report["id"], match="exact",
+                                           exact_requested=True)
+    # The person's choice in the app, made here as a test choice in the temporary store (in the app only the person makes it).
+    meta = style_pack_store.decide_exact(meta["id"], 1, "exact", "render smoke", "desktop")
     result["reference"] = {"id": report["id"], "voice": made["voice"], "analyse_seconds": round(time.time() - began, 1),
                            "cuts": report["shots"]["cuts"], "camera": report["camera"]["per_shot"], "captions": report["captions"]["placement"],
                            "words_per_second": (report["audio"].get("speech") or {}).get("words_per_second"),

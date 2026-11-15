@@ -202,6 +202,10 @@ const { pathToFileURL } = require('node:url');
   assert.deepEqual(M.scorecardLines({ rows: [{ measure: 'mean shot length', reference: '2 s', sample: '3 s', close: false, note: '50% apart' }] }),
     ['mean shot length: reference 2 s, sample 3 s, not close (50% apart)']);
   assert.deepEqual(M.scorecardLines({ error: 'no report' }), ['Not compared: no report']);
+  // Exact match consent (third review, 2026-11-14): the versions waiting for the person's choice, and who chose, where.
+  assert.deepEqual(M.exactRequests({ versions: [{ version: 1, exact_request: { status: 'pending' } }, { version: 2, exact_request: { status: 'granted' } }, { version: 3 }] }).map(v => v.version), [1]);
+  assert.equal(M.exactGrantText({ by: 'david', surface: 'phone', version: 2, from_version: 1 }), 'Exact match chosen by david on the iPhone for version 2 (from version 1).');
+  assert.equal(M.exactGrantText(null), '');
   assert.ok(!/—/.test(M.referenceText({ match: 'inspired', matched: [] })), 'no em-dashes');
 
   // Style packs: status pills by sample progress, what channels can do with a pack, its origin, facts and channel options.

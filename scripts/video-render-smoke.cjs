@@ -111,6 +111,7 @@ app.whenReady().then(async () => {
     const r = result.reference || {};
     if (!r.cuts || r.cuts.length !== 3 || r.captions !== 'bottom' || !(r.camera || []).includes('pan')) return finish(1, 'The reference clip was misread: ' + JSON.stringify(r));
     if (!r.origin || r.origin.match !== 'exact' || !r.origin.notice) return finish(1, 'The pack does not record its exact reference: ' + JSON.stringify(r.origin));
+    if (!r.grant || r.grant.surface !== 'desktop' || r.grant.from_version !== 1) return finish(1, 'The exact version does not record the choice that made it: ' + JSON.stringify(r.grant));
     const card = r.scorecard || {};
     if (card.error || (card.rows || []).length !== 4) return finish(1, 'The sample has no scorecard: ' + JSON.stringify(card));
     if (!(card.rows.find(x => x.measure === 'caption placement') || {}).close) return finish(1, 'The sample\'s captions are not where the reference has them.');

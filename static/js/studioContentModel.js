@@ -789,6 +789,14 @@ export function referenceText(record) {
   const how = record.match === 'exact' ? 'Matched as closely as the kits draw, as you asked' : 'Inspired by it, with original characters';
   return `${how}. Matched: ${(record.matched || []).join(', ') || 'nothing measured'}. Names, logos and on-screen text were not carried over.`;
 }
+// An exact match of a reference is the person's own choice (third review, 2026-11-14): the versions waiting for it, and
+// the grants already made (who, where).
+export const exactRequests = pack => (pack.versions || []).filter(v => v.exact_request?.status === 'pending');
+export function exactGrantText(grant) {
+  if (!grant) return '';
+  const where = grant.surface === 'phone' ? 'on the iPhone' : 'on the desktop';
+  return `Exact match chosen by ${grant.by} ${where} for version ${grant.version} (from version ${grant.from_version}).`;
+}
 // The sample's scorecard against its reference: one line per measure.
 export function scorecardLines(card) {
   if (!card) return [];

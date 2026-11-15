@@ -364,6 +364,77 @@ def reference_record(value) -> dict | None:
     return {"id": ref_id, "match": match, "matched": matched, "notice": bool(value.get("notice"))}
 
 
+# -- an exact match is the person's choice, made in the app (third review, 2026-11-14) -----------------------------------
+# A propose call that asks for an exact match never makes one. It makes the version inspired (original characters) and
+# leaves a pending request on that version, holding the cast designs the model drew close to the reference. Only the
+# person's click in Studio (desktop) or the paired iPhone app, on routes/style_pack_routes.py's exact-choice route (a
+# signed-in person or paired phone; never a terminal token, a tool or a bot), decides it: "Match exactly" makes the next
+# version with that cast, recorded as exact with the grant (who, when, which surface) on the pack's origin; "Keep it
+# original" closes the request and nothing changes.
+EXACT_SURFACES = ("desktop", "phone")
+
+
+def request_exact(pack_id, version, reference_id, designs, by: str = "") -> dict:
+    """Leave a pending exact-match request on a version (one at a time per version; a new request replaces an open one)."""
+    with _lock("style-pack:" + pack_id):
+        meta = get(pack_id)
+        v = version_of(meta, version)
+        if v["status"] == "approved":
+            raise ApprovalError(f"Version {version} is approved and cannot change; make a new version.")
+        from core.style_reference import EXACT_NOTICE
+        v["exact_request"] = {"status": "pending", "reference": str(reference_id), "requested_at": time.time(), "notice": EXACT_NOTICE,
+                              "requested_by": str(by or "")[:80], "designs": [character_store.validate(d) for d in designs or []]}
+        meta["updated"] = time.time()
+        write_json_atomic(str(folder(pack_id) / "meta.json"), meta)
+        return meta
+
+
+def pending_exact(meta) -> list[dict]:
+    return [{"version": v["version"], **{k: x for k, x in v["exact_request"].items() if k != "designs"}}
+            for v in meta["versions"] if (v.get("exact_request") or {}).get("status") == "pending"]
+
+
+def decide_exact(pack_id, version, choice: str, user: str, surface: str) -> dict:
+    """The person's choice on a pending exact-match request: "exact" makes the next version with the held cast, recorded
+    as exact with the grant on the origin; "original" declines. Called only by the exact-choice route."""
+    if choice not in ("exact", "original"):
+        raise ValueError("choice: exact or original.")
+    if surface not in EXACT_SURFACES:
+        raise ValueError("An exact match is chosen in the Kairos app on the desktop or the paired iPhone.")
+    with _lock("style-pack:" + pack_id):
+        meta = get(pack_id)
+        v = version_of(meta, version)
+        pending = v.get("exact_request") or {}
+        if pending.get("status") != "pending":
+            raise ApprovalError("There is no exact match waiting for your choice on this version.")
+        pending.update(status="declined" if choice == "original" else "granted", decided_at=time.time(),
+                       decided_by=str(user)[:80], surface=surface)
+        designs = pending.pop("designs", [])
+        meta["updated"] = time.time()
+        write_json_atomic(str(folder(pack_id) / "meta.json"), meta)
+    if choice == "original":
+        return get(pack_id)
+    base = spec(pack_id, version)
+    cast = [_character_for(d, user) for d in designs] or base["characters"]
+    families = list(dict.fromkeys(base["look"]["families"] + [character_store.spec(e["character"], e["version"])["family"] for e in cast]))
+    record = dict(reference_of(meta, version) or {"id": pending.get("reference"), "matched": []})
+    record.update(match="exact", notice=True,
+                  matched=list(dict.fromkeys([m for m in record.get("matched") or [] if not m.startswith("characters")]
+                                             + (["characters, as close as the kits draw"] if designs else []))))
+    brief = base["director_brief"].replace("inspired by it, with original characters", "matched as closely as the kits draw")
+    meta = new_version(pack_id, {"characters": cast, "look": {"families": families}, "director_brief": brief}, by=user,
+                       note=f"Exact match of the reference, chosen by {user} in the app ({surface}).", reference=record)
+    grant = {"version": latest(meta)["version"], "from_version": version, "by": str(user)[:80], "at": time.time(),
+             "surface": surface}
+    with _lock("style-pack:" + pack_id):
+        meta = get(pack_id)
+        meta.setdefault("origin", {}).setdefault("exact_grants", []).append(grant)
+        version_of(meta, grant["version"])["exact_grant"] = grant
+        meta["updated"] = time.time()
+        write_json_atomic(str(folder(pack_id) / "meta.json"), meta)
+        return meta
+
+
 def reference_of(meta, version) -> dict | None:
     """The reference a version was made from: its own record, else the pack's origin."""
     try:
