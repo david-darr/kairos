@@ -68,6 +68,41 @@ function recorder() {
     }
     assert.notEqual(draw(spec, { blink: 1 }).log, draw(spec, { blink: 0 }).log, 'a blink closes the eyes');
   }
+  // Shape controls (Reference Video Styles unit 3): every new choice draws a full, deterministic, gradient-free figure in
+  // every view, expression, mouth and action; a shape at its defaults draws exactly the original kit; each choice changes
+  // the drawing.
+  const shaped = [];
+  const PERSON_SHAPES = { head_shape: ['round', 'oval', 'square'], eye_style: ['oval', 'none'], nose_style: ['line', 'round', 'none'],
+    mouth_style: ['wide', 'small'], top_cut: ['boxy', 'fitted'], bottom_style: ['shorts', 'skirt'], hand_style: ['round'] };
+  const ROBOT_SHAPES = { head_shape: ['round', 'dome'], eye_style: ['dot', 'bar', 'none'], mouth_style: ['grille', 'none'],
+    antenna: ['none', 'twin'], body_shape: ['box', 'barrel'], hand_style: ['claw', 'round'] };
+  for (const [key, list] of Object.entries(PERSON_SHAPES)) for (const value of list) shaped.push([person({}, { shape: { [key]: value } }), key, value]);
+  for (const [key, list] of Object.entries(ROBOT_SHAPES)) for (const value of list) shaped.push([{ ...robot, shape: { [key]: value } }, key, value]);
+  for (const hair_style of ['afro', 'ponytail', 'spiky', 'bob']) shaped.push([person({ hair_style }), 'hair_style', hair_style]);
+  shaped.push([person({}, { shape: { head_size: 1.3 }, proportions: { ...proportions.person, head: .403, limb_width: .036 } }), 'head_size', 1.3]);
+  const allDefaults = person({}, { shape: { head_shape: 'pill', eye_style: 'dot', nose_style: 'dot', mouth_style: 'curve', top_cut: 'regular', bottom_style: 'pants', hand_style: 'mitten' } });
+  const robotDefaults = { ...robot, shape: { head_shape: 'box', eye_style: 'pill', mouth_style: 'glow', antenna: 'ball', body_shape: 'rounded', hand_style: 'mitten' } };
+  for (const view of R.VIEWS) for (const expression of R.EXPRESSIONS) {
+    const state = { view, expression, mouth: 'O', pose: R.poseAt('wave', .4) };
+    assert.equal(draw(allDefaults, state).log, draw(person(), state).log, 'a person shape at its defaults is the original kit');
+    assert.equal(draw(robotDefaults, state).log, draw(robot, state).log, 'a robot shape at its defaults is the original kit');
+  }
+  for (const [spec, key, value] of shaped) {
+    const base = spec.kind === 'robot' ? robot : person();
+    const differs = [...R.VIEWS].some(view => draw(spec, { view, mouth: 'A', expression: 'neutral' }).log !== draw(base, { view, mouth: 'A', expression: 'neutral' }).log);
+    assert.ok(differs, `${spec.kind} ${key} ${value} changes the drawing`);
+    for (const view of R.VIEWS) for (const expression of R.EXPRESSIONS) for (const mouth of ['rest', 'A', 'MBP']) {
+      const state = t => ({ view, expression, mouth, blink: R.blinkAt('ref:b1', t), pose: R.poseAt('walk', t) });
+      const a = draw(spec, state(.9)), b = draw(spec, state(.9));
+      assert.equal(a.log, b.log, `${key} ${value} is deterministic`);
+      assert.ok(a.calls.length > 40, `${key} ${value} draws a full figure`);
+      assert.ok(!a.calls.some(c => /Gradient|Pattern/.test(c[0])), 'solid fills only');
+      assert.ok(Object.values(a.box).every(v => typeof v !== 'number' || Number.isFinite(v)) && a.box.body.h > 0);
+    }
+  }
+  assert.deepEqual(F.shapeOf(person()), { head_shape: 'pill', eye_style: 'dot', nose_style: 'dot', mouth_style: 'curve', top_cut: 'regular', bottom_style: 'pants', hand_style: 'mitten' });
+  assert.equal(F.shapeOf({ ...robot, shape: { antenna: 'twin' } }).antenna, 'twin');
+
   // An outline is drawn only when the spec has one.
   const strokes = spec => draw(spec, {}).calls.filter(c => c[0] === 'stroke').length;
   assert.ok(strokes(person({}, { outline: 8 })) > strokes(person()) + 10, 'outlines add strokes');

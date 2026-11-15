@@ -184,6 +184,25 @@ const { pathToFileURL } = require('node:url');
   assert.deepEqual(M.outfitStyles({ form: 'flat', kind: 'robot' }), {});
   assert.deepEqual(Object.keys(M.outfitStyles({ form: 'block' })), ['hair_style', 'detail_style']);
   assert.ok(M.STARTING_DESIGNS.some(([v]) => v === 'flat:square') && M.STARTING_DESIGNS.length === 6);
+  // Shape controls (Reference Video Styles unit 3): the dialog shows every shape field at its value or default, and only a
+  // changed choice or a size moved inside its range becomes a change.
+  const shapes = M.shapeStyles(mara);
+  assert.deepEqual(Object.keys(shapes), ['head_shape', 'eye_style', 'nose_style', 'mouth_style', 'top_cut', 'bottom_style', 'hand_style']);
+  assert.equal(shapes.head_shape.value, 'pill');
+  assert.deepEqual(Object.keys(M.shapeStyles({ form: 'flat', kind: 'robot', shape: { antenna: 'twin' } })), ['head_shape', 'eye_style', 'mouth_style', 'antenna', 'body_shape', 'hand_style']);
+  assert.equal(M.shapeStyles({ form: 'flat', kind: 'robot', shape: { antenna: 'twin' } }).antenna.value, 'twin');
+  assert.deepEqual(M.shapeStyles({ form: 'block' }), {});
+  assert.ok(M.outfitStyles(mara).hair_style.some(([v]) => v === 'afro'));
+  assert.deepEqual(M.characterChanges(mara, { 'shape.head_shape': 'round', 'shape.eye_style': 'dot', 'shape.head_size': '1.2', 'shape.limb_thickness': '1' }),
+    { shape: { head_shape: 'round', head_size: 1.2 } });
+  assert.deepEqual(M.characterChanges(mara, { 'shape.head_shape': 'star', 'shape.head_size': '9' }), {}, 'a choice or size outside the kit is not a change');
+  assert.deepEqual(M.characterChanges({ ...mara, shape: { head_size: 1.2 } }, { 'shape.head_size': '1.2' }), {});
+  assert.equal(M.referenceText({ match: 'exact', matched: ['palette', 'shot lengths'] }).startsWith('Matched as closely as the kits draw'), true);
+  assert.equal(M.referenceText(null), '');
+  assert.deepEqual(M.scorecardLines({ rows: [{ measure: 'mean shot length', reference: '2 s', sample: '3 s', close: false, note: '50% apart' }] }),
+    ['mean shot length: reference 2 s, sample 3 s, not close (50% apart)']);
+  assert.deepEqual(M.scorecardLines({ error: 'no report' }), ['Not compared: no report']);
+  assert.ok(!/—/.test(M.referenceText({ match: 'inspired', matched: [] })), 'no em-dashes');
 
   // Style packs: status pills by sample progress, what channels can do with a pack, its origin, facts and channel options.
   assert.deepEqual(M.packStatus({ status: 'draft', sample: null }), ['Draft, no sample yet', 'muted']);

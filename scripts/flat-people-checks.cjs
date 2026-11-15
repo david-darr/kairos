@@ -4,6 +4,8 @@
 // Standalone: node scripts/flat-people-checks.cjs (or give this file to Electron). The caller holds the shared Electron
 // lock (data/electron.lock in the main checkout); this suite never takes or removes it.
 // Writes data/ui-review/flat-<name>-sheet.png and flat-scene-<t>.png (FLAT_SHEETS_DIR also gets the sheets).
+// Reference Video Styles (unit 3): three shaped variants (new head, eye, nose, mouth, hair, cut, limb and hand fields) get
+// their sheets drawn and checked the same way.
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
@@ -29,8 +31,16 @@ const py = (code, input) => {
 // The starters and the sheet layout, from the store itself.
 const setup = py(`import json
 from core import character_store as cs, character_sheet
-print(json.dumps({"layout": character_sheet.LAYOUT, "specs": [cs.starter_flat(f) for f in ("round", "triangle", "square")]}))`);
-const ids = ['a00000000001', 'a00000000002', 'a00000000003'];
+shaped = [cs.starter_flat("round", name="Shaped Ada", outfit={"hair_style": "afro", "top_style": "sweater"},
+                         shape={"head_shape": "round", "head_size": 1.25, "eye_style": "oval", "nose_style": "round", "mouth_style": "wide",
+                                "top_cut": "boxy", "bottom_style": "skirt", "limb_thickness": .8, "hand_style": "round"}),
+          cs.starter_flat("triangle", name="Shaped Kit", outfit={"hair_style": "spiky", "top_style": "tee"},
+                         shape={"head_shape": "square", "head_size": .9, "eye_style": "none", "nose_style": "line", "mouth_style": "small",
+                                "top_cut": "fitted", "bottom_style": "shorts", "limb_thickness": 1.4}),
+          cs.starter_flat("square", name="Shaped Bolt", shape={"head_shape": "dome", "head_size": 1.15, "eye_style": "bar", "mouth_style": "grille",
+                                                               "antenna": "twin", "body_shape": "barrel", "limb_thickness": 1.5, "hand_style": "claw"})]
+print(json.dumps({"layout": character_sheet.LAYOUT, "specs": [cs.starter_flat(f) for f in ("round", "triangle", "square")] + shaped}))`);
+const ids = setup.specs.map((_, i) => 'a' + String(i + 1).padStart(11, '0'));
 const characters = Object.fromEntries(setup.specs.map((spec, i) => [ids[i], { version: 1, spec }]));
 const project = { id: 'flat-check', title: 'Flat people', bpm: 120, fps: 30, aspects: ['16:9'], palette: 'paper', characters, beats: [
   { id: 'talk', kind: 'scene', seconds: 3, spoken: { mouth: 'XXAAEEOOMMFFAAEEOOXX' }, scene: { setting: 'room', shot: 'medium', cast: [
@@ -39,6 +49,9 @@ const project = { id: 'flat-check', title: 'Flat people', bpm: 120, fps: 30, asp
     { character: ids[1], x: .78, action: 'point', expression: 'thinking', view: 'three_quarter', facing: 'left' }] } },
   { id: 'wide', kind: 'scene', seconds: 3, scene: { setting: 'city', shot: 'wide', cast: [
     { character: ids[1], x: .3, action: 'idle' }, { character: ids[2], x: .7, action: 'jump' }] } },
+  { id: 'shaped', kind: 'scene', seconds: 3, spoken: { mouth: 'XXAAEEOOMMFFAAEEOOXX' }, scene: { setting: 'meadow', shot: 'medium', cast: [
+    { character: ids[3], x: .25, action: 'wave', expression: 'happy', speaking: true }, { character: ids[4], x: .5, action: 'idle', view: 'three_quarter' },
+    { character: ids[5], x: .76, action: 'nod', view: 'three_quarter', facing: 'left' }] } },
   { id: 'end', kind: 'end', bars: 1, text: 'Flat people' }] };
 const tokens = { '--ds-bg': '#fbf3f6', '--ds-surface': '#ffffff', '--ds-text': '#3b2a3f', '--ds-text-dim': '#6e5a72', '--ds-accent': '#a54a7c', '--ds-accent-2': '#8fb9a8',
   '--ds-on-accent': '#ffffff', '--ds-font-display': 'Georgia, serif', '--ds-font-sans': 'Arial, sans-serif', '--ds-radius-m': '20px', '--ds-label-case': 'none', '--ds-display-weight': '500' };
@@ -51,7 +64,7 @@ function serve(req, res) {
     res.end(player.replace('<!--KD-TOKENS-->', `<style>:root{${Object.entries(tokens).map(([k, v]) => `${k}:${v}`).join(';')}}</style>`)
       .replace('<!--KD-PROJECT-->', `<script type="application/json" id="kd-project">${JSON.stringify(project).replace(/</g, '\\u003c')}</script>`)); return;
   }
-  const sheetMatch = /^\/sheet\/(\d)$/.exec(url.pathname);
+  const sheetMatch = /^\/sheet\/(\d+)$/.exec(url.pathname);
   if (sheetMatch) {
     const data = { spec: setup.specs[+sheetMatch[1]], layout: setup.layout, version: 1, status: 'draft' };
     res.setHeader('Content-Type', 'text/html');
@@ -99,7 +112,7 @@ print(json.dumps([character_checks.sheet_metrics(open(f, "rb").read(), s, charac
   for (let n = 0; n < 200 && !await js('!!window.kdReady'); n++) await pause(25);
   await js('Promise.race([window.kdReady, new Promise((_, reject) => setTimeout(() => reject(Error("kdReady timeout")), 20000))]).then(() => true)');
   const frames = [];
-  for (const t of [1.2, 2.4, 4.1, 5.3]) {
+  for (const t of [1.2, 2.4, 4.1, 5.3, 7.2, 8.4]) {
     const result = await js(`(async () => { await kdDrawFrame(${t}); const c = document.getElementById('kd-canvas');
       const a = c.toDataURL('image/png'); await kdDrawFrame(${t}); return { png: a, again: c.toDataURL('image/png'), layout: kdLayout(${t}) }; })()`);
     assert.equal(result.png, result.again, `frame ${t} is drawn the same twice`);
