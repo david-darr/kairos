@@ -456,6 +456,16 @@ class Proposing(Accounts):
                                                        "joints": "#5d6b80", "feet": "#f2a03d"},
              "shape": {"head_shape": "dome", "eye_style": "bar", "mouth_style": "grille", "antenna": "twin", "hand_style": "claw"}}]
 
+    def test_marks_are_never_trimmed_and_a_full_list_is_refused(self):
+        # Sixth review (2026-11-14): seen_marks was cut to 200, so a later mark was protected once and then lost.
+        ref, _ = self.reference()
+        sr.remember_marks(ref, [f"Mark {i:04d}" for i in range(250)])
+        sr.remember_marks(ref, ["Zorblat"])
+        self.assertIn("Zorblat", sr.get(ref)["seen_marks"], "a mark after the 200th is kept")
+        with self.assertRaises(ValueError):
+            sr.remember_marks(ref, [f"Extra {i:04d}" for i in range(sr.MAX_SEEN_MARKS)])
+        self.assertNotIn("Extra 0000", sr.get(ref)["seen_marks"], "a refused batch saves nothing")
+
     def test_inspired_is_the_default_and_records_what_was_matched(self):
         ref, _ = self.reference()
         out = self.call("style_propose", {"brief": "Make me a style like this video.", "reference": ref, "name": "Cloud facts",

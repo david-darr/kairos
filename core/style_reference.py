@@ -975,6 +975,9 @@ def names_in(report, seen=None) -> set[str]:
     return out
 
 
+MAX_SEEN_MARKS = 2000
+
+
 def remember_marks(reference_id, seen) -> None:
     """Keep the on-screen marks the model read with the reference's report (this account's own, never in a pack), so
     every later change to a pack made from it is held to them too (third review, 2026-11-14)."""
@@ -982,7 +985,11 @@ def remember_marks(reference_id, seen) -> None:
     if not marks:
         return
     report = get(reference_id)
-    report["seen_marks"] = list(dict.fromkeys(list(report.get("seen_marks") or []) + marks))[:200]
+    kept = list(dict.fromkeys(list(report.get("seen_marks") or []) + marks))
+    # Never drop a protection (sixth review, 2026-11-14): past the cap the proposal is refused, not silently trimmed.
+    if len(kept) > MAX_SEEN_MARKS:
+        raise ValueError(f"seen_text: this reference already protects {MAX_SEEN_MARKS} on-screen marks; no more can be added.")
+    report["seen_marks"] = kept
     write_json_atomic(str(folder(reference_id) / "report.json"), report)
 
 
