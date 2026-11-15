@@ -48,7 +48,9 @@ MAX_BYTES = 4 * 1024 ** 3
 SAMPLE_FPS = 6                 # the analysis stream's frame rate
 ANALYSIS_SIZE = (160, 90)      # and its size
 KEYFRAME_WIDTH = 640
-SCENE_THRESHOLD = .3
+SCENE_FLOOR = .06               # a frame this different from the last may be part of a change
+SCENE_CUT = .11                # a change whose strongest frame passes this is a cut
+GROUP = .6                     # frames over the floor this close together are one change
 MIN_SHOT = .25                 # cuts closer than this to the previous one are flashes, not shots
 TIMEOUT = 300                  # seconds for any one FFmpeg call
 WAIT = 600                     # seconds a second read waits for the first
@@ -193,13 +195,22 @@ def probe(path) -> dict:
 
 
 def cuts(path, span) -> list[float]:
-    """Cut times (seconds) by FFmpeg's scene-change score, flashes under MIN_SHOT apart dropped."""
+    """Cut times (seconds) from FFmpeg's scene-change score. A transition spread over a few frames (a whip, a wipe, a zoom
+    between scenes in one palette) scores lower than a hard cut on any one frame, so frames over SCENE_FLOOR within
+    GROUP seconds are one change, a cut when its strongest frame passes SCENE_CUT; flashes under MIN_SHOT apart are dropped."""
     text = _run([_exe(), "-hide_banner", "-nostats", "-t", f"{span:.3f}", "-i", str(path), "-an", "-sn",
-                 "-vf", f"scale=320:-2,select='gt(scene,{SCENE_THRESHOLD})',showinfo", "-f", "null", "-"], "find the cuts")
+                 "-vf", f"scale=320:-2,select='gt(scene,{SCENE_FLOOR})',metadata=print", "-f", "null", "-"], "find the cuts")
+    scored = [(float(t), float(v)) for t, v in re.findall(r"pts_time:\s*(\d+(?:\.\d+)?)[^\n]*\n[^\n]*scene_score=(\d+(?:\.\d+)?)", text)]
+    groups = []
+    for t, v in scored:
+        if groups and t - groups[-1][-1][0] <= GROUP:
+            groups[-1].append((t, v))
+        else:
+            groups.append([(t, v)])
     out = []
-    for value in re.findall(r"pts_time:\s*(\d+(?:\.\d+)?)", text):
-        t = float(value)
-        if MIN_SHOT <= t <= span - MIN_SHOT / 2 and (not out or t - out[-1] >= MIN_SHOT):
+    for group in groups:
+        t, v = max(group, key=lambda item: item[1])
+        if v >= SCENE_CUT and MIN_SHOT <= t <= span - MIN_SHOT / 2 and (not out or t - out[-1] >= MIN_SHOT):
             out.append(round(t, 3))
     return out
 
@@ -708,7 +719,11 @@ _COMMON = {"the", "and", "you", "your", "this", "that", "what", "with", "for", "
            "i'm", "i'll", "i've", "let's", "don't", "today", "here", "there", "hey", "hi", "hello", "welcome", "okay", "yes", "well",
            "so", "subscribe", "like", "channel", "video", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
            "sunday", "january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
-           "november", "december", "english", "god", "mr", "mrs", "ms", "dr"}
+           "november", "december", "english", "god", "mr", "mrs", "ms", "dr",
+           # Words a video's file name carries that name nobody (a reference.mp4 is not a channel called Reference).
+           "reference", "clip", "clips", "videos", "final", "export", "exported", "copy", "edit", "edited", "untitled", "episode",
+           "part", "short", "shorts", "movie", "render", "sample", "test", "new", "old", "version", "draft", "full", "raw", "cut",
+           "scene", "mp4", "mov", "webm", "screen", "recording", "download", "downloaded", "youtube", "tiktok", "instagram", "reel"}
 
 
 def _word(word: str) -> str:

@@ -199,6 +199,7 @@ class Report(unittest.TestCase):
         self.assertTrue({"glimmerverse", "zorblat", "pixelworks", "brightmark", "studios"} <= names, names)
         self.assertNotIn("subscribe", names)
         self.assertNotIn("today", names)
+        self.assertEqual(sr.names_in({"source": {"name": "reference final clip v2.mp4"}}), set(), "a file name's plain words name nobody")
         self.assertEqual(sr.carried_over(["Zorblat's Lab", "Our own"], names), ["zorblat"])
 
     def test_scorecard(self):
