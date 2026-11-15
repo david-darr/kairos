@@ -1109,17 +1109,24 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     const styles = spec.outfit ? Object.entries(M.outfitStyles(spec)).filter(([key]) => key in spec.outfit)
       .map(([key, options]) => [`outfit.${key}`, label(key), selectOf(label(key), options, spec.outfit[key])]) : [];
     const build = spec.form === 'flat' ? selectOf('Build', M.FLAT_BUILDS, spec.build) : null;
+    // A flat character's shape: head, eyes, nose, mouth, cut, hands (robots: head, eyes, mouth, antenna, body, hands) and two sizes.
+    const shapes = Object.entries(M.shapeStyles(spec)).map(([key, { options, value }]) => [`shape.${key}`, label(key), selectOf(label(key), options, value)]);
+    if (spec.form === 'flat') {
+      for (const [key, [low, high]] of Object.entries(M.FLAT_SIZES)) {
+        shapes.push([`shape.${key}`, label(key), el('input', { type: 'number', 'aria-label': label(key), min: String(low), max: String(high), step: '0.05', value: String(M.shapeSize(spec, key)) })]);
+      }
+    }
     const accessory = spec.outfit ? null : selectOf('Accessory', M.ACCESSORIES, spec.accessory);
     const name = textInput('Name', { value: spec.name, maxlength: '40' });
     const why = textInput('What changed', { maxlength: '300', placeholder: 'For example, warmer orange for the autumn series' });
     const status = el('p', { class: 'set-error', role: 'alert' });
     const body = el('div', { class: 'sc-dialog' }, [note('Any change makes a new version. Older versions stay as they were, and videos keep the version they cast.'),
-      group({}, [row({ title: 'Name', control: name, stack: true }), ...[...colours, ...styles].map(([, title, node]) => row({ title, control: node })),
+      group({}, [row({ title: 'Name', control: name, stack: true }), ...[...colours, ...styles, ...shapes].map(([, title, node]) => row({ title, control: node })),
         build ? row({ title: 'Build', control: build }) : null, accessory ? row({ title: 'Accessory', control: accessory }) : null,
         row({ title: 'What changed', control: why, stack: true })].filter(Boolean)), status]);
     const save = btn('Save new version', async () => {
       status.textContent = '';
-      const changes = M.characterChanges(spec, { ...Object.fromEntries([...colours, ...styles].map(([key, , node]) => [key, node.value])),
+      const changes = M.characterChanges(spec, { ...Object.fromEntries([...colours, ...styles, ...shapes].map(([key, , node]) => [key, node.value])),
         ...(accessory ? { accessory: accessory.value } : {}), ...(build ? { build: build.value } : {}), name: name.value });
       if (!Object.keys(changes).length) { status.textContent = 'Change something first.'; return; }
       try { await sendTo(`${CHARACTERS}/${character.id}/versions`, { changes, note: why.value.trim() }); }
@@ -1315,6 +1322,11 @@ export async function mountContent(host, { signal, openVideos } = {}) {
       const rows = M.packFacts(spec, got.renderers).map(([k, v]) => row({ title: k, description: v, stack: true }));
       if (pack.origin?.cannot_match?.length) {
         rows.push(row({ title: 'What Kairos cannot draw from the brief', stack: true, below: el('ul', { class: 'sc-limits' }, pack.origin.cannot_match.map(text => el('li', { text }))) }));
+      }
+      if (pack.origin?.reference) rows.push(row({ title: 'Reference video', description: M.referenceText(pack.origin.reference), stack: true }));
+      const card = [...pack.versions].reverse().find(v => v.sample?.scorecard)?.sample?.scorecard;
+      if (card) {
+        rows.push(row({ title: 'How close the sample came to the reference', stack: true, below: el('ul', { class: 'sc-limits' }, M.scorecardLines(card).map(text => el('li', { text }))) }));
       }
       if (spec?.director_brief) {
         rows.push(row({ title: 'Director brief', stack: true, below: el('details', { class: 'sc-brief' }, [el('summary', { text: 'Show the brief' }), el('p', { class: 'sc-text', text: spec.director_brief })]) }));

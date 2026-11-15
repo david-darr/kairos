@@ -670,11 +670,27 @@ const choices = list => list.map(v => [v, v[0].toUpperCase() + v.slice(1)]);
 // The style choices of an outfit: a flat character's (people) or a block character's (Pack C classic).
 export function outfitStyles(spec) {
   if (spec.form === 'flat') {
-    return spec.kind === 'robot' ? {} : { hair_style: choices(['short', 'messy', 'curly', 'long', 'bun', 'buzz', 'bald']),
+    return spec.kind === 'robot' ? {} : { hair_style: choices(['short', 'messy', 'curly', 'long', 'bun', 'buzz', 'bald', 'afro', 'ponytail', 'spiky', 'bob']),
       top_style: choices(['hoodie', 'tee', 'jacket', 'sweater']), shoe_style: choices(['sneakers', 'boots']) };
   }
   return { hair_style: choices(['short', 'long', 'tuft', 'bald']), detail_style: choices(['none', 'zip', 'stripe', 'heart', 'star', 'pocket']) };
 }
+// A flat character's shape (Reference Video Styles unit 3; core/character_store.FLAT_SHAPE_CHOICES): each choice's first
+// option, and each size's 1, is the kit's original drawing; a spec keeps only the fields that differ.
+export const FLAT_SHAPES = {
+  person: { head_shape: ['pill', 'round', 'oval', 'square'], eye_style: ['dot', 'oval', 'none'], nose_style: ['dot', 'line', 'round', 'none'],
+    mouth_style: ['curve', 'wide', 'small'], top_cut: ['regular', 'boxy', 'fitted'], bottom_style: ['pants', 'shorts', 'skirt'], hand_style: ['mitten', 'round'] },
+  robot: { head_shape: ['box', 'round', 'dome'], eye_style: ['pill', 'dot', 'bar', 'none'], mouth_style: ['glow', 'grille', 'none'],
+    antenna: ['ball', 'none', 'twin'], body_shape: ['rounded', 'box', 'barrel'], hand_style: ['mitten', 'claw', 'round'] },
+};
+export const FLAT_SIZES = { head_size: [.8, 1.4], limb_thickness: [.6, 1.6] };
+// The shape's choices for a flat character ({} for any other form), each with its current value (the default when unset).
+export function shapeStyles(spec) {
+  if (spec.form !== 'flat') return {};
+  const table = FLAT_SHAPES[spec.kind === 'robot' ? 'robot' : 'person'], shape = spec.shape || {};
+  return Object.fromEntries(Object.entries(table).map(([key, list]) => [key, { options: choices(list), value: shape[key] ?? list[0] }]));
+}
+export const shapeSize = (spec, key) => Number((spec.shape || {})[key] ?? 1);
 // The outfit's colour fields, in the spec's own order.
 export const outfitColours = spec => Object.keys(spec.outfit || {}).filter(key => /^#[0-9a-f]{6}$/.test(spec.outfit[key]));
 export function characterStatus(status) {
@@ -698,6 +714,21 @@ export function characterChanges(spec, form) {
     }
     if (Object.keys(outfit).length) changes.outfit = outfit;
     if (spec.form === 'flat' && form.build && form.build !== spec.build) changes.build = form.build;
+    if (spec.form === 'flat') {
+      // Shape fields: a changed choice, or a size moved inside its range.
+      const shape = {}, styles = shapeStyles(spec);
+      for (const [key, { options, value }] of Object.entries(styles)) {
+        const next = form[`shape.${key}`];
+        if (next !== undefined && next !== value && options.some(([v]) => v === next)) shape[key] = next;
+      }
+      for (const [key, [low, high]] of Object.entries(FLAT_SIZES)) {
+        const raw = form[`shape.${key}`];
+        if (raw === undefined || raw === '') continue;
+        const next = Math.round(Number(raw) * 100) / 100;
+        if (Number.isFinite(next) && next >= low && next <= high && next !== shapeSize(spec, key)) shape[key] = next;
+      }
+      if (Object.keys(shape).length) changes.shape = shape;
+    }
   } else {
     for (const key of ['body', 'body_shade', 'head', 'accent']) {
       const value = String(form[key] || '').toLowerCase();
@@ -751,6 +782,18 @@ export function packOriginText(origin) {
   const label = ({ brief: 'Made from a written brief', duplicate: 'Duplicated', starter: 'Starter pack', import: 'Imported',
     shared: 'Added from the shared library', reference: 'Made from a reference video' })[origin?.kind];
   return label ? label + from + '.' : '';
+}
+// A pack made from a reference video (Reference Video Styles): how closely it follows it and what was matched.
+export function referenceText(record) {
+  if (!record) return '';
+  const how = record.match === 'exact' ? 'Matched as closely as the kits draw, as you asked' : 'Inspired by it, with original characters';
+  return `${how}. Matched: ${(record.matched || []).join(', ') || 'nothing measured'}. Names, logos and on-screen text were not carried over.`;
+}
+// The sample's scorecard against its reference: one line per measure.
+export function scorecardLines(card) {
+  if (!card) return [];
+  if (card.error) return [`Not compared: ${card.error}`];
+  return (card.rows || []).map(r => `${r.measure}: reference ${r.reference}, sample ${r.sample}, ${r.close ? 'close' : 'not close'} (${r.note})`);
 }
 export function packFacts(spec, renderers) {
   if (!spec) return [];
