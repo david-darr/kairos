@@ -1327,7 +1327,11 @@ export async function mountContent(host, { signal, openVideos } = {}) {
       // An exact match waits for the person's own click here (or in the iPhone app); no tool or chat message makes one.
       for (const v of M.exactRequests(pack)) {
         const choose = choice => async () => {
-          try { await sendTo(`${STYLES}/${pack.id}/versions/${v.version}/exact-choice`, { choice }); }
+          // The card's own one-time code and the app's header (the server refuses the choice from anywhere else).
+          try {
+            await api(`${STYLES}/${pack.id}/versions/${v.version}/exact-choice`, { method: 'POST', toast: false,
+              headers: { 'Content-Type': 'application/json', 'X-Kairos-Exact': '1' }, body: JSON.stringify({ choice, nonce: v.exact_request.nonce }) });
+          }
           catch (error) { toast(M.loadFailure(error)); return; }
           toast(choice === 'exact' ? 'Exact match made as a new draft version.' : 'Kept original.'); await reload();
         };

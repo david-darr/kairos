@@ -585,13 +585,24 @@ class ExactChoice(Accounts):
                                     "cast": Proposing.CAST})
         return next(m for m in store.list_all() if m["name"] == name), ref
 
+    APP = {"Origin": "http://testserver", "X-Kairos-Exact": "1"}
+
+    def nonce(self, client, pack_id, version=1):
+        listed = client.get(f"/api/style-packs/{pack_id}").json()
+        return next(v for v in listed["versions"] if v["version"] == version)["exact_request"]["nonce"]
+
+    def choose(self, client, pack_id, choice, version=1, headers=None, nonce=None):
+        """The card's click as the app sends it: the app's header and origin, JSON, and the card's one-time code."""
+        return client.post(f"/api/style-packs/{pack_id}/versions/{version}/exact-choice",
+                           json={"choice": choice, "nonce": nonce or self.nonce(client, pack_id, version)},
+                           headers=self.APP if headers is None else headers)
+
     def test_match_exactly_makes_the_exact_version_and_records_the_grant(self):
         meta, ref = self.requested("Chosen clouds")
         client = self.client()
-        base = f"/api/style-packs/{meta['id']}/versions/1/exact-choice"
         listed = client.get(f"/api/style-packs/{meta['id']}").json()
         self.assertNotIn("designs", listed["versions"][0]["exact_request"], "the held designs stay on the desktop's side")
-        r = client.post(base, json={"choice": "exact"})
+        r = self.choose(client, meta["id"], "exact")
         self.assertEqual(r.status_code, 200, r.text)
         meta = store.get(meta["id"])
         self.assertEqual(len(meta["versions"]), 2)
@@ -606,12 +617,12 @@ class ExactChoice(Accounts):
         specs = [cs.spec(e["character"], e["version"]) for e in cast]
         self.assertEqual(sorted(x["name"] for x in specs), ["Cog", "Nell"])
         self.assertEqual(next(x for x in specs if x["name"] == "Nell")["shape"]["bottom_style"], "skirt")
-        self.assertEqual(client.post(base, json={"choice": "exact"}).status_code, 409, "a choice is made once")
+        self.assertEqual(self.choose(client, meta["id"], "exact", nonce="x" * 32).status_code, 409, "a choice is made once")
         self.assertIn("matched as closely as the kits draw", store.spec(meta["id"], 2)["director_brief"])
 
     def test_keep_it_original_declines_and_changes_nothing(self):
         meta, _ = self.requested("Original clouds")
-        r = self.client().post(f"/api/style-packs/{meta['id']}/versions/1/exact-choice", json={"choice": "original"})
+        r = self.choose(self.client(), meta["id"], "original")
         self.assertEqual(r.status_code, 200, r.text)
         meta = store.get(meta["id"])
         self.assertEqual((len(meta["versions"]), meta["versions"][0]["exact_request"]["status"]), (1, "declined"))
@@ -621,22 +632,49 @@ class ExactChoice(Accounts):
         meta, _ = self.requested("Guarded clouds")
         path = f"/api/style-packs/{meta['id']}/versions/1/exact-choice"
         from fastapi.testclient import TestClient
-        self.assertEqual(TestClient(kairos.app).post(path, json={"choice": "exact"}).status_code, 401, "nobody signed in")
-        self.assertEqual(self.client("bea", "second-password-2").post(path, json={"choice": "exact"}).status_code, 404,
+        self.assertEqual(TestClient(kairos.app).post(path, json={"choice": "exact", "nonce": "x" * 32}, headers=self.APP).status_code, 401,
+                         "nobody signed in")
+        bea = self.client("bea", "second-password-2")
+        self.assertEqual(bea.post(path, json={"choice": "exact", "nonce": "x" * 32}, headers=self.APP).status_code, 404,
                          "another account cannot see it")
         from core import cli_access
         self.assertFalse(cli_access.token_route_allowed(path), "a terminal token never reaches the choice")
-        self.assertEqual(self.client().post(path, json={"choice": "exact"}, headers={cli_access.HEADER: "x"}).status_code, 403)
-        self.assertEqual(self.client().post(path, json={"choice": "maybe"}).status_code, 422)
+        client = self.client()
+        self.assertEqual(self.choose(client, meta["id"], "exact", headers={**self.APP, cli_access.HEADER: "x"}).status_code, 403)
+        self.assertEqual(client.post(path, json={"choice": "maybe", "nonce": "x" * 32}, headers=self.APP).status_code, 422)
         with self.assertRaises(ValueError):
             store.decide_exact(meta["id"], 1, "exact", "a bot", "routine")
-        self.assertEqual(store.pending_exact(store.get(meta["id"]))[0]["status"], "pending", "still waiting for the person")
-        # The paired iPhone app's own token is the person too, recorded as the phone.
+        # Fourth review (2026-11-14): a page on another origin or port, a request without the app's header, a body that is
+        # not JSON (no preflight), a missing, foreign, reused or expired code: all refused, and the request still waits.
+        import json as _json
         from routes import style_pack_routes
+        forged = (("no app header", {"Origin": "http://testserver"}, "json"),
+                  ("another localhost port", {**self.APP, "Origin": "http://localhost:9999"}, "json"),
+                  ("no origin at all", {"X-Kairos-Exact": "1"}, "json"),
+                  ("a cross-site fetch", {**self.APP, "Sec-Fetch-Site": "same-site"}, "json"),
+                  ("text/plain, no preflight", {**self.APP, "Content-Type": "text/plain"}, "text"))
+        for label, headers, kind in forged:
+            nonce = self.nonce(client, meta["id"])
+            body = {"choice": "exact", "nonce": nonce}
+            r = client.post(path, json=body, headers=headers) if kind == "json" else client.post(path, content=_json.dumps(body), headers=headers)
+            # A body that is not JSON is refused before the handler (FastAPI does not read it as JSON) or by the guard.
+            self.assertIn(r.status_code, (403, 422) if kind == "text" else (403,), label)
+        other, _ = self.requested("Other guarded clouds")
+        self.assertEqual(self.choose(client, meta["id"], "exact", nonce=self.nonce(client, other["id"])).status_code, 409, "another pack's code")
+        old = self.nonce(client, meta["id"])
+        import time as _time
+        later = _time.time() + style_pack_routes.NONCE_SECONDS + 5
+        with patch.object(_time, "time", return_value=later):
+            self.assertEqual(self.choose(client, meta["id"], "exact", nonce=old).status_code, 409, "an expired code")
+        self.assertEqual(store.pending_exact(store.get(meta["id"]))[0]["status"], "pending", "still waiting for the person")
+        # The paired iPhone app signs in with its own token (no page can attach it): JSON and the card's code are enough,
+        # and the grant is recorded as the phone.
+        nonce = self.nonce(client, meta["id"])
         with patch.object(style_pack_routes, "phone_device", return_value={"id": "phone-1"}):
-            r = self.client().post(path, json={"choice": "exact"})
+            r = client.post(path, json={"choice": "exact", "nonce": nonce})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(store.get(meta["id"])["origin"]["exact_grants"][0]["surface"], "phone")
+        self.assertEqual(client.post(path, json={"choice": "exact", "nonce": nonce}, headers=self.APP).status_code, 409, "used once")
 
     def test_a_bot_run_only_requests(self):
         ref, _ = self.reference()

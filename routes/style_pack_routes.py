@@ -44,6 +44,60 @@ class ReasonBody(Body):
 
 class ExactChoiceBody(Body):
     choice: str = Field(pattern="^(exact|original)$")
+    nonce: str = Field(min_length=20, max_length=80)
+
+
+# The exact-match card's one-time codes (fourth review, 2026-11-14): issued with each pending request when the app reads the
+# pack (a page on another site or port cannot read that answer), bound to the account, pack and version, valid for
+# NONCE_SECONDS and used once. In memory: a restart or a reload simply issues new ones.
+NONCE_SECONDS = 600
+MAX_NONCES = 500
+_nonces: dict[str, tuple[str, str, int, float]] = {}
+
+
+def _issue_nonce(pack_id: str, version: int) -> str:
+    import secrets
+    import time
+    from core import accounts
+    now = time.time()
+    for key in [k for k, (_, _, _, until) in _nonces.items() if until < now]:
+        _nonces.pop(key, None)
+    while len(_nonces) >= MAX_NONCES:
+        _nonces.pop(next(iter(_nonces)))
+    nonce = secrets.token_urlsafe(24)
+    _nonces[nonce] = (accounts.effective_account(), pack_id, int(version), now + NONCE_SECONDS)
+    return nonce
+
+
+def _use_nonce(nonce: str, pack_id: str, version: int) -> bool:
+    import time
+    from core import accounts
+    held = _nonces.pop(nonce, None)
+    return bool(held) and held[3] >= time.time() and held[:3] == (accounts.effective_account(), pack_id, int(version))
+
+
+def _from_the_app(request: Request) -> None:
+    """The cross-site guard the account switcher uses (routes/auth_routes.py _from_the_app), tightened for a choice that
+    changes rights: the app's own pages send X-Kairos-Exact (a custom header another origin cannot add without a CORS
+    grant this app never gives, so a credentialed request from another localhost port is preflighted and refused), an
+    Origin or Referer naming this app's own origin is required, Sec-Fetch-Site must say same-origin when sent, and the
+    body must be JSON. A paired phone signs in with its own token, which no page can attach, so only the JSON rule and the
+    one-time code apply to it."""
+    from urllib.parse import urlsplit
+    refuse = HTTPException(status_code=403, detail="Choose an exact match on the card in the Kairos app.")
+    if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
+        raise refuse
+    if phone_device(request) is not None:
+        return
+    if request.headers.get("x-kairos-exact") != "1":
+        raise refuse
+    own = urlsplit(str(request.base_url))
+    said = request.headers.get("origin") or request.headers.get("referer") or ""
+    parts = urlsplit(said)
+    if not said or (parts.scheme, parts.netloc) != (own.scheme, own.netloc):
+        raise refuse
+    if request.headers.get("sec-fetch-site") not in (None, "same-origin"):
+        raise refuse
 
 
 def _call(fn, *args, **kwargs):
@@ -65,7 +119,10 @@ def _public(meta):
     for v in meta["versions"]:
         ready = bool(v.get("sample") and v["sample"].get("status") == "ready")
         if v.get("exact_request"):
-            v = {**v, "exact_request": {k: x for k, x in v["exact_request"].items() if k != "designs"}}
+            request_ = {k: x for k, x in v["exact_request"].items() if k != "designs"}
+            if request_.get("status") == "pending":
+                request_["nonce"] = _issue_nonce(meta["id"], v["version"])
+            v = {**v, "exact_request": request_}
         versions.append({**v, "sample_url": f"{base}/{v['version']}/sample.mp4" if ready else None,
                          "sheet_url": f"{base}/{v['version']}/sample-sheet.png" if ready else None,
                          "export_url": f"/api/style-packs/{meta['id']}/export?v={v['version']}"})
@@ -217,6 +274,10 @@ def exact_choice(pack_id: str, version: int, body: ExactChoiceBody, request: Req
     from core import cli_access
     if request.headers.get(cli_access.HEADER):
         raise HTTPException(403, "Choose an exact match in the Kairos app.")
+    _from_the_app(request)
+    _call(style_pack_store.get, pack_id)                 # another account's pack is not found before anything else
+    if not _use_nonce(body.nonce, pack_id, version):
+        raise HTTPException(409, "This choice has expired. Reload the style and choose again.")
     surface = "phone" if phone_device(request) is not None else "desktop"
     return _public(_call(style_pack_store.decide_exact, pack_id, version, body.choice, user, surface))
 

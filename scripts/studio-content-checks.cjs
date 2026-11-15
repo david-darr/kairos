@@ -333,7 +333,7 @@ async function serve(req, res) {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       let raw = ''; for await (const chunk of req) raw += chunk;
       body = (req.headers['content-type'] || '').startsWith('multipart/form-data') ? { multipart: raw.includes('kairos.style-pack') } : raw ? JSON.parse(raw) : {};
-      writes.push({ path: p, method: req.method, body });
+      writes.push({ path: p, method: req.method, body, headers: req.headers });
     }
     if (/^\/api\/characters\/[a-f0-9]{12}\/versions\/\d+\/sheet\.png$/.test(p)) { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(PIXEL); return; }
     if (p.startsWith('/api/characters')) { const [status, value] = characters(req.method, p, body); return json(res, value, status); }
@@ -1045,7 +1045,7 @@ app.whenReady().then(async () => {
     // the exact version and the card then names who chose it, where.
     const night = styles.packs.find(x => x.id === 'cccccccccccc'), latestNight = night.versions.at(-1);
     night.origin.reference = { id: 'eeeeeeeeeeee', match: 'inspired', matched: ['palette', 'shot lengths'], notice: false };
-    latestNight.exact_request = { status: 'pending', reference: 'eeeeeeeeeeee', notice: 'A plain note before you use this: matching the characters of another creator this closely can infringe their rights.' };
+    latestNight.exact_request = { status: 'pending', reference: 'eeeeeeeeeeee', nonce: 'n'.repeat(32), notice: 'A plain note before you use this: matching the characters of another creator this closely can infringe their rights.' };
     await pause(1100); await scopeTo('all'); await scopeTo('lib:styles');   // past api()'s 1 s shared GET
     await wait(`!!document.querySelector('[data-exact-choice="${latestNight.version}"]')`);
     const exactCard = await js(`document.querySelector('[data-exact-choice="${latestNight.version}"]').textContent`);
@@ -1056,7 +1056,8 @@ app.whenReady().then(async () => {
     await capture('library-styles-exact-choice'); await labels();
     await click('.sc button', 'Match exactly');
     await wait("!document.querySelector('[data-exact-choice]')");
-    assert.deepEqual(last(`/api/style-packs/cccccccccccc/versions/${latestNight.version}/exact-choice`).body, { choice: 'exact' });
+    assert.deepEqual(last(`/api/style-packs/cccccccccccc/versions/${latestNight.version}/exact-choice`).body, { choice: 'exact', nonce: 'n'.repeat(32) });
+    assert.equal(last(`/api/style-packs/cccccccccccc/versions/${latestNight.version}/exact-choice`).headers['x-kairos-exact'], '1');
     await wait("document.body.innerText.includes('Exact match chosen by david on the desktop')");
     await noOverflow(); await labels();
     assert.ok(!(await bodyText()).includes('—'), 'No em-dashes in the copy');
