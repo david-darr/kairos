@@ -312,6 +312,8 @@ function hair(g, d, spec, geo, view, behind) {
   // The hairline, as a closed region above it: everything from far above down to the line.
   const f = FEATURE_SHIFT[view] * w;
   const line = view === 'back' ? [[-w, ft + h * .78], [w, ft + h * .78]]
+    // An afro in profile: the hairline rises above the ear and over the brow, so the face and ear stay clear.
+    : view === 'side' && style === 'afro' ? [[-w, ft + h * .62], [-w * .42, ft + h * .56], [-w * .2, ft + h * .34], [w * .1, ft + h * .2], [w * .5, ft + h * .14], [w * .8, ft + h * .12]]
     : view === 'side' ? [[-w, ft + h * .76], [-w * .3, ft + h * .7], [-w * .1, ft + h * .52], [w * .02, ft + h * .3], [w * .25, ft + h * .2], [w * .7, ft + h * .16]]
     : style === 'buzz' ? [[-w, ft + h * .38], [-w * .48 + f, ft + h * .34], [f, ft + h * .16], [w * .48 + f, ft + h * .34], [w, ft + h * .38]]
     : style === 'long' || style === 'bun' || style === 'bob' || style === 'ponytail' ? [[-w, ft + h * .6], [-w * .47 + f, ft + h * .42], [-w * .3 + f, ft + h * .22], [f, ft + h * .12], [w * .3 + f, ft + h * .22], [w * .47 + f, ft + h * .42], [w, ft + h * .6]]
@@ -326,7 +328,10 @@ function hair(g, d, spec, geo, view, behind) {
   if (style === 'curly' || style === 'afro') {
     // A ring of curls around the crown (bigger puffs for an afro).
     const puff = style === 'afro' ? w * .17 : w * .13;
-    for (let i = 0; i <= 8; i++) { const a = Math.PI * (1.02 + i * .12); g.moveTo(sx + Math.cos(a) * rx + puff, cy + Math.sin(a) * ry); g.arc(sx + Math.cos(a) * rx, cy + Math.sin(a) * ry, puff, 0, TAU); }
+    for (let i = 0; i <= 8; i++) {
+      const a = Math.PI * (1.02 + i * .12);
+      if (style === 'afro' && view === 'side' && Math.cos(a) > .3) continue;     // no curl over the brow in profile
+      g.moveTo(sx + Math.cos(a) * rx + puff, cy + Math.sin(a) * ry); g.arc(sx + Math.cos(a) * rx, cy + Math.sin(a) * ry, puff, 0, TAU); }
   }
   g.fill();
   if (d.o > 0) { g.lineWidth = d.o; g.strokeStyle = shade(colour, .6); g.stroke(); }
