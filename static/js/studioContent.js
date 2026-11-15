@@ -1,4 +1,4 @@
-import { api, el, toast, confirmDialog, openPanelDialog } from './api.js';
+import { api, el, toast, confirmDialog, openPanelDialog, clearSharedReads } from './api.js';
 import { group, row, pill, note, empty, hueFor } from './settingsKit.js';
 import * as M from './studioContentModel.js';
 import { libraryShareButton } from './libraryShare.js';
@@ -1327,12 +1327,12 @@ export async function mountContent(host, { signal, openVideos } = {}) {
       // An exact match waits for the person's own click here (or in the iPhone app); no tool or chat message makes one.
       for (const v of M.exactRequests(pack)) {
         const choose = choice => async () => {
-          // The card's own one-time code and the app's header (the server refuses the choice from anywhere else).
-          try {
-            await api(`${STYLES}/${pack.id}/versions/${v.version}/exact-choice`, { method: 'POST', toast: false,
-              headers: { 'Content-Type': 'application/json', 'X-Kairos-Exact': '1' }, body: JSON.stringify({ choice, nonce: v.exact_request.nonce }) });
-          }
-          catch (error) { toast(M.loadFailure(error)); return; }
+          // The desktop shell makes the choice (electron/exact-choice.js: its own prompt, its own secret); a web page cannot.
+          const shell = window.jarvis?.styleExact;
+          if (!shell) { toast('Choose an exact match in the Kairos desktop app or the iPhone app.'); return; }
+          const done = await shell.choose({ pack_id: pack.id, version: v.version, choice, nonce: v.exact_request.nonce });
+          if (!done?.ok) { if (!done?.cancelled) toast(done?.message || 'That did not work.'); return; }
+          clearSharedReads();   // the shell changed the pack outside api(), so the next read must not reuse a cached one
           toast(choice === 'exact' ? 'Exact match made as a new draft version.' : 'Kept original.'); await reload();
         };
         rows.push(row({ title: `Exact match of the reference, version ${v.version}: your choice`, stack: true, attrs: { 'data-exact-choice': String(v.version) },

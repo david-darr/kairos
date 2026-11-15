@@ -62,6 +62,7 @@ COOKIE_ONLY = (
     re.compile(r"/api/notch(/.*)?"),  # the desktop notch is the app's own window
     re.compile(r"/api/browse(/.*)?"),  # Browse is the desktop app's own window
     re.compile(r"/api/style-packs/[a-f0-9]{12}/versions/\d+/exact-choice"),  # the person's own choice in the app
+    re.compile(r"/api/style-packs/internal/exact-choice"),  # the desktop shell's own route (its secret)
 )
 # The /api/auth routes a terminal does need, carved back out of the rule above.
 TOKEN_AUTH_ROUTES = {"/api/auth/status", "/api/auth/cli/heartbeat", "/api/auth/cli/session"}

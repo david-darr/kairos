@@ -674,6 +674,9 @@ async function createWindow() {
 // openDirectory dialog instead of openFile, and it returns a path rather
 // than file contents (core/vault.py reads the directory itself).
 require('./bot-approvals').install({ ipcMain, dialog, BrowserWindow, backendUrl: BACKEND_URL, secret: DESKTOP_SECRET, fromAppWindow });
+// An exact match of a reference video: the Studio card asks, this shell prompts natively and sends it with its secret.
+require('./exact-choice').install({ ipcMain, dialog, BrowserWindow, backendUrl: BACKEND_URL, secret: DESKTOP_SECRET,
+  fromAppTopFrame: event => fromAppWindow(event) && event.senderFrame === mainWindow.webContents.mainFrame });
 
 ipcMain.handle("pick-vault-folder", async () => {
   const result = await dialog.showOpenDialog({

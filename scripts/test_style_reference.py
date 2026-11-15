@@ -586,16 +586,29 @@ class ExactChoice(Accounts):
         return next(m for m in store.list_all() if m["name"] == name), ref
 
     APP = {"Origin": "http://testserver", "X-Kairos-Exact": "1"}
+    SECRET = "desktop-secret-for-exact"
+
+    def setUp(self):
+        super().setUp()
+        from routes import bot_approval_routes
+        patcher = patch.object(bot_approval_routes, "DESKTOP_SECRET", self.SECRET)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def nonce(self, client, pack_id, version=1):
         listed = client.get(f"/api/style-packs/{pack_id}").json()
         return next(v for v in listed["versions"] if v["version"] == version)["exact_request"]["nonce"]
 
+    def shell(self, pack_id, choice, version, nonce, headers=None, host="127.0.0.1"):
+        """What the desktop shell's main process sends after its own prompt (electron/exact-choice.js)."""
+        from fastapi.testclient import TestClient
+        return TestClient(kairos.app, client=(host, 5)).post(
+            "/api/style-packs/internal/exact-choice", json={"pack_id": pack_id, "version": version, "choice": choice, "nonce": nonce},
+            headers={"X-Kairos-Desktop": self.SECRET} if headers is None else headers)
+
     def choose(self, client, pack_id, choice, version=1, headers=None, nonce=None):
-        """The card's click as the app sends it: the app's header and origin, JSON, and the card's one-time code."""
-        return client.post(f"/api/style-packs/{pack_id}/versions/{version}/exact-choice",
-                           json={"choice": choice, "nonce": nonce or self.nonce(client, pack_id, version)},
-                           headers=self.APP if headers is None else headers)
+        """The desktop card's click: the person's app reads the card's one-time code, the shell sends the choice."""
+        return self.shell(pack_id, choice, version, nonce or self.nonce(client, pack_id, version), headers)
 
     def test_match_exactly_makes_the_exact_version_and_records_the_grant(self):
         meta, ref = self.requested("Chosen clouds")
@@ -632,33 +645,26 @@ class ExactChoice(Accounts):
         meta, _ = self.requested("Guarded clouds")
         path = f"/api/style-packs/{meta['id']}/versions/1/exact-choice"
         from fastapi.testclient import TestClient
-        self.assertEqual(TestClient(kairos.app).post(path, json={"choice": "exact", "nonce": "x" * 32}, headers=self.APP).status_code, 401,
-                         "nobody signed in")
-        bea = self.client("bea", "second-password-2")
-        self.assertEqual(bea.post(path, json={"choice": "exact", "nonce": "x" * 32}, headers=self.APP).status_code, 404,
-                         "another account cannot see it")
-        from core import cli_access
-        self.assertFalse(cli_access.token_route_allowed(path), "a terminal token never reaches the choice")
+        self.assertEqual(TestClient(kairos.app).post(path, json={"choice": "exact", "nonce": "x" * 32}).status_code, 401, "nobody signed in")
         client = self.client()
-        self.assertEqual(self.choose(client, meta["id"], "exact", headers={**self.APP, cli_access.HEADER: "x"}).status_code, 403)
-        self.assertEqual(client.post(path, json={"choice": "maybe", "nonce": "x" * 32}, headers=self.APP).status_code, 422)
         with self.assertRaises(ValueError):
             store.decide_exact(meta["id"], 1, "exact", "a bot", "routine")
-        # Fourth review (2026-11-14): a page on another origin or port, a request without the app's header, a body that is
-        # not JSON (no preflight), a missing, foreign, reused or expired code: all refused, and the request still waits.
-        import json as _json
+        # Fifth review (2026-11-14): headers are not a person. A client holding the session (the app's own page, the
+        # accounts-enabled terminal, anything with the cookie) cannot grant over HTTP, whatever headers or origin it sends.
+        from core import cli_access
+        self.assertFalse(cli_access.token_route_allowed(path), "a terminal token never reaches the choice")
+        for headers in (self.APP, {**self.APP, "Origin": "http://localhost:9999"}, {}, {cli_access.HEADER: "x"}):
+            r = client.post(path, json={"choice": "exact", "nonce": self.nonce(client, meta["id"])}, headers=headers)
+            self.assertEqual(r.status_code, 403, headers)
+        # The desktop's way in is the shell's own secret: without it, with a wrong one, with a model's tool token, or from
+        # another computer, nothing happens.
+        nonce = self.nonce(client, meta["id"])
+        self.assertEqual(self.shell(meta["id"], "exact", 1, nonce, headers={}).status_code, 404)
+        self.assertEqual(self.shell(meta["id"], "exact", 1, nonce, headers={"X-Kairos-Desktop": "wrong"}).status_code, 404)
+        self.assertEqual(self.shell(meta["id"], "exact", 1, nonce, headers={"X-Kairos-Desktop": self.SECRET, "X-JARVIS-Tool-Token": "t"}).status_code, 403)
+        self.assertEqual(self.shell(meta["id"], "exact", 1, nonce, host="10.1.1.1").status_code, 403)
+        # Codes: another pack's, an expired one, a reused one.
         from routes import style_pack_routes
-        forged = (("no app header", {"Origin": "http://testserver"}, "json"),
-                  ("another localhost port", {**self.APP, "Origin": "http://localhost:9999"}, "json"),
-                  ("no origin at all", {"X-Kairos-Exact": "1"}, "json"),
-                  ("a cross-site fetch", {**self.APP, "Sec-Fetch-Site": "same-site"}, "json"),
-                  ("text/plain, no preflight", {**self.APP, "Content-Type": "text/plain"}, "text"))
-        for label, headers, kind in forged:
-            nonce = self.nonce(client, meta["id"])
-            body = {"choice": "exact", "nonce": nonce}
-            r = client.post(path, json=body, headers=headers) if kind == "json" else client.post(path, content=_json.dumps(body), headers=headers)
-            # A body that is not JSON is refused before the handler (FastAPI does not read it as JSON) or by the guard.
-            self.assertIn(r.status_code, (403, 422) if kind == "text" else (403,), label)
         other, _ = self.requested("Other guarded clouds")
         self.assertEqual(self.choose(client, meta["id"], "exact", nonce=self.nonce(client, other["id"])).status_code, 409, "another pack's code")
         old = self.nonce(client, meta["id"])
@@ -667,14 +673,17 @@ class ExactChoice(Accounts):
         with patch.object(_time, "time", return_value=later):
             self.assertEqual(self.choose(client, meta["id"], "exact", nonce=old).status_code, 409, "an expired code")
         self.assertEqual(store.pending_exact(store.get(meta["id"]))[0]["status"], "pending", "still waiting for the person")
-        # The paired iPhone app signs in with its own token (no page can attach it): JSON and the card's code are enough,
-        # and the grant is recorded as the phone.
+        # A code issued to one account's person cannot be used in another's (the shell acts as whoever the code was for).
+        bea = self.client("bea", "second-password-2")
+        self.assertEqual(bea.get(f"/api/style-packs/{meta['id']}").status_code, 404, "another account cannot see it")
+        # The paired iPhone app signs in with its own token (no page, terminal or tool holds it): JSON and the card's code,
+        # recorded as the phone; the code is used once.
         nonce = self.nonce(client, meta["id"])
         with patch.object(style_pack_routes, "phone_device", return_value={"id": "phone-1"}):
             r = client.post(path, json={"choice": "exact", "nonce": nonce})
-        self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(client.post(path, json={"choice": "exact", "nonce": nonce}).status_code, 409, "used once")
         self.assertEqual(store.get(meta["id"])["origin"]["exact_grants"][0]["surface"], "phone")
-        self.assertEqual(client.post(path, json={"choice": "exact", "nonce": nonce}, headers=self.APP).status_code, 409, "used once")
 
     def test_the_exact_version_is_made_from_the_chosen_version_itself(self):
         # Fourth review (2026-11-14): a bot's later version does not leak into the exact one, and only the newest request

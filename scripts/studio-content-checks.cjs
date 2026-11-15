@@ -1054,10 +1054,17 @@ app.whenReady().then(async () => {
     assert.ok((await bodyText()).includes('Inspired by it, with original characters. Matched: palette, shot lengths.'));
     await js(`document.querySelector('[data-exact-choice="${latestNight.version}"]').scrollIntoView({ block: 'center' })`); await pause(150);
     await capture('library-styles-exact-choice'); await labels();
+    // The card hands the choice to the desktop shell (electron/exact-choice.js), never to an HTTP route; here a stand-in
+    // shell records the request and answers as main would after its own prompt.
+    await js(`window.__exactAsked = []; window.jarvis = { ...(window.jarvis || {}), styleExact: { choose: async request => {
+      window.__exactAsked.push(request); await fetch('/api/style-packs/' + request.pack_id + '/versions/' + request.version + '/exact-choice',
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ choice: request.choice, nonce: request.nonce }) });
+      return { ok: true }; } } }; true`);
     await click('.sc button', 'Match exactly');
     await wait("!document.querySelector('[data-exact-choice]')");
     assert.deepEqual(last(`/api/style-packs/cccccccccccc/versions/${latestNight.version}/exact-choice`).body, { choice: 'exact', nonce: 'n'.repeat(32) });
-    assert.equal(last(`/api/style-packs/cccccccccccc/versions/${latestNight.version}/exact-choice`).headers['x-kairos-exact'], '1');
+    assert.deepEqual(await js('window.__exactAsked'), [{ pack_id: 'cccccccccccc', version: latestNight.version, choice: 'exact', nonce: 'n'.repeat(32) }],
+      'the card asks the desktop shell, with its one-time code');
     await wait("document.body.innerText.includes('Exact match chosen by david on the desktop')");
     await noOverflow(); await labels();
     assert.ok(!(await bodyText()).includes('—'), 'No em-dashes in the copy');

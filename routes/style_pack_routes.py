@@ -47,57 +47,37 @@ class ExactChoiceBody(Body):
     nonce: str = Field(min_length=20, max_length=80)
 
 
-# The exact-match card's one-time codes (fourth review, 2026-11-14): issued with each pending request when the app reads the
-# pack (a page on another site or port cannot read that answer), bound to the account, pack and version, valid for
-# NONCE_SECONDS and used once. In memory: a restart or a reload simply issues new ones.
+# The exact-match card's one-time codes: issued with each pending request when the person's app reads the pack, bound to
+# the account, the person, the pack and the version, valid for NONCE_SECONDS and used once. In memory: a restart or a reload
+# simply issues new ones. A code alone grants nothing (fifth review, 2026-11-14): the desktop's choice reaches the backend
+# only through the Electron main process with its per-launch secret (exact_choice_desktop below), and the HTTP route takes
+# only a paired phone's own token.
 NONCE_SECONDS = 600
 MAX_NONCES = 500
-_nonces: dict[str, tuple[str, str, int, float]] = {}
+_nonces: dict[str, tuple[str, str, str, int, float]] = {}
 
 
-def _issue_nonce(pack_id: str, version: int) -> str:
+def _issue_nonce(pack_id: str, version: int, user: str) -> str:
     import secrets
     import time
     from core import accounts
     now = time.time()
-    for key in [k for k, (_, _, _, until) in _nonces.items() if until < now]:
+    for key in [k for k, held in _nonces.items() if held[4] < now]:
         _nonces.pop(key, None)
     while len(_nonces) >= MAX_NONCES:
         _nonces.pop(next(iter(_nonces)))
     nonce = secrets.token_urlsafe(24)
-    _nonces[nonce] = (accounts.effective_account(), pack_id, int(version), now + NONCE_SECONDS)
+    _nonces[nonce] = (accounts.effective_account(), str(user), pack_id, int(version), now + NONCE_SECONDS)
     return nonce
 
 
-def _use_nonce(nonce: str, pack_id: str, version: int) -> bool:
+def _take_nonce(nonce: str, pack_id: str, version: int):
+    """(account, person) a live code was issued to for this pack and version, used up now; None otherwise."""
     import time
-    from core import accounts
     held = _nonces.pop(nonce, None)
-    return bool(held) and held[3] >= time.time() and held[:3] == (accounts.effective_account(), pack_id, int(version))
-
-
-def _from_the_app(request: Request) -> None:
-    """The cross-site guard the account switcher uses (routes/auth_routes.py _from_the_app), tightened for a choice that
-    changes rights: the app's own pages send X-Kairos-Exact (a custom header another origin cannot add without a CORS
-    grant this app never gives, so a credentialed request from another localhost port is preflighted and refused), an
-    Origin or Referer naming this app's own origin is required, Sec-Fetch-Site must say same-origin when sent, and the
-    body must be JSON. A paired phone signs in with its own token, which no page can attach, so only the JSON rule and the
-    one-time code apply to it."""
-    from urllib.parse import urlsplit
-    refuse = HTTPException(status_code=403, detail="Choose an exact match on the card in the Kairos app.")
-    if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
-        raise refuse
-    if phone_device(request) is not None:
-        return
-    if request.headers.get("x-kairos-exact") != "1":
-        raise refuse
-    own = urlsplit(str(request.base_url))
-    said = request.headers.get("origin") or request.headers.get("referer") or ""
-    parts = urlsplit(said)
-    if not said or (parts.scheme, parts.netloc) != (own.scheme, own.netloc):
-        raise refuse
-    if request.headers.get("sec-fetch-site") not in (None, "same-origin"):
-        raise refuse
+    if not held or held[4] < time.time() or held[2:4] != (pack_id, int(version)):
+        return None
+    return held[0], held[1]
 
 
 def _call(fn, *args, **kwargs):
@@ -111,7 +91,7 @@ def _call(fn, *args, **kwargs):
         raise HTTPException(422, str(error)) from None
 
 
-def _public(meta):
+def _public(meta, user: str | None = None):
     out = {k: v for k, v in meta.items() if k not in ("notified", "step")}
     out["approved_version"] = style_pack_store.approved_version(meta)
     base = f"/api/style-packs/{meta['id']}/versions"
@@ -120,8 +100,8 @@ def _public(meta):
         ready = bool(v.get("sample") and v["sample"].get("status") == "ready")
         if v.get("exact_request"):
             request_ = {k: x for k, x in v["exact_request"].items() if k != "designs"}
-            if request_.get("status") == "pending":
-                request_["nonce"] = _issue_nonce(meta["id"], v["version"])
+            if request_.get("status") == "pending" and user:
+                request_["nonce"] = _issue_nonce(meta["id"], v["version"], user)
             v = {**v, "exact_request": request_}
         versions.append({**v, "sample_url": f"{base}/{v['version']}/sample.mp4" if ready else None,
                          "sheet_url": f"{base}/{v['version']}/sample-sheet.png" if ready else None,
@@ -136,7 +116,7 @@ def _public(meta):
 
 @router.get("")
 def list_packs(user: str = Depends(require_user)):
-    return {"packs": [_public(m) for m in style_pack_store.list_all()],
+    return {"packs": [_public(m, user) for m in style_pack_store.list_all()],
             "built_in": [{"id": k, **v} for k, v in style_packs.BUILT_IN.items()],
             "available": [{"id": p["id"], "name": p["name"]} for p in [{"id": k, **v} for k, v in style_packs.all_packs().items()]
                           if p["available"]],
@@ -205,7 +185,7 @@ async def import_pack(request: Request, user: str = Depends(require_user)):
 
 @router.get("/{pack_id}")
 def get_pack(pack_id: str, user: str = Depends(require_user)):
-    return _public(_call(style_pack_store.get, pack_id))
+    return _public(_call(style_pack_store.get, pack_id), user)
 
 
 @router.get("/{pack_id}/versions/{version}")
@@ -268,18 +248,47 @@ def sample_sheet(pack_id: str, version: int, user: str = Depends(require_user)):
 
 @router.post("/{pack_id}/versions/{version}/exact-choice")
 def exact_choice(pack_id: str, version: int, body: ExactChoiceBody, request: Request, user: str = Depends(require_user)):
-    """The person's own choice on an exact match of a reference (third review, 2026-11-14): their click on the card in
-    Studio, or in the paired iPhone app (its device token). A terminal token cannot reach this route
-    (core/cli_access.COOKIE_ONLY), and no tool, bot, team or routine has another way to make an exact match."""
-    from core import cli_access
-    if request.headers.get(cli_access.HEADER):
-        raise HTTPException(403, "Choose an exact match in the Kairos app.")
-    _from_the_app(request)
+    """The person's choice on an exact match, from the paired iPhone app (its own device token, which no page, terminal or
+    tool holds) with the card's one-time code. A desktop choice never comes this way (fifth review, 2026-11-14): headers
+    prove where a request came from, not that a person clicked, and the CLI holds an ordinary session; the desktop card
+    goes through the app's main process (exact_choice_desktop)."""
+    if phone_device(request) is None:
+        raise HTTPException(403, "Choose an exact match on the card in the Kairos desktop app or the iPhone app.")
+    if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
+        raise HTTPException(403, "Choose an exact match on the card in the Kairos app.")
     _call(style_pack_store.get, pack_id)                 # another account's pack is not found before anything else
-    if not _use_nonce(body.nonce, pack_id, version):
+    from core import accounts
+    held = _take_nonce(body.nonce, pack_id, version)
+    if held is None or held != (accounts.effective_account(), user):
         raise HTTPException(409, "This choice has expired. Reload the style and choose again.")
-    surface = "phone" if phone_device(request) is not None else "desktop"
-    return _public(_call(style_pack_store.decide_exact, pack_id, version, body.choice, user, surface))
+    return _public(_call(style_pack_store.decide_exact, pack_id, version, body.choice, user, "phone"))
+
+
+class DesktopExactBody(Body):
+    pack_id: str = Field(pattern="^[a-f0-9]{12}$")
+    version: int = Field(ge=1, le=10_000)
+    choice: str = Field(pattern="^(exact|original)$")
+    nonce: str = Field(min_length=20, max_length=80)
+
+
+def _desktop_only(request: Request) -> None:
+    """The desktop shell's own secret, made at its launch and given only to this backend at start (the bot approvals'
+    check, routes/bot_approval_routes.py): no page, terminal or tool holds it."""
+    from routes import bot_approval_routes
+    bot_approval_routes._desktop_only(request)
+
+
+@router.post("/internal/exact-choice", dependencies=[Depends(_desktop_only)])
+def exact_choice_desktop(body: DesktopExactBody):
+    """The desktop card's click, sent by the Electron main process (electron/exact-choice.js) after its own native prompt.
+    The one-time code says whose card it was; the choice is made in that account, as that person."""
+    from core import accounts
+    held = _take_nonce(body.nonce, body.pack_id, body.version)
+    if held is None:
+        raise HTTPException(409, "This choice has expired. Reload the style and choose again.")
+    account, user = held
+    with accounts.as_account(account):
+        return _public(_call(style_pack_store.decide_exact, body.pack_id, body.version, body.choice, user, "desktop"))
 
 
 @router.post("/{pack_id}/versions/{version}/approve")

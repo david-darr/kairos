@@ -105,6 +105,9 @@ contextBridge.exposeInMainWorld("jarvis", {
   // Raising a bot's approval level: the desktop shell asks you in its own prompt (electron/bot-approvals.js).
   botApprovals: { elevate: request => ipcRenderer.invoke("bot-approvals:elevate", request) },
 
+  // An exact match of a reference video: the desktop shell prompts and sends the choice itself (electron/exact-choice.js).
+  styleExact: { choose: request => ipcRenderer.invoke("style-packs:exact-choice", request) },
+
   // Browse (Kairos Browser Phase 1). Controls and metadata only, like the
   // side browser below, except sharePage, which Ask Kairos calls only when
   // the person sends with "Share this page" ticked. Main checks the sender
