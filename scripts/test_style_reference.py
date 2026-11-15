@@ -752,6 +752,24 @@ class ExactChoice(Accounts):
         with self.assertRaisesRegex(ValueError, "names:"):
             store.new_version(copy_meta["id"], {"name": "Zorblat copy"})
 
+    def test_no_reference_protection_is_dropped(self):
+        # Fifth review (2026-11-14): a pack carrying more than 20 references keeps every one's protection, through a
+        # duplicate and its later versions.
+        ref, _ = self.reference()
+        base = sr.get(ref)
+        ids = []
+        for n in range(25):
+            report = json.loads(json.dumps(base))
+            report["audio"]["speech"]["transcript"] = f"Welcome to Brandname{chr(97 + n)}x and friends."
+            ids.append(sr.save(report, [], b"")["id"])
+        made = store.create(store.default_cast(store.validate({"name": "Many references", "base": "flat-2d", "look": {"outline": 0}}), by="t"),
+                            origin={"kind": "duplicate", "references": ids})
+        self.assertEqual(made["origin"]["references"], ids)
+        copy_meta = store.duplicate(made["id"], name="Many copy")
+        self.assertEqual(set(ids) <= set(copy_meta["origin"]["references"]), True)
+        with self.assertRaisesRegex(ValueError, "names:"):
+            store.new_version(copy_meta["id"], {"name": "Brandnameyx clouds"})          # the 25th reference's name
+
     def test_a_bot_run_only_requests(self):
         ref, _ = self.reference()
         from services.agent_service import agent_service

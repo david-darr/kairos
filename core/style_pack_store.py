@@ -554,7 +554,8 @@ def create(data: dict, by: str = "", note: str = "", origin: dict | None = None)
     record = reference_record(origin_in.get("reference"))
     if record:
         origin["reference"] = record
-    carried = [i for i in origin_in.get("references") or [] if isinstance(i, str) and PACK_ID.fullmatch(i)][:20]
+    # Every carried reference is kept (fifth review, 2026-11-14): dropping any would drop its protections.
+    carried = list(dict.fromkeys(i for i in origin_in.get("references") or [] if isinstance(i, str) and PACK_ID.fullmatch(i)))
     if carried:
         origin["references"] = carried
     check_protected(protected_names(reference_ids({"origin": origin})), data)
