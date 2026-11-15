@@ -130,7 +130,7 @@ class TranscriptTests(unittest.IsolatedAsyncioTestCase):
         app = FastAPI(); app.include_router(chat_routes.router)
         app.dependency_overrides[middleware.require_user] = lambda: SINGLE_USER
 
-        async def stream_message(*args, **kwargs):   # the route also says from_person
+        async def stream_message(*args):
             items, _ = await self.stream(bool((session_manager.get_session(self.id) or {}).get('forge')))
             for item in items:
                 yield item

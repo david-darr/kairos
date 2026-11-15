@@ -69,8 +69,6 @@ def append_accepted(sid: str, payload: dict, parent_id=_UNSET) -> int:
     if payload.get("goal_step"):
         extra["goal_step"] = payload["goal_step"]
         extra["goal_root"] = payload.get("goal_root")
-    elif payload.get("by_hand") is True or payload.get("from_phone") is True:
-        extra["from_person"] = True      # the person sent it from the desktop or their phone (not a goal step or setup)
     if parent_id is not _UNSET:
         extra["parent_id"] = parent_id
     return session_manager.append_message(sid, "user", payload["text"], extra=extra)

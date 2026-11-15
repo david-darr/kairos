@@ -158,7 +158,7 @@ async def send_chat_message(body: ChatRequest, user: str = Depends(require_user)
     except ValueError as error:
         raise HTTPException(422, str(error))
     reply = await chat_service.send_message(body.session_id, body.message, body.attachment_ids, is_admin,
-                                            reference_context, chat_references.metadata(body.references), from_person=True)
+                                            reference_context, chat_references.metadata(body.references))
     return ChatResponse(reply=reply)
 
 
@@ -179,8 +179,7 @@ async def stream_chat_message(body: ChatRequest, user: str = Depends(require_use
     async def event_source():
         try:
             async for item in chat_service.stream_message(body.session_id, body.message, body.attachment_ids, is_admin,
-                                                          reference_context, chat_references.metadata(body.references),
-                                                          from_person=True):
+                                                          reference_context, chat_references.metadata(body.references)):
                 # A dict is a typed event - today, a permission request raised
                 # while the reply was being produced. Text stays exactly as it
                 # was, so nothing about the existing protocol changes.
@@ -245,8 +244,7 @@ async def start_live_chat(body: ChatRequest, request: Request, user: str = Depen
         raise HTTPException(422, str(error))
     return chat_live.start(body.session_id, body.message, body.attachment_ids, is_admin,
                            context, chat_references.metadata(body.references), user=user, request_id=body.request_id,
-                           from_phone=phone_device(request) is not None, by_hand=phone_device(request) is None,
-                           from_person=True)
+                           from_phone=phone_device(request) is not None, by_hand=phone_device(request) is None)
 
 
 async def _start_bot_turn(body: ChatRequest, session: dict, user: str, is_admin: bool, *, from_phone: bool = False) -> dict:
