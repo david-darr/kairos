@@ -516,6 +516,22 @@ class Proposing(Accounts):
         spec = store.spec(next(m for m in store.list_all() if m["name"] == "Our clouds")["id"], 1)
         self.assertNotIn("Glimmerverse", spec["director_brief"])
         self.assertIn("[a name from the reference]", spec["director_brief"])
+        # Second review (2026-11-14): the pack is checked as it will be saved. An existing character given in characters,
+        # and a pack update that leaves out the name, cannot keep a name from the reference.
+        zorblat = cs.create(cs.starter_flat("round", name="Zorblat"))
+        out = self.call("style_propose", {"brief": "Like this.", "reference": ref, "name": "Our clouds again",
+                                          "characters": [{"character": zorblat["id"], "version": 1}], "base": "flat-2d"})
+        self.assertTrue(out.startswith("Not run: names: the style's a character's name carries zorblat"), out)
+        old = store.create(store.default_cast(store.validate({"name": "Glimmerverse facts", "base": "flat-2d", "look": {"outline": 0},
+                                                              "director_brief": "Facts."}), by="test"))
+        for args in ({"pack_id": old["id"], "summary": "Calmer."}, {"duplicate_of": old["id"], "summary": "Calmer."}):
+            before = len(store.list_all())
+            out = self.call("style_propose", {"reference": ref, **args})
+            self.assertTrue(out.startswith("Not run: names: the style's name carries glimmerverse"), out)
+            self.assertEqual(len(store.list_all()), before, "nothing is made")
+        self.assertEqual(len(store.get(old["id"])["versions"]), 1)
+        out = self.call("style_propose", {"reference": ref, "pack_id": old["id"], "name": "Our facts", "summary": "Calmer."})
+        self.assertIn("Version 2 is a draft", out)
 
     def test_the_tools_ask_like_the_other_style_tools(self):
         spec = tool_registry._REGISTRY["style_reference"]

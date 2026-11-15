@@ -261,7 +261,29 @@ def from_reference(reference_id, fields: dict, brief: str, designs, match: str =
     brief = (brief + "\n\nFrom the reference video (measured by Kairos; " + ("matched as closely as the kits draw" if match == "exact"
              else "inspired by it, with original characters") + "):\n" + style_reference.measured_text(report))[:style_pack_store.BRIEF_LIMIT]
     record = {"id": report["id"], "match": match, "matched": matched, "notice": match == "exact"}
-    return _under(measured, fields), brief, ref_limits, record
+    return _under(measured, fields), brief, ref_limits, record, names
+
+
+def check_final(names, data, characters=True) -> None:
+    """Refuse a pack, as it will be saved, that carries a name from the reference (second review, 2026-11-14): its name,
+    summary and director brief, and the name of every character in its cast, the ones it already had included. Checked on
+    the merged pack, so an update that leaves a field out cannot keep a forbidden value."""
+    from core import style_reference
+    if not names:
+        return
+    fields = [("name", data.get("name")), ("summary", data.get("summary")), ("director brief", data.get("director_brief"))]
+    if characters:
+        for entry in data.get("characters") or []:
+            try:
+                fields.append(("a character's name", character_store.spec(entry["character"], entry["version"])["name"]))
+            except LookupError:
+                continue
+    for label, text in fields:
+        taken = style_reference.carried_over([text], names)
+        if taken:
+            raise ValueError(f"names: the style's {label} carries " + ", ".join(taken) + " from the reference (its speech, file "
+                             "name or on-screen text); give it our own words" + (", or a new brief" if label == "director brief"
+                                                                                  else "") + ".")
 
 
 def propose(fields: dict, brief: str = "", designs=None, reported=None, pack_id=None, duplicate_of=None, note: str = "",
@@ -273,9 +295,9 @@ def propose(fields: dict, brief: str = "", designs=None, reported=None, pack_id=
     Returns (the pack's meta, what no kit can draw). Never approves."""
     brief = (brief or "").strip()
     fields = {k: v for k, v in (fields or {}).items() if k in FIELDS}
-    record, extra, asked_for = None, [], brief
+    record, extra, asked_for, names = None, [], brief, set()
     if reference:
-        fields, brief, extra, record = from_reference(reference, fields, brief, designs, match, seen_text)
+        fields, brief, extra, record, names = from_reference(reference, fields, brief, designs, match, seen_text)
     found = list(dict.fromkeys(limits(asked_for, reported) + extra))[:10]
     cast = cast_designs(designs)
 
@@ -289,12 +311,21 @@ def propose(fields: dict, brief: str = "", designs=None, reported=None, pack_id=
     if pack_id:
         meta = style_pack_store.get(pack_id)
         current = style_pack_store.spec(pack_id, style_pack_store.latest(meta)["version"])
-        changes = with_cast({**fields, **({"director_brief": brief} if brief else {})}, current)
+        base = {**fields, **({"director_brief": brief} if brief else {})}
+        # The pack as it will be saved is checked before any character is made (a new cast is checked as designs).
+        check_final(names, style_pack_store.merged(current, base), characters=not cast)
+        changes = with_cast(base, current)
         meta = style_pack_store.new_version(pack_id, changes, by=by, note=note, reference=record)
     elif duplicate_of:
-        meta = style_pack_store.duplicate(duplicate_of, name=fields.pop("name", ""), by=by)
+        source = style_pack_store.get(duplicate_of)
+        source_spec = style_pack_store.spec(duplicate_of, style_pack_store.latest(source)["version"])
+        name = fields.pop("name", "")
+        base = {**fields, **({"director_brief": brief} if brief else {})}
+        check_final(names, style_pack_store.merged(source_spec, {**base, "name": (name or f"{source_spec['name'][:52]} copy").strip()}),
+                    characters=not cast)
+        meta = style_pack_store.duplicate(duplicate_of, name=name, by=by)
         current = style_pack_store.spec(meta["id"], 1)
-        changes = with_cast({**fields, **({"director_brief": brief} if brief else {})}, current)
+        changes = with_cast(base, current)
         if changes:
             meta = style_pack_store.new_version(meta["id"], changes, by=by, note=note, reference=record)
     else:
@@ -307,8 +338,11 @@ def propose(fields: dict, brief: str = "", designs=None, reported=None, pack_id=
             fields.setdefault("base", "flat-2d")
             if fields["base"] == "flat-2d":
                 fields["look"] = {"outline": 0, **(fields.get("look") or {})}
-        data = make_cast(from_fields(brief, fields), cast, by)
+        draft = from_fields(brief, fields)
+        check_final(names, draft, characters=not cast)
+        data = make_cast(draft, cast, by)
         data = style_pack_store.default_cast(data, by=by)
+        check_final(names, data)
         origin = {"kind": "reference" if record else "brief", "from": by, "brief": brief, "cannot_match": found}
         if record:
             origin["reference"] = record
