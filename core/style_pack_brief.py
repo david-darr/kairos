@@ -233,7 +233,11 @@ def _under(measured: dict, given: dict) -> dict:
 def _scrub(text: str, names) -> str:
     """The text with the reference's own names taken out."""
     for name in sorted(names, key=len, reverse=True):
-        text = re.sub(r"\b" + re.escape(name) + r"\b", "[a name from the reference]", text, flags=re.I)
+        if name.startswith("="):            # a short capitals mark: only as written
+            text = re.sub(r"(?<![A-Za-z0-9])" + re.escape(name[1:]) + r"(?![A-Za-z0-9])", "[a name from the reference]", text)
+        else:
+            pattern = r"\s+".join(re.escape(part) for part in name.split())
+            text = re.sub(r"(?<![A-Za-z0-9])" + pattern + r"(?![A-Za-z0-9])", "[a name from the reference]", text, flags=re.I)
     return text
 
 

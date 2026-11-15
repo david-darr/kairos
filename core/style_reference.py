@@ -950,14 +950,29 @@ def names_in(report, seen=None) -> set[str]:
     stem = Path(str((report.get("source") or {}).get("name") or "")).stem
     out |= {_word(w) for w in re.findall(r"[A-Za-z][A-Za-z0-9']{2,}", stem) if w.lower() not in _COMMON}
     out = {w for w in out if len(w) >= 3}
-    # On-screen marks the model read are protected whatever their length (security review, 2026-11-14: "HP" is a mark):
-    # each word of one, and the whole mark as a phrase.
     for item in seen or []:
         if isinstance(item, str):
-            tokens = [_word(w) for w in _TOKEN.findall(item)]
-            out |= {w for w in tokens if w and w not in _COMMON}
-            if len(tokens) > 1:
-                out.add(" ".join(tokens))
+            out |= mark_names(item)
+    return out
+
+
+def mark_names(item: str) -> set[str]:
+    """What protects one on-screen mark the model read (second review, 2026-11-14): the mark as given, with no common-word
+    filter. A short all-capitals mark ("IT", "US", "HP") is matched case-sensitively as a whole word ("=IT"), so the word
+    "it" stays usable; any other single word as a whole word in any case; a mark of several words as the whole phrase, and
+    each of its distinctive words (three letters or more, or short capitals, and not a common word) on its own."""
+    tokens = _TOKEN.findall(item)
+    caps = lambda w: w.isupper() and len(w) <= 4                     # noqa: E731
+    if not tokens:
+        return set()
+    if len(tokens) == 1:
+        return {"=" + tokens[0] if caps(tokens[0]) else _word(tokens[0])}
+    out = {" ".join(_word(w) for w in tokens)}
+    for w in tokens:
+        if caps(w) and w.lower() not in _COMMON:     # "Made by Q" protects Q, not the article in "A Channel"
+            out.add("=" + w)
+        elif len(w) >= 3 and w.lower() not in _COMMON:
+            out.add(_word(w))
     return out
 
 
@@ -968,12 +983,19 @@ def carried_over(texts, names) -> list[str]:
     """The reference's own words and marks found in the texts (whole words or whole phrases, any case)."""
     found = []
     for text in texts:
-        tokens = [_word(w) for w in _TOKEN.findall(str(text or ""))]
+        raw = _TOKEN.findall(str(text or ""))
+        tokens = [_word(w) for w in raw]
         joined = " " + " ".join(tokens) + " "
         for name in sorted(names):
-            hit = (" " + name + " ") in joined if " " in name else name in tokens
-            if hit and name not in found:
-                found.append(name)
+            if name.startswith("="):
+                hit = name[1:] in raw                                  # a short capitals mark, case-sensitive
+            elif " " in name:
+                hit = (" " + name + " ") in joined
+            else:
+                hit = name in tokens
+            shown = name[1:] if name.startswith("=") else name
+            if hit and shown not in found:
+                found.append(shown)
     return found
 
 

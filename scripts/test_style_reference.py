@@ -218,11 +218,20 @@ class Report(unittest.TestCase):
         self.assertEqual(sr.carried_over(["Zorblat's Lab", "Our own"], names), ["zorblat"])
         # Security review (2026-11-14): a short on-screen mark is protected too, as a word and as the whole mark.
         marks = sr.names_in({}, ["HP", "Q TV"])
-        self.assertTrue({"hp", "q", "tv", "q tv"} <= marks, marks)
-        self.assertEqual(sr.carried_over(["HP explains clouds"], marks), ["hp"])
+        self.assertTrue({"=HP", "=Q", "=TV", "q tv"} <= marks, marks)
+        self.assertEqual(sr.carried_over(["HP explains clouds"], marks), ["HP"])
         self.assertIn("q tv", sr.carried_over(["The Q TV way"], marks))
         self.assertEqual(sr.carried_over(["Our own clouds"], marks), [])
         self.assertEqual(sr.carried_over(["A calm style by us"], sr.names_in({}, ["A Channel by Q"])), [], "function words name nobody")
+        # Second review (2026-11-14): a mark that is also a common word is protected as given: IT and US as written
+        # (case-sensitive whole words), so "it" and "us" stay usable; a single-word mark like Today in any case.
+        marks = sr.names_in({}, ["IT", "US", "Today", "The Verge"])
+        self.assertTrue({"=IT", "=US", "today", "the verge", "verge"} <= marks, marks)
+        self.assertEqual(sr.carried_over(["IT clouds", "US weather", "Today in clouds", "the verge of rain"], marks),
+                         ["IT", "US", "today", "the verge", "verge"])
+        self.assertEqual(sr.carried_over(["it is calm for us"], marks), [])
+        self.assertNotIn("IT", style_pack_brief._scrub("Like IT, and it.", marks).replace("[a name from the reference]", ""))
+        self.assertIn("and it.", style_pack_brief._scrub("Like IT, and it.", marks))
 
     def test_scorecard(self):
         _, _, report, _, _ = analysed()
