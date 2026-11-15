@@ -113,21 +113,48 @@ def allowed_roots(session_id=None, agent_id=None) -> list[str]:
     return roots
 
 
+def other_accounts_places() -> list[str]:
+    """Every other account's folder and vault: their account folders beside this one's, every listed account's, and the
+    vault each of them chose wherever it is."""
+    from core.vault import chosen_vault_dir
+    me = accounts.effective_account()
+    own = os.path.normcase(os.path.realpath(accounts.account_dir()))
+    places = []
+    parent = os.path.dirname(own)
+    try:
+        places += [os.path.join(parent, name) for name in os.listdir(parent)
+                   if os.path.normcase(os.path.realpath(os.path.join(parent, name))) != own]
+    except OSError:
+        pass
+    try:
+        others = [a for a in accounts.all_accounts() if a != me]
+    except Exception:
+        others = []
+    for account in others:
+        for place in (lambda: accounts.account_dir(account, create=False), lambda: chosen_vault_dir(account)):
+            try:
+                places.append(place())
+            except Exception:
+                continue
+    return [p for p in places if p]
+
+
 def own_data(real: str) -> None:
-    """Refuse a real path in Kairos's data folder outside this account's own folder, vault and uploads, in another
-    account's vault wherever it is, or in a sensitive folder (security review, 2026-11-14)."""
+    """Refuse a real path that is another account's (its folder or its vault, wherever they are), in Kairos's data folder
+    outside this account's own folder, uploads and vault, or in a sensitive folder. These exclusions win over every
+    allowed root (second review, 2026-11-14): a vault or workspace set to the data folder or above it, or even to another
+    account's vault, opens nothing of theirs, and this account's vault counts as its own only when it sits apart from
+    the data folder rather than holding it."""
     from core import attachments, workspace
     from core.constants import DATA_DIR
     from core.vault import chosen_vault_dir
-    mine = [accounts.account_dir(), chosen_vault_dir(), attachments.staging_dir()]
-    if _inside(real, [DATA_DIR]) and not _inside(real, mine):
-        raise ReferenceError("That file is in Kairos's own data, which a reference cannot read.")
-    try:
-        others = [chosen_vault_dir(a) for a in accounts.all_accounts() if a != accounts.effective_account()]
-    except Exception:
-        others = []
-    if any(_inside(real, [v]) and not _inside(real, mine) for v in others if v):
-        raise ReferenceError("That file is in another account's vault.")
+    if any(_inside(real, [place]) for place in other_accounts_places()):
+        raise ReferenceError("That file belongs to another account, which a reference cannot read.")
+    if _inside(real, [DATA_DIR]):
+        vault = chosen_vault_dir()
+        mine = [accounts.account_dir(), attachments.staging_dir()] + ([] if _inside(DATA_DIR, [vault]) else [vault])
+        if not _inside(real, mine):
+            raise ReferenceError("That file is in Kairos's own data, which a reference cannot read.")
     if workspace._is_sensitive_path(real):
         raise ReferenceError("That file is in a sensitive folder.")
 

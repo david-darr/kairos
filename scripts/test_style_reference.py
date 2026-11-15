@@ -308,7 +308,7 @@ class Isolation(Accounts):
             from core.vault import resolve_vault_dir
             theirs = Path(resolve_vault_dir()) / "theirs.mp4"
             shutil.copyfile(analysed()[0], theirs)
-        with self.assertRaisesRegex(sr.ReferenceError, "Kairos's own data"):
+        with self.assertRaisesRegex(sr.ReferenceError, "another account|Kairos's own data"):
             sr.resolve_source(path=str(theirs))
         with self.assertRaisesRegex(sr.ReferenceError, "path"):
             sr.resolve_source(path="clip\x00.mp4")
@@ -350,10 +350,20 @@ class Isolation(Accounts):
             target = staged_file_info(theirs["id"])[0]
         relative = os.path.relpath(target, DATA_DIR)
         with patch("core.session_manager.session_manager.get_session", return_value={"workspace_dir": DATA_DIR}):
-            with self.assertRaisesRegex(sr.ReferenceError, "Kairos's own data"):
+            with self.assertRaisesRegex(sr.ReferenceError, "another account|Kairos's own data"):
                 sr.resolve_source(path=relative, session_id="any")
-            with accounts.as_account(self.bea), self.assertRaisesRegex(sr.ReferenceError, "Kairos's own data|outside your own folders"):
+            with accounts.as_account(self.bea), self.assertRaisesRegex(sr.ReferenceError, "another account|Kairos's own data|outside your own folders"):
                 sr.resolve_source(path=os.path.relpath(Path(DATA_DIR) / "vault" / "x.mp4", DATA_DIR), session_id="any")
+        # Second review (2026-11-14): the exclusions win over every allowed root. An account whose vault is the data folder
+        # itself, or one above it, or another account's vault, still reads nothing of another account's.
+        shutil.copyfile(analysed()[0], Path(target).with_name("plain.mp4"))
+        for vault in (DATA_DIR, str(Path(DATA_DIR).parent), os.path.dirname(target)):
+            with self.subTest(vault=vault), patch("core.vault.chosen_vault_dir", lambda account_id=None, v=vault: v), \
+                    patch("core.vault.resolve_vault_dir", lambda v=vault: v):
+                with self.assertRaisesRegex(sr.ReferenceError, "another account"):
+                    sr.resolve_source(path=target)
+                with self.assertRaisesRegex(sr.ReferenceError, "another account"):
+                    sr.resolve_source(path=str(Path(target).with_name("plain.mp4")))
 
     def test_a_picture_too_large_or_too_thin_is_refused(self):
         # Security review (2026-11-14): a 16x4096 video would make 320x81920 analysis frames; both sides are bounded.
