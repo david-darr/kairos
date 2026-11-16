@@ -91,13 +91,15 @@ def channel():
     return _CHANNEL[key]
 
 
-def video(title, cast=(), style=None, rendered=False):
+def video(title, cast=(), style=None, rendered=False, recorded=True):
     options = {"cast": [{"character": c, "version": 1} for c in cast]} if cast else {}
     if style:
         options["style_pack"] = {"id": style, "version": 1}
     p = video_store.create(title, look="nordic", owner="david", beats=[{"id": "a", "kind": "title", "text": title, "bars": 1}], **options)
     if rendered:
         (video_store._folder(p["id"]) / "renders" / "16-9-v1.mp4").write_bytes(b"x")
+        if recorded:          # what the renderer records when it finishes (video_store.mark_rendered)
+            video_store.mark_rendered(p["id"], p["version"], "16-9-v1.mp4")
     return p
 
 
@@ -323,6 +325,9 @@ class InUse(Accounts):
         with self.assertRaises(trash.InUse):
             trash.delete("character", lone["id"], "david", "desktop")
         (video_store._folder(v["id"]) / "renders" / "16-9-v1.mp4").write_bytes(b"x")
+        with self.assertRaises(trash.InUse):
+            trash.delete("character", lone["id"], "david", "desktop")   # a file without its recorded revision does not count
+        video_store.mark_rendered(v["id"], v["version"], "16-9-v1.mp4")
         trash.delete("character", lone["id"], "david", "desktop")    # a rendered video keeps its files and does not hold it
         self.assertTrue((video_store._folder(v["id"]) / "renders" / "16-9-v1.mp4").is_file())
 
@@ -502,11 +507,11 @@ class Review(Accounts):
         self.assertEqual(len(trash.character_uses(c["id"])), 1, "a file alone, without the record, does not count")
         video_store.mark_rendered(v["id"], 2, "16-9-v2.mp4")
         self.assertEqual(trash.character_uses(c["id"]), [])
-        # A render made before the record existed counts only when it is newer than the latest saved revision.
-        legacy = video(unique("Legacy video"), cast=[c["id"]], rendered=True)
+        # Without a recorded revision the latest one is unrendered, however new the file (second review, 2026-11-16: a
+        # render of revision 1 finishing after revision 2 was saved is newer than it, and shows revision 1).
+        legacy = video(unique("Legacy video"), cast=[c["id"]], rendered=True, recorded=False)
         mp4 = video_store._folder(legacy["id"]) / "renders" / "16-9-v1.mp4"
-        self.assertNotIn(legacy["id"], [u["id"] for u in trash.character_uses(c["id"])])
-        os.utime(mp4, (legacy["updated"] - 60, legacy["updated"] - 60))
+        os.utime(mp4, (legacy["updated"] + 600, legacy["updated"] + 600))
         self.assertIn(legacy["id"], [u["id"] for u in trash.character_uses(c["id"])])
         # The renderer records what it rendered (both finishing paths).
         for name in ("video_render.py", "video_longform.py"):
