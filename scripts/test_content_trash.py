@@ -468,6 +468,27 @@ class Review(Accounts):
         thread.start()
         return thread, out
 
+    def test_purge_rereads_the_record_under_the_lock_and_keeps_an_item_deleted_again(self):
+        t0 = time.time()
+        c = cs.create(cs.starter("round", name=unique("Again")))
+        trash.delete("character", c["id"], "david", "desktop", now=t0)
+        stale = [i for i in trash.list_trash(now=t0 + 31 * DAY) if i["id"] == c["id"]]     # the sweep's list: expired
+        self.assertEqual(stale[0]["days_left"], 0)
+        trash.restore("character", c["id"], "david", "desktop")
+        trash.delete("character", c["id"], "david", "desktop", now=t0 + 31 * DAY)   # deleted again: a fresh 30 days
+        with patch.object(trash, "list_trash", return_value=stale):
+            self.assertEqual(trash.purge_expired(now=t0 + 31 * DAY), [])
+        self.assertTrue((trash.trash_root("character") / c["id"] / "meta.json").is_file(), "the fresh trash folder is kept")
+        # Restored meanwhile: nothing to remove; and a damaged record is never read as old.
+        other = cs.create(cs.starter("round", name=unique("Back")))
+        trash.delete("character", other["id"], "david", "desktop", now=t0)
+        stale = [i for i in trash.list_trash(now=t0 + 31 * DAY) if i["id"] == other["id"]]
+        trash.restore("character", other["id"], "david", "desktop")
+        with patch.object(trash, "list_trash", return_value=stale):
+            self.assertEqual(trash.purge_expired(now=t0 + 31 * DAY), [])
+        cs.get(other["id"])
+        self.assertFalse((cs._folder(other["id"]) / trash.RECORD).exists())
+
     def hold_the_delete(self, kind, item_id, make_reference):
         """Start a delete that holds its locks at the move, try to add a reference meanwhile, then let it finish. The
         reference waits for the delete and is then refused; the item is in the trash."""

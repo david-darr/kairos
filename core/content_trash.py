@@ -349,17 +349,17 @@ def restore(kind, item_id, by: str, surface: str, now: float | None = None) -> d
             meta["renamed_from"] = old
             write_json_atomic(str(src / "meta.json"), meta)
         try:
-            (src / RECORD).unlink()
-        except FileNotFoundError:
-            pass
-        try:
             os.rename(src, dst)
         except OSError as error:
             raise ValueError(f"Kairos could not restore {old} ({error.strerror or error}). Try again.") from None
-    out = {"kind": kind, "id": item_id, "name": new, "renamed": new != old, "renamed_from": old if new != old else None,
-           "restored_with": [], "missing": []}
-    if kind == "style_pack":
-        out.update(_restore_cast(item_id, by, surface, now))
+        try:
+            (dst / RECORD).unlink()            # its deletion stamp goes with it: a later delete writes a new one
+        except FileNotFoundError:
+            pass
+        out = {"kind": kind, "id": item_id, "name": new, "renamed": new != old, "renamed_from": old if new != old else None,
+               "restored_with": [], "missing": []}
+        if kind == "style_pack":
+            out.update(_restore_cast(item_id, by, surface, now))
     out["message"] = _restore_message(out)
     return out
 
@@ -401,20 +401,27 @@ def _restore_message(out) -> str:
 
 
 def purge_expired(now: float | None = None) -> list[dict]:
-    """Remove for good every item of this account that has been in the trash for 30 days or more. Never younger."""
+    """Remove for good every item of this account that has been in the trash for 30 days or more. Never younger: each
+    item is judged again under the content lock and its own lock, from the record in its folder at that moment, so an
+    item restored and deleted again since the list was read is kept."""
     now = _now() if now is None else now
     removed = []
     for item in list_trash(now):
         if now - item["deleted_at"] < RETENTION_SECONDS:
             continue
-        folder = _trash_folder(item["kind"], item["id"])
-        if folder.resolve().parent != trash_root(item["kind"]).resolve():
-            continue
-        try:
-            shutil.rmtree(folder)
-            removed.append(item)
-        except OSError:
-            logger.warning("content trash: could not remove %s %s yet", item["kind"], item["id"])
+        with content_lock.held(), _lock(item["kind"], item["id"]):
+            folder = _trash_folder(item["kind"], item["id"])
+            if not folder.is_dir() or folder.resolve().parent != trash_root(item["kind"]).resolve():
+                continue
+            record = read_json(str(folder / RECORD), None)
+            stamp = record.get("deleted_at") if isinstance(record, dict) and record.get("id") == item["id"] else None
+            if not isinstance(stamp, (int, float)) or isinstance(stamp, bool) or now - stamp < RETENTION_SECONDS:
+                continue
+            try:
+                shutil.rmtree(folder)
+                removed.append(_public({**record, "kind": item["kind"]}, now))
+            except OSError:
+                logger.warning("content trash: could not remove %s %s yet", item["kind"], item["id"])
     return removed
 
 
