@@ -4,8 +4,8 @@ This module is the only way a character (core/character_store.py) or a style pac
 store, so every check lives here and no caller can skip one:
 
 - In-use guard. A style used as a channel's default, by a post not posted yet, by a proposed or accepted port, or by a
-  video project not rendered yet cannot be deleted; nor can a character cast in any version of any style, or in a video
-  project not rendered yet. The refusal (InUse) lists every use. A style's uses can be switched to another style and the
+  video project not rendered yet cannot be deleted; nor can a character cast in any version of any style, in a video
+  project not rendered yet, or picked as a channel's Illustrated Stories mascot. The refusal (InUse) lists every use. A style's uses can be switched to another style and the
   style deleted in one step (switch_and_delete). Rendered videos and posted posts keep their files and do not count.
 - Trash, not removal. Deleting moves the item's whole folder, with one rename, into the account's own trash folder
   (<account>/trash/characters/<id>, <account>/trash/style_packs/<id>): the same account, the same disk, never another
@@ -178,6 +178,11 @@ def character_uses(character_id) -> list[dict]:
             which = "version" if len(versions) == 1 else "versions"
             uses.append({"kind": "style", "id": pack["id"],
                          "label": f"the style \"{pack['name']}\" ({which} {', '.join(map(str, versions))})"})
+    from services.content_studio import studio
+    for c in studio.character_uses(meta["id"]):
+        state = " (archived)" if c["status"] == "archived" else ""
+        uses.append({"kind": "channel", "id": c["id"],
+                     "label": f"the Illustrated Stories mascot of {c['handle']} on {c['platform'].title()}{state}"})
     for project in _videos():
         if any(e.get("character") == meta["id"] for e in project.get("cast") or []) and not _rendered(project):
             uses.append({"kind": "video", "id": project["id"], "label": _video_label(project)})

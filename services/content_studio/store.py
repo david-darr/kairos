@@ -504,6 +504,11 @@ class Store:
                                 "ORDER BY id", (pack_id,)),
         }
 
+    def character_uses(self, character_id):
+        """Channels whose Illustrated Stories mascot is a version of this character (live or archived)."""
+        return self._rows("SELECT id, platform, handle, status, illustrated_mascot FROM channels WHERE illustrated_mascot LIKE ? "
+                          "ORDER BY id", (str(character_id) + ":%",))
+
     def switch_style_pack(self, old, new):
         """Every use of the style pack `old` (style_pack_uses) moves to `new`, in one transaction. Posted posts keep theirs.
         Called only by core/content_trash.switch_and_delete, which checks `new` first."""

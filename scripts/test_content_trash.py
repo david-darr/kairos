@@ -614,6 +614,21 @@ class Review(Accounts):
         self.assertTrue("value" in made or "already has a character" in str(made.get("error")), made)
 
 
+    def test_a_channels_illustrated_mascot_holds_its_character(self):
+        mascot = approved_character(unique("Mascot"))
+        ch = channel()
+        studio.edit_channel(ch["id"], illustrated_mascot=f"{mascot['id']}:1")
+        with self.assertRaises(trash.InUse) as caught:
+            trash.delete("character", mascot["id"], "david", "desktop")
+        self.assertEqual(caught.exception.uses[0]["label"], f"the Illustrated Stories mascot of {ch['handle']} on Youtube")
+        studio.edit_channel(ch["id"], illustrated_mascot="")
+        trash.delete("character", mascot["id"], "david", "desktop")
+        # Picked during the delete: it waits, then is refused.
+        other = approved_character(unique("Mascot race"))
+        from services.content_studio import StudioError
+        self.assertIsInstance(self.hold_the_delete("character", other["id"],
+                                                     lambda: studio.edit_channel(ch["id"], illustrated_mascot=f"{other['id']}:1")), StudioError)
+
 class Isolation(Accounts):
     def test_each_accounts_trash_holds_only_its_own(self):
         mine = cs.create(cs.starter("round", name=unique("Mine")))
