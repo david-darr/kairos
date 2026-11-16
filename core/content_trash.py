@@ -107,12 +107,22 @@ def _videos() -> list[dict]:
 
 
 def _rendered(project) -> bool:
-    """A video counts as rendered once a finished render file exists and no render of it is running."""
+    """The video's latest saved revision itself has a finished render, and no render of it is running. A finished file of
+    an earlier revision does not count: an edit since may cast or style it differently. Renders record the revision they
+    show (video_store.mark_rendered); a render made before that record existed counts only when it is newer than the
+    latest saved revision."""
     from core import video_store
     try:
         renders = video_store._folder(project["id"]) / "renders"
-        done = any(not p.name.endswith(".partial.mp4") for p in renders.glob("*.mp4"))
-    except (LookupError, OSError):
+        stamp = read_json(str(renders / "rendered.json"), None)
+        if isinstance(stamp, dict) and isinstance(stamp.get("versions"), dict):
+            files = stamp["versions"].get(str(project.get("version"))) or []
+            done = any(isinstance(f, str) and "/" not in f and "\\" not in f and f.endswith(".mp4") and not f.endswith(".partial.mp4")
+                       and (renders / f).is_file() for f in files)
+        else:
+            saved = float(project.get("updated") or 0)
+            done = any(not f.name.endswith(".partial.mp4") and f.stat().st_mtime >= saved for f in renders.glob("*.mp4"))
+    except (LookupError, OSError, TypeError, ValueError):
         return False
     if not done:
         return False

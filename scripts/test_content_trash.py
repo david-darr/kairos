@@ -489,6 +489,29 @@ class Review(Accounts):
         cs.get(other["id"])
         self.assertFalse((cs._folder(other["id"]) / trash.RECORD).exists())
 
+    def test_only_a_render_of_the_latest_revision_counts(self):
+        c = approved_character(unique("Revised"))
+        v = video(unique("Revised video"), cast=[c["id"]], rendered=True)
+        video_store.mark_rendered(v["id"], 1, "16-9-v1.mp4")
+        self.assertEqual(trash.character_uses(c["id"]), [], "revision 1 is rendered")
+        edited = video_store.save(v["id"], {**{k: x for k, x in video_store.get(v["id"]).items() if k not in video_store.META},
+                                            "title": "Edited after the render"})
+        self.assertEqual(edited["version"], 2)
+        self.assertEqual([u["id"] for u in trash.character_uses(c["id"])], [v["id"]], "an edit since the render holds it again")
+        (video_store._folder(v["id"]) / "renders" / "16-9-v2.mp4").write_bytes(b"x")
+        self.assertEqual(len(trash.character_uses(c["id"])), 1, "a file alone, without the record, does not count")
+        video_store.mark_rendered(v["id"], 2, "16-9-v2.mp4")
+        self.assertEqual(trash.character_uses(c["id"]), [])
+        # A render made before the record existed counts only when it is newer than the latest saved revision.
+        legacy = video(unique("Legacy video"), cast=[c["id"]], rendered=True)
+        mp4 = video_store._folder(legacy["id"]) / "renders" / "16-9-v1.mp4"
+        self.assertNotIn(legacy["id"], [u["id"] for u in trash.character_uses(c["id"])])
+        os.utime(mp4, (legacy["updated"] - 60, legacy["updated"] - 60))
+        self.assertIn(legacy["id"], [u["id"] for u in trash.character_uses(c["id"])])
+        # The renderer records what it rendered (both finishing paths).
+        for name in ("video_render.py", "video_longform.py"):
+            self.assertIn("video_store.mark_rendered(", (ROOT / "core" / name).read_text(encoding="utf-8"), name)
+
     def hold_the_delete(self, kind, item_id, make_reference):
         """Start a delete that holds its locks at the move, try to add a reference meanwhile, then let it finish. The
         reference waits for the delete and is then refused; the item is in the trash."""

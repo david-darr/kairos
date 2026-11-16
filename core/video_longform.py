@@ -514,6 +514,7 @@ async def _join(project, aspect, spans, keys, parts, state):
                 image.thumbnail((480, 480))
                 image.save(renders / f"thumb-{slug}.png", "PNG")
         temp.replace(out)
+        video_store.mark_rendered(video_id, project["version"], out.name)
         if video_store.chaptered(project):
             chapters_file(video_id, out.name).write_text(text + "\n", encoding="utf-8")
     finally:

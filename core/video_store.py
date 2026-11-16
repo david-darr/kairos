@@ -1140,6 +1140,18 @@ def link_chat(video_id, key):
         return p
 
 
+def mark_rendered(video_id, version, file):
+    """Record that a finished render file shows this revision (core/content_trash.py judges the latest revision by it)."""
+    with _lock("video:" + video_id):
+        path = _folder(video_id) / "renders" / "rendered.json"
+        data = read_json(str(path), None)
+        data = data if isinstance(data, dict) and isinstance(data.get("versions"), dict) else {"versions": {}}
+        files = [f for f in data["versions"].get(str(int(version)), []) if isinstance(f, str)]
+        data["versions"][str(int(version))] = list(dict.fromkeys(files + [str(file)]))[-20:]
+        data["versions"] = dict(list(data["versions"].items())[-60:])
+        write_json_atomic(str(path), data)
+
+
 def delete(video_id):
     with _lock("video:" + video_id):
         get(video_id)

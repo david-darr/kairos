@@ -343,6 +343,7 @@ async def _render(project, aspect, job_id):
                 image.thumbnail((480, 480))
                 image.save(thumb_path, "PNG")
         temp.replace(out)
+        video_store.mark_rendered(project["id"], state["version"], out.name)
         state.update(status="ready", file=out.name, path=str(out), loudness=measured, notes=notes, narration=voice or None, fps=fps, frames=total,
                      renderer=video_blender.effective(project), stage=_stage_info(project),
                      seconds=round(video_store.duration(project), 2),
