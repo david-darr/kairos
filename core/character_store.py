@@ -516,6 +516,14 @@ def _write_version(folder, meta, data, by, note):
 
 
 def create(data: dict, by: str = "", note: str = "") -> dict:
+    """A new character. Its name is checked and taken under the account's content lock (core/content_lock.py), so two
+    creates or a create and a restore from the trash never end with the same name."""
+    from core import content_lock
+    with content_lock.held():
+        return _create(data, by, note)
+
+
+def _create(data: dict, by: str, note: str) -> dict:
     data = validate(data)
     names = {m["name"].lower() for m in list_all()}
     if data["name"].lower() in names:
@@ -530,8 +538,10 @@ def create(data: dict, by: str = "", note: str = "") -> dict:
 
 
 def new_version(character_id, changes: dict, by: str = "", note: str = "") -> dict:
-    """Any change to a character is a new version (a draft), from the latest one; older versions stay as they were."""
-    with _lock("character:" + character_id):
+    """Any change to a character is a new version (a draft), from the latest one; older versions stay as they were.
+    Under the account's content lock first (core/content_lock.py: its lock order), for the name check."""
+    from core import content_lock
+    with content_lock.held(), _lock("character:" + character_id):
         meta = get(character_id)
         if isinstance(changes, dict) and "name" not in changes and meta["name"] != spec(character_id, latest(meta)["version"])["name"]:
             changes = {**changes, "name": meta["name"]}     # renamed on a restore from the trash (core/content_trash.py)

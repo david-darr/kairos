@@ -8,6 +8,7 @@ Two real accounts on a throwaway data folder, through the store and the real rou
 """
 import inspect
 import os
+import threading
 import sys
 import tempfile
 import time
@@ -448,6 +449,66 @@ class PersonOnly(Accounts):
         with self.assertRaises(PermissionError):
             trash.restore("character", "aaaaaaaaaaaa", "a bot", "full")
 
+
+class Review(Accounts):
+    """The security review of 2026-11-16: purge judges each item again under its lock, a video counts as rendered only for
+    its latest revision, references made during a delete are seen or refused, switch-and-delete never overwrites a
+    concurrent edit, and two restores never take the same name."""
+
+    def in_thread(self, fn):
+        out = {}
+
+        def body():
+            with accounts.as_account(self.david):
+                try:
+                    out["value"] = fn()
+                except Exception as error:      # noqa: BLE001 - the test reads it
+                    out["error"] = error
+        thread = threading.Thread(target=body, daemon=True)
+        thread.start()
+        return thread, out
+
+    def hold_the_delete(self, kind, item_id, make_reference):
+        """Start a delete that holds its locks at the move, try to add a reference meanwhile, then let it finish. The
+        reference waits for the delete and is then refused; the item is in the trash."""
+        entered, go = threading.Event(), threading.Event()
+        original = trash._move_to_trash
+
+        def slow(*args, **kwargs):
+            entered.set()
+            go.wait(10)
+            return original(*args, **kwargs)
+        with patch.object(trash, "_move_to_trash", slow):
+            deleting, deleted = self.in_thread(lambda: trash.delete(kind, item_id, "david", "desktop"))
+            self.assertTrue(entered.wait(10))
+            adding, added = self.in_thread(make_reference)
+            adding.join(0.4)
+            self.assertTrue(adding.is_alive(), "the new reference waits for the delete")
+            go.set()
+            deleting.join(10)
+            adding.join(10)
+        self.assertNotIn("error", deleted, deleted)
+        self.assertIn("error", added, f"a reference made during the delete was kept: {added}")
+        return added["error"]
+
+    def test_a_reference_added_during_a_delete_is_refused(self):
+        from services.content_studio import StudioError
+        ch = channel()
+        p = pack(unique("Racing style"), approve=True)
+        self.assertIsInstance(self.hold_the_delete("style_pack", p["id"], lambda: studio.edit_channel(ch["id"], style_pack=p["id"])), StudioError)
+        p = pack(unique("Racing post"), approve=True)
+        self.hold_the_delete("style_pack", p["id"], lambda: studio.create_post(ch["id"], "Racing", style_pack=p["id"]))
+        p = pack(unique("Racing video"), approve=True)
+        v = video(unique("Racing video"))
+        base = {k: x for k, x in video_store.get(v["id"]).items() if k not in video_store.META}
+        self.hold_the_delete("style_pack", p["id"], lambda: video_store.save(v["id"], {**base, "style_pack": {"id": p["id"], "version": 1}}))
+        self.assertNotIn("style_pack", video_store.get(v["id"]))
+        c = cs.create(cs.starter("round", name=unique("Racing cast")))
+        self.hold_the_delete("character", c["id"], lambda: pack(unique("Casting race"), [c["id"]]))
+        c = cs.create(cs.starter("round", name=unique("Racing video cast")))
+        self.hold_the_delete("character", c["id"], lambda: video(unique("Cast race"), cast=[c["id"]]))
+        for path in ("services/content_studio/store.py", "core/video_store.py", "core/style_pack_store.py", "core/character_store.py"):
+            self.assertIn("content_lock.held()", (ROOT / path).read_text(encoding="utf-8"), path)
 
 class Isolation(Accounts):
     def test_each_accounts_trash_holds_only_its_own(self):

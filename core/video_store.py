@@ -1018,6 +1018,12 @@ def videos_for_chat(key):
 
 
 def create(title, *, look, beats, owner, chat_key_=None, **options):
+    from core import content_lock
+    with content_lock.held():          # its cast and style are checked and written where a delete sees them
+        return _create(title, look, beats, owner, chat_key_, options)
+
+
+def _create(title, look, beats, owner, chat_key_, options):
     from core.style_packs import SCENE_PRESETS
 
     video_id = secrets.token_hex(6)
@@ -1088,9 +1094,14 @@ def _new_cast(beats, cast):
     return beats, cast
 
 
-def save(video_id, project):
-    with _lock("video:" + video_id):
+def save(video_id, project, expected_version=None):
+    """Save a new revision. The video's own lock, then the account's content lock (core/content_lock.py), so its cast
+    and style are checked and written where a delete sees them. expected_version: refuse when the video changed since."""
+    from core import content_lock
+    with _lock("video:" + video_id), content_lock.held():
         old = get(video_id)
+        if expected_version is not None and old["version"] != expected_version:
+            raise ValueError(f"The video changed since it was read (version {old['version']}, not {expected_version}). Try again.")
         p = validate(project)
         if p["id"] != video_id:
             _error("id", "a saved video's id cannot change.")

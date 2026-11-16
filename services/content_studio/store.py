@@ -412,6 +412,15 @@ class Store:
 
     def edit_channel(self, channel_id, look=None, aspect=None, notes=None, voice=None, style_pack=None, long_per_week=None,
                      renderer=None, fps=None, made_for_kids=None, illustrated_mascot=None):
+        """See _edit_channel. Under the account's content lock (core/content_lock.py): a style or mascot picked here is
+        checked and written where a delete sees it."""
+        from core import content_lock
+        with content_lock.held():
+            return self._edit_channel(channel_id, look, aspect, notes, voice, style_pack, long_per_week, renderer, fps, made_for_kids,
+                                      illustrated_mascot)
+
+    def _edit_channel(self, channel_id, look, aspect, notes, voice, style_pack, long_per_week, renderer, fps, made_for_kids,
+                      illustrated_mascot):
         """The channel's own look (a Studio video look id), aspect, voice notes, narrator voice (a Kokoro voice id) and
         style pack (a built-in or the account's own approved pack), so the Editor and Script Writer make each channel's
         posts in its own style and the channel keeps one voice. None leaves a field as it is; "" clears it.
@@ -689,6 +698,11 @@ class Store:
                 "JOIN formats f ON f.id = p.format_id JOIN niches n ON n.id = p.niche_id")
 
     def create_port(self, format_id, niche_id, data, by="", now=None):
+        from core import content_lock
+        with content_lock.held():      # its style is checked and written where a style's delete sees it
+            return self._create_port(format_id, niche_id, data, by, now)
+
+    def _create_port(self, format_id, niche_id, data, by, now):
         from .formats import clean_port
         now = time.time() if now is None else now
         if self.get_format(format_id)["status"] != "active":
@@ -744,6 +758,13 @@ class Store:
     def create_post(self, channel_id, title, topic_id=None, script_strategy_id=None, evaluator_strategy_id=None,
                     script_ref=None, caption="", format=None, pick_reason="", format_id=None, port_id=None, style_pack=None,
                     long_form=False, now=None):
+        from core import content_lock
+        with content_lock.held():      # its style is checked and written where a style's delete sees it
+            return self._create_post(channel_id, title, topic_id, script_strategy_id, evaluator_strategy_id, script_ref, caption,
+                                     format, pick_reason, format_id, port_id, style_pack, long_form, now)
+
+    def _create_post(self, channel_id, title, topic_id, script_strategy_id, evaluator_strategy_id, script_ref, caption, format,
+                     pick_reason, format_id, port_id, style_pack, long_form, now):
         now = time.time() if now is None else now
         channel = self.get_channel(channel_id)
         if channel["status"] != "live":

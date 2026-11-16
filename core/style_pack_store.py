@@ -447,7 +447,8 @@ def decide_exact(pack_id, version, choice: str, user: str, surface: str) -> dict
         raise ValueError("choice: exact or original.")
     if surface not in EXACT_SURFACES:
         raise ValueError("An exact match is chosen in the Kairos app on the desktop or the paired iPhone.")
-    with _lock("style-pack:" + pack_id):
+    from core import content_lock
+    with content_lock.held(), _lock("style-pack:" + pack_id):     # the content lock first: it makes characters
         meta = get(pack_id)
         v = version_of(meta, version)
         pending = v.get("exact_request") or {}
@@ -534,7 +535,15 @@ def _unique_name(name, skip=None):
 
 
 def create(data: dict, by: str = "", note: str = "", origin: dict | None = None) -> dict:
-    """A new pack (version 1, a draft). origin: {kind, from, brief}; the written brief stays attached here."""
+    """A new pack (version 1, a draft). origin: {kind, from, brief}; the written brief stays attached here. Its cast and
+    name are checked and written under the account's content lock (core/content_lock.py), so a character deleted at the
+    same moment is either seen in this cast by the delete or refused here."""
+    from core import content_lock
+    with content_lock.held():
+        return _create(data, by, note, origin)
+
+
+def _create(data: dict, by: str, note: str, origin: dict | None) -> dict:
     data = validate(data)
     problems = check_characters(data)
     if problems:
@@ -585,8 +594,10 @@ def merged(base: dict, changes: dict) -> dict:
 
 
 def new_version(pack_id, changes: dict, by: str = "", note: str = "", reference: dict | None = None) -> dict:
-    """Any change to a pack is a new draft version, from the latest one; older versions stay as they were."""
-    with _lock("style-pack:" + pack_id):
+    """Any change to a pack is a new draft version, from the latest one; older versions stay as they were. Under the
+    account's content lock first (core/content_lock.py), for its cast and name."""
+    from core import content_lock
+    with content_lock.held(), _lock("style-pack:" + pack_id):
         meta = get(pack_id)
         current = spec(pack_id, latest(meta)["version"])
         if isinstance(changes, dict) and "name" not in changes and meta["name"] != current["name"]:

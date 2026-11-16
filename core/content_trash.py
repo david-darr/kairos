@@ -13,6 +13,9 @@ store, so every check lives here and no caller can skip one:
 - Purge. An item is removed for good only when it has been in the trash for RETENTION_SECONDS (30 days) or more:
   at startup and once a day for every account (start/stop, sweep_all_accounts), or when the person asks for the
   expired ones now (purge_expired). Nothing younger than 30 days is ever purged. The clock is injectable (`now`).
+- One lock. Every check-and-move here holds the account's content lock (core/content_lock.py), which every path that
+  adds a reference to a style or character, or picks a name, also takes: a reference is either seen by the guard or
+  refused after the move, and two restores never pick the same name.
 - The person's own act. Every function that changes anything takes the surface it came from and refuses any but the
   desktop app's own window or the paired phone (SURFACES); routes/content_trash_routes.py reaches them only with the
   desktop shell's per-launch secret or a paired phone's token. No model tool, bot, routine or terminal token calls them.
@@ -28,7 +31,7 @@ import shutil
 import time
 from pathlib import Path
 
-from core import accounts, character_store, style_pack_store
+from core import accounts, character_store, content_lock, style_pack_store
 from core.atomic_io import read_json, write_json_atomic
 
 logger = logging.getLogger(__name__)
@@ -214,7 +217,7 @@ def delete(kind, item_id, by: str, surface: str, now: float | None = None) -> di
     _surface(surface)
     _kind(kind)
     now = _now() if now is None else now
-    with _lock(kind, item_id):
+    with content_lock.held(), _lock(kind, item_id):
         name = _name(kind, item_id)
         uses = character_uses(item_id) if kind == "character" else style_pack_uses(item_id)
         if uses:
