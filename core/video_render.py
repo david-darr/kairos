@@ -210,7 +210,15 @@ def _register(job_id, state, coro):
 
 
 def start(video_id, aspect, sample_of=None):
-    """Return a reviewable job id immediately; fail before queuing without FFmpeg."""
+    """Return a reviewable job id immediately; fail before queuing without FFmpeg. The cast and style are checked and the
+    job registered under the account's content lock (core/content_lock.py), so a render either registers before a
+    delete's guard looks (and holds the character or style as a running job) or is refused after the move."""
+    from core import content_lock
+    with content_lock.held():
+        return _start(video_id, aspect, sample_of)
+
+
+def _start(video_id, aspect, sample_of):
     project = video_store.get(video_id)
     _aspect(project, aspect)
     problems = cast_problems(project)

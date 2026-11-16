@@ -661,6 +661,27 @@ class Review(Accounts):
         self.assertNotIn(c["id"], [g["id"] for g in trash.purge_expired(now=time.time() + 400 * DAY)])
         self.assertTrue((held / trash.RECORD).is_file())
 
+    def test_a_render_registers_before_the_guard_or_is_refused_after(self):
+        # Second review (2026-11-16): a render checked its cast, paused, then registered after the delete had moved it.
+        from core import video_render
+        c = approved_character(unique("Rendering"))
+        v = video(unique("Rendering video"), cast=[c["id"]], rendered=True)
+        self.assertEqual(trash.character_uses(c["id"]), [])
+        error = self.hold_the_delete("character", c["id"], lambda: video_render.start(v["id"], "16:9"))
+        self.assertIn("cast:", str(error))
+        self.assertEqual([j for j in video_render.jobs_for(v["id"])], [], "no job registered after the move")
+        # A job registered first (queued or running) holds the character, even over a recorded finished render.
+        d = approved_character(unique("Queued"))
+        w = video(unique("Queued video"), cast=[d["id"]], rendered=True)
+        video_render._owners["test-job"], video_render._jobs["test-job"] = accounts.effective_account(), {
+            "id": "test-job", "video_id": w["id"], "aspect": "16:9", "version": w["version"], "status": "queued"}
+        try:
+            self.assertEqual([u["id"] for u in trash.character_uses(d["id"])], [w["id"]])
+        finally:
+            video_render._jobs.pop("test-job", None)
+            video_render._owners.pop("test-job", None)
+        self.assertIn("content_lock.held()", (ROOT / "core" / "video_render.py").read_text(encoding="utf-8"))
+
 class Isolation(Accounts):
     def test_each_accounts_trash_holds_only_its_own(self):
         mine = cs.create(cs.starter("round", name=unique("Mine")))

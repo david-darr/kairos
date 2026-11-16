@@ -5,7 +5,8 @@ store, so every check lives here and no caller can skip one:
 
 - In-use guard. A style used as a channel's default, by a post not posted yet, by a proposed or accepted port, or by a
   video project not rendered yet cannot be deleted; nor can a character cast in any version of any style, in a video
-  project not rendered yet, or picked as a channel's Illustrated Stories mascot. The refusal (InUse) lists every use. A style's uses can be switched to another style and the
+  project not rendered yet, or picked as a channel's Illustrated Stories mascot. A video with a render queued or running
+  counts as not rendered: video_render.start checks and registers its job under the same content lock. The refusal (InUse) lists every use. A style's uses can be switched to another style and the
   style deleted in one step (switch_and_delete). Rendered videos and posted posts keep their files and do not count.
 - Trash, not removal. Deleting moves the item's whole folder, with one rename, into the account's own trash folder
   (<account>/trash/characters/<id>, <account>/trash/style_packs/<id>): the same account, the same disk, never another
