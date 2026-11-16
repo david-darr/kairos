@@ -1147,7 +1147,8 @@ app.whenReady().then(async () => {
       'the post "Why bread rises" for @cooks (drafted)', 'Posted posts and rendered videos keep their style']) assert.ok(inUse.includes(part), part);
     assert.equal(await js('window.__trashAsked.length'), 1, 'nothing goes to the shell while it is in use');
     await capture('library-styles-in-use'); await labels();
-    assert.deepEqual(await js("[...document.querySelector('.sc-dialog-panel [aria-label=\"Switch to\"]').options].map(o => o.value)"), ['motion-type', 'flat-2d']);
+    assert.deepEqual(await js("[...document.querySelector('.sc-dialog-panel [aria-label=\"Switch to\"]').options].map(o => o.value)"),
+      styles.available.filter(p => p.id !== 'aaaaaaaaaaaa').map(p => p.id), 'every usable style but itself');
     await click('.sc-dialog-panel button', 'Switch the uses of Flat science explainer and delete it');
     await wait("!document.querySelector('[data-in-use]') && !!document.querySelector('[data-trash-item=\"aaaaaaaaaaaa\"]')");
     assert.deepEqual(last('/api/content-trash/ask').body, { action: 'switch', kind: 'style_pack', id: 'aaaaaaaaaaaa', to: 'motion-type' });
