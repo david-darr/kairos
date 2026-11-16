@@ -13,10 +13,55 @@
 
 const { contextBridge, ipcRenderer } = require("electron");
 
+// Shared between the primary app and the standalone Browse shell.
+function browseBridge() {
+  const invoke = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
+  const send = (channel) => (...args) => ipcRenderer.send(channel, ...args);
+  // Each subscription returns its own unsubscribe; the raw event (which
+  // carries `sender`) never reaches page code.
+  const subscribe = (channel) => (handler) => {
+    const wrapped = (_event, payload) => handler(payload);
+    ipcRenderer.on(channel, wrapped);
+    return () => ipcRenderer.removeListener(channel, wrapped);
+  };
+  return {
+    restoreWindows: invoke("browse:restore-windows"),
+    newWindow: invoke("browse:new-window"), moveToNewWindow: invoke("browse:move-window"),
+    showKairos: send("browse:show-kairos"), onShowKairos: subscribe("browse:show-kairos"),
+    folders: invoke("browse:folders"), editFolder: invoke("browse:folder-set"),
+    deleteFolder: invoke("browse:folder-delete"), putInFolder: invoke("browse:folder-pin"),
+    list: invoke("browse:list"), open: invoke("browse:open"), navigate: invoke("browse:navigate"),
+    find: invoke("browse:find"), zoom: invoke("browse:zoom"), sharePage: invoke("browse:share-page"),
+    activate: send("browse:activate"), close: send("browse:close"), reopenClosed: send("browse:reopen-closed"),
+    back: send("browse:back"), forward: send("browse:forward"), reload: send("browse:reload"), stop: send("browse:stop"),
+    pin: send("browse:pin"), mute: send("browse:mute"), reorder: send("browse:reorder"),
+    setBounds: send("browse:bounds"), setVisible: (visible) => ipcRenderer.send("browse:visible", !!visible), shortcut: send("browse:shortcut"),
+    suggest: invoke("browse:suggest"), history: invoke("browse:history"), deleteHistory: invoke("browse:history-delete"),
+    clearHistory: invoke("browse:history-clear"), pinned: invoke("browse:pinned"), pinSite: invoke("browse:pin-site"),
+    unpinSite: invoke("browse:unpin-site"), orderPinned: invoke("browse:pinned-order"),
+    home: invoke("browse:home"), setHome: invoke("browse:home-set"), editPin: invoke("browse:pin-edit"),
+    clearPinThumb: invoke("browse:pin-thumb-clear"), duplicate: invoke("browse:duplicate"),
+    site: invoke("browse:site"), setSite: invoke("browse:site-set"), clearSite: invoke("browse:site-clear"),
+    searchEngines: invoke("browse:search-engines"), setSearchEngine: invoke("browse:search-engine"), adblockStats: invoke("browse:adblock-stats"),
+    answerPermission: send("browse:permission-answer"), permissions: invoke("browse:permissions"),
+    // Screen sharing picker and the in-use indicator's Stop.
+    answerScreen: send("browse:screen-answer"), stopCapture: invoke("browse:capture-stop"), onScreenRequest: subscribe("browse:screen-request"),
+    downloads: invoke("browse:downloads"), download: invoke("browse:download"),
+    // Password keeper: answers and actions only; no password ever comes back.
+    answerPassword: invoke("browse:password-answer"), fillPassword: invoke("browse:password-fill"),
+    useStrongPassword: invoke("browse:password-generate"), importPasswords: invoke("browse:passwords-import"),
+    onPasswordOffer: subscribe("browse:password-offer"), onPasswordSuggest: subscribe("browse:password-suggest"),
+    audioOutput: invoke("browse:audio"), setAudioOutput: invoke("browse:audio-set"),
+    // Content Studio: open a prepared post's upload page and fill it (stops before the final button).
+    preparePost: invoke("browse:prepare-post"), onPrepareProgress: subscribe("browse:prepare-progress"),
+    onState: subscribe("browse:state"), onEvent: subscribe("browse:event"), onDownload: subscribe("browse:download"),
+    onPermission: subscribe("browse:permission"), onShortcut: subscribe("browse:shortcut"),
+  };
+}
 // Each entry is a named function taking plain data, never a channel string
 // supplied by the caller — a generic send(channel, ...) would hand the
 // renderer the entire IPC surface and undo the point of this file.
-contextBridge.exposeInMainWorld("jarvis", {
+const appBridge = {
   openChatWindow: sessionId => ipcRenderer.invoke('chat:open-window', sessionId),
   forgeTerminal: {
     openExternal: url => ipcRenderer.invoke('forge-terminal:external', url),
@@ -108,49 +153,7 @@ contextBridge.exposeInMainWorld("jarvis", {
   // An exact match of a reference video: the desktop shell prompts and sends the choice itself (electron/exact-choice.js).
   styleExact: { choose: request => ipcRenderer.invoke("style-packs:exact-choice", request) },
 
-  // Browse (Kairos Browser Phase 1). Controls and metadata only, like the
-  // side browser below, except sharePage, which Ask Kairos calls only when
-  // the person sends with "Share this page" ticked. Main checks the sender
-  // and every argument (electron/browser-ipc.js).
-  browse: (() => {
-    const invoke = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
-    const send = (channel) => (...args) => ipcRenderer.send(channel, ...args);
-    // Each subscription returns its own unsubscribe; the raw event (which
-    // carries `sender`) never reaches page code.
-    const subscribe = (channel) => (handler) => {
-      const wrapped = (_event, payload) => handler(payload);
-      ipcRenderer.on(channel, wrapped);
-      return () => ipcRenderer.removeListener(channel, wrapped);
-    };
-    return {
-      list: invoke("browse:list"), open: invoke("browse:open"), navigate: invoke("browse:navigate"),
-      find: invoke("browse:find"), zoom: invoke("browse:zoom"), sharePage: invoke("browse:share-page"),
-      activate: send("browse:activate"), close: send("browse:close"), reopenClosed: send("browse:reopen-closed"),
-      back: send("browse:back"), forward: send("browse:forward"), reload: send("browse:reload"), stop: send("browse:stop"),
-      pin: send("browse:pin"), mute: send("browse:mute"), reorder: send("browse:reorder"),
-      setBounds: send("browse:bounds"), setVisible: (visible) => ipcRenderer.send("browse:visible", !!visible), shortcut: send("browse:shortcut"),
-      suggest: invoke("browse:suggest"), history: invoke("browse:history"), deleteHistory: invoke("browse:history-delete"),
-      clearHistory: invoke("browse:history-clear"), pinned: invoke("browse:pinned"), pinSite: invoke("browse:pin-site"),
-      unpinSite: invoke("browse:unpin-site"), orderPinned: invoke("browse:pinned-order"),
-      home: invoke("browse:home"), setHome: invoke("browse:home-set"), editPin: invoke("browse:pin-edit"),
-      clearPinThumb: invoke("browse:pin-thumb-clear"), duplicate: invoke("browse:duplicate"),
-      site: invoke("browse:site"), setSite: invoke("browse:site-set"), clearSite: invoke("browse:site-clear"),
-      searchEngines: invoke("browse:search-engines"), setSearchEngine: invoke("browse:search-engine"), adblockStats: invoke("browse:adblock-stats"),
-      answerPermission: send("browse:permission-answer"), permissions: invoke("browse:permissions"),
-      // Screen sharing picker and the in-use indicator's Stop.
-      answerScreen: send("browse:screen-answer"), stopCapture: invoke("browse:capture-stop"), onScreenRequest: subscribe("browse:screen-request"),
-      downloads: invoke("browse:downloads"), download: invoke("browse:download"),
-      // Password keeper: answers and actions only; no password ever comes back.
-      answerPassword: invoke("browse:password-answer"), fillPassword: invoke("browse:password-fill"),
-      useStrongPassword: invoke("browse:password-generate"), importPasswords: invoke("browse:passwords-import"),
-      onPasswordOffer: subscribe("browse:password-offer"), onPasswordSuggest: subscribe("browse:password-suggest"),
-      audioOutput: invoke("browse:audio"), setAudioOutput: invoke("browse:audio-set"),
-      // Content Studio: open a prepared post's upload page and fill it (stops before the final button).
-      preparePost: invoke("browse:prepare-post"), onPrepareProgress: subscribe("browse:prepare-progress"),
-      onState: subscribe("browse:state"), onEvent: subscribe("browse:event"), onDownload: subscribe("browse:download"),
-      onPermission: subscribe("browse:permission"), onShortcut: subscribe("browse:shortcut"),
-    };
-  })(),
+  browse: browseBridge(),
 
   // Side browser (David's ask 2026-09-15). Controls only: nothing here can
   // read page content, and the main process re-validates every URL anyway
@@ -193,4 +196,8 @@ contextBridge.exposeInMainWorld("jarvis", {
       return () => ipcRenderer.removeListener("browser:host-resized", wrapped);
     },
   },
-});
+};
+
+contextBridge.exposeInMainWorld("jarvis", process.argv.includes("--kairos-browse-window")
+  ? { browse: appBridge.browse }
+  : appBridge);

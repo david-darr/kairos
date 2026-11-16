@@ -655,6 +655,16 @@ async function boot() {
 async function startApp() {
   const chatWindow = parseChatWindow(location.search);
   if (chatWindow) document.documentElement.classList.add('single-chat-window');
+  if (!chatWindow && window.jarvis?.browse) {
+    window.jarvis.browse.onShowKairos?.(async ({ id, destination }) => {
+      if (destination === "bot" && id) await switchTab("botsShell", { agentId: id });
+      else {
+        await switchMode("kairos");
+        if (id) await switchTab("chat", { sessionId: id });
+      }
+    });
+    window.jarvis.browse.restoreWindows?.().catch(console.error);
+  }
   const customTabs = await buildSidebar();
   setupSidebar();
   setupMobileMenu();

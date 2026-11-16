@@ -16,26 +16,35 @@ function createBrowseProfiles({ fetchProfile, open, onSwitch = () => {}, log = c
   let current = null;
   let profile = null;
   let inflight = null;
+  let revision = 0;
 
-  function close() {
+  function closeCurrent() {
     const was = current;
     current = null; profile = null;
     if (was) { try { was.close(); } catch (err) { log.error(`[browse] close: ${err.message}`); } }
   }
 
+  function close() {
+    revision += 1;
+    inflight = null;
+    closeCurrent();
+  }
+
   function resolve() {
     if (inflight) return inflight;
+    const startingRevision = revision;
     inflight = (async () => {
       let next = null;
       try { next = validProfile(await fetchProfile()); } catch { next = null; }
+      if (startingRevision !== revision) return null;
       if (next !== profile || (next && !current)) {
         const changed = next !== profile;
-        close();
+        closeCurrent();
         if (next) { current = open(next); profile = next; }
         if (changed) { try { onSwitch(next); } catch { /* best effort */ } }
       }
       return current;
-    })().finally(() => { inflight = null; });
+    })().finally(() => { if (startingRevision === revision) inflight = null; });
     return inflight;
   }
 

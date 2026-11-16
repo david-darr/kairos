@@ -16,6 +16,7 @@
 
 const { WebContentsView } = require("electron");
 const { createPopups } = require("./browser-popups");
+const { createFavicons } = require("./browser-favicons");
 
 const LIVE_LIMIT = 12;           // views kept alive besides the active tab
 // How long a click or key counts as "the person asked": Chrome's transient
@@ -24,7 +25,6 @@ const LIVE_LIMIT = 12;           // views kept alive besides the active tab
 const GESTURE_MS = 5000;
 const CLOSED_LIMIT = 25;
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
-const FAVICON_MAX = 64 * 1024;
 
 // Ctrl/Cmd shortcuts Browse handles even while a page has focus.
 function shortcutFor(input) {
@@ -37,6 +37,7 @@ function shortcutFor(input) {
   if (input.alt && key === "arrowright") return "forward";
   if (key === "escape") return "escape";
   if (!mod) return null;
+  if (key === "n" && !input.shift && !input.alt && !input.isAutoRepeat) return "new-window";
   if (key === "t") return input.shift ? "reopen-closed" : "new-tab";
   if (key === "w") return "close-tab";
   if (key === "l") return "focus-address";
@@ -69,19 +70,21 @@ function hexColor(value) {
 
 // `capturing(tabId)` lists what a tab is using now (microphone, camera,
 // screen; browser-media.js), shown on the tab.
-function createTabs({ host, session: partitionSession, gate, store, adblock, notify = () => {}, onShortcut = () => {}, onTabContents = () => {}, capturing = () => [] }) {
+function createTabs({ host, session: partitionSession, gate, store, adblock, notify = () => {}, onShortcut = () => {}, onTabContents = () => {}, capturing = () => [], allocateId, onChange, favicons }) {
   const tabs = new Map();
   let order = [];
   let activeId = null;
   let bounds = { x: 0, y: 0, width: 0, height: 0 };
   let visible = false;
   let nextId = 1;
+  const newId = allocateId || (() => nextId++);
   const closed = [];
   const blockedCounts = new Map();
   let saveTimer = null;
 
   const allow = { allowLoopback: true };
   const safe = (url) => gate.safeUrl(url, allow);
+  const icons = favicons || createFavicons({ store, gate, session: partitionSession, changed: emit });
   // Sign-in pop-ups (window.open with a size, as OAuth uses) open as real
   // child windows on this same profile, with window.opener kept, and close
   // back to the page that opened them (browser-popups.js).
@@ -90,9 +93,10 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
   function meta(tab) {
     const wc = tab.view && !tab.view.webContents.isDestroyed() ? tab.view.webContents : null;
     const nav = wc && wc.navigationHistory;
+    const url = wc?.getURL() || tab.url;
     return {
-      id: tab.id, url: wc ? wc.getURL() || tab.url : tab.url, title: wc ? wc.getTitle() || tab.title : tab.title,
-      favicon: tab.favicon || null, pinned: tab.pinned, muted: tab.muted, audible: wc ? wc.isCurrentlyAudible() : false,
+      id: tab.id, url, title: wc ? wc.getTitle() || tab.title : tab.title,
+      favicon: url ? icons.cached(url) : null, pinned: tab.pinned, muted: tab.muted, audible: wc ? wc.isCurrentlyAudible() : false,
       loading: wc ? wc.isLoading() : false, discarded: !wc, active: tab.id === activeId,
       canGoBack: !!(nav && nav.canGoBack && nav.canGoBack()), canGoForward: !!(nav && nav.canGoForward && nav.canGoForward()),
       zoom: wc ? wc.getZoomFactor() : 1, blocked: blockedCounts.get(tab.id) || 0,
@@ -105,31 +109,15 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
 
   function emit() {
     try { notify({ tabs: order.map((id) => meta(tabs.get(id))), activeId }); } catch { /* status is best-effort */ }
-    scheduleSave();
+    if (onChange) onChange(); else scheduleSave();
   }
 
   function scheduleSave() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      try { store.saveSession(order.map((id) => { const m = meta(tabs.get(id)); return { url: m.url, title: m.title, pinned: m.pinned }; }).filter((t) => safe(t.url))); }
+      try { store.saveSession(snapshot().tabs.filter((t) => t.url)); }
       catch (err) { console.error(`[browser] could not save the session: ${err.message}`); }
     }, 500);
-  }
-
-  // Favicons are fetched here and handed over as data: URLs, because the
-  // app's own page only loads images from itself (its CSP).
-  async function loadFavicon(tab, urls) {
-    const url = (urls || []).find((u) => safe(u));
-    if (!url) return;
-    try {
-      const response = await partitionSession.fetch(url, { redirect: "follow" });
-      const type = response.headers.get("content-type") || "";
-      if (!response.ok || !/^image\//.test(type)) return;
-      const bytes = Buffer.from(await response.arrayBuffer());
-      if (bytes.length > FAVICON_MAX) return;
-      tab.favicon = `data:${type.split(";")[0]};base64,${bytes.toString("base64")}`;
-      emit();
-    } catch { /* no icon */ }
   }
 
   // Speed Dial pictures: when a pinned site finishes loading in the tab on
@@ -188,8 +176,8 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
 
   function wire(tab) {
     const wc = tab.view.webContents;
-    // Pop-ups and target=_blank: a new tab, only if the person just acted
-    // or the site is allowed pop-ups. Never a real window.
+    const listeners = [];
+    const on = (event, listener) => { listeners.push([event, listener]); wc.on(event, listener); };
     // Pop-ups and target=_blank, only if the person just acted or the site is
     // allowed pop-ups. A sized window.open (a sign-in pop-up) becomes a real
     // child window; anything else becomes a Browse tab. Both keep the page's
@@ -203,36 +191,40 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
       if (disposition === "new-window") return popups.allow();
       return { action: "allow", createWindow: (options) => adopt(options, target, { background: disposition === "background-tab", opener: tab.id }) };
     });
-    wc.on("did-create-window", (child) => popups.wire(child, tab.id));
-    wc.on("will-navigate", (event, url) => { if (!safe(url)) { event.preventDefault(); emit(); } });
-    wc.on("will-redirect", (event, url) => { if (!safe(url)) event.preventDefault(); });
-    wc.on("input-event", (_e, input) => {
+    on("did-create-window", (child) => popups.wire(child, tab.id));
+    on("will-navigate", (event, url) => { if (!safe(url)) { event.preventDefault(); emit(); } });
+    on("will-redirect", (event, url) => { if (!safe(url)) event.preventDefault(); });
+    on("input-event", (_e, input) => {
       if (["mouseDown", "keyDown", "rawKeyDown", "touchStart", "gestureTap"].includes(input.type)) tab.lastGesture = Date.now();
     });
-    wc.on("before-input-event", (event, input) => {
+    on("before-input-event", (event, input) => {
       const name = shortcutFor(input);
       if (!name) return;
       event.preventDefault();
       handleShortcut(name, tab.id);
     });
-    wc.on("did-start-navigation", (details) => { if (details.isMainFrame && !details.isSameDocument) blockedCounts.set(tab.id, 0); });
-    wc.on("did-navigate", (_e, url) => { store.addVisit(url, wc.getTitle()); applyZoom(tab); emit(); });
-    wc.on("did-navigate-in-page", (_e, url, isMainFrame) => { if (isMainFrame) store.addVisit(url, wc.getTitle()); emit(); });
-    wc.on("page-title-updated", (_e, title) => { tab.title = title; store.setTitle(wc.getURL(), title); emit(); });
-    wc.on("page-favicon-updated", (_e, urls) => { loadFavicon(tab, urls); });
-    wc.on("dom-ready", () => applyCosmetics(tab));
-    wc.on("did-finish-load", () => { captureTile(tab); sampleColor(tab); });
-    wc.on("did-change-theme-color", (_e, color) => { tab.themeColor = hexColor(color); emit(); });
-    wc.on("did-start-navigation", (details) => { if (details.isMainFrame && !details.isSameDocument) { tab.themeColor = null; tab.sampledColor = null; } });
-    for (const evt of ["did-start-loading", "did-stop-loading", "audio-state-changed"]) wc.on(evt, emit);
-    wc.on("did-fail-load", (_e, code, description, failedUrl, isMainFrame) => {
+    on("did-start-navigation", (details) => { if (details.isMainFrame && !details.isSameDocument) blockedCounts.set(tab.id, 0); });
+    on("did-navigate", (_e, url) => { store.addVisit(url, wc.getTitle()); applyZoom(tab); emit(); });
+    on("did-navigate-in-page", (_e, url, isMainFrame) => { if (isMainFrame) store.addVisit(url, wc.getTitle()); emit(); });
+    on("page-title-updated", (_e, title) => { tab.title = title; store.setTitle(wc.getURL(), title); emit(); });
+    on("page-favicon-updated", (_e, urls) => { if (urls.length) icons.enqueue(wc.getURL(), urls); });
+    on("dom-ready", () => applyCosmetics(tab));
+    on("did-finish-load", () => { captureTile(tab); sampleColor(tab); });
+    on("did-change-theme-color", (_e, color) => { tab.themeColor = hexColor(color); emit(); });
+    on("did-start-navigation", (details) => { if (details.isMainFrame && !details.isSameDocument) { tab.themeColor = null; tab.sampledColor = null; } });
+    for (const evt of ["did-start-loading", "did-stop-loading", "audio-state-changed"]) on(evt, emit);
+    on("did-fail-load", (_e, code, description, failedUrl, isMainFrame) => {
       // -3 is ERR_ABORTED, which fires routinely when a navigation is superseded.
       if (isMainFrame && code !== -3) notify({ event: "load-failed", tabId: tab.id, code, description, url: failedUrl });
     });
-    wc.on("enter-html-full-screen", () => { tab.fullscreen = true; layout(); notify({ event: "fullscreen", tabId: tab.id, on: true }); });
-    wc.on("leave-html-full-screen", () => { tab.fullscreen = false; layout(); notify({ event: "fullscreen", tabId: tab.id, on: false }); });
-    wc.on("found-in-page", (_e, result) => notify({ event: "found", tabId: tab.id, matches: result.matches, active: result.activeMatchOrdinal }));
-    wc.on("render-process-gone", (_e, details) => notify({ event: "crashed", tabId: tab.id, reason: details.reason }));
+    on("enter-html-full-screen", () => { tab.fullscreen = true; layout(); notify({ event: "fullscreen", tabId: tab.id, on: true }); });
+    on("leave-html-full-screen", () => { tab.fullscreen = false; layout(); notify({ event: "fullscreen", tabId: tab.id, on: false }); });
+    on("found-in-page", (_e, result) => notify({ event: "found", tabId: tab.id, matches: result.matches, active: result.activeMatchOrdinal }));
+    on("render-process-gone", (_e, details) => notify({ event: "crashed", tabId: tab.id, reason: details.reason }));
+    // Sign-in pages may close their own adopted tab.
+    const view = tab.view;
+    on("destroyed", () => { if (tab.view === view && tabs.get(tab.id) === tab) { tab.view = null; close(tab.id); } });
+    tab.unwire = () => { for (const [event, listener] of listeners) wc.removeListener(event, listener); };
   }
 
   function makeView(tab, adopted = null) {
@@ -252,10 +244,6 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
     wc.setAudioMuted(tab.muted);
     wire(tab);
     host().contentView.addChildView(tab.view);
-    // A page closing a window it opened (window.close() after a sign-in)
-    // closes that tab. Kairos's own closing clears tab.view first.
-    const view = tab.view;
-    wc.once("destroyed", () => { if (tab.view === view && tabs.get(tab.id) === tab) { tab.view = null; close(tab.id); } });
     try { onTabContents(tab, wc); } catch { /* extras are best-effort */ }
     // An adopted window is already navigating to its address.
     if (tab.url && !adopted) wc.loadURL(tab.url);
@@ -265,7 +253,7 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
   // becomes a tab that keeps the page's window.opener: Electron hands over
   // the new contents, and the tab takes them instead of loading the address.
   function adopt(options, url, { background, opener }) {
-    const tab = { id: nextId++, url, title: "", pinned: false, muted: false, favicon: null, view: null, lastGesture: 0, lastActive: Date.now(), fullscreen: false };
+    const tab = { id: newId(), url, title: "", pinned: false, muted: false, view: null, lastGesture: 0, lastActive: Date.now(), fullscreen: false };
     tabs.set(tab.id, tab);
     const at = opener && order.includes(opener) ? order.indexOf(opener) + 1 : order.length;
     order.splice(at, 0, tab.id);
@@ -280,6 +268,7 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
     tab.url = view.webContents.isDestroyed() ? tab.url : view.webContents.getURL() || tab.url;
     tab.title = view.webContents.isDestroyed() ? tab.title : view.webContents.getTitle() || tab.title;
     tab.view = null;
+    tab.unwire?.();
     try { host().contentView.removeChildView(view); } catch { /* window gone */ }
     // Destroyed, not hidden: a hidden view keeps running scripts and audio.
     try { if (!view.webContents.isDestroyed()) view.webContents.close(); } catch { /* already gone */ }
@@ -295,6 +284,7 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
         // Fullscreen video fills the whole window, over the sidebar.
         const full = tab.fullscreen && win ? win.getContentBounds() : null;
         const rect = full ? { x: 0, y: 0, width: full.width, height: full.height } : bounds;
+        tab.view.setBorderRadius(full ? 0 : 14);
         tab.view.setBounds({ x: Math.round(rect.x), y: Math.round(rect.y), width: Math.max(0, Math.round(rect.width)), height: Math.max(0, Math.round(rect.height)) });
       }
       tab.view.setVisible(show);
@@ -311,15 +301,16 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
       .slice(0, live.length - LIVE_LIMIT).forEach(destroyView);
   }
 
-  function open(rawUrl, { background = false, opener = null, pinned = false, discarded = false, title = "" } = {}) {
+  function open(rawUrl, { background = false, opener = null, pinned = false, discarded = false, title = "", muted = false, restoring = false } = {}) {
     const url = rawUrl ? safe(rawUrl) : null;
     if (rawUrl && !url) return { ok: false, reason: "That address can't be opened here." };
-    const tab = { id: nextId++, url: url || "", title, pinned, muted: false, favicon: null, view: null, lastGesture: 0, lastActive: Date.now(), fullscreen: false };
+    const tab = { id: newId(), url: url || "", title, pinned, muted, view: null, lastGesture: 0, lastActive: Date.now(), fullscreen: false };
     tabs.set(tab.id, tab);
     const at = opener && order.includes(opener) ? order.indexOf(opener) + 1 : order.length;
     order.splice(at, 0, tab.id);
+    if (url && discarded) icons.enqueue(url);
     if (!discarded) makeView(tab);
-    if (!background || activeId === null) activate(tab.id); else emit();
+    if (!restoring) { if (!background || activeId === null) activate(tab.id); else emit(); }
     return { ok: true, id: tab.id };
   }
 
@@ -342,8 +333,13 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
     if (!tab) return { ok: false };
     const m = meta(tab);
     if (safe(m.url)) { closed.push({ url: m.url, title: m.title, pinned: m.pinned }); if (closed.length > CLOSED_LIMIT) closed.shift(); }
-    const index = order.indexOf(id);
     destroyView(tab);
+    removeTab(id);
+    return { ok: true };
+  }
+
+  function removeTab(id) {
+    const index = order.indexOf(id);
     tabs.delete(id);
     blockedCounts.delete(id);
     order.splice(index, 1);
@@ -352,7 +348,29 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
       const next = order[Math.min(index, order.length - 1)];
       if (next) activate(next); else emit();
     } else emit();
-    return { ok: true };
+  }
+
+  // Reparent the same view. Keep its document, navigation history and page
+  // state, and rebind only the handlers that belong to its old window.
+  function take(id) {
+    const tab = tabs.get(id);
+    if (!tab || tab.fullscreen || popups.hasOpener(id)) return null;
+    tab.blocked = blockedCounts.get(id) || 0;
+    if (tab.view) {
+      tab.view.setVisible(false);
+      host().contentView.removeChildView(tab.view);
+      tab.unwire();
+    }
+    removeTab(id);
+    return tab;
+  }
+
+  function receive(tab) {
+    tabs.set(tab.id, tab);
+    order.push(tab.id);
+    blockedCounts.set(tab.id, tab.blocked);
+    if (tab.view) { host().contentView.addChildView(tab.view); wire(tab); }
+    activate(tab.id);
   }
 
   function reopenClosed() {
@@ -401,7 +419,7 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
 
   function handleShortcut(name, id = activeId) {
     switch (name) {
-      case "new-tab": case "focus-address": case "find": case "escape": onShortcut(name, id); break;
+      case "new-window": case "new-tab": case "focus-address": case "find": case "escape": onShortcut(name, id); break;
       case "close-tab": close(id); break;
       case "reopen-closed": reopenClosed(); break;
       case "next-tab": case "previous-tab": {
@@ -425,9 +443,10 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
       if (tab.view && !tab.view.webContents.isDestroyed() && tab.view.webContents.id === webContentsId) {
         blockedCounts.set(tab.id, (blockedCounts.get(tab.id) || 0) + 1);
         if (tab.id === activeId) emit();
-        return;
+        return true;
       }
     }
+    return false;
   }
 
   // Ask Kairos's "Share this page": the page's title, address and visible
@@ -445,10 +464,23 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
     return { url, title: String(result && result.title || "").slice(0, 500), text: String(result && result.text || "").slice(0, SHARE_LIMIT) };
   }
 
-  function restore() {
-    const saved = store.loadSession();
-    for (const t of saved) if (safe(t.url)) open(t.url, { pinned: !!t.pinned, title: t.title || "", discarded: true, background: true });
-    if (order.length) activate(order[0]);
+  function snapshot() {
+    return { active: order.indexOf(activeId), tabs: order.map((id) => {
+      const m = meta(tabs.get(id));
+      return { url: safe(m.url) || "", title: m.title, pinned: m.pinned, muted: m.muted };
+    }) };
+  }
+
+  function restore(saved = { tabs: store.loadSession(), active: 0 }) {
+    if (!Array.isArray(saved?.tabs)) return 0;
+    let selected = null;
+    saved.tabs.slice(0, 1000).forEach((t, index) => {
+      if (!t || (t.url !== "" && !safe(t.url))) return;
+      const { id } = open(t.url, { pinned: !!t.pinned, title: String(t.title || "").slice(0, 500),
+        muted: !!t.muted, discarded: true, restoring: true });
+      if (index === saved.active) selected = id;
+    });
+    if (order.length) activate(selected || order[0]);
     return order.length;
   }
 
@@ -475,7 +507,13 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
     // Re-send the tab list (a tab started or stopped using a device).
     touch: () => emit(),
     webContentsOf: wcOf,
-    closeAll() { popups.closeAll(); for (const id of [...order]) destroyView(tabs.get(id)); tabs.clear(); order = []; activeId = null; clearTimeout(saveTimer); },
+    has: (id) => tabs.has(id),
+    idForContents(wcId) {
+      for (const tab of tabs.values()) if (wcOf(tab.id)?.id === wcId) return tab.id;
+      return null;
+    },
+    snapshot, take, receive,
+    closeAll() { popups.closeAll(); for (const id of [...order]) destroyView(tabs.get(id)); tabs.clear(); order = []; activeId = null; clearTimeout(saveTimer); if (!favicons) icons.close(); },
     popups,
     _shortcutFor: shortcutFor, _nextZoom: nextZoom,
   };

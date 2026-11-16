@@ -12,7 +12,8 @@ const stopResult = { ok: true, reloaded: true };
 let tabs = [], activeId = null, nextId = 1;
 let pinned = [{ id: 1, url: 'https://github.com/', title: 'GitHub', position: 0, thumb: null },
   { id: 2, url: 'https://mail.example.com/', title: 'Mail', position: 1, thumb: null }];
-let nextPin = 3;
+let nextPin = 3, nextFolder = 1;
+let folders = [];
 let homeSettings = { background: 'kairos', color: '#1b1f24', image: null, dim: 0.35, tileSize: 'medium', search: true, suggestions: true };
 const settings = {};
 const record = (name, args) => { calls.push({ name, args: JSON.parse(JSON.stringify(args)) }); };
@@ -41,6 +42,23 @@ const desktop = {
 
 contextBridge.exposeInMainWorld('jarvis', { ...desktop, browse: {
   list: call('list', () => list()),
+  newWindow: call('newWindow', () => ({ ok: true })),
+  moveToNewWindow: call('moveToNewWindow', () => ({ ok: true })),
+  folders: call('folders', () => folders),
+  editFolder: call('editFolder', (id, name) => {
+    if (id === null) { id = nextFolder++; folders.push({ id, name }); }
+    else folders.find((f) => f.id === id).name = name;
+    return { ok: true, id };
+  }),
+  deleteFolder: call('deleteFolder', (id) => {
+    folders = folders.filter(f => f.id !== id);
+    for (const p of pinned) if (p.folderId === id) p.folderId = null;
+    return { ok: true };
+  }),
+  putInFolder: call('putInFolder', (id, folderId) => {
+    pinned.find(p => p.id === id).folderId = folderId;
+    return { ok: true };
+  }),
   open: call('open', (url) => {
     if (url && /^(file|javascript):/i.test(url)) return { ok: false, reason: "That address can't be opened here." };
     const t = tab(url ? addressFor(url) : ''); tabs.push(t); activeId = t.id; push(); return { ok: true, id: t.id };

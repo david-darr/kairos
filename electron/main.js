@@ -30,6 +30,7 @@ const browserEngine = require("./browser-engine");
 const { createBrowse, kairosPorts, browseFolder, partitionFor } = require("./browser-browse");
 const { installBrowseIpc } = require("./browser-ipc");
 const { createBrowseProfiles } = require("./browser-profiles");
+const { openBrowseWindow } = require("./browser-window");
 const { importCsv: importBrowsePasswords } = require("./browser-passwords");
 // The password keeper's desktop routes (routes/browse_routes.py): the window's
 // sign-in cookie says whose passwords, and the secret this process gave the
@@ -62,6 +63,8 @@ async function preparePost(browse, prepId) {
   let plan;
   try { plan = await studioDesktop(`prepared/${prepId}`); } catch (err) { return { ok: false, reason: err.message }; }
   if (!studioPrepare.hostAllowed(plan.platform, plan.upload_url)) return { ok: false, reason: "That upload page is not on the platform's own site." };
+  if (!browse.isOpen()) return { ok: false, reason: "The Kairos account changed." };
+  browse.ensureRestored();
   const opened = browse.tabs.open(plan.upload_url);
   if (!opened || !opened.ok) return { ok: false, reason: (opened && opened.reason) || "Browse could not open the upload page." };
   const wc = browse.tabs.webContentsOf(opened.id);
@@ -92,6 +95,7 @@ const browseProfiles = createBrowseProfiles({
       reservedPorts: browseReservedPorts || kairosPorts({ instancePort: INSTANCE.port }), shell,
       send: (channel, payload) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload); },
       passwordBackend: DESKTOP_SECRET ? browsePasswordBackend : null,
+      createWindow: (saved) => openBrowseWindow(BACKEND_URL, saved),
     });
   },
   // Another account's pane must not stay open on the old profile.
@@ -792,10 +796,18 @@ ipcMain.handle("social:open-sign-in", async (event, url) => {
 });
 
 // Browse's channels (browser-ipc.js): app window only, arguments checked there.
-installBrowseIpc({ ipcMain, fromAppWindow, getBrowse: () => browseProfiles.get(), resolveBrowse: () => browseProfiles.resolve(), preparePost,
+installBrowseIpc({ ipcMain,
+  fromAppWindow: (event) => fromAppWindow(event) && event.senderFrame === event.sender.mainFrame,
+  getBrowse: () => browseProfiles.get(), resolveBrowse: () => browseProfiles.resolve(), preparePost,
+  showKairos: (target) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    showWindow();
+    mainWindow.webContents.send("browse:show-kairos", target);
+  },
   // Import a password CSV into the signed-in account (cookie-only route).
-  importPasswords: () => importBrowsePasswords({ dialog, fs, shell, parent: mainWindow,
+  importPasswords: (browse) => importBrowsePasswords({ dialog, fs, shell, parent: browse.window(),
     post: async (csv) => {
+      if (!browse.isOpen()) throw new Error("The Browse window or account changed.");
       const response = await session.defaultSession.fetch(`${BACKEND_URL}/api/browse/passwords/import`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csv }), redirect: "error", signal: AbortSignal.timeout(30000) });
       const answer = await response.json().catch(() => ({}));
@@ -930,6 +942,15 @@ if (!gotTheLock) {
   app.on("second-instance", (_event, argv) => { if (!wantsBackground(argv)) showWindow(); });
 
   app.whenReady().then(() => {
+    // Detached windows must lose the old profile as soon as the signed-in
+    // cookie changes, even before the primary app finishes reloading.
+    const backendHost = new URL(BACKEND_URL).hostname;
+    session.defaultSession.cookies.on("changed", (_event, cookie) => {
+      if (cookie.name === "jarvis_session" && cookie.domain?.replace(/^\./, "") === backendHost) {
+        browseProfiles.close();
+        sideBrowser.close();
+      }
+    });
     // Kairos Browser U0 (browser-engine.js): Widevine for DRM video, and the
     // one-time rewrite that encrypts cookies saved before the cookie fuse.
     // Only a packaged build has the fuse (afterPack.js), so only it rewrites.
@@ -971,6 +992,7 @@ app.on("before-quit", (event) => {
     return;
   }
   isQuitting = true;
+  browseProfiles.close();
   // Destroyed, not hidden — a hidden view keeps running scripts and audio.
   sideBrowser.close();
   forgePreview.close();

@@ -55,6 +55,26 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     assert.equal(await run("return getComputedStyle(document.querySelector('#sidebar')).display;"), 'none', 'the app sidebar steps aside');
     assert.equal((await calls('open'))[0].args[0], null, 'an empty Browse opens one blank tab');
     assert.equal(await run("return document.querySelectorAll('.browse-pin').length;"), 2, 'pinned sites grid');
+    assert.equal(await run("return getComputedStyle(document.querySelector('.browse-pins')).gridTemplateColumns.split(' ').length;"), 3);
+    assert.equal(await run("return document.querySelector('#browse-pin-tip-1 > span').textContent;"), 'github.com');
+    await run("document.querySelector('[aria-label=\"New window\"]').click();");
+    await until("window.__browseStub.calls().some(c => c.name === 'newWindow')");
+    await run("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true, bubbles: true }));");
+    await until("window.__browseStub.calls().filter(c => c.name === 'newWindow').length === 2");
+
+    await run("document.querySelector('.browse-new-folder').click();");
+    await run("const form = document.querySelector('.browse-pin-editor'); form.querySelector('input').value = 'Work'; form.requestSubmit();");
+    await until("document.querySelector('.browse-folder-toggle')?.textContent.includes('Work')");
+    await run("document.querySelector('[aria-label=\"Organize GitHub\"]').click();");
+    await run("const form = document.querySelector('.browse-pin-editor'); form.querySelector('select').value = '1'; form.requestSubmit();");
+    await until("document.querySelector('.browse-folder .browse-pin[aria-label=GitHub]')");
+    await run("document.querySelector('.browse-folder-toggle').click();");
+    assert.equal(await run("return document.querySelector('.browse-folder-contents').hidden;"), true);
+    await new Promise(r => setTimeout(r, 700)); // finish the view transition before capturing the folder
+    await shot('pinned-folder');
+    await run("document.querySelector('[aria-label=\"Edit folder Work\"]').click();");
+    await run("[...document.querySelectorAll('.browse-pin-editor button')].find(b => b.textContent === 'Delete folder').click();");
+    await until("!document.querySelector('.browse-folder') && document.querySelectorAll('.browse-pin').length === 2");
 
     // The home screen (Speed Dial, 2026-11-03): search, tiles, "+", Suggestions, customize.
     await until("document.querySelector('.browse-home .browse-dial-open')");
@@ -98,8 +118,13 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     await run("document.querySelector('.browse-tab').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));");
     await until("document.querySelector('.browse-tab-menu .browse-site')");
     assert.ok(await run("return document.querySelector('.browse-side').contains(document.querySelector('.browse-tab-menu'));"));
-    assert.deepEqual(await run("return [...document.querySelectorAll('.browse-tab-menu-actions .btn')].map(b => b.textContent);"), ['Pin tab', 'Mute', 'Duplicate', 'Close']);
+    assert.deepEqual(await run("return [...document.querySelectorAll('.browse-tab-menu-actions .btn')].map(b => b.textContent);"), ['Pin tab', 'Mute', 'Duplicate', 'Move Tab to New Window', 'Close']);
     await shot('tab-menu');
+    await run("[...document.querySelectorAll('.browse-tab-menu-actions .btn')].find(b => b.textContent === 'Move Tab to New Window').click();");
+    await until("window.__browseStub.calls().some(c => c.name === 'moveToNewWindow')");
+    assert.deepEqual((await calls('moveToNewWindow')).at(-1).args, [1]);
+    await run("document.querySelector('.browse-tab').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));");
+    await until("document.querySelector('.browse-tab-menu .browse-site')");
     await run("[...document.querySelectorAll('.browse-tab-menu-actions .btn')].find(b => b.textContent === 'Duplicate').click();");
     await until("document.querySelectorAll('.browse-tab').length === 2");
     assert.equal(await run("return !!document.querySelector('.browse-tab-menu');"), false, 'the menu closes after an action');

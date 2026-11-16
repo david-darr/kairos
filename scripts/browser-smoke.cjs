@@ -467,6 +467,12 @@ async function browseIpcChecks(win) {
 app.whenReady().then(async () => {
   console.log(`Runtime: Electron ${process.versions.electron}, Chromium ${process.versions.chrome}`);
   if (process.argv.includes('--verify-failure')) { finish(1, 'EXPECTED FAILURE: exit-code verification'); return; }
+  if (process.argv.includes('--windows-only')) {
+    const host = new BrowserWindow({ show: false, width: 1200, height: 800 });
+    await require('./browse-window-checks.cjs')({ check, root, host });
+    finish(failures.length ? 1 : 0, failures.length ? failures.join('\n') : `PASS: ${checksRun} Browse window checks.`);
+    return;
+  }
   await new Promise(resolve => server.listen(BACKEND_PORT, '127.0.0.1', resolve));
 
   await check('opens original-message links externally with URL validation', async () => {
@@ -681,6 +687,7 @@ app.whenReady().then(async () => {
   // hermetic rule: a local fixture server behind host-rule names.
   await browseChecks(win);
   await browseIpcChecks(win);
+  await require('./browse-window-checks.cjs')({ check, root, host: win });
 
   // -- Content Studio's Prepare post fill and page-read analytics, on local mock pages (scripts/studio-prepare-checks.cjs).
   await require('./studio-prepare-checks.cjs')({ check, assert, root, BrowserWindow, session });

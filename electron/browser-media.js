@@ -85,7 +85,7 @@ function createMedia({ store, tabFor, touch = () => {}, send = () => {}, reloadT
   // ended with it. Any picker still open for the tab is cancelled.
   function reset(tabId) {
     if (capture.delete(tabId)) touch();
-    for (const [id, p] of [...pending]) if (p.tabId === tabId) { send("browse:event", { event: "screen-closed", requestId: id }); p.finish(null); }
+    for (const [id, p] of [...pending]) if (p.tabId === tabId) { send("browse:event", { event: "screen-closed", requestId: id, tabId }); p.finish(null); }
   }
   // Stop, or revoking a site's answer: the page is reloaded, the only way to
   // be sure every track it holds ends (a page can keep a stream Kairos never
@@ -128,7 +128,7 @@ function createMedia({ store, tabFor, touch = () => {}, send = () => {}, reloadT
     const requestId = nextRequest++;
     const reply = await new Promise((resolve) => {
       const finish = (r) => { clearTimeout(timer); pending.delete(requestId); resolve(r); };
-      const timer = setTimeout(() => { send("browse:event", { event: "screen-closed", requestId }); finish(null); }, pickTimeoutMs);
+      const timer = setTimeout(() => { send("browse:event", { event: "screen-closed", requestId, tabId }); finish(null); }, pickTimeoutMs);
       pending.set(requestId, { tabId, sources: found, finish });
       send("browse:screen-request", {
         requestId, tabId, origin: top, embedded: requester !== top ? requester : null,
@@ -212,7 +212,7 @@ function createMedia({ store, tabFor, touch = () => {}, send = () => {}, reloadT
     capture.clear();
   }
 
-  return { attach, beforeGrant, pickScreen, forgetPick: (webContentsId) => chosen.delete(webContentsId), answerScreen, capturing, reset, stop, close, osStatus };
+  return { attach, beforeGrant, pickScreen, tabOfRequest: (id) => pending.get(id)?.tabId, hasPicker: (tabId) => [...pending.values()].some((p) => p.tabId === tabId), forgetPick: (webContentsId) => chosen.delete(webContentsId), answerScreen, capturing, reset, stop, close, osStatus };
 }
 
 module.exports = { createMedia, _kindsOf: kindsOf };

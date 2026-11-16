@@ -1,28 +1,33 @@
-/* Browse mode (Kairos Browser Phase 1, U3). Layout from David's references:
-   a monospace sidebar, the page as a rounded inset over the app background.
-   Colours come from the app's theme tokens, so Browse follows Appearance. */
+/* Browse uses the surrounding appearance for the rail and insets the
+   native page beside it. Site controls stay inside the trusted shell. */
 
 /* Browse draws its own sidebar; the app's is hidden in this mode. */
 html[data-app-mode="browse"] #sidebar,
 html[data-app-mode="browse"] #sidebar-toggle { display: none; }
 html[data-app-mode="browse"] #view-content { padding: 0; }
 
+.browse-window { margin: 0; overflow: hidden; }
+.browse-window #browse-window { height: 100dvh; }
 .browse-view { height: 100%; min-height: 0; }
 .browse {
   --browse-mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
-  display: flex; height: 100%; min-height: 0; gap: 8px; padding: 8px; box-sizing: border-box;
+  display: flex; height: 100%; min-height: 0; gap: 10px; padding: 9px; box-sizing: border-box;
 }
 
 /* -- sidebar */
 .browse-side {
-  flex: 0 0 248px; min-width: 0; display: flex; flex-direction: column; gap: 10px;
-  font-family: var(--browse-mono); font-size: 12.5px; color: var(--text); overflow-y: auto; overflow-x: hidden;
+  flex: 0 0 260px; min-width: 0; display: flex; flex-direction: column; gap: 9px;
+  box-sizing: border-box; padding: 10px; border-radius: 15px;
+  background: color-mix(in srgb, var(--sidebar-bg) 82%, transparent);
+  font-family: var(--k-font-sans, system-ui, sans-serif); font-size: 14px; color: var(--text);
+  overflow-y: auto; overflow-x: hidden;
 }
-.browse.side-hidden .browse-side { flex: 0 0 52px; min-width: 52px; max-width: 52px; }
-.browse-side > [hidden] { display: none !important; }
+.browse.side-hidden .browse-side { flex: 0 0 52px; min-width: 52px; max-width: 52px; padding: 4px; }
+.browse-side > [hidden], .browse-side > div:empty { display: none !important; }
 .browse-top, .browse-bottom { display: flex; align-items: center; gap: 2px; }
 .browse-spacer, .browse-grow { flex: 1; }
 .browse-icon-btn {
+  display: inline-grid; place-items: center; flex-shrink: 0;
   font: inherit; color: var(--text-dim); background: transparent; border: 0; border-radius: 6px;
   min-width: 30px; height: 30px; padding: 0 6px; cursor: pointer;
 }
@@ -31,14 +36,14 @@ html[data-app-mode="browse"] #view-content { padding: 0; }
 .browse-icon-btn:focus-visible, .browse-tab-main:focus-visible, .browse-pin:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .browse-address-row {
-  display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 4px 0 10px;
-  background: var(--bg-panel-solid); border: 1px solid var(--border-strong); border-radius: 9px;
+  display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 4px 0 10px;
+  background: color-mix(in srgb, var(--bg-panel-solid) 62%, var(--sidebar-bg)); border: 1px solid var(--border); border-radius: 11px;
 }
 .browse-address-row:focus-within, .browse-address-row.open { border-color: var(--accent); }
 .browse-address { flex: 1; min-width: 0; font: inherit; color: var(--text); background: transparent; border: 0; outline: none; }
 /* redesign.css styles every input through .kairos-redesign :is(input:not(...)x5),
    which outranks any reasonable selector here; only the font needs to win. */
-.browse-address { font-family: var(--browse-mono) !important; padding: 0 !important; box-shadow: none !important; }
+.browse-address { font-family: var(--k-font-sans, system-ui, sans-serif) !important; font-weight: 600; padding: 0 !important; box-shadow: none !important; }
 .browse-address-extras { display: flex; align-items: center; gap: 2px; }
 .browse-blocked {
   font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: 5px;
@@ -64,12 +69,58 @@ html[data-app-mode="browse"] #view-content { padding: 0; }
 .browse-site-row select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 6px; padding: 3px 6px; }
 .browse-site-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
-.browse-pins { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.browse-pins { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.browse-pin-slot { position: relative; min-width: 0; }
 .browse-pin {
-  height: 36px; display: flex; align-items: center; justify-content: center; cursor: pointer;
-  background: var(--bg-panel-solid); border: 1px solid var(--border); border-radius: 8px;
+  width: 100%; height: 49px; display: grid; place-items: center; cursor: pointer;
+  background: color-mix(in srgb, var(--sidebar-bg) 45%, var(--bg-panel-solid));
+  border: 1px solid var(--border); border-radius: 12px;
 }
-.browse-pin.active { border-color: var(--border-strong); background: var(--accent-dim); }
+.browse-pin:hover { background: var(--bg-panel-solid); border-color: var(--border-strong); }
+.browse-pin.active {
+  background: var(--bg-panel-solid); border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent), 0 2px 4px var(--border);
+}
+.browse-pin .browse-favicon { width: 20px; height: 20px; }
+.browse-pin-tip {
+  display: none; position: absolute; z-index: 3; top: calc(100% + 5px); left: 0;
+  width: 145px; padding: 8px 10px; border: 1px solid var(--border-strong);
+  border-radius: 9px; background: var(--bg-panel-solid); color: var(--text); pointer-events: none;
+  box-shadow: 0 5px 15px var(--border);
+}
+.browse-pin-tip > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browse-pin-tip > span { font-size: 12px; color: var(--text-dim); }
+.browse-pin-slot:nth-child(3n) .browse-pin-tip { left: auto; right: 0; }
+.browse-pin-slot:nth-child(3n - 1) .browse-pin-tip { left: 50%; transform: translateX(-50%); }
+.browse-pin:hover + .browse-pin-tip, .browse-pin:focus-visible + .browse-pin-tip { display: block; }
+.browse-pin-more { position: absolute; top: 2px; right: 2px; min-width: 21px; height: 21px; opacity: 0; }
+.browse-pin-more svg { width: 13px; height: 13px; }
+.browse-pin-slot:hover .browse-pin-more, .browse-pin-slot:focus-within .browse-pin-more { opacity: 1; }
+.browse-folder { margin-top: 5px; }
+.browse-folder-row { display: flex; align-items: center; gap: 3px; }
+.browse-folder-toggle {
+  flex: 1; min-width: 0; min-height: 35px; display: flex; align-items: center; gap: 8px;
+  padding: 0 6px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer;
+}
+.browse-folder-toggle:hover { background: var(--accent-dim); }
+.browse-folder-toggle:focus-visible, .browse-new-tab:focus-visible { outline: 2px solid var(--accent); }
+.browse-folder-toggle > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browse-folder-icon { display: inline-grid; place-items: center; color: var(--accent); }
+.browse-folder-chevron { color: var(--text-dim); font-size: 17px; }
+.browse-folder-toggle[aria-expanded="true"] .browse-folder-chevron { transform: rotate(90deg); }
+.browse-folder-contents { padding: 4px 0 1px; }
+.browse-pin-editor {
+  display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--bg-panel-solid); color: var(--text);
+}
+.browse-pin-editor-label { display: grid; gap: 5px; min-width: 0; }
+.browse-pin-editor :is(input, select) {
+  width: 100%; box-sizing: border-box; padding: 6px; font: inherit; color: var(--text);
+  background: var(--bg); border: 1px solid var(--border-strong); border-radius: 6px;
+}
+.browse-new-row { display: flex; align-items: center; gap: 3px; border-top: 1px solid var(--border); padding-top: 5px; }
+.browse-new-row .browse-new-tab { flex: 1; }
 .browse-favicon { width: 16px; height: 16px; flex: 0 0 16px; border-radius: 3px; object-fit: contain; }
 .browse-favicon-letter {
   display: inline-flex; align-items: center; justify-content: center; font-size: 10px;
@@ -102,7 +153,7 @@ html[data-app-mode="browse"] #view-content { padding: 0; }
 /* -- page column */
 .browse-page {
   flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden;
-  background: var(--bg-panel-solid); border: 1px solid var(--border); border-radius: 10px;
+  background: var(--bg-panel-solid); border: 1px solid var(--border); border-radius: 16px;
 }
 .browse-strips:empty { display: none; }
 .browse-strips > div:empty { display: none; }
@@ -118,9 +169,8 @@ html[data-app-mode="browse"] #view-content { padding: 0; }
 .browse-ask-status { color: var(--text-faint); }
 .browse-ask-btn { color: var(--accent); }
 
-/* The native page is placed over this box by the main process. A native
-   view is square, so the box sits inside the panel's rounded corners. */
-.browse-viewport { flex: 1; min-height: 0; margin: 4px; border-radius: 6px; background: #fff; }
+/* Main uses these bounds and rounds the matching native view. */
+.browse-viewport { flex: 1; min-height: 0; margin: 1px; border-radius: 14px; background: var(--bg-panel-solid); }
 .browse-viewport[hidden], .browse-inner[hidden] { display: none; }
 .browse-inner { flex: 1; min-height: 0; overflow: auto; }
 
