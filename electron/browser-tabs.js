@@ -309,7 +309,7 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
     const at = opener && order.includes(opener) ? order.indexOf(opener) + 1 : order.length;
     order.splice(at, 0, tab.id);
     if (url && discarded) icons.enqueue(url);
-    if (!discarded) makeView(tab);
+    if (url && !discarded) makeView(tab);
     if (!restoring) { if (!background || activeId === null) activate(tab.id); else emit(); }
     return { ok: true, id: tab.id };
   }
@@ -319,10 +319,10 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
     if (!tab) return { ok: false };
     activeId = id;
     tab.lastActive = Date.now();
-    if (!tab.view) makeView(tab);
+    if (tab.url && !tab.view) makeView(tab);
     discardExtra();
     layout();
-    if (visible) tab.view.webContents.focus();
+    if (visible && tab.view) tab.view.webContents.focus();
     if (!tab.themeColor && !tab.sampledColor) setTimeout(() => sampleColor(tab), 400);
     emit();
     return { ok: true };
@@ -385,7 +385,12 @@ function createTabs({ host, session: partitionSession, gate, store, adblock, not
     if (!target) return { ok: false, reason: "That address can't be opened here." };
     const tab = tabs.get(id ?? activeId);
     if (!tab) return open(target);
-    if (!tab.view) { tab.url = target; makeView(tab); } else tab.view.webContents.loadURL(target);
+    if (!tab.view) {
+      tab.url = target;
+      makeView(tab);
+      layout();
+      emit();
+    } else tab.view.webContents.loadURL(target);
     return { ok: true, url: target };
   }
 

@@ -10,6 +10,8 @@
 // Nothing here returns page content: tab metadata, history rows, settings
 // and download rows only.
 
+const { popupBrowseMenu } = require("./browser-menu");
+
 const MAX_TEXT = 2000;
 const MAX_URL = 8192;
 
@@ -51,6 +53,10 @@ function installBrowseIpc({ ipcMain, fromAppWindow, getBrowse, resolveBrowse = a
   handle("browse:restore-windows", (b) => { b.restoreWindows(); return { ok: true }; }, { ok: false }, true, true);
   handle("browse:new-window", (b) => b.newWindow());
   handle("browse:move-window", (b, id) => isId(id) ? b.newWindow(id) : undefined);
+  handle("browse:context-menu", (b, kind, id) => {
+    if (kind === "sidebar" || (["tab", "pin", "folder"].includes(kind) && isId(id))) return popupBrowseMenu(b, kind, id);
+    return null;
+  }, null);
   if (showKairos) on("browse:show-kairos", (_b, id, destination) => {
     if (id === undefined || (text(id, 128) && ["chat", "bot"].includes(destination))) showKairos({ id, destination });
   });

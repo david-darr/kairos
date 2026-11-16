@@ -2,6 +2,7 @@
 // their own partition and no preload. The shell can only load its app page.
 const path = require("node:path");
 const { BrowserWindow, screen } = require("electron");
+const textMenu = require("./contextMenu");
 
 function windowBounds(saved) {
   const rect = saved?.bounds;
@@ -30,6 +31,7 @@ function openBrowseWindow(backendOrigin, saved) {
     },
   });
   if (process.platform !== "darwin") win.removeMenu();
+  textMenu.attach(win);
   win.on("page-title-updated", (event) => event.preventDefault());
   const wc = win.webContents;
   wc.setWindowOpenHandler(() => ({ action: "deny" }));

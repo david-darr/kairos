@@ -23,8 +23,11 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
   const errors = [];
   win.webContents.on('console-message', (details) => { if (details.level === 'error') errors.push(details.message); });
   const run = async (code) => {
-    const value = await win.webContents.executeJavaScript(`(async () => { ${code} })()`);
-    return value;
+    try {
+      return await win.webContents.executeJavaScript(`(async () => { ${code} })()`);
+    } catch (error) {
+      throw new Error(`Browse UI command failed: ${code}`, { cause: error });
+    }
   };
   const until = async (condition, timeout = 10000) => {
     const end = Date.now() + timeout;
@@ -61,18 +64,27 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     await until("window.__browseStub.calls().some(c => c.name === 'newWindow')");
     await run("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true, bubbles: true }));");
     await until("window.__browseStub.calls().filter(c => c.name === 'newWindow').length === 2");
+    await run("document.querySelector('.browse-side').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));");
+    await until("window.__browseStub.calls().some(c => c.name === 'contextMenu')");
+    assert.deepEqual((await calls('contextMenu')).at(-1).args, ['sidebar', null]);
 
     await run("document.querySelector('.browse-new-folder').click();");
+    await until("document.querySelector('.browse-pin-editor-dialog').open");
     await run("const form = document.querySelector('.browse-pin-editor'); form.querySelector('input').value = 'Work'; form.requestSubmit();");
     await until("document.querySelector('.browse-folder-toggle')?.textContent.includes('Work')");
-    await run("document.querySelector('[aria-label=\"Organize GitHub\"]').click();");
+    await run("window.__browseStub.selectMenu('organize'); document.querySelector('.browse-pin[aria-label=GitHub]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));");
+    await until("document.querySelector('.browse-pin-editor-dialog').open");
+    assert.equal(await run("return document.querySelector('.browse-side .browse-pin-editor');"), null);
+    assert.deepEqual((await calls('contextMenu')).at(-1).args, ['pin', 1]);
     await run("const form = document.querySelector('.browse-pin-editor'); form.querySelector('select').value = '1'; form.requestSubmit();");
     await until("document.querySelector('.browse-folder .browse-pin[aria-label=GitHub]')");
     await run("document.querySelector('.browse-folder-toggle').click();");
     assert.equal(await run("return document.querySelector('.browse-folder-contents').hidden;"), true);
     await new Promise(r => setTimeout(r, 700)); // finish the view transition before capturing the folder
     await shot('pinned-folder');
-    await run("document.querySelector('[aria-label=\"Edit folder Work\"]').click();");
+    await run("window.__browseStub.selectMenu('edit'); document.querySelector('.browse-folder-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));");
+    await until("document.querySelector('.browse-pin-editor-dialog').open");
+    assert.deepEqual((await calls('contextMenu')).at(-1).args, ['folder', 1]);
     await run("[...document.querySelectorAll('.browse-pin-editor button')].find(b => b.textContent === 'Delete folder').click();");
     await until("!document.querySelector('.browse-folder') && document.querySelectorAll('.browse-pin').length === 2");
 
@@ -114,22 +126,19 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     // Google is the default search: the tab now holds a Google search address.
     await until("(document.querySelector('.browse-tab.active .browse-tab-main')?.title || '').startsWith('https://www.google.com/search?q=')");
 
-    // Right-click a tab: its actions and site info, inside the sidebar.
-    await run("document.querySelector('.browse-tab').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));");
-    await until("document.querySelector('.browse-tab-menu .browse-site')");
-    assert.ok(await run("return document.querySelector('.browse-side').contains(document.querySelector('.browse-tab-menu'));"));
-    assert.deepEqual(await run("return [...document.querySelectorAll('.browse-tab-menu-actions .btn')].map(b => b.textContent);"), ['Pin tab', 'Mute', 'Duplicate', 'Move Tab to New Window', 'Close']);
-    await shot('tab-menu');
-    await run("[...document.querySelectorAll('.browse-tab-menu-actions .btn')].find(b => b.textContent === 'Move Tab to New Window').click();");
+    // Sidebar context actions are picked in the native popup. This stand-in returns the picked action.
+    await run("window.__browseStub.selectMenu('move'); document.querySelector('.browse-tab').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));");
     await until("window.__browseStub.calls().some(c => c.name === 'moveToNewWindow')");
+    assert.deepEqual((await calls('contextMenu')).at(-1).args, ['tab', 1]);
     assert.deepEqual((await calls('moveToNewWindow')).at(-1).args, [1]);
-    await run("document.querySelector('.browse-tab').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));");
-    await until("document.querySelector('.browse-tab-menu .browse-site')");
-    await run("[...document.querySelectorAll('.browse-tab-menu-actions .btn')].find(b => b.textContent === 'Duplicate').click();");
+    assert.equal(await run("return !!document.querySelector('.browse-tab-menu');"), false, 'a context menu never expands a tab row');
+    await run("window.__browseStub.selectMenu('duplicate'); document.querySelector('.browse-tab').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));");
     await until("document.querySelectorAll('.browse-tab').length === 2");
-    assert.equal(await run("return !!document.querySelector('.browse-tab-menu');"), false, 'the menu closes after an action');
     await run("document.querySelectorAll('.browse-tab-close')[1].click();");
     await until("document.querySelectorAll('.browse-tab').length === 1");
+    await run("window.__browseStub.selectMenu('site'); document.querySelector('.browse-tab').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));");
+    await until("document.querySelector('.browse-site')");
+    await run("document.querySelector('.browse-site-btn').click()");
 
     // Typing an address navigates the active tab; the native view is shown and placed.
     await run("const a = document.querySelector('.browse-address'); a.focus(); a.value = 'example.com'; a.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));");

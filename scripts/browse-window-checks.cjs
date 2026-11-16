@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
-const { ipcMain } = require("electron");
+const { ipcMain, Menu } = require("electron");
 const { createBrowse } = require("../electron/browser-browse");
 const { installBrowseIpc } = require("../electron/browser-ipc");
 const { createBrowseProfiles } = require("../electron/browser-profiles");
@@ -129,11 +129,53 @@ module.exports = async function checkBrowseWindows({ check, root, host }) {
       const newContents = forWindow(scratch).tabs.webContentsOf(id);
       await until("new window site loaded", () => newContents.getURL() === base + "/same-sign-in" && !newContents.isLoading());
       assert.match(await newContents.executeJavaScript("document.cookie"), /signed_in=example/);
+      function countTabs() { return forWindow(scratch).tabs.list().tabs.length; }
+      const button = await run(scratch, `(() => {
+        const { x, y, width, height } = document.querySelector(".browse-new-tab").getBoundingClientRect();
+        return { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
+      })()`);
+      const input = scratch.win.webContents;
+      input.sendInputEvent({ type: "mouseDown", button: "left", clickCount: 1, ...button });
+      forWindow(scratch).tabs.touch();
+      await run(scratch, "true"); // let the tab state update arrive before releasing the button
+      input.sendInputEvent({ type: "mouseUp", button: "left", clickCount: 1, ...button });
+      await until("a second tab opens with the sidebar button during a tab update", () => countTabs() === 2);
+      const address = 'document.querySelector(".browse-address")';
+      await until("address gets focus after New Tab", () => run(scratch, `document.activeElement === ${address}`));
+      await run(scratch, `${address}.value = ${JSON.stringify(base + "/second-tab")}; ${address}.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));`);
+      const secondContents = forWindow(scratch).tabs.webContentsOf();
+      await until("the second tab displays its own page", () => secondContents.getURL() === base + "/second-tab" && !secondContents.isLoading());
+      secondContents.sendInputEvent({ type: "keyDown", keyCode: "T", modifiers: ["control"] });
+      await until("Ctrl+T opens a third tab from the page", () => countTabs() === 3);
+      await until("the third tab is drawn in the sidebar", () => run(scratch, 'document.querySelectorAll(".browse-tab").length === 3'));
+      assert.equal(newContents.getURL(), base + "/same-sign-in");
+      assert.equal(forWindow(scratch).tabs.webContentsOf(), null, "a blank tab leaves focus in the chrome");
+
       assert.ok(forWindow(scratch).store.recentHistory().some((visit) => visit.url === base + "/second"));
       scratch.win.close();
       await until("scratch window closes", () => scratch.win.isDestroyed());
       assert.ok(!detached.win.isDestroyed());
       assert.equal(await wc.executeJavaScript("document.title"), "Test tab");
+    });
+
+    await check("browse windows: a tab opens a real native popup over its page", async () => {
+      let popup = null, shown = false;
+      const original = Menu.buildFromTemplate;
+      Menu.buildFromTemplate = (template) => {
+        popup = original.call(Menu, template);
+        popup.once("menu-will-show", () => { shown = true; });
+        return popup;
+      };
+      try {
+        await run(detached, 'document.querySelector(".browse-tab").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); true');
+        await until("the native popup is shown", () => shown);
+        assert.ok(popup.items.some(item => item.label === "Move Tab to New Window"));
+        assert.equal(await run(detached, 'Boolean(document.querySelector(".browse-tab-menu"))'), false);
+        assert.equal(wc.getURL(), base + "/second");
+      } finally {
+        Menu.buildFromTemplate = original;
+        popup?.closePopup(detached.win);
+      }
     });
 
     await check("browse windows: permission goes to the owning window only", async () => {

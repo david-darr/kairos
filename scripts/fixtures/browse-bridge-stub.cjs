@@ -7,6 +7,7 @@ const { contextBridge } = require('electron');
 
 const calls = [];
 const handlers = { state: [], event: [], permission: [], shortcut: [], download: [], openRequest: [], passwordOffer: [], passwordSuggest: [], screenRequest: [] };
+let nextMenuAction = null;
 let audioLabel = 'Desk Speakers (not here)';
 const stopResult = { ok: true, reloaded: true };
 let tabs = [], activeId = null, nextId = 1;
@@ -42,6 +43,7 @@ const desktop = {
 
 contextBridge.exposeInMainWorld('jarvis', { ...desktop, browse: {
   list: call('list', () => list()),
+  contextMenu: call('contextMenu', () => { const action = nextMenuAction; nextMenuAction = null; return action; }),
   newWindow: call('newWindow', () => ({ ok: true })),
   moveToNewWindow: call('moveToNewWindow', () => ({ ok: true })),
   folders: call('folders', () => folders),
@@ -111,5 +113,6 @@ contextBridge.exposeInMainWorld('jarvis', { ...desktop, browse: {
 // The check's own handle: what was called, and a way to send main's events.
 contextBridge.exposeInMainWorld('__browseStub', {
   calls: () => JSON.parse(JSON.stringify(calls)),
+  selectMenu: (action) => { nextMenuAction = action; },
   emit: (kind, payload) => emit(kind, payload),
 });

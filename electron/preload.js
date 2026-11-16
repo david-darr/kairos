@@ -26,6 +26,7 @@ function browseBridge() {
   };
   return {
     restoreWindows: invoke("browse:restore-windows"),
+    contextMenu: invoke("browse:context-menu"),
     newWindow: invoke("browse:new-window"), moveToNewWindow: invoke("browse:move-window"),
     showKairos: send("browse:show-kairos"), onShowKairos: subscribe("browse:show-kairos"),
     folders: invoke("browse:folders"), editFolder: invoke("browse:folder-set"),
