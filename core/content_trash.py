@@ -353,9 +353,9 @@ def restore(kind, item_id, by: str, surface: str, now: float | None = None) -> d
     _kind(kind)
     now = _now() if now is None else now
     src = _trash_folder(kind, item_id)
-    if not src.is_dir():
-        raise LookupError("No such item in Recently deleted.")
-    with _lock(kind, item_id):
+    with content_lock.held(), _lock(kind, item_id):     # the name is chosen and published under the content lock
+        if not src.is_dir():
+            raise LookupError("No such item in Recently deleted.")
         dst = _live_folder(kind, item_id)
         if dst.exists():
             raise ValueError("Something with this id is already back in place.")

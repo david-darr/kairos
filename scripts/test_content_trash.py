@@ -589,6 +589,31 @@ class Review(Accounts):
         trash.switch_and_delete(a["id"], b["id"], "david", "desktop")
         self.assertEqual(video_store.get(w["id"])["title"], "Kept title")
 
+    def test_concurrent_restores_never_take_the_same_name(self):
+        name = unique("Twin")
+        first = cs.create(cs.starter("round", name=name))
+        trash.delete("character", first["id"], "david", "desktop")
+        second = cs.create(cs.starter("round", name=name))
+        trash.delete("character", second["id"], "david", "desktop")
+        original = trash._free_character_name
+
+        def slow(value):
+            chosen = original(value)
+            time.sleep(0.3)                             # wide open, were the choice not under the lock
+            return chosen
+        with patch.object(trash, "_free_character_name", slow):
+            runs = [self.in_thread(lambda i=i: trash.restore("character", i, "david", "desktop")) for i in (first["id"], second["id"])]
+            making, made = self.in_thread(lambda: cs.create(cs.starter("round", name=name)))
+            for thread, _ in runs:
+                thread.join(10)
+            making.join(10)
+        names = [cs.get(first["id"])["name"].lower(), cs.get(second["id"])["name"].lower()]
+        self.assertEqual(len(set(names)), 2, names)
+        everyone = [m["name"].lower() for m in cs.list_all()]
+        self.assertEqual(len(everyone), len(set(everyone)), "no two characters share a name")
+        self.assertTrue("value" in made or "already has a character" in str(made.get("error")), made)
+
+
 class Isolation(Accounts):
     def test_each_accounts_trash_holds_only_its_own(self):
         mine = cs.create(cs.starter("round", name=unique("Mine")))
