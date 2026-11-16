@@ -718,6 +718,8 @@ def rule_notes(project, data) -> list[str]:
     """Where a video strays from its pack's scene rules and pacing (render and preview notes, not refusals)."""
     from core import video_store
     notes, scenes = [], data["scenes"]
+    allowed_cast = {e["character"] for e in data["characters"]}
+    allowed_cast.update(e["character"] for e in project.get("cast", []) if "design" in e)
     low, high = data["pacing"]["shot_seconds"]
     for i, b in enumerate(project["beats"]):
         label = f"Beat {b['id']}"
@@ -740,7 +742,7 @@ def rule_notes(project, data) -> list[str]:
                 if thing not in scenes["props"]:
                     notes.append(f"{label} shows a {thing}, outside the {data['name']} pack's props.")
             for member in scene.get("cast", []):
-                if not any(e["character"] == member["character"] for e in data["characters"]):
+                if member["character"] not in allowed_cast:
                     notes.append(f"{label} casts a character that is not in the {data['name']} pack's character set.")
         if "say" in b and b["kind"] != "end":
             seconds = video_store.beat_seconds(b, project.get("bpm", 120))

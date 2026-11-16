@@ -46,7 +46,8 @@ ASPECTS = ("9:16", "16:9", "1:1")
 # Columns added after the first release; a store made before them gains them when it opens.
 LATER_COLUMNS = {"snapshots": {"source": "TEXT NOT NULL DEFAULT 'manual'"},
                  "channels": {"look": "TEXT", "aspect": "TEXT", "notes": "TEXT NOT NULL DEFAULT ''", "voice": "TEXT", "style_pack": "TEXT",
-                              "long_per_week": "INTEGER", "renderer": "TEXT", "fps": "INTEGER", "made_for_kids": "INTEGER"},
+                              "long_per_week": "INTEGER", "renderer": "TEXT", "fps": "INTEGER", "made_for_kids": "INTEGER",
+                              "illustrated_mascot": "TEXT"},
                  "posts": {"pick_reason": "TEXT NOT NULL DEFAULT ''", "tags": "TEXT NOT NULL DEFAULT ''",
                            "ai_label": "INTEGER NOT NULL DEFAULT 1", "format_id": "INTEGER REFERENCES formats(id)",
                            "port_id": "INTEGER REFERENCES ports(id)", "style_pack": "TEXT",
@@ -410,7 +411,7 @@ class Store:
         return row["n"] if row else 0
 
     def edit_channel(self, channel_id, look=None, aspect=None, notes=None, voice=None, style_pack=None, long_per_week=None,
-                     renderer=None, fps=None, made_for_kids=None):
+                     renderer=None, fps=None, made_for_kids=None, illustrated_mascot=None):
         """The channel's own look (a Studio video look id), aspect, voice notes, narrator voice (a Kokoro voice id) and
         style pack (a built-in or the account's own approved pack), so the Editor and Script Writer make each channel's
         posts in its own style and the channel keeps one voice. None leaves a field as it is; "" clears it.
@@ -420,6 +421,14 @@ class Store:
         channel's audience answer ("yes", "no", or "" for not set), used for every post that has no answer of its own."""
         self.get_channel(channel_id)
         changes = {}
+        if illustrated_mascot is not None:
+            if illustrated_mascot:
+                from core.video_illustrated import mascot_pin
+                try:
+                    mascot_pin(illustrated_mascot)
+                except (LookupError, ValueError) as error:
+                    raise StudioError(str(error)) from None
+            changes["illustrated_mascot"] = illustrated_mascot or None
         if made_for_kids is not None:
             changes["made_for_kids"] = _audience(made_for_kids)
         if fps is not None:
@@ -726,7 +735,7 @@ class Store:
                 raise StudioError("that port is for another niche")
             if format_id is not None and format_id != port["format_id"]:
                 raise StudioError("the port belongs to another format")
-            format_id, style_pack = port["format_id"], style_pack or port["style_pack"]
+            format_id, style_pack = port["format_id"], style_pack or channel.get("style_pack") or port["style_pack"]
         if format_id is not None and self.get_format(format_id)["status"] != "active":
             raise conflict("that format is retired")
         from .formats import all_packs

@@ -6,6 +6,7 @@ The bots' Kairos tools (core/bot_content_studio_tools.py) read the role from her
 duplicated bot keeps its job and a bot that was never on the team has none.
 """
 import re
+from pathlib import Path
 
 from .store import StudioError, TEAM_ROLES
 
@@ -19,6 +20,22 @@ _KEY = re.compile(r"^bot-[1-9][0-9]{0,2}$")
 PORT_STRATEGY = "port-proven-format"
 STARTING_STRATEGIES = (("script_writer", "hook-first"), ("script_writer", "story-first"),
                        ("evaluator", "trend-weighted"), ("evaluator", "track-record-weighted"), ("evaluator", PORT_STRATEGY))
+
+EPISODE_CAST = (
+    "Use the style captured from the channel when the topic is picked. Create with video_create content_post_id to apply "
+    "it. Illustrated Stories supplies the cast automatically: refer to lead, support and extra in scene beats and omit "
+    "project cast. In other character styles, use project casts with fresh designs when needed. Use approved library pins "
+    "when the person requests recurring characters."
+)
+
+
+def authoring_guidance(bot_id):
+    """Supply current Studio behavior to imported bots with older standing instructions."""
+    from . import db_path, studio
+
+    if bot_id and Path(db_path()).is_file() and role_of(studio, bot_id) in ("script_writer", "editor", "evaluator"):
+        return "Current Content Studio workflow for episode casts (supersedes older default-cast instructions). " + EPISODE_CAST
+    return ""
 
 
 def roles(store):

@@ -19,11 +19,13 @@ function windowBounds(saved) {
   };
 }
 
-function openBrowseWindow(backendOrigin, saved) {
+function openBrowseWindow(backendOrigin, saved, icon) {
   const url = new URL("/static/browse-window.html", backendOrigin).href;
   const win = new BrowserWindow({
     ...windowBounds(saved), minWidth: 500, minHeight: 360, show: false,
-    title: "Kairos Browse", autoHideMenuBar: true, backgroundColor: "#F3EADB",
+    title: "Kairos Browse", autoHideMenuBar: true, backgroundColor: "#F3EADB", icon,
+    titleBarStyle: "hidden",
+    ...(process.platform === "win32" ? { titleBarOverlay: { color: "#EFE4D2", symbolColor: "#6B5646", height: 35 } } : {}),
     webPreferences: {
       sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false,
       preload: path.join(__dirname, "preload.js"),

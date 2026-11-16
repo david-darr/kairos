@@ -95,7 +95,7 @@ const browseProfiles = createBrowseProfiles({
       reservedPorts: browseReservedPorts || kairosPorts({ instancePort: INSTANCE.port }), shell,
       send: (channel, payload) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload); },
       passwordBackend: DESKTOP_SECRET ? browsePasswordBackend : null,
-      createWindow: (saved) => openBrowseWindow(BACKEND_URL, saved),
+      createWindow: (saved) => openBrowseWindow(BACKEND_URL, saved, windowIcon()),
     });
   },
   // Another account's pane must not stay open on the old profile.

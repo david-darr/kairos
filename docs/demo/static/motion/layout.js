@@ -84,6 +84,7 @@ export function normalizeProject(input = {}) {
   const characters = input.characters && typeof input.characters === 'object' ? input.characters : {};
   return { id: str(input.id, 64), title: str(input.title, 180), look: str(input.look, 64), bpm, bar, fps: input.fps === 60 ? 60 : 30, captionStyle, renderer: input.renderer === 'blender' ? 'blender' : 'threejs',
     palette: str(input.palette, 24) || 'dawn', characters, pack: normalizePack(input.pack),
+    illustrated: input.style_preset === 'illustrated-stories',
     aspects: (Array.isArray(input.aspects) ? input.aspects : ['16:9']).filter(a => SIZES[a]), beats, duration: start,
     captioned: beats.some(b => b.captions.length) };
 }

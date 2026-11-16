@@ -11,24 +11,27 @@ from core.untrusted import wrap_untrusted
 
 LINKED_TOOLS = frozenset({"video_outline", "video_edit", "video_add_image", "video_preview", "video_render", "video_narrate",
                           "video_submit_plan", "video_render_status"})
-SCENES = ("Pack A (flat 2D with characters): cast approved characters (character_list; make one with character_make, then "
-          "character_sheet sends its sheet to the person, and only an approved version can be rendered) as cast=[{character, version}] "
-          "and palette (dawn, mint, dusk, night or paper; one per channel). A scene beat is kind scene with scene={setting: meadow, city, "
+SCENES = ("Design a fresh cast for each video: pass cast=[{character: 'messenger', design: {name, form, family, outfit, shape}}] "
+          "and use the same role key in scene cast and story speaker fields. Render these project-only designs directly. Vary names, "
+          "silhouettes and colours to fit each story. Give every character distinct actions across its shots. For intentionally recurring "
+          "library characters use approved {character, version} entries from character_list. "
+          "Pack A: form flat for people and robots or 2d for geometric mascots. Set palette (dawn, mint, dusk, night or paper). "
+          "A scene beat is kind scene with scene={setting: meadow, city, "
           "space, room, ocean or lab; shot: wide, medium or close; cast: up to 3 of {character, x 0-1, view front|three_quarter|side|back, "
           "turn (the view the head turns to mid-beat), expression neutral|happy|surprised|worried|thinking, action idle|wave|point|walk|"
           "jump|shrug|think|nod, speaking true for the one who says the beat's line, facing left|right}; props: up to 6 of {icon, x, y, "
           "size, float}} and optional short text as a label. The speaking character's mouth follows the narration. Mix scene beats with "
           "the other kinds (a big-number or list between scenes). "
-          "Pack B (glossy 3D, 'what if' style): cast 3D characters (character_make with form 3d, such as Pip 3D; approved on their 3D "
-          "sheet) in stage beats: kind stage with stage={set: lavender, peach, mint, sky or night; shot: wide, medium or close; pedestal "
+          "Pack B (glossy 3D, 'what if' style): use form 3d with a custom palette in stage beats: kind stage with "
+          "stage={set: lavender, peach, mint, sky or night; shot: wide, medium or close; pedestal "
           "true|false; cast: up to 3 of {character, x -1 to 1, expression, action, speaking, facing camera|left|right, react {at, expression} "
           "to change expression mid-shot}; people {count 0-8, seed}: faceless stand-in people; props: up to 6 of {shape ball|block|pillar|"
           "ring|coin, x -1 to 1, depth 0-1, size, color 0-4}; labels: up to 8 of {over c0|p0.., text (a number or short word, 16 "
           "characters), sub (32), at seconds}: numbers floating over heads}. Keep every person fictional and every real figure sourced. "
           "renderer=threejs (built in, the default) or blender (only when the person has Blender installed; otherwise it renders with "
           "three.js and says so). With Blender, transitions into and out of stage beats are cuts. "
-          "Pack C (blocky voxel world, three.js only): cast blocky characters (character_make with form voxel, such as Pip Block; approved "
-          "on their sheet) in voxel beats: kind voxel with voxel={world: meadow, cave, village, sky-island or ocean; time: day, dusk or "
+          "Pack C (blocky voxel world, three.js only): use form voxel with a custom palette in voxel beats: kind voxel with "
+          "voxel={world: meadow, cave, village, sky-island or ocean; time: day, dusk or "
           "night; shot: wide, medium or close; seed 0-999 (varies hills, trees and clouds); cast: up to 3 of {character, x, expression, "
           "action, speaking, facing, react}; people {count 0-6, seed}; props: up to 6 of {kind gem|lantern|crate|flag|ball|star, x -1 to 1, "
           "depth 0-1}; labels as in Pack B}. Our own blocky world: never use another company's block game's name, blocks, skins, "
@@ -66,10 +69,9 @@ LONG = ("Long videos (a weekly YouTube video): split a narrated video into chapt
         "approves its shot plan: run video_narrate, then video_submit_plan, and wait for them. video_render then starts the render and "
         "returns at once; chapters render one by one, and a stopped render resumes at its first unfinished chapter (call video_render "
         "again). Follow it with video_render_status. ")
-PACKS = ("Style packs: style_pack names one of this account's approved user-made packs (content_studio_style_packs or the Styles tab "
-         "lists them); the video then takes the pack's look, palette, lighting, music, voice, caption style and character set unless "
-         "you give your own, renders only in the pack's approved version, and the render notes name any setting, shot, prop, camera, "
-         "transition or shot length outside the pack's rules. ")
+PACKS = ("For Content Studio, give content_post_id to use the post's style and channel settings. "
+         "For a standalone video, style_pack can name an approved user pack or illustrated-stories. "
+         + style_packs.ILLUSTRATED_DIRECTION + " ")
 _ID = _str("Video id; optional when this chat has one linked video")
 _ASPECT = {"type": "string", "enum": list(video_store.ASPECTS)}
 
@@ -122,6 +124,8 @@ def _outline(project):
     voice = project.get("narration", {}).get("voice") if video_store.narrated(project) else None
     lines = [f"Video {project['id']}: {project['title']} ({round(video_store.duration(project), 2):g}s, version {project['version']}"
              + (f", narrated by {voice}" if voice else "") + ")"]
+    lines.extend(f"Project character {entry['design']['name']}: {entry['character']}"
+                 for entry in project.get("cast", []) if "design" in entry)
     starts = {c["start"]: c for c in project.get("chapters") or []}
     for b in beats:
         if b["id"] in starts:
@@ -163,9 +167,12 @@ _NARRATION = {"type": "object", "properties": {"voice": _str("Kokoro voice id, e
                    "beats": {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": video_store.NARRATED_MAX_BEATS},
                    "narration": _NARRATION,
                    "cast": {"type": "array", "maxItems": video_store.MAX_CAST, "items": {"type": "object", "properties": {
-                       "character": _str("Character id from character_list"), "version": {"type": "integer"}}}},
+                       "character": _str("Episode role key or approved library character id"),
+                       "version": {"type": "integer", "description": "Library version, used for shared characters"},
+                       "design": {"type": "object", "description": "Project character with an original name, form, family, and custom visual fields. Defaults come from the rig's starter."}}}},
                    "palette": {"type": "string", "enum": list(style_packs.PALETTES)},
-                   "style_pack": _str("A user-made style pack's id; its approved version is used"),
+                   "style_pack": _str("Built-in style id or approved user-made style id"),
+                   "content_post_id": {"type": "integer", "minimum": 1, "description": "Content Studio post assigned to the Editor"},
                    "renderer": {"type": "string", "enum": list(video_store.RENDERERS_3D),
                                 "description": "What draws stage beats: threejs (built in) or blender (when installed)"},
                    "fps": {"type": "integer", "enum": list(video_store.FPS_CHOICES),
@@ -177,7 +184,7 @@ _NARRATION = {"type": "object", "properties": {"voice": _str("Kokoro voice id, e
                    "aspects": {"type": "array", "items": _ASPECT}, "bpm": {"type": "number", "minimum": 60, "maximum": 180},
                    "music": {"type": "object", "properties": {"mood": {"type": "string", "enum": list(video_store.MOODS)},
                                                               "volume": {"type": "number", "minimum": 0, "maximum": 1}}}},
-                  ("title", "look", "beats")), surfaces=ALL, effect=WRITE)
+                  ("title", "beats")), surfaces=ALL, effect=WRITE)
 @_guard
 async def _create(args, ctx):
     key = design_store.chat_key(ctx.session_id, ctx.agent_id)
@@ -185,17 +192,47 @@ async def _create(args, ctx):
         raise ValueError("A video must be created from a chat.")
     owner = _owner(ctx)
     args = dict(args)
-    if args.get("style_pack"):
+    if "content_post_id" in args:
+        from services.content_studio import StudioError, studio, team
+        if not ctx.agent_id or team.role_of(studio, ctx.agent_id) != "editor":
+            raise ValueError("content_post_id: only the Content Studio Editor can build from a post.")
+        try:
+            post = studio.get_post(args.pop("content_post_id"))
+            channel = studio.get_channel(post["channel_id"])
+        except StudioError as error:
+            raise ValueError(error.detail) from None
+        pack_id = post.get("style_pack") or channel.get("style_pack") or "motion-type"
+        args["style_pack"] = pack_id
+        if pack_id == style_packs.ILLUSTRATED and channel.get("illustrated_mascot"):
+            from core.video_illustrated import mascot_pin
+            args["cast"] = [mascot_pin(channel["illustrated_mascot"])]
+        args.setdefault("aspects", [channel.get("aspect") or "9:16"])
+        args.setdefault("fps", channel.get("fps") or 30)
+        if channel.get("look"):
+            args.setdefault("look", channel["look"])
+        if channel.get("voice"):
+            args["narration"] = {**(args.get("narration") or {}), "voice": channel["voice"]}
+        if channel.get("renderer") and pack_id in ("glossy-3d", "voxel-3d", "block-classic"):
+            args.setdefault("renderer", channel["renderer"])
+    if args.get("style_pack") == style_packs.ILLUSTRATED:
+        args.pop("style_pack")
+        args["style_preset"] = style_packs.ILLUSTRATED
+        args["look"] = "nocturne"
+        args.setdefault("music", {"mood": "warm", "volume": .18})
+    elif args.get("style_pack") in style_packs.BUILT_IN:
+        args.pop("style_pack")
+        args.setdefault("look", "nordic")
+    elif args.get("style_pack"):
         from core import style_pack_store
         pack_id = args.pop("style_pack")
         meta, version, data = style_pack_store.usable(pack_id)
         defaults = style_pack_store.video_defaults(data)
+        defaults.pop("cast", None)  # The pack's sample cast does not carry over to new videos.
         beats_in = args.get("beats") or [b for c in args.get("chapters") or [] if isinstance(c, dict) for b in c.get("beats") or []]
         if not any(isinstance(b, dict) and b.get("kind") in ("scene", "stage", "voxel", "story") for b in beats_in):
-            defaults.pop("cast", None)
             defaults.pop("renderer", None)
-        for key, value in defaults.items():
-            args.setdefault(key, value)
+        for field, value in defaults.items():
+            args.setdefault(field, value)
         args["style_pack"] = {"id": meta["id"], "version": version}
     look = args.get("look")
     if not look:
@@ -212,7 +249,8 @@ async def _create(args, ctx):
         for i, beat in enumerate(beats):
             if isinstance(beat, dict):
                 beat.setdefault("id", f"b{i + 1}")
-    options = {k: args[k] for k in ("aspects", "bpm", "fps", "music", "narration", "cast", "palette", "style_pack", "chapters", "renderer") if k in args}
+    options = {k: args[k] for k in ("aspects", "bpm", "fps", "music", "narration", "cast", "palette", "style_pack", "style_preset",
+                                    "chapters", "renderer") if k in args}
     project = video_store.create(args.get("title"), look=look, beats=beats, owner=owner, chat_key_=key, **options)
     title = project["title"].replace("[", "").replace("]", "").replace("\n", " ")
     step = "video_narrate for the shot plan, " if video_store.narrated(project) else ""

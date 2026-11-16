@@ -16,7 +16,7 @@ import { ICONS } from './icons.js';
 // go out", and Post to TikTok (the person's own choices each time, as TikTok requires) and Post to Instagram on posts.
 // Formats shows the Researcher's format cards and the ports the Evaluator checked; the bots write them, this only reads.
 // Characters (Pack A) lists each character's versions with their reference sheets: a sheet waiting for you is also in
-// Approvals, and only you approve it (routes/character_routes.py). A video may only use an approved version.
+// Approvals, and only you approve it (routes/character_routes.py). Only reusable library characters use sheet approval.
 // Styles lists the account's own style packs (routes/style_pack_routes.py): make one from a written brief, duplicate one,
 // add the starter pack or import a pack file; edit the brief (a new version), render its sample, export it, share it, and
 // approve or reject it. A pack waiting for you is also in Approvals. Channels pick their pack in Look.
@@ -515,6 +515,11 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     notes.value = channel.notes || '';
     const voice = textInput('Narrator voice', { value: channel.voice || '', maxlength: '40', placeholder: 'For example, af_heart' });
     const pack = selectOf('Style pack', M.packOptions(data.styles?.available), channel.style_pack || '');
+    const mascotOptions = (data.styles?.illustrated_mascots || []).map(m => [`${m.id}:${m.version}`, `${m.name} · v${m.version}`]);
+    const mascot = selectOf('Recurring mascot', [['', 'New cast in each video'], ...mascotOptions], channel.illustrated_mascot || '');
+    const mascotRow = row({ title: 'Recurring mascot', description: 'Optional for Illustrated Stories. The team uses this approved version for the lead role.', control: mascot });
+    const showMascot = () => { mascotRow.hidden = pack.value !== 'illustrated-stories'; };
+    showMascot(); pack.addEventListener('change', showMascot);
     // Pack B: what renders this channel's 3D videos. Blender is offered only when it is installed on this computer.
     const status3d = data.styles?.renderers;
     const renderer = selectOf('3D renderer', M.rendererOptions(status3d, { inherit: true }), channel.renderer || '');
@@ -532,13 +537,14 @@ export async function mountContent(host, { signal, openVideos } = {}) {
       status.textContent = '';
       const week = Number(longWeek.value);
       if (youtube && (!Number.isInteger(week) || week < 0 || week > 7)) { status.textContent = 'Long videos a week is a whole number from 0 to 7.'; return; }
-      try { await send(`/channels/${channel.id}/edit`, { look: look.value.trim(), aspect: aspect.value, notes: notes.value.trim(), voice: voice.value.trim(), style_pack: pack.value, renderer: renderer.value, fps: Number(fps.value), made_for_kids: kids.value, ...(youtube ? { long_per_week: week } : {}) }); }
+      try { await send(`/channels/${channel.id}/edit`, { look: look.value.trim(), aspect: aspect.value, notes: notes.value.trim(), voice: voice.value.trim(), style_pack: pack.value, renderer: renderer.value, fps: Number(fps.value), made_for_kids: kids.value, ...(pack.value === 'illustrated-stories' ? { illustrated_mascot: mascot.value } : {}), ...(youtube ? { long_per_week: week } : {}) }); }
       catch (error) { status.textContent = M.loadFailure(error); return; }
       toast('Settings saved.'); await reload();
     }, 'primary', { 'aria-label': `Save the settings of ${M.channelName(channel)}` });
     return [
       group({ title: 'How its videos look', description: 'The Editor renders this channel\'s videos in its style pack, look and aspect.' }, [
-        row({ title: 'Style pack', description: 'How this channel\'s videos look and sound. Only approved packs are listed (Styles).', control: pack }),
+        row({ title: 'Style pack', description: 'Applied when the team picks a topic. Choose a built-in style or an approved custom pack.', control: pack }),
+        mascotRow,
         row({ title: '3D renderer', description: status3d?.blender?.supported ? `For glossy 3D packs. three.js is built in and fast; Blender ${status3d.blender.version} is installed here: softer light, much slower.` : 'For glossy 3D packs. three.js is built in. Blender isn\'t installed on this computer, so it cannot be picked.', control: renderer }),
         row({ title: 'Look', description: 'A Studio video look id. Leave it empty to let the Editor choose.', control: look, stack: true }),
         row({ title: 'Aspect', control: aspect }),
@@ -1138,9 +1144,9 @@ export async function mountContent(host, { signal, openVideos } = {}) {
 
   async function charactersView() {
     const got = await api(CHARACTERS);
-    const out = [el('div', { class: 'sc-bar' }, [note('Characters for the Flat 2D style pack. Each version has a reference sheet you approve; videos can only use an approved version.'),
+    const out = [el('div', { class: 'sc-bar' }, [note('Reusable character library. Approve a sheet to cast that version across videos. Characters made for one video render automatically.'),
       btn('New character', () => newCharacterDialog())])];
-    if (!got.characters.length) out.push(empty('No characters yet. Make one here, or the Editor makes one when a channel uses the Flat 2D pack.'));
+    if (!got.characters.length) out.push(empty('No reusable characters yet. Characters created for individual videos stay in those projects.'));
     for (const character of got.characters) {
       const rows = [...character.versions].reverse().map(v => {
         const [label, tone] = M.characterStatus(v.status), controls = [pill(label, tone)];
@@ -1314,9 +1320,11 @@ export async function mountContent(host, { signal, openVideos } = {}) {
         await sendTo(STYLES, { source: 'starter', starter: starter.id }); toast(`${starter.name} added as a draft. Make its sample to review it.`); await reload();
       }, '', { 'aria-label': `Add the starter pack ${starter.name}` }));
     }
-    const out = [el('div', { class: 'sc-bar' }, [note('A style pack is how a channel\'s videos look and sound: palette, characters, scenes, camera, pacing, captions, music and voice, with a director brief the team follows. You approve each pack from its sample before a channel can use it.'),
+    const out = [el('div', { class: 'sc-bar' }, [note('Choose a built-in style in Channel Settings, or approve a custom style from its sample.'),
       el('div', { class: 'sc-actions' }, actions)])];
-    if (!got.packs.length) out.push(empty('No style packs yet. Write a brief, add the starter pack, or import a pack file.'));
+    const illustrated = got.built_in?.find(pack => pack.id === 'illustrated-stories');
+    if (illustrated) out.push(group({ title: illustrated.name, description: illustrated.note }, []));
+    if (!got.packs.length) out.push(empty('No custom style packs yet.'));
     for (const pack of got.packs) {
       const spec = pack.spec;
       const rows = M.packFacts(spec, got.renderers).map(([k, v]) => row({ title: k, description: v, stack: true }));

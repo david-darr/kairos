@@ -42,6 +42,19 @@ was measured. Other machines are slower or faster; a machine's own long renders 
 from __future__ import annotations
 
 RENDERERS = ("2d-engine", "blender", "threejs")
+ILLUSTRATED = "illustrated-stories"
+ILLUSTRATED_DIRECTION = (
+    "Open on a visual hook, build the idea in short illustrated scenes, intercut topic-specific diagrams, images or "
+    "reaction shots, then land on a visual payoff. Use wide, medium and close framing with cuts and locked cameras. "
+    "Hold poses between deliberate gestures. In scene beats, choose a setting and refer to lead, support or extra "
+    "in the scene cast. Kairos supplies their designs for this episode. An omitted cast gives you the lead. "
+    "Pass an approved library character in the project cast only if the channel calls for a recurring mascot."
+)
+ILLUSTRATED_LOOK = {
+    "palette": {"sky": ["#78aeb6", "#e7dec0"], "far": "#9d986d", "mid": "#69784d", "near": "#78513d",
+                "ground": "#bc9967", "prop": "#aa4135", "ink": "#29201c", "glow": "#fff3d6"},
+    "lighting": "flat", "caption_case": "sentence",
+}
 # What each renderer was measured at, whole render path included (capture, encode, the overlay pass and compositing for
 # Blender). `fps` is frames rendered a second; video minutes take 1800 / fps seconds of rendering. Measured 2026-11-10.
 RENDER_SPEED = {
@@ -74,6 +87,10 @@ def render_seconds_per_minute(renderer: str) -> float:
 
 # `units_per_minute` is render effort relative to the 2D engine, from the measured speeds (RENDER_SPEED, SPEED_KEYS). `max_seconds` is what the pack makes in one part (chapters: unit 4).
 BUILT_IN = {
+    ILLUSTRATED: {"name": "Illustrated Stories", "available": True, "renderer": "2d-engine",
+                  "max_seconds": 480, "characters": True,
+                  "note": "Ink-outlined figures, shaded illustrated sets, deliberate gestures and steady framing. "
+                          "Kairos casts each episode automatically. Suits stories and explainers in any subject."},
     "motion-type": {"name": "Motion type", "available": True, "renderer": "2d-engine", "units_per_minute": 1.0,
                     "max_seconds": 480, "characters": False,
                     "note": "Kinetic type, numbers, lists and photos with narration. Up to 8 minutes until long-form lands."},

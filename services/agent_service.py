@@ -1301,6 +1301,10 @@ def identity_parts(agent: dict, memory: str, chat: bool = False, team: bool = Fa
     if standing:
         parts.append({"id": "soul", "label": "Standing instructions", "sep": "\n",
                       "text": f"How to work: {standing}"})
+    from services.content_studio.team import authoring_guidance
+    if studio_guidance := authoring_guidance(agent.get("id")):
+        parts.append({"id": "studio_cast", "label": "Content Studio episode cast", "sep": "\n",
+                      "text": studio_guidance})
     if team:
         rules = ("On this team you have only the team's tools: you cannot save notes or contact the person "
                  "directly. Your reviewer's notes are kept for you, and report_blocker is how you ask for "

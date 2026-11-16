@@ -40,7 +40,7 @@ TRANSITIONS = ("cut", "whip", "zoom", "flip", "dither", "mosaic", "wipe")
 MOODS = ("energetic", "calm", "warm", "dark", "playful")
 ASSET = re.compile(r"assets/[a-f0-9]{64}\.(?:png|jpg|gif|webp)")
 FIELDS = {"id", "title", "look", "bpm", "fps", "aspects", "beats", "music", "narration", "cast", "palette", "style_pack", "chapters",
-          "renderer", "tracks"}
+          "renderer", "tracks", "style_preset"}
 # Sound files the person uploads for audio clips (Content Studio Editor step 3): decoded once by FFmpeg into 48 kHz
 # stereo WAV, named by that WAV's hash, so mixing needs no decoder and the same file always mixes the same.
 AUDIO_ASSET = re.compile(r"assets/[a-f0-9]{64}\.wav")
@@ -111,6 +111,10 @@ def validate(project: dict) -> dict:
         _error(key, "unknown project field.")
     if not isinstance(p.get("id"), str) or not re.fullmatch(r"[a-f0-9]{12}", p["id"]):
         _error("id", "use the video's 12 hexadecimal character id.")
+    if "style_preset" in p:
+        from core.style_packs import ILLUSTRATED
+        if p["style_preset"] != ILLUSTRATED or p.get("style_pack"):
+            _error("style_preset", "choose Illustrated Stories on its own.")
     _text(p.get("title"), "title", 120, True)
     _text(p.get("look"), "look", 60, True)
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,59}", p["look"]):
@@ -656,17 +660,17 @@ def _face(value, path, count):
 
 
 def _cast(p, beats):
-    """The project's cast pins each character to one version; every scene uses only cast members. A draft can be
-    cast while its sheet waits for the person, but a video renders only approved versions (core/video_render.py)."""
+    """Validate project designs and library pins before linking them to the scenes that use them."""
     from core import character_store, style_packs
     scenes = [b for b in beats if b["kind"] == "scene"]
     cast = p.get("cast", [])
     if not isinstance(cast, list) or len(cast) > MAX_CAST:
         _error("cast", f"give at most {MAX_CAST} characters, each {{character, version}}.")
     pinned = set()
+    forms = {}
     for i, entry in enumerate(cast):
-        if not isinstance(entry, dict) or set(entry) != {"character", "version"}:
-            _error(f"cast[{i}]", "give {character, version}.")
+        if not isinstance(entry, dict) or set(entry) not in ({"character", "version"}, {"character", "version", "design"}):
+            _error(f"cast[{i}]", "give {character, version} for a library character or include its project design.")
         if not isinstance(entry["character"], str) or not re.fullmatch(r"[a-f0-9]{12}", entry["character"]):
             _error(f"cast[{i}].character", "use a character id from character_list.")
         if entry["character"] in pinned:
@@ -675,15 +679,11 @@ def _cast(p, beats):
         if isinstance(entry["version"], bool) or not isinstance(entry["version"], int) or entry["version"] < 1:
             _error(f"cast[{i}].version", "use a version number of that character.")
         try:
-            character_store.version_of(character_store.get(entry["character"]), entry["version"])
-        except LookupError as error:
-            _error(f"cast[{i}]", str(error).strip("'") + " Use character_list for ids and versions.")
-    forms = {}
-    for entry in cast:
-        try:
-            forms[entry["character"]] = character_store.form_of(character_store.spec(entry["character"], entry["version"]))
-        except LookupError:
-            forms[entry["character"]] = "2d"
+            if "design" in entry:
+                entry["design"] = character_store.validate(entry["design"])
+            forms[entry["character"]] = character_store.form_of(character_store.cast_spec(entry))
+        except (LookupError, ValueError) as error:
+            _error(f"cast[{i}]", str(error).strip("'"))
     for i, b in enumerate(beats):
         for j, member in enumerate(b["scene"]["cast"] if b["kind"] == "scene" else []):
             if member["character"] not in pinned:
@@ -876,9 +876,9 @@ def beat_voice(project, beat) -> dict:
     narrator = (project.get("narration") or {}).get("voice", DEFAULT_VOICE)
     if beat.get("kind") == "story" and beat.get("speaker"):
         from core import character_store
-        version = next((c["version"] for c in project.get("cast") or [] if c["character"] == beat["speaker"]), None)
+        entry = next((c for c in project.get("cast") or [] if c["character"] == beat["speaker"]), None)
         try:
-            spec = character_store.spec(beat["speaker"], version) if version else None
+            spec = character_store.cast_spec(entry) if entry else None
         except LookupError:
             spec = None
         voice = (spec or {}).get("voice")
@@ -1018,7 +1018,17 @@ def videos_for_chat(key):
 
 
 def create(title, *, look, beats, owner, chat_key_=None, **options):
-    p = validate({"id": secrets.token_hex(6), "title": title, "look": look, "beats": beats, **options})
+    from core.style_packs import ILLUSTRATED
+
+    video_id = secrets.token_hex(6)
+    cast = options.get("cast")
+    if options.get("style_preset") == ILLUSTRATED:
+        from core.video_illustrated import episode_cast
+        beats, cast = episode_cast(video_id, title, beats, cast)
+        options["cast"] = cast
+    if isinstance(cast, list) and any(isinstance(entry, dict) and "design" in entry for entry in cast):
+        beats, options["cast"] = _new_cast(beats, cast)
+    p = validate({"id": video_id, "title": title, "look": look, "beats": beats, **options})
     p.update(owner=owner, chat_ids=[chat_key_] if chat_key_ else [], visible_to=[], version=1,
              created=time.time(), updated=time.time())
     folder = _folder(p["id"])
@@ -1027,6 +1037,54 @@ def create(title, *, look, beats, owner, chat_key_=None, **options):
     write_json_atomic(str(folder / "project.json"), p)
     write_json_atomic(str(folder / "history" / "1.json"), p)
     return p
+
+
+def _new_cast(beats, cast):
+    """Give each episode role an id and a validated design that lives in the video history."""
+    from core import character_store
+
+    if len(cast) > MAX_CAST:
+        _error("cast", f"give at most {MAX_CAST} characters.")
+    local = {}
+    cast = copy.deepcopy(cast)
+    for i, entry in enumerate(cast):
+        if not isinstance(entry, dict) or "design" not in entry:
+            continue
+        alias, design = entry.get("character"), entry["design"]
+        where = f"cast[{i}]"
+        if (set(entry) != {"character", "design"} or not isinstance(alias, str)
+                or not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", alias) or re.fullmatch(r"[a-f0-9]{12}", alias)
+                or alias in local):
+            _error(where, "give a unique role key such as messenger, and its design.")
+        if not isinstance(design, dict) or not design.get("name"):
+            _error(where + ".design", "give a character design with an original name.")
+        form, family = design.pop("form", "flat"), design.pop("family", "round")
+        if form not in character_store.FORMS or family not in character_store.FAMILIES:
+            _error(where + ".design", "choose a supported form and family.")
+        try:
+            spec = character_store.starter_for(form, family, **design)
+        except ValueError as error:
+            _error(where + ".design", str(error))
+        local[alias] = secrets.token_hex(6)
+        entry.update(character=local[alias], version=1, design=spec)
+
+    beats = copy.deepcopy(beats)
+    for beat in beats if isinstance(beats, list) else []:
+        if not isinstance(beat, dict):
+            continue
+        kind = beat.get("kind")
+        if kind not in ("scene", "stage", "voxel", "story"):
+            continue
+        speaker = beat.get("speaker")
+        if kind == "story" and isinstance(speaker, str) and speaker in local:
+            beat["speaker"] = local[speaker]
+        scene = beat.get(kind)
+        members = scene.get("cast") if isinstance(scene, dict) else None
+        for member in members if isinstance(members, list) else []:
+            alias = member.get("character") if isinstance(member, dict) else None
+            if isinstance(alias, str) and alias in local:
+                member["character"] = local[alias]
+    return beats, cast
 
 
 def save(video_id, project):

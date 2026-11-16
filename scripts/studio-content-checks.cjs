@@ -289,8 +289,11 @@ const styles = { packs: [
     versions: [packVersion('aaaaaaaaaaaa', 1, 'approved', { note: 'The starter pack.' })] },
   { id: 'cccccccccccc', name: 'Night mode', origin: { kind: 'brief', from: 'david' }, approved_version: null, spec: packSpec('Night mode'),
     versions: [packVersion('cccccccccccc', 1, 'draft', { note: 'From a brief.' })] }],
-  built_in: [{ id: 'motion-type', name: 'Motion type', available: true, note: 'Kinetic type.' }, { id: 'glossy-3d', name: 'Glossy 3D mascot', available: false, note: 'Not built yet (build unit 5).' }],
-  available: [{ id: 'motion-type', name: 'Motion type' }, { id: 'flat-2d', name: 'Flat 2D explainer' }, { id: 'aaaaaaaaaaaa', name: 'Flat science explainer' }],
+  built_in: [{ id: 'motion-type', name: 'Motion type', available: true, note: 'Kinetic type.' }, { id: 'glossy-3d', name: 'Glossy 3D mascot', available: false, note: 'Not built yet (build unit 5).' },
+    { id: 'illustrated-stories', name: 'Illustrated Stories', available: true, note: 'Episode casts and illustrated scenes.' }],
+  available: [{ id: 'motion-type', name: 'Motion type' }, { id: 'illustrated-stories', name: 'Illustrated Stories' },
+    { id: 'flat-2d', name: 'Flat 2D explainer' }, { id: 'aaaaaaaaaaaa', name: 'Flat science explainer' }],
+  illustrated_mascots: [{ id: '222222222222', name: 'Guide', version: 2 }],
   starters: [{ id: 'flat-science-explainer', name: 'Flat science explainer', summary: 'Flat science.' }] };
 const pendingPacks = () => styles.packs.flatMap(k => k.versions.filter(v => v.status === 'awaiting_approval').map(v => ({ id: k.id, name: k.name, ...v })));
 function stylePacks(method, p, body) {
@@ -579,9 +582,14 @@ app.whenReady().then(async () => {
     await wait("!!document.querySelector('[aria-label=\"Look id\"]')");
     assert.ok(await js("document.querySelector('[data-channel-id=\"1\"]').textContent.includes('No look set')"));
     assert.deepEqual(await js("[...document.querySelector('[aria-label=\"Style pack\"]').options].map(o=>o.textContent)"),
-      ['Motion type (default)', 'Flat 2D explainer', 'Flat science explainer'], 'Only approved packs are offered');
+      ['Motion type (default)', 'Illustrated Stories', 'Flat 2D explainer', 'Flat science explainer'], 'Built-in and approved custom packs are offered');
+    await fill('Style pack', 'illustrated-stories');
+    assert.deepEqual(await js("[...document.querySelector('[aria-label=\"Recurring mascot\"]').options].map(o=>o.textContent)"),
+      ['New cast in each video', 'Guide · v2']);
+    assert.equal(await js("document.querySelector('[aria-label=\"Recurring mascot\"]').closest('.set-row').hidden"), false);
     await fill('Look id', 'sport'); await fill('Aspect', '16:9'); await fill('Voice notes', 'Calm, curious.'); await fill('Narrator voice', 'af_heart');
     await fill('Style pack', 'aaaaaaaaaaaa');
+    assert.equal(await js("document.querySelector('[aria-label=\"Recurring mascot\"]').closest('.set-row').hidden"), true);
     assert.equal(await js("document.querySelector('[aria-label=\"Long videos a week\"]').value"), '1', 'One long video a week on YouTube by default');
     await fill('Long videos a week', '2');
     // Pack B: the 3D renderer is shown plainly; without Blender on the computer it cannot be picked.
@@ -992,7 +1000,8 @@ app.whenReady().then(async () => {
     const stext = await bodyText();
     for (const part of ['Flat science explainer', 'Starter pack. Channels and videos use version 1.', 'Night mode',
       'Made from a written brief (david). Not approved yet', 'Draft, no sample yet', 'Not approved yet, so no channel can use it.', 'Show the brief', 'Built into Kairos',
-      'Flat 2D with characters, its own palette, glow light', 'You approve each pack from its sample']) assert.ok(stext.includes(part), part);
+      'Flat 2D with characters, its own palette, glow light', 'approve a custom style from its sample',
+      'Illustrated Stories']) assert.ok(stext.includes(part), part);
     assert.ok(!stext.includes('Add Flat science explainer'), 'The starter pack is offered only until it is added');
     assert.ok(!stext.includes('—'), 'No em-dashes in the copy');
     assert.equal(await js("document.querySelector('a[aria-label=\"Export Flat science explainer\"]').getAttribute('href')"), '/api/style-packs/aaaaaaaaaaaa/export?v=1');

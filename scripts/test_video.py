@@ -428,6 +428,36 @@ class ToolTests(unittest.TestCase):
         self.assertTrue(creative_direction.directions("A product launch video", "video", owner="alice"))
         self.assertIn("Pick a look first", self.call("video_create", {"title": "Test", "beats": project()["beats"]}))
 
+    def test_styled_videos_create_distinct_local_casts_through_the_tool(self):
+        from core import style_pack_store
+        from services.content_studio import close_all
+
+        self.addCleanup(close_all)
+        library = character(name="Shared sample cast")["id"]
+        pack_spec = style_pack_store.validate({"name": "Local Cast Test", "base": "flat-2d",
+                                               "characters": [{"character": library, "version": 1}]})
+        pack = style_pack_store.create(pack_spec)
+        before = character_store.list_all()
+        args = {"title": "New episode", "look": "nordic", "beats": scene_project("guide")["beats"],
+                "style_pack": pack["id"], "cast": [{"character": "guide", "design": {"name": "Amber Guide"}}]}
+        with patch.object(style_pack_store, "usable", return_value=(pack, 1, pack_spec)):
+            first_reply = self.call("video_create", args)
+            first = video_store.videos_for_chat(self.ctx.session_id)[0]
+            args["cast"][0]["design"]["name"] = "Slate Guide"
+            self.call("video_create", args)
+        second = next(p for p in video_store.videos_for_chat(self.ctx.session_id) if p["id"] != first["id"])
+        local_ids = set()
+        for video, name in [(first, "Amber Guide"), (second, "Slate Guide")]:
+            entry, = video["cast"]
+            local_ids.add(entry["character"])
+            self.assertEqual(video["beats"][0]["scene"]["cast"][0]["character"], entry["character"])
+            self.assertEqual(character_store.cast_spec(entry)["name"], name)
+            self.assertEqual(video_render.cast_problems(video), [])
+        self.assertEqual(len(local_ids), 2)
+        self.assertNotIn(library, local_ids)
+        self.assertIn(first["cast"][0]["character"], first_reply)
+        self.assertEqual(character_store.list_all(), before)
+
     def test_all_edit_operations(self):
         p = self.create()
         reply = self.call("video_edit", {"ops": [{"op": "set", "id": "hook", "field": "text", "value": "Changed"},
@@ -800,7 +830,7 @@ assert(VIDEO_PATH.test(path));
 assert(!VIDEO_PATH.test(`/api/videos/${id}/player?aspect=16%3A9&rt=1999999999.AAAAAAAAAAAAAAAAAAAAAAAA&v=1`));
 assert(JOB_PATH.test(`/api/designs/${id}/boards/main/render?rt=1999999999.AAAAAAAAAAAAAAAAAAAAAAAA.acct01.BBBBBBBBBBBBBBBBBBBBBBBB&v=3`));
 const ok = value => allowedRequest(origin + value, origin, '', id, path, 'sport');
-assert(ok(path)); assert(ok('/static/motion/engine.js')); assert(ok('/api/design-fonts/sport/test.ttf'));
+assert(ok(path)); assert(ok('/static/motion/engine.js')); assert(ok('/static/motion/illustrated.js')); assert(ok('/api/design-fonts/sport/test.ttf'));
 assert(ok(`/api/videos/${id}/assets/${'a'.repeat(64)}.png`));
 for (const bad of ['/api/settings', '/static/js/app.js', '/api/design-fonts/other/test.ttf', `/api/videos/${id}/project.json`, '/static/motion/player.html']) assert(!ok(bad), bad);
 assert(!allowedRequest('https://example.com/static/motion/engine.js', origin, '', id, path, 'sport'));
@@ -1286,6 +1316,25 @@ class CharacterStoreTests(unittest.TestCase):
 
 
 class SceneValidationTests(unittest.TestCase):
+    def test_illustrated_cast_is_episode_local_and_can_keep_an_approved_mascot(self):
+        from core.style_packs import ILLUSTRATED
+
+        mascot = character(name="Illustrated Mascot")["id"]
+        args = dict(look="nocturne", owner="alice", style_preset=ILLUSTRATED,
+                    cast=[{"character": mascot, "version": 1}], beats=[{"id": "scene", "kind": "scene", "bars": 1,
+                    "camera": "shake", "transition": "whip", "scene": {"cast": [
+                        {"character": "lead", "action": "wave"}, {"character": "support", "action": "nod"}]}}])
+        with self.assertRaisesRegex(ValueError, "approved library version"):
+            video_store.create("Woodland animals", **args)
+        character_store.set_sheet(mascot, 1, b"\x89PNG", {"ok": True})
+        character_store.decide(mascot, 1, True, "alice")
+        first = video_store.create("Woodland animals", **args)
+        second = video_store.create("How a radio works", **args)
+        self.assertEqual(first["cast"][0]["character"], second["cast"][0]["character"])
+        self.assertNotEqual(first["cast"][1]["character"], second["cast"][1]["character"])
+        self.assertEqual((second["beats"][0]["camera"], second["beats"][0]["transition"]), ("still", "cut"))
+        self.assertEqual(video_render.cast_problems(first), [])
+
     def test_scene_beats_cast_and_palette(self):
         cid = character(name="Scene Pip")["id"]
         p = video_store.validate(scene_project(cid))
@@ -1476,6 +1525,23 @@ class CharacterRouteTests(unittest.TestCase):
         character_store.set_sheet(draft, 1, b"\x89PNG", {"ok": True})
         character_store.decide(draft, 1, True, "alice")
         self.assertEqual(video_render.cast_problems(video_store.get(vid)), [])
+
+    def test_project_character_survives_editor_save_and_player_serialization(self):
+        p = scene_project("runner")
+        p.pop("id")
+        p["cast"] = [{"character": "runner", "design": {"name": "Red Runner", "outfit": {"top": "#ba433b"}}}]
+        made = self.client.post("/api/videos", json=p)
+        self.assertEqual(made.status_code, 200, made.text)
+        saved = made.json()
+        actor = saved["cast"][0]["character"]
+        saved["beats"][0]["scene"]["cast"][0]["action"] = "walk"
+        updated = self.client.put(f"/api/videos/{saved['id']}", json=saved)
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json()["cast"], saved["cast"])
+        page = video_routes.player_page(updated.json())
+        data = json.loads(page.split('id="kd-project">')[1].split("</script>")[0])
+        self.assertEqual(data["characters"][actor]["spec"]["outfit"]["top"], "#ba433b")
+        self.assertEqual(data["beats"][0]["scene"]["cast"][0]["action"], "walk")
 
 
 class PackRegistryTests(unittest.TestCase):

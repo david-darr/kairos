@@ -27,10 +27,8 @@ Formats (Video Styles build spec section 2): the Researcher writes format cards 
 match, distance from the source, cost to make, the series rule) and accepts or rejects it (check_port, decide_port);
 a pick from an accepted port records the 'port-proven-format' strategy, the format and the style pack on the post.
 
-Characters (Video Styles unit 3): a post in the flat-2d style pack is made of scene beats with the account's own Pack A
-characters. The pipeline lists them with the version each video may cast (the newest one the person approved); the
-Editor designs a missing one with character_make and sends its sheet with character_sheet, and only the person
-approves it. A flat-2d render is recorded only when its video has scene beats and every cast version is approved.
+Characters: the Editor designs the cast for each post in video_create. The project owns those designs and can render
+them immediately. Shared characters stay available as explicitly selected, approved library versions.
 
 User-made style packs (Video Styles, user packs): the Producer and Editor can propose a pack (content_studio_propose_style_pack,
 from a written brief turned into pack data, or by duplicating a pack with changes) and render its sample
@@ -54,6 +52,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
+from core import style_packs
 from core.tool_registry import READ, WRITE, register
 from core.untrusted import wrap_untrusted
 from services.content_studio import (StudioError, delivery, formats, instagram_api, page_reads, pipeline, policy, prepare,
@@ -139,8 +138,10 @@ def _pipeline(args, ctx, bot, role):
         "formats": [{"id": f["id"], "name": f["name"]} for f in studio.list_formats("active")],
         "ports_accepted": [{"id": p["id"], "format": p["format_name"], "niche_id": p["niche_id"], "style_pack": p["style_pack"]}
                            for p in studio.list_ports(status="accepted")],
+        "cast_workflow": team.EPISODE_CAST,
         "characters": _characters(),
-        "style_packs": [{"id": p["id"], "name": p["name"], "base": p.get("base", p["id"]), "available": p["available"]}
+        "style_packs": [{"id": p["id"], "name": p["name"], "base": p.get("base", p["id"]), "available": p["available"],
+                         **({"direction": style_packs.ILLUSTRATED_DIRECTION} if p["id"] == style_packs.ILLUSTRATED else {})}
                         for p in formats.packs()]})
 
 
@@ -213,43 +214,36 @@ def _pick(args, ctx, bot, role):
             "port": ({k: port[k] for k in ("id", "niche_name", "audience_match", "audience_evidence", "premise", "subject",
                                           "mascot", "style_pack", "thumbnail", "checks")} if port else None),
             "pick_checks": early})
-    tail = " The Script Writer writes it next."
+    tail = f" The Script Writer writes it next. The Editor passes content_post_id={post['id']} to video_create."
+    if post["style_pack"] == style_packs.ILLUSTRATED:
+        tail += " Use Illustrated Stories. " + style_packs.ILLUSTRATED_DIRECTION
     if post["long_form"]:
         tail += (" It is this week's long video for the channel: the Script Writer writes it in chapters, and the Editor sends its "
                  "shot plan to the person with content_studio_submit_plan before rendering.")
     if post["style_pack"] not in formats.STYLE_PACKS:
         tail += (f" It is made in the user-made style pack {formats.all_packs()[post['style_pack']]['name']}: the Editor passes "
-                 f"style_pack={post['style_pack']} to video_create, which applies the pack's approved look, voice and characters.")
+                 f"style_pack={post['style_pack']} to video_create, which applies the pack's approved look and voice. Supply a new cast for the episode.")
     channel_fps = (studio.get_channel(post["channel_id"]) if post.get("channel_id") else {} or {}).get("fps")
     if channel_fps == 60:
         tail += " The channel posts at 60 frames a second: the Editor passes fps=60 to video_create."
-    if _base(post["style_pack"]) == "glossy-3d":
-        castable = [c["name"] for c in _characters() if c["castable_version"] and c.get("form") == "3d"]
+    base = _base(post["style_pack"])
+    if base == "glossy-3d":
         channel = studio.get_channel(post["channel_id"]) if post.get("channel_id") else {}
         renderer = (channel or {}).get("renderer")
-        tail += (" It is a Glossy 3D post: the Script Writer writes stage beats (a studio set, the mascot, stand-in people and labels "
-                 "over heads) for " + (", ".join(castable) if castable else "a 3D character the Editor makes and the person approves first")
-                 + "." + (f" The channel renders 3D with {renderer}: the Editor passes renderer={renderer} to video_create." if renderer else ""))
-    if _base(post["style_pack"]) == "voxel-3d":
-        castable = [c["name"] for c in _characters() if c["castable_version"] and c.get("form") == "voxel"]
-        tail += (" It is a Blocky world post (three.js only): the Script Writer writes voxel beats (worlds, times of day, our own "
-                 "blocky characters) for " + (", ".join(castable) if castable else "a blocky character the Editor makes and the person "
-                 "approves first") + ". Never use another company's block game's name in the title, tags, caption or thumbnail (the "
-                 "Evaluator refuses it), and the channel or post must say whether the video is made for kids.")
-    if _base(post["style_pack"]) == "block-classic":
-        castable = [c["name"] for c in _characters() if c["castable_version"] and c.get("form") == "block"]
-        tail += (" It is a Classic block post, a Story Short (9:16, the speaker's avatar over the block scene, pure dialogue): the "
-                 "Script Writer writes story beats in the format's story shape (content_studio_formats shows the shipped card "
-                 "\"Story Short\"), each line with its speaker, cuts on words, flashbacks with flashback true, for "
-                 + (", ".join(castable) if castable else "classic block characters (form block) the Editor makes and the person approves first")
-                 + ". A new wrong, new places and a new payoff every episode. Never use another company's block game's name, its "
-                 "creatures or another channel's characters in the title, tags, caption or thumbnail (the Evaluator refuses them), and "
-                 "the channel or post must say whether the video is made for kids.")
-    if _base(post["style_pack"]) == "flat-2d":
-        castable = [c["name"] for c in _characters() if c["castable_version"]]
-        tail += (" It is a Flat 2D post: the Script Writer writes scene beats for " + ", ".join(castable) + "." if castable else
-                 " It is a Flat 2D post and no character is approved yet: the Editor designs one (character_make, character_sheet) "
-                 "and the person approves its sheet before the video can render.")
+        tail += " Use stage beats and original project characters with form 3d."
+        if renderer:
+            tail += f" The channel renders 3D with {renderer}: the Editor passes renderer={renderer} to video_create."
+    elif base == "voxel-3d":
+        tail += (" Use voxel beats and original project characters with form voxel. The post or channel must say whether it is "
+                 "made for kids. Keep other companies' game names and assets out of the post.")
+    elif base == "block-classic":
+        tail += (" Use 9:16 Story Short beats and original project characters with form block. Give every line its speaker role. "
+                 "Keep other companies' game names and assets out of the post and record whether it is made for kids.")
+    elif base == "flat-2d":
+        tail += " Use scene beats and original project characters with form flat or 2d."
+    if base in ("glossy-3d", "voxel-3d", "block-classic", "flat-2d"):
+        tail += (" Design a cast for this episode in video_create with {character: role_key, design: {...}} entries. "
+                 "Use the role keys in the shots and give every character more than one action. Project designs render without a sheet.")
     if card:
         tail += (f" It is an episode of the format \"{card['name']}\" in the {post['style_pack']} style pack: give it its own "
                  "concept, script and opening, and keep every name, mascot, line and look of the source out of it.")
@@ -333,10 +327,11 @@ def _channel_voice(post, render_ref):
 
 
 def _pack_matches(post, render_ref):
-    """A flat-2d post's video is made of scene beats with approved characters (the render itself refuses others); a post
+    """A flat-2d post's video uses scene beats with project designs or approved library pins; a post
     in a user-made pack is made in that pack's approved version."""
     user_pack = post["style_pack"] not in formats.STYLE_PACKS
-    if _base(post["style_pack"]) not in ("flat-2d", "glossy-3d", "voxel-3d", "block-classic") and not user_pack:
+    base = _base(post["style_pack"])
+    if base not in ("flat-2d", "glossy-3d", "voxel-3d", "block-classic", style_packs.ILLUSTRATED) and not user_pack:
         return
     match = _STUDIO_RENDER.match((render_ref or "").strip())
     if not match:
@@ -353,16 +348,19 @@ def _pack_matches(post, render_ref):
                               + post["style_pack"])
         if not style_pack_store.is_approved(pin["id"], pin["version"]):
             raise StudioError("the video uses a version of the style pack the person has not approved")
-    if _base(post["style_pack"]) == "glossy-3d":
+    if base == style_packs.ILLUSTRATED:
+        if project.get("style_preset") != base or not any(b["kind"] == "scene" for b in project["beats"]):
+            raise StudioError("Illustrated Stories needs at least one illustrated scene. Build the video's scenes with video_create content_post_id.")
+    elif base == "glossy-3d":
         if not any(b["kind"] == "stage" for b in project["beats"]) or not project.get("cast"):
             raise StudioError("a Glossy 3D post needs stage beats with a cast 3D character; this video has none")
-    elif _base(post["style_pack"]) == "voxel-3d":
+    elif base == "voxel-3d":
         if not any(b["kind"] == "voxel" for b in project["beats"]) or not project.get("cast"):
             raise StudioError("a Blocky world post needs voxel beats with a cast blocky character; this video has none")
-    elif _base(post["style_pack"]) == "block-classic":
+    elif base == "block-classic":
         if not any(b["kind"] in ("story", "voxel") for b in project["beats"]) or not project.get("cast"):
             raise StudioError("a Classic block post needs story beats (or classic voxel beats) with cast block characters; this video has none")
-    elif _base(post["style_pack"]) != "flat-2d":
+    elif base != "flat-2d":
         return
     elif not any(b["kind"] == "scene" for b in project["beats"]) or not project.get("cast"):
         raise StudioError("a Flat 2D post needs scene beats with cast characters; this video has none")

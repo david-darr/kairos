@@ -107,7 +107,24 @@ module.exports = async function checkBrowseWindows({ check, root, host }) {
       assert.ok(wc.navigationHistory.canGoBack());
       assert.equal(await wc.executeJavaScript("typeof window.jarvis"), "undefined");
       await until("detached chrome", () => run(detached, 'document.querySelector(".browse-address")?.value.includes("127.0.0.1")'));
-      assert.deepEqual(await run(detached, "Object.keys(window.jarvis)"), ["browse"]);
+      assert.deepEqual(await run(detached, "Object.keys(window.jarvis)"), ["browse", "platform", "setTitleBar"]);
+      await run(detached, 'import("/static/js/appearance.js").then(({ updateAppearance }) => updateAppearance({ mode: "glass", glassWallpaper: "lagoon" }))');
+      const chrome = await run(detached, `(() => {
+        const header = document.querySelector(".titlebar");
+        const glass = document.querySelector("#app-glass");
+        const body = document.querySelector("#browse-window");
+        const address = document.querySelector(".browse-address");
+        const control = document.querySelector(".browse-top .browse-icon-btn:not(:disabled)");
+        return {
+          brand: !!header.querySelector("#browse-wordmark svg.brand-wordmark"),
+          title: header.querySelector(".titlebar-tab").textContent,
+          drag: getComputedStyle(header).webkitAppRegion,
+          foreground: +getComputedStyle(body).zIndex > +getComputedStyle(glass).zIndex,
+          belowTitle: control.getBoundingClientRect().top >= header.getBoundingClientRect().bottom,
+          addressAbovePage: address.getBoundingClientRect().right < document.querySelector(".browse-viewport").getBoundingClientRect().left,
+        };
+      })()`);
+      assert.deepEqual(chrome, { brand: true, title: "Browse", drag: "drag", foreground: true, belowTitle: true, addressAbovePage: true });
       assert.deepEqual(await run(detached, `window.jarvis.browse.navigate(${initial}, ${JSON.stringify(base + "/wrong-window")})`),
         { ok: false, reason: "That tab is closed." });
       const original = detached.win.webContents.getURL();
@@ -216,6 +233,7 @@ module.exports = async function checkBrowseWindows({ check, root, host }) {
       browse.tabs.open(base + "/active");
       browse.store.pin(base + "/", "Shared bookmark");
       assert.ok((await run(detached, "window.jarvis.browse.pinned()")).some((pin) => pin.title === "Shared bookmark"));
+      const savedWidth = detached.win.getNormalBounds().width;
       account = "beta";
       browse = await profiles.resolve();
       await until("previous account window closes", () => detached.win.isDestroyed());
@@ -236,7 +254,9 @@ module.exports = async function checkBrowseWindows({ check, root, host }) {
       assert.equal(main.tabs.find((tab) => tab.id === main.activeId).url, base + "/active");
       assert.match(main.tabs.find((tab) => tab.url === base + "/inactive").favicon, /^data:image\/png;base64,/);
       assert.match(browse.pinnedSites().find((pin) => pin.title === "Never opened").favicon, /^data:image\/png;base64,/);
-      assert.equal(restored.win.getNormalBounds().width, 840);
+      assert.ok(Math.abs(savedWidth - 840) <= 4, "the first window sizes to the requested width");
+      assert.ok(Math.abs(restored.win.getNormalBounds().width - savedWidth) <= 4,
+        "the restored window keeps its width within Windows frame and DPI rounding");
     });
   } finally {
     profiles.close();

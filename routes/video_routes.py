@@ -32,6 +32,7 @@ class VideoBody(BaseModel):
     cast: Optional[list[dict[str, Any]]] = None      # Pack A: characters pinned to versions
     palette: Optional[str] = Field(None, max_length=24)
     style_pack: Optional[dict[str, Any]] = None       # a user-made style pack, {id, version}
+    style_preset: Optional[str] = None
     chapters: Optional[list[dict[str, Any]]] = Field(None, max_length=video_store.MAX_CHAPTERS)   # a long video's chapters
     renderer: Optional[str] = Field(None, max_length=10)   # Pack B's 3D stage beats: threejs (built in) or blender (when installed)
     tracks: Optional[list[dict[str, Any]]] = Field(None, max_length=8)   # overlay and audio tracks over the beats (core/video_tracks.py)
@@ -45,7 +46,7 @@ class VideoBody(BaseModel):
 
     def project(self):
         return {k: v for k, v in self.model_dump().items()
-                if k in video_store.FIELDS and (k not in ("id", "narration", "cast", "palette", "style_pack", "chapters", "renderer", "tracks") or v is not None)}
+                if k in video_store.FIELDS and (k not in ("id", "narration", "cast", "palette", "style_pack", "style_preset", "chapters", "renderer", "tracks") or v is not None)}
 
 
 class RenderBody(BaseModel):
@@ -155,11 +156,14 @@ def player_page(project):
     if not system:
         raise HTTPException(422, "look: this video's look is no longer available.")
     data = {k: v for k, v in project.items() if k in video_store.FIELDS}
+    from core.style_packs import ILLUSTRATED, ILLUSTRATED_LOOK
+    if project.get("style_preset") == ILLUSTRATED:
+        data["pack"] = ILLUSTRATED_LOOK
     if project.get("cast"):
         # Each cast member's spec at its pinned version: the rig draws only from these numbers.
         from core import character_store
         try:
-            data["characters"] = {cid: {"version": c["version"], "spec": c["spec"]}
+            data["characters"] = {cid: {"version": c["version"], "spec": c["spec"], "project_local": c.get("project_local", False)}
                                   for cid, c in character_store.resolve(project["cast"]).items()}
         except LookupError as error:
             raise HTTPException(422, "cast: " + str(error).strip("'")) from None

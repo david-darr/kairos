@@ -88,10 +88,12 @@ def _job(project, aspect, job_id, times=None, frame_times=(), frames=None):
 
 
 def cast_problems(project):
-    """Why a video cannot render with its cast: a character missing, or a version the person has not approved."""
+    """Check that shared-library pins are approved. Project designs render directly."""
     from core import character_store
     out = []
     for entry in project.get("cast", []):
+        if "design" in entry:
+            continue
         try:
             meta = character_store.get(entry["character"])
             status = character_store.version_of(meta, entry["version"])["status"]

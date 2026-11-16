@@ -703,7 +703,7 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("content_studio_submit_post", call("content_studio_record_render", self.bots["Editor"], post_id=second["id"],
                                                          status="ok", render_ref=narrated("af_heart")))
 
-    def test_a_flat_2d_render_needs_scenes_with_approved_characters(self):
+    def test_flat_2d_renders_accept_project_cast_and_check_shared_cast(self):
         from core import character_store, video_store
         pip = character_store.create(character_store.starter("round", name="Team Pip"))
         cid = pip["id"]
@@ -723,18 +723,70 @@ class PolicyTests(unittest.TestCase):
                                                                      status="ok", render_ref="/generated-files/sky.mp4"))
         self.assertIn("is draft; a video may only use an approved version",
                       call("content_studio_record_render", self.bots["Editor"], post_id=post["id"], status="ok", render_ref=video()))
+
+        episode = video_store.create("Sky", look="sport", owner="david",
+            cast=[{"character": "guide", "design": {"name": "Sky Guide"}}],
+            beats=[{"id": "a", "kind": "scene", "bars": 1, "scene": {"cast": [{"character": "guide", "action": "point"}]}}])
+        self.assertIn("content_studio_submit_post", call("content_studio_record_render", self.bots["Editor"], post_id=post["id"],
+                            status="ok", render_ref=f"/api/videos/{episode['id']}/renders/16-9-v1.mp4"))
+        self.assertFalse(character_store.pending())
         character_store.set_sheet(cid, 1, b"\x89PNG", {"ok": True})
         character_store.decide(cid, 1, True, "david")
         self.assertIn("content_studio_submit_post", call("content_studio_record_render", self.bots["Editor"], post_id=post["id"],
                                                          status="ok", render_ref=video()))
         self.assertIn('"castable_version": 1', call("content_studio_pipeline", self.bots["Editor"]))
         souls = {b["name"]: b["soul"] for b in team.build()["bots"]}
-        self.assertIn("character_make", souls["Editor"])
+        self.assertIn("design a fresh cast inside each video_create call", souls["Editor"])
+        self.assertIn("without character_sheet or manual approval", souls["Editor"])
+        old_editor = {**agent_service.get(self.bots["Editor"]), "soul": "Always ask the person to approve character sheets."}
+        self.assertIn("supersedes older default-cast instructions", agent_service.run_prompt(old_editor, "Build a video"))
         self.assertIn("speaking true", souls["Editor"])
-        self.assertIn("scene beat", souls["Script Writer"])
-        self.assertIn("flat-2d", souls["Evaluator"])
+        self.assertIn("multiple distinct actions", souls["Script Writer"])
+        self.assertIn("empty character library", souls["Evaluator"])
         for soul in souls.values():
             self.assertNotIn("—", soul)
+
+    def test_illustrated_post_builds_with_its_captured_style_and_automatic_cast(self):
+        from core import character_store, design_store, style_packs, video_store
+        from core.bot_content_studio_tools import _pack_matches
+
+        studio.edit_channel(self.channel["id"], style_pack=style_packs.ILLUSTRATED, aspect="16:9", voice="af_heart")
+        post = studio.create_post(self.channel["id"], "Why do puddles disappear?")
+        studio.edit_channel(self.channel["id"], style_pack="motion-type")
+        editor = self.bots["Editor"]
+        args = {"content_post_id": post["id"], "title": post["title"], "style_pack": "motion-type", "beats": [
+            {"kind": "scene", "id": "hook", "say": "Look at the puddle.", "scene": {
+                "setting": "city", "cast": [{"character": "lead", "action": "point"},
+                                           {"character": "support", "action": "nod"}]}},
+            {"kind": "scene", "id": "next", "bars": 1, "scene": {"setting": "lab"}},
+        ]}
+        self.assertIn("only the Content Studio Editor", call("video_create", self.bots["Evaluator"], **args))
+        self.assertIn("[Video:", call("video_create", editor, **args))
+        project, = video_store.videos_for_chat(design_store.chat_key(None, editor))
+        self.assertEqual(project["style_preset"], style_packs.ILLUSTRATED)
+        self.assertEqual(project["narration"]["voice"], "af_heart")
+        self.assertEqual(project["aspects"], ["16:9"])
+        self.assertEqual(len(project["cast"]), 2)
+        lead = project["beats"][0]["scene"]["cast"][0]["character"]
+        self.assertEqual(project["beats"][1]["scene"]["cast"][0]["character"], lead)
+        self.assertFalse(character_store.pending())
+        self.assertTrue(all("design" in entry for entry in project["cast"]))
+        link = f"/api/videos/{project['id']}/renders/16-9-v1.mp4"
+        _pack_matches(post, link)
+        plain = video_store.create("Draft", look="nordic", owner="david", beats=[{"id": "a", "kind": "title", "bars": 1}])
+        with self.assertRaisesRegex(StudioError, "Illustrated Stories needs"):
+            _pack_matches(post, f"/api/videos/{plain['id']}/renders/16-9-v1.mp4")
+
+        mascot = character_store.create(character_store.starter("round", name="Channel Mascot"))["id"]
+        with self.assertRaisesRegex(StudioError, "approved 2D mascot"):
+            studio.edit_channel(self.channel["id"], illustrated_mascot=f"{mascot}:1")
+        character_store.set_sheet(mascot, 1, b"\x89PNG", {"ok": True})
+        character_store.decide(mascot, 1, True, "david")
+        studio.edit_channel(self.channel["id"], illustrated_mascot=f"{mascot}:1")
+        self.assertIn("[Video:", call("video_create", editor, **args))
+        second = next(p for p in video_store.videos_for_chat(design_store.chat_key(None, editor)) if p["id"] != project["id"])
+        self.assertEqual(second["beats"][0]["scene"]["cast"][0]["character"], mascot)
+        self.assertNotEqual(second["beats"][0]["scene"]["cast"][1]["character"], project["beats"][0]["scene"]["cast"][1]["character"])
 
     def test_instructions_carry_the_narration_and_policy_rules(self):
         souls = {b["name"]: b["soul"] for b in team.build()["bots"]}

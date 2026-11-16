@@ -4,6 +4,7 @@
 import { clamp, contrast, hash, inOut, rgb, seededRandom } from './kit.js';
 import { blinkAt, drawCharacter, figureBox, mouthAt, poseAt, viewAt } from './rig.js';
 import { cameraAt } from './layout.js';
+import { drawIllustrated, illustratedBoxes } from './illustrated.js';
 
 export const SETTINGS = ['meadow', 'city', 'space', 'room', 'ocean', 'lab'];
 export const SHOTS = { wide: .30, medium: .46, close: .74 };
@@ -200,6 +201,11 @@ const clipped = (box, clip) => clip == null ? box : { ...box, h: Math.max(0, Mat
 // Draws the whole scene beat into `g` (w x h). Returns what layout reports: characters and props in frame pixels.
 export function drawScene(g, beat, project, w, h, ground, t, p) {
   const pal = paletteOf(project), scene = beat.scene || {}, setting = SETTINGS.includes(scene.setting) ? scene.setting : 'meadow';
+  if (project.illustrated) {
+    return drawIllustrated(g, beat, project, w, h, ground, t, prop => {
+      g.save(); g.translate(prop.x * w, prop.y * h); drawIcon(g, prop.icon, prop.size * Math.min(w, h), pal); g.restore();
+    });
+  }
   const seed = hash(beat.id) % 100, boxes = [], body = skyBody(setting, scene.props);
   for (const name of ['sky', 'far', 'mid', 'near']) {
     const tf = layerTransform(beat.camera, p, seed, DEPTH[name], w, h, ground * .85);
@@ -284,6 +290,7 @@ export function drawCardWorld(g, card, w, h, floor, seconds) {
 
 // The boxes drawScene would report, without drawing (layout()).
 export function sceneBoxes(beat, project, w, h, ground, t, p) {
+  if (project.illustrated) return illustratedBoxes(beat, project, w, h, ground, t);
   const scene = beat.scene || {}, seed = hash(beat.id) % 100, short = Math.min(w, h);
   const castTf = layerTransform(beat.camera, p, seed, DEPTH.cast, w, h, ground * .85), boxes = [];
   for (const prop of (scene.props || [])) {

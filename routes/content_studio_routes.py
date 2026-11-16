@@ -48,6 +48,7 @@ class ChannelEditBody(Body):
     notes: Optional[str] = Field(None, max_length=1000)
     voice: Optional[str] = Field(None, max_length=40)
     style_pack: Optional[str] = Field(None, max_length=40)
+    illustrated_mascot: Optional[str] = Field(None, max_length=17)
     long_per_week: Optional[int] = Field(None, ge=0, le=7)
     renderer: Optional[str] = Field(None, max_length=10)
     fps: Optional[int] = Field(None, ge=0, le=60)

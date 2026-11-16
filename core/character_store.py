@@ -599,12 +599,24 @@ def pending() -> list[dict]:
     return sorted(out, key=lambda v: v["submitted_at"] or 0, reverse=True)
 
 
+def cast_spec(entry):
+    """Resolve a validated project design or a pin to the shared character library."""
+    if "design" in entry:
+        return entry["design"]
+    return spec(entry["character"], entry["version"])
+
+
 def resolve(cast) -> dict:
-    """{character id: {"version", "spec", "approved"}} for a project's cast; missing ones raise LookupError."""
+    """Resolve the rigs and render eligibility for a project's cast."""
     out = {}
     for entry in cast or []:
+        if "design" in entry:
+            data = cast_spec(entry)
+            out[entry["character"]] = {"version": entry["version"], "name": data["name"], "approved": True, "project_local": True,
+                                       "metrics": None, "spec": data}
+            continue
         meta = get(entry["character"])
         v = version_of(meta, entry["version"])
         out[entry["character"]] = {"version": entry["version"], "name": meta["name"], "approved": v["status"] == "approved",
-                                   "metrics": v.get("metrics"), "spec": spec(entry["character"], entry["version"])}
+                                   "metrics": v.get("metrics"), "spec": cast_spec(entry)}
     return out

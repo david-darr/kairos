@@ -116,7 +116,10 @@ def _public(meta, user: str | None = None):
 
 @router.get("")
 def list_packs(user: str = Depends(require_user)):
+    from core.video_illustrated import mascot_options
+
     return {"packs": [_public(m, user) for m in style_pack_store.list_all()],
+            "illustrated_mascots": mascot_options(),
             "built_in": [{"id": k, **v} for k, v in style_packs.BUILT_IN.items()],
             "available": [{"id": p["id"], "name": p["name"]} for p in [{"id": k, **v} for k, v in style_packs.all_packs().items()]
                           if p["available"]],

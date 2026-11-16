@@ -7,7 +7,13 @@ html[data-app-mode="browse"] #sidebar-toggle { display: none; }
 html[data-app-mode="browse"] #view-content { padding: 0; }
 
 .browse-window { margin: 0; overflow: hidden; }
-.browse-window #browse-window { height: 100dvh; }
+/* The appearance layers are positioned at z-index 0. Put the browser chrome
+   on the same foreground plane as #app in the primary window. */
+.browse-window #browse-window {
+  position: relative; z-index: 1;
+  margin-top: var(--titlebar-h);
+  height: calc(100dvh - var(--titlebar-h));
+}
 .browse-view { height: 100%; min-height: 0; }
 .browse {
   --browse-mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", Consolas, monospace;

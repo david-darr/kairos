@@ -27,6 +27,8 @@ def plan_hash(project) -> str:
             "chapters": project.get("chapters") or [], "cast": project.get("cast") or [], "palette": project.get("palette"),
             "style_pack": project.get("style_pack"), "aspects": project["aspects"],
             "beats": [{k: v for k, v in b.items() if k not in _MEASURED} for b in project["beats"]]}
+    if "style_preset" in project:
+        body["style_preset"] = project["style_preset"]
     return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:24]
 
 

@@ -181,7 +181,7 @@ def stage_sheet_metrics(png: bytes, spec: dict, layout: dict) -> dict:
 
 
 def stage_frame_notes(pixels, box: dict, others: list[dict], entry: dict) -> list[str]:
-    """One 3D character in one sampled frame, against its approved 3D sheet."""
+    """One 3D character in one sampled frame, against its design."""
     notes, spec, name = [], entry["spec"], entry["name"]
     label = f"Beat {box.get('beat', '?')}: {name}"
     fh, fw = pixels.shape[:2]
@@ -202,7 +202,8 @@ def stage_frame_notes(pixels, box: dict, others: list[dict], entry: dict) -> lis
             continue
         off = hue_off(patch, spec["palette"][part])
         if off is not None and off > HUE_TOL:
-            notes.append(f"{label}'s {part} colour is off the approved sheet ({off:.0f} degrees of hue from {spec['palette'][part]}).")
+            source = "the project design" if entry.get("project_local") else "the approved sheet"
+            notes.append(f"{label}'s {part} colour is off {source} ({off:.0f} degrees of hue from {spec['palette'][part]}).")
     return notes
 
 
@@ -392,7 +393,7 @@ def sheet_metrics(png: bytes, spec: dict, layout: dict) -> dict:
 
 
 def frame_notes(frame: bytes, boxes: list[dict], cast: dict) -> list[str]:
-    """Compare each character in one sampled frame with its approved sheet. `cast` is character_store.resolve()."""
+    """Compare each character in one sampled frame with its design and any approved sheet."""
     notes = []
     if not boxes:
         return notes
@@ -407,6 +408,7 @@ def frame_notes(frame: bytes, boxes: list[dict], cast: dict) -> list[str]:
             notes += stage_frame_notes(pixels, box, others, entry)
             continue
         spec, sheet, name = entry["spec"], entry.get("metrics") or {}, entry["name"]
+        source = "the project design" if entry.get("project_local") else "the approved sheet"
         label = f"Beat {box.get('beat', '?')}: {name}"
         short = box.get("short") or min(fw, fh)
         low, high = SHOT_BANDS.get(box.get("shot"), (0, 9))
@@ -424,8 +426,10 @@ def frame_notes(frame: bytes, boxes: list[dict], cast: dict) -> list[str]:
                 continue
             if key == "outline" and flat and not spec["outline"]:
                 continue
+            if key == "limb" and flat and box.get("shot") == "close":
+                continue  # Close-ups can crop out the part of a flat rig that uses the limb colour.
             if found[key] < least * .6:
-                notes.append(f"{label}'s {key} colour is off the approved sheet ({spec['palette'][key]} covers {found[key]:.1%} of the figure).")
+                notes.append(f"{label}'s {key} colour is off {source} ({spec['palette'][key]} covers {found[key]:.1%} of the figure).")
         others = [b for b in boxes if b is not box and b.get("kind") in ("character", "prop", "text")]
         cx, cy = box["body"]["cx"], box["body"]["cy"]
         bottom = min(fh, box.get("clip") or fh)    # a close shot cuts the figure at the near ground
@@ -445,8 +449,8 @@ def frame_notes(frame: bytes, boxes: list[dict], cast: dict) -> list[str]:
         # its anti-aliased edge, so its own measurement is kept as a record rather than used as the yardstick.
         ratio, want = row["outline_px"] / height, spec["outline"] / 1000
         if (want or not flat) and abs(ratio - want) > max(want * OUTLINE_SPREAD, 1.6 / height):
-            notes.append(f"{label}'s outline measures {row['outline_px']:.1f} px against the approved {want * height:.1f} px.")
+            notes.append(f"{label}'s outline measures {row['outline_px']:.1f} px against {want * height:.1f} px in {source}.")
         body_want = sheet.get("body_ratio") or (flat_body if flat else body_centre)(spec, 1)[1] / 2
         if abs(row["half_px"] / height - body_want) > body_want * BODY_SPREAD:
-            notes.append(f"{label}'s body size is off the approved sheet ({row['half_px'] * 2:.0f} px body at {height:.0f} px tall).")
+            notes.append(f"{label}'s body size is off {source} ({row['half_px'] * 2:.0f} px body at {height:.0f} px tall).")
     return list(dict.fromkeys(notes))

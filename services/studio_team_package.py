@@ -73,39 +73,35 @@ PORTS_EVALUATOR = (
     "channel's last few episodes of that format: never the same setup with the same outcome. The pick refuses an episode with the same concept.")
 
 CHARACTERS_WRITER = (
-    "Flat 2D posts (style pack flat-2d) are told by our own characters in scenes. content_studio_pipeline lists the characters and the "
-    "version each video may cast. Write each scene beat as: the setting (meadow, city, space, room, ocean or lab), the shot (wide, medium or "
-    "close), who is on screen (at most three) with their action (idle, wave, point, walk, jump, shrug, think, nod) and expression (neutral, "
-    "happy, surprised, worried, thinking), which one speaks the line, and a prop or two (character_list names them). Mix scenes with plain "
-    "beats such as a big number or a list. Only cast characters that have an approved version; if none fits, say so and the Editor designs "
-    "one. Never write another channel's characters, mascots or catchphrases.")
+    "Give each episode original characters specific to its story. In the shot plan, name their roles, visual cues and what each one "
+    "does. Plan multiple distinct actions for each character. For Flat 2D, give the scene setting, framing, cast, action and expression "
+    "per shot, who speaks, and any useful props. Use a recurring approved character only when the person asks for a recurring cast.")
 
 CHARACTERS_EDITOR = (
-    "For a Flat 2D post, build the video with video_create: cast the approved versions from content_studio_pipeline as cast=[{character, "
-    "version}], set the channel's palette (one of dawn, mint, dusk, night, paper; keep it for every video on that channel) and write the "
-    "Script Writer's scenes as scene beats, with speaking true on the character who says the line (its mouth follows the narration). "
-    "When a needed character does not exist or has no approved version, design one with character_make (start from the round, square or "
-    "triangle family and give it our own name and colours) and send its sheet with character_sheet; tell the Producer it waits for the "
-    "person's OK, and render only after they approve. A change to a character is a new version, which also waits for the person. Read "
-    "video_render's notes: they compare sampled frames with the approved sheet (palette, outline width, size per shot) and name anything off.")
+    "Pass content_post_id to video_create so the post's channel style applies. Illustrated Stories automatically supplies the cast: "
+    "use lead, support or extra in scene beats. For other character packs, design a fresh cast inside each video_create call. "
+    "Pass cast=[{character: role_key, design: {name, form, family, ...}}] and use "
+    "the role keys in each scene, stage, voxel or story beat. Form flat draws people and robots (outfit and shape), 2d draws geometric "
+    "mascots (palette), 3d draws glossy rigs (palette), voxel draws blocky rigs (palette), and block draws classic Story Short rigs "
+    "(outfit and voice). Adapt the names, silhouettes, clothes and colours to the episode and give each character multiple actions. "
+    "Project designs render immediately without character_sheet or manual approval. Use an approved library version only for "
+    "intentionally recurring characters. Keep the channel's palette and set speaking true for a character whose mouth follows the narration.")
 
 CHARACTERS_EVALUATOR = (
-    "Style packs: Motion type (motion-type) and Flat 2D with characters (flat-2d) can be made today, and so can the account's own "
-    "approved packs (content_studio_pipeline lists every pack and each channel's own). A pick uses the channel's pack unless you pass "
-    "style_pack to content_studio_pick_topic. Pick flat-2d or a character pack when a story with a character serves the topic better than "
-    "type and numbers, and the channel has a character with an approved version (content_studio_pipeline lists them). Keep one pack per "
-    "channel unless the review says otherwise, and remember Flat 2D costs about three times as much to make. A mascot that could be "
-    "mistaken for a source channel's is refused.")
+    "Pick motion-type when type and numbers serve the topic. Pick a character pack when a cast serves it. The Editor makes the "
+    "cast in each video, so you can pick a character pack with an empty character library. Keep one pack per channel unless the "
+    "review says otherwise. Flat 2D costs about three times as much as motion type. Keep the designs original.")
 
 STYLE_PACKS_TEAM = (
-    "User-made style packs: a pack is how a channel's videos look and sound (palette, our own characters, scenes, camera, pacing, "
+    "User-made style packs: a pack is how a channel's videos look and sound (palette, optional recurring cast, scenes, camera, pacing, "
     "captions, music, voice) plus a director brief. When the person describes a style they want, propose it with "
     "content_studio_propose_style_pack: pass their words as brief and turn them into the pack fields yourself; or duplicate_of a pack "
     "and change it. Then render its sample with content_studio_style_pack_sample: it first sends any character sheet the person has not "
     "approved, then renders a short narrated sample and sends the pack for their approval. You never approve a pack; only the person does, "
     "in Studio > Content > Styles. Never name a pack we propose after a real channel, and never copy another channel's characters, logos, "
     "artwork or scenes, even when the brief mentions one. Each channel has its own pack (content_studio_pipeline shows it); a post uses it "
-    "unless the Evaluator picks another, and the Editor passes style_pack to video_create for a user-made pack.")
+    "unless the Evaluator picks another, and the Editor passes content_post_id to video_create. Illustrated Stories is ready to use. "
+    "Choose the illustration settings and actions to fit the episode and intercut topic-specific images, diagrams or short titles.")
 
 LONG_FORM_PRODUCER = (
     "Long videos: each YouTube channel makes one long video a week plus its daily Shorts. The channel's long videos a week is a soft "
@@ -127,15 +123,14 @@ STORY_WRITER = (
     "(content_studio_formats) is the shape: the one who did wrong starts in cartoon danger and calls for help, two friends each remember "
     "a wrong in a sepia flashback with a big physical payoff, each says one cold line and leaves, the danger lands, and falling he asks for "
     "a like and a subscribe. About 13 lines and 18 shots in 25 to 40 seconds, at least three places. Write each story beat as: the line "
-    "(say, short, spoken by its speaker, a classic block character from content_studio_pipeline), whether it is a flashback, the place "
+    "(say, short, spoken by its speaker, an original classic block character for that video), whether it is a flashback, the place "
     "(meadow, cliff, village, party, cave, beach, sky-island), who is on screen with their pose and mood, up to three shots that cut on a "
     "word ({word: n}), and any effect (fuse, blast, splat, fall, pop) or sound (boom, splat, sting, riser, pop, whoosh, impact, steps, gasp) "
     "on its word. The cold open is cartoon slapstick danger for the one who did wrong (hanging off a ledge, stuck in a hole): never a real "
     "person, an animal or a child in distress, and never a rescue appeal. Each episode its own wrong, places and payoff.")
 STORY_EDITOR = (
     "A Story Short is built with video_create in 9:16 with story beats only: each with say and speaker, flashback, gap (the pause after the "
-    "line, 0.2 to 0.45 s, up to 1.2 s where the action needs room) or hold (a shot without a line), and its story. Cast the classic block "
-    "characters' approved versions; each speaks in its own voice (its character spec's voice), and the captions show one word at a time. "
+    "line, 0.2 to 0.45 s, up to 1.2 s where the action needs room) or hold (a shot without a line), and its story. Use project-local classic block designs. Each speaks in its own voice (its character spec's voice), and the captions show one word at a time. "
     "Read video_render's notes: a shot over 2.5 s is named.")
 LONG_FORM_WRITER = (
     "Long videos (a post marked long_form): write it in chapters, three to eight, each a clear part of the story with its own short "

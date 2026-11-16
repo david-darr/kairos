@@ -200,5 +200,9 @@ const appBridge = {
 };
 
 contextBridge.exposeInMainWorld("jarvis", process.argv.includes("--kairos-browse-window")
-  ? { browse: appBridge.browse }
+  ? {
+      browse: appBridge.browse,
+      platform: process.platform,
+      setTitleBar: (color, symbolColor) => ipcRenderer.send("browse:title-bar", color, symbolColor),
+    }
   : appBridge);

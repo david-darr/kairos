@@ -48,6 +48,14 @@ function installBrowseIpc({ ipcMain, fromAppWindow, getBrowse, resolveBrowse = a
     } catch (err) { console.error(`[browse] ${channel}: ${err.message}`); }
   });
 
+  on("browse:title-bar", (b, color, symbolColor) => {
+    const hex = (value) => typeof value === "string" && /^#[\da-f]{6}$/i.test(value);
+    const win = b.window();
+    if (process.platform === "win32" && win && !win.isDestroyed() && hex(color) && hex(symbolColor)) {
+      win.setTitleBarOverlay({ color, symbolColor });
+    }
+  });
+
   // Tabs.
   handle("browse:list", (b) => b.list(), { tabs: [], activeId: null }, true);
   handle("browse:restore-windows", (b) => { b.restoreWindows(); return { ok: true }; }, { ok: false }, true, true);
