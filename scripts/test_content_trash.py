@@ -554,6 +554,41 @@ class Review(Accounts):
         for path in ("services/content_studio/store.py", "core/video_store.py", "core/style_pack_store.py", "core/character_store.py"):
             self.assertIn("content_lock.held()", (ROOT / path).read_text(encoding="utf-8"), path)
 
+    def test_switch_and_delete_never_overwrites_a_concurrent_edit(self):
+        old, new = pack(unique("Switch from"), approve=True), pack(unique("Switch to"), approve=True)
+        v = video(unique("Switch video"), style=old["id"])
+        base = {k: x for k, x in video_store.get(v["id"]).items() if k not in video_store.META}
+        with self.assertRaisesRegex(ValueError, "changed since it was read"):
+            video_store.save(v["id"], {**base, "title": "Stale"}, expected_version=v["version"] + 1)
+        # An edit that arrives while the switch holds the video waits; it is then refused (its style is gone), never lost
+        # under the switch's write, and the switch's own write is made from the video as it was under its lock.
+        entered, go = threading.Event(), threading.Event()
+        original = studio.switch_style_pack
+
+        def slow(*args):
+            entered.set()
+            go.wait(10)
+            return original(*args)
+        with patch.object(studio, "switch_style_pack", slow):
+            switching, switched = self.in_thread(lambda: trash.switch_and_delete(old["id"], new["id"], "david", "desktop"))
+            self.assertTrue(entered.wait(10))
+            editing, edited = self.in_thread(lambda: video_store.save(v["id"], {**base, "title": "Edited meanwhile"}))
+            editing.join(0.4)
+            self.assertTrue(editing.is_alive(), "the edit waits for the video's lock")
+            go.set()
+            switching.join(10)
+            editing.join(10)
+        self.assertNotIn("error", switched, switched)
+        self.assertIn("error", edited)
+        now = video_store.get(v["id"])
+        self.assertEqual((now["style_pack"], now["title"]), ({"id": new["id"], "version": 1}, v["title"]))
+        # An edit saved before the switch locks the video is kept.
+        a, b = pack(unique("Keep from"), approve=True), pack(unique("Keep to"), approve=True)
+        w = video(unique("Kept edit"), style=a["id"])
+        video_store.save(w["id"], {**{k: x for k, x in video_store.get(w["id"]).items() if k not in video_store.META}, "title": "Kept title"})
+        trash.switch_and_delete(a["id"], b["id"], "david", "desktop")
+        self.assertEqual(video_store.get(w["id"])["title"], "Kept title")
+
 class Isolation(Accounts):
     def test_each_accounts_trash_holds_only_its_own(self):
         mine = cs.create(cs.starter("round", name=unique("Mine")))

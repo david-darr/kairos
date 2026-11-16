@@ -248,36 +248,50 @@ def _usable_target(to) -> dict:
 
 def switch_and_delete(pack_id, to, by: str, surface: str, now: float | None = None) -> dict:
     """Move every use of a style pack to another usable style (a built-in or an approved pack of this account), then
-    delete it. Video projects are checked before anything changes; posted posts and rendered videos keep theirs."""
+    delete it. Each video is read, checked and saved under its own lock (taken before the content lock, the lock order),
+    at the version it was read at; a video that starts using the style meanwhile means trying again. Posted posts and
+    rendered videos keep theirs."""
     _surface(surface)
     now = _now() if now is None else now
+    from contextlib import ExitStack
     from core import video_store
-    with _lock("style_pack", pack_id):
-        meta = style_pack_store.get(pack_id)
-        if to == meta["id"]:
-            raise ValueError("Choose another style to switch to.")
-        target = _usable_target(to)
-        uses = style_pack_uses(pack_id)
-        if any(u["kind"] == "sample" for u in uses):
-            raise _refusal(meta["name"], "style", [u for u in uses if u["kind"] == "sample"], False)
-        pin = {"id": target["id"], "version": target["approved_version"]} if target.get("user") else None
-        projects = []
-        for use in [u for u in uses if u["kind"] == "video"]:
-            project = video_store.get(use["id"])
-            changed = {k: v for k, v in project.items() if k not in video_store.META}
-            changed["style_pack"] = pin
-            try:
-                video_store.validate(changed)
-            except ValueError as error:
-                raise ValueError(f"The video project \"{project.get('title')}\" cannot switch to {target['name']}: {error}") from None
-            projects.append((project["id"], changed))
-        from services.content_studio import studio
-        counts = studio.switch_style_pack(meta["id"], target["id"])
-        for video_id, changed in projects:
-            video_store.save(video_id, changed)
-        counts["videos"] = len(projects)
-        out = _move_to_trash("style_pack", meta["id"], meta["name"], by, surface, now)
-        return {**out, "switched_to": {"id": target["id"], "name": target["name"]}, "switched": counts}
+    for _attempt in range(3):
+        with content_lock.held():
+            seen = sorted(u["id"] for u in style_pack_uses(pack_id) if u["kind"] == "video")
+        with ExitStack() as stack:
+            for video_id in seen:                       # each video's lock first, then the content lock
+                stack.enter_context(video_store._lock("video:" + video_id))
+            stack.enter_context(content_lock.held())
+            stack.enter_context(_lock("style_pack", pack_id))
+            meta = style_pack_store.get(pack_id)
+            if to == meta["id"]:
+                raise ValueError("Choose another style to switch to.")
+            target = _usable_target(to)
+            uses = style_pack_uses(pack_id)
+            if any(u["kind"] == "sample" for u in uses):
+                raise _refusal(meta["name"], "style", [u for u in uses if u["kind"] == "sample"], False)
+            videos = sorted(u["id"] for u in uses if u["kind"] == "video")
+            if not set(videos) <= set(seen):
+                continue                                # a video started using it meanwhile: lock that one too
+            pin = {"id": target["id"], "version": target["approved_version"]} if target.get("user") else None
+            projects = []
+            for video_id in videos:
+                project = video_store.get(video_id)
+                changed = {k: v for k, v in project.items() if k not in video_store.META}
+                changed["style_pack"] = pin
+                try:
+                    video_store.validate(changed)
+                except ValueError as error:
+                    raise ValueError(f"The video project \"{project.get('title')}\" cannot switch to {target['name']}: {error}") from None
+                projects.append((video_id, changed, project["version"]))
+            from services.content_studio import studio
+            counts = studio.switch_style_pack(meta["id"], target["id"])
+            for video_id, changed, version in projects:
+                video_store.save(video_id, changed, expected_version=version)
+            counts["videos"] = len(projects)
+            out = _move_to_trash("style_pack", meta["id"], meta["name"], by, surface, now)
+            return {**out, "switched_to": {"id": target["id"], "name": target["name"]}, "switched": counts}
+    raise ValueError("The style's videos kept changing while switching. Try again.")
 
 
 def _read_record(folder: Path, kind, now) -> dict | None:
