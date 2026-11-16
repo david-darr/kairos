@@ -629,6 +629,33 @@ class Review(Accounts):
         self.assertIsInstance(self.hold_the_delete("character", other["id"],
                                                      lambda: studio.edit_channel(ch["id"], illustrated_mascot=f"{other['id']}:1")), StudioError)
 
+    def test_listing_never_writes_and_leaves_no_ghost_after_a_restore(self):
+        # Second review (2026-11-16): listing raced a restore and recreated the moved folder with a new record.
+        c = cs.create(cs.starter("round", name=unique("Ghost")))
+        trash.delete("character", c["id"], "david", "desktop")
+        held = trash.trash_root("character") / c["id"]
+        (held / trash.RECORD).unlink()
+        original = trash._folder_name
+
+        def restored_meanwhile(folder, kind):
+            name = original(folder, kind)
+            os.rename(held, cs._folder(c["id"]))         # the restore's rename lands between the listing's looks
+            return name
+        with patch.object(trash, "_folder_name", restored_meanwhile):
+            trash.list_trash()
+        self.assertFalse(held.exists(), "no ghost folder in the trash")
+        cs.get(c["id"])
+        trash.delete("character", c["id"], "david", "desktop")       # a later delete is not blocked
+        self.assertIsNone(trash._read_record(trash.trash_root("character") / "bbbbbbbbbbbb", "character", time.time()))
+        self.assertFalse((trash.trash_root("character") / "bbbbbbbbbbbb").exists())
+        # A missing record is not written by a listing; the sweep stamps it under the item's lock.
+        (held / trash.RECORD).unlink()
+        listed = next(i for i in trash.list_trash() if i["id"] == c["id"])
+        self.assertTrue(listed["unstamped"])
+        self.assertFalse((held / trash.RECORD).exists(), "listing wrote nothing")
+        self.assertNotIn(c["id"], [g["id"] for g in trash.purge_expired(now=time.time() + 400 * DAY)])
+        self.assertTrue((held / trash.RECORD).is_file())
+
 class Isolation(Accounts):
     def test_each_accounts_trash_holds_only_its_own(self):
         mine = cs.create(cs.starter("round", name=unique("Mine")))

@@ -299,17 +299,37 @@ def switch_and_delete(pack_id, to, by: str, surface: str, now: float | None = No
     raise ValueError("The style's videos kept changing while switching. Try again.")
 
 
+def _valid_record(record, item_id) -> bool:
+    return (isinstance(record, dict) and record.get("id") == item_id and isinstance(record.get("deleted_at"), (int, float))
+            and not isinstance(record.get("deleted_at"), bool))
+
+
 def _read_record(folder: Path, kind, now) -> dict | None:
+    """The item's record, read only: never writes, so a listing racing a restore cannot recreate a moved folder. A folder
+    gone meanwhile is skipped; one without a readable record (a crash mid-move) is listed as deleted now and `unstamped`,
+    and its record is written later under its lock (_stamp)."""
     record = read_json(str(folder / RECORD), None)
-    if not isinstance(record, dict) or not isinstance(record.get("deleted_at"), (int, float)) or record.get("id") != folder.name:
-        # A trashed folder without a readable record (a crash mid-move): its 30 days start now, never sooner.
-        record = {"kind": kind, "id": folder.name, "name": _folder_name(folder, kind), "deleted_at": now, "deleted_by": "",
+    if _valid_record(record, folder.name):
+        return record
+    if not folder.is_dir():
+        return None
+    return {"kind": kind, "id": folder.name, "name": _folder_name(folder, kind), "deleted_at": now, "deleted_by": "",
+            "surface": "", "unstamped": True}
+
+
+def _stamp(kind, item_id, now) -> None:
+    """Write a missing record (its 30 days start now, never sooner), under the item's locks and only while the folder is
+    still in the trash."""
+    with content_lock.held(), _lock(kind, item_id):
+        folder = _trash_folder(kind, item_id)
+        if not folder.is_dir() or _valid_record(read_json(str(folder / RECORD), None), item_id):
+            return
+        record = {"kind": kind, "id": item_id, "name": _folder_name(folder, kind), "deleted_at": now, "deleted_by": "",
                   "surface": "", "account": accounts.effective_account()}
         try:
             write_json_atomic(str(folder / RECORD), record)
         except OSError:
-            return None
-    return record
+            logger.warning("content trash: could not stamp %s %s yet", kind, item_id)
 
 
 def _folder_name(folder: Path, kind) -> str:
@@ -333,10 +353,10 @@ def list_trash(now: float | None = None) -> list[dict]:
         if not base.is_dir():
             continue
         for folder in base.iterdir():
-            if folder.is_dir() and ID.fullmatch(folder.name):
+            if ID.fullmatch(folder.name):
                 record = _read_record(folder, kind, now)
                 if record:
-                    out.append(_public({**record, "kind": kind}, now))
+                    out.append({**_public({**record, "kind": kind}, now), **({"unstamped": True} if record.get("unstamped") else {})})
     return sorted(out, key=lambda r: r["deleted_at"], reverse=True)
 
 
@@ -436,6 +456,9 @@ def purge_expired(now: float | None = None) -> list[dict]:
     now = _now() if now is None else now
     removed = []
     for item in list_trash(now):
+        if item.get("unstamped"):
+            _stamp(item["kind"], item["id"], now)
+            continue
         if now - item["deleted_at"] < RETENTION_SECONDS:
             continue
         with content_lock.held(), _lock(item["kind"], item["id"]):
