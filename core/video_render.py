@@ -171,6 +171,13 @@ def status(job_id):
     return dict(_jobs[job_id])
 
 
+def live_jobs():
+    """The current account's render jobs still queued or running (not ready, paused or failed)."""
+    me = accounts.effective_account()
+    return [dict(job) for job_id, job in list(_jobs.items()) if _owners.get(job_id) == me
+            and job.get("status") not in ("ready", "paused") and not str(job.get("status", "")).startswith("failed:")]
+
+
 def jobs_for(video_id):
     """The current account's render jobs of one video."""
     me = accounts.effective_account()

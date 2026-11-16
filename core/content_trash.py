@@ -135,6 +135,36 @@ def _rendered(project) -> bool:
     return not live
 
 
+def _render_uses(match) -> list[dict]:
+    """Every queued or running render (registered under the content lock, video_render.start) whose pinned revision
+    matches: the revision it renders, read from the video's history, whatever the latest revision says now."""
+    from core import video_render, video_store
+    out = []
+    try:
+        jobs = video_render.live_jobs()
+    except Exception:
+        return out
+    for job in jobs:
+        try:
+            current = video_store.get(job["video_id"])
+            pinned = read_json(str(video_store._folder(job["video_id"]) / "history" / f"{int(job['version'])}.json"), None)
+        except (LookupError, KeyError, TypeError, ValueError):
+            continue
+        pinned = pinned if isinstance(pinned, dict) and pinned.get("id") == current["id"] else current
+        if match(pinned):
+            state = str(job.get("status") or "queued").split(" ")[0]
+            out.append({"kind": "render", "id": job["id"],
+                        "label": f"a render of the video project \"{current.get('title') or current['id']}\" "
+                                 f"(revision {job['version']}, {state} now)"})
+    return out
+
+
+def _switchable(kind, uses) -> bool:
+    """A style's uses can be switched only while no render of it is queued or running and its sample is not rendering."""
+    return (kind == "style_pack" and any(u["kind"] not in ("sample", "render") for u in uses)
+            and not any(u["kind"] in ("sample", "render") for u in uses))
+
+
 def _video_label(project) -> str:
     return f"the video project \"{project.get('title') or project['id']}\" (not rendered yet)"
 
@@ -155,6 +185,7 @@ def style_pack_uses(pack_id) -> list[dict]:
     for project in _videos():
         if (project.get("style_pack") or {}).get("id") == meta["id"] and not _rendered(project):
             uses.append({"kind": "video", "id": project["id"], "label": _video_label(project)})
+    uses += _render_uses(lambda p: (p.get("style_pack") or {}).get("id") == meta["id"])
     for v in meta["versions"]:
         if (v.get("sample") or {}).get("status") == "rendering":
             uses.append({"kind": "sample", "id": v["version"], "label": f"its own sample for version {v['version']}, rendering now"})
@@ -186,12 +217,15 @@ def character_uses(character_id) -> list[dict]:
     for project in _videos():
         if any(e.get("character") == meta["id"] for e in project.get("cast") or []) and not _rendered(project):
             uses.append({"kind": "video", "id": project["id"], "label": _video_label(project)})
+    uses += _render_uses(lambda p: any(isinstance(e, dict) and e.get("character") == meta["id"] for e in p.get("cast") or []))
     return uses
 
 
 def _refusal(name, what, uses, switchable) -> InUse:
     listed = "; ".join(u["label"] for u in uses[:12]) + (f"; and {len(uses) - 12} more" if len(uses) > 12 else "")
     tail = " Switch those to another style, then delete it." if switchable else " Take it out of those first."
+    if any(u["kind"] == "render" for u in uses):
+        tail += " Wait for its renders to finish, then try again."
     return InUse(f"The {what} {name} is in use, so it was not deleted: {listed}.{tail}", uses, switchable)
 
 
@@ -236,7 +270,7 @@ def delete(kind, item_id, by: str, surface: str, now: float | None = None) -> di
         name = _name(kind, item_id)
         uses = character_uses(item_id) if kind == "character" else style_pack_uses(item_id)
         if uses:
-            switchable = kind == "style_pack" and any(u["kind"] != "sample" for u in uses)
+            switchable = _switchable(kind, uses)
             raise _refusal(name, "character" if kind == "character" else "style", uses, switchable)
         return _move_to_trash(kind, item_id, name, by, surface, now)
 
@@ -273,8 +307,9 @@ def switch_and_delete(pack_id, to, by: str, surface: str, now: float | None = No
                 raise ValueError("Choose another style to switch to.")
             target = _usable_target(to)
             uses = style_pack_uses(pack_id)
-            if any(u["kind"] == "sample" for u in uses):
-                raise _refusal(meta["name"], "style", [u for u in uses if u["kind"] == "sample"], False)
+            busy = [u for u in uses if u["kind"] in ("sample", "render")]
+            if busy:            # a queued render still needs this exact revision: refuse, listing it, rather than pull it away
+                raise _refusal(meta["name"], "style", busy, False)
             videos = sorted(u["id"] for u in uses if u["kind"] == "video")
             if not set(videos) <= set(seen):
                 continue                                # a video started using it meanwhile: lock that one too

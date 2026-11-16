@@ -130,7 +130,7 @@ def ask(body: AskBody, request: Request, user: str = Depends(require_user)):
     else:
         name = _call(_item_name, body.kind, body.id)
         uses = _call(content_trash.character_uses if body.kind == "character" else content_trash.style_pack_uses, body.id)
-        out.update(name=name, uses=uses, switchable=body.kind == "style_pack" and any(u["kind"] != "sample" for u in uses))
+        out.update(name=name, uses=uses, switchable=content_trash._switchable(body.kind, uses))
         if body.action == "switch":
             target = _call(content_trash._usable_target, body.to)
             if target["id"] == body.id:

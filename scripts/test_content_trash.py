@@ -676,11 +676,64 @@ class Review(Accounts):
         video_render._owners["test-job"], video_render._jobs["test-job"] = accounts.effective_account(), {
             "id": "test-job", "video_id": w["id"], "aspect": "16:9", "version": w["version"], "status": "queued"}
         try:
-            self.assertEqual([u["id"] for u in trash.character_uses(d["id"])], [w["id"]])
+            self.assertEqual([u["id"] for u in trash.character_uses(d["id"])], [w["id"], "test-job"])
         finally:
             video_render._jobs.pop("test-job", None)
             video_render._owners.pop("test-job", None)
         self.assertIn("content_lock.held()", (ROOT / "core" / "video_render.py").read_text(encoding="utf-8"))
+
+    def queued(self, project, version=None):
+        """A render job registered for a revision, as video_render.start leaves it (queued, then running)."""
+        from core import video_render
+        job_id = "job" + project["id"]
+        video_render._owners[job_id] = accounts.effective_account()
+        video_render._jobs[job_id] = {"id": job_id, "video_id": project["id"], "aspect": "16:9", "status": "rendering 3/90",
+                                      "version": version or project["version"]}
+        self.addCleanup(video_render._jobs.pop, job_id, None)
+        self.addCleanup(video_render._owners.pop, job_id, None)
+        return job_id
+
+    def test_switch_and_delete_refuses_while_a_queued_render_needs_the_style(self):
+        # Third review (2026-11-16): the switch saved the replacement and trashed the style under a running render.
+        from core import video_render
+        old, new = pack(unique("Rendering from"), approve=True), pack(unique("Rendering to"), approve=True)
+        v = video(unique("Render pinned"), style=old["id"], rendered=True)
+        job = self.queued(v)
+        with self.assertRaises(trash.InUse) as caught:
+            trash.switch_and_delete(old["id"], new["id"], "david", "desktop")
+        self.assertEqual([u["kind"] for u in caught.exception.uses], ["render"])
+        self.assertIn(f"a render of the video project \"{v['title']}\" (revision 1, rendering now)", str(caught.exception))
+        self.assertIn("Wait for its renders to finish", str(caught.exception))
+        self.assertFalse(caught.exception.switchable)
+        store.get(old["id"])
+        self.assertEqual(video_store.get(v["id"])["style_pack"], {"id": old["id"], "version": 1}, "nothing switched")
+        r = self.ask("delete", "style_pack", old["id"])
+        self.assertEqual((r.json()["switchable"], "nonce" in r.json()), (False, False))
+        video_render._jobs[job]["status"] = "ready"           # finished: the switch goes ahead
+        self.assertEqual(trash.switch_and_delete(old["id"], new["id"], "david", "desktop")["switched"]["videos"], 0)
+
+    def test_editing_it_out_does_not_free_it_while_an_older_revision_renders(self):
+        from core import video_render
+        c = approved_character(unique("Edited out"))
+        v = video(unique("Edited out video"), cast=[c["id"]])
+        job = self.queued(v)
+        base = {k: x for k, x in video_store.get(v["id"]).items() if k not in video_store.META}
+        base.pop("cast", None)
+        self.assertEqual(video_store.save(v["id"], base)["version"], 2)          # revision 2 no longer casts it
+        with self.assertRaises(trash.InUse) as caught:
+            trash.delete("character", c["id"], "david", "desktop")
+        self.assertEqual([(u["kind"], u["id"]) for u in caught.exception.uses], [("render", job)])
+        p = pack(unique("Edited out style"), approve=True)
+        w = video(unique("Edited out style video"), style=p["id"])
+        self.queued(w)
+        plain = {k: x for k, x in video_store.get(w["id"]).items() if k not in video_store.META}
+        plain["style_pack"] = None
+        video_store.save(w["id"], plain)
+        with self.assertRaises(trash.InUse) as caught:
+            trash.delete("style_pack", p["id"], "david", "desktop")
+        self.assertEqual([u["kind"] for u in caught.exception.uses], ["render"])
+        video_render._jobs[job]["status"] = "failed: cancelled"
+        trash.delete("character", c["id"], "david", "desktop")
 
 class Isolation(Accounts):
     def test_each_accounts_trash_holds_only_its_own(self):
