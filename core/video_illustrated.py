@@ -5,7 +5,7 @@ import copy
 import random
 import re
 
-from core import character_store
+from core import character_store, style_packs
 
 ROLES = ("lead", "support", "extra")
 OUTFITS = (
@@ -46,7 +46,7 @@ def mascot_options():
     return options
 
 
-def episode_cast(video_id, title, beats, library=None):
+def episode_cast(video_id, title, beats, library=None, *, preset=style_packs.ILLUSTRATED):
     """Prepare scene roles before the store assigns their project-local IDs."""
     beats = copy.deepcopy(beats)
     library = [] if library is None else library
@@ -66,7 +66,8 @@ def episode_cast(video_id, title, beats, library=None):
         if beat.get("kind") != "scene" or not isinstance(beat.get("scene"), dict):
             continue
         scene = beat["scene"]
-        members = scene.setdefault("cast", [{"character": "lead", "speaking": bool(beat.get("say"))}])
+        default = [] if scene.get("setting") == "paper" else [{"character": "lead", "speaking": bool(beat.get("say"))}]
+        members = scene.setdefault("cast", default)
         for member in members if isinstance(members, list) else []:
             role = member.get("character") if isinstance(member, dict) else None
             if role in ROLES:
@@ -75,6 +76,7 @@ def episode_cast(video_id, title, beats, library=None):
     randomizer = random.Random(f"{video_id}:{title}")
     clothes = randomizer.sample(OUTFITS, len(ROLES))
     hair_styles = randomizer.sample(HAIRSTYLES, len(ROLES))
+    skin = random.Random(video_id).sample(("#f5dbb5", "#bd8b66", "#e4b898", "#f7e7d5", "#996a50"), len(ROLES))
     cast = list(library)
     for i, role in enumerate(ROLES):
         if role in used and role not in recurring:
@@ -82,7 +84,8 @@ def episode_cast(video_id, title, beats, library=None):
             cast.append({"character": role, "design": {
                 "name": role.title(), "form": "flat", "family": character_store.FAMILIES[i],
                 "kind": "person", "build": ("average", "slim", "round")[i], "outline": 9,
-                "outfit": {"skin": "#fffaf2", "hair": randomizer.choice(HAIR), "hair_style": hair_styles[i],
+                "outfit": {"skin": skin[i] if preset == style_packs.CRAYON else "#fffaf2",
+                           "hair": randomizer.choice(HAIR), "hair_style": hair_styles[i],
                            "top": main, "detail": shade, "pants": "#82674b", "shoes": "#493831",
                            "eyes": "#29201c"},
             }})

@@ -6,7 +6,7 @@ import { blinkAt, drawCharacter, figureBox, mouthAt, poseAt, viewAt } from './ri
 import { cameraAt } from './layout.js';
 import { drawIllustrated, illustratedBoxes } from './illustrated.js';
 
-export const SETTINGS = ['meadow', 'city', 'space', 'room', 'ocean', 'lab'];
+export const SETTINGS = ['meadow', 'city', 'space', 'room', 'ocean', 'lab', 'paper'];
 export const SHOTS = { wide: .30, medium: .46, close: .74 };
 export const PALETTES = {
   dawn: { sky: ['#ffd9b8', '#fff1df'], far: '#f2b8a2', mid: '#d98f8a', near: '#7d5a7a', ground: '#5b4466', prop: '#ffffff', ink: '#3a2a40', glow: '#fff6e8' },
@@ -74,6 +74,10 @@ export function skyBody(setting, props = []) {
 }
 
 function layer(g, name, setting, pal, w, h, ground, seed, seconds, body) {
+  if (setting === 'paper') {
+    if (name === 'sky') { g.fillStyle = PALETTES.paper.sky[1]; g.fillRect(0, 0, w, h); }
+    return;
+  }
   const random = seededRandom(`${seed}:${name}`);
   if (name === 'sky') {
     const grad = g.createLinearGradient(0, 0, 0, ground); grad.addColorStop(0, pal.sky[0]); grad.addColorStop(1, pal.sky[1]);
@@ -178,6 +182,21 @@ export function drawIcon(g, icon, size, pal, t = 0) {
     case 'house': g.moveTo(-s * .7, -s * .05); g.lineTo(0, -s * .8); g.lineTo(s * .7, -s * .05); g.lineTo(s * .55, -s * .05); g.lineTo(s * .55, s * .8); g.lineTo(-s * .55, s * .8); g.lineTo(-s * .55, -s * .05); g.closePath(); fs(); g.beginPath(); g.rect(-s * .15, s * .3, s * .3, s * .5); g.stroke(); break;
     case 'magnifier': g.arc(-s * .15, -s * .15, s * .55, 0, TAU); fs(); g.beginPath(); g.moveTo(s * .25, s * .25); g.lineTo(s * .85, s * .85); g.lineWidth = o * 2.4; g.stroke(); break;
     case 'atom': for (let i = 0; i < 3; i++) { g.beginPath(); g.ellipse(0, 0, s * .9, s * .32, i * Math.PI / 3 + t * .4, 0, TAU); g.stroke(); } g.beginPath(); g.arc(0, 0, s * .16, 0, TAU); g.fillStyle = pal.ink; g.fill(); break;
+    case 'chart':
+      g.rect(-s * .88, -s * .66, s * 1.76, s * 1.32); g.fillStyle = pal.glow; fs();
+      g.beginPath(); g.moveTo(-s * .62, -s * .43); g.lineTo(-s * .62, s * .43); g.lineTo(s * .62, s * .43); g.stroke();
+      g.beginPath(); g.moveTo(-s * .50, s * .21); g.lineTo(-s * .19, -s * .02);
+      g.lineTo(s * .08, s * .10); g.lineTo(s * .53, -s * .37);
+      g.strokeStyle = '#3b7465'; g.lineWidth = o * 1.35; g.stroke(); break;
+    case 'document':
+      g.moveTo(-s * .64, -s * .89); g.lineTo(s * .30, -s * .89); g.lineTo(s * .65, -s * .52);
+      g.lineTo(s * .65, s * .88); g.lineTo(-s * .64, s * .88); g.closePath();
+      g.fillStyle = pal.glow; fs();
+      g.beginPath(); g.moveTo(s * .30, -s * .89); g.lineTo(s * .30, -s * .52); g.lineTo(s * .65, -s * .52); g.stroke();
+      g.fillStyle = pal.prop; g.fillRect(-s * .39, -s * .53, s * .49, s * .22);
+      g.beginPath();
+      for (const y of [-.10, .14, .38, .61]) { g.moveTo(-s * .39, s * y); g.lineTo(s * (y === .61 ? .19 : .39), s * y); }
+      g.stroke(); break;
     default: g.arc(0, 0, s * .6, 0, TAU); fs();
   }
   g.restore();

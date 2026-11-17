@@ -43,6 +43,7 @@ from __future__ import annotations
 
 RENDERERS = ("2d-engine", "blender", "threejs")
 ILLUSTRATED = "illustrated-stories"
+CRAYON = "crayon-explainers"
 ILLUSTRATED_DIRECTION = (
     "Open on a visual hook, build the idea in short illustrated scenes, intercut topic-specific diagrams, images or "
     "reaction shots, then land on a visual payoff. Use wide, medium and close framing with cuts and locked cameras. "
@@ -54,6 +55,22 @@ ILLUSTRATED_LOOK = {
     "palette": {"sky": ["#78aeb6", "#e7dec0"], "far": "#9d986d", "mid": "#69784d", "near": "#78513d",
                 "ground": "#bc9967", "prop": "#aa4135", "ink": "#29201c", "glow": "#fff3d6"},
     "lighting": "flat", "caption_case": "sentence",
+}
+CRAYON_DIRECTION = (
+    "Open on a concrete visual question, establish the people or stakes in a scene, then explain the cause in steps. "
+    "Cut between round-headed characters in muted offices, streets or labs and clean paper inserts for documents, "
+    "comparisons or diagrams. Build inserts as scene beats with setting=paper, cast=[], and one or two props "
+    "(document, chart, coin, arrow); use big-number for a sourced statistic. Use lead, support or extra for a fresh "
+    "episode cast. Favor held expressions and one purposeful point, nod or shrug per shot, with clean cuts and a locked "
+    "camera. End by resolving the image from the opening. Use original characters and source the underlying claims."
+)
+SCENE_PRESETS = {
+    ILLUSTRATED: {"look": "nocturne", "mood": "warm", "direction": ILLUSTRATED_DIRECTION, "render_look": ILLUSTRATED_LOOK},
+    CRAYON: {"look": "nordic", "mood": "calm", "direction": CRAYON_DIRECTION, "render_look": {
+        "palette": {"sky": ["#f7f3e8", "#fdfbf5"], "far": "#e2d9c7", "mid": "#cad2cc", "near": "#aebcc0",
+                    "ground": "#d7ccb7", "prop": "#e8bc62", "ink": "#282e32", "glow": "#ffffff"},
+        "lighting": "flat", "caption_case": "sentence",
+    }},
 }
 # What each renderer was measured at, whole render path included (capture, encode, the overlay pass and compositing for
 # Blender). `fps` is frames rendered a second; video minutes take 1800 / fps seconds of rendering. Measured 2026-11-10.
@@ -87,8 +104,12 @@ def render_seconds_per_minute(renderer: str) -> float:
 
 # `units_per_minute` is render effort relative to the 2D engine, from the measured speeds (RENDER_SPEED, SPEED_KEYS). `max_seconds` is what the pack makes in one part (chapters: unit 4).
 BUILT_IN = {
+    CRAYON: {"name": "Crayon Explainers", "available": True, "renderer": "2d-engine",
+             "max_seconds": 480, "characters": True, "episode_cast": True,
+             "note": "Round-headed stick figures, muted ink-and-pencil sets and paper cutaways for charts and documents. "
+                     "Made for narrated explainers with a fresh cast for each episode."},
     ILLUSTRATED: {"name": "Illustrated Stories", "available": True, "renderer": "2d-engine",
-                  "max_seconds": 480, "characters": True,
+                  "max_seconds": 480, "characters": True, "episode_cast": True,
                   "note": "Ink-outlined figures, shaded illustrated sets, deliberate gestures and steady framing. "
                           "Kairos casts each episode automatically. Suits stories and explainers in any subject."},
     "motion-type": {"name": "Motion type", "available": True, "renderer": "2d-engine", "units_per_minute": 1.0,
@@ -132,7 +153,7 @@ PALETTES = {
     "paper": {"sky": ["#f4efe6", "#fbf8f2"], "far": "#e2d6c3", "mid": "#c9b79c", "near": "#a48b6e", "ground": "#7d6750",
               "prop": "#ffffff", "ink": "#3b3127", "glow": "#ffffff"},
 }
-SETTINGS = ("meadow", "city", "space", "room", "ocean", "lab")
+SETTINGS = ("meadow", "city", "space", "room", "ocean", "lab", "paper")
 # Pack B's studio (static/motion/stage.js): the set's tones, its glossy props, and the stand-in people.
 STAGE_SETS = ("lavender", "peach", "mint", "sky", "night")
 STAGE_PROPS = ("ball", "block", "pillar", "ring", "coin")
@@ -158,7 +179,7 @@ STORY_SFX = ("boom", "splat", "sting", "riser", "pop", "whoosh", "impact", "step
 STORY_MAX_CAST, STORY_MAX_SHOTS = 4, 3
 SHOTS = ("wide", "medium", "close")
 PROPS = ("sun", "moon", "star", "cloud", "lightbulb", "heart", "book", "planet", "drop", "leaf", "gear", "arrow",
-         "question", "coin", "clock", "rocket", "tree", "house", "magnifier", "atom")
+         "question", "coin", "clock", "rocket", "tree", "house", "magnifier", "atom", "chart", "document")
 
 
 def user_packs() -> list[dict]:

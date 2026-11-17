@@ -70,8 +70,9 @@ LONG = ("Long videos (a weekly YouTube video): split a narrated video into chapt
         "returns at once; chapters render one by one, and a stopped render resumes at its first unfinished chapter (call video_render "
         "again). Follow it with video_render_status. ")
 PACKS = ("For Content Studio, give content_post_id to use the post's style and channel settings. "
-         "For a standalone video, style_pack can name an approved user pack or illustrated-stories. "
-         + style_packs.ILLUSTRATED_DIRECTION + " ")
+         "For standalone videos use an approved user pack, illustrated-stories or crayon-explainers. "
+         "These two built-ins cast scene roles lead, support and extra automatically. Crayon Explainers uses "
+         "paper scenes with chart and document props for cutaways. ")
 _ID = _str("Video id; optional when this chat has one linked video")
 _ASPECT = {"type": "string", "enum": list(video_store.ASPECTS)}
 
@@ -192,6 +193,7 @@ async def _create(args, ctx):
         raise ValueError("A video must be created from a chat.")
     owner = _owner(ctx)
     args = dict(args)
+    content_post = "content_post_id" in args
     if "content_post_id" in args:
         from services.content_studio import StudioError, studio, team
         if not ctx.agent_id or team.role_of(studio, ctx.agent_id) != "editor":
@@ -199,11 +201,13 @@ async def _create(args, ctx):
         try:
             post = studio.get_post(args.pop("content_post_id"))
             channel = studio.get_channel(post["channel_id"])
+            if post["state"] != "drafted" or channel["status"] != "live" or channel["paused"]:
+                raise ValueError("Build a Studio video for a drafted post on a live, unpaused channel.")
         except StudioError as error:
             raise ValueError(error.detail) from None
         pack_id = post.get("style_pack") or channel.get("style_pack") or "motion-type"
         args["style_pack"] = pack_id
-        if pack_id == style_packs.ILLUSTRATED and channel.get("illustrated_mascot"):
+        if pack_id in style_packs.SCENE_PRESETS and channel.get("illustrated_mascot"):
             from core.video_illustrated import mascot_pin
             args["cast"] = [mascot_pin(channel["illustrated_mascot"])]
         args.setdefault("aspects", [channel.get("aspect") or "9:16"])
@@ -214,11 +218,12 @@ async def _create(args, ctx):
             args["narration"] = {**(args.get("narration") or {}), "voice": channel["voice"]}
         if channel.get("renderer") and pack_id in ("glossy-3d", "voxel-3d", "block-classic"):
             args.setdefault("renderer", channel["renderer"])
-    if args.get("style_pack") == style_packs.ILLUSTRATED:
-        args.pop("style_pack")
-        args["style_preset"] = style_packs.ILLUSTRATED
-        args["look"] = "nocturne"
-        args.setdefault("music", {"mood": "warm", "volume": .18})
+    if args.get("style_pack") in style_packs.SCENE_PRESETS:
+        preset_id = args.pop("style_pack")
+        preset = style_packs.SCENE_PRESETS[preset_id]
+        args["style_preset"] = preset_id
+        args["look"] = preset["look"]
+        args.setdefault("music", {"mood": preset["mood"], "volume": .18})
     elif args.get("style_pack") in style_packs.BUILT_IN:
         args.pop("style_pack")
         args.setdefault("look", "nordic")
@@ -253,6 +258,13 @@ async def _create(args, ctx):
                                     "chapters", "renderer") if k in args}
     project = video_store.create(args.get("title"), look=look, beats=beats, owner=owner, chat_key_=key, **options)
     title = project["title"].replace("[", "").replace("]", "").replace("\n", " ")
+    if content_post:
+        try:
+            studio.link_video(post["id"], project["id"])
+        except StudioError as error:
+            raise ValueError(error.detail) from None
+        return _safe(ctx, f"[Video: {title}](/videos/{project['id']})\nVideo ID: {project['id']}. "
+                     "Use this ID to save the timed shot plan in Content Studio.")
     step = "video_narrate for the shot plan, " if video_store.narrated(project) else ""
     return _safe(ctx, _outline(project) + f"\n[Video: {title}](/videos/{project['id']})\nNext: {step}video_preview, fix with video_edit, then video_render.")
 
@@ -413,6 +425,8 @@ async def _render(args, ctx):
             from core.session_manager import session_manager
             session_manager.register_artifact(ctx.session_id, published["url"])
         lines += [f"[{published['filename']}]({published['url']})", "Loudness: " + json.dumps(result["loudness"])]
+        if result.get("file"):
+            lines.append(f"Studio render link: /api/videos/{project['id']}/renders/{result['file']}")
         lines += result["notes"]
     return _safe(ctx, "\n".join(lines))
 
@@ -427,7 +441,10 @@ def _estimate(project):
 def _job_text(job, project):
     """One long render's progress, or its result."""
     if job.get("kind") != "long":
-        return f"{job['aspect']}: {job['status']}"
+        line = f"{job['aspect']}: {job['status']}"
+        if job["status"] == "ready" and job.get("file"):
+            line += f"; render link: /api/videos/{project['id']}/renders/{job['file']}"
+        return line
     done = sum(c["state"] == "done" for c in job["chapters"])
     lines = [f"{job['aspect']}: {job['status']}; chapters {done}/{len(job['chapters'])} done"
              + (f", {job['fps']:g} frames a second" if job.get("fps") else "")
@@ -444,12 +461,26 @@ def _job_text(job, project):
 
 
 @register("video_render_status", "Follow a render: each chapter's state, frames a second and time left for a long video, or its finished "
-          "link, loudness, notes and YouTube chapter list. A long render stopped by a cancel or an app restart says so; video_render resumes it.",
-          _object({"video_id": _ID}), surfaces=ALL, effect=READ)
+          "link, loudness, notes and YouTube chapter list. Set job_id and wait_seconds (up to 25) to wait in Studio for a job "
+          "instead of issuing repeated status checks. A paused long render resumes with video_render.",
+          _object({"video_id": _ID, "job_id": _str("Job ID returned by video_render"),
+                   "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 25}}), surfaces=ALL, effect=READ)
 @_guard
 async def _render_status(args, ctx):
     from core import video_longform
     project = _video(args, ctx)
+    seconds = args.get("wait_seconds", 0)
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or not 0 <= seconds <= 25:
+        raise ValueError("wait_seconds: choose 0 to 25 seconds.")
+    if args.get("job_id"):
+        job = video_render.status(args["job_id"])
+        if job["video_id"] != project["id"]:
+            raise LookupError("No such render job for this video.")
+        if seconds:
+            job = await video_render.wait_for_job(job["id"], seconds)
+        return _safe(ctx, _job_text(job, project))
+    if seconds:
+        raise ValueError("job_id: choose the render job to wait for.")
     live = video_render.jobs_for(project["id"])
     lines = [_job_text(j, project) for j in live[-4:]]
     seen = {j["aspect"] for j in live if j.get("kind") == "long"}

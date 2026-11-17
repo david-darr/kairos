@@ -156,9 +156,10 @@ def player_page(project):
     if not system:
         raise HTTPException(422, "look: this video's look is no longer available.")
     data = {k: v for k, v in project.items() if k in video_store.FIELDS}
-    from core.style_packs import ILLUSTRATED, ILLUSTRATED_LOOK
-    if project.get("style_preset") == ILLUSTRATED:
-        data["pack"] = ILLUSTRATED_LOOK
+    from core.style_packs import SCENE_PRESETS
+    preset = SCENE_PRESETS.get(project.get("style_preset"))
+    if preset:
+        data["pack"] = preset["render_look"]
     if project.get("cast"):
         # Each cast member's spec at its pinned version: the rig draws only from these numbers.
         from core import character_store

@@ -120,6 +120,57 @@ function backdrop(g, setting, ground, seed) {
   else landscape(g, ground, setting === 'ocean', seed);
 }
 
+// Still, hand-inked sets with a little printed grain. All marks are seeded per location.
+function crayonBackdrop(g, setting, seed) {
+  const paper = setting === 'paper';
+  const walls = { room: '#adb4ad', lab: '#8fa4ad', city: '#a7bac0', meadow: '#becac3', ocean: '#afcad1', space: '#30374d' };
+  rect(g, 0, 0, 1280, 720, paper ? '#f9f5eb' : walls[setting]);
+  if (setting === 'room' || setting === 'lab') {
+    rect(g, 0, 472, 1280, 248, '#80786d');
+    path(g, 'M0 477 H1280 M0 580 H1280 M270 720 L457 477 M996 720 L834 477', null, '#535454', 4);
+    rect(g, 384, 83, 514, 310, '#d7dfd9', '#4c5657', 7);
+    rect(g, 398, 97, 486, 280, '#5b747e');
+    for (let i = 0; i < 10; i++) {
+      const height = 34 + seed() * 112;
+      rect(g, 403 + i * 48, 375 - height, 46, height, i % 2 ? '#455c64' : '#4e646a', '#354a53', 2);
+    }
+    path(g, 'M586 100 V376 M712 100 V376 M401 245 H882', null, '#cbd7d2', 6);
+    for (const x of [43, 981]) {
+      rect(g, x, 282, 224, 196, '#576a70', '#353c40', 5);
+      for (let y = 309; y < 465; y += 35) {
+        path(g, `M${x + 15} ${y} h194`, null, '#363f44', 3);
+        rect(g, x + 24, y - 17, 15, 7, '#dfba6c');
+      }
+    }
+  } else if (setting === 'city') {
+    rect(g, 0, 466, 1280, 254, '#8d9691');
+    for (let i = 0; i < 8; i++) {
+      const x = i * 169 - 31, rise = 190 + seed() * 151;
+      rect(g, x, 463 - rise, 165, rise, ['#7f969c', '#b9aaa0', '#9d9d8f'][i % 3], '#545b5b', 5);
+      for (let y = 488 - rise; y < 417; y += 52) {
+        for (const dx of [20, 66, 112]) rect(g, x + dx, y, 32, 30, '#cdd1c2', '#68797a');
+      }
+    }
+    path(g, 'M0 514 H1280 M0 633 H1280', null, '#c9c5ad', 5);
+  } else if (setting === 'space') {
+    oval(g, 766, 249, 147, 146, '#8496a8', '#414f67', 5);
+    for (let i = 0; i < 80; i++) rect(g, seed() * 1280, seed() * 560, 3, 3, '#d9dcce');
+  } else if (!paper) {
+    path(g, 'M0 424 Q185 270 379 398 Q536 285 735 394 Q1002 245 1280 380 V720 H0Z', '#7d9990', '#637e78', 4);
+    path(g, 'M0 480 Q228 415 466 470 Q777 393 1280 459 V720 H0Z', setting === 'ocean' ? '#799da7' : '#969f78', '#627d78', 4);
+    path(g, 'M0 582 Q340 487 710 576 Q967 557 1280 504 V720 H0Z', '#bca88c', '#887f69', 4);
+  }
+  g.save();
+  g.globalAlpha = .10;
+  const grain = new Path2D();
+  for (let i = 0; i < 1400; i++) {
+    const x = seed() * 1280, y = seed() * 720;
+    grain.rect(x, y, 1 + 4 * seed(), 1);
+  }
+  shape(g, grain, '#3c3630', null);
+  g.restore();
+}
+
 const REST = [[-57,85,-82,129,-68,168],[57,85,83,131,68,168],[-39,207,-46,258,-56,307],[39,207,51,261,61,307]];
 const POSES = {
   think: [[-57,85,-78,141,-32,155],[57,83,95,129,44,57],REST[2],REST[3]],
@@ -212,6 +263,56 @@ function person(g, design, member, x, feet, size, t, length, index, mouth, blink
   g.restore();
 }
 
+function crayonPerson(g, design, member, x, feet, size, t, length, index, mouth, blink) {
+  const outfit = design.outfit;
+  const motion = pose(member.action, t, length, index);
+  oval(g, x, feet + 2, size * 66, size * 9, 'rgba(35,41,43,.18)', null);
+  g.save();
+  g.translate(x, feet - (326 + motion.lift) * size);
+  g.scale(member.facing === 'left' ? -size : size, size);
+  const drawLimb = ([ax, ay, bx, by, ex, ey], leg = false) => {
+    const line = new Path2D();
+    line.moveTo(ax, ay);
+    line.quadraticCurveTo(bx, by, ex, ey);
+    shape(g, line, null, INK, leg ? 8 : 9);
+    if (leg) oval(g, ex + 7, ey + 4, 16, 6, INK, null);
+    else oval(g, ex, ey, 9, 8, outfit.skin, INK, 4);
+  };
+  drawLimb(motion.limbs[2], true);
+  drawLimb(motion.limbs[3], true);
+  drawLimb(motion.limbs[0]);
+  path(g, 'M-42 76 Q-62 85 -63 126 L-56 204 Q-2 229 54 205 L58 122 Q56 83 42 75Z', outfit.top, INK, 6);
+  path(g, 'M32 84 Q53 98 51 143 L48 198 Q10 216 -19 210 Q15 199 25 177Z', outfit.detail, null);
+  path(g, 'M-28 76 L0 139 27 76 M0 139 L-2 213', null, INK, 4);
+  path(g, 'M-19 78 L0 115 17 78Z', '#eee7d7', INK, 3);
+  drawLimb(motion.limbs[1]);
+  at(g, 0, 0, 1, motion.head, () => {
+    const hair = outfit.hair, long = ['long', 'bob', 'bun'].includes(outfit.hair_style);
+    if (long) oval(g, 0, 5, 92, 96, hair, INK, 6);
+    if (outfit.hair_style === 'bun') oval(g, 43, -85, 26, 21, hair, INK, 5);
+    oval(g, 0, 0, 84, 83, outfit.skin, INK, 6);
+    const curly = outfit.hair_style === 'curly';
+    if (curly) {
+      path(g, 'M-82 -9 Q-97 -34 -78 -55 Q-78 -78 -56 -82 Q-45 -101 -23 -91 Q-4 -108 13 -94 Q39 -102 52 -84 Q77 -89 81 -62 Q101 -47 83 -18 Q66 -15 56 -37 Q36 -34 22 -52 Q0 -36 -15 -55 Q-35 -38 -50 -51 Q-58 -22 -82 -9Z', hair, INK, 5);
+    } else {
+      path(g, 'M-82 -11 Q-89 -56 -52 -74 Q-13 -102 40 -78 Q85 -65 84 -11 Q58 -11 21 -52 Q-20 -25 -82 -11Z', hair, INK, 5);
+    }
+    const concerned = ['worried', 'thinking'].includes(member.expression);
+    path(g, concerned ? 'M-42 -8 L-21 -18 M21 -17 L43 -7' : 'M-42 -14 Q-31 -20 -23 -14 M21 -14 Q34 -20 43 -13', null, INK, 3);
+    if (blink) path(g, 'M-39 3 H-25 M25 3 H39', null, INK, 4);
+    else {
+      oval(g, -31, 4, 5, 9, INK, null);
+      oval(g, 32, 4, 5, 9, INK, null);
+    }
+    if (member.expression === 'surprised' || !['rest', 'MBP', 'X'].includes(mouth)) {
+      oval(g, 0, 32, 13, mouth === 'O' || member.expression === 'surprised' ? 12 : 7, '#543b38', INK, 3);
+    } else {
+      path(g, concerned ? 'M-14 36 Q0 26 14 35' : 'M-15 29 Q0 43 15 29', null, INK, 4);
+    }
+  });
+  g.restore();
+}
+
 function placements(beat, project, w, h, ground, seconds) {
   const drawWidth = Math.min(w, h * 1.6), unit = Math.min(w, h);
   const shotSize = { wide: .51, medium: .68, close: .93 }[beat.scene.shot];
@@ -238,11 +339,16 @@ export function drawIllustrated(g, beat, project, w, h, ground, seconds, drawPro
   const seed = seededRandom(project.id + ':' + setting);
   const sceneScale = Math.max(w / 1280, h / 720);
   g.save(); g.translate((w - sceneScale * 1280) / 2, (h - sceneScale * 720) / 2); g.scale(sceneScale, sceneScale);
-  backdrop(g, setting, 620, seed);
+  if (project.crayon) crayonBackdrop(g, setting, seed);
+  else if (setting === 'paper') rect(g, 0, 0, 1280, 720, '#f9f5eb');
+  else backdrop(g, setting, 620, seed);
   g.restore();
   for (const prop of beat.scene.props) drawProp(prop);
   for (const { actor, member, x, y, size, length, mouth, blink, i } of placements(beat, project, w, h, ground, seconds)) {
-    if (actor.project_local) person(g, actor.spec, member, x, y, size, seconds, length, i, mouth, blink);
+    if (actor.project_local) {
+      const draw = project.crayon ? crayonPerson : person;
+      draw(g, actor.spec, member, x, y, size, seconds, length, i, mouth, blink);
+    }
     else drawCharacter(g, actor.spec, x, y, size * 425, {
       view: viewAt(member.view, undefined, seconds, length), expression: member.expression, mouth, blink, facing: member.facing,
     });

@@ -86,6 +86,30 @@ SAMPLE = {
          "say": "That's rain. So look up: that's tonnes of water, floating."},
     ],
 }
+CRAYON_SAMPLE = {
+    "title": "Why do movie tickets cost more at night?",
+    "look": "nordic", "style_preset": "crayon-explainers", "fps": 30, "aspects": ["16:9"],
+    "music": {"mood": "calm", "volume": .13}, "narration": {"voice": "af_heart"},
+    "beats": [
+        {"id": "hook", "kind": "scene", "say": "Same film. Same seat. So why did your evening ticket cost more?",
+         "scene": {"setting": "city", "shot": "medium", "cast": [{"character": "lead", "x": .26, "action": "shrug"}],
+                   "props": [{"icon": "coin", "x": .71, "y": .40, "size": .28}]}},
+        {"id": "receipts", "kind": "scene", "say": "Imagine a theater selling two shows with exactly the same number of seats.",
+         "scene": {"setting": "paper", "props": [{"icon": "document", "x": x, "y": .45, "size": .32}
+                                                for x in (.36, .64)]}},
+        {"id": "evening", "kind": "scene", "say": "When more people can go after work, those evening seats are easier to fill.",
+         "scene": {"setting": "room", "shot": "close", "cast": [{"character": "support", "x": .36, "action": "point"}],
+                   "props": [{"icon": "clock", "x": .72, "y": .31, "size": .22}]}},
+        {"id": "matinee", "kind": "scene", "say": "A cheaper matinee gives a second crowd a reason to show up earlier.",
+         "scene": {"setting": "paper", "props": [{"icon": "clock", "x": .34, "y": .46, "size": .25},
+                                                {"icon": "arrow", "x": .50, "y": .46, "size": .15},
+                                                {"icon": "coin", "x": .66, "y": .46, "size": .25}]}},
+        {"id": "payoff", "kind": "scene", "say": "The seat stayed the same. The price changed because the audience did.",
+         "scene": {"setting": "city", "shot": "medium", "cast": [{"character": "lead", "x": .45, "action": "nod"}],
+                   "props": [{"icon": "coin", "x": .71, "y": .40, "size": .26}]}},
+    ],
+}
+
 SMOKE = {
     "title": "Narration smoke", "look": "sport", "aspects": ["16:9"], "characters": ["round"], "palette": "mint",
     "beats": [{"id": "one", "kind": "title", "text": "One short line", "say": "One short line. And a second one, after a comma."},
@@ -451,7 +475,7 @@ async def main(args):
             await asyncio.sleep(.1)
         else:
             raise RuntimeError("Electron's render worker did not connect.")
-        spec = PACK_A if args.pack_a else SAMPLE if args.sample else SMOKE
+        spec = CRAYON_SAMPLE if args.crayon else PACK_A if args.pack_a else SAMPLE if args.sample else SMOKE
         pack3d = args.pack_b or args.pack_c or args.story
         reference_pack = await reference_setup(result) if args.reference else None
         if reference_pack:
@@ -502,9 +526,10 @@ async def main(args):
             character_store.decide(meta["id"], 1, True, "render smoke (test approval in a temporary store)")
             cast.append(meta["id"])
         beats = json.loads(json.dumps(spec["beats"]))
-        for beat in beats:
-            for member in beat.get("scene", {}).get("cast", []):
-                member["character"] = cast[member["character"]]
+        if cast:
+            for beat in beats:
+                for member in beat.get("scene", {}).get("cast", []):
+                    member["character"] = cast[member["character"]]
         options = {k: v for k, v in spec.items() if k not in ("title", "characters", "beats")}
         if cast:
             options["cast"] = [{"character": c, "version": 1} for c in cast]
@@ -538,6 +563,11 @@ async def main(args):
             notes = real_notes(project_, layouts, frames, times)
             if frames and len(frames) >= 12:
                 by_time = {round(x.get("time", -1), 6): x.get("elements", []) for x in layouts}
+                if args.crayon:
+                    checked["frames_with_illustrations"] = sum(
+                        any(box.get("kind") == "illustration" for box in boxes) for boxes in by_time.values()
+                    )
+                    return notes
                 checked["frames_with_characters"] = sum(any(b.get("kind") == "character" for b in by_time.get(round(t, 6), [])) for t in times)
                 from core import character_checks
                 cast_now = character_store.resolve(project_.get("cast", []))
@@ -756,6 +786,7 @@ if __name__ == "__main__":
     parser.add_argument("--name")
     parser.add_argument("--sample", action="store_true")
     parser.add_argument("--pack-a", action="store_true", dest="pack_a")
+    parser.add_argument("--crayon", action="store_true")
     parser.add_argument("--style-pack", action="store_true", dest="style_pack")
     parser.add_argument("--long-form", action="store_true", dest="long_form")
     parser.add_argument("--pack-b", action="store_true", dest="pack_b")

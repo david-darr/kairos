@@ -2,8 +2,8 @@
 
 A long video (one in chapters, core/video_store.chapter_spans) takes many minutes of the machine to render, so its shot
 plan goes to the person first: each chapter with its shots, what is on screen and the narration line, with measured
-times once video_narrate has run. Only the person approves (routes/video_routes.py); no model tool does. Shorts and
-other videos without chapters keep today's flow.
+times once video_narrate has run. The person approves in Studio, or the Content Studio Producer approves the exact
+submitted plan when hands-off posting is enabled.
 
 The approval belongs to the plan as it was approved: a hash of everything the plan says (title, look, voice, chapters,
 each shot's kind, words, line, scene, camera and transition, the cast and the style pack), not of the measured lengths, so
@@ -88,14 +88,16 @@ def submit(video_id, by: str, post_id=None) -> dict:
     return data
 
 
-def decide(video_id, approve: bool, by: str, reason: str = "") -> dict:
-    """The person's decision on the plan as it is now (person routes only). Approving a plan that was never sent, or
-    that changed since, approves what the person is looking at: the current plan."""
-    project = video_store.get(video_id)
-    if not video_store.chaptered(project):
-        raise ValueError("chapters: this video has no chapters, so it has no plan to approve.")
+def decide(video_id, approve: bool, by: str, reason: str = "", *, expected_hash=None) -> dict:
+    """Record a decision. A Producer review must match the exact submitted plan."""
     with video_store._lock("video:" + video_id):
+        project = video_store.get(video_id)
+        if not video_store.chaptered(project):
+            raise ValueError("chapters: this video has no chapters, so it has no plan to approve.")
         old = record(video_id)
+        if expected_hash is not None and (old.get("status") != "awaiting_approval" or
+                                         old.get("hash") != expected_hash or plan_hash(project) != expected_hash):
+            raise ValueError("The submitted shot plan changed. The Editor must submit its current plan.")
         data = {**old, "status": "approved" if approve else "rejected", "hash": plan_hash(project), "version": project["version"],
                 "text": plan_text(project)[:60000], "seconds": round(video_store.duration(project), 1),
                 "chapters": [{"title": s["title"], "start": round(s["start"], 2)} for s in video_store.chapter_spans(project)],

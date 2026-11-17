@@ -177,6 +177,15 @@ def jobs_for(video_id):
     return [dict(job) for job_id, job in list(_jobs.items()) if _owners.get(job_id) == me and job["video_id"] == video_id]
 
 
+async def wait_for_job(job_id, seconds):
+    """Wait for a render without cancelling it when the caller leaves or times out."""
+    status(job_id)
+    task = _tasks.get(job_id)
+    if task and not task.done():
+        await asyncio.wait({task}, timeout=seconds)
+    return status(job_id)
+
+
 def cancel(job_id):
     """Stop a render. A long video's render pauses: its finished chapters stay, and rendering again resumes it."""
     status(job_id)

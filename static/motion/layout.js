@@ -84,7 +84,8 @@ export function normalizeProject(input = {}) {
   const characters = input.characters && typeof input.characters === 'object' ? input.characters : {};
   return { id: str(input.id, 64), title: str(input.title, 180), look: str(input.look, 64), bpm, bar, fps: input.fps === 60 ? 60 : 30, captionStyle, renderer: input.renderer === 'blender' ? 'blender' : 'threejs',
     palette: str(input.palette, 24) || 'dawn', characters, pack: normalizePack(input.pack),
-    illustrated: input.style_preset === 'illustrated-stories',
+    illustrated: ['illustrated-stories', 'crayon-explainers'].includes(input.style_preset),
+    crayon: input.style_preset === 'crayon-explainers',
     aspects: (Array.isArray(input.aspects) ? input.aspects : ['16:9']).filter(a => SIZES[a]), beats, duration: start,
     captioned: beats.some(b => b.captions.length) };
 }
@@ -103,7 +104,7 @@ const unit = (v, fallback) => clamp(finite(v, fallback), 0, 1);
 // Defensive copy of a scene beat (the backend validates it; core/video_store.py _scene).
 export function normalizeScene(input) {
   const s = input && typeof input === 'object' ? input : {};
-  return { setting: ONE(s.setting, ['meadow', 'city', 'space', 'room', 'ocean', 'lab'], 'meadow'), shot: ONE(s.shot, ['wide', 'medium', 'close'], 'medium'),
+  return { setting: ONE(s.setting, ['meadow', 'city', 'space', 'room', 'ocean', 'lab', 'paper'], 'meadow'), shot: ONE(s.shot, ['wide', 'medium', 'close'], 'medium'),
     cast: (Array.isArray(s.cast) ? s.cast : []).slice(0, 3).filter(m => m && typeof m.character === 'string').map((m, i, all) => ({
       character: m.character.slice(0, 12), x: unit(m.x, (i + 1) / (all.length + 1)),
       view: ONE(m.view, ['front', 'three_quarter', 'side', 'back'], 'front'), turn: ONE(m.turn, ['front', 'three_quarter', 'side', 'back'], undefined),

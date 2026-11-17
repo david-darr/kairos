@@ -112,9 +112,9 @@ def validate(project: dict) -> dict:
     if not isinstance(p.get("id"), str) or not re.fullmatch(r"[a-f0-9]{12}", p["id"]):
         _error("id", "use the video's 12 hexadecimal character id.")
     if "style_preset" in p:
-        from core.style_packs import ILLUSTRATED
-        if p["style_preset"] != ILLUSTRATED or p.get("style_pack"):
-            _error("style_preset", "choose Illustrated Stories on its own.")
+        from core.style_packs import SCENE_PRESETS
+        if not isinstance(p["style_preset"], str) or p["style_preset"] not in SCENE_PRESETS or p.get("style_pack"):
+            _error("style_preset", "choose one built-in scene preset on its own.")
     _text(p.get("title"), "title", 120, True)
     _text(p.get("look"), "look", 60, True)
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,59}", p["look"]):
@@ -1018,13 +1018,14 @@ def videos_for_chat(key):
 
 
 def create(title, *, look, beats, owner, chat_key_=None, **options):
-    from core.style_packs import ILLUSTRATED
+    from core.style_packs import SCENE_PRESETS
 
     video_id = secrets.token_hex(6)
     cast = options.get("cast")
-    if options.get("style_preset") == ILLUSTRATED:
+    preset = options.get("style_preset")
+    if isinstance(preset, str) and preset in SCENE_PRESETS:
         from core.video_illustrated import episode_cast
-        beats, cast = episode_cast(video_id, title, beats, cast)
+        beats, cast = episode_cast(video_id, title, beats, cast, preset=preset)
         options["cast"] = cast
     if isinstance(cast, list) and any(isinstance(entry, dict) and "design" in entry for entry in cast):
         beats, options["cast"] = _new_cast(beats, cast)

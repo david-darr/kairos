@@ -518,7 +518,8 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     const mascotOptions = (data.styles?.illustrated_mascots || []).map(m => [`${m.id}:${m.version}`, `${m.name} · v${m.version}`]);
     const mascot = selectOf('Recurring mascot', [['', 'New cast in each video'], ...mascotOptions], channel.illustrated_mascot || '');
     const mascotRow = row({ title: 'Recurring mascot', description: 'Optional for Illustrated Stories. The team uses this approved version for the lead role.', control: mascot });
-    const showMascot = () => { mascotRow.hidden = pack.value !== 'illustrated-stories'; };
+    const usesEpisodeCast = () => data.styles?.built_in?.some(style => style.id === pack.value && style.episode_cast);
+    const showMascot = () => { mascotRow.hidden = !usesEpisodeCast(); };
     showMascot(); pack.addEventListener('change', showMascot);
     // Pack B: what renders this channel's 3D videos. Blender is offered only when it is installed on this computer.
     const status3d = data.styles?.renderers;
@@ -537,7 +538,7 @@ export async function mountContent(host, { signal, openVideos } = {}) {
       status.textContent = '';
       const week = Number(longWeek.value);
       if (youtube && (!Number.isInteger(week) || week < 0 || week > 7)) { status.textContent = 'Long videos a week is a whole number from 0 to 7.'; return; }
-      try { await send(`/channels/${channel.id}/edit`, { look: look.value.trim(), aspect: aspect.value, notes: notes.value.trim(), voice: voice.value.trim(), style_pack: pack.value, renderer: renderer.value, fps: Number(fps.value), made_for_kids: kids.value, ...(pack.value === 'illustrated-stories' ? { illustrated_mascot: mascot.value } : {}), ...(youtube ? { long_per_week: week } : {}) }); }
+      try { await send(`/channels/${channel.id}/edit`, { look: look.value.trim(), aspect: aspect.value, notes: notes.value.trim(), voice: voice.value.trim(), style_pack: pack.value, renderer: renderer.value, fps: Number(fps.value), made_for_kids: kids.value, ...(usesEpisodeCast() ? { illustrated_mascot: mascot.value } : {}), ...(youtube ? { long_per_week: week } : {}) }); }
       catch (error) { status.textContent = M.loadFailure(error); return; }
       toast('Settings saved.'); await reload();
     }, 'primary', { 'aria-label': `Save the settings of ${M.channelName(channel)}` });
@@ -1322,8 +1323,9 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     }
     const out = [el('div', { class: 'sc-bar' }, [note('Choose a built-in style in Channel Settings, or approve a custom style from its sample.'),
       el('div', { class: 'sc-actions' }, actions)])];
-    const illustrated = got.built_in?.find(pack => pack.id === 'illustrated-stories');
-    if (illustrated) out.push(group({ title: illustrated.name, description: illustrated.note }, []));
+    for (const pack of got.built_in || []) {
+      if (pack.episode_cast) out.push(group({ title: pack.name, description: pack.note }, []));
+    }
     if (!got.packs.length) out.push(empty('No custom style packs yet.'));
     for (const pack of got.packs) {
       const spec = pack.spec;

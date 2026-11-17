@@ -55,6 +55,7 @@ app.whenReady().then(async () => {
   const py = ['-B', '-X', 'utf8', path.join(__dirname, 'video_render_smoke.py'), '--port', String(port), '--out', out];
   if (args.includes('--sample')) py.push('--sample');
   if (args.includes('--pack-a')) py.push('--pack-a');
+  if (args.includes('--crayon')) py.push('--crayon');
   if (args.includes('--style-pack')) py.push('--style-pack');
   if (args.includes('--long-form')) py.push('--long-form');
   if (args.includes('--pack-b')) py.push('--pack-b');
@@ -85,13 +86,18 @@ app.whenReady().then(async () => {
   console.log(JSON.stringify(summary, null, 2));
   if (args.includes('--preview')) return finish(0, 'Preview frames kept in ' + result.kept);
   if (!job.narration || !job.narration.lines) return finish(1, 'The render has no narration track.');
-  // Pack A: each character's sheet rendered and passed its own checks, and no frame drifted from its sheet.
-  if (!(result.sheets || []).length || result.sheets.some(s => !s.metrics || !s.metrics.ok)) return finish(1, 'A character sheet did not render or failed its checks.');
-  const drift = (job.notes || []).filter(n => /approved sheet|outside the .* shot|could not be found where the rig/.test(n));
-  if (drift.length) return finish(1, 'Frames do not match the approved sheets: ' + drift.join(' '));
   const match = result.sheet_match || {};
-  if (!(match.frames_with_characters > 0)) return finish(1, 'No sampled frame had a character to compare with its sheet.');
-  if (!(match.wrong_palette_notes > 0)) return finish(1, 'The sheet-match check did not notice a wrong palette.');
+  if (args.includes('--crayon')) {
+    if (!match.frames_with_illustrations || !result.project.cast.every(entry => entry.design)) {
+      return finish(1, 'The Crayon sample did not render its project-local cast.');
+    }
+  } else {
+    if (!(result.sheets || []).length || result.sheets.some(s => !s.metrics || !s.metrics.ok)) return finish(1, 'A character sheet did not render or failed its checks.');
+    const drift = (job.notes || []).filter(n => /approved sheet|outside the .* shot|could not be found where the rig/.test(n));
+    if (drift.length) return finish(1, 'Frames do not match the approved sheets: ' + drift.join(' '));
+    if (!(match.frames_with_characters > 0)) return finish(1, 'No sampled frame had a character to compare with its sheet.');
+    if (!(match.wrong_palette_notes > 0)) return finish(1, 'The sheet-match check did not notice a wrong palette.');
+  }
   // Captions stay clear of characters in every sampled moment, close shots included.
   const covered = (job.notes || []).filter(n => /caption covers a character/.test(n));
   if (covered.length) return finish(1, 'A caption covers a character: ' + covered.join(' '));

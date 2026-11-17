@@ -428,6 +428,34 @@ class ToolTests(unittest.TestCase):
         self.assertTrue(creative_direction.directions("A product launch video", "video", owner="alice"))
         self.assertIn("Pick a look first", self.call("video_create", {"title": "Test", "beats": project()["beats"]}))
 
+    def test_render_status_wait_returns_the_file_and_leaves_a_pending_job_running(self):
+        p = self.create()
+        ident = "test-timed-render"
+
+        async def example():
+            finish = asyncio.Event()
+            state = {"id": ident, "video_id": p["id"], "aspect": "16:9", "status": "queued"}
+
+            async def render():
+                await finish.wait()
+                state.update(status="ready", file="16-9-v1.mp4")
+
+            video_render._register(ident, state, render())
+            try:
+                pending = await video_render.wait_for_job(ident, .001)
+                self.assertEqual(pending["status"], "queued")
+                self.assertFalse(video_render._tasks[ident].done())
+                finish.set()
+                reply = await video_tools._render_status({"video_id": p["id"], "job_id": ident, "wait_seconds": 1}, self.ctx)
+                self.assertIn(f"/api/videos/{p['id']}/renders/16-9-v1.mp4", reply)
+            finally:
+                finish.set()
+                await video_render._tasks.pop(ident)
+                video_render._jobs.pop(ident)
+                video_render._owners.pop(ident)
+
+        run(example())
+
     def test_styled_videos_create_distinct_local_casts_through_the_tool(self):
         from core import style_pack_store
         from services.content_studio import close_all
