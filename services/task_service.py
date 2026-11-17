@@ -198,6 +198,7 @@ class TaskService:
         origin_session_id: Optional[str] = None,
         owner_user: Optional[str] = None,
         routine: Optional[dict] = None,
+        as_person: bool = False,
     ) -> dict:
         if routine is not None:
             # A routine's schedule is already validated and normalized by
@@ -301,6 +302,11 @@ class TaskService:
             task["origin_session_id"] = origin_session_id
         if owner_user is not None:
             task["owner_user"] = owner_user
+        # Who wrote the work: "person" only from a path the person used themselves (the tasks API, the bot's
+        # Goals and Cards tabs, the routine form). Anything else, and every record made before this field, is not
+        # the person's own words (services/bot_turn_context.py background_done reads it).
+        if as_person:
+            task["authored_by"] = "person"
         if routine is not None:
             task["routine"] = {k: v for k, v in routine.items() if k != "next_run_at"}
         self._tasks[task_id] = task
@@ -322,10 +328,15 @@ class TaskService:
         task["owner_user"] = user
         self._save_tasks()
 
-    def update_task(self, task_id: str, **fields) -> dict:
+    def update_task(self, task_id: str, *, as_person: bool = False, **fields) -> dict:
+        """Change a task's editable fields. A change to the prompt is written by whoever called, so it drops the
+        task's "authored_by" to "bot" unless the caller is a person's own route and passes as_person=True
+        (routes/task_routes.py). That flag is a keyword of its own, never read from **fields, so no tool argument
+        can set it; "authored_by" in fields is not an editable field and is ignored."""
         task = self._tasks.get(task_id)
         if task is None:
             raise KeyError(f"no such task: {task_id}")
+        old_prompt = task.get("prompt")
         if "depends_on" in fields:
             if task["schedule_kind"] != "card":
                 raise ValueError("depends_on is for cards")
@@ -356,6 +367,8 @@ class TaskService:
         for key in ("name", "prompt", "enabled", "deliver_to_channel", "endpoint_id", "depends_on", "report_when"):
             if key in fields:
                 task[key] = list(fields[key] or []) if key == "depends_on" else fields[key]
+        if "prompt" in fields and fields["prompt"] != old_prompt:
+            task["authored_by"] = "person" if as_person else "bot"
         if schedule_changed:
             for key in ("time_zone", "weekdays"):
                 if key in fields:
@@ -527,6 +540,10 @@ class TaskService:
                  and (c.get("claimed_until") or 0) < now and c["id"] not in running]
         return [self.fail_card(c["id"], "The run did not finish (Kairos may have closed while it ran).", lost=True)
                 for c in stale]
+
+    def card_has_dependency_result(self, card: dict) -> bool:
+        """Whether card_prompt puts another card's result into this card's prompt."""
+        return any(self._latest(self._tasks.get(dep) or {}, "result") for dep in card.get("depends_on") or [])
 
     def card_prompt(self, card: dict) -> str:
         """What the model is asked: the card itself, the results of the

@@ -410,7 +410,7 @@ class ChecksBeforeTheModel(RoutineCase):
         self.assertIn("UNTRUSTED", prompt)
         self.assertIn("calendar: Meeting moved to 3 PM", prompt)
         # The owner's instructions sit outside the fence.
-        self.assertLess(prompt.index("Do the Watch."), prompt.index("UNTRUSTED"))
+        self.assertLess(prompt.index("Do the Watch."), prompt.index("what the checks found"))
         self.assertTrue(bot_routines.run_view(self.runs_of(task["id"])[0])["model_ran"])
 
     async def test_a_failing_check_backs_off_and_is_not_asked_again(self):

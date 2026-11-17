@@ -230,6 +230,7 @@ async def events(brain, proc, cwd, prompt):
                 yield runs.result(usage is not None)
                 return
     finally:
+        brain.last_turn_taint_sources = list(broker.ctx.turn_taint.sources)   # reported for the run's bookkeeping
         if broker.ctx.turn_taint.tainted:   # outside content read this round stays marked for the next ask_user round
             brain.carried_turn_taint = broker.ctx.turn_taint.reason
         reading.cancel()

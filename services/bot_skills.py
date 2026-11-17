@@ -412,9 +412,12 @@ def undo(scope, request_id):
     return bot_skill_learning.undo(scope, request_id)
 
 
-def observe_tool_step(scope, thread_id, steps=1):
+BACKGROUND_THREAD = "background"   # the one review thread of a bot's unattended runs
+
+
+def observe_tool_step(scope, thread_id, steps=1, transcript=None):
     from services import bot_skill_review
-    return bot_skill_review.observe_tool_step(scope, thread_id, steps)
+    return bot_skill_review.observe_tool_step(scope, thread_id, steps, transcript=transcript)
 
 
 def share(scope, skill_name, **options):

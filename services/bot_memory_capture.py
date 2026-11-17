@@ -93,6 +93,33 @@ def note_turn(bot_id: str, session_id: str, *, owner: Optional[str], user_text: 
     return True
 
 
+RUN_PREFIX, MAX_RUN_THREADS = "run:", 10
+RUN_USER_CHARS, RUN_REPLY_CHARS = 3000, 1200
+
+
+def note_run(bot_id: str, run_id: str, *, owner: Optional[str], user_text: str, reply_text: str,
+             now: Optional[float] = None) -> bool:
+    """Remember one finished background run (a routine, a card, a goal) for later capture. There is no saved
+    conversation to read back, so the owner's work text and the reply are kept here, clipped. The caller has
+    already checked the run was the owner's own work and that nothing from outside reached it
+    (bot_turn_context.background_done). At most ten such runs wait per bot, so they never crowd out chats."""
+    if trivial(user_text) or not owner or not run_id:
+        return False
+    now = time.time() if now is None else now
+    with _LOCK:
+        data = _load()
+        bot = _bot(data, bot_id)
+        key = RUN_PREFIX + run_id
+        bot["threads"][key] = {"owner": owner, "last_ts": now, "turns": [
+            {"user": None, "reply": None, "ts": now, "run": run_id,
+             "text": {"user": user_text.strip()[:RUN_USER_CHARS], "reply": (reply_text or "").strip()[:RUN_REPLY_CHARS]}}]}
+        runs = sorted((k for k in bot["threads"] if k.startswith(RUN_PREFIX)), key=lambda k: bot["threads"][k]["last_ts"])
+        for old in runs[:max(0, len(runs) - MAX_RUN_THREADS)]:
+            del bot["threads"][old]
+        _save(data)
+    return True
+
+
 def pending(bot_id: str) -> dict:
     with _LOCK:
         return dict(_bot(_load(), bot_id)["threads"])
@@ -109,6 +136,8 @@ def due_threads(bot_id: str, now: float, quiet: float = QUIET_DEFAULT) -> list[s
 
 
 def _turn_texts(session: dict, turns: list[dict]) -> list[tuple[str, str]]:
+    if any(t.get("text") for t in turns):   # a background run: its text was kept, there is no conversation
+        return [(t["text"]["user"], t["text"].get("reply") or "") for t in turns if t.get("text")]
     by_id = {m.get("bot_message_id"): m for m in session.get("messages") or [] if m.get("bot_message_id")}
     rows = session.get("messages") or []
 
@@ -364,12 +393,13 @@ async def run_bot(bot_id: str, now: Optional[float] = None, quiet: float = QUIET
     budget, run_id = PER_BATCH, None
     for sid in sids:
         thread = pending(bot_id).get(sid)
-        session = session_manager.get_session(sid)
-        if not thread or not ctx.owner_conversation(session):
+        background = sid.startswith(RUN_PREFIX)
+        session = None if background else session_manager.get_session(sid)
+        if not thread or not (background or ctx.owner_conversation(session)):
             _drop(bot_id, sid)
             continue
         from services import chat_service
-        if chat_service.is_busy(sid):
+        if not background and chat_service.is_busy(sid):
             continue
         turns = thread["turns"]
         sid_source = source_id(bot_id, sid, turns)
@@ -396,8 +426,9 @@ async def run_bot(bot_id: str, now: Optional[float] = None, quiet: float = QUIET
                          limit=min(PER_CONVERSATION, budget))
         for reason, n in why.items():
             report["rejected"][reason] = report["rejected"].get(reason, 0) + n
-        filed = ctx.notebook() and file_items(bot_id, thread["owner"], kept, source="chat", run_id=run_id,
-                                              thread_id=sid, now=now)
+        filed = ctx.notebook() and file_items(bot_id, thread["owner"], kept, source="a background run" if background else "chat",
+                                              run_id=run_id,
+                                              thread_id=None if background else sid, now=now)
         if filed:
             budget -= filed["saved"] + filed["profile"]
             for key in ("saved", "deferred", "profile"):

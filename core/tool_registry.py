@@ -839,6 +839,10 @@ async def _create_task(args, ctx):
     return f"Created task {task['id']}: {task['name']}"
 
 
+UPDATE_TASK_ARGS = frozenset({"task_id", "name", "prompt", "enabled", "deliver_to_channel", "time_zone", "weekdays",
+                              "depends_on"})
+
+
 @register(
     "update_task",
     "Update an existing Task by id (from list_tasks) — only pass the fields you want to change. "
@@ -853,6 +857,8 @@ async def _create_task(args, ctx):
     effect=WRITE,
 )
 async def _update_task(args, ctx):
+    # Only what the tool's schema offers goes to the service: an extra argument (authored_by, say) is dropped here.
+    args = {k: v for k, v in args.items() if k in UPDATE_TASK_ARGS}
     schedule_fields = {key: args[key] for key in ("time_zone", "weekdays") if key in args}
     task_id, fields = _fields(args, "task_id")
     fields.update(schedule_fields)  # explicit null clears a rule; omission keeps it

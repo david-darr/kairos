@@ -138,7 +138,7 @@ async def preview(body: PreviewBody, user: str = Depends(require_user)):
 @router.post("/api/bot-routines")
 async def create_routine(body: RoutineBody, user: str = Depends(require_user)):
     try:
-        return bot_routines.create_for_owner(user, body.bot_id, _fields(body))
+        return bot_routines.create_for_owner(user, body.bot_id, _fields(body), as_person=True)
     except RoutineError as error:
         return _fail(error)
 

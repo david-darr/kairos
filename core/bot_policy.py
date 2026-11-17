@@ -66,6 +66,34 @@ MODE_BLURB = {
 }
 SCOPES = ("bot", "thread", "all_threads")
 
+
+def approval_facts(mode: str, unattended: bool = False, outbound: str = "ask", access: str = "normal") -> dict:
+    """What an approval level lets a bot do without asking, for the sentence in its prompt. The table
+    authorize_operation applies, written down once for words: reads always; drafts at Edits, Auto and Full; Kairos's
+    own data and the bot's own folders at Edits and Full; commands, outside edits and deletions at Full only; sends at
+    Full, else within the allowance when the person allows one, else asking; and Auto's reviewer only while someone is
+    there for it (a routine, card or goal has nobody, so every step but a read or a draft asks). Reaching the person
+    themselves goes ahead below Full. `reviewer`: Auto decides each other step by judgement, so no promise is made.
+    scripts/test_bots_background_context.py checks every cell against authorize_operation."""
+    full = mode == "full"
+    own = mode in ("edits", "full")
+    if access == "read-and-draft":
+        # A read-and-draft routine reads and drafts, whatever its level; Full does not lift that.
+        return {"read": True, "draft": mode in ("edits", "auto", "full"), "own_data_and_folders": False,
+                "outside_edit": False, "command": False, "destructive": False, "send": "no", "reach_person": False,
+                "command_rules": False, "outside_content_asks": True, "phone_asks": True, "reviewer": False,
+                "read_and_draft": True}
+    return {"read": True, "draft": mode in ("edits", "auto", "full"), "own_data_and_folders": own,
+            "outside_edit": full, "command": full, "destructive": full,
+            "send": "go" if full else ("allowance" if outbound == "allow" else "ask"),
+            "reach_person": True,
+            # An exact command the person approved goes ahead below Full, unattended too.
+            "command_rules": not full,
+            # After outside content, the explicit-review steps (a send, a post, a hand-off ...) ask at every level,
+            # before any allowance is looked at. Phoning someone asks on every call.
+            "outside_content_asks": True, "phone_asks": True,
+            "reviewer": mode == "auto" and not unattended, "read_and_draft": False}
+
 STATE_FILE: Optional[str] = None  # a test can point it at its own file
 DECISIONS_DIR: Optional[str] = None  # a test can point it at its own folder
 

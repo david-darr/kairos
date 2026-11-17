@@ -737,6 +737,7 @@ async def execute(task: dict, source: str) -> None:
             if session_id:
                 from core.session_manager import session_manager
                 session_manager.append_message(session_id, "user", prompt)
+            await agent_service.aprefetch_context(agent["id"])   # the notebook is read off the loop, just before the prompt
             full = agent_service.run_prompt(agent, prompt, goal={**task, "report_when": config["report_when"]})
             from core import file_checkpoints
             async with file_checkpoints.around_turn(f"task:{tid}", bot=True):

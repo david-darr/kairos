@@ -52,8 +52,10 @@ def _save(bot_id, value):
     write_json(state_path(bot_id, "review-state.json"), value)
 
 
-def observe_tool_step(scope, thread_id, steps=1, *, now=None):
-    """Count finished tool steps. Returns {count, due}. `due` turns true once the threshold is reached."""
+def observe_tool_step(scope, thread_id, steps=1, *, now=None, transcript=None):
+    """Count finished tool steps. Returns {count, due}. `due` turns true once the threshold is reached.
+    transcript: for a thread that is not a conversation (a bot's unattended runs), the text of the work done,
+    kept on the counter (newest 24,000 characters) because there is no saved conversation to review."""
     bot_id = bot_skills._bot_id(scope)
     ident(thread_id)
     now = time.time() if now is None else now
@@ -64,6 +66,8 @@ def observe_tool_step(scope, thread_id, steps=1, *, now=None):
         row["touched"] = now
         if config["enabled"] and not row["gave_up"]:
             row["count"] += max(0, int(steps))
+            if transcript:
+                row["transcript"] = ((row.get("transcript") or "") + transcript)[-TRANSCRIPT_CHARS:]
         _save(bot_id, state)
         return {"count": row["count"], "due": config["enabled"] and not row["gave_up"] and row["count"] >= config["steps"]
                 and now >= row["next_at"]}
@@ -101,6 +105,11 @@ def due_threads(scope, *, now=None):
         return []
     return [tid for tid, row in threads.items()
             if not row["gave_up"] and row["count"] >= config["steps"] and now >= row["next_at"]]
+
+
+def saved_transcript(scope, thread_id):
+    """The work kept on a counter that has no conversation behind it, or ""."""
+    return (_state(bot_skills._bot_id(scope))["threads"].get(thread_id) or {}).get("transcript") or ""
 
 
 def effective_full(bot_id, thread_approval=None):
@@ -152,7 +161,9 @@ def run_review(scope, thread_id, *, runner, transcript, thread_approval=None, no
             row["gave_up"] = row["failures"] >= MAX_FAILURES
             _save(bot_id, state)
             return {"staged": [], "applied": [], "state": "gave_up" if row["gave_up"] else "retry"}
-    staged, applied, full = [], [], effective_full(bot_id, thread_approval)
+    # What a bot did unattended is only ever staged for the person: there is no conversation to vouch for it, so
+    # not even a Full bot applies it by itself.
+    staged, applied, full = [], [], (effective_full(bot_id, thread_approval) and thread_id != bot_skills.BACKGROUND_THREAD)
     for proposal in proposals:
         try:
             card = bot_skill_learning.stage(bot_id, proposal["name"], proposal["skill_md"], references=proposal.get("references") or {},
@@ -168,6 +179,6 @@ def run_review(scope, thread_id, *, runner, transcript, thread_approval=None, no
                 pass  # it stays as a held card for the person
     with LOCK:
         state = _state(bot_id)
-        state["threads"][thread_id].update(count=0, failures=0, next_at=0, touched=now)
+        state["threads"][thread_id].update(count=0, failures=0, next_at=0, touched=now, transcript="")
         _save(bot_id, state)
     return {"staged": staged, "applied": applied, "state": "done"}

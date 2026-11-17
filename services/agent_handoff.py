@@ -481,6 +481,7 @@ async def _resume_default_model(req: dict, prompt: str, agent: dict) -> None:
         # (as core/task_scheduler.py does), not "Edited outside Kairos".
         from core import file_checkpoints
         async with file_checkpoints.around_turn(f"chat:{session_id}"):
+            await agent_service.aprefetch_context(agent["id"])
             output = await complete(brain, agent_service.run_prompt(agent, prompt),
                                     {"id": source_id, "agent_id": agent["id"]}, "agent")
         session_manager.append_message(session_id, "assistant", output,

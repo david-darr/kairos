@@ -652,8 +652,15 @@ def _cannot_ask(outcome, tool: str) -> str:
     from services.agent_service import agent_service
     bot = agent_service.get(outcome.bot_id) or {"name": "This bot"}
     name, label = bot.get("name") or "This bot", outcome.op.label if outcome.op else tool
-    fix = (f"Open {name}'s conversation and ask again while you are there, or answer from your Inbox next time. "
-           f"To let {name} do this without asking, raise its approval in its Permissions.")
+    if getattr(outcome, "mode", None) == "full":
+        # Raising the level does nothing here: at Full an action asks only when it is one that always asks (a send, a
+        # post or a hand-off after the run read outside content) or a read-and-draft or team limit applies.
+        fix = (f"Open {name}'s conversation and do this there, where you can answer, or answer from your Inbox next "
+               f"time. {name} is already at Full, so a higher approval level changes nothing: this kind of step asks "
+               "after a run has read outside content such as an email or a web page.")
+    else:
+        fix = (f"Open {name}'s conversation and ask again while you are there, or answer from your Inbox next time. "
+               f"To let {name} do this without asking, raise its approval in its Permissions.")
     reason = (f"{tool} needs permission and this surface cannot ask: nobody was watching, so {label} did not run. "
               f"{outcome.reason} Fix: {fix}")
     key = (outcome.bot_id, label)

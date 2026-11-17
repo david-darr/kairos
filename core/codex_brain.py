@@ -278,6 +278,9 @@ class CodexBrain:
         # Outside content the next turn starts marked by (routines and delegated cards set it, as for Claude).
         self.pending_reference_taint = False
         self.carried_turn_taint = False   # the brokered turn's outside-content mark, across its ask_user rounds
+        # What the last turn's outside-content marks were, or None when it did not report (a turn that does not
+        # run through the broker). Background runs read it; None counts as tainted (core/task_scheduler.py).
+        self.last_turn_taint_sources = None
         if read_only:
             self.permission_mode = 'base'
             self.agent_auto = False
@@ -483,6 +486,7 @@ class CodexBrain:
                     session_manager.set_codex_thread_id(self.session_id, None)
             prompt = user_text
             self.carried_turn_taint = False
+            self.last_turn_taint_sources = None
             so_far = []   # this turn's visible reply so far: a brokered round is a fresh process with no memory of it
             while not self._cancelled:
                 brokered = self._uses_tool_broker()
