@@ -1,6 +1,7 @@
-// Connected apps and MCP servers (Phase 2, unit U5). Phase 1 and Settings mount it as the "Connected apps" page.
+// Connections: apps and MCP servers (Phase 2, unit U5). Settings mounts it as the one "Connections" page (2026-11-17: it
+// replaced both "Connected apps" and "Integrations"; ctx.legacy brings in the chat and calendar half, settingsIntegrations.js).
 // mount(host, ctx) -> {destroy, refresh, flush}; safe to destroy while requests are pending. ctx: agentId (optional),
-// state.agent, advanced, flush(), refresh(), go(section).
+// state.agent, advanced, flush(), refresh(), go(section), legacy (true to include integrations), close() (closes Settings).
 //
 // What it shows: the apps a bot can be given (MCP servers and their sign-ins, Google accounts, mailboxes, HighLevel, X
 // research, Whop) with search, categories, account aliases, reconnect and disconnect and which bots use each; the
@@ -10,11 +11,12 @@
 import { api, el, confirmDialog, toast } from './api.js';
 import { Card, Segmented, SwitchRow, Button, PageHeader, loadBotsCss } from './botsUi.js';
 import { icon } from './botsIcons.js';
+import { segmented } from './kairosParts.js';
 import { readMcpPaste } from './botsMcpPaste.js';
 import {
   STATE_LABEL, accountLabel, aliasNeeded, appAction, appSections, diagnostic, draftFromPaste, draftFromServer, draftToBody, emptyDraft,
-  filterApps, importKey, importSummary, limitedLabel, messageOf, probeAction, probeText, probeTone, selectable, serverBadges,
-  serverHealth, stateTone, usedByLabel, validateDraft,
+  FILTERS, filterApps, importKey, importSummary, limitedLabel, messageOf, probeAction, probeText, probeTone, selectable, serverBadges,
+  serverConnected, serverHealth, stateTone, usedByLabel, validateDraft,
 } from './botsConnectionsModel.js';
 
 export const CONNECTIONS_CSS = '/static/css/bots-connections.css';
@@ -57,21 +59,46 @@ export function mount(host, ctx = {}) {
   let editor = null;            // { draft, found, error, pasted, saving }
   let imported = { scan: null, scanning: false, error: '', picks: new Set(), outcome: null };
   let waiting = null, pollTimer = 0;
+  let appsError = '';           // set when the apps could not be read but the chat and calendar half still shows
+  // The chat and calendar half of the page, when Settings asks for it. Loaded on demand so the standalone page does not pay for it.
+  let integ = null, integLoaded = false;
+  // Animate only on arrival: a row that appears after the page is up rises once; a redraw never replays an entrance.
+  const arrived = new Set();
+  let firstDrawn = false, arrivalIndex = 0, justOpened = '';
+  function arrive(node, key) {
+    if (firstDrawn && !arrived.has(key)) { node.classList.add('rd-arrive'); node.style.setProperty('--i', String(Math.min(arrivalIndex++, 6))); }
+    arrived.add(key);
+    return node;
+  }
+  const ready = ctx.legacy ? import('./settingsIntegrations.js').then(module => {
+    if (destroyed) return;
+    integ = module.createIntegrations({ arrive, closeSettings: ctx.close, onRedraw: () => draw(),
+      beforeForm: () => { editor = null; },
+      onChange: async () => { await integ?.load(); draw(); } });
+  }) : Promise.resolve();
 
   const stop = () => { clearTimeout(pollTimer); pollTimer = 0; waiting = null; };
 
   // -- data -----------------------------------------------------------------------------------------------------------
   async function load(quiet = false) {
     const mine = ++generation;
-    loading = !inventory.apps.length && !quiet; loadError = '';
+    loading = !inventory.apps.length && !quiet; loadError = ''; appsError = '';
     if (loading) draw();
     try {
-      const [apps, mcp] = await Promise.all([api('/api/bots/connections', { toast: false }), api('/api/bots/mcp', { toast: false })]);
+      await ready;
+      // The chat and calendar half reads once, and again only when it changes itself or the page is refreshed; a bots action
+      // (quiet) does not re-read it. It never rejects: it keeps its own error for the page to show.
+      const legacy = integ && (!quiet || !integLoaded) ? integ.load().then(() => { integLoaded = true; }) : null;
+      let apps, mcp;
+      try { [apps, mcp] = await Promise.all([api('/api/bots/connections', { toast: false }), api('/api/bots/mcp', { toast: false })]); }
+      finally { await legacy; }
       if (destroyed || mine !== generation) return;
       inventory = apps; servers = mcp.servers || []; limit = mcp.limit || 20;
     } catch (error) {
       if (destroyed || mine !== generation) return;
-      loadError = messageOf(error);
+      // With the chat and calendar half present, a failure to read the apps must not hide it (the old Integrations page did
+      // not depend on the apps' requests): say so above it and keep going.
+      if (integ) appsError = messageOf(error); else loadError = messageOf(error);
     }
     loading = false;
     draw();
@@ -233,24 +260,27 @@ export function mount(host, ctx = {}) {
   function appRow(app) {
     const isOpen = openApps.has(app.id);
     const action = appAction(app);
-    const row = el('div', { class: 'bots-conn-item', 'data-app': app.id, 'data-state': app.state }, [
+    const toggleOpen = () => { if (isOpen) openApps.delete(app.id); else { openApps.add(app.id); justOpened = app.id; } draw(); justOpened = ''; };
+    const row = arrive(el('div', { class: 'bots-conn-item', 'data-app': app.id, 'data-state': app.state }, [
       el('div', { class: 'bots-row bots-conn-row' }, [
         el('span', { class: 'bots-conn-mark', 'aria-hidden': 'true', text: initials(app.label) }),
-        el('button', { type: 'button', class: 'bots-conn-main', 'aria-expanded': isOpen ? 'true' : 'false', onclick: () => { isOpen ? openApps.delete(app.id) : openApps.add(app.id); draw(); } }, [
+        el('button', { type: 'button', class: 'bots-conn-main', 'aria-expanded': isOpen ? 'true' : 'false', onclick: toggleOpen }, [
           el('span', { class: 'bots-row-title', text: app.label }),
           el('span', { class: 'bots-row-hint', text: app.reason && ['unavailable', 'failed', 'expired'].includes(app.state) ? app.reason : app.description }),
         ]),
         chip(STATE_LABEL[app.state] || app.state, stateTone(app.state)),
         action.kind !== 'none' ? Button({ label: action.label, variant: app.state === 'available' ? '' : 'primary', disabled: !!busy, onClick: () => primary(app) }) : null,
+        // The chevron repeats the row's own button for the mouse; the keyboard and screen readers use the named button.
+        el('button', { type: 'button', class: `bots-conn-chev${justOpened === app.id ? ' is-turning' : ''}`, tabindex: '-1', 'aria-hidden': 'true', 'data-open': isOpen ? 'true' : 'false', onclick: toggleOpen }, [icon('chevron-down', { size: 16 })]),
       ]),
-    ]);
+    ]), `app:${app.id}`);
     row.querySelector('.bots-conn-row button.bots-btn')?.setAttribute('data-act', 'primary');
     if (isOpen) row.append(appDetail(app));
     return row;
   }
 
   function appDetail(app) {
-    const box = el('div', { class: 'bots-conn-detail' });
+    const box = el('div', { class: `bots-conn-detail${justOpened === app.id ? ' is-entering' : ''}` });
     box.append(el('div', { class: 'bots-row-hint', text: usedByLabel(app) }));
     const limited = limitedLabel(app); if (limited) box.append(el('div', { class: 'bots-row-hint', text: limited }));
     if (app.docs) box.append(el('a', { class: 'bots-row-hint', href: app.docs, target: '_blank', rel: 'noopener', text: 'About this app' }));
@@ -281,7 +311,7 @@ export function mount(host, ctx = {}) {
   // -- drawing: servers -------------------------------------------------------------------------------------------------
   function serverRow(server) {
     const health = serverHealth(server), probe = probes.get(server.id);
-    const item = el('div', { class: 'bots-conn-item', 'data-server': server.name }, [
+    const item = arrive(el('div', { class: 'bots-conn-item', 'data-server': server.name }, [
       el('div', { class: 'bots-row bots-conn-row' }, [
         el('span', { class: 'bots-conn-mark', 'aria-hidden': 'true', text: initials(server.name) }),
         el('span', { class: 'bots-conn-main static' }, [
@@ -295,10 +325,10 @@ export function mount(host, ctx = {}) {
       el('div', { class: 'bots-row bots-conn-row' }, [el('div', { class: 'bots-conn-actions' }, [
         Button({ label: 'Test', iconName: 'refresh-cw', disabled: !!busy, onClick: () => testServer(server.id) }),
         server.auth === 'oauth' ? (server.signed_in ? Button({ label: 'Sign out', disabled: !!busy, onClick: () => signOut(server) }) : Button({ label: 'Sign in', disabled: !!busy, onClick: () => signIn({ id: server.id, label: server.name }) })) : null,
-        Button({ label: 'Edit', iconName: 'pencil', disabled: !!busy, onClick: () => { editor = { draft: draftFromServer(server), found: '', error: '', pasted: '' }; draw(); scrollEditor(); } }),
+        Button({ label: 'Edit', iconName: 'pencil', disabled: !!busy, onClick: () => { integ?.closeForm(); editor = { draft: draftFromServer(server), found: '', error: '', pasted: '' }; draw(); scrollEditor(); } }),
         Button({ label: 'Remove', variant: 'danger', iconName: 'trash-2', disabled: !!busy, onClick: () => removeServer(server) }),
       ])]),
-    ]);
+    ]), `server:${server.id}`);
     const labels = ['test', server.auth === 'oauth' ? (server.signed_in ? 'sign-out' : 'sign-in') : null, 'edit', 'remove'].filter(Boolean);
     item.querySelectorAll('.bots-conn-actions .bots-btn').forEach((b, i) => b.setAttribute('data-act', labels[i]));
     if (probe) item.append(probeStrip(server, probe));
@@ -424,11 +454,93 @@ export function mount(host, ctx = {}) {
   }
 
   // -- the page ------------------------------------------------------------------------------------------------------------
+  const openEditor = () => { integ?.closeForm(); editor = { draft: emptyDraft(), found: '', error: '', pasted: '' }; draw(); scrollEditor(); };
+
+  // The Add menu: every kind the old Integrations page offered, plus the paste-a-link editor for bot tool servers. It is the app's
+  // own .overflow-menu under its button (the same one the old Add integration used), not the Bots body-level menu, because
+  // Settings does not put the Bots tokens on <body>.
+  let addButton = null, addMenu = null;
+  const closeAdd = () => { if (addMenu && !addMenu.classList.contains('hidden')) { addMenu.classList.add('hidden'); addButton?.setAttribute('aria-expanded', 'false'); } };
+  const onDocClick = event => { if (!event.target.closest?.('.bots-conn-addwrap')) closeAdd(); };
+  const onDocKey = event => { if (event.key === 'Escape' && addMenu && !addMenu.classList.contains('hidden')) { event.stopPropagation(); closeAdd(); addButton?.focus(); } };
+  document.addEventListener('click', onDocClick);
+  document.addEventListener('keydown', onDocKey, true);
+  function buildAdd() {
+    const button = Button({ label: 'Add', iconName: 'plus', variant: 'primary' });
+    button.classList.add('bots-conn-add'); button.setAttribute('data-act', 'add');
+    addButton = button;
+    if (!integ) {
+      button.addEventListener('click', () => { if (!busy && servers.length < limit) openEditor(); });
+      addMenu = null;
+      return button;
+    }
+    const entries = [
+      { heading: 'For your bots' },
+      { label: 'MCP server for bots (paste a link)', iconName: 'plus', disabled: !!busy || servers.length >= limit, onSelect: openEditor },
+      { heading: 'For chats, calendars and contacts' },
+      ...integ.addItems(),
+    ];
+    const menu = el('div', { class: 'overflow-menu below hidden bots-conn-menu', role: 'menu' });
+    addMenu = menu;
+    for (const entry of entries) {
+      if (entry.heading) menu.append(el('div', { class: 'overflow-menu-heading', text: entry.heading }));
+      else menu.append(el('button', { type: 'button', role: 'menuitem', class: 'overflow-menu-item', disabled: !!entry.disabled,
+        onclick: () => { closeAdd(); entry.onSelect(); } }, [icon(entry.iconName, { size: 16 }), entry.label]));
+    }
+    button.setAttribute('aria-haspopup', 'menu'); button.setAttribute('aria-expanded', 'false');
+    button.addEventListener('click', event => {
+      event.stopPropagation();
+      const opening = menu.classList.contains('hidden');
+      menu.classList.toggle('hidden', !opening);
+      button.setAttribute('aria-expanded', String(opening));
+      // It opens leftward from the button; in a narrow window that would run off the page's left edge, so it opens rightward instead.
+      if (opening) { menu.style.left = ''; menu.style.right = ''; if (menu.getBoundingClientRect().left < root.getBoundingClientRect().left) { menu.style.left = '0'; menu.style.right = 'auto'; } }
+      if (opening) menu.querySelector('.overflow-menu-item:not([disabled])')?.focus();
+    });
+    menu.addEventListener('keydown', event => {
+      const items = [...menu.querySelectorAll('.overflow-menu-item:not([disabled])')];
+      const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+      if (!step || !items.length) return;
+      event.preventDefault();
+      items[(items.indexOf(document.activeElement) + step + items.length) % items.length].focus();
+    });
+    return el('div', { class: 'bots-conn-addwrap' }, [button, menu]);
+  }
+
+  // What is under the toolbar: app cards, the bot MCP servers, the chat and calendar cards, the import. Redrawn alone when the
+  // search or the filter changes, so typing keeps its place.
+  function bodyNodes() {
+    const q = view.query.trim().toLowerCase();
+    const nodes = [];
+    const shown = filterApps(inventory.apps, { query: view.query, category: view.category, view: view.mode });
+    nodes.push(...appSections(shown, inventory.categories).map(s => Card({ label: s.label, children: s.apps.map(appRow) })));
+    const showServers = servers.filter(server => (!q || `${server.name} ${server.url || ''}`.toLowerCase().includes(q))
+      && (view.mode === 'connected' ? serverConnected(server) : view.mode === 'not_connected' ? !serverConnected(server) : true));
+    const wantServers = ['all', 'mcp'].includes(view.mode) || showServers.length;
+    if (wantServers && (showServers.length || (!q && !servers.length))) {
+      const children = showServers.length ? showServers.map(serverRow) : [el('div', { class: 'bots-conn-empty' }, [icon('wrench', { size: 18 }), el('div', {}, [
+        el('div', { class: 'bots-row-title', text: 'No MCP servers yet' }), el('div', { class: 'bots-row-hint', text: 'Add one, or connect an app above.' })])])];
+      if (!editor && ['all', 'mcp'].includes(view.mode) && !q) {
+        const add = Button({ label: 'Add an MCP server', iconName: 'plus', disabled: !!busy || servers.length >= limit, onClick: openEditor });
+        add.setAttribute('data-act', 'add-server');
+        children.push(el('div', { class: 'bots-conn-addrow' }, [add]));
+      }
+      nodes.push(Card({ label: `MCP servers (${servers.length} of ${limit})`, children }));
+    }
+    if (integ) nodes.push(...integ.cards({ query: view.query, mode: view.mode }));
+    if (['all', 'mcp'].includes(view.mode) && !q) nodes.push(importCard());
+    if (!nodes.length) nodes.push(Card({ children: [el('div', { class: 'bots-conn-empty' }, [icon('plug', { size: 18 }), el('div', {}, [
+      el('div', { class: 'bots-row-title', text: integ ? 'No connections match' : inventory.apps.length ? 'No apps match' : 'No apps yet' }), el('div', { class: 'bots-row-hint', text: 'Try another search or filter.' })])])] }));
+    return nodes;
+  }
+
   function draw() {
     if (destroyed) return;
-    if (loading) { root.replaceChildren(statusBox('Loading your apps…')); return; }
+    if (loading) { root.replaceChildren(statusBox('Loading your connections…')); return; }
     if (loadError) { root.replaceChildren(statusBox(loadError, 'error'), Button({ label: 'Retry', iconName: 'refresh-cw', onClick: () => load() })); return; }
-    const parts = ctx.embedded ? [] : [PageHeader({ title: 'Connected apps', intro: 'The apps and tool servers your bots can use. Each bot is given only the ones you choose in its Access settings.' })];
+    arrivalIndex = 0;
+    const parts = ctx.embedded ? [] : [PageHeader({ title: 'Connections', intro: 'The apps and tool servers your bots, chats and calendars can use. Each bot is given only the ones you choose in its Access settings.' })];
+    if (appsError) { const warn = statusBox(`Apps and bot tool servers could not be read: ${appsError}`, 'error'); warn.append(Button({ label: 'Retry', iconName: 'refresh-cw', onClick: () => load() })); parts.push(warn); }
     if (notice) parts.push(statusBox(notice, 'good'));
     if (formError && !editor) parts.push(statusBox(formError, 'error'));
     if (waiting) parts.push(statusBox('Waiting for you to finish signing in...'));
@@ -437,37 +549,32 @@ export function mount(host, ctx = {}) {
       if (ctx.go) note.append(Button({ label: 'Open Access', onClick: () => ctx.go('access') }));
       parts.push(note);
     }
-    const search = el('input', { type: 'search', class: 'bots-conn-search', placeholder: 'Search apps', 'aria-label': 'Search apps' });
+    const search = el('input', { type: 'search', class: 'bots-conn-search', placeholder: 'Search connections', 'aria-label': 'Search connections' });
     search.value = view.query;
-    const sectionsHost = el('div', { class: 'bots-conn-sections' });
-    const drawSections = () => {
-      const shown = filterApps(inventory.apps, { query: view.query, category: view.category, view: view.mode });
-      const sections = appSections(shown, inventory.categories);
-      sectionsHost.replaceChildren(...(sections.length ? sections.map(s => Card({ label: s.label, children: s.apps.map(appRow) })) : [Card({ children: [el('div', { class: 'bots-conn-empty' }, [icon('plug', { size: 18 }), el('div', {}, [
-        el('div', { class: 'bots-row-title', text: inventory.apps.length ? 'No apps match' : 'No apps yet' }), el('div', { class: 'bots-row-hint', text: 'Try another search or category.' })])])] })]));
-    };
-    search.addEventListener('input', () => { view.query = search.value; drawSections(); });
-    const modeBar = Segmented({ label: 'Show', value: view.mode, options: [{ value: 'all', label: 'All' }, { value: 'connected', label: 'Connected' }, { value: 'mcp', label: 'MCP' }], onChange: v => { view.mode = v; drawSections(); } });
+    const bodyHost = el('div', { class: 'bots-conn-sections' });
+    const drawBody = () => bodyHost.replaceChildren(...bodyNodes());
+    search.addEventListener('input', () => { view.query = search.value; drawBody(); });
+    const addControl = buildAdd();
+    // The shared glass switch (kairosParts.js): its thumb slides on the snappy spring.
+    const modeBar = segmented({ label: 'Show', value: view.mode, options: FILTERS.map(([value, text]) => ({ value, text })), onChange: v => { view.mode = v; drawBody(); } });
     const chips = el('div', { class: 'bots-conn-chips', role: 'group', 'aria-label': 'Filter by category' }, [...new Set(inventory.apps.map(a => a.category))].map(category => el('button', {
       type: 'button', class: 'bots-conn-chip', 'aria-pressed': view.category === category ? 'true' : 'false', text: category,
       onclick: () => { view.category = view.category === category ? '' : category; draw(); } })));
-    parts.push(el('div', { class: 'bots-conn-toolbar' }, [search, modeBar, chips]));
-    drawSections();
-    parts.push(sectionsHost);
-    parts.push(Card({ label: `MCP servers (${servers.length} of ${limit})`, children: servers.length ? servers.map(serverRow) : [el('div', { class: 'bots-conn-empty' }, [icon('wrench', { size: 18 }), el('div', {}, [
-      el('div', { class: 'bots-row-title', text: 'No MCP servers yet' }), el('div', { class: 'bots-row-hint', text: 'Add one below, or connect an app above.' })])])] }));
+    parts.push(el('div', { class: 'bots-conn-toolbar' }, [el('div', { class: 'bots-conn-searchrow' }, [el('label', { class: 'bots-conn-searchbox' }, [icon('search', { size: 16 }), search]), addControl]), el('div', { class: 'bots-conn-filterrow' }, [modeBar, chips])]));
+    // An open form sits right under the toolbar, where the Add button put it.
     if (editor) parts.push(editorCard());
-    else parts.push(el('div', { class: 'bots-conn-buttons' }, [Button({ label: 'Add an MCP server', iconName: 'plus', disabled: !!busy || servers.length >= limit, onClick: () => { editor = { draft: emptyDraft(), found: '', error: '', pasted: '' }; draw(); scrollEditor(); } })]));
-    if (!editor) parts[parts.length - 1].querySelector('.bots-btn').setAttribute('data-act', 'add-server');
-    parts.push(importCard());
+    else if (integ?.formCard()) parts.push(integ.formCard());
+    drawBody();
+    parts.push(bodyHost);
     root.replaceChildren(...parts);
     if (busy) root.setAttribute('aria-busy', 'true'); else root.removeAttribute('aria-busy');
+    firstDrawn = true;
   }
 
   load();
   return {
-    destroy() { destroyed = true; generation++; stop(); root.remove(); },
-    refresh: () => load(true),
+    destroy() { destroyed = true; generation++; stop(); integ?.destroy(); document.removeEventListener('click', onDocClick); document.removeEventListener('keydown', onDocKey, true); root.remove(); },
+    refresh: () => { integLoaded = false; return load(true); },
     flush: () => Promise.resolve(true),
   };
 }

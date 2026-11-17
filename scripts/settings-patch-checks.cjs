@@ -26,11 +26,12 @@ module.exports = async function settingsPatchChecks({ js, win, waitFor, delay, c
   const button = await js(`(() => { const b=document.querySelector('.model-setup-start'), row=b.closest('.set-row'), r=b.getBoundingClientRect();
     return { width:r.width, parent:row.clientWidth, inside:!!b.closest('.set-row-control'), height:r.height }; })()`);
   assert.ok(button.inside && button.width < button.parent && button.height < 80, 'model setup is a natural-size padded action');
-  await open('integrations'); await waitFor("!!document.querySelector('.mcp-catalog')");
+  await open('connections'); await waitFor("!!document.querySelector('.mcp-catalog')");
   await js("document.querySelector('.mcp-catalog').open=true"); await delay(250);
   assert.ok(await js("getComputedStyle(document.querySelector('.mcp-catalog > summary')).borderRadius === '0px'"), 'Catalog summary uses Settings row styling');
   assert.ok(await js("[...document.querySelectorAll('.mcp-catalog-row')].every(r => r.scrollWidth <= r.clientWidth + 2)"), 'MCP actions fit narrow Settings rows');
-  assert.ok(await js("(() => { const a=document.querySelector('.set-header-text').getBoundingClientRect(), b=document.querySelector('.set-header-actions').getBoundingClientRect(); return b.top >= a.bottom; })()"), 'compact header stacks actions below description');
+  // The Add button moved from the header into the page's toolbar (2026-11-17): it must still be on screen in a compact window.
+  assert.ok(await js("(() => { const b=document.querySelector('.bots-conn-add').getBoundingClientRect(); return b.width > 40 && b.right <= innerWidth && b.left >= 0; })()"), 'the Add button fits a compact window');
   await js("document.querySelector('.mcp-catalog').scrollIntoView({block:'start',behavior:'instant'})");
   if (capture) await capture('settings-patch-compact');
   await close(); await delay(250); win.setContentSize(1440, 900);

@@ -111,9 +111,13 @@ def metadata(folder: str) -> dict:
     for key in ("icon_svg", "blurb", "detail", "reads"):
         if key in value and not isinstance(value[key], str):
             raise ValueError(f"{key} must be a string")
+    # "style": "own" opts the tab out of the shared tab look (static/css/redesign-workspaces.css, layer kairos-tab-base); "shared"
+    # is the default. Checked, so a typo cannot silently leave a tab styled.
+    if "style" in value and value["style"] not in ("shared", "own"):
+        raise ValueError('style must be "shared" or "own"')
     # Unknown keys are deliberately inert, so later APIs can extend the file.
     return {key: value[key] for key in ("slug", "name", "version", "description", "api", "hooks",
-                                      "icon_svg", "blurb", "detail", "reads") if key in value}
+                                      "icon_svg", "blurb", "detail", "reads", "style") if key in value}
 
 
 def _stat_signature(root: str) -> tuple:

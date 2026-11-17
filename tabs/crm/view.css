@@ -16,13 +16,18 @@
   --crm-snap: var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
   max-width: 1320px;
 }
-/* An installed tab's host gets blanket button, card and input rules (redesign-workspaces.css,
-   specificity 0,4,0). Anything the CRM styles differently is written under this same host
-   selector plus .crm-view, which out-ranks them with no !important. */
+/* An installed tab's host gets shared button, card and input defaults, but they sit in the cascade layer
+   kairos-tab-base (redesign-workspaces.css), so any rule here wins without !important (2026-11-17; the labelled
+   !important block that used to end this file is gone). The host prefix below is kept only so these rules read
+   the same as before. */
 .kairos-redesign [data-view][data-custom-tab="true"] .crm-view :is(.crm-stat, .crm-panel, .crm-detail, .crm-card, .crm-contact, .crm-settings, .crm-source) {
   background: var(--crm-glass); border: 1px solid var(--crm-line); border-radius: var(--crm-radius); box-shadow: none;
   -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
 }
+
+/* The old shared tab defaults made every button 44px high. They are a cascade layer now and lose to the app's own button rule
+   (36px), so the CRM states the one it keeps. Its other fields and buttons use the app's standard ones. */
+.kairos-redesign [data-view][data-custom-tab="true"] .crm-view .btn { min-height: 44px; }
 
 /* Header */
 .crm-hero { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
@@ -71,7 +76,8 @@
 .crm-layout-single { grid-template-columns: minmax(0, 1fr); }
 .kairos-redesign [data-view][data-custom-tab="true"] .crm-view .crm-panel { padding: 16px 0 6px; min-width: 0; overflow: hidden; }
 .crm-toolbar { display: flex; gap: 10px; padding: 0 16px; align-items: center; }
-.kairos-redesign [data-view][data-custom-tab="true"] .crm-view .crm-search { flex: 1 1 auto; min-width: 0; border-radius: var(--rd-radius-pill); padding: 0 16px; }
+.kairos-redesign [data-view][data-custom-tab="true"] .crm-view .crm-search { flex: 1 1 auto; min-width: 0; border-radius: var(--rd-radius-pill); padding: 0 16px; font-size: 14px; }
+@media (min-width: 769px) { .kairos-redesign [data-view][data-custom-tab="true"] .crm-view .crm-search { height: 40px; min-height: 40px; } }
 .crm-more-filters { position: relative; flex: none; }
 .crm-more-filters > summary { list-style: none; cursor: pointer; padding: 9px 16px; border-radius: var(--rd-radius-pill); border: 1px solid var(--crm-line); background: var(--crm-glass-strong); font-size: 13px; }
 .crm-more-filters > summary::-webkit-details-marker { display: none; }
@@ -255,33 +261,9 @@
   .crm-tick.pop .crm-tick-mark { animation: none; }
   .kairos-redesign [data-view][data-custom-tab="true"] .crm-view :is(.btn, .crm-stat, .crm-chip, .crm-tick, .crm-task, .crm-close) { transition: none; }
 }
-/* redesign-workspaces.css (lines 559-562 and 607-608) forces pill buttons, 26px solid cards and an ink
-   fill on anything pressed, for every installed tab, with !important. Until that file exempts
-   .crm-view (for example with :not(.crm-view *)), these few declarations are the only way the CRM
-   can keep its own shapes and the gold state colours. Delete this block when it does. */
-.kairos-redesign [data-view][data-custom-tab="true"] .crm-view :is(.crm-stat, .crm-panel, .crm-card, .crm-settings, .crm-source) {
-  border-radius: var(--crm-radius) !important; background-color: var(--crm-glass) !important;
-}
-.kairos-redesign [data-view][data-custom-tab="true"] .crm-view .crm-card { border-radius: var(--rd-r-field) !important; }
-.kairos-redesign [data-view][data-custom-tab="true"] .crm-view .crm-task { border-radius: 0 !important; background-color: transparent !important; border-color: transparent !important; }
-.kairos-redesign [data-view][data-custom-tab="true"] .crm-view .crm-tick { background-color: transparent !important; border-color: var(--crm-line) !important; color: transparent !important; }
-.kairos-redesign [data-view][data-custom-tab="true"] .crm-view .crm-tick:hover { border-color: var(--crm-gold) !important; color: color-mix(in srgb, var(--crm-gold) 70%, transparent) !important; }
-.kairos-redesign [data-view][data-custom-tab="true"] .crm-view .crm-tick.on { background-color: var(--crm-gold) !important; border-color: var(--crm-gold) !important; color: var(--crm-on-gold) !important; }
-.kairos-redesign [data-view][data-custom-tab="true"] .crm-view .crm-chip { background-color: transparent !important; border-color: var(--crm-line) !important; color: var(--text-dim) !important; }
-.kairos-redesign [data-view][data-custom-tab="true"] .crm-view .crm-chip.active { background-color: var(--surface-2) !important; border-color: transparent !important; color: var(--text) !important; }
-.kairos-redesign [data-view][data-custom-tab="true"] .crm-view .crm-seg { background-color: transparent !important; border-color: transparent !important; color: var(--rd-ink-dim) !important; }
-.kairos-redesign [data-view][data-custom-tab="true"] .crm-view .crm-seg.active { color: var(--rd-ink) !important; }
-.kairos-redesign [data-view][data-custom-tab="true"] .crm-view .crm-close { background-color: var(--surface-2) !important; border-color: transparent !important; }
-/* The gold primary keeps dark text in every look (the shared :is(.primary) rule forces the ink-on-surface text). */
-.kairos-redesign [data-view][data-custom-tab="true"] .crm-view .btn.primary { color: var(--rd-on-gold) !important; }
-/* Hover washes the shared fills would otherwise remove. */
-.kairos-redesign [data-view][data-custom-tab="true"] .crm-view .crm-stat:hover { background-color: color-mix(in srgb, var(--rd-ink) 5%, var(--crm-glass)) !important; }
-.kairos-redesign [data-view][data-custom-tab="true"] .crm-view .crm-chip:hover { background-color: color-mix(in srgb, var(--rd-ink) 5%, transparent) !important; color: var(--text) !important; }
-.kairos-redesign [data-view][data-custom-tab="true"] .crm-view .crm-chip.active:hover { background-color: var(--surface-2) !important; }
-.kairos-redesign [data-view][data-custom-tab="true"] .crm-view .crm-seg:hover { color: var(--rd-ink) !important; }
-/* Reduced transparency: the glass goes solid (this must out-rank the glass fill above). */
+/* Reduced transparency: the glass goes solid (same selector as the glass fill above, and later, so it wins). */
 @media (prefers-reduced-transparency: reduce) {
   .kairos-redesign [data-view][data-custom-tab="true"] .crm-view :is(.crm-stat, .crm-panel, .crm-card, .crm-settings, .crm-source, .crm-detail, .crm-contact) {
-    background-color: var(--rd-surface-solid) !important; background-image: none; -webkit-backdrop-filter: none; backdrop-filter: none;
+    background: var(--rd-surface-solid); -webkit-backdrop-filter: none; backdrop-filter: none;
   }
 }

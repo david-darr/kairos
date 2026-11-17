@@ -1,0 +1,6 @@
+/* Plain, unlayered rules with no !important. Before the shared layer these lost to the host's !important rules. (The button rule names .btn so it
+   matches the app's own .btn.primary in specificity; that part is ordinary CSS, not the tab layer.) */
+.sty-view .sty-card { border-radius: 4px; background: var(--surface-2); border: 2px solid var(--accent); box-shadow: none; }
+.sty-view .view-header h2 { font-family: var(--font-sans); font-style: normal; color: var(--accent); }
+.sty-view .btn.sty-go { border-radius: 4px; background: var(--accent); color: var(--bg); }
+.sty-view .sty-input { border-radius: 2px; background: var(--surface-2); }

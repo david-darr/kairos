@@ -31,6 +31,12 @@ const app = (id, extra = {}) => ({ id, kind: 'mcp', label: id, description: `The
     assert.deepEqual(M.filterApps(apps, { category: 'Productivity' }).map(a => a.id), ['linear', 'notion', 'google']);
     assert.deepEqual(M.filterApps(apps, { view: 'connected' }).map(a => a.id), ['linear', 'google']);
     assert.deepEqual(M.filterApps(apps, { view: 'mcp' }).map(a => a.id), ['linear', 'notion', 'stripe']);
+    // The page's one filter set (2026-11-17): All, Connected, Not connected, Tool servers.
+    assert.deepEqual(M.filterApps(apps, { view: 'not_connected' }).map(a => a.id), ['notion', 'stripe']);
+    assert.deepEqual(M.FILTERS.map(f => f[1]), ['All', 'Connected', 'Not connected', 'Tool servers']);
+    assert.equal(M.serverConnected({ enabled: true, status: { state: 'working' } }), true);
+    assert.equal(M.serverConnected({ enabled: false, status: { state: 'working' } }), false);
+    assert.equal(M.serverConnected({ enabled: true, status: null }), false);
     const sections = M.appSections(apps, ['Productivity', 'Finance']);
     assert.deepEqual(sections.map(s => s.label), ['Connected (2)', 'Productivity', 'Finance']);
     assert.deepEqual(sections[1].apps.map(a => a.id), ['notion']);

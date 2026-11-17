@@ -1963,7 +1963,7 @@ app.whenReady().then(async () => {
       assert.ok(await js("document.querySelector('.backup-last').textContent.includes('before-restore-')"), label + " the last restore names its safety copy");
       await js("document.querySelector('.backup-full').scrollIntoView({ block: 'start', behavior: 'instant' })");
       await capture(label + "-settings-backup");
-      await js("document.querySelector('[data-section=integrations]').click()");
+      await js("document.querySelector('[data-section=connections]').click()");
       await waitFor("!!document.querySelector('.mcp-catalog')");
       await js("document.querySelector('.mcp-catalog').open = true");
       assert.ok(await js("[...document.querySelectorAll('[data-server=deepwiki] button')].some(b => b.textContent === 'Add')"), label + " a no-sign-in server offers Add");

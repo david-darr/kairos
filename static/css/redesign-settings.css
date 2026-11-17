@@ -93,10 +93,8 @@
 .kairos-redesign .set-group > * + .set-row,
 .kairos-redesign .set-group > .set-row + *,
 .kairos-redesign .set-row-actions,
-.kairos-redesign .set-group-toolbar,
 .kairos-redesign .set-group > details.disclosure-panel + *,
 .kairos-redesign .set-group > * + details.disclosure-panel { border-top-color: var(--rds-divider); }
-.kairos-redesign .set-group-toolbar { border-bottom-color: var(--rds-divider); }
 .kairos-redesign .set-row-title { font-size: 14px; color: var(--rd-ink); }
 .kairos-redesign .set-row-description { font-size: 12px; color: var(--rd-ink-faint); }
 .kairos-redesign .set-row.is-link:hover { background: rgba(var(--ink-rgb), .035); }

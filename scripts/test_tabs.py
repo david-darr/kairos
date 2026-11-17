@@ -179,7 +179,7 @@ class TabTests(unittest.TestCase):
         self.assertEqual(self.client.get("/fixture/alpha").json(), {"answer": 42})
         manifest = next(m for m in tabs.list_manifests() if m["id"] == "alpha")
         self.assertEqual(manifest, dict(id="alpha", label="Alpha", icon_svg="<svg/>",
-            view_url="/tab-files/alpha/view.js", style_url="/tab-files/alpha/view.css", user_tab=True, format="folder"))
+            view_url="/tab-files/alpha/view.js", style_url="/tab-files/alpha/view.css", style="shared", user_tab=True, format="folder"))
         for filename, mime in (("view.js", "application/javascript"), ("view.css", "text/css")):
             response = self.client.get(f"/tab-files/alpha/{filename}")
             self.assertEqual(response.status_code, 200)
@@ -547,6 +547,23 @@ class TabTests(unittest.TestCase):
         self.assertEqual(entry["status"], "invalid")
         self.assertIn("source changed", entry["reason"])
         self.assertEqual(entry["_metadata"], {})
+
+    def test_style_own_opts_a_tab_out_of_the_shared_look(self):
+        """"style": "own" in tab.json reaches the manifest the page reads (2026-11-17); the default is "shared"; a typo is refused."""
+        self.folder("alpha")
+        self.folder("beta", style="own")
+        self.folder("gamma", style="shared")
+        for slug in ("alpha", "beta", "gamma"):
+            self.approve(slug)
+        tabs.mount_all(self.app)
+        by_id = {m["id"]: m for m in tabs.list_manifests()}
+        self.assertEqual({slug: by_id[slug]["style"] for slug in ("alpha", "beta", "gamma")}, {"alpha": "shared", "beta": "own", "gamma": "shared"})
+        self.folder("delta", style="owned")
+        entry = self.status("delta")
+        self.assertEqual(entry["status"], "invalid")
+        self.assertIn('style must be "shared" or "own"', entry["reason"])
+        self.assertNotIn("delta", [m["id"] for m in tabs.list_manifests()])
+        self.assertEqual(tab_folders.metadata(str(self.users / "beta"))["style"], "own")
 
     def test_unknown_metadata_is_ignored_and_missing_routes_is_invalid(self):
         folder = self.folder(extra={"future": True})

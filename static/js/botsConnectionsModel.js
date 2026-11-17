@@ -21,6 +21,7 @@ export function filterApps(apps = [], { query = '', category = '', view = 'all' 
   const needle = String(query).trim().toLowerCase();
   return apps.filter(app => {
     if (view === 'connected' && !IN_USE.has(app.state)) return false;
+    if (view === 'not_connected' && IN_USE.has(app.state)) return false;
     if (view === 'mcp' && app.kind !== 'mcp') return false;
     if (category && app.category !== category) return false;
     return !needle || [app.label, app.description, app.category].join(' ').toLowerCase().includes(needle);
@@ -92,6 +93,10 @@ export function serverBadges(server) {
   if (server.held_tools?.length) badges.push({ text: `${server.held_tools.length} tool${server.held_tools.length === 1 ? '' : 's'} to review`, tone: 'warn' });
   return badges;
 }
+// The page's one filter set (Settings > Connections, 2026-11-17): All, Connected, Not connected, Tool servers.
+export const FILTERS = [['all', 'All'], ['connected', 'Connected'], ['not_connected', 'Not connected'], ['mcp', 'Tool servers']];
+// A bot MCP server counts as connected when it is on and its last test worked.
+export const serverConnected = server => !!server.enabled && server.status?.state === 'working';
 export function serverHealth(server) {
   const status = server.status;
   if (!server.enabled) return { text: 'Off', tone: 'quiet' };
