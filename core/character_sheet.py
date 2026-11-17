@@ -74,11 +74,19 @@ def path_for(character_id, version) -> str:
 
 
 async def render(character_id, version) -> bytes:
-    from core import design_render_bridge
-    character_store.spec(character_id, version)
+    """The sheet's picture. The character is held (core/video_render.hold, under the content lock) until it is captured,
+    so a delete either sees the sheet being drawn or this is refused."""
+    from core import design_render_bridge, video_render
     if not design_render_bridge.available():
         raise Unavailable("Rendering a character sheet needs the Kairos desktop app. Open it and try again.")
-    return await design_render_bridge.sheet(path_for(character_id, version), W, H)
+    name = character_store.get(character_id)["name"]
+    key = video_render.hold("sheet", f"the reference sheet of {name} version {int(version)}",
+                            {"style_packs": [], "cast": [{"character": character_id, "version": int(version)}]},
+                            check=lambda: character_store.spec(character_id, version))
+    try:
+        return await design_render_bridge.sheet(path_for(character_id, version), W, H)
+    finally:
+        video_render.release(key)
 
 
 def notify(meta, version) -> bool:

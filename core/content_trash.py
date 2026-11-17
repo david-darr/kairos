@@ -155,11 +155,14 @@ def _render_uses(kind, item_id) -> list[dict]:
                 hit = any(isinstance(e, dict) and e.get("character") == item_id for e in needs.get("cast") or [])
             if not hit:
                 continue
+        state = str(job.get("status") or "queued").split(" ")[0]
+        if job.get("label"):          # a held capture: a preview or a character sheet (video_render.hold)
+            out.append({"kind": "render", "id": job["id"], "label": f"{job['label']} ({state} now)"})
+            continue
         try:
             title = video_store.get(job["video_id"]).get("title")
         except (LookupError, KeyError, TypeError):
             title = None
-        state = str(job.get("status") or "queued").split(" ")[0]
         what = f"\"{title or job.get('video_id')}\" (revision {job.get('version')}, {state} now)"
         out.append({"kind": "render", "id": job["id"],
                     "label": f"a render of the video project {what}" + ("" if isinstance(needs, dict)

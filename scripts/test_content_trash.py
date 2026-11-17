@@ -837,6 +837,61 @@ class Review(Accounts):
         (video_store._folder(v["id"]) / "renders" / "16-9-v1.mp4").unlink()
         self.assertEqual(video_export._ready_master(v["id"], "16:9", v["version"]), (None, None), "the file is gone")
 
+    def capture_held(self, start, waiting):
+        """Run an async capture in its own thread and loop, held at the render worker until `waiting` is released."""
+        import asyncio
+        return self.in_thread(lambda: asyncio.run(start()))
+
+    def test_a_preview_or_a_sheet_holds_what_it_draws_until_captured(self):
+        # Seventh review (2026-11-16): a preview (and a character sheet) never registered, so a delete could take its
+        # character or style while it waited behind another capture.
+        from core import character_sheet, design_render_bridge, video_render
+        c = approved_character(unique("Previewed"))
+        p = pack(unique("Previewed style"), approve=True)
+        v = video(unique("Previewed video"), cast=[c["id"]], style=p["id"], rendered=True)
+        reached, go = threading.Event(), threading.Event()
+
+        async def worker(job, consume):
+            reached.set()
+            go.wait(10)
+            await consume([], [])
+
+        async def sheet_worker(path, w, h):
+            reached.set()
+            go.wait(10)
+            return b"\x89PNG"
+        with patch.object(design_render_bridge, "video", worker), patch.object(design_render_bridge, "sheet", sheet_worker), \
+                patch.object(design_render_bridge, "available", return_value=True):
+            previewing, previewed = self.capture_held(lambda: video_render.preview(v["id"], "16:9", [0.1]), go)
+            self.assertTrue(reached.wait(10))
+            for kind, item in (("character", c["id"]), ("style_pack", p["id"])):
+                with self.assertRaises(trash.InUse) as caught:
+                    trash.delete(kind, item, "david", "desktop")
+                self.assertIn(f"a preview of the video project \"{v['title']}\"", str(caught.exception))
+            go.set()
+            previewing.join(10)
+            self.assertNotIn("error", previewed, previewed)
+            self.assertEqual([j for j in video_render.live_jobs() if j.get("kind") == "preview"], [], "released when done")
+            # A character sheet being drawn holds its character.
+            reached.clear(), go.clear()
+            s = cs.create(cs.starter("round", name=unique("Sheeted")))
+            drawing, drawn = self.capture_held(lambda: character_sheet.render(s["id"], 1), go)
+            self.assertTrue(reached.wait(10))
+            with self.assertRaises(trash.InUse) as caught:
+                trash.delete("character", s["id"], "david", "desktop")
+            self.assertIn(f"the reference sheet of {s['name']} version 1", str(caught.exception))
+            go.set()
+            drawing.join(10)
+            trash.delete("character", s["id"], "david", "desktop")
+            # Deleted before the preview starts: refused, nothing drawn.
+        e = approved_character(unique("Gone first"))
+        w = video(unique("Gone first video"), cast=[e["id"]], rendered=True)
+        trash.delete("character", e["id"], "david", "desktop")
+        with self.assertRaises(ValueError):
+            import asyncio
+            asyncio.run(video_render.preview(w["id"], "16:9", [0.1]))
+        self.assertEqual([j for j in video_render.live_jobs() if j.get("kind") == "preview"], [])
+
 class Isolation(Accounts):
     def test_each_accounts_trash_holds_only_its_own(self):
         mine = cs.create(cs.starter("round", name=unique("Mine")))

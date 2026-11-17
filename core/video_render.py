@@ -201,10 +201,65 @@ def adopt(state, project) -> None:
 
 
 def live_jobs():
-    """The current account's render jobs still queued or running (not ready, paused or failed)."""
+    """The current account's render jobs still queued or running (not ready, paused or failed), and its held captures
+    (previews and character sheets, hold())."""
     me = accounts.effective_account()
     return [dict(job) for job_id, job in list(_jobs.items()) if _owners.get(job_id) == me
-            and job.get("status") not in ("ready", "paused") and not str(job.get("status", "")).startswith("failed:")]
+            and job.get("status") not in ("ready", "paused") and not str(job.get("status", "")).startswith("failed:")] \
+        + [dict(held) for key, held in list(_held.items()) if _held_owners.get(key) == me]
+
+
+# Captures that are not render jobs (a preview of a video, a character's reference sheet) hold what they draw for as long
+# as they are queued or running, checked and recorded under the account's content lock like a job (core/content_trash.py
+# reads them through live_jobs).
+_held = {}
+_held_owners = {}
+
+
+def missing(project) -> list[str]:
+    """The library characters and style pack a revision uses that are no longer in this account."""
+    from core import character_store, style_pack_store
+    out = []
+    for entry in dependencies(project)["cast"]:
+        try:
+            character_store.get(entry["character"])
+        except LookupError as error:
+            out.append(str(error).strip("'"))
+    for pin in dependencies(project)["style_packs"]:
+        try:
+            style_pack_store.get(pin["id"])
+        except LookupError as error:
+            out.append(str(error).strip("'"))
+    return out
+
+
+def hold(kind, label, uses, video_id=None, version=None, check=None) -> str:
+    """Hold what a capture draws: under the content lock, run `check` (raise to refuse), then record its needs."""
+    from core import content_lock
+    with content_lock.held():
+        if check:
+            check()
+        key = "hold-" + secrets.token_hex(6)
+        _held_owners[key] = accounts.effective_account()
+        _held[key] = {"id": key, "kind": kind, "label": label, "video_id": video_id, "version": version, "status": "queued",
+                      "uses": uses}
+        return key
+
+
+def adopt_held(key, project) -> None:
+    """A held preview moving to a newer revision (the narration pass): its needs grow under the content lock."""
+    from core import content_lock
+    with content_lock.held():
+        gone = missing(project)
+        if gone:
+            raise ValueError(" ".join(gone))
+        _held[key]["uses"] = dependencies(project, _held[key]["uses"])
+        _held[key]["version"] = project["version"]
+
+
+def release(key) -> None:
+    _held.pop(key, None)
+    _held_owners.pop(key, None)
 
 
 def jobs_for(video_id):
@@ -419,8 +474,24 @@ async def preview(video_id, aspect, times=None):
     """Sample frames at `times`, or (None) at each shot's middle once the narration has set the timeline."""
     project = video_store.get(video_id)
     _aspect(project, aspect)
+
+    def present():
+        gone = missing(project)
+        if gone:
+            raise ValueError(" ".join(gone))
+    # Held from here until its frames are captured: a delete either sees it or this preview is refused.
+    key = hold("preview", f"a preview of the video project \"{project.get('title') or video_id}\"", dependencies(project),
+               video_id, project["version"], present)
+    try:
+        return await _preview(project, video_id, aspect, times, key)
+    finally:
+        release(key)
+
+
+async def _preview(project, video_id, aspect, times, key):
     if video_store.narrated(project):
         project = await asyncio.to_thread(video_narration.prepare, video_id)
+        adopt_held(key, project)
     if times is None:
         beats = outline(project)
         count = min(6, len(beats))
@@ -435,6 +506,7 @@ async def preview(video_id, aspect, times=None):
         frames.extend(batch)
         layouts.extend(samples)
     async with _machine():
+        _held[key]["status"] = "capturing"
         await design_render_bridge.video(_job(project, aspect, secrets.token_hex(8), times), consume)
     notes = (video_checks.check(project, aspect, layouts, frames) + character_notes(project, layouts, frames, times)
              + video_checks.overlay_notes(project, aspect, layouts, frames, times) + pack_notes(project))
