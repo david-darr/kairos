@@ -8,6 +8,7 @@
 // load does not hide the integrations; and no token or password is ever in the page.
 const assert = require('node:assert/strict');
 const { isolateBotsCheck } = require('./bots-check-support.cjs');
+const { seedSharedServers } = require('./settings-integrations-checks.cjs');
 
 const SECRETS = { api: 'SECRET-API-KEY-5512', dav: 'SECRET-DAV-PASSWORD-77', ical: 'SECRET-ICAL-PASS-31', mcp: 'SECRET-MCP-TOKEN-908', gh: 'ghp_SECRETGITHUBTOKEN4455' };
 
@@ -25,7 +26,8 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
   };
   const errorToasts = "[...document.querySelectorAll('#toast-host .toast.error')].map(n => n.textContent)";
   const open = section => js(`import('/static/js/views/settings.js').then(m => m.openSettingsWindow(${JSON.stringify(section)}))`);
-  const ready = () => waitFor("!!document.querySelector('.set-page[data-page=connections] .bots-conn[data-section=connections] [data-integration=Notion]') && !!document.querySelector('.bots-conn [data-app=google]')");
+  // Both halves are up when the GitHub row (integrations only) and an app (bots only) are on the page.
+  const ready = () => waitFor("!!document.querySelector('.set-page[data-page=connections] .bots-conn[data-section=connections] [data-github]') && !!document.querySelector('.bots-conn [data-app=google]') && !!document.querySelector('[data-server=Notion]')");
   const filter = label => clickText('.bots-conn-filterrow [role=radio]', label);
   // Stand-ins for answers the fixtures do not give: {method path-substring -> JSON}; undone by unstub().
   const stub = routes => js(`(() => { const real = window.__realFetchConn || window.fetch; window.__realFetchConn = real;
@@ -46,6 +48,15 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
       window.addEventListener('error', e => window.__connErrors.push(String(e.message)));
       window.addEventListener('unhandledrejection', e => window.__connErrors.push(String(e.reason?.stack || e.reason))); true`);
 
+    // The same tool-server records from BOTH endpoints (the real backend has one store): Notion, Sentry and Local files in /api/bots/mcp
+    // and in /api/integrations, plus two integration-only kinds so those rows are covered too.
+    await seedSharedServers({ js, demoState });
+    const mcpItems = await js("fetch('/api/integrations').then(r => r.json())");
+    demoState.a13Integrations = [...mcpItems,
+      { id: 'i-cal', kind: 'caldav_calendar', name: 'Home calendar', auth: 'none', last_synced_count: 3, has_api_key: false },
+      { id: 'i-api', kind: 'api_service', name: 'Weather', auth: 'none', base_url: 'https://api.weather.test', has_api_key: true }];
+    await js('window.__realFetch404 = 0; true');
+
     // -- One page, two old ids --------------------------------------------------------------------------------------------
     await open('integrations');
     await ready();
@@ -63,25 +74,34 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     assert.deepEqual(await js("[...document.querySelectorAll('.bots-conn-filterrow [role=radio]')].map(n => n.textContent)"), ['All', 'Connected', 'Not connected', 'Tool servers']);
     assert.equal(await js("document.querySelectorAll('.set-page .bots-segmented, .set-page .segmented-tabs, .set-page .connectors-search').length"), await js("document.querySelectorAll('.set-page .bots-conn-editor .bots-segmented').length"), 'no second filter or search from the old pages');
 
-    // -- Both halves in one list, in the row style ------------------------------------------------------------------------
-    for (const sel of ['[data-app=google]', '[data-integration=Notion]', '[data-integration=Sentry]', '[data-integration="Local files"]', '[data-github]']) {
-      assert.ok(await has(`${sel} ${sel === '[data-github]' ? '.bots-conn-mark' : '.bots-conn-mark'}`) || await has(sel), `${sel} is on the page`);
+    // -- Both halves in one list, in the row style; each tool server is ONE row ---------------------------------------------
+    for (const sel of ['[data-app=google]', '[data-server=Notion]', '[data-server=Sentry]', '[data-server="Local files"]', '[data-integration="Home calendar"]', '[data-integration=Weather]', '[data-github]']) {
+      assert.ok(await has(sel), `${sel} is on the page`);
     }
-    assert.ok(await has('[data-integration=Notion] .bots-conn-mark svg'), 'an integration row has its icon tile');
-    assert.equal(await js("getComputedStyle(document.querySelector('[data-integration=Notion] .bots-conn-mark')).borderRadius"), '12px', 'tile corners');
-    assert.match(await text('[data-integration=Notion]'), /Signed in/);
-    assert.match(await text('[data-integration=Notion]'), /Sign out/);
-    assert.match(await text('[data-integration=Sentry]'), /Needs sign-in/);
-    assert.ok(!/Sign out/.test(await text('[data-integration=Sentry]')), 'a signed-out server offers Sign in only');
-    assert.match(await text('[data-integration="Local files"]'), /Connected/);
-    assert.equal(await js("document.querySelector('[data-integration=Notion] .bots-conn-chip').textContent"), 'Signed in', 'a status pill');
-    assert.equal(await js("getComputedStyle(document.querySelector('[data-integration=Notion] .bots-conn-chip')).height"), '24px', 'the pill is the mock\'s 24px');
+    for (const name of ['Notion', 'Sentry', 'Local files']) {
+      assert.equal(await count(`.bots-conn-item[data-server="${name}"]`), 1, `${name} is one row`);
+      assert.equal(await count(`[data-integration="${name}"]`), 0, `${name} has no second copy under Your integrations`);
+    }
+    assert.equal(await count('.integration-row[data-kind=mcp_server]'), 0, 'no tool server under Your integrations');
+    assert.equal(await js("[...document.querySelectorAll('.bots-card-label')].filter(n => /tool servers/i.test(n.textContent)).length"), 1, 'one tool servers card, with the shared limit shown once');
+    assert.match(await js("[...document.querySelectorAll('.bots-card-label')].find(n => /tool servers/i.test(n.textContent)).textContent"), /Tool servers \(3 of 20\)/);
+    assert.ok(await has('[data-integration="Home calendar"] .bots-conn-mark svg'), 'an integration row has its icon tile');
+    assert.equal(await js("getComputedStyle(document.querySelector('[data-integration=\"Home calendar\"] .bots-conn-mark')).borderRadius"), '12px', 'tile corners');
+    assert.equal(await js("document.querySelector('[data-integration=\"Home calendar\"] .bots-conn-chip').textContent"), 'Connected', 'a status pill');
+    assert.equal(await js("getComputedStyle(document.querySelector('[data-integration=\"Home calendar\"] .bots-conn-chip')).height"), '24px', 'the pill is the mock\'s 24px');
+    assert.match(await text('[data-server=Notion]'), /Signed in/);
+    assert.ok(await has('[data-server=Notion] [data-act=sign-out]'), 'a signed-in server offers Sign out');
+    assert.match(await text('[data-server=Sentry]'), /Signed out/);
+    assert.ok(await has('[data-server=Sentry] [data-act=sign-in]') && !await has('[data-server=Sentry] [data-act=sign-out]'), 'a signed-out server offers Sign in only');
 
     // -- The Add menu: every kind the old page offered --------------------------------------------------------------------
     await click('.bots-conn-add');
     await waitFor("!document.querySelector('.bots-conn-menu').classList.contains('hidden')");
     assert.deepEqual(await js("[...document.querySelectorAll('.bots-conn-menu .overflow-menu-item')].map(n => n.textContent.trim())"),
-      ['MCP server for bots (paste a link)', 'API service', 'CalDAV calendar', 'iCal feed', 'Contacts (CardDAV)', 'Email (IMAP/SMTP)', 'MCP tool server']);
+      ['Tool server (paste a link or command)', 'API service', 'CalDAV calendar', 'iCal feed', 'Contacts (CardDAV)', 'Email (IMAP/SMTP)']);
+    // The headings are presentation, not menu items, and are styled at this width (and at a phone's, checked below).
+    assert.deepEqual(await js("[...document.querySelectorAll('.bots-conn-menu .overflow-menu-heading')].map(n => n.getAttribute('role'))"), ['presentation', 'presentation']);
+    assert.equal(await js("getComputedStyle(document.querySelector('.bots-conn-menu .overflow-menu-heading')).textTransform"), 'uppercase');
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
     await waitFor("document.querySelector('.bots-conn-menu').classList.contains('hidden')");
     assert.ok(await has('.settings-window'), 'Escape closes the menu only, not Settings');
@@ -142,32 +162,26 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await waitFor("!document.querySelector('.integration-form')");
     await noSecrets('after cancelling a form');
 
-    // MCP tool server (for chats): a local command, then a remote URL with a token
-    await openKind('MCP tool server');
-    await submit('Add');
-    assert.match(await formError(), /Name is required/);
-    await fill('.integration-form input[placeholder=Name]', 'files');
-    await submit('Add');
-    assert.match(await formError(), /A command is required for a local server/);
-    await fill('.integration-form input[placeholder="npx @scope/server"]', 'npx -y @scope/server');
-    await submit('Add');
-    await waitFor("!document.querySelector('.integration-form')");
-    assert.deepEqual(JSON.parse(lastWrite('POST', /\/api\/integrations\/mcp-server$/).body), { name: 'files', mcp_type: 'stdio', command: 'npx', args: ['-y', '@scope/server'], url: null, api_key: null });
-    await openKind('MCP tool server');
-    await fill('.integration-form input[placeholder=Name]', 'remote');
-    await js("(() => { const s = document.querySelector('.integration-form .custom-select'); s.value = 'http'; s.dispatchEvent(new Event('change')); return true; })()");
-    await fill('.integration-form input[placeholder="https://example.com/mcp"]', 'https://mcp.remote.test/mcp');
-    await fill('.integration-form input[type=password]', SECRETS.mcp);
-    await submit('Add');
-    await waitFor("!document.querySelector('.integration-form')");
-    assert.deepEqual(JSON.parse(lastWrite('POST', /\/api\/integrations\/mcp-server$/).body), { name: 'remote', mcp_type: 'http', command: null, args: null, url: 'https://mcp.remote.test/mcp', api_key: SECRETS.mcp });
-    await noSecrets('after adding tool servers');
-
     // The bots' own editor is in the same menu, and one form is open at a time.
     await openKind('API service');
     await click('.bots-conn-add');
-    await clickText('.bots-conn-menu .overflow-menu-item', 'MCP server for bots (paste a link)');
+    await clickText('.bots-conn-menu .overflow-menu-item', 'Tool server (paste a link or command)');
     await waitFor("!!document.querySelector('.bots-conn-editor-card:not(.integration-form)') && !document.querySelector('.integration-form')");
+    await clickText('.bots-conn-editor-card .bots-btn', 'Cancel');
+    await waitFor("!document.querySelector('.bots-conn-editor-card')");
+
+    // The tool server editor keeps a pasted header value in its masked box across a redraw (it used to come back empty).
+    await click('.bots-conn-add');
+    await clickText('.bots-conn-menu .overflow-menu-item', 'Tool server (paste a link or command)');
+    await waitFor("!!document.querySelector('[data-field=paste]')");
+    await fill('[data-field=paste]', `claude mcp add --transport http acme https://mcp.acme.test/mcp -H "X-Api-Key: ${SECRETS.mcp}"`);
+    await click('[data-act=read]');
+    await waitFor("!!document.querySelector('.bots-conn-pair[data-kind=header] input[type=password]')");
+    await js("[...document.querySelectorAll('.bots-conn-chips .bots-conn-chip')][0].click()");   // a full redraw
+    await waitFor("!!document.querySelector('.bots-conn-pair[data-kind=header] input[type=password]')");
+    assert.equal(await js("document.querySelector('.bots-conn-pair[data-kind=header] input[type=password]').value"), SECRETS.mcp, 'the masked box still holds what was pasted');
+    await js("[...document.querySelectorAll('.bots-conn-chips .bots-conn-chip')][0].click()");
+    await noSecrets('with a pasted header in the editor');
     await clickText('.bots-conn-editor-card .bots-btn', 'Cancel');
     await waitFor("!document.querySelector('.bots-conn-editor-card')");
 
@@ -200,66 +214,81 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
 
     // -- Filters and search across both halves -----------------------------------------------------------------------------
     await filter('Connected');
-    await waitFor("!document.querySelector('[data-integration=Sentry]')");
-    assert.ok(await has('[data-integration=Notion]') && await has('[data-integration="Local files"]'), 'Connected keeps the connected integrations');
+    await waitFor("!document.querySelector('[data-server=Sentry]')");
+    assert.equal(await count('[data-server=Notion].bots-conn-item'), 1, 'a connected server is counted once');
+    assert.ok(await has('[data-integration="Home calendar"]') && !await has('[data-server="Local files"]'), 'Connected keeps what works and drops the server that is down');
     assert.ok(!await has('[data-app][data-state=available]'), 'and no app that is not added');
     await filter('Not connected');
-    await waitFor("!!document.querySelector('[data-integration=Sentry]')");
-    assert.ok(!await has('[data-integration=Notion]'), 'Not connected hides the signed-in server');
-    assert.ok(await has('[data-app][data-state=available]'), 'and lists the apps still to add');
+    await waitFor("!!document.querySelector('[data-server=Sentry]')");
+    assert.ok(!await has('[data-server=Notion]') && !await has('[data-integration="Home calendar"]'), 'Not connected hides what is connected');
+    assert.ok(await has('[data-app][data-state=available]') && await has('[data-server="Local files"]'), 'and lists the apps still to add and the servers that are down');
     await filter('Tool servers');
     await waitFor("!document.querySelector('[data-app=google]')");
-    assert.ok(await has('[data-integration=Notion]') && await has('.mcp-catalog'), 'Tool servers shows the MCP servers and the catalog');
-    assert.ok(!await has('[data-integration][data-kind=api_service]') || (await count('[data-integration][data-kind]:not([data-kind=mcp_server])')) === 0, 'and not the calendars or API services');
+    assert.equal(await count('.bots-conn-item[data-server=Notion]'), 1, 'Tool servers lists each server once');
+    assert.ok(await has('.mcp-catalog') && !await has('[data-integration]'), 'with the catalog, and not the calendars or API services');
     await filter('All');
     await fill('.bots-conn-search', 'notion');
-    await waitFor("!document.querySelector('[data-integration=Sentry]')");
-    assert.ok(await has('[data-integration=Notion]'), 'one search finds an integration');
+    await waitFor("!document.querySelector('[data-server=Sentry]')");
+    assert.ok(await has('[data-server=Notion]'), 'one search finds a server');
+    await fill('.bots-conn-search', 'weather');
+    await waitFor("!document.querySelector('[data-server=Notion]')");
+    assert.ok(await has('[data-integration=Weather]'), 'and an integration');
     await fill('.bots-conn-search', 'google');
-    await waitFor("!document.querySelector('[data-integration=Notion]')");
+    await waitFor("!document.querySelector('[data-integration=Weather]')");
     assert.ok(await has('[data-app=google]'), 'and an app');
     await fill('.bots-conn-search', 'zzzz-nothing');
     await waitFor("/No connections match/.test(document.querySelector('.bots-conn-empty')?.textContent || '')");
     await fill('.bots-conn-search', '');
-    await waitFor("!!document.querySelector('[data-integration=Notion]')");
+    await waitFor("!!document.querySelector('[data-server=Notion]')");
 
-    // -- Sign in and out, sync, remove -----------------------------------------------------------------------------------------
-    await clickText('[data-integration=Notion] .bots-btn', 'Sign out');
-    await delay(250);
-    assert.ok(lastWrite('DELETE', /\/api\/integrations\/i-notion\/oauth$/), 'Sign out sends the same request');
-    await stub([{ method: 'POST', path: '/api/integrations/i-sentry/oauth/start', body: { signed_in: true } }]);
-    await clickText('[data-integration=Sentry] .bots-btn', 'Sign in');
+    // -- Sign in and out (the bots rows), sync, remove ----------------------------------------------------------------------------
+    await click('[data-server=Notion] [data-act=sign-out]');
+    await waitFor("!!document.querySelector('[data-server=Notion] [data-act=sign-in]')");
+    assert.ok(lastWrite('POST', /\/api\/bots\/mcp\/i-notion\/sign-out$/), 'Sign out is the tool server request');
+    await click('[data-server=Sentry] [data-act=sign-in]');
+    await waitFor("window.__connOpened.length === 1");
+    assert.match((await js('window.__connOpened'))[0], /^https:\/\/auth\.Sentry\.test\/authorize/, 'the sign-in page opens outside the app');
+    await waitFor("/Waiting for you to finish signing in/.test(document.querySelector('.bots-conn')?.textContent || '')");
+
+    // While that watch redraws the page in the background, a form being typed in is not replaced and keeps focus.
+    await click('.bots-conn-add');
+    await clickText('.bots-conn-menu .overflow-menu-item', 'API service');
+    await waitFor("!!document.querySelector('.integration-form')");
+    await js("(() => { const i = document.querySelector('.integration-form input[placeholder=Name]'); i.focus(); i.value = 'half typed'; i.dispatchEvent(new Event('input', { bubbles: true })); window.__typed = i; return true; })()");
+    await delay(7500);   // two or more background redraws (every 3 seconds)
+    assert.equal(await js("document.activeElement === window.__typed && window.__typed.isConnected && window.__typed.value === 'half typed'"), true, 'a background redraw leaves the box someone is typing in alone');
+    await js("window.__typed.blur()");
+    await clickText('.integration-form .bots-btn', 'Cancel');
+    await waitFor("!document.querySelector('.integration-form')");
+
+    // An integration (calendar) syncs, and an API service removes after its confirm.
+    await clickText('[data-integration="Home calendar"] .bots-btn', 'Sync now');
     await delay(300);
-    await unstub();
-    assert.ok(await js("[...document.querySelectorAll('#toast-host .toast')].some(n => /Already signed in to Sentry/.test(n.textContent))"), 'Sign in starts the same sign-in');
-    await stub([{ method: 'POST', path: '/api/integrations/i-sentry/oauth/start', body: { url: 'https://auth.sentry.test/authorize', signed_in: false } },
-      { method: 'GET', path: '/api/integrations/i-sentry/oauth', body: { pending: true, signed_in: false } }]);
-    await clickText('[data-integration=Sentry] .bots-btn', 'Sign in');
-    await waitFor("/Waiting for sign-in/.test(document.querySelector('[data-integration=Sentry]')?.textContent || '')");
-    assert.deepEqual(await js('window.__connOpened'), ['https://auth.sentry.test/authorize'], 'the sign-in page opens outside the app');
-    assert.ok(await has('[data-integration=Sentry] .mcp-signin-link'), 'the link stays in the row');
-    // A redraw while waiting keeps the waiting line (the poll does not depend on a node that was replaced).
-    await filter('Tool servers'); await filter('All');
-    assert.match(await text('[data-integration=Sentry]'), /Waiting for sign-in/);
-    // Leaving the page ends the wait (its poll stops); only then is the stand-in taken away.
-    await open('appearance');
-    await delay(2600);
-    await unstub();
-    await open('connections');
-    await ready();
-    // Remove: cancelled, then confirmed.
-    const removes = () => writes.filter(w => w.method === 'DELETE' && /\/api\/integrations\/i-local$/.test(w.path)).length;
-    await clickText('[data-integration="Local files"] .bots-btn', 'Remove');
+    assert.ok(lastWrite('POST', /\/api\/integrations\/i-cal\/sync$/), 'Sync now sends the same request');
+    const removes = (id) => writes.filter(w => w.method === 'DELETE' && w.path === id).length;
+    await clickText('[data-integration=Weather] .bots-btn', 'Remove');
     await waitFor("!!document.querySelector('.confirm-panel')");
-    assert.match(await text('.confirm-panel'), /"Local files" will be disconnected and its stored credentials deleted/);
+    assert.match(await text('.confirm-panel'), /"Weather" will be disconnected and its stored credentials deleted/);
     await clickText('.confirm-panel .btn', 'Cancel');
     await waitFor("!document.querySelector('.confirm-panel')");
-    assert.equal(removes(), 0, 'cancelling removes nothing');
-    await clickText('[data-integration="Local files"] .bots-btn', 'Remove');
+    assert.equal(removes('/api/integrations/i-api'), 0, 'cancelling removes nothing');
+    await clickText('[data-integration=Weather] .bots-btn', 'Remove');
     await waitFor("!!document.querySelector('.confirm-panel')");
     await js("document.querySelector('.confirm-panel .btn.danger').click()");
     await delay(300);
-    assert.equal(removes(), 1, 'confirming sends the DELETE');
+    assert.equal(removes('/api/integrations/i-api'), 1, 'confirming sends the DELETE');
+    // A tool server's Remove says plainly that bots and chats both lose it.
+    await clickText('[data-server="Local files"] .bots-btn', 'Remove');
+    await waitFor("!!document.querySelector('.confirm-panel')");
+    assert.match(await text('.confirm-panel'), /Bots and chats both lose this tool server/);
+    await js("document.querySelector('.confirm-panel .btn.danger').click()");
+    await waitFor("!document.querySelector('[data-server=\"Local files\"]')");
+    assert.equal(removes('/api/bots/mcp/i-local'), 1, 'one DELETE removes it for bots and chats');
+    // leave the page so the sign-in watch stops
+    await open('appearance');
+    await delay(300);
+    await open('connections');
+    await ready();
 
     // -- The catalog ---------------------------------------------------------------------------------------------------------
     await js("document.querySelector('.mcp-catalog').open = true");
@@ -288,7 +317,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await waitFor("!!document.querySelector('[data-app=google] .bots-conn-detail.is-entering')");
     assert.equal(await js("document.querySelector('[data-app=google] .bots-conn-main').getAttribute('aria-expanded')"), 'true');
     await fill('.bots-conn-search', 'goo');
-    await waitFor("!document.querySelector('[data-integration=Sentry]')");
+    await waitFor("!document.querySelector('[data-server=Sentry]')");
     assert.ok(await has('[data-app=google] .bots-conn-detail') && !await has('.is-entering') && !await has('.bots-conn-chev.is-turning'), 'a redraw does not replay the opening');
     assert.equal(await count('.bots-conn .rd-arrive'), 0, 'nothing already on screen re-enters');
     await fill('.bots-conn-search', '');
@@ -322,6 +351,10 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     const overflow = await js("(() => { const h = document.querySelector('.bots-settings-host'); return h.scrollWidth - h.clientWidth; })()");
     assert.ok(overflow <= 1, `no sideways scroll on a phone (${overflow}px)`);
     assert.ok(await js("(() => { const b = document.querySelector('.bots-conn-add').getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth; })()"), 'Add is on screen');
+    await click('.bots-conn-add');
+    assert.equal(await js("getComputedStyle(document.querySelector('.bots-conn-menu .overflow-menu-heading')).textTransform"), 'uppercase', 'the menu headings are styled at phone width too');
+    assert.ok(await js("(() => { const m = document.querySelector('.bots-conn-menu').getBoundingClientRect(); return m.left >= 0 && m.right <= innerWidth; })()"), 'and the menu fits the screen');
+    await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
     await capture?.('mobile-settings-connections');
     await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'default' }))");
     await delay(400);
@@ -331,21 +364,48 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await delay(400);
 
 
-    // -- The apps failing to load does not hide the integrations ----------------------------------------------------------------
+    // -- The apps failing to load: an error with Retry, no false "none yet", no tool server Add; the integrations stay ------------
     await stub([{ method: 'GET', path: '/api/bots/connections', status: 500, body: { detail: 'boom' } }]);
     await open('connections');
-    await waitFor("!!document.querySelector('[data-integration=Notion]') && /could not be read/.test(document.querySelector('.bots-conn')?.textContent || '')");
+    await waitFor("!!document.querySelector('[data-integration=\"Home calendar\"]') && /could not be read/.test(document.querySelector('.bots-conn')?.textContent || '')");
     assert.match(await text('.bots-conn'), /Apps and bot tool servers could not be read: boom/);
+    assert.ok(!/No tool servers yet|of 20/.test(await text('.bots-conn')), 'it does not claim there are no tool servers');
+    assert.ok(!await has('[data-act=add-server]') && !await has('[data-act=scan]'), 'no tool server Add row and no import while they could not be read');
+    await click('.bots-conn-add');
+    assert.equal(await js("document.querySelector('.bots-conn-menu .overflow-menu-item').disabled"), true, 'the tool server entry is off');
+    assert.match(await js("document.querySelector('.bots-conn-menu .overflow-menu-item').title"), /could not be read/);
+    assert.equal(await js("document.querySelectorAll('.bots-conn-menu .overflow-menu-item:not([disabled])').length"), 5, 'the integration kinds still work');
+    await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    assert.ok(await has('[data-integration=Notion]'), 'the integrations half shows the servers itself meanwhile');
     await unstub();
     await delay(1300);   // api() shares an identical GET for a second, so a Retry right away would read the stubbed failure again
     await clickText('.bots-conn-status .bots-btn', 'Retry');
-    await waitFor("!!document.querySelector('[data-app=google]')");
+    await waitFor("!!document.querySelector('[data-app=google]') && !document.querySelector('[data-integration=Notion]') && !!document.querySelector('[data-act=add-server]')");
 
-    // -- A member: no chat and calendar half; Add opens the bots editor at once -------------------------------------------------
+    // -- At the shared limit: the tool server entry is off with the reason, for admins and for a member -------------------------
+    const store = demoState.botsConnections;
+    const real = store.servers.slice();
+    const common = { headers: {}, env: {}, oauth: null, call_timeout_minutes: 10, result_budget: 8000, enabled: true, transport: 'http', auth: 'none' };
+    while (store.servers.length < 20) store.servers.push({ ...common, id: `fill${store.servers.length}`, name: `fill${store.servers.length}`, url: 'https://mcp.fill.test/mcp' });
+    await open('connections');
+    await waitFor("!!document.querySelector('[data-act=add-server]')");
+    assert.equal(await js("document.querySelector('[data-act=add-server]').disabled"), true);
+    await click('.bots-conn-add');
+    assert.equal(await js("document.querySelector('.bots-conn-menu .overflow-menu-item').disabled"), true, 'at the limit the entry is off');
+    assert.match(await text('.bots-conn-menu .bots-conn-menu-reason'), /up to 20 tool servers \(20 now\)\. Remove one first/);
+    await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
     demoState.isAdmin = false;
     await open('connections');
     await waitFor("!!document.querySelector('.bots-conn [data-app=google]')");
+    assert.equal(await js("document.querySelector('.bots-conn-add').disabled"), true, 'a member\'s Add is off at the limit');
+    assert.match(await js("document.querySelector('.bots-conn-add').title"), /Remove one first/, 'and says why');
+    store.servers.splice(0, store.servers.length, ...real);
+
+    // -- A member: no chat and calendar half; Add opens the tool server editor at once -----------------------------------------------
+    await open('connections');
+    await waitFor("!!document.querySelector('.bots-conn [data-app=google]')");
     assert.ok(!await has('[data-integration]') && !await has('[data-github]') && !await has('.mcp-catalog') && !await has('.bots-conn-menu'), 'a member does not get the admin half');
+    assert.equal(await js("document.querySelector('.bots-conn-add').disabled"), false);
     await click('.bots-conn-add');
     await waitFor("!!document.querySelector('.bots-conn-editor-card')");
     await clickText('.bots-conn-editor-card .bots-btn', 'Cancel');
@@ -363,6 +423,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) || true").catch(() => {});
     win.setContentSize(1440, 900);
     delete demoState.isAdmin;
+    delete demoState.a13Integrations;
     await restore();
   }
 };

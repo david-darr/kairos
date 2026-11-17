@@ -558,11 +558,11 @@ class TabTests(unittest.TestCase):
         tabs.mount_all(self.app)
         by_id = {m["id"]: m for m in tabs.list_manifests()}
         self.assertEqual({slug: by_id[slug]["style"] for slug in ("alpha", "beta", "gamma")}, {"alpha": "shared", "beta": "own", "gamma": "shared"})
-        self.folder("delta", style="owned")
-        entry = self.status("delta")
-        self.assertEqual(entry["status"], "invalid")
-        self.assertIn('style must be "shared" or "own"', entry["reason"])
-        self.assertNotIn("delta", [m["id"] for m in tabs.list_manifests()])
+        # Any other value is inert, like an unknown key: a tab that already carried one (a string, a number, a list) still works.
+        for slug, odd in (("delta", "dark"), ("epsilon", 3), ("zeta", ["own"])):
+            self.folder(slug, style=odd)
+            self.assertNotEqual(self.status(slug)["status"], "invalid", slug)
+            self.assertNotIn("style", tab_folders.metadata(str(self.users / slug)))
         self.assertEqual(tab_folders.metadata(str(self.users / "beta"))["style"], "own")
 
     def test_unknown_metadata_is_ignored_and_missing_routes_is_invalid(self):

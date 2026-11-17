@@ -625,6 +625,24 @@ app.whenReady().then(async () => {
       if (findings) { console.error(findings); process.exitCode = 1; } else console.log('PASS: a13 Tool Store detail sheets.');
       win.destroy(); server.close(); exitAfterFlush(process.exitCode || 0); return;
     }
+    // The two Settings checks that only ran inside the full run, now on their own (2026-11-17).
+    if (process.argv.includes('--settings-patch-only')) {  // window size recovery, compact layout and the catalog's row styling (settings-patch-checks.cjs)
+      demoState.botsLive = true;
+      await require('./settings-integrations-checks.cjs').seedSharedServers({ js, demoState });
+      await require('./settings-patch-checks.cjs')({ js, win, waitFor, delay, capture });
+      assert.deepEqual(errors, [], 'settings patch renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['settings patch'], errors }, null, 2));
+      console.log('PASS: Settings patch checks.'); return;
+    }
+    if (process.argv.includes('--settings-integrations-only')) {  // the tool-server and catalog rows on Connections (settings-integrations-checks.cjs)
+      demoState.botsLive = true;
+      const integrations = require('./settings-integrations-checks.cjs');
+      await integrations.seedSharedServers({ js, demoState });
+      await integrations.run({ js, waitFor, capture, overflow, label: 'desktop', shared: true });
+      assert.deepEqual(errors, [], 'settings integrations renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['settings integrations'], errors }, null, 2));
+      console.log('PASS: Settings integrations rows.'); return;
+    }
     if (process.argv.includes('--g7-only')) {  // A14 Settings window: search, gating, drag/resize, close-during-load, panel cost.
       // Settings' Bots sections (Connections and the rest) read /api/bots/*, which the Bots fixtures answer.
       demoState.botsLive = true;
@@ -1973,18 +1991,7 @@ app.whenReady().then(async () => {
       await js("document.querySelector('.backup-full').scrollIntoView({ block: 'start', behavior: 'instant' })");
       await capture(label + "-settings-backup");
       await js("document.querySelector('[data-section=connections]').click()");
-      await waitFor("!!document.querySelector('.mcp-catalog')");
-      await js("document.querySelector('.mcp-catalog').open = true");
-      assert.ok(await js("[...document.querySelectorAll('[data-server=deepwiki] button')].some(b => b.textContent === 'Add')"), label + " a no-sign-in server offers Add");
-      assert.ok(await js("[...document.querySelectorAll('[data-server=linear] button')].some(b => b.textContent === 'Add and sign in')"), label + " an OAuth server offers Add and sign in");
-      const rowText = (name) => js(`document.querySelector('.integration-row[data-integration="${name}"]')?.textContent || ''`);
-      assert.ok((await rowText("Notion")).includes("Signed in") && (await rowText("Notion")).includes("Sign out"), label + " a signed-in server shows it and offers Sign out");
-      assert.ok((await rowText("Sentry")).includes("Needs sign-in") && !(await rowText("Sentry")).includes("Sign out"), label + " a signed-out server offers Sign in only");
-      assert.ok(await js("document.querySelector('[data-server=context7]').textContent.includes('Added')"), label + " an added server is marked");
-      await js("{ const s = document.querySelector('.mcp-catalog-search'); s.value = 'linear'; s.dispatchEvent(new Event('input')); }");
-      assert.equal(await js("document.querySelectorAll('.mcp-catalog-row').length"), 1, label + " catalog search filters");
-      assert.deepEqual(await overflow(), [], label + " integrations overflow");
-      await capture(label + "-mcp-catalog");
+      await require('./settings-integrations-checks.cjs').run({ js, waitFor, capture, overflow, label });
       // -- Channels (redesign 2026-10-05): one list of every channel with its
       // live state; a row opens that channel's page; adding starts from a
       // picker of platform tiles, not an 18-item dropdown.

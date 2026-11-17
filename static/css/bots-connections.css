@@ -41,6 +41,11 @@
 [data-app-mode="bots"] .bots-conn-add { flex: none; height: 40px; padding: 0 18px; }
 [data-app-mode="bots"] .bots-conn-addwrap { position: relative; flex: none; }
 [data-app-mode="bots"] .bots-conn-menu { min-width: 270px; z-index: 30; }
+/* The menu's headings and the reason an entry is off, at every width (the shared heading rule only applies on desktop) */
+[data-app-mode="bots"] .bots-conn-menu .overflow-menu-heading { padding: 8px 10px 3px; font: 500 10px/1.4 var(--bots-font-sans); letter-spacing: .16em; text-transform: uppercase; color: var(--bots-ink-tertiary); }
+[data-app-mode="bots"] .bots-conn-menu .overflow-menu-heading:first-child { padding-top: 4px; }
+[data-app-mode="bots"] .bots-conn-menu .bots-conn-menu-reason { display: block; flex-basis: 100%; font-size: 12px; color: var(--bots-ink-tertiary); white-space: normal; }
+[data-app-mode="bots"] .bots-conn-menu .overflow-menu-item:has(.bots-conn-menu-reason) { flex-wrap: wrap; }
 [data-app-mode="bots"] .bots-conn-filterrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-width: 0; }
 [data-app-mode="bots"] .bots-conn-filterrow .rd-segmented { max-width: 100%; }
 [data-app-mode="bots"] .bots-conn-filterrow .rd-segmented button { min-height: 36px; padding: 0 16px; white-space: nowrap; font-size: var(--bots-text-row); }

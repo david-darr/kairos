@@ -192,7 +192,9 @@
    out, and a tab may set its own. Opt out of the look with "style": "own" in tab.json; the root then carries data-tab-style="own"
    and only the variables apply. */
 @layer kairos-tab-base {
-  .kairos-redesign [data-view][data-custom-tab="true"] {
+  /* :where() gives these zero specificity, so a rule of the tab's own on its root or below always wins. They are set on the root
+     element, so a tab that sets the same names higher up (on :root or body) is overridden by them: set them on your own root or below. */
+  :where(.kairos-redesign [data-view][data-custom-tab="true"]) {
     --ink: var(--rd-ink); --dim: var(--rd-ink-dim); --card: var(--rd-surface-solid); --line: var(--rd-line); --gold: var(--rd-gold);
     --radius-card: var(--rd-r-card); --font-ui: var(--rd-font-ui); --font-display: var(--rd-font-title);
     --ease-spring: var(--rd-spring-snappy); --dur-spring: var(--rd-dur-spring-snappy);
@@ -238,13 +240,15 @@
     .kairos-redesign [data-view][data-custom-tab="true"]:not([data-tab-style="own"]) :is(.card, [class$="-card"], .panel, [class$="-panel"]) { min-width: 0; overflow-wrap: anywhere; }
   }
 }
-/* Phone touch targets for installed tabs (2026-11-17). Outside the layer on purpose: the app's own field rule (style.css, 34px) is
-   unlayered and would beat a layered 44px, so the floor has to be unlayered too. It sets only the height of fields and the size of
-   buttons, never !important, so a tab that needs something else can still win with a more specific rule. It does not touch min-width
-   on fields: the old !important 44px floor overrode a tab's own larger min-width and squeezed Studio's search box. */
+/* Phone touch targets for installed tabs (2026-11-17). Outside the layer on purpose: the app's own field rule (style.css, 34px, specificity
+   0,4,1) is unlayered and would beat a layered 44px. It is about touch, not look, so it applies to "style": "own" tabs too. Its specificity
+   is exactly 0,5,0 (the controls sit in :where(), which counts for nothing): above the app's field rule, and equal to the host-prefixed
+   rule a tab writes (.kairos-redesign [data-view][data-custom-tab="true"] .my-view .x), which loads later and so wins. It sets only the
+   height of fields and buttons and the width of buttons, never !important; the old !important 44px floor overrode a tab's own larger
+   min-width and squeezed Studio's search box. */
 @media (max-width: 768px) {
-  .kairos-redesign [data-view][data-custom-tab="true"]:not([data-tab-style="own"]) :is(button, .btn, [role="button"], select, summary, input:not([type="checkbox"]):not([type="radio"]), label:has(input[type="checkbox"], input[type="radio"]), input[type="checkbox"]:not(label input), input[type="radio"]:not(label input)) { min-height: 44px; }
-  .kairos-redesign [data-view][data-custom-tab="true"]:not([data-tab-style="own"]) :is(button, .btn, [role="button"], summary, label:has(input[type="checkbox"], input[type="radio"]), input[type="checkbox"]:not(label input), input[type="radio"]:not(label input)) { min-width: 44px; }
+  .kairos-redesign [data-view][data-custom-tab="true"][data-view][data-custom-tab] :where(button, .btn, [role="button"], select, summary, input:not([type="checkbox"]):not([type="radio"]), label:has(input[type="checkbox"], input[type="radio"]), input[type="checkbox"]:not(label input), input[type="radio"]:not(label input)) { min-height: 44px; }
+  .kairos-redesign [data-view][data-custom-tab="true"][data-view][data-custom-tab] :where(button, .btn, [role="button"], summary, label:has(input[type="checkbox"], input[type="radio"]), input[type="checkbox"]:not(label input), input[type="radio"]:not(label input)) { min-width: 44px; }
 }
 
 @media (max-width: 768px) {

@@ -53,7 +53,7 @@ const AREAS = [
     files: [/^static\/js\/(calendarRepeat|views\/calendar)\.js$/, /^static\/css\/redesign-calendar\.css$/, /^scripts\/lifecycle-calendar-checks\.cjs$/] },
   { name: 'Tasks, Tool Store and Cookbook', runs: [['ui-smoke', '--g6-only'], ['ui-smoke', '--a13-detail-only']],
     files: [/^static\/js\/(views\/(tasks|taskBoard|taskTriggers|tool-store|cookbook)|redesignToolStoreMobile|runHistory|runTimeline|taskActivity|skillManager|storePublish)\.js$/, /^static\/css\/redesign-(tasks|toolstore|cookbook)\.css$/, /^scripts\/(g6|a13-detail)-checks\.cjs$/] },
-  { name: 'Settings', runs: [['ui-smoke', '--g7-only'], ['ui-smoke', '--a14-settings-only'], ['ui-smoke', '--g8-only']],
+  { name: 'Settings', runs: [['ui-smoke', '--g7-only'], ['ui-smoke', '--a14-settings-only'], ['ui-smoke', '--g8-only'], ['ui-smoke', '--settings-patch-only'], ['ui-smoke', '--settings-integrations-only']],
     files: [/^static\/js\/(settingsKit|settingsIntegrations|views\/settings)/, /^static\/css\/(settings|redesign-settings)\.css$/, /^scripts\/(settings-.+|g8)-checks\.cjs$/] },
   { name: 'Forge', runs: [['ui-smoke', '--g10-only'], ['ui-smoke', '--interface-details-only']],
     files: [/^static\/js\/(forge|views\/forge)/, /^static\/css\/redesign-forge\.css$/, /^scripts\/(g10|forge.*)-checks\.cjs$/] },

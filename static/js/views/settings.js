@@ -122,7 +122,7 @@ const SECTION_GROUPS = [
       // Everyone gets the apps and bot tool servers; admins also get the chat and calendar half (API services, calendars,
       // contacts, tool servers for chats, the catalog), which was an admin-only page.
       { id: "connections", label: "Connections", render: renderConnectionsPanel,
-        description: "The apps, calendars, contacts and tool servers your bots and chats can use. Add one from the Add menu, or paste a link, a setup command or a config block. Admins also manage the shared calendars, contacts, API services and chat tool servers here.",
+        description: "The apps, calendars, contacts and tool servers your bots and chats can use. Add one from the Add menu, or paste a link, a setup command or a config block. Admins also manage their calendars, contacts and API services here.",
         keywords: ["calendar", "email", "mcp", "connector", "tools", "caldav", "ical", "calendar feed", "google", "api service", "integrations", "integration", "connected apps",
           "bots", "apps", "server", "account", "alias", "tool server", "paste", "import", "highlevel", "x research", "whop", "sign in", "github", "token", "contacts", "carddav", "catalog"] },
       { id: "images", label: "Image generation", admin: true,

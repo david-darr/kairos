@@ -6,12 +6,15 @@
 //
 // createIntegrations({ onChange, closeSettings }) returns a controller the page (botsSectionConnections.js) drives:
 //   load()              reads /api/integrations, /api/integrations/contacts (only when there are items) and /api/integrations/catalog
-//   cards({query,mode}) the cards to show for the page's one search and filter
+//   cards({query,mode,hideMcp}) the cards to show for the page's one search and filter; hideMcp leaves tool servers to the bots
+//                       half (one row per server: /api/bots/mcp and /api/integrations read the same records by id)
+//   keys()              the ids of what it lists, so the page can tell what is new
 //   formCard()          the open "Add ..." form, or null
-//   addItems()          the Add menu's rows for the kinds this page offers (API service, CalDAV, iCal, CardDAV, Email, MCP tool server)
+//   addItems()          the Add menu's rows for the kinds this page offers (API service, CalDAV, iCal, CardDAV, Email). Tool servers
+//                       are added by the page's one "tool server" editor, which writes the same store.
 //   destroy()           stops the sign-in polling
 // Secrets stay masked: every key, token and password box is type=password with autocomplete off, never filled back in.
-import { api, el, customSelect, toast, confirmDialog } from './api.js';
+import { api, el, toast, confirmDialog } from './api.js';
 import { openOutside } from './browserPane.js';
 import { addReaIntegration } from './reaSetup.js';
 import { Button, Card } from './botsUi.js';
@@ -51,7 +54,7 @@ export function createIntegrations({ onChange, onRedraw, closeSettings, arrive =
   let destroyed = false;
   const state = { items: [], contacts: [], catalog: [], error: '', form: null, catalogOpen: false, catalogQuery: '', github: null };
   const signing = new Map();   // item id -> the sign-in link while its browser sign-in is being waited on
-  const changed = async () => { if (!destroyed) await onChange?.(); };
+  const changed = async (options) => { if (!destroyed) await onChange?.(options); };
 
   async function load() {
     state.error = '';
@@ -84,7 +87,7 @@ export function createIntegrations({ onChange, onRedraw, closeSettings, arrive =
       if (!result.pending) { toast(result.error ? `Sign-in failed: ${result.error}` : 'Sign-in did not finish', 'error'); break; }
     }
     signing.delete(itemId);
-    await changed();
+    await changed({ background: true });
   }
   const signInLine = (itemId, url) => el('span', { class: 'bots-conn-actions' }, [el('span', { class: 'bots-row-hint', text: 'Waiting for sign-in…' }),
     el('a', { class: 'bots-row-hint mcp-signin-link', href: url, rel: 'noopener', text: 'Open the sign-in page', onclick: event => { event.preventDefault(); openOutside(url); } })]);
@@ -308,37 +311,6 @@ export function createIntegrations({ onChange, onRedraw, closeSettings, arrive =
       },
     });
   }
-  function mcpServerForm() {
-    const name = plain({ placeholder: 'Name' });
-    const type = customSelect({}, [el('option', { value: 'stdio', text: 'Local command (stdio)' }), el('option', { value: 'http', text: 'Remote URL (http)' })]);
-    const cmd = plain({ placeholder: 'npx @scope/server' });
-    const url = plain({ placeholder: 'https://example.com/mcp' });
-    const key = secret({ placeholder: 'Optional' });
-    const cmdRow = field('Command', cmd);
-    const urlRow = field('URL', url);
-    urlRow.hidden = true;
-    type.addEventListener('change', () => { cmdRow.hidden = type.value !== 'stdio'; urlRow.hidden = type.value === 'stdio'; });
-    openForm({
-      title: 'Add an MCP tool server',
-      description: 'A registered server widens what the models can really do. Open chats pick up a change on their next message.',
-      fields: { rows: [field('Name', name), field('Type', type), cmdRow, urlRow, field('Auth token', key)],
-        check: () => {
-          if (!name.value.trim()) return 'Name is required.';
-          if (type.value === 'stdio' && !cmd.value.trim()) return 'A command is required for a local server.';
-          if (type.value !== 'stdio' && !url.value.trim()) return 'A URL is required for a remote server.';
-          return null;
-        } },
-      submit: async () => {
-        const isStdio = type.value === 'stdio';
-        const parts = cmd.value.trim().split(/\s+/);
-        await api('/api/integrations/mcp-server', { method: 'POST', body: JSON.stringify({
-          name: name.value.trim(), mcp_type: type.value, command: isStdio ? parts[0] : null, args: isStdio ? parts.slice(1) : null,
-          url: isStdio ? null : url.value.trim(), api_key: key.value.trim() || null }) });
-        state.form = null; await done();
-      },
-    });
-  }
-
   // -- what the page asks for ----------------------------------------------------------------------------------------------
   const matches = (item, query) => !query || item.name.toLowerCase().includes(query.toLowerCase());
   const shows = (item, mode) => {
@@ -347,15 +319,16 @@ export function createIntegrations({ onChange, onRedraw, closeSettings, arrive =
     return mode === 'connected' ? connected : mode === 'not_connected' ? !connected : true;
   };
 
-  function cards({ query = '', mode = 'all' } = {}) {
+  function cards({ query = '', mode = 'all', hideMcp = false } = {}) {
     const out = [];
     if (state.error) out.push(statusBox(`Integrations could not be read: ${state.error}`, 'error'));
     const githubAdded = state.items.some(i => i.kind === 'mcp_server' && i.url === GITHUB_URL);
     if (!githubAdded && ['all', 'not_connected', 'mcp'].includes(mode) && (!query || 'github'.includes(query.toLowerCase()))) {
       out.push(Card({ label: 'Popular', children: [githubRow()] }));
     }
-    const list = state.items.filter(item => matches(item, query) && shows(item, mode));
-    const total = state.items.length;
+    const own = hideMcp ? state.items.filter(item => item.kind !== 'mcp_server') : state.items;
+    const list = own.filter(item => matches(item, query) && shows(item, mode));
+    const total = own.length;
     // Nothing to show for a search or filter means no card at all, so the page can say once that nothing matches.
     if (total === 0 ? mode === 'all' && !query : list.length) {
       out.push(Card({ label: `Your integrations${total ? ` (${total})` : ''}`, className: 'integrations-list', children: total === 0
@@ -382,13 +355,13 @@ export function createIntegrations({ onChange, onRedraw, closeSettings, arrive =
       closeSettings?.();
       document.querySelector('.nav-item[data-tab="email"]')?.click();
     } },
-    { label: 'MCP tool server', iconName: 'wrench', onSelect: mcpServerForm },
   ];
 
   return {
     load, cards, addItems,
     formCard: () => state.form?.node || null,
     closeForm() { state.form = null; },
+    keys: () => state.items.map(item => `integration:${item.id}`),
     get itemCount() { return state.items.length; },
     destroy() { destroyed = true; signing.clear(); },
   };
