@@ -93,7 +93,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     assert.ok(await js("document.querySelector('.bots-create-dialog.simple input[aria-label=Name]').value.length > 0"), 'the name starts as a free suggestion');
     assert.equal(await js("document.activeElement === document.querySelector('.bots-create-dialog.simple input[aria-label=Name]')"), true, 'the name has focus');
     assert.equal(await js("document.querySelectorAll('.bots-create-dialog.simple .bots-swatch').length"), 6, 'six Kip colours');
-    assert.equal(await js("getComputedStyle(document.querySelector('.bots-create-dialog.simple')).borderTopLeftRadius"), '14px', 'the dialog takes the Bots corner radius');
+    assert.equal(await js("getComputedStyle(document.querySelector('.bots-create-dialog.simple')).borderTopLeftRadius"), '20px', 'the dialog takes the Bots corner radius (2026-11-17: the shared 20px card radius, was 14px)');
     assert.ok((await js("getComputedStyle(document.querySelector('.bots-create-dialog.simple')).fontFamily")).includes('Geist'), 'and the Bots font');
     assert.equal(await js("document.querySelector('.bots-create-dialog.simple .bots-btn.primary').disabled"), false, 'a suggested name is enough to create');
     await fill('.bots-create-dialog.simple input[aria-label=Name]', '');

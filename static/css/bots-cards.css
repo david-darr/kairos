@@ -27,12 +27,16 @@
 
 /* -- The pending panel (takes the composer's place) ------------------------------------------ */
 
+/* 2026-11-17: the shared needs-you look (.rd-needs-card in redesign-parts.css): a raised card with a gold rim while it
+   waits, the group radius (22px), flat (fill and rim, no ring or shadow). The gold primary comes from .bots-btn.primary. */
 [data-app-mode="bots"] .bots-cards-panel {
-  display: grid; gap: 10px; padding: 14px 16px;
-  background: var(--bots-card); border: 1px solid var(--bots-accent-border); border-radius: var(--bots-radius-card);
-  box-shadow: var(--bots-composer-ring);
-  animation: bots-msg-in var(--bots-dur-msg) var(--bots-ease);
+  display: grid; gap: 10px; padding: 16px 18px;
+  background: var(--rd-surface-solid); border: 1px solid color-mix(in srgb, var(--rd-gold) 45%, transparent); border-radius: var(--rd-r-group);
 }
+[data-app-mode="bots"] .bots-cards-panel > .bots-caps { color: var(--accent); }
+/* The entrance plays once, on the panel's first appearance only (botsApprovalCards.js adds .is-arriving and takes it off
+   at animationend). It used to be on the panel itself, so every pick, tab and keystroke replayed it. */
+[data-app-mode="bots"] .bots-cards-panel.is-arriving { animation: bots-msg-in var(--bots-dur-msg) var(--bots-ease-bouncy) backwards; }
 [data-app-mode="bots"] .bots-cards-panel[aria-busy="true"] { opacity: .75; }
 [data-app-mode="bots"] .bots-cards-title { display: flex; align-items: center; gap: 8px; margin: 0; font: 600 15px/1.3 var(--bots-font-sans); color: var(--bots-ink); overflow-wrap: anywhere; }
 [data-app-mode="bots"] .bots-cards-title .bots-icon { color: var(--bots-accent-text); }
@@ -114,7 +118,7 @@
   outline: 2px solid var(--bots-focus); outline-offset: 2px;
 }
 @media (max-width: 767px) {
-  [data-app-mode="bots"] .bots-cards-panel { padding: 14px; border-radius: 20px; }
+  [data-app-mode="bots"] .bots-cards-panel { padding: 14px; }
   [data-app-mode="bots"] .bots-cards-actions { flex-direction: column-reverse; }
   [data-app-mode="bots"] .bots-cards-actions .bots-btn { width: 100%; min-height: 44px; }
   [data-app-mode="bots"] .bots-change-card .bots-cards-actions { flex-direction: row; }

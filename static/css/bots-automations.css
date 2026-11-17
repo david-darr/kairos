@@ -96,7 +96,7 @@
 [data-app-mode="bots"] .bots-auto-details {
   min-height: 0; overflow-y: auto; padding: 0 0 24px; background: var(--bots-card);
   border: 1px solid var(--bots-hairline); border-radius: var(--bots-radius-card);
-  animation: bots-panel-in var(--bots-dur-panel) var(--bots-ease);
+  animation: bots-panel-in var(--bots-dur-panel) var(--bots-ease-sheet);
 }
 [data-app-mode="bots"] .bots-auto-details[hidden] { display: none; }
 [data-app-mode="bots"] .bots-auto-details-body { display: grid; gap: 14px; padding: 14px; }
@@ -136,7 +136,7 @@
   [data-app-mode="bots"] .bots-auto-body[data-mode="calendar"]:has(.bots-auto-details:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
   [data-app-mode="bots"] .bots-auto-details[data-open="true"] {
     position: fixed; inset: 0; z-index: 45; border-radius: 0; border: 0; background: var(--bots-app);
-    animation: bots-sheet-in var(--bots-dur-sheet) var(--bots-ease);
+    animation: bots-sheet-in var(--bots-dur-sheet) var(--bots-ease-sheet);
   }
   [data-app-mode="bots"] .bots-auto-row { flex-wrap: wrap; padding-right: 10px; }
   [data-app-mode="bots"] .bots-auto-row .bots-auto-status { margin-left: 50px; }

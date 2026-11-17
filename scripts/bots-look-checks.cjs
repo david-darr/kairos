@@ -35,7 +35,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.ok(tokens['--bots-font-sans'].startsWith('"Geist"'), `interface stack starts with Geist: ${tokens['--bots-font-sans']}`);
     assert.ok(tokens['--bots-font-prose'].startsWith('"Inter"'), 'prose stack starts with Inter');
     assert.ok(tokens['--bots-font-mono'].startsWith('"Geist Mono"'), 'code stack starts with Geist Mono');
-    assert.equal(tokens['--bots-radius-card'], '14px');
+    assert.equal(tokens['--bots-radius-card'], '20px');   // 2026-11-17: the shared card radius is 20px (was 14px)
     assert.equal(await js("getComputedStyle(document.documentElement).fontFamily.startsWith('Geist') || getComputedStyle(document.documentElement).fontFamily.startsWith('\"Geist\"')"), true, 'Bots text computes to Geist');
     // The three font files load from the app's own files (no network, no 404).
     const fonts = await js(`(async () => {
@@ -90,7 +90,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await waitFor("!!document.querySelector('#bots-look-scratch .bots-kip kairos-mascot')");
     await capture('bots-look-kit');
 
-    // Layout and type from the design: rows at least 46 px, titles 14 px, card radius 14.
+    // Layout and type from the design: rows at least 46 px, titles 14 px, card radius 20.
     const rows = await js(`(() => {
       const q = s => document.querySelector('#bots-look-scratch ' + s);
       const cs = (n, p) => getComputedStyle(n)[p];
@@ -101,7 +101,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.ok(rows.rowH >= 46, `row height ${rows.rowH}`);
     assert.equal(rows.title, '14px');
     assert.ok(rows.titleFont.includes('Geist'), `row font ${rows.titleFont}`);
-    assert.equal(rows.card, '14px');
+    assert.equal(rows.card, '20px');   // 2026-11-17: 20px (was 14px)
     assert.equal(rows.pageTitle, '18px');
     assert.ok(rows.icons >= 3 && rows.iconStroke === 'currentColor', 'Lucide icons draw in currentColor');
     assert.equal(rows.caps, 'uppercase');

@@ -85,11 +85,11 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await waitFor("!!document.querySelector('#cards-composer .bots-cards-panel.approval')");
     assert.equal(await text('#cards-composer .bots-cards-title'), 'Run a command');
     assert.deepEqual(await js("[...document.querySelectorAll('#cards-composer .bots-cards-actions button')].map(b => b.textContent)"),
-      ['Deny', 'Allow once', 'Always allow git status']);
+      ['Allow once', 'Always allow git status', 'Deny']);
     assert.equal(await text('#cards-composer .bots-cards-target code'), 'git status');
     assert.equal(await text('#cards-composer .bots-card-details dd'), 'git status');
     assert.deepEqual((await rows()).map(r => r.text), ['Waiting for you', 'Waiting for you', 'Waiting for you'], 'every card is a compact row in the transcript');
-    assert.equal(await js("getComputedStyle(document.querySelector('#cards-composer .bots-cards-panel')).borderTopLeftRadius"), '14px', 'the Bots card corner');
+    assert.equal(await js("getComputedStyle(document.querySelector('#cards-composer .bots-cards-panel')).borderTopLeftRadius"), '22px', 'the needs-you card corner (2026-11-17: the group radius, was 14px)');
     assert.equal(await js("document.querySelector('#cards-composer [role=group]').getAttribute('aria-labelledby') === document.querySelector('#cards-composer .bots-cards-title').id"), true);
     await capture('bots-cards-approval');
 
@@ -153,6 +153,10 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await js("document.querySelector('#cards-composer .bots-cards-custom').__kept = true");
     await new Promise(r => setTimeout(r, 3800));
     assert.deepEqual(await js("[document.activeElement.__kept === true, document.activeElement.value]"), [true, 'my own'], 'a poll never rebuilds the card under the person');
+    // 2026-11-17: the panel's entrance plays once, on arrival. A keystroke, a pick or Next rebuilds the panel but never replays it.
+    await fill('#cards-composer .bots-cards-custom', 'my own text');
+    assert.deepEqual(await js("(() => { const p = document.querySelector('#cards-composer .bots-cards-panel'); return [p.classList.contains('is-arriving'), p.getAnimations().length]; })()"), [false, 0], 'a redraw does not replay the entrance');
+    await fill('#cards-composer .bots-cards-custom', 'my own');
     for (let i = 3; i <= 5; i++) {
       await click('#cards-composer [data-action="next"]');
       assert.equal(await text('#cards-composer .bots-cards-prompt'), `Question ${i}?`);

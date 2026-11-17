@@ -105,19 +105,25 @@ export async function render(container, tabId, options = {}) {
   const convoList = h('div', { class: 'bots-convo-list', role: 'list', 'aria-label': `Chats with ${agent.name}` });
   const newConvo = h('button', { type: 'button', class: 'bots-btn bots-convo-new', text: 'New conversation' });
   convos.append(h('div', { class: 'bots-convo-head' }, [h('h3', { text: 'Conversations' }), newConvo]), convoList);
+  // 2026-11-17: closing plays an exit (fade and 16px, 200ms; bots-shell.css [data-closing]) before the popover is hidden.
+  // convosOpen is the real state while that exit runs, so a click during it opens again instead of closing twice.
+  let convosOpen = false, convosTimer = 0;
   const setConvos = open => {
-    convos.hidden = !open; convoButton.setAttribute('aria-expanded', String(open));
-    if (open) (convos.querySelector('.bots-convo-item.active .bots-convo-open, .bots-convo-open, .bots-convo-new') || convos).focus?.();
+    clearTimeout(convosTimer); convos.removeAttribute('data-closing');
+    convosOpen = open; convoButton.setAttribute('aria-expanded', String(open));
+    if (open) { convos.hidden = false; (convos.querySelector('.bots-convo-item.active .bots-convo-open, .bots-convo-open, .bots-convo-new') || convos).focus?.(); }
+    else if (convos.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) convos.hidden = true;
+    else { convos.dataset.closing = ''; convosTimer = setTimeout(() => { convos.hidden = true; convos.removeAttribute('data-closing'); }, 200); }
   };
-  convoButton.addEventListener('click', () => { const open = convos.hidden; setConvos(open); if (!open) convoButton.focus(); });
+  convoButton.addEventListener('click', () => { const open = !convosOpen; setConvos(open); if (!open) convoButton.focus(); });
   const onKey = event => {
-    if (event.key !== 'Escape' || convos.hidden) return;
+    if (event.key !== 'Escape' || !convosOpen) return;
     event.preventDefault(); setConvos(false); convoButton.focus();
   };
-  const onPointer = event => { if (!convos.hidden && !convos.contains(event.target) && !convoButton.contains(event.target)) setConvos(false); };
+  const onPointer = event => { if (convosOpen && !convos.contains(event.target) && !convoButton.contains(event.target)) setConvos(false); };
   document.addEventListener('keydown', onKey);
   document.addEventListener('pointerdown', onPointer, true);
-  offs.push(() => { document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onPointer, true); });
+  offs.push(() => { clearTimeout(convosTimer); document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onPointer, true); });
 
   const chatHost = h('div', { class: 'bots-chat-host' });
   const main = h('div', { class: 'bots-shell-main' }, [header, convos, chatHost]);

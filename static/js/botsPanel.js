@@ -246,7 +246,7 @@ function computerPage(ctx) {
 export function mountBotPanel(host, { agentId, section = null, mode = null, onClose } = {}) {
   loadBotsCss(CSS); loadBotsCss(AVATAR_CSS);
   let advanced = mode ? mode === 'advanced' : isAdvanced();
-  const state = { agent: null, detail: null, overview: null, threads: null, open: null, stack: [], tab: 'details', search: '', cache: {}, signature: '', stale: false, gone: false, popover: false, kept: new Map() };
+  const state = { agent: null, detail: null, overview: null, threads: null, open: null, stack: [], tab: 'details', drawnTab: 'details', tabDir: 0, accPlayed: '', search: '', cache: {}, signature: '', stale: false, gone: false, popover: false, kept: new Map() };
   let destroyed = false, kip = null, pollTimer = 0, pendingFocus = null, initialSection = section, modules = null;
   const tracked = new Set(), keptHandles = new Set();
   let bucket = tracked;
@@ -394,18 +394,31 @@ export function mountBotPanel(host, { agentId, section = null, mode = null, onCl
     if (state.popover) hero.append(lookPopover());
     return el('div', { class: 'bots-panel-top' }, [head, hero, state.stack.length ? null : tabBar()]);
   }
+  // Move to another tab: remember which way, so the thumb slides there and the page slides in from that side.
+  function pickTab(id) {
+    const from = TABS.findIndex(([tab]) => tab === state.tab), to = TABS.findIndex(([tab]) => tab === id);
+    state.tabDir = Math.sign(to - from); state.tab = id;
+  }
   function tabBar() {
     const buttons = TABS.map(([id, label]) => el('button', { type: 'button', role: 'tab', id: `bots-tab-${id}`, class: 'bots-tab', 'data-tab': id,
       'aria-selected': String(state.tab === id), 'aria-controls': 'bots-tab-body', tabindex: state.tab === id ? '0' : '-1', text: label,
-      onclick: () => { state.tab = id; render(); pendingFocus = () => root.querySelector(`#bots-tab-${id}`)?.focus(); queueMicrotask(() => root.querySelector(`#bots-tab-${id}`)?.focus()); } }));
-    const bar = el('div', { class: 'bots-tabs', role: 'tablist', 'aria-label': 'Bot pages' }, buttons);
+      onclick: () => { pickTab(id); render(); pendingFocus = () => root.querySelector(`#bots-tab-${id}`)?.focus(); queueMicrotask(() => root.querySelector(`#bots-tab-${id}`)?.focus()); } }));
+    // 2026-11-17: the selected state is a thumb that slides on the snappy spring (it was a background swap). The bar is
+    // rebuilt on every draw, so the thumb is first placed on the tab the last draw showed, then moved on the next frames.
+    const index = TABS.findIndex(([id]) => id === state.tab);
+    const from = Math.max(0, TABS.findIndex(([id]) => id === state.drawnTab));
+    const thumb = el('span', { class: 'bots-tab-thumb', 'aria-hidden': 'true' });
+    thumb.style.setProperty('--bots-tab-selected', String(from));
+    if (from !== index) requestAnimationFrame(() => requestAnimationFrame(() => thumb.style.setProperty('--bots-tab-selected', String(index))));
+    state.drawnTab = state.tab;
+    const bar = el('div', { class: 'bots-tabs', role: 'tablist', 'aria-label': 'Bot pages' }, [thumb, ...buttons]);
     bar.addEventListener('keydown', event => {
       const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
       if (!step && event.key !== 'Home' && event.key !== 'End') return;
       event.preventDefault();
       const at = TABS.findIndex(([id]) => id === state.tab);
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? TABS.length - 1 : (at + step + TABS.length) % TABS.length;
-      state.tab = TABS[next][0]; render(); queueMicrotask(() => root.querySelector(`#bots-tab-${state.tab}`)?.focus());
+      pickTab(TABS[next][0]); render(); queueMicrotask(() => root.querySelector(`#bots-tab-${state.tab}`)?.focus());
     });
     return bar;
   }
@@ -434,6 +447,7 @@ export function mountBotPanel(host, { agentId, section = null, mode = null, onCl
     // null means "not chosen yet": the section used last, else the overview. '' is closed on purpose.
     if (state.open === null) state.open = registry.some(s => s.id === lastSection()) ? lastSection() : 'overview';
     const wrap = el('div', { class: 'bots-accordion' });
+    let playing = false;
     if (!list.length) wrap.append(note(`Nothing matches "${state.search}".`));
     for (const s of list) {
       const isOpen = q ? list.length === 1 : state.open === s.id;
@@ -441,11 +455,15 @@ export function mountBotPanel(host, { agentId, section = null, mode = null, onCl
         [icon(s.iconName || 'settings', { size: 18 }), el('span', { class: 'bots-acc-label', text: s.label }), icon(isOpen ? 'chevron-down' : 'chevron-right', { size: 16 })]);
       const item = el('section', { class: 'bots-acc-item', 'data-open': String(isOpen), 'data-section': s.id }, [head]);
       if (isOpen || (s.keepMounted && state.kept.has(s.id))) {
-        const body = el('div', { class: 'bots-acc-body', hidden: !isOpen }, [bodyOf(s)]);
+        // The body fades in once, when its section opens, not on every redraw (a save, a poll, a search keystroke).
+        const arrives = isOpen && state.accPlayed !== s.id;
+        if (isOpen) { playing = true; state.accPlayed = s.id; }
+        const body = el('div', { class: arrives ? 'bots-acc-body is-arriving' : 'bots-acc-body', hidden: !isOpen }, [bodyOf(s)]);
         item.append(body);
       }
       wrap.append(item);
     }
+    if (!playing && !q) state.accPlayed = '';
     return wrap;
   }
 
@@ -455,6 +473,9 @@ export function mountBotPanel(host, { agentId, section = null, mode = null, onCl
     const previous = state.stack.length > 1 ? PAGE_TITLE(state.stack.at(-2)) : state.stack.length === 1 ? PAGE_TITLE(TABS.find(([id]) => id === state.tab)[0]) : '';
     const pop = () => { state.stack.pop(); render(); };
     const wrap = el('div', { class: 'bots-pages', id: 'bots-tab-body', role: state.stack.length ? undefined : 'tabpanel', 'aria-labelledby': state.stack.length ? undefined : `bots-tab-${state.tab}` });
+    // A tab change slides the page in 20px from the side the person moved toward; only on that draw.
+    if (top === 'tabs' && state.tabDir) { wrap.classList.add('bots-tab-in'); wrap.style.setProperty('--bots-tab-from', `${state.tabDir * 20}px`); }
+    state.tabDir = 0;
     if (top === 'tabs') wrap.append(state.tab === 'library' ? libraryPage(ctx) : state.tab === 'computer' ? computerPage(ctx) : detailsPage());
     else {
       const def = registry.find(s => s.id === top);

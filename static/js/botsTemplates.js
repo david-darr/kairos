@@ -46,7 +46,7 @@ export function mount(host, ctx = {}) {
     if (destroyed) return;
     view.abort(); view = new AbortController(); const signal = view.signal;
     buttons.forEach(b => { const active = b.dataset.tab === tab; b.setAttribute('aria-selected', String(active)); b.tabIndex = active ? 0 : -1; });
-    content.replaceChildren(el('p', { text: 'Loading...' }));
+    content.replaceChildren(el('p', { text: 'Loading…' }));
     const showError = error => { if (!signal.aborted) content.replaceChildren(el('p', { role: 'alert', text: failure(error) }), Button({ label: 'Retry', onClick: refresh })); };
     const act = async (button, fn, status) => { button.disabled = true; try { await fn(); } catch (error) { if (!signal.aborted) status.textContent = failure(error); } finally { if (!signal.aborted) button.disabled = false; } };
     const showImport = result => {

@@ -161,6 +161,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.equal(await js("document.querySelectorAll('.bots-convos .bots-convo-item').length > 0 || !!document.querySelector('.bots-convos .bots-convo-new')"), true, 'it holds the conversation list');
     await capture('desktop-bots-conversations');
     await pressKey('Escape');
+    // 2026-11-17: the popover plays a 200ms exit before it is hidden, so wait for it (it used to hide at once).
+    await waitFor("document.querySelector('.bots-convos').hidden", 3000);
     assert.equal(await js("document.querySelector('.bots-convos').hidden"), true);
     assert.equal(await js("document.activeElement === document.querySelector('.bots-head-convos')"), true, 'focus returns to the opener');
 

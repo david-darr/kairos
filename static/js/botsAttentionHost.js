@@ -186,6 +186,9 @@ export const post = (path, body) => call(path, { method: 'POST', body: JSON.stri
 export const get = path => call(path);
 export const errorText = error => String(error?.message || error || 'Something went wrong.').replace(/^\d+: /, '');
 
+// How long the drawer takes to leave (bots.css --bots-dur-exit); it fades and moves 16px before it is hidden.
+const EXIT_MS = 200;
+const reducedMotion = () => hasDom && typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 let current = null;
 
@@ -203,7 +206,7 @@ export function mountAttentionHost({ parent = hasDom ? document.body : null, pol
     h('header', { class: 'bots-attn-head' }, [title, closeButton]), body]);
   title.id = 'bots-attn-title';
   parent.append(scrim, drawer);
-  const state = { name: '', view: null, opener: null, counts: { inbox: 0, notifications: 0 }, listeners: new Set(), timer: 0, token: 0, args: {} };
+  const state = { name: '', view: null, opener: null, counts: { inbox: 0, notifications: 0 }, listeners: new Set(), timer: 0, hideTimer: 0, token: 0, args: {} };
   loadBotsCss(CSS);
 
   const emit = () => state.listeners.forEach(fn => { try { fn({ ...state.counts }); } catch { /* a listener never breaks the host */ } });
@@ -251,14 +254,22 @@ export function mountAttentionHost({ parent = hasDom ? document.body : null, pol
     state.timer = setTimeout(async () => { if (current) { if (!document.hidden || notify) await refreshCounts(); schedule(); } }, pollMs);
   };
 
+  // 2026-11-17: the drawer used to vanish the moment it closed. It now plays its exit (fade and 16px, EXIT_MS) and is
+  // hidden after; opening again during the exit cancels the hide. Under reduced motion it hides at once.
+  function hideDrawer() {
+    clearTimeout(state.hideTimer);
+    drawer.removeAttribute('data-closing'); scrim.removeAttribute('data-closing'); drawer.inert = false;
+    drawer.hidden = true; scrim.hidden = true;
+    drawer.removeAttribute('data-panel');
+    body.replaceChildren();
+  }
   function close({ restoreFocus = true } = {}) {
     if (!state.name) return;
     state.token += 1;
     try { state.view?.dispose?.(); } catch { /* the view is going anyway */ }
     state.view = null; state.name = '';
-    drawer.hidden = true; scrim.hidden = true;
-    drawer.removeAttribute('data-panel');
-    body.replaceChildren();
+    if (reducedMotion() || drawer.hidden) hideDrawer();
+    else { drawer.dataset.closing = ''; scrim.dataset.closing = ''; drawer.inert = true; clearTimeout(state.hideTimer); state.hideTimer = setTimeout(hideDrawer, EXIT_MS); }
     const opener = state.opener; state.opener = null;
     if (restoreFocus && opener?.isConnected) opener.focus();
     document.dispatchEvent(new CustomEvent('kairos:bots-attention', { detail: { open: false, panel: '' } }));
@@ -273,10 +284,12 @@ export function mountAttentionHost({ parent = hasDom ? document.body : null, pol
     const token = ++state.token;
     try { state.view?.dispose?.(); } catch { /* replaced below */ }
     state.view = null; state.name = name; state.args = args;
+    clearTimeout(state.hideTimer);
+    drawer.removeAttribute('data-closing'); scrim.removeAttribute('data-closing'); drawer.inert = false;
     drawer.dataset.panel = name;
     title.textContent = spec.title;
     drawer.hidden = false; scrim.hidden = false;
-    body.replaceChildren(h('p', { class: 'bots-attn-note', role: 'status', text: 'Loading...' }));
+    body.replaceChildren(h('p', { class: 'bots-attn-note', role: 'status', text: 'Loading…' }));
     document.dispatchEvent(new CustomEvent('kairos:bots-attention', { detail: { open: true, panel: name } }));
     let module;
     try { module = await spec.load(); }
@@ -333,7 +346,7 @@ export function mountAttentionHost({ parent = hasDom ? document.body : null, pol
     onCounts(fn) { state.listeners.add(fn); fn({ ...state.counts }); return () => state.listeners.delete(fn); },
     dispose() {
       close({ restoreFocus: false });
-      clearTimeout(state.timer);
+      clearTimeout(state.timer); clearTimeout(state.hideTimer);
       document.removeEventListener('jarvis:navigate', onNavigate);
       document.removeEventListener('keydown', onEscape);
       document.removeEventListener('visibilitychange', onFocus);

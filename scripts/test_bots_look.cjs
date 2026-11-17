@@ -37,7 +37,7 @@ const TOKENS = [
   '--bots-bubble-user', '--bots-bubble-user-ink', '--bots-bubble-bot', '--bots-bot-color',
   '--bots-radius-card', '--bots-radius-bubble', '--bots-radius-menu', '--bots-radius-pill',
   '--bots-shadow-float',
-  '--bots-ease', '--bots-dur-tap', '--bots-dur-msg', '--bots-dur-pop', '--bots-dur-panel', '--bots-dur-sheet',
+  '--bots-ease', '--bots-ease-bouncy', '--bots-ease-sheet', '--bots-dur-exit', '--bots-dur-tap', '--bots-dur-msg', '--bots-dur-pop', '--bots-dur-panel', '--bots-dur-sheet',
   '--bots-text-caps', '--bots-text-hint', '--bots-text-hint-lg', '--bots-text-row', '--bots-text-bubble', '--bots-leading-bubble',
   '--bots-font-sans', '--bots-font-prose', '--bots-font-mono',
   '--bots-row-h', '--bots-menu-row-h', '--bots-panel-w', '--bots-panel-w-advanced', '--bots-sidebar-w', '--bots-sidebar-w-advanced',
@@ -169,15 +169,19 @@ function botsSources() {
     // The tokens live under Bots mode only.
     for (const selector of css.matchAll(/^(\[data-app-mode[^{]*)\{/gm)) assert.ok(selector[1].includes('data-app-mode="bots"'), selector[1]);
     // Design values (5.1).
-    assert.match(css, /--bots-radius-card:\s*14px/);
+    assert.match(css, /--bots-radius-card:\s*var\(--rd-r-card\)/);   // 2026-11-17: the shared 20px card radius
     assert.match(css, /--bots-radius-bubble:\s*18px/);
     assert.match(css, /--bots-radius-menu:\s*12px/);
     assert.match(css, /--bots-radius-pill:\s*999px/);
-    assert.match(css, /--bots-dur-tap:\s*120ms/);
-    assert.match(css, /--bots-dur-msg:\s*180ms/);
-    assert.match(css, /--bots-dur-pop:\s*200ms/);
-    assert.match(css, /--bots-dur-panel:\s*240ms/);
-    assert.match(css, /--bots-dur-sheet:\s*350ms/);
+    // 2026-11-17: motion follows the foundation's springs (tap and pop snappy, msg bouncy, panel and sheet the sheet spring).
+    assert.match(css, /--bots-ease:\s*var\(--rd-spring-snappy\)/);
+    assert.match(css, /--bots-ease-bouncy:\s*var\(--rd-spring-bouncy\)/);
+    assert.match(css, /--bots-ease-sheet:\s*var\(--rd-spring-sheet\)/);
+    assert.match(css, /--bots-dur-tap:\s*var\(--rd-dur-spring-snappy\)/);
+    assert.match(css, /--bots-dur-msg:\s*var\(--rd-dur-spring-bouncy\)/);
+    assert.match(css, /--bots-dur-pop:\s*var\(--rd-dur-spring-snappy\)/);
+    assert.match(css, /--bots-dur-panel:\s*var\(--rd-dur-spring-sheet\)/);
+    assert.match(css, /--bots-dur-sheet:\s*var\(--rd-dur-spring-sheet\)/);
     assert.match(css, /--bots-composer-ring:\s*inset 0 0 0 1px rgba\(var\(--ink-rgb\), \.07\)/);
     assert.match(css, /--bots-raised-hover:\s*rgba\(var\(--ink-rgb\), \.06\)/);
     assert.match(css, /--bots-menu-active:\s*rgba\(var\(--ink-rgb\), \.08\)/);

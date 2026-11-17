@@ -228,7 +228,7 @@ function buildRoutineDialog({ draft, bots, editing, onSaved, opener }) {
   const zones = el('datalist', { id: 'bots-ed-zones' }, zoneList().map(z => el('option', { value: z })));
   fields.timeZone = field({ label: 'Time zone', control: [zone, zones], name: 'timeZone', hint: 'A name like America/New_York.' });
 
-  const endpoint = select([{ value: '', label: 'Loading...' }], '', { name: 'endpointId' });
+  const endpoint = select([{ value: '', label: 'Loading…' }], '', { name: 'endpointId' });
   endpoint.addEventListener('change', () => set({ endpointId: endpoint.value }));
   fields.endpointId = field({ label: 'Which limit', control: endpoint, name: 'endpointId' });
   const resetRepeat = select([{ value: 'once', label: 'Once, after the next reset' }, { value: 'every_reset', label: 'After every reset' }], state.draft.resetRepeat, { name: 'resetRepeat' });

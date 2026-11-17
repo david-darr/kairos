@@ -71,7 +71,7 @@ export async function openWelcome({ force = false, state, signal } = {}) {
     step = index; const mine = ++version; handle?.destroy?.(); handle = null;
     dashes.replaceChildren(...stepDashes(step, list.length).map((dash, i) => h('button', { type: 'button', class: 'bots-welcome-dash', 'aria-label': dash.label, 'aria-current': dash.current ? 'step' : undefined, onclick: () => show(i) })));
     const beatHost = h('div');
-    pane.replaceChildren(beatHost); beatHost.append(h('p', { text: 'Loading...' })); primary.disabled = true;
+    pane.replaceChildren(beatHost); beatHost.append(h('p', { text: 'Loading…' })); primary.disabled = true;
     try {
       const mounted = await list[step].mount(beatHost, { signal: abort.signal, modelReady, navigate, close,
         primary({ label, run }) { if (dead || mine !== version) return; primary.textContent = label; primaryRun = run; } });

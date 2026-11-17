@@ -34,7 +34,10 @@
 /* The status dot: working pulses (not under reduced motion), needs you is the warm one. */
 [data-app-mode="bots"] .bots-status-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--bots-ink-tertiary); }
 [data-app-mode="bots"] .bots-status-dot[data-state="working"] { background: var(--bots-success); animation: bots-dot-pulse 1.4s ease-in-out infinite; }
-[data-app-mode="bots"] .bots-status-dot[data-state="needs_you"] { background: var(--bots-warning); }
+/* 2026-11-17: needs you pulses too: a ring that grows and fades every 1.5s (the shared .rd-pulse-dot idea, drawn as a
+   growing box-shadow so the dot needs no extra element). Off under reduced motion (bots.css kills every animation). */
+[data-app-mode="bots"] .bots-status-dot[data-state="needs_you"] { background: var(--bots-warning); animation: bots-needs-pulse 1.5s ease-out infinite; }
+@keyframes bots-needs-pulse { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--bots-warning) 55%, transparent); } to { box-shadow: 0 0 0 7px color-mix(in srgb, var(--bots-warning) 0%, transparent); } }
 [data-app-mode="bots"] .bots-status-dot[data-state="teammate"], [data-app-mode="bots"] .bots-status-dot[data-state="queued"] { background: var(--bots-accent); }
 [data-app-mode="bots"] .bots-status-dot[data-state="off"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--bots-ink-tertiary); }
 @keyframes bots-dot-pulse { 50% { opacity: .35; } }
@@ -135,6 +138,8 @@
   box-shadow: var(--bots-shadow-float); animation: bots-pop-in var(--bots-dur-pop) var(--bots-ease); transform-origin: top right;
 }
 [data-app-mode="bots"] .bots-convos[hidden] { display: none; }
+[data-app-mode="bots"] .bots-convos[data-closing] { animation: bots-convos-out var(--bots-dur-exit) var(--rd-gentle) forwards; pointer-events: none; }
+@keyframes bots-convos-out { to { opacity: 0; transform: translateY(-16px); } }
 
 /* The conversation host; the chat itself is styled by bots-chat.css and bots-composer.css (unit U3). */
 [data-app-mode="bots"] .bots-chat-host { display: flex; flex: 1; min-height: 0; min-width: 0; flex-direction: column; }

@@ -29,12 +29,12 @@
 [data-app-mode="bots"] .fd-identity span { overflow-wrap:anywhere; }
 [data-app-mode="bots"] .fd-step { min-height:24px; max-width:240px; font-size:var(--bots-text-hint-lg); color:var(--bots-ink-secondary); text-align:center; }
 [data-app-mode="bots"] .fd-tabs { --fd-tab-index:0; position:relative; display:flex; padding:5px; margin-left:auto; isolation:isolate; border-radius:var(--bots-radius-pill); border:1px solid var(--bots-hairline); background:var(--bots-panel); box-shadow:var(--bots-shadow-float); }
-[data-app-mode="bots"] .fd-tabs::before { content:""; position:absolute; top:5px; bottom:5px; left:5px; width:calc((100% - 10px)/3); border-radius:var(--bots-radius-pill); background:var(--bots-raised); transform:translateX(calc(var(--fd-tab-index)*100%)); transition:transform var(--bots-dur-panel) var(--bots-ease); z-index:-1; }
+[data-app-mode="bots"] .fd-tabs::before { content:""; position:absolute; top:5px; bottom:5px; left:5px; width:calc((100% - 10px)/3); border-radius:var(--bots-radius-pill); background:var(--bots-raised); transform:translateX(calc(var(--fd-tab-index)*100%)); transition:transform var(--bots-dur-panel) var(--bots-ease-sheet); z-index:-1; }
 [data-app-mode="bots"] .fd-tabs > button { display:flex; align-items:center; justify-content:center; gap:6px; position:relative; width:96px; min-height:44px; background:transparent; border:0; border-radius:var(--bots-radius-pill); color:var(--bots-ink-secondary); font:500 15px var(--bots-font-sans); cursor:pointer; }
 [data-app-mode="bots"] .fd-tabs > [aria-selected="true"] { color:var(--bots-ink); font-weight:600; }
 [data-app-mode="bots"] .fd-badge { display:inline-grid; place-items:center; min-width:20px; height:20px; padding:0 3px; border-radius:var(--bots-radius-pill); background:var(--bots-accent); color:var(--bots-accent-ink); font-size:var(--bots-text-hint); font-variant-numeric:tabular-nums; }
 [data-app-mode="bots"] .fd-badge[hidden] { display:none; }
-[data-app-mode="bots"] .fd-pop { animation:fd-badge-pop var(--bots-dur-sheet) var(--bots-ease); }
+[data-app-mode="bots"] .fd-pop { animation:fd-badge-pop var(--bots-dur-sheet) var(--bots-ease-sheet); }
 [data-app-mode="bots"] .fd-pages { flex:1; min-height:0; min-width:0; display:flex; }
 [data-app-mode="bots"] .fd-page { flex:1; min-height:0; min-width:0; overflow:auto; }
 [data-app-mode="bots"] .fd-page[hidden] { display:none; }
@@ -65,7 +65,7 @@
 [data-app-mode="bots"] .fd-card-suggestion[data-swipe="hide"] { background:var(--bots-raised); }
 [data-app-mode="bots"] .fd-card-suggestion[data-swipe]::after { content:"Hide"; position:absolute; top:8px; right:12px; padding:3px 8px; border-radius:var(--bots-radius-pill); background:var(--bots-card); color:var(--bots-ink); }
 [data-app-mode="bots"] .fd-card-suggestion[data-swipe="start"]::after { content:"Start"; color:var(--bots-success); }
-[data-app-mode="bots"] .fd-build { animation:fd-build var(--bots-dur-panel) var(--bots-ease) both; animation-delay:var(--fd-delay,0ms); }
+[data-app-mode="bots"] .fd-build { animation:fd-build var(--bots-dur-panel) var(--bots-ease-sheet) both; animation-delay:var(--fd-delay,0ms); }
 [data-app-mode="bots"] .fd-make { position:relative; max-width:560px; min-height:100%; box-sizing:border-box; margin:0 auto; padding:24px 16px 100px; }
 [data-app-mode="bots"] .fd-make h2 { font-size:24px; margin:0 0 8px; }
 [data-app-mode="bots"] .fd-make-filters { display:flex; gap:8px; overflow:auto; padding:8px 2px; }
@@ -77,12 +77,12 @@
 [data-app-mode="bots"] :is(.fd-made,.fd-making) h3 { font-size:15px; margin:12px 12px 4px; overflow-wrap:anywhere; }
 [data-app-mode="bots"] :is(.fd-made,.fd-making) .fd-caption { display:block; margin:0 12px; }
 [data-app-mode="bots"] .fd-make-thumb { display:grid; place-items:center; width:100%; height:116px; object-fit:cover; background:var(--bots-raised); color:var(--bots-ink-secondary); font-size:var(--bots-text-hint-lg); }
-[data-app-mode="bots"] .fd-making .fd-make-thumb { background:linear-gradient(100deg,var(--bots-inset),var(--bots-raised),var(--bots-inset)); background-size:200% 100%; animation:fd-making calc(var(--bots-dur-sheet)*5) linear infinite; }
+[data-app-mode="bots"] .fd-making .fd-make-thumb { background:linear-gradient(100deg,var(--bots-inset),var(--bots-raised),var(--bots-inset)); background-size:200% 100%; animation:fd-making 1750ms linear infinite; }
 [data-app-mode="bots"] .fd-make-plus { position:fixed; right:24px; bottom:24px; width:56px; height:56px; border-radius:var(--bots-radius-pill); font-size:28px; z-index:8; box-shadow:var(--bots-shadow-float); }
 [data-app-mode="bots"] .fd-make-veil { position:fixed; inset:0; z-index:6; background:color-mix(in srgb,var(--bots-panel) 75%,transparent); backdrop-filter:blur(3px); border:0; }
 [data-app-mode="bots"] .fd-make-fan { position:fixed; right:24px; bottom:94px; z-index:8; display:flex; flex-direction:column; align-items:flex-end; gap:10px; }
 [data-app-mode="bots"] :is(.fd-make-fan,.fd-make-veil)[hidden] { display:none; }
-[data-app-mode="bots"] .fd-make-fan button { animation:fd-build var(--bots-dur-panel) var(--bots-ease) both; animation-delay:var(--fd-delay); box-shadow:var(--bots-shadow-float); }
+[data-app-mode="bots"] .fd-make-fan button { animation:fd-build var(--bots-dur-panel) var(--bots-ease-sheet) both; animation-delay:var(--fd-delay); box-shadow:var(--bots-shadow-float); }
 [data-app-mode="bots"] :is(.fd-newtask,.fd-viewer) { width:min(560px,calc(100% - 32px)); box-sizing:border-box; max-height:calc(100dvh - 32px); padding:20px; color:var(--bots-ink); background:var(--bots-panel); border:1px solid var(--bots-hairline); border-radius:28px; font-family:var(--bots-font-sans); box-shadow:var(--bots-shadow-float); }
 [data-app-mode="bots"] :is(.fd-newtask,.fd-viewer)::backdrop { background:color-mix(in srgb,var(--bots-ink) 25%,transparent); }
 [data-app-mode="bots"] .fd-newtask textarea { display:block; width:100%; box-sizing:border-box; margin:12px 0; padding:12px; min-height:112px; resize:vertical; color:var(--bots-ink); background:var(--bots-composer); border:1px solid var(--bots-control-line); border-radius:var(--bots-radius-card); font:400 16px/1.5 var(--bots-font-prose); }
