@@ -92,6 +92,9 @@ def validate_card(raw):
         raise ValueError("kind")
     if kind in ("stat", "progress") and "detail" in raw:
         card["detail"] = _text(raw["detail"], 80)
+    # Optional count of items due today, for Home's chip row (2026-11-17).
+    if kind == "stat" and "due_today" in raw:
+        card["due_today"] = int(_number(raw["due_today"], nonnegative=True))
     return card
 
 

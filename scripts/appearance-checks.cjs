@@ -235,6 +235,7 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   await setHalftoneSlot('home', '#2f6cc2');
   assert.ok(await js(`${halftoneCardSel('home')}.querySelector('img').src.startsWith('blob:')`), 'Home thumbnail shows the custom picture');
   await waitFor("document.querySelector('.dashboard-core')?.dataset.halftoneSrc?.startsWith('blob:')");
+  await js("document.querySelector('.dashboard-hero')?.scrollIntoView({block:'center'})");
   const customBanner = await waitForBannerChange('');
   // Clicking the thumbnail moves the focus point (default centre) and the banner redraws from it.
   assert.deepEqual(await js("import('/static/js/appearance.js').then(m => m.halftoneFocus('home'))"), { x: .5, y: .5 });

@@ -706,7 +706,7 @@ app.whenReady().then(async () => {
     await win.loadURL(base);
     await waitFor("document.querySelector('.dashboard-customize') && document.querySelector('.dashboard-content.is-filled')");
     await waitFor("import('/static/js/layout.js').then(m => m.knownHomeCards().length === 2)");
-    assert.equal(await js("document.querySelectorAll('.dashboard-grid > [data-home-section^=\"tab:\"]').length"), 0, 'Tab cards start hidden');
+    assert.equal(await js("document.querySelectorAll('.dashboard-grid [data-home-section^=\"tab:\"]').length"), 0, 'Tab cards start hidden');
     await js("document.querySelector('.dashboard-customize button').click()");
     await waitFor("!!document.querySelector('.layout-item[data-id=\"tab:crm:follow-ups\"] .set-switch')");
     assert.ok(await js("[...document.querySelectorAll('.layout-group h4')].some(n => n.textContent === 'From your tabs') && document.querySelector('.layout-item[data-id=\"tab:crm:follow-ups\"]').textContent.includes('CRM')"), 'Layout groups cards with the tab name');
@@ -718,14 +718,14 @@ app.whenReady().then(async () => {
     await js("for (let i=0;i<12;i++) document.querySelector('.layout-item[data-id=\"tab:crm:follow-ups\"] .layout-move').click()");
     await js("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
     await navigate('home');
-    await waitFor("document.querySelectorAll('.dashboard-grid > [data-home-section^=\"tab:\"]').length === 2 && !!document.querySelector('[data-home-section=\"tab:crm:follow-ups\"] .tone-danger')");
-    assert.equal(await js("document.querySelector('.dashboard-grid > [data-home-section]').dataset.homeSection"), 'tab:crm:follow-ups', 'Tab card follows the order set with arrows');
-    assert.deepEqual(await js("[...document.querySelectorAll('.dashboard-grid > [data-home-section]')].slice(0,3).map(n => n.dataset.homeSection)"), ['tab:crm:follow-ups', 'tab:crm:open-count', 'needs'], 'Both tab cards can be ordered among built-ins');
+    await waitFor("document.querySelectorAll('.dashboard-grid [data-home-section^=\"tab:\"]').length === 2 && !!document.querySelector('[data-home-section=\"tab:crm:follow-ups\"] .tone-danger')");
+    assert.equal(await js("document.querySelector('.dashboard-grid [data-home-section]').dataset.homeSection"), 'tab:crm:follow-ups', 'Tab card follows the order set with arrows');
+    assert.deepEqual(await js("[...document.querySelectorAll('.dashboard-grid [data-home-section]')].slice(0,3).map(n => n.dataset.homeSection)"), ['tab:crm:follow-ups', 'tab:crm:open-count', 'needs'], 'Both tab cards can be ordered among built-ins');
     assert.ok(await js("[...document.querySelectorAll('[data-home-section^=\"tab:\"]')].every(n => n.matches('section.dashboard-section') && !!n.querySelector('.dashboard-section-header h2 .dashboard-icon') && n.querySelector('.dashboard-section-header button').textContent === '↗' && n.querySelector('.dashboard-section-header button').getAttribute('aria-label').startsWith('Open ') && !!n.querySelector('.dashboard-section-body'))"), 'Tab cards use native dashboard sections');
     assert.ok(await js("document.querySelector('[data-home-section=\"tab:crm:follow-ups\"] .dashboard-row .tone-danger').textContent === 'Overdue'"), 'Follow-ups show native rows and badges');
     await win.loadURL(base);
-    await waitFor("document.querySelectorAll('.dashboard-grid > [data-home-section^=\"tab:\"]').length === 2");
-    assert.equal(await js("document.querySelector('.dashboard-grid > [data-home-section]').dataset.homeSection"), 'tab:crm:follow-ups', 'Tab placement and visibility survive reload');
+    await waitFor("document.querySelectorAll('.dashboard-grid [data-home-section^=\"tab:\"]').length === 2");
+    assert.equal(await js("document.querySelector('.dashboard-grid [data-home-section]').dataset.homeSection"), 'tab:crm:follow-ups', 'Tab placement and visibility survive reload');
     // Customize and Settings > Layout must edit the same mixed order.
     await js("document.querySelector('.hm-customize').click()");
     await waitFor("!!document.querySelector('[data-focus=\"tab:crm:open-count:down\"]')");
@@ -758,7 +758,7 @@ app.whenReady().then(async () => {
     await js(`import('/static/js/api.js').then(m => m.api('/api/system/tab-templates/crm', {method:'POST', body:JSON.stringify({enabled:true})}))`);
     await win.loadURL(base);
     await waitFor("document.querySelectorAll('[data-home-section^=\"tab:\"]').length === 2");
-    assert.equal(await js("document.querySelector('.dashboard-grid > [data-home-section]').dataset.homeSection"), 'tab:crm:follow-ups', 'Placement survives edits while the tab is off');
+    assert.equal(await js("document.querySelector('.dashboard-grid [data-home-section]').dataset.homeSection"), 'tab:crm:follow-ups', 'Placement survives edits while the tab is off');
     // Return the shared fixture and device layout to their initial state.
     await js(`import('/static/js/layout.js').then(m => m.resetHomeLayout())`);
     await js(`import('/static/js/api.js').then(m => m.api('/api/system/tab-templates/crm', {method:'POST', body:JSON.stringify({enabled:false})}))`);
@@ -2449,6 +2449,7 @@ app.whenReady().then(async () => {
     assert.ok(formed.history, "History never animates");
     await navigate("home");
     assert.equal(await js("window.__viewTransitions"), 2, "Chat to Home runs a view transition");
+    await js("document.querySelector('.dashboard-hero')?.scrollIntoView({block:'center'})");
     await waitFor("document.querySelector('.dashboard-core')?.classList.contains('is-dithered')");
     // The halftone switch (appearance.js): two-tone in Color, transitions kept;
     // off means no chat halftone, no transition and a plain Home card; Image
@@ -2469,6 +2470,7 @@ app.whenReady().then(async () => {
     assert.equal(await appearance({ mode: "default", halftone: true }), "on", "Back to Kairos");
     assert.equal(await appearance({ mode: "night", halftone: true }), "on", "Night offers the halftone (two-tone on its ground)");
     assert.equal(await appearance({ mode: "default", halftone: true }), "on", "Back to Kairos again");
+    await js("document.querySelector('.dashboard-hero')?.scrollIntoView({block:'center'})");
     await waitFor("document.querySelector('.dashboard-core')?.classList.contains('is-dithered')");
     await navigate("chat");
     assert.equal(await js("getComputedStyle(document.querySelector('.border-beam'),'::before').animationName"), "border-orbit");
@@ -2545,12 +2547,12 @@ app.whenReady().then(async () => {
     assert.deepEqual((await navOrder()).slice(0, 3), ["home", "chat", "notes"], "Chats follows Home (Agents is the Bots mode now)");
     await js(`import('/static/js/layout.js').then(m => { const l = m.getLayout(); l.groups.main = ['home', 'notes', 'chat']; l.groups.workspace = l.groups.workspace.filter(t => t !== 'notes'); l.hiddenTabs = ['cookbook']; l.home = ['models', 'stats', 'chats', 'schedule', 'projects', 'activity', 'system']; l.hiddenHome = ['projects']; m.saveLayout(l); })`);
     await waitFor("document.querySelectorAll('#rd-all-tabs .nav-item[data-tab]')[1]?.dataset.tab === 'notes'");
-    assert.ok(await js("!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]') && document.querySelector('.dashboard-grid > [data-home-section]').dataset.homeSection === 'models' && document.querySelectorAll('.dashboard-grid > [data-home-section]').length === 8 && document.querySelector('.dashboard-grid > [data-home-section=store]') === document.querySelector('.dashboard-grid').lastElementChild"), "Layout changes apply live; sections added later join at the end");
+    assert.ok(await js("!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]') && document.querySelector('.dashboard-grid [data-home-section]').dataset.homeSection === 'stats' && document.querySelectorAll('.dashboard-grid [data-home-section]').length === 8 && document.querySelector('.dashboard-grid [data-home-section=store]') === document.querySelector('.hm-col-side').lastElementChild && document.querySelector('.dashboard-grid').lastElementChild.dataset.homeSection === 'system'"), "Layout changes apply live (first main card, Systems last); sections added later join at the end of their column");
     await win.loadURL(base);
     await waitFor("document.querySelectorAll('#rd-all-tabs .nav-item[data-tab]').length >= 9");
     assert.deepEqual((await navOrder()).slice(0, 4), ["home", "notes", "chat", "library"], "The sidebar layout survives a reload");
-    await waitFor("document.querySelectorAll('.dashboard-grid > [data-home-section]').length === 8");
-    assert.ok(await js("!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]') && document.querySelector('.dashboard-grid > [data-home-section]').dataset.homeSection === 'models' && document.querySelector('[data-home-section=models] h2').textContent === 'Model usage'"), "Home's layout survives a reload");
+    await waitFor("document.querySelectorAll('.dashboard-grid [data-home-section]').length === 8");
+    assert.ok(await js("!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]') && document.querySelector('.dashboard-grid [data-home-section]').dataset.homeSection === 'stats' && document.querySelector('[data-home-section=models] h2').textContent === 'Model usage'"), "Home's layout survives a reload");
     // The Layout page lists every tab, with Home's switch locked on.
     await js("document.querySelector('.sidebar-settings-btn').click()");
     await waitFor("!!document.querySelector('.settings-nav-item[data-section=layout]')");
@@ -2594,8 +2596,9 @@ app.whenReady().then(async () => {
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
     await waitFor("document.querySelector('#rd-all-tabs').hidden && document.activeElement === document.querySelector('#rd-all-tabs-btn')");
     await navigate("home");
-    assert.deepEqual(await js("[...document.querySelectorAll('.dashboard-grid > [data-home-section]')].map(n => n.dataset.homeSection)"), ['needs', 'working', 'chats', 'schedule', 'models', 'system'], "Reset restores Home's default cards");
+    assert.deepEqual(await js("[...document.querySelectorAll('.dashboard-grid [data-home-section]')].map(n => n.dataset.homeSection)"), ['needs', 'chats', 'schedule', 'working', 'models', 'system'], "Reset restores Home's default cards");
     await navigate("home");
+    await js("document.querySelector('.dashboard-hero')?.scrollIntoView({block:'center'})");
     await waitFor("document.querySelector('.dashboard-core')?.classList.contains('is-dithered')");
     await capture("desktop-reduced-motion");
     await win.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [] });
