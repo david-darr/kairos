@@ -10,11 +10,33 @@ _turns = {}
 LIMITS = {"create_bot": 4, "create_room": 4, "open_thread": 5}
 
 
+INCIDENT_ACTIONS = ("read_incidents", "retry_thread")   # all a fallback chief may do about a bot with no team chief
+
+
 def register_fallback(fn):
     global _fallback
     if fn is not None and not callable(fn):
         raise TypeError("fallback must be callable")
     _fallback = fn
+
+
+def front_desk_fallback(bot_id):
+    """Kip (the front desk bot, builtin "front_desk") as the chief of a bot with no team chief (phase-4 decision 8).
+    The person's own Kip only, and only while it is on: a disabled or missing Kip leaves the incident with the person."""
+    bot = teams.service().get(bot_id)
+    if not bot or bot.get("builtin") == "front_desk":
+        return None
+    for kip in teams.service().list_agents():
+        if (kip.get("builtin") == "front_desk" and kip.get("enabled", True) is not False and
+                teams.owner(kip) == teams.owner(bot)):
+            return kip["id"]
+    return None
+
+
+def is_fallback(bot_id):
+    """True for the bot standing in as chief for bots that have none (Kip, once the fallback is registered)."""
+    bot = teams.service().get(bot_id)
+    return bool(_fallback and bot and bot.get("builtin") == "front_desk" and bot.get("enabled", True) is not False)
 
 
 def chief_for(bot_id, *, fallback=True):
@@ -38,6 +60,13 @@ def managed(chief_id):
 def authorize(chief_id, action, target):
     chief = teams.service().get(chief_id)
     owned = managed(chief_id)
+    if chief and not owned and action in INCIDENT_ACTIONS and is_fallback(chief_id):
+        # Reading and retrying a failed conversation, for a bot that has no chief of its own. Nothing else.
+        target = target.get("bot_id") if isinstance(target, dict) else target
+        bot = teams.service().get(target)
+        if bot and chief_for(target) == chief_id and teams.owner(bot) == teams.owner(chief):
+            return True
+        raise HTTPException(403, "That is outside the chief's teams")
     if not chief or not owned:
         raise HTTPException(403, "Only a team chief can do that")
     ids = {d["id"] for d in owned}
@@ -79,21 +108,58 @@ def effective_level(bot_id, session_id=None):
     return mode if mode in ("ask", "edits", "auto", "full", "custom") else "ask"
 
 
+CHIEF_TOOLS = (
+    "Your tools:",
+    "- list_peers and coordinate_bots (mode work, consult or notify): hand clear work to a teammate, then end your turn. "
+    "assignment_status shows how earlier handoffs went.",
+    "- read_incidents, retry_thread(incident_id), close_thread(thread_id): a teammate's conversation failed, stalled or "
+    "could not start. Retry it when the last message is safe to send again (at most twice an hour). Otherwise hand the "
+    "work to another teammate, or tell the person plainly what they need to fix.",
+    "- propose_team_setup, propose_bot_deletion, list_team_setup: changes to the team are proposals the person approves "
+    "(they apply at once, with Undo, only at Full).",
+    "- create_room and manage_room: rooms inside your teams. You stay a member.",
+    "- schedule_routine and manage_routine: recurring team goals.",
+    "- propose_team_memory and search_team_memory: facts the whole team should keep.",
+    "You never widen anyone's access and never answer an approval for the person. An escalation asks you to inform the "
+    "person, nothing more.")
+
+FALLBACK_TOOLS = (
+    "Bots that have no team chief send you their incidents (a failed, stalled or unable-to-start conversation), in the "
+    "thread \"Team incidents\". Use read_incidents and retry_thread(incident_id) when the last message is safe to send "
+    "again, hand the work to another bot with list_peers and coordinate_bots, or tell the person plainly what they need "
+    "to fix. You never widen anyone's access and never answer an approval for the person.")
+
+
+def _line(text, limit):
+    return " ".join(str(text or "").split())[:limit]
+
+
 def prompt(bot_id):
     owned = managed(bot_id)
     if not owned:
+        if is_fallback(bot_id):
+            return "You are the fallback chief of staff.\n" + FALLBACK_TOOLS
         return ""
-    bots = [b for b in teams.service().list_agents() if not b.get("hidden")]
+    from services import bot_peers
     scoped = []
-    for b in bots:
+    for b in teams.service().list_agents():
+        if b.get("hidden") or b["id"] == bot_id:
+            continue
         try:
             authorize(bot_id, "roster", b["id"])
-            scoped.append({"id": b["id"], "name": b["name"], "team": b.get("section", "")})
         except HTTPException:
-            pass
+            continue
+        try:
+            state = bot_peers.status(b)
+        except Exception:
+            state = "unknown"
+        scoped.append({"id": b["id"], "name": _line(b["name"], 80), "role": _line(b.get("role"), 120),
+                       "team": _line(b.get("section"), 60), "status": state})
     import json
     from core.untrusted import wrap_untrusted
-    return ("You are this team's Chief of Staff. Delegate clear work, then end your turn. "
-            "Handle incidents by explaining what the person needs to fix or retrying safe work. "
-            "Use proposals for team changes. Escalations ask you to inform the person; never answer an approval gate.\n" +
-            wrap_untrusted("team roster", json.dumps(scoped[:40], ensure_ascii=False)))
+    names = ", ".join(_line(d["name"], 60) for d in owned)
+    more = f"\n({len(scoped) - 40} more: list_peers shows them.)" if len(scoped) > 40 else ""
+    return (f"You are the Chief of Staff of {names}. Delegate clear work, then end your turn. Handle incidents by "
+            "retrying safe work, handing it on, or telling the person what to fix. Use proposals for team changes.\n"
+            + "\n".join(CHIEF_TOOLS) + "\nYour roster, with status:\n"
+            + wrap_untrusted("team roster", json.dumps(scoped[:40], ensure_ascii=False)) + more)

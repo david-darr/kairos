@@ -451,6 +451,19 @@ def _skills_section(scope: dict, taint: list) -> str:
         return ""
 
 
+def _team_sections(bot_id: str) -> list[str]:
+    """The bot's team: its instructions and shared memory (fenced data), a short "your team" block, and for a Chief the
+    Chief of Staff prompt with its live roster (design 4.4). Chat, background and room seat turns all pass here. Each
+    part is bounded where it is built (8,000 bytes of instructions, 6,000 of memory, 12 teammates, 40 roster rows),
+    and a bot in no team gets nothing."""
+    try:
+        from services import bot_departments
+        return bot_departments.context_blocks(bot_id)
+    except Exception:
+        logger.exception("the team context of bot %s could not be built", bot_id)
+        return []
+
+
 def build_resources(scope: dict, *, kind: str = "chat", now: Optional[float] = None) -> tuple[list[str], dict, list, bool]:
     """(sections, capacity, taint sources, memory on). The resources that stay the same between turns."""
     from services.agent_service import agent_service
@@ -466,6 +479,7 @@ def build_resources(scope: dict, *, kind: str = "chat", now: Optional[float] = N
     skills = _skills_section(scope, taint)
     if skills:
         sections.append(skills)
+    sections.extend(_team_sections(scope["bot_id"]))
     from services import bot_logins
     logins = bot_logins.prompt_lines(scope["bot_id"])
     if logins:
