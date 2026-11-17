@@ -171,7 +171,7 @@ def _is_notice_thread(session):
     """The thread a chief receives incident reports in. A failure here never goes to a chief again: it goes to the
     person. That is what stops an incident bouncing between a Chief and Kip, or back to the Chief that failed."""
     thread = session.get("thread") or {}
-    return thread.get("opened_by") == "bot" and session.get("title") in NOTICE_TITLES
+    return bool(thread.get("incident_notice"))   # a flag on the thread, so renaming it cannot lift the guard
 
 
 def _notice_thread(chief_id, user, escalation=False):
@@ -181,9 +181,10 @@ def _notice_thread(chief_id, user, escalation=False):
         if header.get("title") == title:
             session = session_manager.get_session(header["id"])
             if bot_attention.owns(session, user) and (session.get("thread") or {}).get("opened_by") == "bot":
+                session_manager.set_thread(session["id"], incident_notice=True)   # also marks one made before the flag
                 return session["id"]
     session = bot_threads.create_thread(teams.service().get(chief_id), user, title)
-    session_manager.set_thread(session["id"], opened_by="bot", main=False)
+    session_manager.set_thread(session["id"], opened_by="bot", main=False, incident_notice=True)
     return session["id"]
 
 

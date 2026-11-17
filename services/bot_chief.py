@@ -140,26 +140,23 @@ def prompt(bot_id):
         if is_fallback(bot_id):
             return "You are the fallback chief of staff.\n" + FALLBACK_TOOLS
         return ""
-    from services import bot_peers
-    scoped = []
-    for b in teams.service().list_agents():
-        if b.get("hidden") or b["id"] == bot_id:
-            continue
-        try:
-            authorize(bot_id, "roster", b["id"])
-        except HTTPException:
-            continue
-        try:
-            state = bot_peers.status(b)
-        except Exception:
-            state = "unknown"
-        scoped.append({"id": b["id"], "name": _line(b["name"], 80), "role": _line(b.get("role"), 120),
-                       "team": _line(b.get("section"), 60), "status": state})
+    # One pass over the registry, not an authorize() per bot. Who is free right now is not pinned here: it would change
+    # on every turn and resend the whole resource block. list_peers is live.
+    chief = teams.service().get(bot_id)
+    user = teams.owner(chief)
+    ids = {d["id"] for d in owned}
+    ids.update(i for d in owned for i in d.get("also_manages", []))
+    names = {d["name"].strip().casefold() for d in teams.list(user) if d["id"] in ids}
+    scoped = [{"id": b["id"], "name": _line(b["name"], 80), "role": _line(b.get("role"), 120),
+               "team": _line(b.get("section"), 60)}
+              for b in teams.service().list_agents()
+              if not b.get("hidden") and b["id"] != bot_id and teams.owner(b) == user and
+              (b.get("section") or "").strip().casefold() in names]
     import json
     from core.untrusted import wrap_untrusted
     names = ", ".join(_line(d["name"], 60) for d in owned)
     more = f"\n({len(scoped) - 40} more: list_peers shows them.)" if len(scoped) > 40 else ""
     return (f"You are the Chief of Staff of {names}. Delegate clear work, then end your turn. Handle incidents by "
             "retrying safe work, handing it on, or telling the person what to fix. Use proposals for team changes.\n"
-            + "\n".join(CHIEF_TOOLS) + "\nYour roster, with status:\n"
+            + "\n".join(CHIEF_TOOLS) + "\nYour roster (list_peers shows who is free right now):\n"
             + wrap_untrusted("team roster", json.dumps(scoped[:40], ensure_ascii=False)) + more)

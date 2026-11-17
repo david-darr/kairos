@@ -49,6 +49,16 @@ def data(ctx, label, value):
     return wrap_untrusted(label, json.dumps(value, ensure_ascii=False, default=str))
 
 
+def _attended_clean(ctx, session):
+    from services import bot_turn_context, chat_service
+    if not session or getattr(ctx.turn_taint, "tainted", False) or session.get("untrusted_context"):
+        return False
+    if not bot_turn_context.owner_conversation(session):
+        return False
+    endpoint = chat_service._resolve_endpoint(session["id"]) or {}
+    return endpoint.get("kind") in ("api", "local")
+
+
 @register("propose_team_memory", "Suggest a fact for your team's shared memory.", obj({
     "kind": {"type": "string", "enum": ["person", "place", "decision", "term"]},
     "name": string(120), "detail": string(600), "aliases": {"type": "array", "items": string(120), "maxItems": 8},
@@ -64,11 +74,13 @@ async def propose_memory(args, ctx):
         raise HTTPException(409, "Join a team before proposing shared memory")
     fields = {k: v for k, v in args.items() if k != "quote"}
     fields["source_quote"] = args.get("quote", "")
-    # Outside content never writes the team's memory unreviewed: a turn that has read an email, a page or a teammate's
-    # message only proposes, and the person's card decides, even at Full.
-    tainted = bool(getattr(ctx.turn_taint, "tainted", False))
+    # Outside content never writes the team's memory unreviewed. It applies at once only at Full, in the person's own
+    # conversation with this bot (not a room seat, a bot thread or a handoff), when nothing outside has been marked into
+    # it and this turn read none, and the brain starts each turn fresh. A brain that keeps its own conversation may
+    # still hold an earlier page or email, and that is not tracked, so it only proposes.
     entry = bot_team_memory.propose(team["id"], fields, bot_id, user=owner,
-                                    accept=not tainted and bot_chief.effective_level(bot_id, ctx.session_id) == "full")
+                                    accept=_attended_clean(ctx, session) and
+                                    bot_chief.effective_level(bot_id, ctx.session_id) == "full")
     if session:
         from core.session_manager import session_manager
         session_manager.append_message(session["id"], "assistant", "Remembered for the team" if entry["status"] == "accepted" else "Remember this for the team?", extra={

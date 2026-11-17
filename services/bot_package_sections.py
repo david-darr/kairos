@@ -118,7 +118,8 @@ def import_departments(data, mapping):
             if tools:
                 bot_departments.set_meta(team["id"], owner, internal_tools=tools)
             if text:
-                bot_departments.put_instructions(team["id"], text, bot_departments.instructions(team["id"], owner)["hash"], owner)
+                bot_departments.put_instructions(team["id"], text, bot_departments.instructions(team["id"], owner)["hash"], owner,
+                                                source="template")
             if chief:
                 try:
                     bot_departments.set_chief(team["id"], chief, (), owner)

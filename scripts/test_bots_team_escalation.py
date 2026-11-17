@@ -10,7 +10,6 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
-from test_bots_incidents import IncidentTests as _Base  # noqa: F401  (sets the data folder and the owner patches)
 from test_bots_departments import TeamsCase, agent_service, teams
 from core.session_manager import session_manager
 from services import bot_attention, bot_chief, bot_incidents as incidents
@@ -29,9 +28,9 @@ class Case(TeamsCase):
         self.addCleanup(bot_chief.register_fallback, None)
         bot_chief.register_fallback(bot_chief.front_desk_fallback)   # what incidents.start() does at boot
 
-    def kip(self, enabled=True):
-        kip = self.bot("Kip")
-        agent_service.mutate_bot(kip["id"], lambda a: a.update(builtin="front_desk", enabled=enabled))
+    def kip(self, enabled=True, owner="local"):
+        kip = self.bot("Kip" if owner == "local" else f"Kip {owner}")
+        agent_service.mutate_bot(kip["id"], lambda a: a.update(builtin="front_desk", enabled=enabled, owner_user=owner))
         return kip
 
     def conversation(self, bot, title="Failed job", **thread):
@@ -144,6 +143,16 @@ class NoPingPong(Case):
         self.assertEqual((again["chief_bot_id"], again["delivery"]), (None, "person"))
         dispatch.assert_not_awaited()
 
+    def test_renaming_the_incidents_thread_does_not_lift_the_guard(self):
+        self.kip()
+        chief, team = self.team()
+        bot = self.bot("Worker", section="Research")
+        teams.set_chief(team["id"], chief["id"])
+        row, _ = self.report(bot, self.conversation(bot))
+        session_manager.rename_session(row["chief_thread_id"], "Stuff")
+        again, dispatch = self.report(chief, row["chief_thread_id"], event_id="renamed")
+        self.assertEqual((again["chief_bot_id"], again["delivery"]), (None, "person"))
+
     def test_kip_failing_on_its_own_goes_to_the_person(self):
         kip = self.kip()
         row, _ = self.report(kip, self.conversation(kip))
@@ -157,6 +166,29 @@ class NoPingPong(Case):
             rows = [asyncio.run(incidents.report(bot["id"], sid, "failed", "again", event_id=str(n))) for n in range(9)]
         self.assertEqual([r["delivery"] for r in rows].count("muted"), 4)
         self.assertLessEqual(dispatch.await_count, 5 + 2, "five reports and at most two retries ever reach a chief")
+
+
+class AcrossAccounts(Case):
+    """The base case owns a bot by its own owner_user field (nothing is pinned to one person here)."""
+
+    def test_kip_of_one_account_is_no_chief_for_another_accounts_bots(self):
+        kip_a = self.kip(owner="alice")
+        bot_b = self.bot("Loner")
+        agent_service.mutate_bot(bot_b["id"], lambda a: a.update(owner_user="bob"))
+        self.assertIsNone(bot_chief.chief_for(bot_b["id"]))
+        for action in bot_chief.INCIDENT_ACTIONS:
+            with self.assertRaises(HTTPException):
+                bot_chief.authorize(kip_a["id"], action, bot_b["id"])
+
+    def test_each_account_gets_its_own_kip(self):
+        kip_a, kip_b = self.kip(owner="alice"), self.kip(owner="bob")
+        mine, yours = self.bot("Mine"), self.bot("Yours")
+        agent_service.mutate_bot(mine["id"], lambda a: a.update(owner_user="alice"))
+        agent_service.mutate_bot(yours["id"], lambda a: a.update(owner_user="bob"))
+        self.assertEqual(bot_chief.chief_for(mine["id"]), kip_a["id"])
+        self.assertEqual(bot_chief.chief_for(yours["id"]), kip_b["id"])
+        with self.assertRaises(HTTPException):
+            bot_chief.authorize(kip_a["id"], "retry_thread", yours["id"])
 
 
 class WhatKipMayDo(Case):
