@@ -44,7 +44,7 @@ module.exports = ({ state, now }) => {
   const next = () => (store().counter++).toString(16).padStart(6, '0');
 
   const maskedServer = s => ({ id: s.id, kind: 'mcp_server', name: s.name, enabled: s.enabled, mcp_type: s.transport === 'stdio' ? 'stdio' : 'http', http_kind: s.transport === 'sse' ? 'sse' : 'http',
-    ...(s.transport === 'stdio' ? { command: s.command, args: s.args } : { url: s.url }), has_api_key: false,
+    ...(s.transport === 'stdio' ? { command: s.command, args: s.args } : { url: s.url }), has_api_key: !!s.apiKey,
     header_names: Object.keys(s.headers).sort(), env_names: Object.keys(s.env).sort(), call_timeout_minutes: s.call_timeout_minutes, result_budget: s.result_budget,
     origin: s.origin || 'added', oauth_client: s.oauth ? { client_id: s.oauth.client_id, scopes: s.oauth.scopes || '', has_secret: !!s.oauth.secret } : null,
     auth: s.oauth || s.auth === 'oauth' ? 'oauth' : 'none', signed_in: !!s.signedIn, status: s.status || null, pinned: !!s.status, held_tools: s.held_tools || [] });

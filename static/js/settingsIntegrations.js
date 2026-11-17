@@ -14,7 +14,7 @@
 //                       are added by the page's one "tool server" editor, which writes the same store.
 //   destroy()           stops the sign-in polling
 // Secrets stay masked: every key, token and password box is type=password with autocomplete off, never filled back in.
-import { api, el, toast, confirmDialog } from './api.js';
+import { api, el, customSelect, toast, confirmDialog } from './api.js';
 import { openOutside } from './browserPane.js';
 import { addReaIntegration } from './reaSetup.js';
 import { Button, Card } from './botsUi.js';
@@ -311,6 +311,49 @@ export function createIntegrations({ onChange, onRedraw, closeSettings, arrive =
       },
     });
   }
+  // The old chat-side tool server form, kept for what the bots editor cannot store: a name as typed (the catalog, GitHub and REA use
+  // capitals), a plain http:// address on another machine, a token sent to a local command as MCP_API_KEY, a sign-in server with no
+  // client block. It posts to /api/integrations/mcp-server exactly as before; when editing it adds replace_id (and keep_api_key when
+  // the token box is left blank) and keeps auth "oauth", so a sign-in is never silently dropped.
+  function mcpServerForm(server = null) {
+    const editing = !!server;
+    const name = plain({ placeholder: 'Name', value: server?.name || '' });
+    const type = customSelect({}, [el('option', { value: 'stdio', text: 'Local command (stdio)' }), el('option', { value: 'http', text: 'Remote URL (http)' })]);
+    type.value = server ? (server.mcp_type === 'stdio' ? 'stdio' : 'http') : 'stdio';
+    const cmd = plain({ placeholder: 'npx @scope/server', value: server?.mcp_type === 'stdio' ? [server.command, ...(server.args || [])].filter(Boolean).join(' ') : '' });
+    const url = plain({ placeholder: 'https://example.com/mcp', value: server?.url || '' });
+    const key = secret({ placeholder: server?.has_api_key ? 'Saved; leave blank to keep' : 'Optional' });
+    const oauth = el('input', { type: 'checkbox', 'aria-label': 'Signs in with the provider (OAuth)' });
+    oauth.checked = server?.auth === 'oauth';
+    const cmdRow = field('Command', cmd), urlRow = field('URL', url);
+    const oauthRow = el('label', { class: 'bots-conn-check' }, [oauth, el('span', { text: 'Signs in with the provider (OAuth). Kairos asks you to sign in once it is saved.' })]);
+    const sync = () => { const stdio = type.value === 'stdio'; cmdRow.hidden = !stdio; urlRow.hidden = stdio; oauthRow.hidden = stdio; };
+    sync();
+    type.addEventListener('change', sync);
+    openForm({
+      title: editing ? `Edit ${server.name}` : 'Add an advanced tool server',
+      description: 'The older form: any name, a token, and an http address. A registered server widens what the models can really do. Open chats pick up a change on their next message.',
+      label: editing ? 'Save changes' : 'Add',
+      fields: { rows: [field('Name', name), field('Type', type), cmdRow, urlRow, field('Auth token', key), oauthRow],
+        check: () => {
+          if (!name.value.trim()) return 'Name is required.';
+          if (type.value === 'stdio' && !cmd.value.trim()) return 'A command is required for a local server.';
+          if (type.value !== 'stdio' && !url.value.trim()) return 'A URL is required for a remote server.';
+          return null;
+        } },
+      submit: async () => {
+        const isStdio = type.value === 'stdio';
+        const parts = cmd.value.trim().split(/\s+/);
+        const body = { name: name.value.trim(), mcp_type: type.value, command: isStdio ? parts[0] : null, args: isStdio ? parts.slice(1) : null,
+          url: isStdio ? null : url.value.trim(), api_key: key.value.trim() || null };
+        if (!isStdio && oauth.checked) body.auth = 'oauth';
+        if (editing) { body.replace_id = server.id; if (!body.api_key && server.has_api_key) body.keep_api_key = true; }
+        await api('/api/integrations/mcp-server', { method: 'POST', body: JSON.stringify(body) });
+        state.form = null; await done();
+      },
+    });
+  }
+
   // -- what the page asks for ----------------------------------------------------------------------------------------------
   const matches = (item, query) => !query || item.name.toLowerCase().includes(query.toLowerCase());
   const shows = (item, mode) => {
@@ -345,6 +388,7 @@ export function createIntegrations({ onChange, onRedraw, closeSettings, arrive =
     return out;
   }
 
+  const advancedItems = () => [{ label: 'Advanced tool server (token, http address)', iconName: 'wrench', onSelect: () => mcpServerForm() }];
   const addItems = () => [
     { label: 'API service', iconName: 'plug', onSelect: apiServiceForm },
     { label: 'CalDAV calendar', iconName: 'calendar-clock', onSelect: () => davForm('caldav_calendar') },
@@ -358,7 +402,7 @@ export function createIntegrations({ onChange, onRedraw, closeSettings, arrive =
   ];
 
   return {
-    load, cards, addItems,
+    load, cards, addItems, advancedItems, editServer: mcpServerForm,
     formCard: () => state.form?.node || null,
     closeForm() { state.form = null; },
     keys: () => state.items.map(item => `integration:${item.id}`),

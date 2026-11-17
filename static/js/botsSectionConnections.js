@@ -12,11 +12,12 @@ import { api, el, confirmDialog, toast } from './api.js';
 import { Card, Segmented, SwitchRow, Button, PageHeader, loadBotsCss } from './botsUi.js';
 import { icon } from './botsIcons.js';
 import { segmented } from './kairosParts.js';
+import { openOutside } from './browserPane.js';
 import { readMcpPaste } from './botsMcpPaste.js';
 import {
   STATE_LABEL, accountLabel, aliasNeeded, appAction, appSections, diagnostic, draftFromPaste, draftFromServer, draftToBody, emptyDraft,
   FILTERS, filterApps, importKey, importSummary, limitedLabel, messageOf, probeAction, probeText, probeTone, selectable, serverBadges,
-  serverConnected, serverHealth, stateTone, usedByLabel, validateDraft,
+  NAME_RE, serverConnected, serverHealth, stateTone, usedByLabel, validateDraft,
 } from './botsConnectionsModel.js';
 
 export const CONNECTIONS_CSS = '/static/css/bots-connections.css';
@@ -86,7 +87,8 @@ export function mount(host, ctx = {}) {
       legacyError = '';
       integ = module.createIntegrations({ arrive, closeSettings: ctx.close, onRedraw: () => draw(),
         beforeForm: () => { editor = null; },
-        onChange: async (options) => { await integ?.load(); noteKeys(); draw(options?.background); } });
+        // A change through the integrations routes can add, change or remove a tool server, so both halves are read again.
+        onChange: async (options) => { integLoaded = false; await load(true, !!options?.background); } });
     }).catch(() => { legacyError = 'The calendar, contact and API service part of this page could not be loaded.'; }).finally(() => { legacyLoading = null; });
     return legacyLoading;
   }
@@ -138,9 +140,9 @@ export function mount(host, ctx = {}) {
   }
 
   // After a sign-in link opens, look for the account for up to five minutes.
-  function watchFor(service) {
+  function watchFor(service, url = '') {
     stop();
-    waiting = { service, until: Date.now() + 5 * 60 * 1000 };
+    waiting = { service, url, until: Date.now() + 5 * 60 * 1000 };
     const tick = async () => {
       if (destroyed || !waiting || Date.now() > waiting.until) { stop(); if (!destroyed) draw(true); return; }
       await load(true, true);
@@ -159,9 +161,11 @@ export function mount(host, ctx = {}) {
       const result = await api(`/api/bots/connections/${encodeURIComponent(app.id)}/authorize`, { method: 'POST', toast: false, body: JSON.stringify(body) });
       pendingAlias.delete(app.id);
       if (result.url) {
-        openLink(result.url);
+        // The provider sends the browser back to Kairos's own address, so the sign-in happens in the system browser (openOutside), as
+        // the old chat-side row did; the app's own windows refuse that redirect.
+        openOutside(result.url);
         notice = `Finish signing in to ${app.label} in the window that opened.`;
-        watchFor(result.integration_id || app.id);
+        watchFor(result.integration_id || app.id, result.url);
       } else if (result.signed_in) notice = `Already signed in to ${app.label}.`;
       else notice = result.note || `${app.label} was added.`;
       await load(true);
@@ -214,7 +218,7 @@ export function mount(host, ctx = {}) {
     const id = app.id;
     return run('sign-in', async () => {
       const result = await api(`/api/bots/mcp/${encodeURIComponent(id)}/sign-in`, { method: 'POST', toast: false });
-      if (result.url) { openLink(result.url); notice = `Finish signing in to ${app.label || 'the server'} in the window that opened.`; watchFor(id); }
+      if (result.url) { openOutside(result.url); notice = `Finish signing in to ${app.label || 'the server'} in the window that opened.`; watchFor(id, result.url); }
       else notice = 'Already signed in.';
       await load(true);
     });
@@ -340,7 +344,7 @@ export function mount(host, ctx = {}) {
       el('div', { class: 'bots-row bots-conn-row' }, [el('div', { class: 'bots-conn-actions' }, [
         Button({ label: 'Test', iconName: 'refresh-cw', disabled: !!busy, onClick: () => testServer(server.id) }),
         server.auth === 'oauth' ? (server.signed_in ? Button({ label: 'Sign out', disabled: !!busy, onClick: () => signOut(server) }) : Button({ label: 'Sign in', disabled: !!busy, onClick: () => signIn({ id: server.id, label: server.name }) })) : null,
-        Button({ label: 'Edit', iconName: 'pencil', disabled: !!busy, onClick: () => { integ?.closeForm(); editor = { draft: draftFromServer(server), found: '', error: '', pasted: '' }; draw(); scrollEditor(); } }),
+        Button({ label: 'Edit', iconName: 'pencil', disabled: !!busy, onClick: () => editServer(server) }),
         Button({ label: 'Remove', variant: 'danger', iconName: 'trash-2', disabled: !!busy, onClick: () => removeServer(server) }),
       ])]),
     ]), `server:${server.id}`);
@@ -350,11 +354,23 @@ export function mount(host, ctx = {}) {
     return item;
   }
 
+  // A server the bots editor can store is edited there. One it cannot (a name with capitals from the catalog, GitHub or REA, a plain
+  // http:// address on another machine, a token sent to a local command, a sign-in server with no client block) is edited in the
+  // older form, which stores it through /api/integrations as before and keeps its sign-in. A member has only the bots editor.
+  const SAFE_URL = /^(https:\/\/[^\s/]+|http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$))/i;
+  const editorCanStore = server => NAME_RE.test(server.name || '')
+    && (server.mcp_type === 'stdio' ? !server.has_api_key : SAFE_URL.test(server.url || ''))
+    && (server.auth !== 'oauth' || !!server.oauth_client);
+  function editServer(server) {
+    if (integ && !editorCanStore(server)) { editor = null; integ.editServer(server); return; }
+    integ?.closeForm(); editor = { draft: draftFromServer(server), found: '', error: '', pasted: '' }; draw(); scrollEditor();
+  }
+
   function probeStrip(server, probe) {
     if (probe.state === 'testing') return el('div', { class: 'bots-conn-probe', 'data-server': server.name, role: 'status', text: 'Testing...' });
     const text = probeText(probe), next = probeAction(probe);
     const strip = el('div', { class: `bots-conn-probe ${probeTone(probe)}`, 'data-server': server.name, role: 'status' }, [el('span', { text })]);
-    if (next) strip.append(Button({ label: next, disabled: !!busy, onClick: () => next === 'Sign in' ? signIn({ id: server.id, label: server.name }) : next === 'Fix keys' ? (editor = { draft: draftFromServer(server), found: '', error: '', pasted: '' }, draw(), scrollEditor()) : testServer(server.id) }));
+    if (next) strip.append(Button({ label: next, disabled: !!busy, onClick: () => next === 'Sign in' ? signIn({ id: server.id, label: server.name }) : next === 'Fix keys' ? editServer(server) : testServer(server.id) }));
     strip.append(Button({ label: 'Copy details', iconName: 'copy', onClick: async () => { try { await navigator.clipboard.writeText(diagnostic(server, probe)); toast('Copied. It holds no keys.', 'success'); } catch { toast('Could not copy.', 'error'); } } }));
     return strip;
   }
@@ -484,6 +500,7 @@ export function mount(host, ctx = {}) {
   document.addEventListener('keydown', onDocKey, true);
   const limitReason = () => `Kairos keeps up to ${limit} tool servers (${servers.length} now). Remove one first.`;
   // Why a tool server cannot be added right now, or '' when it can.
+  const limitBlock = () => servers.length >= limit ? limitReason() : '';
   const serverAddBlock = () => appsError ? 'Tool servers could not be read, so none can be added right now.' : servers.length >= limit ? limitReason() : '';
   function buildAdd() {
     const button = Button({ label: 'Add', iconName: 'plus', variant: 'primary' });
@@ -501,6 +518,7 @@ export function mount(host, ctx = {}) {
     const entries = [
       { heading: 'Tool servers' },
       { label: 'Tool server (paste a link or command)', iconName: 'wrench', disabled: !!busy || !!serverBlock, reason: serverBlock, onSelect: openEditor },
+      ...integ.advancedItems().map(item => ({ ...item, disabled: !!busy || !!limitBlock(), reason: limitBlock(), })),
       { heading: 'Calendars, contacts and services' },
       ...integ.addItems(),
     ];
@@ -582,7 +600,12 @@ export function mount(host, ctx = {}) {
     if (ctx.legacy && !integ && legacyError) { const warn = statusBox(legacyError, 'warn'); warn.append(Button({ label: 'Retry', iconName: 'refresh-cw', onClick: () => load() })); parts.push(warn); }
     if (notice) parts.push(statusBox(notice, 'good'));
     if (formError && !editor) parts.push(statusBox(formError, 'error'));
-    if (waiting) parts.push(statusBox('Waiting for you to finish signing in...'));
+    if (waiting) {
+      const line = statusBox('Waiting for you to finish signing in...');
+      // The link stays in case no window appeared.
+      if (waiting.url) line.append(' ', el('a', { class: 'mcp-signin-link', href: waiting.url, rel: 'noopener', text: 'Open the sign-in page', onclick: event => { event.preventDefault(); openOutside(waiting.url); } }));
+      parts.push(line);
+    }
     if (inventory.bots_without_apps?.length) {
       const note = statusBox(`${inventory.bots_without_apps.length} bot${inventory.bots_without_apps.length === 1 ? ' has' : 's have'} no apps. Allow them in their Access settings.`, 'warn');
       if (ctx.go) note.append(Button({ label: 'Open Access', onClick: () => ctx.go('access') }));

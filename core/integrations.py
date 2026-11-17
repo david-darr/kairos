@@ -337,7 +337,7 @@ def create_api_service(name: str, base_url: str, api_key: Optional[str] = None) 
 
 def create_mcp_server(name: str, mcp_type: str, command: Optional[str] = None,
                        args: Optional[list[str]] = None, url: Optional[str] = None,
-                       api_key: Optional[str] = None, auth: Optional[str] = None, *, replace_id=None) -> dict:
+                       api_key: Optional[str] = None, auth: Optional[str] = None, *, replace_id=None, keep_api_key: bool = False) -> dict:
     """`auth="oauth"` marks a server that is used only once signed in
     (core/mcp_oauth.py); the catalog's sign-in servers are added that way."""
     if mcp_type not in MCP_TYPES:
@@ -365,9 +365,11 @@ def create_mcp_server(name: str, mcp_type: str, command: Optional[str] = None,
     if auth:
         data[item_id]["auth"] = auth
     if previous:
-        for key in ("pinned_tools", "enabled"):
+        for key in ("pinned_tools", "enabled", "call_timeout_minutes", "result_budget", "origin", "http_kind"):
             if key in previous:
                 data[item_id][key] = previous[key]
+        if keep_api_key and not api_key:
+            data[item_id]["api_key_encrypted"] = previous.get("api_key_encrypted")
         if previous.get("url") == url and previous.get("auth") == auth and previous.get("oauth"):
             data[item_id]["oauth"] = previous["oauth"]
     write_json_atomic(integrations_file(), data)

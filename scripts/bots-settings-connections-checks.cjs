@@ -44,7 +44,11 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     demoState.isAdmin = true;
     await win.loadURL(base);
     await waitFor("!!document.querySelector('.dashboard-core')");
-    await js(`window.__connOpened = []; window.__connErrors = []; window.open = url => { window.__connOpened.push(String(url)); return null; };
+    await js(`window.__connOpened = []; window.__connWindowOpen = []; window.__connErrors = [];
+      window.open = url => { window.__connWindowOpen.push(String(url)); return null; };
+      // The desktop app's system-browser opener: sign-in links must go through it (window.open stays inside the app, which refuses the redirect back).
+      window.__connHadJarvis = !!window.jarvis; window.jarvis = window.jarvis || {}; window.__connBrowser = window.jarvis.browser;
+      window.jarvis.browser = { ...(window.jarvis.browser || {}), openExternal: async url => { window.__connOpened.push(String(url)); return { ok: true }; } };
       window.addEventListener('error', e => window.__connErrors.push(String(e.message)));
       window.addEventListener('unhandledrejection', e => window.__connErrors.push(String(e.reason?.stack || e.reason))); true`);
 
@@ -98,7 +102,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await click('.bots-conn-add');
     await waitFor("!document.querySelector('.bots-conn-menu').classList.contains('hidden')");
     assert.deepEqual(await js("[...document.querySelectorAll('.bots-conn-menu .overflow-menu-item')].map(n => n.textContent.trim())"),
-      ['Tool server (paste a link or command)', 'API service', 'CalDAV calendar', 'iCal feed', 'Contacts (CardDAV)', 'Email (IMAP/SMTP)']);
+      ['Tool server (paste a link or command)', 'Advanced tool server (token, http address)', 'API service', 'CalDAV calendar', 'iCal feed', 'Contacts (CardDAV)', 'Email (IMAP/SMTP)']);
     // The headings are presentation, not menu items, and are styled at this width (and at a phone's, checked below).
     assert.deepEqual(await js("[...document.querySelectorAll('.bots-conn-menu .overflow-menu-heading')].map(n => n.getAttribute('role'))"), ['presentation', 'presentation']);
     assert.equal(await js("getComputedStyle(document.querySelector('.bots-conn-menu .overflow-menu-heading')).textTransform"), 'uppercase');
@@ -247,7 +251,9 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     assert.ok(lastWrite('POST', /\/api\/bots\/mcp\/i-notion\/sign-out$/), 'Sign out is the tool server request');
     await click('[data-server=Sentry] [data-act=sign-in]');
     await waitFor("window.__connOpened.length === 1");
-    assert.match((await js('window.__connOpened'))[0], /^https:\/\/auth\.Sentry\.test\/authorize/, 'the sign-in page opens outside the app');
+    assert.match((await js('window.__connOpened'))[0], /^https:\/\/auth\.Sentry\.test\/authorize/, 'the sign-in page opens in the system browser');
+    assert.deepEqual(await js('window.__connWindowOpen'), [], 'and never through window.open');
+    assert.ok(await has('.bots-conn .mcp-signin-link'), 'the link to the sign-in page stays on the page in case no window appeared');
     await waitFor("/Waiting for you to finish signing in/.test(document.querySelector('.bots-conn')?.textContent || '')");
 
     // While that watch redraws the page in the background, a form being typed in is not replaced and keeps focus.
@@ -364,6 +370,64 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await delay(400);
 
 
+    // -- A server is edited through the route and form that can store it ------------------------------------------------------------
+    // GitHub (capitals, a token), a catalog-style sign-in server with no client block, and an ordinary lowercase https server.
+    const store2 = demoState.botsConnections;
+    const mk = (id, name, extra) => ({ headers: {}, env: {}, oauth: null, call_timeout_minutes: 10, result_budget: 8000, enabled: true, transport: 'http', auth: 'none', id, name, ...extra });
+    store2.servers.push(mk('i-gh', 'GitHub', { url: 'https://api.githubcopilot.com/mcp/', apiKey: 'stored-not-shown' }),
+      mk('i-lin', 'linearx', { url: 'https://mcp.linearx.test/mcp', auth: 'oauth', signedIn: true }),
+      mk('i-plain', 'plainsrv', { url: 'https://mcp.plain.test/mcp' }),
+      mk('i-lan', 'lanbox', { url: 'http://192.168.1.5:8080/mcp' }));
+    await open('connections');
+    await waitFor("!!document.querySelector('[data-server=GitHub]') && !!document.querySelector('[data-server=plainsrv]')");
+    // An ordinary server still opens the bots editor.
+    await click('[data-server=plainsrv] [data-act=edit]');
+    await waitFor("!!document.querySelector('.bots-conn-editor-card:not(.integration-form)')");
+    assert.ok(!await has('.integration-form'), 'a server the bots editor can store opens the bots editor');
+    await clickText('.bots-conn-editor-card .bots-btn', 'Cancel');
+    // GitHub: the old form, name as typed, the token kept, saved through /api/integrations/mcp-server with replace_id.
+    await click('[data-server=GitHub] [data-act=edit]');
+    await waitFor("!!document.querySelector('.integration-form')");
+    assert.equal(await js("document.querySelector('.integration-form input[placeholder=Name]').value"), 'GitHub');
+    assert.equal(await js("document.querySelector('.integration-form input[type=password]').placeholder"), 'Saved; leave blank to keep');
+    assert.equal(await js("document.querySelector('.integration-form input[type=password]').value"), '', 'the saved token is never shown');
+    await fill('.integration-form input[placeholder=\"https://example.com/mcp\"]', 'https://api.githubcopilot.com/mcp/x');
+    await clickText('.integration-form .bots-btn', 'Save changes');
+    await waitFor("!document.querySelector('.integration-form')");
+    assert.deepEqual(JSON.parse(lastWrite('POST', /\/api\/integrations\/mcp-server$/).body), { name: 'GitHub', mcp_type: 'http', command: null, args: null, url: 'https://api.githubcopilot.com/mcp/x', api_key: null, replace_id: 'i-gh', keep_api_key: true });
+    // A sign-in server with no client block keeps auth oauth (the bots editor would have dropped it).
+    await click('[data-server=linearx] [data-act=edit]');
+    await waitFor("!!document.querySelector('.integration-form')");
+    assert.equal(await js("document.querySelector('.integration-form .bots-conn-check input').checked"), true, 'it is shown as signing in with the provider');
+    await clickText('.integration-form .bots-btn', 'Save changes');
+    await waitFor("!document.querySelector('.integration-form')");
+    assert.deepEqual(JSON.parse(lastWrite('POST', /\/api\/integrations\/mcp-server$/).body), { name: 'linearx', mcp_type: 'http', command: null, args: null, url: 'https://mcp.linearx.test/mcp', api_key: null, auth: 'oauth', replace_id: 'i-lin' });
+    // A plain http address on another machine: the old form as well.
+    await click('[data-server=lanbox] [data-act=edit]');
+    await waitFor("!!document.querySelector('.integration-form')");
+    await clickText('.integration-form .bots-btn', 'Cancel');
+    // The Add menu's advanced entry posts the old body: any name, an http address, a token.
+    await click('.bots-conn-add');
+    await clickText('.bots-conn-menu .overflow-menu-item', 'Advanced tool server (token, http address)');
+    await waitFor("!!document.querySelector('.integration-form')");
+    await fill('.integration-form input[placeholder=Name]', 'My Server');
+    await js("(() => { const s = document.querySelector('.integration-form .custom-select'); s.value = 'http'; s.dispatchEvent(new Event('change')); return true; })()");
+    await fill('.integration-form input[placeholder=\"https://example.com/mcp\"]', 'http://192.168.1.9:8080/mcp');
+    await fill('.integration-form input[type=password]', SECRETS.mcp);
+    await clickText('.integration-form .bots-btn', 'Add');
+    await waitFor("!document.querySelector('.integration-form')");
+    assert.deepEqual(JSON.parse(lastWrite('POST', /\/api\/integrations\/mcp-server$/).body), { name: 'My Server', mcp_type: 'http', command: null, args: null, url: 'http://192.168.1.9:8080/mcp', api_key: SECRETS.mcp });
+    await noSecrets('after the advanced tool server form');
+    await click('.bots-conn-add');
+    await clickText('.bots-conn-menu .overflow-menu-item', 'Advanced tool server (token, http address)');
+    await waitFor("!!document.querySelector('.integration-form')");
+    await fill('.integration-form input[placeholder=Name]', 'files');
+    await fill('.integration-form input[placeholder=\"npx @scope/server\"]', 'npx -y @scope/server');
+    await clickText('.integration-form .bots-btn', 'Add');
+    await waitFor("!document.querySelector('.integration-form')");
+    assert.deepEqual(JSON.parse(lastWrite('POST', /\/api\/integrations\/mcp-server$/).body), { name: 'files', mcp_type: 'stdio', command: 'npx', args: ['-y', '@scope/server'], url: null, api_key: null });
+    store2.servers.splice(0, store2.servers.length, ...store2.servers.filter(v => !['i-gh', 'i-lin', 'i-plain', 'i-lan'].includes(v.id)));
+
     // -- The apps failing to load: an error with Retry, no false "none yet", no tool server Add; the integrations stay ------------
     await stub([{ method: 'GET', path: '/api/bots/connections', status: 500, body: { detail: 'boom' } }]);
     await open('connections');
@@ -374,7 +438,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await click('.bots-conn-add');
     assert.equal(await js("document.querySelector('.bots-conn-menu .overflow-menu-item').disabled"), true, 'the tool server entry is off');
     assert.match(await js("document.querySelector('.bots-conn-menu .overflow-menu-item').title"), /could not be read/);
-    assert.equal(await js("document.querySelectorAll('.bots-conn-menu .overflow-menu-item:not([disabled])').length"), 5, 'the integration kinds still work');
+    assert.equal(await js("document.querySelectorAll('.bots-conn-menu .overflow-menu-item:not([disabled])').length"), 6, 'the integration kinds still work');
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
     assert.ok(await has('[data-integration=Notion]'), 'the integrations half shows the servers itself meanwhile');
     await unstub();
@@ -422,6 +486,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await unstub().catch(() => {});
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) || true").catch(() => {});
     win.setContentSize(1440, 900);
+    await js('(() => { if (window.__connHadJarvis) window.jarvis.browser = window.__connBrowser; else delete window.jarvis; return true; })()').catch(() => {});
     delete demoState.isAdmin;
     delete demoState.a13Integrations;
     await restore();

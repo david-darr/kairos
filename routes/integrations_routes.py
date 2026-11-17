@@ -31,6 +31,10 @@ class CreateMcpServerRequest(BaseModel):
     url: Optional[str] = None
     api_key: Optional[str] = None
     auth: Optional[str] = None  # "oauth": used once signed in
+    # Editing a server through this route (Settings > Connections, for servers the bots editor cannot store): replace_id names the
+    # record, keep_api_key keeps its saved token when none is sent.
+    replace_id: Optional[str] = None
+    keep_api_key: bool = False
 
 
 @router.get("")
@@ -77,14 +81,14 @@ async def add_rea(user: str = Depends(require_admin)) -> dict:
 
 @router.post("/mcp-server")
 async def create_mcp_server(body: CreateMcpServerRequest, user: str = Depends(require_user)) -> dict:
-    return await add_mcp_server(body)
+    return await add_mcp_server(body, replace_id=body.replace_id)
 
 
 async def add_mcp_server(body: CreateMcpServerRequest, *, replace_id=None) -> dict:
     """Shared add/check gate, including community updates preserving tool pins."""
     try:
         item = integrations.create_mcp_server(body.name, body.mcp_type, body.command, body.args, body.url,
-                                              body.api_key, body.auth, replace_id=replace_id)
+                                              body.api_key, body.auth, replace_id=replace_id, keep_api_key=body.keep_api_key)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     # Checked at once (roadmap phase 6): the answer says whether it works,
