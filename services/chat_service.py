@@ -891,7 +891,8 @@ async def _stream_message(session_id: str, text: str, attachment_ids: list[str] 
         index = accepted_index
     endpoint = _resolve_endpoint(session_id)
     if endpoint is None:
-        START_REFUSED[session_id] = NO_MODEL_REASON
+        if LIVE_STEPS.get():   # only a turn chat_live runs reads and clears the flag, so only it may set it
+            START_REFUSED[session_id] = NO_MODEL_REASON
         session_manager.append_message(session_id, "assistant", NO_MODEL_MESSAGE)
         yield NO_MODEL_MESSAGE
         return

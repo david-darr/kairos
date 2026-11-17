@@ -66,6 +66,18 @@ class IncidentTests(TeamsCase):
         self.assertTrue(any("could not reach" in m["content"] for m in messages))
         self.notify.assert_called()
 
+    def test_a_stalled_turn_gets_the_same_automatic_retry_a_failed_one_does(self):
+        bot, _ = self.team()
+        sid = self.conversation(bot)
+        with patch.object(incidents, "retry_thread", new=AsyncMock(return_value={})) as retry, \
+                patch.object(incidents, "_dispatch", new=AsyncMock(return_value={"accepted": True})):
+            asyncio.run(incidents.report(bot["id"], sid, "stalled", "went quiet", event_id="s1"))
+            self.assertEqual(retry.await_count, 1)
+            self.assertTrue(retry.await_args.kwargs["automatic"])
+            other = self.conversation(bot)
+            asyncio.run(incidents.report(bot["id"], other, "could-not-start", "no model", event_id="s2"))
+            self.assertEqual(retry.await_count, 1, "a turn that never began is not retried")
+
     def test_retry_refuses_changed_busy_queued_and_last_retry(self):
         bot, _ = self.team()
         sid = self.conversation(bot)

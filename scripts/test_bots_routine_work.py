@@ -13,9 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bots_routine_test_support as support  # noqa: E402,F401
 from bots_routine_test_support import FakeBrain, RoutineCase  # noqa: E402
 
-from core import bot_routine_runner as runner, events  # noqa: E402
+from core import bot_routine_runner as runner, events, task_scheduler  # noqa: E402
+from core.turn_taint import TurnTaint  # noqa: E402
 from core.session_manager import session_manager  # noqa: E402
-from services import bot_incidents, bot_routines  # noqa: E402
+from services import bot_incidents, bot_routines, bot_spend, bot_threads  # noqa: E402
 from services.agent_service import agent_service  # noqa: E402
 from services.task_service import task_service  # noqa: E402
 
@@ -176,12 +177,10 @@ class Resume(RoutineCase):
         owner = task.get("owner_user") or "local"
         rows = {r["id"]: r for r in bot_attention.inbox(owner)["rows"]}
         row = rows.get("item:" + item["id"])
-        if row is None:
-            self.skipTest("the attention inbox does not list this owner's items in this harness")
+        self.assertIsNotNone(row, "the owner's inbox lists the question")
         FakeBrain.script = [step("Done with it.", "completed")]
-        with patch.object(bot_attention, "owns", lambda session, user: True):
-            result = bot_attention.respond(owner, row["id"], action="reply", text="Use the red one.",
-                                           expected_revision=row["revision"])
+        result = bot_attention.respond(owner, row["id"], action="reply", text="Use the red one.",
+                                       expected_revision=row["revision"])
         self.assertIn("carrying on", result["result"])
         await self.settle(task["id"])
         self.assertEqual(self.runs_of(task["id"])[0]["trigger_type"], "resume")
@@ -296,6 +295,233 @@ class Incidents(RoutineCase):
         self.assertEqual([e for e in collected if e["type"] == "routine.failed"], [], "one event, not two")
         report = await self.feed(refused)
         self.assertEqual(report.await_args.args[2], "could-not-start")
+
+
+class TaintBrain(FakeBrain):
+    """A model that behaves like the real brains: each turn resets its taint, then takes the pending mark. Records the
+    taint each step started with. `reads_web` marks the numbered steps as having read outside content."""
+    starts: list = []
+    reads_web: set = set()
+
+    def __init__(self):
+        self.turn_taint = TurnTaint()
+        self.pending_reference_taint = False
+
+    async def events(self, prompt, stream=True):
+        self.turn_taint.reset()
+        if self.pending_reference_taint:
+            self.turn_taint.mark(self.pending_reference_taint if isinstance(self.pending_reference_taint, str) else "outside content")
+            self.pending_reference_taint = False
+        TaintBrain.starts.append(self.turn_taint.tainted)
+        if len(TaintBrain.starts) in TaintBrain.reads_web:
+            self.turn_taint.mark("web page")
+        async for item in FakeBrain.events(self, prompt, stream):
+            yield item
+
+
+class Hardening(RoutineCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        TaintBrain.starts, TaintBrain.reads_web = [], set()
+        brain = patch.object(task_scheduler, "_task_brain", lambda task: TaintBrain())
+        brain.start()
+        self.addCleanup(brain.stop)
+
+    async def run_once(self, name, **extra):
+        task = self.routine(name, {"kind": "interval", "every_minutes": 60}, **extra)
+        self.make_due(task["id"])
+        await self.tick(task_id=task["id"])
+        return task
+
+    async def test_a_run_that_starts_tainted_keeps_every_step_tainted(self):
+        FakeBrain.script = ["First report."]
+        task = await self.run_once("Remembers", continuity=True)
+        TaintBrain.starts.clear()
+        FakeBrain.script = [step("Two."), step("Three."), step("Four.", "completed")]
+        self.make_due(task["id"])
+        await self.tick(task_id=task["id"])   # the previous report is outside content: the run starts tainted
+        self.assertEqual(TaintBrain.starts, [True, True, True])
+
+    async def test_a_step_that_reads_outside_content_taints_the_steps_after_it(self):
+        TaintBrain.reads_web = {2}
+        FakeBrain.script = [step("One."), step("Two read the web."), step("Three.", "completed")]
+        await self.run_once("Reads")
+        self.assertEqual(TaintBrain.starts, [False, False, True])
+
+    async def test_a_clean_run_stays_clean(self):
+        FakeBrain.script = [step("One."), step("Two.", "completed")]
+        await self.run_once("Clean")
+        self.assertEqual(TaintBrain.starts, [False, False])
+
+    async def test_the_spend_cap_is_checked_before_every_step(self):
+        real = bot_spend.check
+
+        def capped(bot_id):
+            if FakeBrain.started >= 1:
+                raise bot_spend.SpendCap()
+            return real(bot_id)
+        FakeBrain.script = [step("One."), step("Two.", "completed")]
+        with patch.object(bot_spend, "check", capped):
+            task = await self.run_once("Spender")
+        self.assertEqual(FakeBrain.started, 1, "step two never ran")
+        run = bot_routines.run_view(self.runs_of(task["id"])[0])
+        self.assertEqual(run["status"], "failed")
+        self.assertIn(bot_spend.CAP_TEXT, run["error"])
+
+    async def test_a_run_without_a_limit_gets_twenty_minutes_and_a_set_limit_is_kept(self):
+        seen = []
+        real = runner._guarded
+
+        async def spy(work, task_id, minutes):
+            seen.append(minutes)
+            return await real(work, task_id, minutes)
+        FakeBrain.script = [step("One."), step("Two.", "completed")]
+        with patch.object(runner, "_guarded", spy):
+            await self.run_once("Unlimited")
+            FakeBrain.script = ["Done."]
+            await self.run_once("Limited", timeout_minutes=45)
+        self.assertEqual(seen, [20, 20, 45])
+
+    async def test_a_routines_steps_do_not_post_goal_events(self):
+        collected = []
+        events.subscribe(collected.append)
+        self.addCleanup(lambda: events._subscribers.remove(collected.append))
+        FakeBrain.script = [step("One."), step("Two.", "completed")]
+        await self.run_once("Quiet events")
+        self.assertEqual([e for e in collected if e["type"] == "bot.goal_finished"], [])
+
+    async def test_a_continue_after_reset_routine_is_single_shot(self):
+        thread = bot_threads.create_thread(self.bot, "local", "Stopped chat")
+        made = bot_routines.continue_after_reset("local", self.bot["id"], thread["id"], "ep-test", "Stopped chat")
+        self.assertIs(made["multi_step"], False)
+
+    async def test_a_question_posted_to_a_thread_keeps_no_resume_state(self):
+        thread = bot_threads.create_thread(self.bot, "local", "Results here")
+        FakeBrain.script = [step("Which?\nNeeds input: red or blue?", "needs-input")]
+        task = await self.run_once("To a thread", results_thread_id=thread["id"])
+        self.assertNotIn("resume", task_service.get_task(task["id"])["routine"]["status"])
+
+
+class ResumeRaces(RoutineCase):
+    async def ask(self, name):
+        FakeBrain.script = [step("Looked.\nNeeds input: which list should I use?", "needs-input", detail="Which list?")]
+        task = self.routine(name, {"kind": "interval", "every_minutes": 60})
+        self.make_due(task["id"])
+        await self.tick(task_id=task["id"])
+        return task, next(i for i in reports(self.bot["id"]) if i.get("resume"))
+
+    async def answer_while_a_scheduled_run_holds_the_lock(self, task, item, script):
+        FakeBrain.gate = asyncio.Event()
+        FakeBrain.script = list(script)
+        self.make_due(task["id"])
+        started = FakeBrain.started
+        await runner.tick()
+        await self.until(lambda: FakeBrain.started == started + 1)
+        agent_service.answer_item(item["id"], "reply", "The blue list.")
+        FakeBrain.gate.set()
+        await self.settle(task["id"])
+
+    async def test_a_scheduled_run_that_reports_does_not_drop_a_waiting_answer(self):
+        task, item = await self.ask("Race report")
+        await self.answer_while_a_scheduled_run_holds_the_lock(task, item, [step("All fine.", "completed"), step("Used blue.", "completed")])
+        resumed = [r for r in self.runs_of(task["id"]) if r["trigger_type"] == "resume"]
+        self.assertEqual(len(resumed), 1, "the answered question still resumed, after the scheduled run")
+        self.assertIn("The blue list.", FakeBrain.prompts[-1])
+        self.assertIn("which list should I use", FakeBrain.prompts[-1])
+        self.assertNotIn("resume", task_service.get_task(task["id"])["routine"]["status"], "used once it succeeded")
+
+    async def test_a_scheduled_run_that_asks_again_does_not_replace_the_answered_question(self):
+        task, item = await self.ask("Race question")
+        again = step("New one.\nNeeds input: which colour?", "needs-input", detail="Colour?")
+        await self.answer_while_a_scheduled_run_holds_the_lock(task, item, [again, step("Used blue.", "completed")])
+        prompt = FakeBrain.prompts[-1]
+        self.assertIn("The blue list.", prompt)
+        self.assertIn("which list should I use", prompt)
+        self.assertNotIn("which colour", prompt, "the answer went with its own question")
+
+    async def test_a_transient_failure_in_the_resumed_run_retries_with_the_answer(self):
+        task, item = await self.ask("Race retry")
+        t0 = 1_900_000_000.0
+        FakeBrain.script = [RuntimeError("connection reset by peer")]
+        with patch.object(runner, "_now", lambda: t0):
+            agent_service.answer_item(item["id"], "reply", "The blue list.")
+            await self.settle(task["id"])
+        status = task_service.get_task(task["id"])["routine"]["status"]
+        self.assertTrue(status["retry"]["resume"], "the retry carries the answer")
+        self.assertEqual(status["resume"]["answer"], "The blue list.", "kept until a run succeeds")
+        FakeBrain.script = [step("Used blue.", "completed")]
+        with patch.object(runner, "_now", lambda: t0 + 30):
+            await self.tick(now=t0 + 30, task_id=task["id"])
+        self.assertIn("The blue list.", FakeBrain.prompts[-1])
+        self.assertNotIn("resume", task_service.get_task(task["id"])["routine"]["status"])
+
+    async def test_a_crash_during_the_resumed_run_requeues_it_with_the_answer(self):
+        task, item = await self.ask("Race crash")
+        FakeBrain.script = [RuntimeError("something odd")]
+        agent_service.answer_item(item["id"], "reply", "The blue list.")
+        await self.settle(task["id"])
+        status = task_service.get_task(task["id"])["routine"]["status"]
+        self.assertTrue(status["resume"].get("failed"), "a final failure spends the answer")
+        status["resume"].pop("failed")   # as if the process died before it could record that
+        status.pop("retry", None)
+        self.assertEqual(runner.recover([task_service.get_task(task["id"])]), 1)
+        self.assertTrue(status["retry"]["resume"])
+
+
+class RepeatedOwnerFailures(RoutineCase):
+    async def test_a_signed_out_routine_files_one_incident_not_one_a_run(self):
+        collected = []
+        events.subscribe(collected.append)
+        self.addCleanup(lambda: events._subscribers.remove(collected.append))
+        task = self.routine("Cycle", {"kind": "interval", "every_minutes": 5})
+        for _ in range(3):
+            self.make_due(task["id"])
+            FakeBrain.script = [RuntimeError("Please sign in again to continue")]
+            await self.tick(task_id=task["id"])
+        self.assertEqual(len([e for e in collected if e["type"] == "bot.turn.could_not_start"]), 1)
+        FakeBrain.script = []   # a good run clears the memory of it
+        self.make_due(task["id"])
+        await self.tick(task_id=task["id"])
+        self.make_due(task["id"])
+        FakeBrain.script = [RuntimeError("Please sign in again to continue")]
+        await self.tick(task_id=task["id"])
+        self.assertEqual(len([e for e in collected if e["type"] == "bot.turn.could_not_start"]), 2)
+
+    async def test_a_failure_part_way_says_which_step_and_a_start_failure_says_so(self):
+        collected = []
+        events.subscribe(collected.append)
+        self.addCleanup(lambda: events._subscribers.remove(collected.append))
+        mid = self.routine("Mid", {"kind": "interval", "every_minutes": 60})
+        self.make_due(mid["id"])
+        FakeBrain.script = [step("One."), step("Two."), RuntimeError("Please sign in again to continue")]
+        await self.tick(task_id=mid["id"])
+        said = [e["message"] for e in collected if e["type"] == "bot.turn.could_not_start"]
+        self.assertEqual(len(said), 1)
+        self.assertIn("stopped at step 3", said[0])
+        self.assertNotIn("could not start", said[0])
+        start = self.routine("Start", {"kind": "interval", "every_minutes": 60})
+        self.make_due(start["id"])
+        FakeBrain.script = [RuntimeError("Please sign in again to continue")]
+        await self.tick(task_id=start["id"])
+        said = [e["message"] for e in collected if e["type"] == "bot.turn.could_not_start"]
+        self.assertIn("could not start", said[-1])
+
+    async def test_the_real_incident_path_files_a_routine_failure(self):
+        collected = []
+        events.subscribe(collected.append)
+        self.addCleanup(lambda: events._subscribers.remove(collected.append))
+        task = self.routine("Real path", {"kind": "interval", "every_minutes": 60})
+        self.make_due(task["id"])
+        FakeBrain.script = [RuntimeError("something odd")]
+        await self.tick(task_id=task["id"])
+        failed = [e for e in collected if e["type"] == "routine.failed"]
+        with patch.object(bot_incidents, "_deliver", new=AsyncMock(side_effect=lambda row: row)), \
+                patch.object(bot_incidents, "drain", new=AsyncMock()):
+            bot_incidents.ingest_event(failed[0])
+            await asyncio.sleep(0.1)
+        rows = [r for r in bot_incidents.listing("local", self.bot["id"]) if r["kind"] == "routine-failed"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["thread_id"], failed[0]["session_id"])
 
 
 if __name__ == "__main__":

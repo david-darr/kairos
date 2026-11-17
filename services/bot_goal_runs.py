@@ -121,7 +121,8 @@ def begin(owner: str, sid: str, bot_id: str, payload: dict, generation: str, mes
 
 
 def begin_custom(owner: str, key: str, bot_id: str, goal_text: str, runner, *, emit=None, on_finish=None,
-                 tail_fn=None, instruction: str | None = None, max_steps: int | None = None) -> dict:
+                 tail_fn=None, instruction: str | None = None, max_steps: int | None = None,
+                 quiet: bool = False) -> dict:
     """A goal run by someone other than a bot's own thread (a room, or a routine). `key` names it in _RUNS;
     `runner` has settle(run), next_step(run, instruction), cancel(run) and optionally strip(run, visible) and
     `no_envelope`: the status to take when a reply has no readable control line (default: block the goal).
@@ -132,7 +133,7 @@ def begin_custom(owner: str, key: str, bot_id: str, goal_text: str, runner, *, e
            "started_at": now, "updated_at": now, "current_turn_id": None, "cancelled": False,
            "retried": False, "seen": {}, "run_ids": [], "message_id": None, "outcome": None,
            "instruction": instruction or goal_text, "runner": runner, "emit": emit, "on_finish": on_finish,
-           "tail_fn": tail_fn, "max_steps": max_steps}
+           "tail_fn": tail_fn, "max_steps": max_steps, "quiet": quiet}
     _RUNS[key] = run
     _frame(run, force=True)
     try:
@@ -195,6 +196,9 @@ def _finish(run: dict, status: str, detail: str) -> None:
                 extra={"display_only": True, "kind": "goal_digest", "digest": digest, "goal_root": run["root_id"]})
         except KeyError:
             pass  # the conversation was deleted while the goal ran
+    if run.get("quiet"):   # a routine's own run: its result is the routine's report, not a goal for the feed
+        _frame(run, force=True)
+        return
     events.emit("bot.goal_finished", f"Goal {status}", level="warn" if status in ("failed", "blocked") else "info",
                 agent_id=run["bot_id"], session_id=run["session_id"], owner=run["owner"],
                 root_id=run["root_id"], status=status, steps=run["turn"])

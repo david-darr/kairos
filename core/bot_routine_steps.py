@@ -20,6 +20,7 @@ from services import bot_goal_runs as goals
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_TIMEOUT_MINUTES = 20   # a stepped run with no limit of its own stops after this much active time
 MAX_STEPS = 8          # a routine runs unattended, so it gets a tighter cap than a chat goal (13)
 WORKED_CHARS = 3000    # what a run keeps of its own work, for a resume after the person answers
 
@@ -33,9 +34,11 @@ class StepRunner:
     """Runs each goal step as one more call on the routine's own model connection."""
     no_envelope = "completed"   # a reply with no control line is the run's final reply, not a stopped goal
 
-    def __init__(self, brain, task: dict, timeout_minutes, first_prompt: str, session_id: str | None = None):
+    def __init__(self, brain, task: dict, timeout_minutes, first_prompt: str, session_id: str | None = None,
+                 taint=False):
         self.brain, self.task, self.timeout, self.first_prompt = brain, task, timeout_minutes, first_prompt
         self.session_id = session_id
+        self.taint = taint      # outside content the run has met: the mark every later step starts with
         self.logged = 0         # how many finished steps the thread already shows
         self.replies: list[str] = []
         self.error: BaseException | None = None
@@ -65,7 +68,18 @@ class StepRunner:
         if run["cancelled"]:
             return "stopped", ""
         self._thread(run)
+        if self.replies:   # the first step's spend cap was checked at admission; every later step checks again
+            from services import bot_spend
+            try:
+                bot_spend.check(self.task["agent_id"])
+            except bot_spend.SpendCap as cap:
+                self.error, run["retried"] = cap, True
+                return "failed", None
         runner.start_finished()
+        # Each turn resets the brain's taint, so a run that has met outside content (its own prompt, or a tool read in
+        # an earlier step) carries the mark into every step, as a chat goal does through its session.
+        if self.taint and hasattr(self.brain, "pending_reference_taint"):
+            self.brain.pending_reference_taint = self.taint
         self.work = asyncio.ensure_future(task_scheduler.complete(self.brain, self._prompt(run), self.task, "goal"))
         try:
             reply = await runner._guarded(self.work, self.task["id"], self.timeout)
@@ -82,6 +96,9 @@ class StepRunner:
                 # rate limit or a sign-in problem is never tried again inside the run.
                 run["retried"] = True
             return "failed", None
+        met = getattr(self.brain, "turn_taint", None)
+        if met is not None and getattr(met, "tainted", False):
+            self.taint = met.reason
         visible, envelope = goals.parse(reply or "")
         self.replies.append(visible or (envelope or {}).get("detail") or "")
         self.error = None
@@ -102,13 +119,13 @@ class StepRunner:
 
 
 async def run_steps(task: dict, config: dict, brain, first_prompt: str, owner: str,
-                    session_id: str | None = None) -> dict:
+                    session_id: str | None = None, taint=False) -> dict:
     """Work the routine over several steps. Returns {reply, status, steps, worked}: `reply` is the run's final
     outcome as the routine reports it. A failed run raises the step's own error, so the routine's failure classes
     (retry, owner, final) apply exactly as they do to a single call."""
     from core import bot_routine_runner as runner
     key = f"routine:{task['id']}"
-    stepper = StepRunner(brain, task, config["timeout_minutes"], first_prompt, session_id)
+    stepper = StepRunner(brain, task, config["timeout_minutes"] or DEFAULT_TIMEOUT_MINUTES, first_prompt, session_id, taint)
     ended: dict = {}
 
     def on_finish(run, status, line, digest):
@@ -116,7 +133,7 @@ async def run_steps(task: dict, config: dict, brain, first_prompt: str, owner: s
 
     run = goals.begin_custom(owner, key, task["agent_id"], config["prompt"] or task["name"], stepper,
                              emit=lambda view: None, on_finish=on_finish, tail_fn=lambda: "",
-                             instruction=config["prompt"], max_steps=MAX_STEPS)
+                             instruction=config["prompt"], max_steps=MAX_STEPS, quiet=True)
     drive = run.get("task")
     if drive is None:
         raise RuntimeError("the routine could not start its steps")
@@ -131,7 +148,12 @@ async def run_steps(task: dict, config: dict, brain, first_prompt: str, owner: s
         goals._finish(run, "failed", "The routine ended without an outcome.")
         status = "failed"
     if status == "failed":
-        raise stepper.error or RuntimeError(detail or "The routine failed.")
+        error = stepper.error or RuntimeError(detail or "The routine failed.")
+        try:
+            error.stopped_at_step = len(stepper.replies) + 1   # which step it broke on, for the incident's words
+        except AttributeError:
+            pass
+        raise error
     if status == "stopped":
         raise RuntimeError("The routine was stopped.")
     reply = (stepper.replies[-1] if stepper.replies else "") or detail

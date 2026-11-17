@@ -635,7 +635,8 @@ def continue_after_reset(owner: str, bot_id: str, thread_id: str, endpoint_id: s
     spec = normalize_config({"name": name, "prompt": "Pick up where you left off in this conversation and finish "
                              "the work that was interrupted by the usage limit.",
                              "schedule": {"kind": "limit_reset", "endpoint_id": endpoint_id, "repeat": "once"},
-                             "source_thread_id": thread_id, "results_thread_id": thread_id, "continuity": True},
+                             "source_thread_id": thread_id, "results_thread_id": thread_id, "continuity": True,
+                             "multi_step": False},
                             owner=owner, bot_id=bot_id)
     return view(create(owner, bot_id, spec, origin_session_id=thread_id))
 

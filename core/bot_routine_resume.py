@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import time
+import uuid
 from typing import Optional
 
 from services.task_service import task_service
@@ -25,35 +26,71 @@ QUESTION_CHARS = 1500
 CONTEXT_CHARS = 3500
 
 
+def _holds_answer(resume: Optional[dict]) -> bool:
+    """An answer the person gave that no run has finished with yet."""
+    return bool(resume and resume.get("answer") and not resume.get("failed"))
+
+
 def remember(task: dict, run_id: Optional[str], session_id: Optional[str], destination: Optional[str], question: str,
              worked: str, steps: Optional[int]) -> None:
-    """Keep this run's context so the person's answer can continue it. One pending question per routine: a newer
-    run that asks replaces an older one, whose inbox item then answers as a plain reply."""
+    """Keep this run's context so the person's answer can continue it, but only when an inbox item exists to answer
+    (a question that went to a thread or a sink has nothing to resume from). One pending question per routine: a newer
+    run that asks replaces an older unanswered one, but never a state that already holds an answer, which a resumed
+    run is about to use; the newer question then answers as a plain reply."""
     from core import bot_routine_runner as runner
-    runner._status(task)["resume"] = {
+    from services.agent_service import agent_service
+    items = [i for i in agent_service._inbox if (i.get("resume") or {}).get("run_id") == run_id and run_id]
+    if not items:
+        return
+    status = runner._status(task)
+    if _holds_answer(status.get("resume")):
+        return
+    # The item knows where the run's conversation is, so the answer can still say what happened if the routine
+    # itself is gone by then.
+    for item in items:
+        item["resume"].update(session_id=session_id, destination=destination)
+    agent_service._save_inbox()
+    status["resume"] = {
         "run_id": run_id, "session_id": session_id, "destination": destination, "at": time.time(), "steps": steps,
         "question": (question or "")[:QUESTION_CHARS], "worked": (worked or "")[-CONTEXT_CHARS:]}
     task_service._save_tasks()
-    # The inbox item that carries the question knows where the run's conversation is, so the answer can still say
-    # what happened if the routine itself is gone by then.
-    from services.agent_service import agent_service
-    for item in agent_service._inbox:
-        if (item.get("resume") or {}).get("run_id") == run_id and run_id:
-            item["resume"].update(session_id=session_id, destination=destination)
-    agent_service._save_inbox()
+
+
+def used(task: dict, resume: Optional[dict]) -> None:
+    """A run that carried the person's answer finished: the answer is spent."""
+    if resume is None:
+        return
+    from core import bot_routine_runner as runner
+    status = runner._status(task)
+    held = status.get("resume")
+    if held is not None and held.get("answer_id") == resume.get("answer_id"):
+        status.pop("resume", None)
+        task_service._save_tasks()
+
+
+def superseded(task: dict) -> None:
+    """A later run finished without asking: an older question nobody answered can no longer resume anything.
+    An answer already given stays until its resumed run has used it."""
+    from core import bot_routine_runner as runner
+    status = runner._status(task)
+    if status.get("resume") is not None and not _holds_answer(status["resume"]):
+        status.pop("resume", None)
 
 
 def thread_for(resume: Optional[dict], run_id: Optional[str]) -> Optional[str]:
     """The conversation a resumed run continues, when it still exists: the answer is written into it first."""
     if not resume or not resume.get("session_id"):
         return None
+    first = not resume.get("noted")
     from core.session_manager import session_manager
     session = session_manager.get_session(resume["session_id"])
     if session is None:
         return None
     try:
         session_manager.set_thread(session["id"], routine_run_id=run_id)
-        session_manager.append_message(session["id"], "user", f"The person's answer: {resume.get('answer') or ''}")
+        if first:   # a retry of this run finds the answer already in the thread
+            session_manager.append_message(session["id"], "user", f"The person's answer: {resume.get('answer') or ''}")
+            resume["noted"] = True
     except KeyError:
         return None
     return session["id"]
@@ -101,7 +138,10 @@ def answered(item: dict, text: str) -> Optional[str]:
         task_service._save_tasks()
         _say(task["id"], resume, f"Not resumed: {reason}. It will see your answer on its next run.")
         return f"it did not carry on ({reason}); it will see your answer on its next run"
+    if _holds_answer(resume):
+        return "it already has an answer to carry on with"
     resume["answer"] = (text or "").strip()[:4000]
+    resume["answer_id"] = uuid.uuid4().hex
     task_service._save_tasks()
     try:
         runner._spawn(task, "resume")

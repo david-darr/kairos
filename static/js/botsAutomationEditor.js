@@ -249,7 +249,7 @@ function buildRoutineDialog({ draft, bots, editing, onSaved, opener }) {
   fields.results = field({ label: 'Post results to', control: results, name: 'resultsThreadId' });
   const startup = toggleRow('Also run when Kairos starts', state.draft.runOnStartup, on => set({ runOnStartup: on }));
   const continuity = toggleRow('Remember the last report', state.draft.continuity, on => set({ continuity: on }), 'The bot sees how the last run ended.');
-  const multiStep = toggleRow('Work in several steps', state.draft.multiStep, on => set({ multiStep: on }), 'It keeps going until the job is done, then reports once.');
+  const multiStep = toggleRow('Work in several steps', state.draft.multiStep, on => set({ multiStep: on }), 'Keeps going until the job is done, then reports once. Stops after 20 minutes unless you set a run limit.');
   const access = toggleRow('Read and draft only', state.draft.access === 'read-and-draft', on => set({ access: on ? 'read-and-draft' : 'normal' }), 'It cannot send or change anything.');
   const call = toggleRow('Show as a call on the calendar', state.draft.call, on => set({ call: on }), 'Calls can be stretched on the calendar.');
 

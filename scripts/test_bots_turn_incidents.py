@@ -97,6 +97,12 @@ class TurnEvents(unittest.IsolatedAsyncioTestCase):
         report = await self.filed("bot.turn.could_not_start")
         self.assertEqual(report.await_args.args[2], "could-not-start")
 
+    async def test_a_turn_chat_live_does_not_run_leaves_no_stale_refusal_behind(self):
+        with patch.object(chat_service, "_resolve_endpoint", return_value=None):
+            async for _ in chat_service.stream_message(self.sid, "hello", claimed=True):
+                pass
+        self.assertEqual(chat_service.START_REFUSED, {}, "only chat_live's own turns set the flag it clears")
+
     async def test_a_normal_turn_emits_neither(self):
         await self.h.send(self.sid, "hi [reply:fine]")
         await self.h.idle()

@@ -140,7 +140,7 @@ async def retry_thread(ident, *, user=None, chief_id=None, automatic=False):
         if bot_chat_service._reason(row["thread_id"], bot):
             raise HTTPException(409, "This conversation is working or queued")
         bucket = _bucket(data, row["thread_id"])
-        if row["kind"] != "failed" or row.get("retrying") or bucket["retries"] >= 2:
+        if row["kind"] not in (("failed", "stalled") if automatic else ("failed",)) or row.get("retrying") or bucket["retries"] >= 2:
             raise HTTPException(409, "This incident cannot be retried")
         if _snapshot(session) != row["snapshot"]:
             raise HTTPException(409, "The conversation changed since this report")
@@ -246,7 +246,7 @@ async def report(bot_id, thread_id, kind="failed", detail="", *, event_id=None):
         teams.save(_path(), data)
     if row["muted"]:
         return _patch(row["id"], delivery="muted")
-    if kind == "failed":
+    if kind in ("failed", "stalled"):   # a stalled turn was a failed one before it had its own kind: same automatic retry
         try:
             await retry_thread(row["id"], automatic=True)
         except (HTTPException, ValueError):
