@@ -351,7 +351,8 @@ async def _run_card(card: dict) -> None:
         if card.get("context") and hasattr(brain, "pending_reference_taint"):
             brain.pending_reference_taint = "context from another conversation"
         prompt = task_service.card_prompt(card)
-        if agent and task_service.card_has_dependency_result(card)                 and hasattr(brain, "pending_reference_taint") and not brain.pending_reference_taint:
+        if (agent and task_service.card_has_dependency_result(card)
+                and hasattr(brain, "pending_reference_taint") and not brain.pending_reference_taint):
             # Another card's result sits in this prompt: outside content, whatever wrote it.
             brain.pending_reference_taint = "result of another card"
         if agent:

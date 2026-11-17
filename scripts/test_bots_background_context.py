@@ -67,8 +67,11 @@ class Case(RoutineCase):
         self.addCleanup(patcher.stop)
 
     def card(self, prompt=OWNER_WORK, authored_by="person", **extra):
-        return task_service.create_task("Weekly summary", prompt, "card", status="ready", agent_id=self.bid,
-                                        authored_by=authored_by, **extra)
+        card = task_service.create_task("Weekly summary", prompt, "card", status="ready", agent_id=self.bid,
+                                        as_person=authored_by == "person", **extra)
+        if authored_by == "bot":
+            task_service._tasks[card["id"]]["authored_by"] = "bot"
+        return card
 
     async def run_card(self, **extra):
         card = self.card(**extra)
@@ -236,7 +239,7 @@ class BackgroundRunsFinishLikeAChatTurn(Case):
         self.assertEqual(self.pending(), {}, "what a bot scheduled is never handed to capture")
         mine = bot_routines.create_for_owner("local", self.bid, {
             "name": "Mine", "instructions": OWNER_WORK,
-            "schedule": {"kind": "daily", "time": "09:00", "time_zone": "UTC"}}, authored_by="person")
+            "schedule": {"kind": "daily", "time": "09:00", "time_zone": "UTC"}}, as_person=True)
         self.assertEqual(task_service.get_task(mine["id"])["authored_by"], "person")
         self.make_due(mine["id"])
         await self.tick(task_id=mine["id"])
@@ -314,7 +317,7 @@ class BackgroundRunsFinishLikeAChatTurn(Case):
         self.brain()
         task = bot_routines.create_for_owner("local", self.bid, {
             "name": "Watch", "instructions": OWNER_WORK, "continuity": True,
-            "schedule": {"kind": "daily", "time": "09:00", "time_zone": "UTC"}}, authored_by="person")
+            "schedule": {"kind": "daily", "time": "09:00", "time_zone": "UTC"}}, as_person=True)
         self.make_due(task["id"])
         await self.tick(task_id=task["id"])
         self.assertEqual(len(self.pending()), 1, "the first run has no outside text and is the person's own")
@@ -521,7 +524,7 @@ class ThePromptSaysHowToWorkAndWhatMayBeDone(Case):
         from core import memory_tools
         self.brain()
         goal = task_service.create_task("Daily sweep", OWNER_WORK, "interval", interval_seconds=3600,
-                                        agent_id=self.bid, authored_by="person")
+                                        agent_id=self.bid, as_person=True)
         memory_tools.update_task(goal["id"], enabled=False)
         memory_tools.update_task(goal["id"], enabled=True)
         self.assertEqual(task_service.get_task(goal["id"])["authored_by"], "person", "a toggle changes no words")
@@ -530,7 +533,7 @@ class ThePromptSaysHowToWorkAndWhatMayBeDone(Case):
         await task_scheduler._run_task(task_service.get_task(goal["id"]))
         self.assertEqual(self.pending(), {})
         self.assertNotIn(ctx.BACKGROUND_THREAD, bot_skill_review._state(self.bid)["threads"])
-        task_service.update_task(goal["id"], prompt=OWNER_WORK, authored_by="person")   # the person's own route
+        task_service.update_task(goal["id"], prompt=OWNER_WORK, as_person=True)   # the person's own route
         self.assertEqual(task_service.get_task(goal["id"])["authored_by"], "person")
 
     async def test_pausing_keeps_the_persons_authorship_and_undo_puts_it_back(self):
@@ -538,7 +541,7 @@ class ThePromptSaysHowToWorkAndWhatMayBeDone(Case):
         backend = changes.backend_for("routine")
         mine = bot_routines.create_for_owner("local", self.bid, {
             "name": "Mine", "instructions": OWNER_WORK,
-            "schedule": {"kind": "daily", "time": "09:00", "time_zone": "UTC"}}, authored_by="person")
+            "schedule": {"kind": "daily", "time": "09:00", "time_zone": "UTC"}}, as_person=True)
         task = task_service.get_task(mine["id"])
         backend.update("local", mine["id"], {"enabled": False}, bot_routines.revision_of(task), "a1")
         self.assertEqual(task_service.get_task(mine["id"])["authored_by"], "person")
@@ -552,6 +555,67 @@ class ThePromptSaysHowToWorkAndWhatMayBeDone(Case):
                        bot_routines.revision_of(task_service.get_task(mine["id"])), "a3")
         bot_routines.patch("local", True, mine["id"], {"instructions": "The person writes this"})
         self.assertEqual(task_service.get_task(mine["id"])["authored_by"], "person", "the person's edit")
+
+    async def test_a_tool_argument_can_never_make_a_bots_words_the_persons(self):
+        from core import tool_registry
+        goal = task_service.create_task("G", OWNER_WORK, "interval", interval_seconds=3600, agent_id=self.bid,
+                                        as_person=True)
+        ctx = tool_registry.ToolContext(session_id=None, is_admin=True, agent_id=self.bid)
+        for label, send in (
+                ("the handler", lambda args: tool_registry._update_task(args, ctx)),
+                ("tool_registry.call, which /tools/{name} and the Codex --args_json path both reach",
+                 lambda args: tool_registry.call("update_task", args, ctx, tool_registry.OPENAI))):
+            with self.subTest(label):
+                task_service.update_task(goal["id"], prompt=OWNER_WORK, as_person=True)
+                self.assertEqual(task_service.get_task(goal["id"])["authored_by"], "person")
+                for extra in ({"authored_by": "person"}, {"as_person": True}):
+                    result = await send({"task_id": goal["id"], "prompt": "bot words", **extra})
+                    self.assertIn("Updated task", str(result), label)
+                    task = task_service.get_task(goal["id"])
+                    self.assertEqual((task["prompt"], task["authored_by"]), ("bot words", "bot"), (label, extra))
+                    task_service.update_task(goal["id"], prompt=OWNER_WORK, as_person=True)
+        from core import memory_tools
+        memory_tools.update_task(goal["id"], prompt="more bot words", as_person=True, authored_by="person")
+        self.assertEqual(task_service.get_task(goal["id"])["authored_by"], "bot")
+
+    async def test_undoing_a_pause_does_not_hand_a_bots_words_back_to_the_person(self):
+        from services import bot_automation_changes as changes
+        backend = changes.backend_for("routine")
+        mine = bot_routines.create_for_owner("local", self.bid, {
+            "name": "Mine", "instructions": OWNER_WORK,
+            "schedule": {"kind": "daily", "time": "09:00", "time_zone": "UTC"}}, as_person=True)
+        rev = lambda: bot_routines.revision_of(task_service.get_task(mine["id"]))
+        backend.update("local", mine["id"], {"instructions": "bot words"}, rev(), "a1")
+        before = backend.snapshot(task_service.get_task(mine["id"]))
+        backend.update("local", mine["id"], {"enabled": False}, rev(), "a2")
+        backend.replace("local", mine["id"], before, rev(), "a2")
+        task = task_service.get_task(mine["id"])
+        self.assertEqual((task["prompt"], task["authored_by"]), ("bot words", "bot"))
+
+    async def test_a_cancelled_prefetch_leaves_nothing_and_memory_switches_change_the_stamp(self):
+        import asyncio
+        import time as clock
+        token = agent_service._current.set({"agent_id": self.bid, "card_id": "card-9", "task_id": None})
+        try:
+            original = agent_service._background_context
+
+            def slow(scope, work):
+                clock.sleep(0.3)
+                return original(scope, work)
+            with patch.object(agent_service, "_background_context", slow):
+                job = asyncio.ensure_future(agent_service.aprefetch_context(self.bid))
+                await asyncio.sleep(0.05)
+                job.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await job
+                await asyncio.sleep(0.5)
+            self.assertEqual(agent_service._prefetched, {})
+            self.assertEqual(agent_service._prefetch_dropped, set())
+        finally:
+            agent_service._current.reset(token)
+        before = ctx.notebook_stamp(self.bid)
+        agent_service._agents[self.bid]["memory_enabled"] = False
+        self.assertNotEqual(ctx.notebook_stamp(self.bid), before)
 
     async def test_a_card_carrying_another_cards_result_is_not_clean(self):
         import time as clock

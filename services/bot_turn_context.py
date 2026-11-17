@@ -564,7 +564,8 @@ def notebook_stamp(bot_id: str) -> str:
         topics = port.topics(bot_id)
     except Exception:
         return "unreadable"
-    return sha(repr(((index or {}).get("hash"), sorted((t["name"], t["bytes"]) for t in topics))))
+    return sha(repr((bot_flags(bot_id)["memory"], (index or {}).get("hash"),
+                     sorted((t["name"], t["bytes"]) for t in topics))))
 
 
 def apply(prepared: Optional[Prepared], text):

@@ -417,7 +417,7 @@ def _legacy_task_args(config: dict) -> dict:
 
 
 def create(owner: str, bot_id: str, spec: dict, *, application_id: Optional[str] = None,
-           origin_session_id: Optional[str] = None, authored_by: Optional[str] = None) -> dict:
+           origin_session_id: Optional[str] = None, as_person: bool = False) -> dict:
     """A new routine. `spec` is already normalized (normalize_config)."""
     from services.agent_service import agent_service
     if agent_service.get(bot_id) is None:
@@ -453,7 +453,7 @@ def create(owner: str, bot_id: str, spec: dict, *, application_id: Optional[str]
                 config["name"], config["prompt"], legacy["schedule_kind"], run_at=legacy["run_at"],
                 interval_seconds=legacy["interval_seconds"], run_time=legacy["run_time"], agent_id=bot_id,
                 report_when=config["report_when"], enabled=config["enabled"], owner_user=owner,
-                origin_session_id=origin_session_id, routine=routine, authored_by=authored_by,
+                origin_session_id=origin_session_id, routine=routine, as_person=as_person,
                 time_zone=config["schedule"].get("time_zone"), weekdays=config["schedule"].get("weekdays"))
         except ValueError as error:
             raise RoutineError(str(error))
@@ -471,11 +471,11 @@ def _reset_for(schedule: dict) -> Optional[float]:
 
 
 def create_for_owner(owner: str, bot_id: str, raw: dict, origin_session_id: Optional[str] = None,
-                     authored_by: Optional[str] = None) -> dict:
-    """authored_by="person" only from the person's own routine form; every other caller (Kip, setup, imports)
+                     as_person: bool = False) -> dict:
+    """as_person=True only from the person's own routine form; every other caller (Kip, setup, imports)
     leaves it off, and the routine's words are then not treated as the person's."""
     spec = normalize_config(raw, owner=owner, bot_id=bot_id)
-    return view(create(owner, bot_id, spec, origin_session_id=origin_session_id, authored_by=authored_by))
+    return view(create(owner, bot_id, spec, origin_session_id=origin_session_id, as_person=as_person))
 
 
 def _writable(owner: str, is_admin: bool, routine_id: str, expected_revision: Optional[str]) -> dict:
@@ -878,12 +878,13 @@ class AutomationBackend:
                 _check_once_enable(changes, task)
             except RoutineError as error:
                 self._refuse(error)
-            changed_words = "prompt" in changes and changes["prompt"] != task.get("prompt")
+            old_prompt = task.get("prompt")
+            changed_words = "prompt" in changes and changes["prompt"] != old_prompt
             _apply(task, changes)
             if changed_words:
                 # A bot changed what the routine says, so it is no longer only the person's words. A pause or any
                 # other toggle keeps whose words they are. Undo puts the earlier authorship back (replace).
-                task["authored_before"] = task.get("authored_by")
+                task["authored_before"] = {"by": task.get("authored_by"), "prompt": old_prompt}
                 task["authored_by"] = "bot"
             task["routine"].setdefault("status", {})["last_application_id"] = application_id
             task_service._save_tasks()
@@ -897,12 +898,14 @@ class AutomationBackend:
             if "schedule" in changes and changes["schedule"]:
                 changes["schedule"] = dict(changes["schedule"])
             _apply(task, changes, reset_next=True)
-            if "prompt" in changes and "authored_before" in task:
-                earlier = task.pop("authored_before")
-                if earlier is None:
+            saved = task.get("authored_before")
+            if "prompt" in changes and isinstance(saved, dict) and changes["prompt"] == saved.get("prompt"):
+                # The undo brought back the very words that authorship belonged to (and only then).
+                task.pop("authored_before", None)
+                if saved.get("by") is None:
                     task.pop("authored_by", None)
                 else:
-                    task["authored_by"] = earlier
+                    task["authored_by"] = saved["by"]
                 task_service._save_tasks()
             return task
 

@@ -155,7 +155,7 @@ async def create_task(body: CreateTaskRequest, user: str = Depends(require_user)
             body.name, body.prompt, body.schedule_kind, body.run_at, body.interval_seconds,
             deliver_to_channel=body.deliver_to_channel, run_time=body.run_time,
             depends_on=body.depends_on, status=body.status, endpoint_id=body.endpoint_id,
-            time_zone=body.time_zone, weekdays=body.weekdays, owner_user=user, authored_by="person",
+            time_zone=body.time_zone, weekdays=body.weekdays, owner_user=user, as_person=True,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -177,9 +177,8 @@ async def update_task(task_id: str, body: UpdateTaskRequest, user: str = Depends
         existing = task_service.get_task(task_id)
         if existing and existing.get("agent_id"):
             task_service.bind_owner(task_id, user)
-        if "prompt" in fields:
-            fields["authored_by"] = "person"   # the person's own edit of the instructions
-        return task_service.update_task(task_id, **fields)
+        # The person's own edit of the instructions (as_person is a keyword of its own, never part of fields).
+        return task_service.update_task(task_id, as_person=True, **fields)
     except KeyError:
         raise HTTPException(status_code=404, detail="task not found")
     except ValueError as e:

@@ -264,7 +264,10 @@ def create_task(name: str, prompt: str, schedule_kind: str, run_at: Optional[str
 
 
 def update_task(task_id: str, **fields) -> dict:
-    """Editable task fields, including time_zone and daily weekday rules."""
+    """Editable task fields, including time_zone and daily weekday rules. A bot-reachable path: it never speaks for
+    the person, so a prompt change here is the bot's words (as_person is not accepted)."""
+    fields.pop("as_person", None)
+    fields.pop("authored_by", None)
     return task_service.update_task(task_id, **fields)
 
 

@@ -198,7 +198,7 @@ class TaskService:
         origin_session_id: Optional[str] = None,
         owner_user: Optional[str] = None,
         routine: Optional[dict] = None,
-        authored_by: Optional[str] = None,
+        as_person: bool = False,
     ) -> dict:
         if routine is not None:
             # A routine's schedule is already validated and normalized by
@@ -305,8 +305,8 @@ class TaskService:
         # Who wrote the work: "person" only from a path the person used themselves (the tasks API, the bot's
         # Goals and Cards tabs, the routine form). Anything else, and every record made before this field, is not
         # the person's own words (services/bot_turn_context.py background_done reads it).
-        if authored_by is not None:
-            task["authored_by"] = authored_by
+        if as_person:
+            task["authored_by"] = "person"
         if routine is not None:
             task["routine"] = {k: v for k, v in routine.items() if k != "next_run_at"}
         self._tasks[task_id] = task
@@ -328,11 +328,11 @@ class TaskService:
         task["owner_user"] = user
         self._save_tasks()
 
-    def update_task(self, task_id: str, **fields) -> dict:
+    def update_task(self, task_id: str, *, as_person: bool = False, **fields) -> dict:
         """Change a task's editable fields. A change to the prompt is written by whoever called, so it drops the
-        task's "authored_by" to "bot" unless the caller is a person's own route and says authored_by="person"
-        (routes/task_routes.py). The `update_task` tool and every other bot-reachable path take the default."""
-        authored_by = fields.pop("authored_by", None)
+        task's "authored_by" to "bot" unless the caller is a person's own route and passes as_person=True
+        (routes/task_routes.py). That flag is a keyword of its own, never read from **fields, so no tool argument
+        can set it; "authored_by" in fields is not an editable field and is ignored."""
         task = self._tasks.get(task_id)
         if task is None:
             raise KeyError(f"no such task: {task_id}")
@@ -368,7 +368,7 @@ class TaskService:
             if key in fields:
                 task[key] = list(fields[key] or []) if key == "depends_on" else fields[key]
         if "prompt" in fields and fields["prompt"] != old_prompt:
-            task["authored_by"] = "person" if authored_by == "person" else "bot"
+            task["authored_by"] = "person" if as_person else "bot"
         if schedule_changed:
             for key in ("time_zone", "weekdays"):
                 if key in fields:

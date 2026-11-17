@@ -320,6 +320,7 @@ class AgentService:
         # an agent's card and goal can overlap, so its identity cannot be a
         # shared slot. No run context means an ordinary, unattached chat item.
         self._current = _CURRENT_WORK
+        self._prefetch_dropped: set = set()   # runs cancelled while their prefetch thread was still working
         self._prefetched: dict = {}   # (agent id, run key) -> (owner, notebook stamp, Prepared): see prefetch_context
         # The app runs one scheduler process (Agents 2.0, 2026-10-13).
         # Holds are process-local so a crash cannot strand one forever;
@@ -1138,12 +1139,22 @@ class AgentService:
         owner = task_scope.current_owner(agent_id) or owner_or_default(None) or SINGLE_USER
         scope = {"bot_id": agent_id, "owner": owner, "session_id": None}
         prepared = self._background_context(scope, "")
+        if key in self._prefetch_dropped:   # its run was cancelled while this ran: leave nothing behind
+            self._prefetch_dropped.discard(key)
+            return
         self._prefetched[key] = (owner, bot_turn_context.notebook_stamp(agent_id), prepared)
 
     async def aprefetch_context(self, agent_id: str) -> None:
         """prefetch_context off the event loop, for the run in progress. Call it right before run_prompt."""
         import asyncio
-        await asyncio.to_thread(self.prefetch_context, agent_id, self._run_key(agent_id))
+        key = self._run_key(agent_id)
+        self._prefetch_dropped.discard(key)
+        try:
+            await asyncio.to_thread(self.prefetch_context, agent_id, key)
+        except asyncio.CancelledError:
+            if self._prefetched.pop(key, None) is None and key is not None:
+                self._prefetch_dropped.add(key)
+            raise
 
     def notify(self, item: dict, skip_channel: Optional[str] = None) -> None:
         """A new inbox item: the activity feed always, the agent's channel
