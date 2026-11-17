@@ -438,6 +438,9 @@ async def wake_batches(now: float | None = None) -> None:
             _waking.discard(batch_id)
 
 
+BOOT = uuid.uuid4().hex  # a review_turn tag from an earlier process (a crash mid-turn) names another boot and is ignored
+
+
 async def _resume(req: dict, prompt: str, review: bool = False) -> str:
     """Run the requesting bot's continuation and return the reply THIS turn produced (never the thread's last message:
     a sibling's result may be posted into the same thread meanwhile)."""
@@ -459,7 +462,7 @@ async def _resume(req: dict, prompt: str, review: bool = False) -> str:
                 return await _resume_claimed(req, prompt)
             # Tag the thread while the review turn runs: a failed review turn is not a stuck conversation for the
             # incident desk to retry (services/bot_incidents.py _assigned reads this flag); review_pending decides.
-            session_manager.set_thread(session_id, review_turn=time.time())
+            session_manager.set_thread(session_id, review_turn={"boot": BOOT, "at": time.time()})
             try:
                 return await _resume_claimed(req, prompt, review=True)
             finally:
@@ -548,10 +551,11 @@ def schedule_question(item: dict) -> None:
 MAX_QUESTION_ROUNDS = 3
 
 
-def _question_rounds(card_id: str) -> int:
-    """How many of this card's questions the delegator has already been woken to answer."""
+def _question_rounds(card: dict) -> int:
+    """How many of this card's questions the delegator has been woken to answer in its current revision round."""
     return sum(1 for item in agent_service.inbox(status=None)
-               if item["kind"] == "question" and item.get("card_id") == card_id and item.get("bot_delivered_at"))
+               if item["kind"] == "question" and item.get("card_id") == card["id"] and item.get("bot_delivered_at")
+               and (item.get("delivery_round") or 0) == (card.get("revision") or 0))
 
 
 async def wake_questions() -> None:
@@ -562,7 +566,7 @@ async def wake_questions() -> None:
         req = requester(card) if card else None
         if not req or req.get("kind") != "bot" or item["id"] in _question_waking or item.get("escalated_item_id"):
             continue
-        if _question_rounds(card["id"]) >= MAX_QUESTION_ROUNDS:
+        if _question_rounds(card) >= MAX_QUESTION_ROUNDS:
             # A teammate that keeps asking on one card is not getting unstuck by the delegator: the person decides.
             answer_question(req["agent_id"], item["id"], escalate=True)
             continue
@@ -578,6 +582,7 @@ async def wake_questions() -> None:
                           "it to the person.\n" + wrap_untrusted("question from another bot",
                           item["title"] + "\n" + (item.get("body") or "")))
             item["bot_delivered_at"] = time.time()
+            item["delivery_round"] = card.get("revision") or 0
             agent_service._save_inbox()
         except Exception:
             import logging
@@ -716,6 +721,7 @@ def apply_verdict(aid: str, verdict: str, notes: str = "", token: tuple | None =
         assignments.update(aid, review=review, status="revising")
         text = bot_peers.provenance(node["requester"]["bot_id"], notes or "Please revise.", kind="Assigned by")
         card["revision"] = rounds + 1
+        card["revision_pending"] = True   # the next run is free of the daily slot; claim_next_card clears it
         card["attempts"] = 0
         task_service._comment(card, "feedback", "[Revision notes on your result, to address now. Check them against "
                               "\"Done when\" before you report again.]\n" + text, "bot")
@@ -769,38 +775,54 @@ def schedule_review() -> None:
         pass  # the scheduler's next pass also scans durable assignments
 
 
-_review_busy = False
+REVIEW_QUEUE_SECONDS = 4 * 3600   # a review that never got to start (a long queue) goes to the person after this
 REVIEW_RETRY_SECONDS = 60
+_review_flight: set[tuple] = set()      # (account, delegator) with a review turn in progress: one each, others run alongside
+_review_tasks: dict[str, "asyncio.Task"] = {}
 
 
 async def review_pending() -> None:
-    """The delegator's review turns, one at a time and from one pass only (a second pass returns at once; the running
-    one picks up anything queued meanwhile). Each turn uses the delegator's own thread, tools and approval level (the
-    same resume as a settled batch) and counts as a wake in the assignment budget, not as a daily run."""
-    global _review_busy
-    if _review_busy:
-        return
-    _review_busy = True
+    """The delegators' review turns: one at a time per delegator, different delegators (and accounts) side by side, so
+    one bot's turn stuck behind the person's chat holds nobody else. Each turn uses the delegator's own thread, tools
+    and approval level (the same resume as a settled batch) and counts as a wake in the assignment budget, not as a
+    daily run. A pass leaves any delegator that already has a turn going to that turn's own loop."""
+    from core import accounts, bot_assignments as assignments
+    account = accounts.effective_account()
+    now = time.time()
+    waiting = [n for n in assignments.tree(status="reviewing") if n["id"] not in _reviewing
+               and (n.get("review") or {}).get("retry_at", 0) <= now]
+    bots = {n["requester"]["bot_id"] for n in waiting if (account, n["requester"]["bot_id"]) not in _review_flight}
+    await asyncio.gather(*(_review_bot(account, bot) for bot in bots))
+
+
+async def _review_bot(account: str, bot_id: str) -> None:
+    from core import bot_assignments as assignments
+    _review_flight.add((account, bot_id))
     tried: set[str] = set()
     try:
-        from core import bot_assignments as assignments
         while True:
-            now = time.time()
-            node = next((n for n in assignments.tree(status="reviewing") if n["id"] not in tried and n["id"] not in _reviewing
-                         and (n.get("review") or {}).get("retry_at", 0) <= now), None)
+            node = next((n for n in assignments.tree(status="reviewing") if n["requester"]["bot_id"] == bot_id
+                         and n["id"] not in tried and n["id"] not in _reviewing
+                         and (n.get("review") or {}).get("retry_at", 0) <= time.time()), None)
             if node is None:
                 return
             tried.add(node["id"])
             _reviewing.add(node["id"])
+            work = asyncio.ensure_future(_review_one(node["id"]))
+            _review_tasks[node["id"]] = work
             try:
-                await _review_one(node["id"])
-            except Exception:
-                logging.getLogger(__name__).exception("could not review assignment %s", node["id"])
-                _review_failed(node["id"], "the review turn did not run")
+                await asyncio.wait({work})   # cancelling this pass cancels the turn; cancelling the turn does not cancel this
+            except asyncio.CancelledError:
+                work.cancel()
+                raise
             finally:
                 _reviewing.discard(node["id"])
+                _review_tasks.pop(node["id"], None)
+            if not work.cancelled() and work.exception() is not None:
+                logging.getLogger(__name__).error("could not review assignment %s", node["id"], exc_info=work.exception())
+                _review_failed(node["id"], "the review turn did not run")
     finally:
-        _review_busy = False
+        _review_flight.discard((account, bot_id))
 
 
 def _review_failed(aid: str, why: str, *, backoff: bool = False) -> None:
@@ -811,8 +833,10 @@ def _review_failed(aid: str, why: str, *, backoff: bool = False) -> None:
     if not node or node["status"] != "reviewing":
         return
     review = dict(node.get("review") or {})
+    review.pop("started_at", None)
     if backoff:
         review["retry_at"] = time.time() + REVIEW_RETRY_SECONDS
+        review.setdefault("first_refused_at", time.time())
         assignments.update(aid, review=review)
         return
     review["failures"] = int(review.get("failures") or 0) + 1
@@ -830,11 +854,15 @@ async def _review_one(aid: str) -> None:
     card = task_service.get_task(node.get("card_id"))
     if card is None:
         return
-    token = _token(node)
     req = node["requester"]
     if not assignments.consume_wake(node["root_id"]):
         escalate(aid, "The assignment tree used up its turn budget.")
         return
+    # The 30 minutes for this turn count from here, not from when it queued behind others.
+    started = dict(node.get("review") or {}, started_at=time.time())
+    started.pop("first_refused_at", None)
+    node = assignments.update(aid, review=started)
+    token = _token(node)
     from services.agent_service import AdmissionDenied
     try:
         reply = await _resume(dict(req), review_prompt(node, card), review=True)
@@ -850,12 +878,19 @@ async def _review_one(aid: str) -> None:
 
 
 def _stuck_reviews(now: float) -> None:
-    """A review not decided 30 minutes after it was queued ends with the person, whatever is in flight (a turn waiting
-    behind the person's own chat in that thread, say). If the Inbox cannot take it, it stays queued and retries."""
+    """A review turn running for 30 minutes (waiting behind the person's own chat in that thread, say), or refused to
+    start for 30 minutes, ends with the person, and the stuck turn is cancelled. A review only waiting in line is not at
+    fault: it goes to the person after the longer queue limit. If the Inbox cannot take it, it stays queued and retries."""
     from core import bot_assignments as assignments
     for node in assignments.tree(status="reviewing"):
-        if now - ((node.get("review") or {}).get("queued_at") or node["updated_at"]) > REVIEW_STALL_SECONDS:
-            escalate(node["id"], "Nobody reviewed it in 30 minutes.")
+        review = node.get("review") or {}
+        stuck = ((review.get("started_at") and now - review["started_at"] > REVIEW_STALL_SECONDS)
+                 or (review.get("first_refused_at") and now - review["first_refused_at"] > REVIEW_STALL_SECONDS)
+                 or now - (review.get("queued_at") or node["updated_at"]) > REVIEW_QUEUE_SECONDS)
+        if stuck and escalate(node["id"], "Nobody reviewed it in time."):
+            turn = _review_tasks.get(node["id"])
+            if turn is not None and not turn.done():
+                turn.cancel()
 
 
 def _assignment_changed(node):

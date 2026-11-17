@@ -110,6 +110,10 @@ class Base(unittest.TestCase):
     def node(self, card):
         return bot_assignments.get(card["assignment_id"])
 
+    def started(self, card, ago):
+        node = self.node(card)
+        bot_assignments.update(node["id"], review={**node["review"], "started_at": time.time() - ago})
+
     def review_with(self, *replies):
         """Run the delegator's review turn with canned replies, one per call."""
         queue = list(replies)
@@ -226,11 +230,20 @@ class ReviewTests(Base):
             asyncio.run(agent_handoff.wake_batches())
             resume.assert_awaited_once()
 
-    def test_a_review_that_nobody_finishes_is_escalated(self):
+    def test_a_review_turn_that_never_finishes_is_escalated(self):
         card = self.delegate()
         self.run_card(card)
-        asyncio.run(agent_handoff.wake_batches(now=time.time() + agent_handoff.REVIEW_STALL_SECONDS + 60))
+        self.started(card, agent_handoff.REVIEW_STALL_SECONDS + 60)
+        asyncio.run(agent_handoff.wake_batches())
         self.assertEqual(self.node(card)["status"], "escalated")
+
+    def test_a_review_only_waiting_in_line_is_not_escalated_at_30_minutes(self):
+        card = self.delegate()
+        self.run_card(card)
+        agent_handoff._stuck_reviews(time.time() + agent_handoff.REVIEW_STALL_SECONDS + 60)
+        self.assertEqual(self.node(card)["status"], "reviewing", "it never started: not the reviewer's fault")
+        agent_handoff._stuck_reviews(time.time() + agent_handoff.REVIEW_QUEUE_SECONDS + 60)
+        self.assertEqual(self.node(card)["status"], "escalated", "a much longer queue still ends with the person")
 
     def test_review_turns_come_out_of_the_assignment_wake_budget(self):
         card = self.delegate()
@@ -311,6 +324,81 @@ class VerdictSafetyTests(Base):
         self.assertEqual((node["status"], node["review"]["failures"]), ("reviewing", 1))
 
 
+class ReviewConcurrencyTests(Base):
+    def second_team(self):
+        boss = self.make("Boss Two")
+        peer = self.make("Peer Two")
+        agent_service.update(boss["id"], peers=[peer["id"]])
+        agent_service.update(peer["id"], peers=[boss["id"]])
+        thread = session_manager.create_session()["id"]
+        agent_service.make_agent_chat(thread, boss)
+        ctx = tool_registry.ToolContext(session_id=thread, agent_id=boss["id"], assignment_run_id="turn-2")
+        asyncio.run(tool_registry.call("coordinate_bots", {"bot_ids": [peer["id"]], "message": "Second job",
+                                                          "done_when": "Done properly"}, ctx, tool_registry.CLAUDE))
+        return boss, next(c for c in task_service.list_tasks() if c.get("agent_id") == peer["id"])
+
+    def test_two_delegators_review_in_parallel_and_a_stuck_one_blocks_nobody_and_is_cancelled(self):
+        first = self.delegate()
+        self.run_card(first)
+        boss2, second = self.second_team()
+        self.run_card(second)
+        started = []
+        cancelled = []
+
+        async def resume(req, prompt, review=False):
+            started.append(req["agent_id"])
+            if req["agent_id"] == self.boss["id"]:
+                try:
+                    await asyncio.sleep(3600)   # waiting behind the person's own chat in that thread
+                except asyncio.CancelledError:
+                    cancelled.append(True)
+                    raise
+            return "REVIEW: ACCEPT"
+
+        async def go():
+            run = asyncio.create_task(agent_handoff.review_pending())
+            for _ in range(100):
+                if self.node(second)["status"] == "completed":
+                    break
+                await asyncio.sleep(0.02)
+            self.assertEqual(self.node(second)["status"], "completed", "the other delegator was not held up")
+            self.assertEqual(self.node(first)["status"], "reviewing")
+            self.assertIn(self.boss["id"], started)
+            self.started(first, agent_handoff.REVIEW_STALL_SECONDS + 60)
+            agent_handoff._stuck_reviews(time.time())
+            await asyncio.wait_for(run, 5)
+        with patch.object(agent_handoff, "_resume", side_effect=resume):
+            asyncio.run(go())
+        self.assertEqual(self.node(first)["status"], "escalated")
+        self.assertEqual(cancelled, [True], "the stuck turn was cancelled cleanly")
+        self.assertFalse(agent_handoff._review_flight)
+        self.assertFalse(agent_handoff._review_tasks)
+
+    def test_another_accounts_busy_delegator_does_not_block_this_one(self):
+        card = self.delegate()
+        self.run_card(card)
+        agent_handoff._review_flight.add(("someoneelse", self.boss["id"]))
+        self.addCleanup(agent_handoff._review_flight.discard, ("someoneelse", self.boss["id"]))
+        self.review_with("REVIEW: ACCEPT")
+        self.assertEqual(self.node(card)["status"], "completed")
+
+    def test_a_delegator_with_a_turn_going_gets_no_second_one(self):
+        card = self.delegate()
+        self.run_card(card)
+        agent_handoff._review_flight.add((accounts.effective_account(), self.boss["id"]))
+        self.addCleanup(agent_handoff._review_flight.discard, (accounts.effective_account(), self.boss["id"]))
+        with patch.object(agent_handoff, "_resume", new_callable=AsyncMock) as resume:
+            asyncio.run(agent_handoff.review_pending())
+            resume.assert_not_awaited()
+
+    def test_a_flag_from_a_crashed_process_is_ignored_and_a_live_one_is_not(self):
+        from services import bot_incidents
+        session = {"id": "s", "thread": {"review_turn": {"boot": "an-earlier-process", "at": time.time()}}}
+        self.assertFalse(bot_incidents._assigned(session))
+        session["thread"]["review_turn"]["boot"] = agent_handoff.BOOT
+        self.assertTrue(bot_incidents._assigned(session))
+
+
 class StaleReviewTests(Base):
     def test_two_concurrent_passes_review_a_result_once(self):
         card = self.delegate()
@@ -355,7 +443,8 @@ class EscalationTests(Base):
         self.run_card(card)
         agent_handoff._reviewing.add(card["assignment_id"])
         self.addCleanup(agent_handoff._reviewing.discard, card["assignment_id"])
-        agent_handoff._stuck_reviews(time.time() + agent_handoff.REVIEW_STALL_SECONDS + 5)
+        self.started(card, agent_handoff.REVIEW_STALL_SECONDS + 5)
+        agent_handoff._stuck_reviews(time.time())
         self.assertEqual(self.node(card)["status"], "escalated")
 
     def test_it_is_not_escalated_when_the_person_could_not_be_told(self):
@@ -464,6 +553,21 @@ class RunCapTests(Base):
             with agent_service.run(self.peer["id"], card_id=fresh["id"]):
                 pass
 
+    def test_the_free_run_is_the_revision_alone_not_every_later_run(self):
+        card = self.delegate()
+        card = self.run_card(card)
+        self.review_with("REVIEW: REVISE\nMore")
+        card = self.run_card(card)                              # the revision: free
+        self.assertEqual(agent_service.runs_today(self.peer["id"]), 1)
+        self.assertNotIn("revision_pending", card)
+        task_service.set_card_status(card["id"], "ready")      # a retry after the revision
+        card = self.run_card(card)
+        self.assertEqual(agent_service.runs_today(self.peer["id"]), 2)
+        task_service.set_card_status(card["id"], "blocked")
+        task_service.set_card_status(card["id"], "ready")      # Blocked to Ready
+        card = self.run_card(card)
+        self.assertEqual(agent_service.runs_today(self.peer["id"]), 3)
+
     def test_retries_blocked_to_ready_and_reruns_after_an_answer_count_like_any_run(self):
         card = self.delegate()
         card = self.run_card(card)
@@ -488,6 +592,23 @@ class RunCapTests(Base):
             asyncio.run(agent_handoff.wake_questions())
             resume.assert_not_awaited()
         self.assertTrue(fourth.get("escalated_item_id"), "raised to the person instead of waking the delegator again")
+
+    def test_the_question_cap_starts_again_with_each_revision_round(self):
+        card = self.delegate()
+        card = self.run_card(card)
+        for n in range(3):
+            item = agent_service.add_item(self.peer["id"], "question", f"Q{n}")
+            item.update(card_id=card["id"], status="answered", bot_delivered_at=time.time(), delivery_round=0)
+        agent_service._save_inbox()
+        self.review_with("REVIEW: REVISE\nOne more thing")
+        fresh = agent_service.add_item(self.peer["id"], "question", "Clarify the source?")
+        fresh["card_id"] = card["id"]
+        agent_service._save_inbox()
+        with patch.object(agent_handoff, "_resume", new_callable=AsyncMock) as resume:
+            asyncio.run(agent_handoff.wake_questions())
+            resume.assert_awaited_once()
+        self.assertFalse(fresh.get("escalated_item_id"))
+        self.assertEqual(fresh.get("delivery_round"), 1)
 
     def test_every_review_turn_checks_the_spend_cap(self):
         with patch.object(bot_spend, "check") as check, agent_service.run(self.boss["id"], count_slot=False):

@@ -1070,7 +1070,7 @@ class AgentService:
         from services.task_service import task_service
         card = task_service.get_task(work_id) if work_id else None
         if (not card or card.get("agent_id") != agent_id or (card.get("requester") or {}).get("kind") != "bot"
-                or not card.get("revision")):
+                or not card.get("revision_pending")):
             return False
         midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         return any(r["task_id"] == work_id and not r.get("missed_reason") and r.get("outcome") not in ("queued", "running")
