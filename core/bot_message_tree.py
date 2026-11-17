@@ -23,6 +23,14 @@ def upgrade(session: dict) -> bool:
         if key not in thread:
             thread[key] = value
             changed = True
+    # A thread whose leaf is empty or names no saved message, while messages are saved, shows nothing: the page
+    # walks back from the leaf (ancestry). Point it at the newest message so the conversation shows again
+    # (2026-11-17, David: bots' chats came up blank). A broken parent chain is still refused by ancestry().
+    ids = {m.get("bot_message_id") for m in session.get("messages") or []}
+    if parent is not None and session.get("agent_id") and thread.get("active_leaf_id") not in ids:
+        thread["active_leaf_id"] = parent
+        thread["branch_revision"] = int(thread.get("branch_revision") or 0) + 1
+        changed = True
     # Old compactions referred to physical prefixes. Bind each to its boundary.
     for checkpoint in session.get("compactions") or []:
         if "folded_through_id" not in checkpoint:
