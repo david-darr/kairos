@@ -58,7 +58,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     await setAdvanced(false);
     await open(); await ready();
     ok(await js("document.querySelector('.bots-head-back').getAttribute('aria-label') === 'All bots'"), 'Back is labelled All bots');
-    ok(await js("document.querySelector('.bots-head-pill').textContent.includes(" + q(name) + ")"), 'the name card shows the bot');
+    ok(await js("document.querySelector('.bots-hero-name').textContent.includes(" + q(name) + ")"), 'the hero shows the bot');
     for (const tab of ['chat', 'work', 'routines', 'memory']) {
       await navigate('agents', { agentId: bot.id, agentTab: tab });
       await waitFor(`document.documentElement.dataset.botsAgent === ${q(bot.id)} && !!document.querySelector('.bots-composer-input')`);
@@ -78,12 +78,13 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     await setAdvanced(false);
     await waitFor("document.querySelector('.bots-composer').dataset.form === 'simple'");
 
-    // 4. Conversations: the list sits in a popover from the header and names the conversation.
-    await click('.bots-head-convos');
+    // 4. Conversations: the list is a column beside the chat (2026-11-17), names the conversation and collapses from its button.
     await waitFor("!document.querySelector('#bots-convos').hidden");
     ok(await js(`!!document.querySelector('#bots-convos [data-session="${sid}"]')`), 'the conversation list names this conversation');
-    await pressEscape();
+    await click('.bots-head-convos');
     await waitFor("document.querySelector('#bots-convos').hidden");
+    await click('.bots-head-convos');
+    await waitFor("!document.querySelector('#bots-convos').hidden");
 
     // 5. The panel shows the routine and its cadence, and Escape on a nested dialog leaves the panel open.
     await setAdvanced(true);
@@ -127,12 +128,14 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     await setAdvanced(false);
     win.setContentSize(390, 844);
     await open(); await ready();
-    await waitFor("document.getAnimations().filter(a => a.effect?.target?.closest?.('.bots-shell-header') && !a.effect.target.closest('kairos-mascot')).length === 0");
-    ok(await js("(() => { const p = document.querySelector('.bots-head-pill').getBoundingClientRect(), b = document.querySelector('.bots-head-back').getBoundingClientRect(), c = document.querySelector('.bots-head-convos').getBoundingClientRect(); return p.height >= 43.5 && b.width >= 43.5 && b.height >= 43.5 && b.right <= p.left + 12 && c.right <= innerWidth && p.right <= c.left; })()"), 'Back, the name card and Conversations are 44 px targets in one row');
+    await waitFor("document.getAnimations().filter(a => a.effect?.target?.closest?.('.bots-topbar') && !a.effect.target.closest('kairos-mascot')).length === 0");
+    ok(await js("(() => { const m = document.querySelector('.bots-hero-more').getBoundingClientRect(), b = document.querySelector('.bots-head-back').getBoundingClientRect(), c = document.querySelector('.bots-head-convos').getBoundingClientRect(); return m.height >= 43.5 && b.width >= 43.5 && b.height >= 43.5 && m.right <= innerWidth && c.height >= 43.5 && c.right <= innerWidth; })()"), 'Back, More and Conversations are 44 px targets');
     ok(await js("[...document.querySelectorAll('.bots-composer button')].filter(b => b.getClientRects().length).every(b => { const r = b.getBoundingClientRect(); return r.width >= 43.5 && r.height >= 43.5; })"), 'composer buttons are 44 px targets');
     ok(await js("(() => { const u = document.querySelector('.bots-msg.user .bots-msg-bubble').getBoundingClientRect(); return u.right > innerWidth / 2 && u.right <= innerWidth; })()"), 'user messages sit on the right and inside the window');
     await capture('bots-phone-conversation');
-    await click('.bots-head-pill');
+    await click('.bots-hero-more');
+    await waitFor("!!document.querySelector('.bots-menu .bots-menu-row')");
+    await js("[...document.querySelectorAll('.bots-menu .bots-menu-row')].find(n => n.textContent.includes('All settings')).click()");
     await waitFor("!!document.querySelector('#bots-panel')");
     await delay(400);
     ok(await js("(() => { const r = document.querySelector('#bots-panel').getBoundingClientRect(); return r.width >= innerWidth - 2 && r.top >= 0; })()"), 'the phone panel fills the screen from the top');

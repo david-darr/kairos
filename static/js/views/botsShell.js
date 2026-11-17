@@ -1,27 +1,40 @@
-// One bot's page (Agents 3.0 Phase 0 unit U3, Phase 1 unit U3). Options: agentId, sessionId,
-// messageId (a message to land on), panel (a section id, or true), panelPage, panelCard.
+// One bot's page (Agents 3.0 Phase 0 unit U3, Phase 1 unit U3; laid out again in round 2, 2026-11-17 to match the desktop mock's
+// "Bot" boards). Options: agentId, sessionId, messageId (a message to land on), panel (a section id, or true), panelPage, panelCard.
 //
-// The header is the Simple pill from OMB 3.5: a 24 px live Kip, the bot's name and
-// "> thread title" when away from the main thread; pressing it opens or closes the
-// bot panel. Below it is the conversation, mountBotsChat (botsChat.js): streaming,
-// drafts, queue, branches, search. The conversation list is a popover from the
-// header's Conversations button; it lists this bot's sessions and opens one at a time.
+// The page is a hero (the bot's face large, its name in the display serif, one meta line "role · model · approval", and round glass Call
+// and More buttons) over ONE glass switch with four sections:
+//   Chat      the bot's conversation (botsChat.js: streaming, drafts, queue, branches, search) beside a column of its threads
+//   Inbox     what it needs from you, what it is working on, what it finished (botsPageInbox.js)
+//   Routines  its routines, a side sheet with their run history, a month (botsPageRoutines.js)
+//   Access    approvals, model, spend, channels, outward actions, connections, and a row for every other settings page (botsPageAccess.js)
+// Sections slide 40px from the side you moved toward and fade on the snappy spring. The face arrives from the card or row you pressed
+// (botsFaceZoom.js).
 //
-// The panel itself is drawn by botsPanelHost.js, which loads U4's botsPanel.js.
+// The bot panel (botsPanelHost.js, botsPanel.js) is still the home of every setting; the Access rows and the More menu open it on a section.
 import { api, confirmDialog, toast } from '../api.js';
 import { mountBotsChat } from '../botsChat.js';
 import { botKip, stateForBot } from '../botsKip.js';
 import { botStatus, botStatusLine } from '../botStatus.js';
+import { agentAvatar } from '../agentAvatar.js';
 import { loadBotsCss, withBotColor, applyBotsInterface } from '../botsUi.js';
 import { icon } from '../botsIcons.js';
 import { visibleBots } from '../botsRail.js';
-import { openNewBot, openBotSettings, closeBotSettings, toggleBotSettings, onBotPanelChange, botPanelState } from '../botsPanelHost.js';
+import { openNewBot, openBotSettings, closeBotSettings, onBotPanelChange, botPanelState } from '../botsPanelHost.js';
+import { GlassSwitch, reducedMotion } from '../botsPageParts.js';
+import { playFaceZoom } from '../botsFaceZoom.js';
 import * as chatStream from '../chatStream.js';
 
 const SHELL_CSS = '/static/css/bots-shell.css';
+const PAGE_CSS = '/static/css/bots-page.css';
 const LAST_BOT = 'kairos:bots-last-bot';
 const LAST_THREAD = 'jarvis:agent-chat:';
+const CONVOS_KEY = 'kairos:bots-convos-open';
 const POLL_MS = 10000;
+const SECTIONS = ['chat', 'inbox', 'routines', 'access'];
+const SECTION_LABELS = { chat: 'Chat', inbox: 'Inbox', routines: 'Routines', access: 'Access' };
+// The approval level in the words the meta line and the switch use.
+export const APPROVAL_WORDS = { ask: 'Ask first', edits: 'Edits allowed', auto: 'Auto', full: 'Just do it', custom: 'Custom' };
+const COLLAPSE_MS = 420;
 
 function h(tag, attrs = {}, children = []) {
   const node = document.createElement(tag);
@@ -39,6 +52,9 @@ const remembered = () => { try { return localStorage.getItem(LAST_BOT) || ''; } 
 const remember = id => { try { localStorage.setItem(LAST_BOT, id); } catch { /* Device storage is optional. */ } };
 const lastThread = botId => { try { return localStorage.getItem(LAST_THREAD + botId) || ''; } catch { return ''; } };
 const rememberThread = (botId, id) => { try { id ? localStorage.setItem(LAST_THREAD + botId, id) : localStorage.removeItem(LAST_THREAD + botId); } catch { /* Device storage is optional. */ } };
+const storedConvos = () => { try { return localStorage.getItem(CONVOS_KEY); } catch { return null; } };
+const storeConvos = open => { try { localStorage.setItem(CONVOS_KEY, open ? '1' : '0'); } catch { /* Device storage is optional. */ } };
+const phone = () => typeof matchMedia === 'function' && matchMedia('(max-width: 768px)').matches;
 
 // The conversation that is open, for the navigation layer: land on a message, or insert text into the composer.
 let active = null;
@@ -55,7 +71,7 @@ function message(container, text, actions = []) {
 const button = (label, onClick, primary = false) => h('button', { type: 'button', class: `bots-btn${primary ? ' primary' : ''}`, text: label, onclick: onClick });
 
 export async function render(container, tabId, options = {}) {
-  await loadBotsCss(SHELL_CSS);
+  await Promise.all([loadBotsCss(SHELL_CSS), loadBotsCss(PAGE_CSS)]);
   applyBotsInterface();
   let agentId = options.agentId || '';
   if (!agentId) {
@@ -77,66 +93,139 @@ export async function render(container, tabId, options = {}) {
   remember(agent.id);
 
   container.classList.add('bots-shell-view');
-  let disposed = false, mainId = '', kipState = '';
+  let disposed = false, mainId = '', kipState = '', models = [], approval = '';
+  let threads = [], currentId = '', needsCount = 0, sectionNow = 'chat';
+  const threadIds = () => new Set(threads.map(item => item.id));
   const offs = [];
 
-  // -- Header ----------------------------------------------------------------------
-  const kip = botKip(agent, { size: 24, state: 'idle', beat: 'arrive' });
-  const nameEl = h('span', { class: 'bots-head-name', text: agent.name });
-  const threadEl = h('span', { class: 'bots-head-thread', hidden: true });
-  const roleEl = h('span', { class: 'bots-head-role', text: agent.role || '' });
-  const pill = h('button', { type: 'button', class: 'bots-head-pill', 'aria-expanded': 'false', 'aria-controls': 'bots-panel', 'aria-haspopup': 'dialog',
-    title: 'Settings and details' }, [kip, nameEl, threadEl, roleEl, icon('chevron-down', { size: 14 })]);
-  pill.addEventListener('click', () => toggleBotSettings(agent.id, pill));
-  const statusEl = h('span', { class: 'bots-head-status', 'aria-live': 'polite' });
-  const back = h('button', { type: 'button', class: 'bots-head-back', 'aria-label': 'All bots', title: 'All bots', onclick: () => go('botsHome') }, [icon('arrow-left', { size: 18 })]);
-  const convoButton = h('button', { type: 'button', class: 'bots-icon-btn bots-head-convos', 'aria-label': 'Conversations', title: 'Conversations',
-    'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': 'bots-convos' }, [icon('messages-square', { size: 18 })]);
-  // The workbench (Phase 6): the bot's computer, browser, data and files, opened beside the conversation.
-  const monitorButton = h('button', { type: 'button', class: 'bots-icon-btn bots-monitor', 'aria-label': 'Computer', title: 'Computer',
-    'aria-haspopup': 'dialog' }, [icon('monitor', { size: 18 })]);
-  monitorButton.addEventListener('click', () => import('../botsWorkbenchHost.js')
-    .then(m => m.openWorkbench(agent.id, { threadId: currentId, tab: 'computer', opener: monitorButton }))
-    .catch(problem => toast(problem.message || 'The workbench could not open.', 'error')));
-  const header = h('header', { class: 'bots-shell-header' }, [back, pill, statusEl, h('span', { class: 'bots-head-fill' }), monitorButton, convoButton]);
+  // -- Top row: back, Call, More ----------------------------------------------------------------
+  const back = h('button', { type: 'button', class: 'bots-glass-btn bots-head-back rd-press rd-press-round', 'aria-label': 'All bots', title: 'All bots', onclick: () => go('botsHome') }, [icon('arrow-left', { size: 18 })]);
+  const callButton = h('button', { type: 'button', class: 'bots-glass-btn bots-hero-call rd-press rd-press-round', 'aria-label': `Call ${agent.name}`, title: 'Call', disabled: true }, [icon('phone', { size: 18 })]);
+  const moreButton = h('button', { type: 'button', class: 'bots-glass-btn bots-hero-more rd-press rd-press-round', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu' }, [icon('ellipsis', { size: 18 })]);
+  const topbar = h('div', { class: 'bots-topbar' }, [back, h('span', { class: 'bots-head-fill' }), callButton, moreButton]);
 
-  // -- Conversations popover ---------------------------------------------------------------------
-  const convos = h('div', { id: 'bots-convos', class: 'bots-convos', role: 'dialog', 'aria-label': `Conversations with ${agent.name}`, hidden: true });
-  const convoList = h('div', { class: 'bots-convo-list', role: 'list', 'aria-label': `Chats with ${agent.name}` });
-  const newConvo = h('button', { type: 'button', class: 'bots-btn bots-convo-new', text: 'New conversation' });
-  convos.append(h('div', { class: 'bots-convo-head' }, [h('h3', { text: 'Conversations' }), newConvo]), convoList);
-  // 2026-11-17: closing plays an exit (fade and 16px, 200ms; bots-shell.css [data-closing]) before the popover is hidden.
-  // convosOpen is the real state while that exit runs, so a click during it opens again instead of closing twice.
-  let convosOpen = false, convosTimer = 0;
-  const setConvos = open => {
-    clearTimeout(convosTimer); convos.removeAttribute('data-closing');
-    convosOpen = open; convoButton.setAttribute('aria-expanded', String(open));
-    if (open) { convos.hidden = false; (convos.querySelector('.bots-convo-item.active .bots-convo-open, .bots-convo-open, .bots-convo-new') || convos).focus?.(); }
-    else if (convos.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) convos.hidden = true;
-    else { convos.dataset.closing = ''; convosTimer = setTimeout(() => { convos.hidden = true; convos.removeAttribute('data-closing'); }, 200); }
+  // -- Hero ---------------------------------------------------------------------------------------------
+  const faceBox = h('div', { class: 'bots-hero-face' });
+  let kip = null, faceKey = '';
+  const paintFace = () => {
+    const key = JSON.stringify([agent.avatar, agent.avatar_image, agent.color, agent.id]);
+    if (key === faceKey) return;
+    faceKey = key;
+    if (agent.avatar_image) { kip = null; faceBox.replaceChildren(agentAvatar(agent, 104)); return; }
+    kip = botKip(agent, { size: 104, state: kipState || 'idle', beat: 'arrive' });
+    faceBox.replaceChildren(kip);
   };
-  convoButton.addEventListener('click', () => { const open = !convosOpen; setConvos(open); if (!open) convoButton.focus(); });
+  const nameEl = h('h1', { class: 'bots-hero-name bots-head-name', text: agent.name });
+  const metaEl = h('div', { class: 'bots-hero-meta' });
+  const statusEl = h('div', { class: 'bots-head-status', 'aria-live': 'polite' });
+  const modelLabel = () => {
+    const found = models.find(model => model.id === agent.endpoint_id);
+    return [found?.name || (agent.endpoint_id ? '' : 'Default model'), agent.model_override].filter(Boolean).join(' ');
+  };
+  const paintMeta = () => {
+    const parts = [agent.role, modelLabel(), approval ? APPROVAL_WORDS[approval] || approval : ''].filter(Boolean);
+    metaEl.textContent = parts.join(' · ');
+    nameEl.textContent = agent.name;
+  };
+  const sectionSwitch = GlassSwitch({ kind: 'tabs', label: `${agent.name} sections`, value: 'chat', className: 'bots-sections-switch',
+    options: SECTIONS.map(id => ({ value: id, label: SECTION_LABELS[id], id: `bots-sec-tab-${id}`, controls: `bots-sec-${id}` })),
+    onChange: (value, move) => showSection(value, move) });
+  const hero = h('div', { class: 'bots-hero' }, [faceBox, h('div', { class: 'bots-hero-id' }, [nameEl, metaEl, statusEl]), h('div', { class: 'bots-hero-switch rd-arrive', style: '--i:1' }, [sectionSwitch])]);
+
+  // -- Chat section: a column of threads and the conversation ----------------------------------------------
+  const threadEl = h('span', { class: 'bots-head-thread', hidden: true });
+  const convoButton = h('button', { type: 'button', class: 'bots-chip-btn bots-head-convos rd-press', 'aria-label': 'Conversations', title: 'Show or hide conversations',
+    'aria-expanded': 'true', 'aria-controls': 'bots-convos' }, [icon('messages-square', { size: 14 }), h('span', { class: 'bots-convos-label', text: 'Chats' }), h('span', { class: 'bots-convos-count', text: '' }), h('span', { class: 'bots-convos-chev' }, [icon('chevron-right', { size: 13 })])]);
+  const convos = h('aside', { id: 'bots-convos', class: 'bots-convos', 'aria-label': `Conversations with ${agent.name}` });
+  const convoList = h('div', { class: 'bots-convo-list', role: 'list', 'aria-label': `Chats with ${agent.name}` });
+  const newConvo = h('button', { type: 'button', class: 'bots-btn primary bots-convo-new rd-press' }, [icon('plus', { size: 15 }), 'New chat']);
+  convos.append(newConvo, convoList);
+  const chatHost = h('div', { class: 'bots-chat-host' });
+  const convoCard = h('div', { class: 'bots-convo-card' }, [h('div', { class: 'bots-convo-top' }, [convoButton, threadEl]), chatHost]);
+  const chatGrid = h('div', { class: 'bots-chatgrid' }, [convos, convoCard]);
+  // 2026-11-17: the conversations are a column that collapses on the snappy spring (they were a popover from a header button). Open by
+  // default on a wide window, remembered per device; on a phone they open over the chat and start closed.
+  let convosOpen = phone() ? false : storedConvos() !== '0', convosTimer = 0;
+  const setConvos = (open, { focus = false, remember: keep = true } = {}) => {
+    clearTimeout(convosTimer);
+    convosOpen = open; convoButton.setAttribute('aria-expanded', String(open));
+    if (keep && !phone()) storeConvos(open);
+    if (open) {
+      convos.hidden = false; convos.inert = false;
+      void convos.offsetWidth;
+      chatGrid.classList.remove('is-collapsed');
+      if (focus) (convos.querySelector('.bots-convo-item.active .bots-convo-open, .bots-convo-open, .bots-convo-new') || convos).focus?.();
+    } else {
+      chatGrid.classList.add('is-collapsed'); convos.inert = true;
+      if (convos.hidden || reducedMotion()) convos.hidden = true;
+      else convosTimer = setTimeout(() => { convos.hidden = true; }, COLLAPSE_MS);
+    }
+  };
+  convos.hidden = !convosOpen; convos.inert = !convosOpen; chatGrid.classList.toggle('is-collapsed', !convosOpen);
+  convoButton.addEventListener('click', () => { const open = !convosOpen; setConvos(open, { focus: open }); if (!open) convoButton.focus(); });
   const onKey = event => {
-    if (event.key !== 'Escape' || !convosOpen) return;
+    if (event.key !== 'Escape' || !convosOpen || event.defaultPrevented) return;
+    // The column is part of the page: Escape closes it only from inside it, or when it is a sheet over the chat (a phone).
+    if (!(convos.contains(document.activeElement) || (phone() && sectionNow === 'chat'))) return;
     event.preventDefault(); setConvos(false); convoButton.focus();
   };
-  const onPointer = event => { if (convosOpen && !convos.contains(event.target) && !convoButton.contains(event.target)) setConvos(false); };
+  const onPointer = event => { if (phone() && convosOpen && !convos.contains(event.target) && !convoButton.contains(event.target)) setConvos(false, { remember: false }); };
   document.addEventListener('keydown', onKey);
   document.addEventListener('pointerdown', onPointer, true);
   offs.push(() => { clearTimeout(convosTimer); document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onPointer, true); });
 
-  const chatHost = h('div', { class: 'bots-chat-host' });
-  const main = h('div', { class: 'bots-shell-main' }, [header, convos, chatHost]);
-  // The front desk brings its own header (botsFrontDesk.js), so the bot header steps aside for it.
-  const shell = h('div', { class: agent.builtin === 'front_desk' ? 'bots-shell is-frontdesk' : 'bots-shell', 'data-agent-id': agent.id, 'data-bot-name': agent.name }, [main]);
+  // -- The four sections ----------------------------------------------------------------------------------
+  const secNodes = Object.fromEntries(SECTIONS.map(id => [id, h('section', { id: `bots-sec-${id}`, class: `bots-sec bots-sec-${id}`, role: 'tabpanel', 'aria-labelledby': `bots-sec-tab-${id}`, 'data-sec': id })]));
+  secNodes.chat.append(chatGrid);
+  // No entrance on the wrapper: the chat inside it is measured by the call pill and the composer, and the cards in the other sections rise on their own.
+  const secWrap = h('div', { class: 'bots-secwrap' }, SECTIONS.map(id => secNodes[id]));
+  const page = h('div', { class: 'bots-page' }, [topbar, hero, secWrap]);
+  const main = h('div', { class: 'bots-shell-main' }, [page]);
+  // The front desk brings its own header (botsFrontDesk.js), so the bot's page steps aside for it.
+  const shell = h('div', { class: agent.builtin === 'front_desk' ? 'bots-shell is-frontdesk' : 'bots-shell', 'data-agent-id': agent.id, 'data-bot-name': agent.name, 'data-section': 'chat' }, [main]);
   withBotColor(shell, agent.color);
   container.replaceChildren(shell);
   document.documentElement.dataset.botsAgent = agent.id;
   document.dispatchEvent(new CustomEvent('kairos:bots-selected', { detail: { agentId: agent.id } }));
+  const mounted = {};
+  for (const id of SECTIONS) { if (id !== 'chat') { secNodes[id].inert = true; } }
+  secNodes.chat.classList.add('is-on');
 
-  // -- State: the Kip pose, the status line, the thread title --------------------------
-  let threads = [], currentId = '';
-  const threadIds = () => new Set(threads.map(item => item.id));
+  const mountSection = async id => {
+    if (mounted[id] || disposed) return;
+    if (id === 'inbox') {
+      const { mountInbox } = await import('../botsPageInbox.js');
+      if (disposed || mounted.inbox) return;
+      mounted.inbox = mountInbox(secNodes.inbox, { agent: () => agent, threadIds, threadTitle: sid => threads.find(t => t.id === sid)?.title,
+        onCount: n => { needsCount = n; paintBadge(); } });
+    } else if (id === 'routines') {
+      const { mountRoutines } = await import('../botsPageRoutines.js');
+      if (disposed || mounted.routines) return;
+      mounted.routines = mountRoutines(secNodes.routines, { agent: () => agent });
+    } else if (id === 'access') {
+      const { mountAccess } = await import('../botsPageAccess.js');
+      if (disposed || mounted.access) return;
+      mounted.access = mountAccess(secNodes.access, { agent: () => agent, onChanged: () => { document.dispatchEvent(new CustomEvent('jarvis:agents-changed', { detail: { agentId: agent.id, source: 'access' } })); readApproval(); reread(); } });
+    }
+  };
+  // Move to a section. The incoming one slides 40px in from the side you moved toward and fades; the outgoing one goes the other way.
+  function showSection(next, move = null) {
+    if (next === sectionNow || !secNodes[next]) { if (next !== sectionNow) sectionSwitch.select(sectionNow); return; }
+    const dir = (move ? move.to >= move.from : SECTIONS.indexOf(next) >= SECTIONS.indexOf(sectionNow)) ? 1 : -1;
+    const from = secNodes[sectionNow], to = secNodes[next];
+    from.style.setProperty('--from', `${-dir * 40}px`); from.classList.remove('is-on'); from.inert = true;
+    to.style.setProperty('--from', `${dir * 40}px`); to.classList.remove('is-on'); void to.offsetWidth; to.classList.add('is-on'); to.inert = false;
+    sectionNow = next; shell.dataset.section = next;
+    sectionSwitch.select(next);
+    mountSection(next);
+    if (next === 'inbox') mounted.inbox?.redraw?.();
+  }
+  // The inbox is mounted from the start (its count is on the switch); Routines and Access open on first use.
+  // The bot's own count includes questions and approvals waiting in its chats, so it can be higher than the inbox rows alone.
+  function paintBadge() { sectionSwitch.setBadge('inbox', Math.max(needsCount, Number(agent.needs_you) || 0)); }
+  mountSection('inbox').then(paintBadge);
+
+  // -- State: the Kip pose, the status line, the thread title -----------------------------------------------------
   const paintState = () => {
     if (disposed) return;
     const ids = threadIds();
@@ -144,11 +233,12 @@ export async function render(container, tabId, options = {}) {
     const status = botStatus(agent, [], live);
     const line = botStatusLine(agent, [], live);
     const next = stateForBot(agent, { status: line.state === 'off' ? 'off' : status, live });
-    statusEl.textContent = line.text; statusEl.dataset.state = line.state;
+    statusEl.replaceChildren(h('span', { class: `rd-pulse-dot${line.state === 'needs_you' ? ' is-needs' : line.state === 'working' ? ' is-working' : line.state === 'off' ? '' : ' is-online'}`, 'aria-hidden': 'true' }), h('span', { text: line.text }));
+    statusEl.dataset.state = line.state;
     if (next !== kipState) {
-      const before = kipState; kipState = next; kip.setState(next);
-      if (before && BEATS[next]) kip.beat(BEATS[next]);
-      else if (before === 'thinking' && next === 'idle') kip.beat('success');
+      const before = kipState; kipState = next; kip?.setState?.(next);
+      if (before && BEATS[next]) kip?.beat?.(BEATS[next]);
+      else if (before === 'thinking' && next === 'idle') kip?.beat?.('success');
     }
   };
   const paintTitle = () => {
@@ -156,21 +246,22 @@ export async function render(container, tabId, options = {}) {
     const away = !!activeThread && !!mainId && activeThread.id !== mainId;
     threadEl.textContent = away ? `> ${activeThread.title || 'Untitled'}` : '';
     threadEl.hidden = !away;
-    pill.setAttribute('aria-label', `${agent.name}${away ? `, ${threadEl.textContent.slice(2)}` : ''}, settings and details`);
+    nameEl.setAttribute('aria-label', `${agent.name}${away ? `, ${threadEl.textContent.slice(2)}` : ''}`);
   };
   offs.push(chatStream.subscribeAll(paintState));
-  paintState(); paintTitle();
+  paintFace(); paintMeta(); paintState(); paintTitle();
 
   // The session list carries each conversation's thread record (core/session_manager_store.py), and an older
   // record has none: the main thread is the one marked so, which needs no label in the header.
   const paintConvos = () => {
     convoList.replaceChildren(...threads.map(chat => h('div', { class: `bots-convo-item${chat.id === currentId ? ' active' : ''}`, role: 'listitem', 'data-session': chat.id }, [
-      h('button', { type: 'button', class: 'bots-convo-open', 'aria-current': String(chat.id === currentId), onclick: () => openThread(chat.id) }, [
+      h('button', { type: 'button', class: 'bots-convo-open rd-press rd-press-row', 'aria-current': String(chat.id === currentId), onclick: () => openThread(chat.id) }, [
         h('span', { class: 'bots-convo-title', text: chat.title || 'Untitled' }),
         h('span', { class: 'bots-convo-meta', text: chat.updated_at ? new Date(chat.updated_at * 1000).toLocaleDateString() : '' })]),
       h('button', { type: 'button', class: 'bots-icon-btn bots-convo-delete', 'aria-label': `Delete ${chat.title || 'conversation'}`, title: 'Delete conversation', onclick: () => deleteThread(chat) }, [icon('trash-2', { size: 15 })]),
     ])));
     if (!threads.length) convoList.append(h('div', { class: 'bots-convo-none', text: 'No conversations yet.' }));
+    convoButton.querySelector('.bots-convos-count').textContent = threads.length ? String(threads.length) : '';
   };
   const readThreads = async () => {
     const list = await api(`/api/sessions?agent_id=${encodeURIComponent(agent.id)}`).catch(() => null);
@@ -181,35 +272,46 @@ export async function render(container, tabId, options = {}) {
     return threads;
   };
 
+  // The model name and the approval level for the meta line.
+  api('/api/models', { toast: false }).then(list => { if (!disposed && Array.isArray(list)) { models = list; paintMeta(); } }).catch(() => {});
+  async function readApproval() {
+    try {
+      const view = await api(`/api/bots-approvals/${encodeURIComponent(agent.id)}`, { toast: false });
+      if (disposed) return;
+      approval = view?.bot_mode || ''; paintMeta();
+    } catch { /* The meta line goes without it. */ }
+  }
+  readApproval();
+
   // A fresh read of the bot keeps its name, job and status current while the page is open.
-  const reread = async () => {
+  async function reread() {
     try {
       const next = (await api(`/api/agents/${encodeURIComponent(agent.id)}`))?.agent;
       if (disposed || !next) return;
       agent = { ...agent, ...next };
       chat?.update?.({ agent: next });
-      nameEl.textContent = agent.name; roleEl.textContent = agent.role || ''; shell.dataset.botName = agent.name;
+      shell.dataset.botName = agent.name;
       withBotColor(shell, agent.color);
-      paintState();
+      paintFace(); paintMeta(); paintState(); paintBadge();
     } catch { /* The next poll tries again. */ }
-  };
-  const timer = setInterval(() => { if (!document.hidden) reread(); }, POLL_MS);
+  }
+  const timer = setInterval(() => { if (!document.hidden) { reread(); readApproval(); } }, POLL_MS);
   document.addEventListener('jarvis:agents-changed', reread);
   offs.push(() => { clearInterval(timer); document.removeEventListener('jarvis:agents-changed', reread); });
 
-  // -- The panel's state on the pill ---------------------------------------------------
+  // -- The panel's state ------------------------------------------------------------------------------------
   const paintPanel = state => {
     const open = !!state?.open && state.agentId === agent.id;
-    pill.setAttribute('aria-expanded', String(open)); shell.classList.toggle('has-panel', open);
+    shell.classList.toggle('has-panel', open);
   };
   offs.push(onBotPanelChange(paintPanel)); paintPanel(botPanelState());
 
   // -- The conversation ----------------------------------------------------------------
   let chat = null, opening = 0;
-  const closeChat = () => { chat?.dispose(); chat = null; if (active?.owner === shell) active = null; };
+  const closeChat = () => { chat?.dispose(); chat = null; callButton.disabled = true; if (active?.owner === shell) active = null; };
   async function openThread(id, { landOn = '' } = {}) {
     const mine = ++opening;
-    setConvos(false);
+    if (phone()) setConvos(false, { remember: false });
     closeChat();
     currentId = id; rememberThread(agent.id, id);
     paintConvos(); paintTitle(); paintState();
@@ -220,6 +322,7 @@ export async function render(container, tabId, options = {}) {
         onThreadChanged: () => { readThreads(); }, mentions: () => visibleBots(knownBots).filter(bot => bot.id !== agent.id) });
     if (disposed || mine !== opening || !shell.isConnected) { next.dispose(); return; }
     chat = next;
+    callButton.disabled = typeof next.openCall !== 'function';
     const none = () => {};
     active = { owner: shell, jumpToMessage: next.jumpToMessage || none, insert: next.insert || none, focus: next.focus || none, sessionId: () => id };
     paintState();
@@ -254,25 +357,41 @@ export async function render(container, tabId, options = {}) {
     await readThreads();
     if (item.id === currentId) { rememberThread(agent.id, null); await openThread(pickThread('')); }
   }
-  newConvo.addEventListener('click', () => { setConvos(false); newThread(); });
+  newConvo.addEventListener('click', () => newThread());
+  callButton.addEventListener('click', () => chat?.openCall?.());
+  moreButton.addEventListener('click', async () => {
+    try {
+      const { openBotMenu } = await import('../botsPanel.js');
+      await openBotMenu(moreButton, agent, { onChanged: () => document.dispatchEvent(new CustomEvent('jarvis:agents-changed', { detail: { source: 'panel' } })), onClose: () => go('botsHome'),
+        lead: [
+          // Later than the menu's own close, which puts focus back on the button: the panel keeps the focus it takes.
+          { label: 'All settings', iconName: 'settings', onSelect: () => setTimeout(() => openBotSettings(agent.id, { opener: moreButton }), 0) },
+          { label: 'Its computer', iconName: 'monitor', onSelect: () => import('../botsWorkbenchHost.js').then(m => m.openWorkbench(agent.id, { threadId: currentId, tab: 'computer', opener: moreButton }))
+            .catch(problem => toast(problem.message || 'The workbench could not open.', 'error')) },
+          { separator: true }] });
+    } catch (problem) { toast(problem?.message || 'The menu could not open.', 'error'); }
+  });
   // Which conversation opens: the one asked for, the one left open last time, the main one, then the newest.
   const pickThread = wanted => [wanted, lastThread(agent.id), mainId, threads[0]?.id].find(id => id && threads.some(item => item.id === id)) || '';
   let knownBots = [];
   api('/api/agents').then(list => { knownBots = Array.isArray(list) ? list : []; }).catch(() => {});
   await readThreads();
   if (disposed || !shell.isConnected) return undefined;
+  // The face arrives from the card or row that was pressed (botsFaceZoom.js); with reduced motion it fades in.
+  requestAnimationFrame(() => { if (!disposed && shell.isConnected) playFaceZoom(agent.id, faceBox); });
   const first = pickThread(options.sessionId || '');
   if (first) await openThread(first, { landOn: options.messageId || '' });
   else await newThread({ first: true });
   if (disposed) return undefined;
 
   if (options.panel) {
-    openBotSettings(agent.id, { section: typeof options.panel === 'string' ? options.panel : '', page: options.panelPage || '', card: options.panelCard || '', opener: pill });
+    openBotSettings(agent.id, { section: typeof options.panel === 'string' ? options.panel : '', page: options.panelPage || '', card: options.panelCard || '', opener: moreButton });
   }
 
   return () => {
     disposed = true;
     for (const off of offs) off();
+    for (const piece of Object.values(mounted)) piece?.dispose?.();
     closeBotSettings({ restoreFocus: false });
     opening++; closeChat();
     if (document.documentElement.dataset.botsAgent === agent.id) delete document.documentElement.dataset.botsAgent;

@@ -71,7 +71,9 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, re
         await waitFor("!document.querySelector('#bots-convos').hidden");
         await check(`${at} conversations list`, '#bots-convos');
         await escape();
-        await js("document.querySelector('.bots-head-pill').click()");
+        await js("document.querySelector('.bots-hero-more').click()");
+        await waitFor("!!document.querySelector('.bots-menu .bots-menu-row')");
+        await js("[...document.querySelectorAll('.bots-menu .bots-menu-row')].find(n => n.textContent.includes('All settings')).click()");
         await waitFor("!!document.querySelector('#bots-panel .bots-panel-body *')");
         await delay(400);
         await check(`${at} panel`, '#bots-panel');

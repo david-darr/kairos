@@ -34,6 +34,7 @@ import {
 import { botsThreadApi, threadMenuItems, folderMenuItems, botMenuItems, movedFolderIds, copyableLink } from './botsThreadMenu.js';
 import { buildItems, needsYouCount } from './botsAutomationModel.js';
 import { getPref } from './botsPrefs.js';
+import { rememberFace } from './botsFaceZoom.js';
 
 const SHELL_CSS = '/static/css/bots-shell.css';
 const SIDEBAR_CSS = '/static/css/bots-sidebar.css';
@@ -309,7 +310,7 @@ export function mountBotsRail(nav) {
       row.append(toggle);
     }
     const main = h('button', { type: 'button', class: 'nav-item bots-rail-row', 'data-tab': 'botsShell', 'data-agent-id': bot.id,
-      'data-state': fact.state, 'aria-label': fact.label, title: fact.text, onclick: () => openBot(bot.id) }, [
+      'data-state': fact.state, 'aria-label': fact.label, title: fact.text, onclick: event => { rememberFace(bot.id, event.currentTarget); openBot(bot.id); } }, [
       agentAvatar(bot, 24),
       h('span', { class: 'bots-rail-name', text: fact.name }),
       departments.some(t => t.chief_bot_id === bot.id) ? icon('crown', { size: 13, label: 'Chief of Staff' }) : null,
@@ -326,7 +327,7 @@ export function mountBotsRail(nav) {
   function deskCard(bot) {
     const fact = railRow(bot);
     const main = h('button', { type: 'button', class: 'nav-item bots-rail-row bots-rail-desk', 'data-tab': 'botsShell', 'data-agent-id': bot.id,
-      'data-state': fact.state, 'aria-label': `${fact.name}, your assistant${fact.needs ? `, ${fact.needs} waiting` : ''}`, title: fact.text, onclick: () => openBot(bot.id) }, [
+      'data-state': fact.state, 'aria-label': `${fact.name}, your assistant${fact.needs ? `, ${fact.needs} waiting` : ''}`, title: fact.text, onclick: event => { rememberFace(bot.id, event.currentTarget); openBot(bot.id); } }, [
       agentAvatar(bot, 36),
       h('span', { class: 'bots-rail-desk-text' }, [h('span', { class: 'bots-rail-name', text: fact.name }), h('span', { class: 'bots-rail-desk-role', text: 'Your assistant' })]),
       fact.needs ? h('span', { class: 'bots-rail-count', text: fact.needs > 99 ? '99+' : String(fact.needs) }) : null,
@@ -338,7 +339,7 @@ export function mountBotsRail(nav) {
   function pinCircle(bot) {
     const fact = railRow(bot);
     const circle = h('button', { type: 'button', class: 'bots-pin-circle', 'data-agent-id': bot.id, 'data-state': fact.state, 'aria-label': fact.label, title: fact.label,
-      onclick: () => openBot(bot.id) }, [agentAvatar(bot, 36), fact.needs ? h('span', { class: 'bots-pin-count', 'aria-hidden': 'true', text: fact.needs > 99 ? '99+' : String(fact.needs) }) : null]);
+      onclick: event => { rememberFace(bot.id, event.currentTarget); openBot(bot.id); } }, [agentAvatar(bot, 36), fact.needs ? h('span', { class: 'bots-pin-count', 'aria-hidden': 'true', text: fact.needs > 99 ? '99+' : String(fact.needs) }) : null]);
     circle.dataset.key = `pin:${bot.id}`;
     circle.addEventListener('keydown', event => keyReorder(event, 'pin', bot.id));
     circle.addEventListener('contextmenu', event => { event.preventDefault(); botMenu(bot, circle); });

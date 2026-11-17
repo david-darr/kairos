@@ -518,6 +518,7 @@ export async function mountBotsChat(host, options) {
   return {
     sessionId: () => sid,
     jumpToMessage, insert: text => composer.insert(text), focus: () => composer.focus(), refresh: async () => { await refreshLatest({ keepPosition: true }); await refreshState(); },
+    openCall: () => call_.adapter?.button.click(),
     find: () => find.show(), compact, exportConversation: format => downloadExport(sid, format),
     update(next) { if (next?.agent) { agent = { ...agent, ...next.agent }; transcript.redraw(); } },
     dispose() {

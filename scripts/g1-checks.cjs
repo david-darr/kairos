@@ -185,15 +185,15 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
     // A bot's page now lives in Bots mode: its header carries the live Kip, the sidebar row a static face.
     demoState.botsLive = true; demoState.botsAttention = { items: [], feed: [], events: {}, runs: {}, prefs: {}, failNext: null, responses: [] };
     await navigate('agents', { agentId: 'a1' });
-    await waitFor("!!document.querySelector('.bots-head-pill kairos-mascot svg') && !!document.querySelector('.bots-rail-row[data-agent-id=\"a1\"] .agent-mascot img')");
-    const bot = async () => js("document.querySelector('.bots-head-pill kairos-mascot svg.ajar').dataset.finish + '|' + document.querySelector('.bots-rail-row[data-agent-id=\"a1\"] .agent-mascot img')?.src.length");
+    await waitFor("!!document.querySelector('.bots-hero kairos-mascot svg') && !!document.querySelector('.bots-rail-row[data-agent-id=\"a1\"] .agent-mascot img')");
+    const bot = async () => js("document.querySelector('.bots-hero kairos-mascot svg.ajar').dataset.finish + '|' + document.querySelector('.bots-rail-row[data-agent-id=\"a1\"] .agent-mascot img')?.src.length");
     const botPixel = await bot();
     await appearance({ kip: 'flat' }); await delay(300);
     const botFlat = await bot();
     await appearance({ kip: 'hidden' }); await delay(300);
     assert.equal(await bot(), botFlat, 'a bot keeps its own face when Kip is hidden');
     assert.equal(botFlat, botPixel, 'a bot keeps its own face across Kip styles');
-    assert.equal(await js("getComputedStyle(document.querySelector('.bots-head-pill kairos-mascot')).display !== 'none'"), true, 'bot faces stay visible with Kip hidden');
+    assert.equal(await js("getComputedStyle(document.querySelector('.bots-hero kairos-mascot')).display !== 'none'"), true, 'bot faces stay visible with Kip hidden');
     await navigate('home'); await waitFor("document.documentElement.dataset.appMode === 'kairos'");
     delete demoState.botsLive; delete demoState.botsAttention;
     // The call screen shows the bot (not Kip) and does not depend on the style.

@@ -35,7 +35,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, overflow, 
     await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-composer-input')");
     await delay(300);
     await visibleBelow('.bots-head-back', top + 5, name + ' bot back clears status area');
-    await visibleBelow('.bots-head-pill', top + 5, name + ' bot name card clears status area');
+    await visibleBelow('.bots-topbar', top + 5, name + ' bot name card clears status area');
     await visibleBelow('.bots-composer', 0, name + ' bot composer is on screen');
     assert.equal(await js(`document.querySelector('.bots-composer').getBoundingClientRect().bottom <= innerHeight - ${bottom} + 1`), true, name + ' bot composer clears the home indicator inset');
     assert.deepEqual(await overflow(), [], name + ' bot page fits');

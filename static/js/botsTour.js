@@ -3,10 +3,10 @@ import { h, isAdvanced } from './botsUi.js';
 
 export const TOUR_STEPS = [
   { id: 'composer', selector: '.bots-composer textarea', title: 'Start a conversation', text: 'Give your bot a task or ask a question.' },
-  { id: 'bot', selector: '.bots-head-pill', title: 'Your bot', text: 'Open its details and settings here.' },
+  { id: 'bot', selector: '.bots-hero-more', title: 'Your bot', text: 'Open its settings, computer and menu here.' },
   { id: 'model', selector: '.bots-composer-model', title: 'Choose a model', text: 'Pick a connected model for this conversation.' },
   { id: 'computer', selector: '.bots-monitor', title: 'Follow the work', text: 'Open the computer, browser, data, and files.' },
-  { id: 'tools', selector: '[data-section="access"]', title: 'Tools and access', text: 'Choose what this bot can use in Access.' },
+  { id: 'tools', selector: '.bots-sections-switch [data-value="access"], [data-section="access"]', title: 'Tools and access', text: 'Choose what this bot can use in Access.' },
   { id: 'apps', selector: '[data-section="connections"]', title: 'Connect apps', text: 'Add apps and choose the tools each bot can use.' },
   { id: 'files', selector: '.bots-composer-clip, .bots-composer-plus', title: 'Share a file', text: 'Attach a file when your bot needs it.' },
   { id: 'automations', selector: '[data-nav="botsAutomations"]', title: 'Repeat a task', text: 'Set up a routine from your bot settings.' },
@@ -24,7 +24,7 @@ export async function openTour({ signal, advanced = isAdvanced(), start = 0 } = 
   const variant = advanced ? 'advanced' : 'simple';
   const find = selector => [...document.querySelectorAll(selector)].find(node => node.getBoundingClientRect().height > 0);
   const configured = TOUR_STEPS.map(step => !advanced && ['model', 'tools', 'apps', 'automations'].includes(step.id)
-    ? { ...step, selector: '.bots-head-pill' } : step);
+    ? { ...step, selector: '.bots-hero-more' } : step);
   const steps = tourSteps(configured, find);
   const save = (done, step) => api('/api/bot-onboarding', { method: 'PATCH', toast: false, body: JSON.stringify({ tour: { done, step, variant } }) });
   const fallback = h('p', { class: 'bots-onboarding-error', role: 'status' });

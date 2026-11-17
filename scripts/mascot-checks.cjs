@@ -109,16 +109,16 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
   // -- Bots: every face is an Ajar ------------------------------------------------------
   demoState.botsLive = true; demoState.botsAttention = { items: [], feed: [], events: {}, runs: {}, prefs: {}, failNext: null, responses: [] };
   await navigate('agents', { agentId: 'a1' });
-  await waitFor("!!document.querySelector('.bots-rail-row .agent-mascot img') && !!document.querySelector('.bots-head-pill kairos-mascot svg.ajar')");
+  await waitFor("!!document.querySelector('.bots-rail-row .agent-mascot img') && !!document.querySelector('.bots-hero kairos-mascot svg.ajar')");
   assert.equal(await js("document.querySelectorAll('.agent-dot-avatar img[src^=\"data:image/svg+xml\"]').length > 0 && [...document.querySelectorAll('.agent-mascot')].every(n => JSON.parse(n.dataset.avatarSpec).version === 3)"), true, 'every face is a v3 Ajar');
   // Scout needs the person, Archivist works: the sidebar rows carry those states (the rail face itself stays a static idle face).
   assert.equal(await js("document.querySelector('.bots-rail-row[data-agent-id=\"a1\"]').dataset.state"), 'needs_you');
   assert.equal(await js("document.querySelector('.bots-rail-row[data-agent-id=\"a2\"]').dataset.state"), 'working');
   assert.equal(await js("[...document.querySelectorAll('.agent-mascot img')].some(i => decodeURIComponent(i.src).includes('<filter'))"), false, 'no SVG filters in any face');
   // The open conversation's header is the one live bot face.
-  await waitFor("!!document.querySelector('.bots-head-pill kairos-mascot svg.ajar')");
-  assert.equal(await js("document.querySelector('.bots-head-pill kairos-mascot').getAttribute('state')"), 'needs');
-  assert.equal(await js("document.querySelector('.bots-head-pill kairos-mascot').getAttribute('aria-hidden')"), 'true', 'decorative beside its text status');
+  await waitFor("!!document.querySelector('.bots-hero kairos-mascot svg.ajar')");
+  assert.equal(await js("document.querySelector('.bots-hero kairos-mascot').getAttribute('state')"), 'needs');
+  assert.equal(await js("document.querySelector('.bots-hero kairos-mascot').getAttribute('aria-hidden')"), 'true', 'decorative beside its text status');
   assert.ok(await js("document.querySelectorAll('kairos-mascot').length <= 12"), 'live mascots stay few');
   await capture('mascot-bots-page');
   // Roster polls keep the same face nodes (no flicker).
@@ -168,7 +168,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
   await setMascot(true);
   await capture('mascot-phone-home');
   await navigate('agents', { agentId: 'a1' });
-  await waitFor("!!document.querySelector('.bots-head-pill kairos-mascot svg') || !!document.querySelector('.bots-composer-input')");
+  await waitFor("!!document.querySelector('.bots-hero kairos-mascot svg') || !!document.querySelector('.bots-composer-input')");
   await delay(300);
   await capture('mascot-phone-bot-page');
   await navigate('home'); await waitFor("document.documentElement.dataset.appMode === 'kairos'");
