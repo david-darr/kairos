@@ -492,13 +492,16 @@ class TaskService:
     def next_card(self, card_id: Optional[str] = None, eligible=None) -> Optional[dict]:
         """Find work without claiming it: admission must hold a slot before
         a card spends an attempt (Agents 2.0, 2026-10-13)."""
+        ready = self.ready_cards(card_id=card_id, eligible=eligible)
+        return ready[0] if ready else None
+
+    def ready_cards(self, card_id: Optional[str] = None, eligible=None) -> list[dict]:
+        """Every card that could start now, oldest first."""
         allowed = ("ready", "backlog") if card_id else ("ready",)
         ready = [c for c in self._tasks.values()
                  if c["schedule_kind"] == "card" and c["status"] in allowed and not self.waiting_on(c)
                  and (card_id is None or c["id"] == card_id) and (eligible is None or eligible(c))]
-        if not ready:
-            return None
-        return min(ready, key=lambda c: c["created_at"])
+        return sorted(ready, key=lambda c: c["created_at"])
 
     def finish_card(self, card_id: str, output: str) -> dict:
         card = self._tasks[card_id]
@@ -550,6 +553,12 @@ class TaskService:
         cards it waited on, and, on a re-run, its last result with the
         feedback on it."""
         parts = [card["prompt"]]
+        if card.get("done_when") and (card.get("requester") or {}).get("kind") == "bot":
+            # The delegating bot's words: fenced like the brief, and never the person's instruction.
+            from core.untrusted import wrap_untrusted
+            parts.append("Before you report this done, check your result against \"Done when\" and say plainly which "
+                         "parts are met and which are not.\nDone when:\n"
+                         + wrap_untrusted("done criteria from the delegating bot", card["done_when"]))
         if card.get("context"):
             parts.append(card["context"])
         for dep in card.get("depends_on") or []:

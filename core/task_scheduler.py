@@ -52,6 +52,12 @@ _scheduled: set[str] = set()
 # The two lanes' current background run (_tick), per account (Multi-Account group 5): one account's long
 # run never holds up another's. Keyed (account id, "schedule" | "card").
 _lanes: dict[tuple, Optional[asyncio.Task]] = {}
+# Cards for different bots run side by side, up to this many per account (a Chief that delegates to four teammates
+# no longer waits for them one at a time). Cards for one bot stay one at a time. The card lane's keys are
+# (account, "card") and (account, "card", 1), (account, "card", 2): one pass each, so clearing _lanes resets them all.
+CARD_CONCURRENCY = 3
+# (account, bot) whose card a pass has picked but not yet claimed, so a second pass cannot pick that bot's next one.
+_card_claims: set[tuple] = set()
 # The regular MCP server check (core/mcp_client.check_all, roadmap phase 6).
 _mcp_check: dict = {"task": None, "last": 0.0}
 
@@ -397,19 +403,36 @@ async def dispatch_cards() -> Optional[dict]:
     for card in task_service.list_tasks():
         if (card.get("reply_to") or card.get("requester")) and card.get("status") == "ready":
             task_service._sync_handoff(card)
+    account = accounts.effective_account()
     # 2026-10-14: reconciliation starts admitted follow-up turns separately;
     # a long coordinator reply must not hold the board's next dispatch.
-    from services.agent_handoff import wake_batches, wake_questions
+    from services.agent_handoff import review_pending, wake_batches, wake_questions
     asyncio.get_running_loop().create_task(wake_questions())
     asyncio.get_running_loop().create_task(wake_batches())
-    card = task_service.next_card(eligible=agent_may_run)
+    asyncio.get_running_loop().create_task(review_pending())
+    card = task_service.next_card(eligible=lambda c: _card_startable(c, account))
     if card is not None:
+        key = (account, card.get("agent_id") or "")
+        _card_claims.add(key)  # before the first await: a pass started beside this one sees the bot as busy
         try:
             if not await start_run(card, "schedule"):
                 return None
         except AdmissionDenied:
             return None
+        finally:
+            _card_claims.discard(key)
     return card
+
+
+def _bot_busy(account: str, agent_id: str) -> bool:
+    """This account's bot already has a card running or being started: its next card waits (one at a time per bot)."""
+    return (account, agent_id) in _card_claims or any(
+        c["schedule_kind"] == "card" and c["status"] == "running" and (c.get("agent_id") or "") == agent_id
+        for c in task_service.list_tasks())
+
+
+def _card_startable(card: dict, account: str) -> bool:
+    return agent_may_run(card) and not _bot_busy(account, card.get("agent_id") or "")
 
 
 def agent_may_run(task: dict) -> bool:
@@ -555,7 +578,11 @@ def lane(name: str, account_id: Optional[str] = None) -> Optional[asyncio.Task]:
 
 
 def _lane_free(name: str, account_id: str = "") -> bool:
-    lane = _lanes.get((account_id, name))
+    return _lane_free_key((account_id, name))
+
+
+def _lane_free_key(key: tuple) -> bool:
+    lane = _lanes.get(key)
     return lane is None or lane.done()
 
 
@@ -656,9 +683,20 @@ async def _tick_account(loop, account_id: str) -> None:
             has_due = False
         if has_due:
             _lanes[(account_id, "schedule")] = loop.create_task(_run_due())
+    # One card per pass (see dispatch_cards). The first pass also does the board's upkeep; more passes run beside it
+    # while other bots have cards waiting, up to CARD_CONCURRENCY cards at once for the account.
+    started = 0
     if _lane_free("card", account_id):
-        # One card per pass (see dispatch_cards).
         _lanes[(account_id, "card")] = loop.create_task(dispatch_cards())
+        started = 1
+    waiting = {c.get("agent_id") or "" for c in task_service.ready_cards(eligible=lambda c: _card_startable(c, account_id))}
+    for index in range(1, CARD_CONCURRENCY):
+        if len(waiting) <= started:
+            break
+        key = (account_id, "card", index)
+        if _lane_free_key(key):
+            _lanes[key] = loop.create_task(dispatch_cards())
+            started += 1
     await outbox.send_due()
     await _memory_tick()
 

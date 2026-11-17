@@ -1,7 +1,7 @@
 // Shared, DOM-free labels and reach comparisons.
 const STATES = { queued: 'Queued', ready: 'Queued', running: 'Working', working: 'Working', waiting: 'Waiting',
   resume: 'Resuming', needs_input: 'Waiting for you', needs_you: 'Waiting for you', completed: 'Done', done: 'Done',
-  failed: 'Failed', cancelled: 'Stopped' };
+  failed: 'Failed', cancelled: 'Stopped', reviewing: 'Being checked', revising: 'Revising', escalated: 'Needs your review' };
 export function handoffModel(row = {}) {
   const state = row.handoff_status || row.status || 'queued';
   const mode = row.mode || 'work';

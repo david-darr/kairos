@@ -298,6 +298,13 @@ class CoordinationTests(unittest.TestCase):
 
     messages = HandoffTests.messages
 
+    @staticmethod
+    def accept_reviews():
+        """A finished teammate result waits for its delegator's review; these tests are about the batch resume."""
+        from core import bot_assignments
+        for node in bot_assignments.tree(status="reviewing"):
+            agent_handoff.apply_verdict(node["id"], "ACCEPT")
+
     def assignment(self, work="Check this", target="Peer", run="turn-1"):
         ctx = tool_registry.ToolContext(session_id=self.source, agent_id=self.agent["id"],
                                         assignment_run_id=run)
@@ -315,8 +322,9 @@ class CoordinationTests(unittest.TestCase):
         self.assertIn("<<<UNTRUSTED-", card["prompt"])
         agent_handoff.close_batch(self.agent["id"], session_id=self.source)
         self.brain.agent_id = self.peer["id"]
-        with patch.object(agent_handoff, "_resume", new_callable=AsyncMock) as resume:
+        with patch.object(agent_handoff, "_resume", new_callable=AsyncMock) as resume,                 patch.object(agent_handoff, "schedule_review"):
             asyncio.run(task_scheduler.start_run(card))
+            self.accept_reviews()
             asyncio.run(agent_handoff.wake_batches())
             asyncio.run(agent_handoff.wake_batches())
             resume.assert_awaited_once()
@@ -423,6 +431,7 @@ class CoordinationTests(unittest.TestCase):
                 task_service.claim_next_card(card_id=card["id"])
                 task_service.finish_card(card["id"], f"Result {n}")
                 agent_handoff.finished(card, f"Result {n}")
+            self.accept_reviews()
             asyncio.run(agent_handoff.wake_batches())
             resume.assert_awaited_once()
             for n in range(3):
