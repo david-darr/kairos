@@ -5,13 +5,15 @@ module.exports = async ({js, win, waitFor, capture, navigate, demoState, delay})
   const ready = async () => waitFor("!!document.querySelector('[data-home-section=projects] .dashboard-row') && !!document.querySelector('[data-home-section=agents] .dashboard-agent-dot') && !!document.querySelector('[data-home-section=store] .dashboard-row') && " + usageReady);
   const home = async () => { await navigate('home'); await ready(); };
   assert.ok(await js("document.documentElement.classList.contains('kairos-redesign')"), 'The redesign is the default look');
-  // The fixed hero/week precede the populated default sections.
+  // The stat tiles and This week sit with the populated default sections (the hero card is gone).
   await js("import('/static/js/layout.js').then(m=>m.resetHomeLayout())");
   await navigate('home');
   await waitFor(usageReady + " && !!document.querySelector('[data-home-section=chats] .dashboard-row')");
   assert.equal(await js("document.querySelector('.rd-usage-provider[data-model=m3]').querySelector('[role=meter]')"), null, 'Local recorded usage is not a provider quota');
   await waitFor("!!document.querySelector('[data-home-section=needs] .hm-live-row') && !!document.querySelector('[data-home-section=working] .hm-live-row')");
-  assert.deepEqual(await js("[...document.querySelectorAll('.dashboard-grid [data-home-section]')].map(n=>n.dataset.homeSection)"), ['needs','chats','schedule','working','models','system'], 'Default Home shows populated sections: main column (Needs you, Conversations), side column (Coming up, Working now, Model usage), then Systems');
+  assert.deepEqual(await js("[...document.querySelectorAll('.dashboard-grid [data-home-section]')].map(n=>n.dataset.homeSection)"), ['needs','botfeed','chats','schedule','working','models','system'], 'Default Home shows populated sections: main cards (Needs you, Bots activity, Conversations), side cards (Coming up, Working now, Model usage), then Systems');
+  assert.deepEqual(await js("[...document.querySelectorAll('.hm-tiles .hm-tile')].map(n => n.dataset.tile)"), ['needs','working','due','event','mail','added'], 'The stat tiles sit above the cards, one per source with data');
+  assert.equal(await js("document.querySelectorAll('.dashboard-hero').length"), 0, 'There is no hero card');
   assert.ok(await js("!!document.querySelector('.hm-customize')"), 'Customize is offered');
   // Show every card (a moved card counts as an arrangement of your own, so the default is not re-applied).
   await js("import('/static/js/layout.js').then(m=>{const l=m.getLayout(); l.home=['activity',...m.HOME_SECTIONS.map(s=>s.id).filter(id=>id!=='activity')]; l.hiddenHome=[]; m.saveLayout(l);})");
@@ -29,7 +31,7 @@ module.exports = async ({js, win, waitFor, capture, navigate, demoState, delay})
   await js("document.activeElement.click()");
   await waitFor("document.getElementById('view-content').dataset.view==='chat'");
   await home();
-  // Scroll the hero away so review captures show the actual changed cards.
+  // Scroll to the cards so review captures show the actual changed cards.
   await js("document.querySelector('.dashboard-grid').scrollIntoView({block:'start'})");
   await delay(700); // Let every staggered Home fill finish before visual QA.
   await capture('desktop-home-visual-cards');

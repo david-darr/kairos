@@ -1,14 +1,13 @@
 /* Redesign preview: home. Every rule scoped under .kairos-redesign.
    Built from the --rd-* tokens (redesign.css); no raw colors here.
 
-   2026-11-17: Home follows the mock's Home board. A title row (greeting, Customize, gold New chat), one row of
-   chips and bot faces, then two columns: the main column (Needs you, Conversations, tab cards) and a
-   320-380px side column (Coming up, Working now, Model usage). From 1500px of Home's own width the main
-   column splits in two, Needs you beside Conversations, so there are three columns. Below them sit the
-   Kairos hero and This week, then the slim Systems strip. Home runs the full width of the page with the
-   same side margin as every other tab (--view-pad-x). redesignHome.js builds the columns and sets
-   .hm-no-side / .hm-no-main when a column is empty. The grid is one column below 760px of Home's own width,
-   and on a phone. */
+   2026-11-17 (round 2): Home is a title row (greeting, Customize, gold New chat), one row of chips and bot faces, one row
+   of stat tiles, then the cards, then the slim Systems strip. There is no hero card. The cards are two columns: the main
+   column (Needs you, Bots activity, Conversations, tab cards) and a 320-380px side column (Coming up, This week, Model
+   usage). From 1500px of Home's own width both flow as one board of three equal columns (CSS columns balance their
+   heights, so none ends short beside a tall one). Every gap is --hm-gap. Home runs the full width of the page with the
+   same side margin as every other tab (--view-pad-x). redesignHome.js builds the columns and sets .hm-no-side /
+   .hm-no-main when a column is empty. The grid is one column below 760px of Home's own width, and on a phone. */
 
 /* -- Page ---------------------------------------------------------------------- */
 .kairos-redesign .dashboard { padding: 14px var(--view-pad-x) 48px; }
@@ -18,7 +17,7 @@
 .kairos-redesign .hm-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 /* -- Title row: the greeting is the page title (the mock's .title: 32px semibold) ---------------- */
-.kairos-redesign .hm-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0 18px; }
+.kairos-redesign .hm-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0 16px; }
 .kairos-redesign .hm-heading h1 { margin: 0; font: 600 32px/1.2 var(--rd-font-ui); letter-spacing: -.01em; color: var(--rd-ink); }
 .kairos-redesign .hm-heading-actions { display: flex; align-items: center; gap: 10px; }
 .kairos-redesign .hm-customize {
@@ -34,7 +33,7 @@
 .kairos-redesign .hm-customize-icon { display: none; }
 
 /* -- Chips: usage rings, the next calendar item, CRM tasks due today ----------------------------- */
-.kairos-redesign .hm-chiprow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 22px; }
+.kairos-redesign .hm-chiprow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 var(--hm-gap, 22px); }
 .kairos-redesign .hm-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .kairos-redesign .hm-chip {
   display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; box-sizing: border-box; max-width: 100%;
@@ -54,68 +53,40 @@
 .kairos-redesign .hm-chip-ring.tone-watch .hm-ring-fill { stroke: var(--warn); }
 .kairos-redesign .hm-chip-ring.tone-crit .hm-ring-fill { stroke: var(--danger); }
 
-/* -- Hero: the washed figure as a soft tint, copy on the left -------------------------------------- */
-.kairos-redesign .dashboard-hero {
-  min-height: 440px; margin: 0; padding: 30px 32px 28px; border-radius: var(--rd-r-card);
-  border: 1px solid var(--rd-line-strong); background: var(--rd-ground);
+/* -- Stat tiles: a big number and a short label, one row under the chips ------------------------------------------ */
+.kairos-redesign .hm-home { --hm-gap: 22px; }
+.kairos-redesign .hm-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--hm-gap); margin: 0 0 var(--hm-gap); }
+.kairos-redesign .hm-tiles[hidden] { display: none; }
+.kairos-redesign .hm-tile {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding: 14px 16px 13px; box-sizing: border-box; text-align: left; cursor: pointer;
+  background: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: var(--rd-r-card); color: var(--rd-ink); font-family: var(--rd-font-ui);
+  transition: background-color .16s, border-color .16s, transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity .18s; --rd-press: .97;
 }
-.kairos-redesign .dashboard-core::after {
-  background: linear-gradient(90deg, rgba(var(--wash-rgb), .96) 0%, rgba(var(--wash-rgb), .88) 36%, rgba(var(--wash-rgb), .1) 70%, rgba(var(--wash-rgb), 0) 100%);
-}
-.kairos-redesign .dashboard-header { align-items: flex-start; flex-wrap: wrap; gap: 8px 8px; }
-.kairos-redesign .dashboard-header > div:first-child { margin-right: auto; }
-.kairos-redesign .dashboard-header .eyebrow { font-size: 11px; letter-spacing: .16em; }
-.kairos-redesign .dashboard-header p { font-size: 13px; color: var(--rd-ink-dim); margin-top: 6px; }
-.kairos-redesign .dashboard-intro { max-width: 440px; padding: 30px 0 44px; display: flex; flex-direction: column; }
-.kairos-redesign .dashboard-intro .eyebrow { font-size: 11px; letter-spacing: .16em; }
-.kairos-redesign .dashboard-intro h1 { font-size: clamp(40px, 4.4vw, 52px); line-height: 1.08; margin: 14px 0 0; }
-.kairos-redesign .dashboard-intro h1 span { color: var(--rd-ink-dim); }
-.kairos-redesign .dashboard-intro > p { max-width: 440px; margin: 18px 0 0; font-size: 15px; line-height: 1.7; color: var(--rd-ink); }
-.kairos-redesign .dashboard-actions { margin-top: 22px; gap: 22px; }
-.kairos-redesign .dashboard-actions .btn.primary { height: 46px; padding: 0 22px; font-size: 14px; }
-.kairos-redesign .dashboard-actions .btn.quiet { color: var(--rd-ink); font-size: 14px; border-color: transparent; background: transparent; padding: 0; }
-.kairos-redesign .dashboard-actions .btn.quiet:hover { background: transparent; text-decoration: underline; }
-.kairos-redesign .dashboard-next { position: absolute; left: 0; bottom: 0; margin: 0; font-size: 12px; color: var(--rd-ink-dim); max-width: none; }
-.kairos-redesign .hm-home .dashboard-hero { position: relative; min-height: 320px; padding: 30px 34px; border-radius: var(--rd-r-card); box-sizing: border-box; }
-.kairos-redesign .hm-home .dashboard-intro { position: static; padding: 0; min-height: 0; max-width: none; }
-.kairos-redesign .hm-home .dashboard-intro h1 { max-width: 440px; margin-top: 14px; font-size: clamp(36px, 3.5vw, 52px); }
-.kairos-redesign .hm-home .dashboard-intro > .eyebrow { padding-right: 72px; }
-.kairos-redesign .hm-home .dashboard-intro > p { margin-top: 14px; }
-.kairos-redesign .hm-home .dashboard-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
-.kairos-redesign .hm-home .dashboard-mascot { position: absolute; top: 22px; right: 24px; left: auto; bottom: auto; width: 72px; height: 72px; transform: none; margin: 0; }
-.kairos-redesign .hm-home .dashboard-mascot kairos-mascot { width: 100%; height: 100%; }
-.kairos-redesign[data-mascot="off"] .hm-home .dashboard-mascot { width: auto; height: auto; }
+.kairos-redesign .hm-tile:hover { background: var(--rd-surface-2); border-color: var(--rd-line-strong); }
+.kairos-redesign .hm-tile:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+.kairos-redesign .hm-tile-num { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 30px/1.15 var(--rd-font-ui); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.kairos-redesign .hm-tile-label { font-size: 12.5px; color: var(--rd-ink-dim); white-space: nowrap; }
+.kairos-redesign .hm-tile-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--rd-ink-faint); }
+.kairos-redesign .hm-tile.tone-gold { border-color: color-mix(in srgb, var(--rd-gold) 45%, transparent); }
+.kairos-redesign .hm-tile.tone-gold .hm-tile-num { color: var(--accent); }
+.kairos-redesign .hm-tile.tone-work .hm-tile-num { color: var(--rd-working); }
+.kairos-redesign .hm-tile.tone-warn .hm-tile-sub { color: var(--warn); }
 
-/* -- The layout: two columns, then the lower band ----------------------------------------------------- */
-.kairos-redesign .hm-home .dashboard-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 380px); gap: 22px; align-items: start; }
+/* -- The layout: one board of equal columns, then the Systems strip --------------------------------------------------
+   The main cards come first, then the side cards (Coming up, This week, Working now, Model usage). From 760px of Home's own
+   width the board flows down two equal columns, from 1500px three. CSS columns balance their heights, so no column ends
+   short beside a tall one, every column starts on the same line, and a card never splits. Every gap is --hm-gap. */
+.kairos-redesign .hm-home .dashboard-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--hm-gap); }
 .kairos-redesign .hm-home .dashboard-grid > [hidden] { display: none; }
-.kairos-redesign .hm-col { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+.kairos-redesign .hm-col { display: contents; }
 .kairos-redesign .hm-col:empty { display: none; }
-/* The hero and This week share a row under the columns; Systems spans the whole width. */
-.kairos-redesign .hm-home .dashboard-grid > :is(.dashboard-hero, .hm-week) { align-self: stretch; }
-.kairos-redesign .hm-home .dashboard-grid > [data-home-section="system"] { grid-column: 1 / -1; }
-.kairos-redesign .hm-home .dashboard-grid:is(.hm-no-side, .hm-no-main) { grid-template-columns: minmax(0, 1fr); }
-@container (max-width: 759px) {
-  .kairos-redesign .hm-home .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
-}
-/* Two columns and room: the side column runs down the right past the hero and This week, which stack under the
-   main column, so no empty band opens under the main column. The last row takes the spare height. */
 @container (min-width: 760px) {
-  .kairos-redesign .hm-home .dashboard-grid:not(.hm-no-side, .hm-no-main) { grid-template-rows: auto auto 1fr; }
-  .kairos-redesign .hm-home .dashboard-grid:not(.hm-no-side, .hm-no-main) > .hm-col-main { grid-column: 1; grid-row: 1; }
-  .kairos-redesign .hm-home .dashboard-grid:not(.hm-no-side, .hm-no-main) > .hm-col-side { grid-column: 2; grid-row: 1 / span 3; }
-  .kairos-redesign .hm-home .dashboard-grid:not(.hm-no-side, .hm-no-main) > .dashboard-hero { grid-column: 1; grid-row: 2; }
-  .kairos-redesign .hm-home .dashboard-grid:not(.hm-no-side, .hm-no-main) > .hm-week { grid-column: 1; grid-row: 3; }
-  .kairos-redesign .hm-home .dashboard-grid:not(.hm-no-side, .hm-no-main):not(:has(> .hm-week)) > .dashboard-hero { grid-row: 2 / span 2; }
-  /* This week runs wide here: short cells, not squares as wide as the page. */
-  .kairos-redesign .hm-home .hm-week .rd-dot { aspect-ratio: auto; height: 24px; }
+  .kairos-redesign .hm-home .dashboard-grid { display: block; column-count: 2; column-gap: var(--hm-gap); }
+  .kairos-redesign .hm-home .dashboard-grid .hm-col > * { break-inside: avoid; margin-bottom: var(--hm-gap); }
+  .kairos-redesign .hm-home .dashboard-grid > [data-home-section="system"] { column-span: all; }
 }
-/* Three columns when Home itself is 1500px wide: Needs you and Conversations side by side in the main column. */
 @container (min-width: 1500px) {
-  .kairos-redesign .hm-home .hm-col-main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row dense; gap: 22px; align-items: start; }
-  .kairos-redesign .hm-col-main > * { grid-column: 1 / -1; }
-  .kairos-redesign .hm-col-main > [data-home-section="needs"] { grid-column: 1; }
-  .kairos-redesign .hm-col-main:has(> [data-home-section="needs"]) > [data-home-section="chats"] { grid-column: 2; }
+  .kairos-redesign .hm-home .dashboard-grid { column-count: 3; }
 }
 
 /* -- Cards: a small label above, the list in a card (the mock's .label + .list-card) ------------------- */
@@ -334,22 +305,22 @@
   .kairos-redesign .hm-sheet-root.is-leaving .hm-sheet { transform: none; opacity: 0; transition-duration: 200ms; }
 }
 
-/* -- This week: the washed figure on a phone, the dot chart everywhere -------------------------------- */
-.kairos-redesign .hm-week { position: relative; isolation: isolate; overflow: hidden; gap: 14px; padding: 20px 22px; border-radius: var(--rd-r-card); border: 1px solid var(--rd-line); background: var(--rd-surface-solid); }
+/* -- This week: a compact card (the dot chart as small squares), the washed figure behind it on a phone ------------- */
+.kairos-redesign .hm-week { position: relative; isolation: isolate; overflow: hidden; gap: 10px; max-width: 420px; padding: 14px 16px 14px; border-radius: var(--rd-r-card); border: 1px solid var(--rd-line); background: var(--rd-surface-solid); }
 .kairos-redesign .hm-week .dashboard-section-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 0; }
 .kairos-redesign .hm-week .dashboard-section-header h2 { margin: 0; font: 500 11px var(--rd-font-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--rd-ink-dim); }
-.kairos-redesign .hm-week-range { padding: 5px 10px; border-radius: var(--rd-radius-pill); background: var(--rd-ground); color: var(--rd-ink); font-size: 12px; white-space: nowrap; }
-.kairos-redesign .hm-week-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.kairos-redesign .hm-week-stats > div { min-width: 0; }
-.kairos-redesign .hm-week-stats strong { display: block; font: 600 34px/1 var(--rd-font-title); color: var(--rd-ink); }
-.kairos-redesign .hm-week-stats span { display: block; font-size: 12px; color: var(--rd-ink-dim); margin-top: 4px; }
+.kairos-redesign .hm-week-range { padding: 4px 9px; border-radius: var(--rd-radius-pill); background: var(--rd-ground); color: var(--rd-ink); font-size: 11.5px; white-space: nowrap; }
+.kairos-redesign .hm-week-stats { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.kairos-redesign .hm-week-stats > div { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+.kairos-redesign .hm-week-stats strong { font: 600 16px/1 var(--rd-font-ui); color: var(--rd-ink); }
+.kairos-redesign .hm-week-stats span { font-size: 12px; color: var(--rd-ink-dim); }
 .kairos-redesign .hm-week .rd-dot-matrix { gap: 3px; }
 .kairos-redesign .hm-week .rd-dot { border-radius: 2px; }
 .kairos-redesign .hm-week .rd-dot-empty { background: var(--rd-surface-2); }
 .kairos-redesign .hm-week .rd-dot-dim { background: var(--rd-ground); }
-.kairos-redesign .hm-week-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); text-align: center; font-size: 11px; color: var(--rd-ink-dim); }
-.kairos-redesign .hm-week-legend { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--rd-ink-dim); }
-.kairos-redesign .hm-week-legend > span:not(.hm-busiest)::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; background: var(--rd-ink); }
+.kairos-redesign .hm-week-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); text-align: center; font-size: 10.5px; color: var(--rd-ink-dim); }
+.kairos-redesign .hm-week-legend { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--rd-ink-dim); }
+.kairos-redesign .hm-week-legend > span:not(.hm-busiest)::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; background: var(--rd-ink); }
 .kairos-redesign .hm-week-legend > .hm-legend-runs:not(.hm-busiest)::before { background: var(--accent); }
 .kairos-redesign .hm-busiest { margin-left: auto; }
 .kairos-redesign .hm-home .rd-usage-card { padding: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; }
@@ -364,18 +335,36 @@
 .kairos-redesign .hm-home .rd-usage-provider h3 { display: flex; align-items: center; gap: 8px; }
 .kairos-redesign .hm-home :is(.rd-usage-note, .rd-usage-tokens) { overflow-wrap: anywhere; }
 
-/* -- Systems: one slim strip, title left, Details right ------------------------------------------------ */
+/* -- Systems: one slim strip of status dots (the name only; each dot's full state is its tooltip and screen-reader label) -- */
 .kairos-redesign .hm-home [data-home-section="system"] {
-  display: flex; flex-direction: row; align-items: center; flex-wrap: nowrap; gap: 14px 22px; padding: 16px 24px; border-radius: var(--rd-r-card);
+  display: flex; flex-direction: row; align-items: center; flex-wrap: nowrap; gap: 14px 20px; padding: 11px 20px; border-radius: var(--rd-r-card);
   background: var(--rd-surface); border: 1px solid var(--rd-line);
 }
 .kairos-redesign .hm-home [data-home-section="system"] .dashboard-section-header { display: contents; }
-.kairos-redesign .hm-home [data-home-section="system"] h2 { order: 0; flex: 0 0 auto; margin: 0; color: var(--rd-ink); font: italic 600 24px/1.1 var(--rd-font-title); letter-spacing: 0; text-transform: none; }
+.kairos-redesign .hm-home [data-home-section="system"] h2 { order: 0; flex: 0 0 auto; margin: 0; color: var(--rd-ink-faint); font: 500 11.5px/1.3 var(--rd-font-ui); letter-spacing: .12em; text-transform: uppercase; }
 .kairos-redesign .hm-home [data-home-section="system"] .dashboard-section-header > button { order: 2; margin-left: auto; }
 .kairos-redesign .hm-home [data-home-section="system"] .dashboard-section-body { order: 1; flex: 1; min-width: 0; }
-.kairos-redesign .hm-home .dashboard-system-chips { display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 10px 18px; }
-.kairos-redesign .hm-home .dashboard-system-chip { flex: 0 0 auto; width: auto; gap: 6px; padding: 0; border: 0; background: transparent; white-space: nowrap; }
+.kairos-redesign .hm-home .dashboard-system-chips { display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px 18px; }
+.kairos-redesign .hm-home .dashboard-system-chip { flex: 0 0 auto; width: auto; gap: 7px; padding: 0; border: 0; background: transparent; white-space: nowrap; font-size: 13px; color: var(--rd-ink-dim); }
 .kairos-redesign .hm-home .dashboard-system-chip > span:nth-child(2) { flex: 0 0 auto; }
+.kairos-redesign .hm-home .dashboard-system-chip .meta { display: none; }
+
+/* -- Bots activity: the last few bot results, one line each ---------------------------------------------------------- */
+.kairos-redesign .hm-home .dashboard-section[data-home-section="botfeed"] > .dashboard-section-body { padding: 6px; }
+.kairos-redesign .hm-feedrow {
+  position: relative; display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 52px; box-sizing: border-box;
+  padding: 9px 12px; border: 0; border-radius: 14px; background: none; text-align: left; cursor: pointer; font: inherit; color: var(--rd-ink); --rd-press: .985;
+}
+.kairos-redesign .hm-feedrow + .hm-feedrow { border-top: 1px solid var(--rd-line); border-radius: 0; }
+.kairos-redesign .hm-feedrow:hover { background: color-mix(in srgb, var(--rd-ink) 5%, transparent); }
+.kairos-redesign .hm-feedrow:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
+.kairos-redesign .hm-feed-face { display: block; width: 30px; height: 30px; }
+.kairos-redesign .hm-feed-face > * { display: block; width: 30px; height: 30px; }
+.kairos-redesign .hm-feed-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.kairos-redesign .hm-feed-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; font-weight: 500; line-height: 1.3; }
+.kairos-redesign .hm-feed-who { font-size: 12px; color: var(--rd-ink-faint); }
+.kairos-redesign .hm-feed-time { font-size: 12px; color: var(--rd-ink-faint); white-space: nowrap; }
+.kairos-redesign .hm-feed-dot { position: absolute; left: 36px; top: 11px; width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--rd-surface); }
 
 /* -- Motion: reduced motion drops the press sink ------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
@@ -401,8 +390,14 @@
   .kairos-redesign .hm-home .dashboard-grid,
   .kairos-redesign .hm-home .hm-custom-order { grid-template-columns: minmax(0, 1fr); gap: 22px; }
   .kairos-redesign .hm-home .dashboard-grid > * { grid-column: 1; }
-  .kairos-redesign .hm-home .hm-week { padding: 18px 18px 16px; }
-  .kairos-redesign .hm-week-stats { gap: 10px; }
+  .kairos-redesign .hm-home .hm-week { max-width: none; padding: 16px 16px 14px; }
+  .kairos-redesign .hm-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .kairos-redesign .hm-tile { padding: 12px 14px; }
+  .kairos-redesign .hm-tile-num { font-size: 28px; }
+  .kairos-redesign .hm-feedrow { min-height: 44px; padding: 10px 0; border-radius: 0; }
+  .kairos-redesign .hm-feedrow:hover { background: none; }
+  .kairos-redesign .hm-home .dashboard-section[data-home-section="botfeed"] > .dashboard-section-body { padding: 4px 16px; }
+  .kairos-redesign .hm-feed-dot { left: 24px; }
   .kairos-redesign .hm-home .dashboard-section[data-home-section]:where(:not([data-home-section="system"])) { gap: 12px; }
   .kairos-redesign .hm-home .dashboard-section[data-home-section]:where(:not([data-home-section="system"])) > .dashboard-section-header { padding: 0; }
   .kairos-redesign .hm-home .dashboard-section[data-home-section]:where(:not([data-home-section="system"])) > .dashboard-section-header h2 {

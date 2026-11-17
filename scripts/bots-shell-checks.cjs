@@ -78,8 +78,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
 
     // -- The switch (2026-11-17: the logo is the app switcher; Bots is a mode entered from its pinned tile) -----
     assert.deepEqual((await js(shell.menuApps)).map(r => r.mode), ['kairos', 'forge'], 'the logo menu lists Kairos and Forge; Bots is a tile, not in the menu');
-    assert.equal(await js("!!document.querySelector('#nav .rd-pin[data-tab=botsHome]')"), true, 'Bots is a pinned tile');
-    assert.equal(await js("!document.querySelector('#app-switcher small, .rd-mrow small + small, #nav .rd-pin[data-tab=botsHome] small')"), true, 'Bots carries no Preview badge (David, 2026-11-03)');
+    assert.equal(await js("!!document.querySelector('#rd-primary .rd-bots-row')"), true, 'Bots has its own row under Home');
+    assert.equal(await js("!document.querySelector('#app-switcher small, .rd-mrow small + small, #rd-primary .rd-bots-row small')"), true, 'Bots carries no Preview badge (David, 2026-11-03)');
     assert.equal(await mode(), 'kairos');
     await js(shell.enterBots);
     await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home .bots-grid')");
@@ -323,7 +323,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await win.loadURL(base);
     await waitFor("!!document.querySelector('.dashboard-core')");
     assert.equal(await js("document.documentElement.dataset.appModes"), 'kairos bots', 'a member may use Kairos and Bots, no Forge');
-    assert.equal(await js("document.querySelector('#app-switcher').classList.contains('is-static') && !document.querySelector('#rd-all-tabs .nav-item[data-tab=app-forge]') && !!document.querySelector('#nav .rd-pin[data-tab=botsHome]')"), true, 'a member sees a plain logo (one app), no Forge tile, and the Bots tile');
+    assert.equal(await js("document.querySelector('#app-switcher').classList.contains('is-static') && !document.querySelector('#rd-all-tabs .nav-item[data-tab=app-forge]') && !!document.querySelector('#rd-primary .rd-bots-row')"), true, 'a member sees a plain logo (one app), no Forge tile, and the Bots row');
     await navigate('forgeHome');
     assert.equal(await view(), 'home', 'a member cannot route to Forge');
     await navigate('forgeShell', { projectId: 'p1' });

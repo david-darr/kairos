@@ -322,7 +322,7 @@ export function render(container, tabId, options = {}) {
       values.push(["Computer use", settings.computer_use.enabled ? "on" : "off", settings.computer_use.enabled ? "ok" : "warn"]);
     }
     for (const [name, value, state] of values) {
-      chips.append(el("button", { type: "button", class: "dashboard-system-chip", "data-system": name.toLowerCase(), "aria-label": `${name}: ${value}`, onclick: () => navigate("settings") }, [
+      chips.append(el("button", { type: "button", class: "dashboard-system-chip", "data-system": name.toLowerCase(), "aria-label": `${name}: ${value}`, title: `${name}: ${value}`, onclick: () => navigate("settings") }, [
         el("span", { class: "status-dot " + state }), el("span", { text: name }), el("span", { class: "meta", text: value }),
       ]));
     }
@@ -423,7 +423,7 @@ export function render(container, tabId, options = {}) {
     if (key === "sessions") {
       chats.body.replaceChildren();
       if (!value?.length) empty(chats.body, "Start a conversation", value === null, "Your next conversation starts here.");
-      else [...value].sort((a, b) => b.updated_at - a.updated_at).slice(0, 4).forEach((s) => {
+      else [...value].sort((a, b) => b.updated_at - a.updated_at).slice(0, 6).forEach((s) => {
         // A Forge chat says so and opens in Forge (desktop redesign).
         const forge = isForgeChat(s);
         const item = row(s.title || 'Untitled conversation', relativeTime(s.updated_at), () => navigate(forge ? 'forgeSession' : 'chat', {sessionId:s.id}));
@@ -517,7 +517,7 @@ export function render(container, tabId, options = {}) {
       ["projects", "/api/projects"], ["endpoints", "/api/models"], ["usage", "/api/models/usage"],
       ["status", "/api/system/status"], ["feed", "/api/system/events?limit=5"], ["quotas", "/api/models/quotas"],
       ["tabCards", "/api/home/tab-cards"],
-      ["week", "/api/home/week"],
+      ["week", "/api/home/week"], ["glance", "/api/home/glance"],
     ].map(([key, path]) => request(key, path));
     const adminReads = (async () => {
       const auth = await apiRecent("/api/auth/status").catch(() => null);
@@ -534,7 +534,7 @@ export function render(container, tabId, options = {}) {
         ["agents", "/api/agents"], ["inbox", "/api/agents/inbox"], ["skills", "/api/skills"],
         ["integrations", "/api/integrations"], ["tabs", "/api/system/tabs"],
         ["catalog", "/api/store/catalog?cache_only=true"], ["settings", "/api/settings"],
-        ["addons", "/api/addons"],
+        ["addons", "/api/addons"], ["botFeed", "/api/bot-attention/inbox"],
       ].map(([key, path]) => request(key, path)));
     })();
     await Promise.allSettled([...publicReads, adminReads]);

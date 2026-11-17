@@ -323,6 +323,11 @@
   --k-browse-mid:        #B9D2E3;
   --k-browse-lo:         #7FA9C9;
   --k-browse-line:       #3F6E91;  /* its meridians */
+  --k-bots-front-hi:     #F6D58A;  /* Bots' two heads: the gold one in front, the mint one behind */
+  --k-bots-front-lo:     #D39A3E;
+  --k-bots-back-hi:      #D3EEDF;
+  --k-bots-back-lo:      #72B79C;
+  --k-bots-ball:         #FFF3D1;  /* the antenna balls */
 }
 
 /* Display type: headlines, empty states, the tagline. Never body copy,

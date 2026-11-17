@@ -4,6 +4,8 @@
 //   Kairos: Kip himself, from mascot.js as it is (never redrawn here).
 //   Forge:  the Hex shape in forge gold with a living flame where Kip's gold point sits, and rising sparks.
 //   Browse: a powder-blue globe with turning meridians, a gold moon orbiting on a dotted path, scanning eyes.
+//   Bots:   two bot heads overlapping, a gold one in front of a mint one, each with its antenna ball, pill eyes and ear
+//           pods; the balls take turns pulsing. Bots is a mode of Kairos, so its mark sits on the sidebar's Bots row.
 // The iPhone frames every mascot in a 108 box, 10 down from the 140 box's centre, so marks sit centred:
 // viewBox "16 26 108 108" (Mascot.swift). Colours are tokens (--k-forge-*, --k-browse-* in kairos-theme.css);
 // the movement is css/app-marks.css and stops under reduced motion, the moon's SMIL path included.
@@ -16,6 +18,7 @@ const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // What each app is, in the switcher and on the All tabs tiles.
 export const APPS = {
+  bots: { name: 'BOTS', label: 'Bots', purpose: 'Your team of bots' },
   kairos: { name: 'KAIROS', label: 'Kairos', purpose: 'Your chats and bots' },
   forge: { name: 'FORGE', label: 'Forge', purpose: 'Build, debug and ship' },
   browse: { name: 'BROWSE', label: 'Browse', purpose: 'The web, with your bots' },
@@ -60,6 +63,23 @@ export function browseMarkup(size = 44, { live = true, frame = MARK_FRAME } = {}
 </svg>`;
 }
 
+/** The Bots mark as SVG markup: two bot heads, the gold one in front. Drawn in the same 140 space as Kip. */
+export function botsMarkup(size = 44, { live = true, frame = MARK_FRAME } = {}) {
+  const id = 'kmo' + (++uid);
+  return `<svg class="k-mark-svg k-mark-bots${live ? ' is-live' : ''}" viewBox="${frame}" width="${size}" height="${size}" aria-hidden="true" focusable="false">
+  <defs><linearGradient id="${id}f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--k-bots-front-hi)"/><stop offset="1" style="stop-color:var(--k-bots-front-lo)"/></linearGradient>
+  <linearGradient id="${id}b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--k-bots-back-hi)"/><stop offset="1" style="stop-color:var(--k-bots-back-lo)"/></linearGradient></defs>
+  <ellipse cx="55" cy="130" rx="34" ry="5" style="fill:rgba(var(--shade-rgb), .3)"/>
+  <g class="k-mark-body k-mark-back"><path d="M92 40 V32" fill="none" style="stroke:var(--k-bots-back-lo)" stroke-width="3.5" stroke-linecap="round"/><circle class="k-mark-ball b2" cx="92" cy="28" r="5" style="fill:var(--k-bots-ball)"/>
+   <rect x="64" y="40" width="56" height="48" rx="16" fill="url(#${id}b)"/><rect x="59" y="56" width="7" height="16" rx="3.5" style="fill:var(--k-bots-back-lo)"/><rect x="118" y="56" width="7" height="16" rx="3.5" style="fill:var(--k-bots-back-lo)"/>
+   <g style="fill:var(--k-mark-eye)"><rect class="k-mark-eye" x="79" y="54" width="8" height="18" rx="4"/><rect class="k-mark-eye" x="97" y="54" width="8" height="18" rx="4"/></g></g>
+  <g class="k-mark-body k-mark-front"><path d="M50 70 V58" fill="none" style="stroke:var(--k-bots-front-lo)" stroke-width="4" stroke-linecap="round"/><circle class="k-mark-ball b1" cx="50" cy="53" r="6" style="fill:var(--k-bots-ball)"/>
+   <rect x="20" y="70" width="60" height="54" rx="19" fill="url(#${id}f)" style="stroke:var(--bg)" stroke-width="4" paint-order="stroke"/><rect x="14" y="88" width="8" height="18" rx="4" style="fill:var(--k-bots-front-lo)"/><rect x="78" y="88" width="8" height="18" rx="4" style="fill:var(--k-bots-front-lo)"/>
+   <rect x="26" y="76" width="24" height="9" rx="4.5" style="fill:var(--k-mark-glint)" opacity=".38" transform="rotate(-18 38 80)"/>
+   <g style="fill:var(--k-mark-eye)"><rect class="k-mark-eye" x="36" y="86" width="11" height="24" rx="5.5"/><rect class="k-mark-eye" x="55" y="86" width="11" height="24" rx="5.5"/></g></g>
+</svg>`;
+}
+
 const html = markup => { const t = document.createElement('template'); t.innerHTML = markup.trim(); return t.content.firstElementChild; };
 
 // Kip in the iPhone framing. mascot.js draws him in the 140 box; the box is scaled up and shifted so the
@@ -82,13 +102,14 @@ function kipMark(size, live) {
 
 /**
  * A mark as an element, centred in its own square.
- * @param {'kairos'|'forge'|'browse'} mode
+ * @param {'kairos'|'forge'|'browse'|'bots'} mode
  * @param {number} size   pixels
  * @param {{live?: boolean}} options  live marks move (never under reduced motion); a watermark does not
  */
 export function appMark(mode, size = 44, { live = true } = {}) {
   if (mode === 'forge') return html(forgeMarkup(size, { live }));
   if (mode === 'browse') return html(browseMarkup(size, { live }));
+  if (mode === 'bots') return html(botsMarkup(size, { live }));
   return kipMark(size, live);
 }
 

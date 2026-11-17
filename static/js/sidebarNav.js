@@ -1,10 +1,10 @@
 // The desktop sidebar (desktop redesign, 2026-10-28; round 2, 2026-11-17: the mock's Personal sidebar, as a
-// glass panel). Expanded: Home, New chat and Chat history in one group with ONE selection capsule that slides
+// glass panel). Expanded: Home, Bots, New chat and Chat history in one group with ONE selection capsule that slides
 // between rows on the snappy spring, the pinned grid with Edit (edit mode: tiles wiggle, a - unpins, a tile can
 // be dragged to reorder), then the running and today's chats. The footer holds Search with the collapse button
 // beside it, then All tabs, which lists every shown tab by its Settings > Layout group and, last, the apps
 // (Forge and Browse, with their marks). Collapsed, the same items are a 64 px icon rail (redesign-sidebar.css).
-// Phones keep their own drawer; Forge, Bots and Browse keep their own nav and get only the Search row. Every tab
+// Bots has its own row in that group (2026-11-17). Phones keep their own drawer; Forge, Bots and Browse keep their own nav and get only the Search row. Every tab
 // button stays a `.nav-item[data-tab]`, so app.js marks the open tab the same way as before.
 import { api, el, toast } from './api.js';
 import { ICONS } from './icons.js';
@@ -21,6 +21,8 @@ function tabButton(item, onClick, extra = '') {
   const button = el('button', { type: 'button', class: `nav-item rd-press ${extra}`.trim(), 'data-tab': item.id, 'aria-label': item.label });
   button.innerHTML = `${item.svg}<span></span>`;
   button.querySelector('span').textContent = item.label;
+  // An app's own mark (Bots) replaces the tab's plain icon; the row keeps its 18px icon slot.
+  if (item.mark) button.querySelector('svg')?.replaceWith(appMark(item.mark, 18, { live: false }));
   button.addEventListener('click', onClick);
   return button;
 }
@@ -102,7 +104,9 @@ export function renderDesktopNav({ nav, items, groups, pinned, apps = [], openAp
   history.setAttribute('aria-haspopup', 'dialog'); history.setAttribute('aria-expanded', 'false');
   const cap = el('span', { class: 'rd-nav-cap', 'aria-hidden': 'true' });
   const fresh = actionButton(ICONS.plus, 'New chat', 'rd-new-chat', newChat);
-  const primary = el('div', { id: 'rd-primary', class: 'rd-primary', role: 'group', 'aria-label': 'Main actions' }, [cap, tabButton(home, go('home')), fresh, history]);
+  const bots = items.get('botsHome');
+  // Bots is a mode of Kairos, so its row opens Bots home like any tab and carries the needs-you count (app.js).
+  const primary = el('div', { id: 'rd-primary', class: 'rd-primary', role: 'group', 'aria-label': 'Main actions' }, [cap, tabButton(home, go('home')), ...(bots ? [tabButton(bots, go('botsHome'), 'rd-bots-row')] : []), fresh, history]);
   document.getElementById('rd-primary')?.remove();
   const removeSearchRow = mountSearchRow(openSearch);
   // Before the Updates row (redesignShell.js), which sits just above #nav.
@@ -159,7 +163,8 @@ export function renderDesktopNav({ nav, items, groups, pinned, apps = [], openAp
     edit.textContent = editingPins ? 'Done' : 'Edit';
     edit.setAttribute('aria-pressed', String(editingPins)); edit.setAttribute('aria-label', editingPins ? 'Done editing pinned tabs' : 'Edit pinned tabs');
     more.hidden = !editingPins;
-    grid.replaceChildren(...pinned.map(id => {
+    // Bots has its own row above, so a layout that still pins it keeps the pin saved but draws it once.
+    grid.replaceChildren(...pinned.filter(id => id !== 'botsHome').map(id => {
       const open = go(id);
       const tile = tabButton(items.get(id), event => { if (editingPins) { event.preventDefault(); toast('Drag to reorder, or tap the minus to unpin'); return; } open(); }, 'rd-pin');
       const cell = el('div', { class: 'rd-pin-cell', 'data-pin': id });

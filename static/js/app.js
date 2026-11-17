@@ -378,8 +378,9 @@ async function refreshAgentBadge() {
   // Once the attention host is notifying, the older watcher stays quiet so nothing alerts twice.
   if (inbox && (!attentionHost || await attentionHost.catch(() => false) !== true)) botInboxWatcher(inbox).catch(() => {});
   if (!inbox) return;
-  // In Bots mode the Bots home button carries the count of what waits on the person.
-  for (const item of document.querySelectorAll('#nav .nav-item[data-tab="botsHome"]')) {
+  // The Bots button carries the count of what waits on the person: the Bots row in Kairos's top group (sidebarNav.js)
+  // and, in Bots mode, the Bots home button.
+  for (const item of document.querySelectorAll('#nav .nav-item[data-tab="botsHome"], #rd-primary .nav-item[data-tab="botsHome"]')) {
     const name = 'Bots';
     let badge = item.querySelector(".nav-badge");
     if (!inbox.count) { badge?.remove(); item.setAttribute("aria-label", name); continue; }
@@ -455,9 +456,9 @@ async function buildSidebar() {
     if (item.style === 'own') customStyleModes[item.id] = 'own';
     items.set(item.id, { id: item.id, label: item.label, svg: item.icon_svg || ICONS.library });
   }
-  // Bots is a mode of Kairos, entered from its tile (pinned by default) and from All tabs (2026-11-17), so on a
+  // Bots is a mode of Kairos, entered from its own row under Home (2026-11-17) and from All tabs, so on a
   // desktop Kairos sidebar it is a tab like the rest. It is not in the logo's app menu. Phones have their own.
-  if (appMode === 'kairos' && desktopSidebar.matches) items.set('botsHome', { id: 'botsHome', label: 'Bots', svg: ICONS.agents });
+  if (appMode === 'kairos' && desktopSidebar.matches) items.set('botsHome', { id: 'botsHome', label: 'Bots', svg: ICONS.agents, mark: 'bots' });
   setKnownTabs([...items.values()]);
   // Groups, order and hidden tabs: Settings > Layout (layout.js).
   // Browse draws its own sidebar (views/browse.js); the app's is hidden there.

@@ -87,7 +87,9 @@
 
   /* -- The panel: glass, rounded, a hairline; the width moves on the snappy spring ------------------- */
   .kairos-redesign #sidebar {
-    box-sizing: border-box; margin: 0 0 var(--rd-side-gap) var(--rd-side-gap); padding: 14px 10px; gap: 0; overflow: hidden;
+    /* The panel floats with the same gap on its left, bottom and top. The gap above is measured from the top of the
+       window, so in the desktop app (a title bar of --titlebar-h above #app) the panel reaches up into the bar's strip. */
+    box-sizing: border-box; margin: calc(var(--rd-side-gap) - var(--titlebar-h)) 0 var(--rd-side-gap) var(--rd-side-gap); padding: 14px 10px; gap: 0; overflow: hidden;
     border: 1px solid var(--rd-line); border-radius: var(--rd-r-panel);
     background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
     font-family: var(--rd-font-ui);
@@ -106,8 +108,17 @@
      reach 4.5:1), so the ink tokens follow them here instead of the page's. */
   .kairos-redesign #sidebar { --rd-ink: var(--text); --rd-ink-dim: var(--text-dim); --rd-ink-faint: var(--text-faint); --rd-focus: var(--accent);
     --rd-wash: color-mix(in srgb, var(--rd-ink) 5%, transparent); --rd-raised: light-dark(var(--rd-surface-solid), color-mix(in srgb, var(--rd-ink) 11%, transparent)); }
-  /* A browser tab has no title bar above the panel, so it gets its own top margin. */
-  .kairos-redesign:not(.electron-shell) #sidebar { margin-top: var(--rd-side-gap); }
+  /* The page's own background, the halftone scene included, runs behind the whole window: the strip of gutter around the
+     panel and the title bar's band show it too (redesign.css puts the scene in #content; here it covers the window).
+     The panel (z-index 10) and the title bar sit above it. In the desktop app the bar starts where the panel ends, so the
+     panel can reach up into the bar's strip; in Night and Color looks it is clear too (its controls take the page's ground
+     colour, appearance.js syncTitleBar). */
+  .kairos-redesign .kairos-redesign-backdrop { position: fixed; }
+  .kairos-redesign.electron-shell .titlebar { left: calc(var(--rd-side-gap) + var(--rd-side-w)); }
+  .kairos-redesign.electron-shell:is([data-appearance='night'], [data-appearance='color']) .titlebar { background: transparent; border-bottom: 0; }
+  .kairos-redesign.electron-shell:is([data-appearance='night'], [data-appearance='color']) .titlebar-brand { display: none; }
+  .kairos-redesign.electron-shell:is([data-appearance='night'], [data-appearance='color']) .titlebar-tab { padding-left: 0; border-left: 0; }
+  html[data-app-mode="browse"].kairos-redesign.electron-shell .titlebar { left: 0; }
   .kairos-redesign.sidebar-collapsed #sidebar { padding: 14px 8px; }
   /* Labels fade in 160 ms as the rail opens and closes. */
   .kairos-redesign #sidebar :is(.nav-item > span, .sidebar-user-name, .nav-group-label, .rd-pins-edit, .rd-needs-text, .kbd) { transition: opacity 160ms var(--rd-gentle); }
@@ -139,6 +150,18 @@
   }
   .kairos-redesign #sidebar :is(.rd-primary .nav-item, #rd-search, .rd-all-tabs-btn) > svg { display: block; width: 18px; height: 18px; flex: none; opacity: 1; }
   .kairos-redesign #sidebar :is(.rd-primary .nav-item, #rd-search, .rd-all-tabs-btn):hover { background: var(--rd-wash); color: var(--rd-ink); }
+  /* The Bots row: its two-bot mark is a little larger than a line icon (it has more to read), and it carries the
+     needs-you count at the right (app.js refreshAgentBadge). In the rail the label hides, the count stays as a dot-sized chip. */
+  .kairos-redesign #sidebar #rd-primary .rd-bots-row > .k-mark-svg { width: 22px; height: 22px; margin: 0 -2px; }
+  .kairos-redesign #sidebar .rd-primary .rd-bots-row .nav-badge {
+    margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; display: grid; place-items: center;
+    border-radius: 10px; background: var(--rd-gold-fill); color: var(--rd-on-gold); font-size: 11px; font-weight: 600; line-height: 1;
+  }
+  /* In the rail the icon is the whole row: no gap left for the (hidden) label to push it off centre. */
+  .kairos-redesign.sidebar-collapsed #sidebar #rd-primary .nav-item { gap: 0; }
+  .kairos-redesign.sidebar-collapsed #sidebar .rd-primary .rd-bots-row > span.nav-badge {
+    position: absolute; top: 2px; right: 4px; margin: 0; width: auto; opacity: 1; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px;
+  }
   .kairos-redesign #sidebar .rd-primary .nav-item:is(.active, .is-selected, .is-open) { background: transparent; color: var(--rd-ink); box-shadow: none; font-weight: 400; }
   .kairos-redesign #sidebar .rd-primary .nav-item:is(.active, .is-selected):hover { background: transparent; }
   .kairos-redesign #sidebar .rd-all-tabs-btn[aria-expanded="true"] { background: var(--rd-raised); color: var(--rd-ink); }

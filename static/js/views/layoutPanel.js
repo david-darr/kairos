@@ -17,7 +17,7 @@ export function renderLayoutPanel(body) {
     group({ title: 'Pinned', description: 'The tab icons under Search in the desktop sidebar. Use the arrows to reorder them.' }, [pinsHost]),
     group({ title: 'Sidebar', description: 'Drag tabs, or use the arrows, to reorder them or move them between groups. Home always shows.',
       actions: [el('button', { class: 'btn quiet', text: 'Reset sidebar', onclick: () => { resetSidebarLayout(); draw(); } })] }, [sidebarHost]),
-    group({ title: 'Home', description: "The parts of Home below its card, in order. Hidden ones come back any time.",
+    group({ title: 'Home', description: "The cards on Home, in order. Hidden ones come back any time.",
       actions: [el('button', { class: 'btn quiet', text: 'Reset Home', onclick: () => { resetHomeLayout(); draw(); } })] }, [homeHost]),
   );
 

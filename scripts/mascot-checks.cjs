@@ -1,6 +1,6 @@
 // The mascot in the app (vault: "Kairos Mascot (Build Spec)", phases 2 to 4),
 // run by ui-smoke, or alone: node scripts/run-electron-test.cjs ui-smoke --mascot-only
-// Home hero and its Kip style menu, empty states, the Kip style setting, bot faces in every
+// Home (no hero Kip any more, 2026-11-17), empty states, the Kip style setting, bot faces in every
 // Bots surface (migrated from Agents, Phase 1), the call screen, the village and the notification icon.
 // The chat marker's stream (thinking, success, idle, error) is in chat-smoke.
 const assert = require('node:assert/strict');
@@ -11,58 +11,25 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
   if (startedOff) {
     await navigate('home');
     assert.equal(await js("document.documentElement.dataset.mascot"), 'off');
-    assert.equal(await js("getComputedStyle(document.querySelector('.dashboard-mascot kairos-mascot')).display"), 'none', 'off from the start: no mascot on Home');
-    assert.equal(await js("document.querySelector('.dashboard-mascot .kip-show-chip').textContent"), 'Show Kip', 'hidden: the same spot reads Show Kip');
+    assert.equal(await js("document.querySelectorAll('.dashboard-mascot').length"), 0, 'off from the start: Home draws no Kip');
     await capture('mascot-home-off-from-start');
     await js("import('/static/js/appearance.js').then(m => { m.updateAppearance({ mascot: true }); return true; })");
   }
   const shown = selector => js(`(() => { const n = document.querySelector(${JSON.stringify(selector)}); return !!n && n.getClientRects().length > 0 && getComputedStyle(n).display !== 'none'; })()`);
 
-  // -- Home -------------------------------------------------------------------
+  // -- Home: the hero card (and its Kip) is gone; the Kip style is set in Settings > Appearance, and on a phone beside Customize ----
   await navigate('home');
-  await waitFor("!!document.querySelector('.dashboard-mascot kairos-mascot svg.ajar')");
-  // Scout waits on the person in the fixtures: needs you beats working.
-  await waitFor("document.querySelector('.dashboard-mascot kairos-mascot').getAttribute('state') === 'needs'");
-  assert.equal(await js("document.querySelector('.dashboard-mascot').getAttribute('aria-label')"), 'Kip, needs you. Change Kip style');
-  assert.equal(await js("document.querySelector('.dashboard-mascot svg.ajar').dataset.finish"), 'halftone', 'Home uses the halftone finish (Mote)');
-  assert.ok(await js("(() => { const m = document.querySelector('.dashboard-mascot').getBoundingClientRect(), h = document.querySelector('.dashboard-hero').getBoundingClientRect(); return m.width >= 72 && m.left >= h.left && m.right <= h.right && m.top >= h.top && m.bottom <= h.bottom; })()"), 'the mascot sits inside the hero');
+  await waitFor("!!document.querySelector('.hm-home')");
+  assert.equal(await js("document.querySelectorAll('.dashboard-hero, .dashboard-mascot').length"), 0, 'desktop Home draws no hero and no Kip');
   await capture('mascot-home-desktop');
-  // Clicking Kip opens the style menu: four previews, the way to Bots while he needs you.
-  const heroBox = "(() => { const m = document.querySelector('.dashboard-mascot').getBoundingClientRect(), h = document.querySelector('.dashboard-hero').getBoundingClientRect(); return m.left >= h.left && m.right <= h.right && m.top >= h.top && m.bottom <= h.bottom; })()";
-  await js("document.querySelector('.dashboard-mascot').click()");
-  await waitFor("!!document.querySelector('.kip-menu')");
-  assert.deepEqual(await js("[...document.querySelectorAll('.kip-menu [role=radio]')].map(n => n.dataset.kipStyle)"), ['flat', 'halftone', 'pixel', 'hidden']);
-  assert.equal(await js("document.querySelector('.kip-menu [aria-checked=true]').dataset.kipStyle"), 'halftone');
-  assert.equal(await js("document.activeElement.dataset.kipStyle"), 'halftone', 'the open menu focuses the current choice');
-  assert.equal(await js("document.querySelectorAll('.kip-menu .kip-choice-art svg.ajar').length"), 3, 'three drawn previews, one for hidden');
-  assert.equal(await js("document.querySelector('.kip-menu-needs').textContent"), 'Kip needs you. Open Bots');
-  await capture('mascot-home-kip-menu');
-  await js("document.querySelector('.kip-menu [data-kip-style=pixel]').click()");
-  await waitFor("document.querySelector('.dashboard-mascot svg.ajar').dataset.finish === 'pixel'");
-  assert.equal(await js("document.documentElement.dataset.kip"), 'pixel');
+  await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ kip: 'pixel' }))");
+  await waitFor("document.documentElement.dataset.kip === 'pixel'");
   assert.equal(await js("JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k => k.startsWith('jarvis:appearance:v1:')))).kip"), 'pixel', 'saved with the other appearance choices');
-  assert.ok(await js("document.querySelectorAll('.dashboard-mascot svg.ajar .aj-body path').length === 2 && !document.querySelector('.dashboard-mascot svg.ajar .aj-body[clip-path]')"), 'the pixel body is a grid of cells, not a clipped shape');
-  await capture('mascot-home-desktop-pixel');
-  await js("document.querySelector('.kip-menu [data-kip-style=flat]').click()");
-  await waitFor("document.querySelector('.dashboard-mascot svg.ajar').dataset.finish === 'flat'");
-  await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
-  await waitFor("!document.querySelector('.kip-menu')");
-  assert.equal(await js("document.activeElement.classList.contains('dashboard-mascot')"), true, 'closing returns focus to Kip');
-  // Hidden: the spot reads Show Kip and the hero keeps its layout; Show Kip brings back the last look.
-  await js("document.querySelector('.dashboard-mascot').click()");
-  await waitFor("!!document.querySelector('.kip-menu')");
-  await js("document.querySelector('.kip-menu [data-kip-style=hidden]').click()");
+  await setMascot(false);
   await waitFor("document.documentElement.dataset.mascot === 'off'");
-  assert.equal(await shown('.dashboard-mascot kairos-mascot'), false, 'hidden hides Home\'s mascot');
-  assert.equal(await js("getComputedStyle(document.querySelector('.dashboard-mascot .kip-show-chip')).display !== 'none' && document.querySelector('.dashboard-mascot').getAttribute('aria-label')"), 'Show Kip');
-  assert.ok(await js(heroBox), 'the Show Kip chip stays inside the hero');
-  await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
-  await capture('mascot-home-desktop-off');
-  await js("document.querySelector('.dashboard-mascot').click()");
-  await waitFor("document.documentElement.dataset.mascot === 'on'");
-  assert.equal(await js("document.documentElement.dataset.kip"), 'flat', 'Show Kip restores the style he had');
-  assert.equal(await shown('.dashboard-mascot kairos-mascot'), true);
+  assert.equal(await js("document.querySelectorAll('.dashboard-mascot').length"), 0, 'hidden: still no Kip on Home');
   await setMascot(true);
+  await waitFor("document.documentElement.dataset.mascot === 'on'");
 
   // -- Empty states -------------------------------------------------------------
   demoState.empty = true;
@@ -98,7 +65,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
 
   // -- Reduced motion: nothing moves anywhere it appears ------------------------------
   await navigate('home');
-  await waitFor("!!document.querySelector('.dashboard-mascot kairos-mascot svg')");
+  await waitFor("!!document.querySelector('#sidebar kairos-mascot svg')");
   await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await delay(400);
   const runningMascot = await js("JSON.stringify(document.getAnimations().filter(a => a.effect?.target?.closest?.('kairos-mascot') && a.playState === 'running').map(a => [a.constructor.name, a.animationName || a.transitionProperty, a.effect.target.getAttribute('class'), a.effect.target.closest('kairos-mascot').parentElement.className]))");
