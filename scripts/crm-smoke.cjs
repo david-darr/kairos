@@ -127,6 +127,8 @@ app.whenReady().then(async () => {
     await wait("(!!document.querySelector('.dashboard-content.is-filled') && !document.querySelector('.dashboard-content .skeleton') && ![...document.querySelectorAll('.dashboard-stat-value')].some(n => n.textContent === '…'))");
     await js("window.__crmOriginalLinks=[]; window.jarvis={browser:{onOpenRequest:()=>()=>{},openExternal:async url=>{window.__crmOriginalLinks.push(url);return {ok:true}}}}; void 0;");
     await js("document.getElementById('onboarding-overlay')?.classList.add('hidden')");
+    // CRM_LOOK=parchment runs the same checks in Parchment (the app default is Night).
+    if (process.env.CRM_LOOK === 'parchment') await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'default' }))");
     await js("import('/static/js/app.js').then(m=>m.switchTab('crm'))");
     await wait("document.querySelectorAll('.crm-task').length===1");
     assert.equal(await js("document.querySelector('.crm-task strong').textContent"), original.title);
