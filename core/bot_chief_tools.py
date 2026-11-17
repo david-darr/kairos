@@ -49,17 +49,7 @@ def data(ctx, label, value):
     return wrap_untrusted(label, json.dumps(value, ensure_ascii=False, default=str))
 
 
-def _attended_clean(ctx, session):
-    from services import bot_turn_context, chat_service
-    if not session or getattr(ctx.turn_taint, "tainted", False) or session.get("untrusted_context"):
-        return False
-    if not bot_turn_context.owner_conversation(session):
-        return False
-    endpoint = chat_service._resolve_endpoint(session["id"]) or {}
-    return endpoint.get("kind") in ("api", "local")
-
-
-@register("propose_team_memory", "Suggest a fact for your team's shared memory.", obj({
+@register("propose_team_memory", "Suggest a fact for your team's shared memory. It only waits as a proposal: the person decides whether the team keeps it.", obj({
     "kind": {"type": "string", "enum": ["person", "place", "decision", "term"]},
     "name": string(120), "detail": string(600), "aliases": {"type": "array", "items": string(120), "maxItems": 8},
     "key": string(240), "quote": string(2000)}, ("kind", "name", "detail")), agent_only=True, effect=WRITE)
@@ -74,16 +64,12 @@ async def propose_memory(args, ctx):
         raise HTTPException(409, "Join a team before proposing shared memory")
     fields = {k: v for k, v in args.items() if k != "quote"}
     fields["source_quote"] = args.get("quote", "")
-    # Outside content never writes the team's memory unreviewed. It applies at once only at Full, in the person's own
-    # conversation with this bot (not a room seat, a bot thread or a handoff), when nothing outside has been marked into
-    # it and this turn read none, and the brain starts each turn fresh. A brain that keeps its own conversation may
-    # still hold an earlier page or email, and that is not tracked, so it only proposes.
-    entry = bot_team_memory.propose(team["id"], fields, bot_id, user=owner,
-                                    accept=_attended_clean(ctx, session) and
-                                    bot_chief.effective_level(bot_id, ctx.session_id) == "full")
+    # Always a proposal. A brain that keeps its own conversation may hold an earlier page or email that this turn's
+    # taint no longer shows, so no turn is trusted to write the team's memory: only the person's route accepts.
+    entry = bot_team_memory.propose(team["id"], fields, bot_id, user=owner)
     if session:
         from core.session_manager import session_manager
-        session_manager.append_message(session["id"], "assistant", "Remembered for the team" if entry["status"] == "accepted" else "Remember this for the team?", extra={
+        session_manager.append_message(session["id"], "assistant", "Remember this for the team?", extra={
             "display_only": True, "kind": "card", "card_type": "team_memory", "card": {
                 "kind": "team_memory", "department_id": team["id"], "entry": entry}})
     return data(ctx, "team memory proposal", entry)

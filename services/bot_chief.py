@@ -119,7 +119,8 @@ CHIEF_TOOLS = (
     "(they apply at once, with Undo, only at Full).",
     "- create_room and manage_room: rooms inside your teams. You stay a member.",
     "- schedule_routine and manage_routine: recurring team goals.",
-    "- propose_team_memory and search_team_memory: facts the whole team should keep.",
+    "- propose_team_memory and search_team_memory: facts the whole team should keep. A proposal waits for the person, "
+    "who decides; it is never kept at once, at any level.",
     "You never widen anyone's access and never answer an approval for the person. An escalation asks you to inform the "
     "person, nothing more.")
 

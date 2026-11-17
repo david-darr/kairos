@@ -204,13 +204,8 @@ class TeamMemoryTrust(Case):
             taint.mark("an email")
         return SimpleNamespace(agent_id=bot["id"], session_id=sid, turn_taint=taint, assignment_run_id=None, is_admin=True)
 
-    def api(self, bot):
-        """A bot on a model that starts every turn fresh, at Full."""
+    def full(self, bot):
         agent_service.mutate_bot(bot["id"], lambda a: a.update(approval_mode="full"))
-        endpoint = {"id": "claude", "name": "Fake model", "kind": "api"}
-        patcher = patch("services.chat_service._resolve_endpoint", return_value=endpoint)
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
     async def propose(self, bot, sid, name, tainted=False):
         from core import bot_chief_tools
@@ -218,23 +213,26 @@ class TeamMemoryTrust(Case):
                                              self.ctx(bot, sid, tainted))
         return {e["name"]: e["status"] for e in memory.listing(self.team["id"])["entries"]}[name]
 
-    async def test_only_an_attended_clean_owner_conversation_applies_at_once(self):
-        self.api(self.ada)
+    async def test_a_clean_turn_after_a_tainted_one_in_the_same_conversation_still_only_proposes(self):
+        """A brain that keeps its own conversation (Claude Code, Codex) still holds turn 1's page in turn 2, where the
+        per-turn taint has reset. Nothing a turn proposes is accepted: only the person's route accepts."""
+        self.full(self.ada)
         sid = self.h.thread(self.ada)
-        self.assertEqual(await self.propose(self.ada, sid, "Clean"), "accepted")
-        self.assertEqual(await self.propose(self.ada, sid, "Dirty", tainted=True), "proposed")
-        from core.session_manager import session_manager
-        session_manager.set_untrusted_context(sid, "a page")
-        self.assertEqual(await self.propose(self.ada, sid, "Marked"), "proposed")
-        self.assertNotIn("Dirty", "\n".join(teams.context_blocks(self.ada["id"])), "a proposal is never in a prompt")
+        self.assertEqual(await self.propose(self.ada, sid, "FromThePage", tainted=True), "proposed")
+        self.assertEqual(await self.propose(self.ada, sid, "LaterCleanTurn"), "proposed")
+        self.assertNotIn("LaterCleanTurn", "\n".join(teams.context_blocks(self.ada["id"])))
+        self.assertNotIn("FromThePage", "\n".join(teams.context_blocks(self.ada["id"])))
+        entry = next(e for e in memory.listing(self.team["id"])["entries"] if e["name"] == "LaterCleanTurn")
+        memory.action(self.team["id"], entry["id"], "accept", entry["revision"])   # the person's decision
+        self.assertIn("LaterCleanTurn", "\n".join(teams.context_blocks(self.ada["id"])))
 
-    async def test_a_brain_that_keeps_its_own_conversation_only_proposes(self):
-        agent_service.mutate_bot(self.ada["id"], lambda a: a.update(approval_mode="full"))
-        sid = self.h.thread(self.ada)   # the harness model is a Claude Code kind: it resumes its own conversation
-        self.assertEqual(await self.propose(self.ada, sid, "Resumed"), "proposed")
+    async def test_the_tool_and_the_chief_prompt_say_a_proposal_waits(self):
+        import core.tool_registry as registry
+        self.assertIn("waits as a proposal", registry._REGISTRY["propose_team_memory"].description)
+        self.assertIn("waits for the person", "\n".join(bot_chief.CHIEF_TOOLS))
 
     async def test_a_phishing_teammate_message_in_a_room_never_becomes_team_memory(self):
-        self.api(self.ada)
+        self.full(self.ada)
         room = rooms.create(OWNER, "Plan", bot_ids=[self.ada["id"], self.bo["id"]], setup_done=True,
                             default_responder={"kind": "mentions"})
         self.addCleanup(lambda: store.get_room(room["id"]) and store.delete_room(room["id"]))
