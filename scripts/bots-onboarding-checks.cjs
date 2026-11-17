@@ -68,7 +68,10 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
     await js("import('/static/js/views/settings.js').then(m => m.openSettingsWindow('bots')).then(() => true)"); await waitFor("!!document.querySelector('[data-bots-settings]')");
     assert.equal(await js(`document.querySelector('[aria-label="Chat width"]').value`), 'wide');
     await clickText('[data-bots-settings] button', 'Check setup'); await waitFor("document.querySelectorAll('[data-bots-settings] .bots-setup-row').length===6");
-    await win.setContentSize(390, 844); await delay(150);
+    await win.setContentSize(390, 844);
+    // Wait for the phone layout to settle rather than a fixed 150 ms, which a loaded machine can miss (2026-11-17: it failed
+    // only inside --bots-only, never alone).
+    await waitFor("innerWidth <= 400 && [...document.querySelectorAll('[data-bots-settings] button:not(.bots-switch),[data-bots-settings] input,[data-bots-settings] select,[data-bots-settings] a')].filter(n=>n.getBoundingClientRect().width).every(n=>n.getBoundingClientRect().height>=44)", 4000).catch(() => {});
     // Switches keep their size and get a 44px target from an invisible area around them (bots-prefs.css).
     assert.ok(await js("[...document.querySelectorAll('[data-bots-settings] button:not(.bots-switch),[data-bots-settings] input,[data-bots-settings] select,[data-bots-settings] a')].filter(n=>n.getBoundingClientRect().width).every(n=>n.getBoundingClientRect().height>=44)"));
     await capture?.('phone-bots-onboarding');

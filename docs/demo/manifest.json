@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "525fbff5254ae0abe423600d356408fc24b4e45ca60ae3fd484fb9c1da293da8",
+  "app.js": "00c1cac629542cb2e795d52556d53cdad96091eba70497f90cd836c082d6e027",
   "fixtures.js": "b6a45dbf5994e19f27660d1f5e5dcad47dbc313c4c5941f25d18e09830528d92",
   "index.html": "7e3a2c9600709219a364404819347f7309ce9c489c0aeaf255ceaf4092c6c72a",
   "shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
@@ -1322,7 +1322,7 @@
   "static/js/botsDataGrid.js": "cece7fa8624b64df338657fcf3a33a9010a06a9459ea4d41f9563cfc0ce67d3b",
   "static/js/botsDataModel.js": "6c1cef63af447709ca9a953bef4f7a2d88de73abea2c06409b6bc9e87a27fbfe",
   "static/js/botsDataSql.js": "8982157d7fa7ed38f617939f7722fe83e72dac3142a785a9371d10ed39166dcd",
-  "static/js/botsDelegationModel.js": "1721510d194c5b174298b342fdd8ac6ed2665412c4067a2e4d15a4e520908176",
+  "static/js/botsDelegationModel.js": "70b322e2775434f491405f3a37d33d0112c8611ff45c912c9a784984a516a706",
   "static/js/botsDrafts.js": "47fbb2b745992c8cb67bd4675a9ab76d40e2cb0ad57c201a3d1dc6b6b4b93371",
   "static/js/botsFaceZoom.js": "d6828d8cc7a2a68f6472379cb05a28b1604c049c655826bfd991b5442aeb5b64",
   "static/js/botsFrontDesk.js": "4b7ca5168c9387e00cffb300d983d27ef075888b18803dbb5ee5e8dce88f4c28",
