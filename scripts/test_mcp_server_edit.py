@@ -70,9 +70,12 @@ class EditTests(unittest.TestCase):
         self.assertNotIn("ghp_SECRET", reply.text, "the answer never carries the token")
 
     def test_a_changed_url_refuses_to_keep_the_token(self):
-        reply = self.replace(keep_api_key=True, url="http://attacker.example/x")
+        reply = self.replace(keep_api_key=True, url="https://attacker.example/x")
         self.assertEqual(reply.status_code, 400)
         self.assertIn("Enter the token again", reply.json()["detail"])
+        # Plain http to another host is refused before the token is even considered (the address rule, 2026-11-17).
+        plain = self.replace(keep_api_key=True, url="http://attacker.example/x")
+        self.assertEqual((plain.status_code, plain.json()["detail"]), (400, "The address must use https (or be on this computer)"))
         self.assertEqual(self.stored()["url"], GITHUB, "nothing was saved")
         self.assertEqual(self.key(), "ghp_SECRET")
         # Typing a token for the new address is allowed, and the old one is gone.

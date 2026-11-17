@@ -362,6 +362,11 @@ def create_mcp_server(name: str, mcp_type: str, command: Optional[str] = None,
         raise ValueError("command is required for a stdio MCP server")
     if mcp_type == "http" and not url:
         raise ValueError("url is required for an http MCP server")
+    if mcp_type == "http":
+        # The bots editor's address rule on this path too (David, 2026-11-17): https, or plain http only to this computer,
+        # so a token or sign-in never crosses the network in the clear. Imported here: core/mcp_oauth imports this module.
+        from core import mcp_oauth
+        mcp_oauth.secure_url(url, "The address")
     if auth not in (None, "oauth") or (auth == "oauth" and mcp_type != "http"):
         raise ValueError("auth may only be 'oauth', and only for an http MCP server")
     data = _load()

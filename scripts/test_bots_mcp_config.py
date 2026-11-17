@@ -282,8 +282,23 @@ class OAuthGuards(unittest.TestCase):
             with self.assertRaises(ValueError, msg=url):
                 mcp_oauth.secure_url(url, "x")
 
+    def test_the_older_route_takes_only_https_or_this_computer(self):
+        # 2026-11-17 (David): the bots editor's address rule applies to integrations.create_mcp_server too.
+        for url in ("http://remote.test/mcp", "ftp://x.test/mcp", "https:///mcp"):
+            with self.assertRaises(ValueError, msg=url) as raised:
+                integrations.create_mcp_server("plain", "http", url=url, api_key="tok")
+            self.assertIn("https", str(raised.exception))
+        self.assertFalse([i for i in integrations.list_integrations() if i["name"] == "plain"], "nothing was saved")
+        for name, url in (("secure", "https://mcp.example.com/mcp"), ("local", "http://127.0.0.1:9000/mcp")):
+            item = integrations.create_mcp_server(name, "http", url=url)
+            self.assertEqual(integrations.get_integration(item["id"])["url"], url)
+
     def test_signing_in_to_an_insecure_server_is_refused_before_any_request(self):
-        item = integrations.create_mcp_server("plain", "http", url="http://remote.test/mcp")
+        # A plain-http record saved before the address rule (2026-11-17) can still exist; sign-in refuses it.
+        item = integrations.create_mcp_server("plain", "http", url="https://remote.test/mcp")
+        data = integrations._load()
+        data[item["id"]]["url"] = "http://remote.test/mcp"
+        integrations.write_json_atomic(integrations.integrations_file(), data)
         with self.assertRaises(ValueError) as raised:
             run(mcp_oauth.start_sign_in(item["id"], "http://127.0.0.1:8420/api/integrations/oauth/callback"))
         self.assertIn("https", str(raised.exception))
