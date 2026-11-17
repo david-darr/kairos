@@ -335,6 +335,20 @@ def create_api_service(name: str, base_url: str, api_key: Optional[str] = None) 
     return _masked(data[item_id])
 
 
+def _same_target(previous: dict, mcp_type: str, url, command, args) -> bool:
+    """Whether an edit still points at the server it replaces: same type, and the same address (http) or the same command and
+    arguments (stdio). Saved secrets (token, headers, variables, client secret) follow a server only while this holds, so an edit can
+    never send them somewhere new."""
+    if previous.get("mcp_type") != mcp_type:
+        return False
+    if mcp_type == "http":
+        return (previous.get("url") or "") == (url or "")
+    return (previous.get("command") or "") == (command or "") and list(previous.get("args") or []) == list(args or [])
+
+
+CHANGED_MESSAGE = "Enter the token again: the server's address changed."
+
+
 def create_mcp_server(name: str, mcp_type: str, command: Optional[str] = None,
                        args: Optional[list[str]] = None, url: Optional[str] = None,
                        api_key: Optional[str] = None, auth: Optional[str] = None, *, replace_id=None, keep_api_key: bool = False) -> dict:
@@ -356,6 +370,11 @@ def create_mcp_server(name: str, mcp_type: str, command: Optional[str] = None,
         raise ValueError("Store update requires an existing MCP server")
     if not previous and sum(1 for i in data.values() if i.get("kind") == "mcp_server") >= MAX_MCP_SERVERS:
         raise ValueError(f"Kairos keeps up to {MAX_MCP_SERVERS} MCP servers. Remove one first.")
+    same = bool(previous) and _same_target(previous, mcp_type, url, command, args)
+    if previous and keep_api_key and not api_key and not same:
+        raise ValueError(CHANGED_MESSAGE)
+    if previous and any(i.get("kind") == "mcp_server" and i.get("name") == name and i["id"] != replace_id for i in data.values()):
+        raise ValueError("another MCP server already uses that name")
     item_id = replace_id or uuid.uuid4().hex[:12]
     data[item_id] = {
         "id": item_id, "kind": "mcp_server", "name": name, "mcp_type": mcp_type,
@@ -370,6 +389,10 @@ def create_mcp_server(name: str, mcp_type: str, command: Optional[str] = None,
                 data[item_id][key] = previous[key]
         if keep_api_key and not api_key:
             data[item_id]["api_key_encrypted"] = previous.get("api_key_encrypted")
+        if same:   # the same server: its headers, variables and client block stay; a new address starts without them
+            for key in ("headers_encrypted", "env_encrypted", "oauth_client"):
+                if key in previous:
+                    data[item_id][key] = previous[key]
         if previous.get("url") == url and previous.get("auth") == auth and previous.get("oauth"):
             data[item_id]["oauth"] = previous["oauth"]
     write_json_atomic(integrations_file(), data)
@@ -378,11 +401,13 @@ def create_mcp_server(name: str, mcp_type: str, command: Optional[str] = None,
 
 # -- the MCP editor's storage (services/bot_mcp_config.py validates; this module stores) ----------
 
-def _secret_slots(previous: dict, given: Optional[dict], label: str) -> dict:
+def _secret_slots(previous: dict, given: Optional[dict], label: str, changed: bool = False) -> dict:
     """Encrypted name -> value slots. A string replaces, True keeps the saved value, a name left out is removed."""
     out = {}
     for name, value in (given or {}).items():
         if value is True:
+            if changed:
+                raise ValueError(f"Enter the {label} {name} again: the server's address changed.")
             if name not in previous:
                 raise ValueError(f"{label} {name} has no saved value to keep")
             out[name] = previous[name]
@@ -411,6 +436,9 @@ def save_mcp_config(fields: dict, replace_id: Optional[str] = None) -> dict:
     if any(i.get("kind") == "mcp_server" and i["name"] == fields["name"] and i["id"] != replace_id for i in data.values()):
         raise ValueError("another MCP server already uses that name")
     old = previous or {}
+    # A saved secret follows its server, never a new address: if the address or command changed, the saved token, header values,
+    # variable values and client secret are not carried over, and the editor must be given them again.
+    changed = bool(previous) and not _same_target(previous, fields["mcp_type"], fields.get("url"), fields.get("command"), fields.get("args"))
     item_id = replace_id or uuid.uuid4().hex[:12]
     item = {"id": item_id, "kind": "mcp_server", "name": fields["name"], "mcp_type": fields["mcp_type"],
             "command": fields.get("command"), "args": fields.get("args") or [], "url": fields.get("url"),
@@ -418,16 +446,18 @@ def save_mcp_config(fields: dict, replace_id: Optional[str] = None) -> dict:
             "call_timeout_minutes": fields.get("call_timeout_minutes", old.get("call_timeout_minutes", DEFAULT_CALL_MINUTES)),
             "result_budget": fields.get("result_budget", old.get("result_budget", DEFAULT_RESULT_BUDGET)),
             "enabled": fields.get("enabled", old.get("enabled", True)), "origin": fields.get("origin") or old.get("origin") or "added"}
-    item["headers_encrypted"] = _secret_slots(old.get("headers_encrypted") or {}, fields.get("headers"), "header")
-    item["env_encrypted"] = _secret_slots(old.get("env_encrypted") or {}, fields.get("env"), "variable")
-    key = fields.get("api_key", "keep" if previous else None)
+    item["headers_encrypted"] = _secret_slots(old.get("headers_encrypted") or {}, fields.get("headers"), "header", changed)
+    item["env_encrypted"] = _secret_slots(old.get("env_encrypted") or {}, fields.get("env"), "variable", changed)
+    key = fields.get("api_key", "keep" if previous and not changed else None)
+    if changed and key == "keep":
+        key = None
     item["api_key_encrypted"] = old.get("api_key_encrypted") if key == "keep" else (encrypt(key) if key else None)
     if fields.get("auth"):
         item["auth"] = fields["auth"]
     client = fields.get("oauth_client")
     if client:
-        secret = client.get("client_secret", "keep" if previous else None)
-        old_secret = (old.get("oauth_client") or {}).get("client_secret_encrypted")
+        secret = client.get("client_secret", "keep" if previous and not changed else None)
+        old_secret = None if changed else (old.get("oauth_client") or {}).get("client_secret_encrypted")
         item["oauth_client"] = {"client_id": client["client_id"], "scopes": client.get("scopes", ""),
                                 "client_secret_encrypted": old_secret if secret in ("keep", True) else (encrypt(secret) if secret else None)}
     if previous:

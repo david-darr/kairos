@@ -327,6 +327,11 @@ export function createIntegrations({ onChange, onRedraw, closeSettings, arrive =
     oauth.checked = server?.auth === 'oauth';
     const cmdRow = field('Command', cmd), urlRow = field('URL', url);
     const oauthRow = el('label', { class: 'bots-conn-check' }, [oauth, el('span', { text: 'Signs in with the provider (OAuth). Kairos asks you to sign in once it is saved.' })]);
+    // Where this server points now, as saved: a saved token follows the server, never a new address.
+    const sameTarget = () => {
+      if (!editing || (type.value === 'stdio') !== (server.mcp_type === 'stdio')) return false;
+      return type.value === 'stdio' ? cmd.value.trim().split(/\s+/).join(' ') === [server.command, ...(server.args || [])].filter(Boolean).join(' ') : url.value.trim() === (server.url || '');
+    };
     const sync = () => { const stdio = type.value === 'stdio'; cmdRow.hidden = !stdio; urlRow.hidden = stdio; oauthRow.hidden = stdio; };
     sync();
     type.addEventListener('change', sync);
@@ -339,6 +344,7 @@ export function createIntegrations({ onChange, onRedraw, closeSettings, arrive =
           if (!name.value.trim()) return 'Name is required.';
           if (type.value === 'stdio' && !cmd.value.trim()) return 'A command is required for a local server.';
           if (type.value !== 'stdio' && !url.value.trim()) return 'A URL is required for a remote server.';
+          if (editing && server.has_api_key && !key.value.trim() && !sameTarget()) return "Enter the token again: the server's address changed.";
           return null;
         } },
       submit: async () => {
@@ -347,7 +353,7 @@ export function createIntegrations({ onChange, onRedraw, closeSettings, arrive =
         const body = { name: name.value.trim(), mcp_type: type.value, command: isStdio ? parts[0] : null, args: isStdio ? parts.slice(1) : null,
           url: isStdio ? null : url.value.trim(), api_key: key.value.trim() || null };
         if (!isStdio && oauth.checked) body.auth = 'oauth';
-        if (editing) { body.replace_id = server.id; if (!body.api_key && server.has_api_key) body.keep_api_key = true; }
+        if (editing) { body.replace_id = server.id; if (!body.api_key && server.has_api_key && sameTarget()) body.keep_api_key = true; }
         await api('/api/integrations/mcp-server', { method: 'POST', body: JSON.stringify(body) });
         state.form = null; await done();
       },

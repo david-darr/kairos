@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from core import contacts_store, dav_client, integrations, mcp_client, mcp_oauth, rea_integration, sync_engine
+from core.auth import auth_manager
 from core.middleware import local_api_base, require_admin, require_user
 from services.calendar_service import calendar_service
 
@@ -81,6 +82,9 @@ async def add_rea(user: str = Depends(require_admin)) -> dict:
 
 @router.post("/mcp-server")
 async def create_mcp_server(body: CreateMcpServerRequest, user: str = Depends(require_user)) -> dict:
+    # Editing a saved server through this route is for admins (a member edits through the bots editor, which has its own rules).
+    if body.replace_id and not auth_manager.is_admin(user):
+        raise HTTPException(status_code=403, detail="admin privileges required")
     return await add_mcp_server(body, replace_id=body.replace_id)
 
 

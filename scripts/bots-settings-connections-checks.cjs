@@ -391,10 +391,22 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     assert.equal(await js("document.querySelector('.integration-form input[placeholder=Name]').value"), 'GitHub');
     assert.equal(await js("document.querySelector('.integration-form input[type=password]').placeholder"), 'Saved; leave blank to keep');
     assert.equal(await js("document.querySelector('.integration-form input[type=password]').value"), '', 'the saved token is never shown');
+    // A new address must not carry the saved token: the form asks for it again and sends nothing until it has it.
+    const writesBefore = writes.length;
     await fill('.integration-form input[placeholder=\"https://example.com/mcp\"]', 'https://api.githubcopilot.com/mcp/x');
     await clickText('.integration-form .bots-btn', 'Save changes');
+    assert.match(await text('.integration-form .bots-conn-status.error'), /Enter the token again: the server's address changed/);
+    assert.equal(writes.length, writesBefore, 'nothing is sent until the token is entered');
+    await fill('.integration-form input[type=password]', SECRETS.mcp);
+    await clickText('.integration-form .bots-btn', 'Save changes');
     await waitFor("!document.querySelector('.integration-form')");
-    assert.deepEqual(JSON.parse(lastWrite('POST', /\/api\/integrations\/mcp-server$/).body), { name: 'GitHub', mcp_type: 'http', command: null, args: null, url: 'https://api.githubcopilot.com/mcp/x', api_key: null, replace_id: 'i-gh', keep_api_key: true });
+    assert.deepEqual(JSON.parse(lastWrite('POST', /\/api\/integrations\/mcp-server$/).body), { name: 'GitHub', mcp_type: 'http', command: null, args: null, url: 'https://api.githubcopilot.com/mcp/x', api_key: SECRETS.mcp, replace_id: 'i-gh' });
+    // The same address keeps the saved token (keep_api_key), without ever showing it.
+    await click('[data-server=GitHub] [data-act=edit]');
+    await waitFor("!!document.querySelector('.integration-form')");
+    await clickText('.integration-form .bots-btn', 'Save changes');
+    await waitFor("!document.querySelector('.integration-form')");
+    assert.deepEqual(JSON.parse(lastWrite('POST', /\/api\/integrations\/mcp-server$/).body), { name: 'GitHub', mcp_type: 'http', command: null, args: null, url: 'https://api.githubcopilot.com/mcp/', api_key: null, replace_id: 'i-gh', keep_api_key: true });
     // A sign-in server with no client block keeps auth oauth (the bots editor would have dropped it).
     await click('[data-server=linearx] [data-act=edit]');
     await waitFor("!!document.querySelector('.integration-form')");
