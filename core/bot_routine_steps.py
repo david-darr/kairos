@@ -1,0 +1,143 @@
+"""A routine that works over several steps (Bots B3a, 2026-11-17).
+
+A routine used to be one model call. With "work over several steps" on, it runs through the same loop
+as a chat's "Work until done" (services/bot_goal_runs.py): the bot ends each reply with the private
+control line, and the loop sends the next step until the bot says it is done, needs the person,
+cannot go on, or a bound is hit. The bounds are the goal loop's own: the same step three times
+stops it, one failed step is tried once more, and the run has its own step cap (MAX_STEPS).
+
+It is still ONE routine run. It holds one admission (one run against the bot's daily cap), one
+trusted routine context (so approval levels, grants and read-and-draft access bind every step exactly
+as they bind a single call), one timeout that counts active time across all steps, and one
+result: the report is the run's final outcome, never a step.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from services import bot_goal_runs as goals
+
+logger = logging.getLogger(__name__)
+
+MAX_STEPS = 8          # a routine runs unattended, so it gets a tighter cap than a chat goal (13)
+WORKED_CHARS = 3000    # what a run keeps of its own work, for a resume after the person answers
+
+MULTI_STEP_RULES = (
+    "[Work in steps until this is finished, then report. If nothing is new, make your reply exactly NOTHING NEW and "
+    "set the status to completed. If you need the person to decide something, ask your question as the last line of "
+    "your reply, starting with Needs input:, and set the status to needs-input.]")
+
+
+class StepRunner:
+    """Runs each goal step as one more call on the routine's own model connection."""
+    no_envelope = "completed"   # a reply with no control line is the run's final reply, not a stopped goal
+
+    def __init__(self, brain, task: dict, timeout_minutes, first_prompt: str, session_id: str | None = None):
+        self.brain, self.task, self.timeout, self.first_prompt = brain, task, timeout_minutes, first_prompt
+        self.session_id = session_id
+        self.logged = 0         # how many finished steps the thread already shows
+        self.replies: list[str] = []
+        self.error: BaseException | None = None
+        self.work: asyncio.Future | None = None
+
+    def _prompt(self, run: dict) -> str:
+        if not self.replies:   # the first step, or its retry
+            return self.first_prompt + goals.NOTE
+        return f'[Routine "{self.task["name"]}", step {run["turn"]}:] {run["instruction"]}{goals.NOTE}'
+
+    def _thread(self, run: dict) -> None:
+        """Keep the run's own conversation whole: the step before this one, then this step's instruction. The last
+        step's reply is written by the routine's result (core/bot_routine_runner.py), never twice."""
+        if not self.session_id or not self.replies or self.logged >= len(self.replies):
+            return   # nothing finished since the last write (the first step, or a failed step tried again)
+        from core.session_manager import session_manager
+        try:
+            if self.replies[-1]:
+                session_manager.append_message(self.session_id, "assistant", self.replies[-1])
+            session_manager.append_message(self.session_id, "user", f'Step {run["turn"]}: {run["instruction"]}')
+        except KeyError:
+            self.session_id = None   # the conversation was deleted while the run worked
+        self.logged = len(self.replies)
+
+    async def settle(self, run: dict) -> tuple[str, str | None]:
+        from core import bot_routine_runner as runner, task_scheduler
+        if run["cancelled"]:
+            return "stopped", ""
+        self._thread(run)
+        runner.start_finished()
+        self.work = asyncio.ensure_future(task_scheduler.complete(self.brain, self._prompt(run), self.task, "goal"))
+        try:
+            reply = await runner._guarded(self.work, self.task["id"], self.timeout)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            if run["cancelled"]:
+                return "stopped", ""
+            self.error = error
+            klass, cause = runner.classify_failure(error)
+            if not self.replies or not (klass == "retry" and cause == "transient"):
+                # Only a transient fault part-way through is tried again in place. A first step that fails has done
+                # nothing yet, so the routine's own delayed retry (core/bot_routine_runner.py) handles it; a timeout, a
+                # rate limit or a sign-in problem is never tried again inside the run.
+                run["retried"] = True
+            return "failed", None
+        visible, envelope = goals.parse(reply or "")
+        self.replies.append(visible or (envelope or {}).get("detail") or "")
+        self.error = None
+        return "done", reply or ""
+
+    async def next_step(self, run: dict, instruction: str):
+        run["turn"] += 1
+        run["instruction"] = instruction
+        return True
+
+    def cancel(self, run: dict) -> None:
+        if self.work is not None and not self.work.done():
+            self.work.cancel()
+
+    def worked(self) -> str:
+        text = "\n".join(f"Step {i}: {r}" for i, r in enumerate(self.replies, 1) if r)
+        return text[-WORKED_CHARS:]
+
+
+async def run_steps(task: dict, config: dict, brain, first_prompt: str, owner: str,
+                    session_id: str | None = None) -> dict:
+    """Work the routine over several steps. Returns {reply, status, steps, worked}: `reply` is the run's final
+    outcome as the routine reports it. A failed run raises the step's own error, so the routine's failure classes
+    (retry, owner, final) apply exactly as they do to a single call."""
+    from core import bot_routine_runner as runner
+    key = f"routine:{task['id']}"
+    stepper = StepRunner(brain, task, config["timeout_minutes"], first_prompt, session_id)
+    ended: dict = {}
+
+    def on_finish(run, status, line, digest):
+        ended.update(status=status, line=line, digest=digest)
+
+    run = goals.begin_custom(owner, key, task["agent_id"], config["prompt"] or task["name"], stepper,
+                             emit=lambda view: None, on_finish=on_finish, tail_fn=lambda: "",
+                             instruction=config["prompt"], max_steps=MAX_STEPS)
+    drive = run.get("task")
+    if drive is None:
+        raise RuntimeError("the routine could not start its steps")
+    try:
+        await asyncio.wait({drive})
+    except asyncio.CancelledError:
+        drive.cancel()
+        await asyncio.gather(drive, return_exceptions=True)
+        raise
+    status, detail = run["status"], run["detail"]
+    if status == "working":   # the loop ended without an outcome
+        goals._finish(run, "failed", "The routine ended without an outcome.")
+        status = "failed"
+    if status == "failed":
+        raise stepper.error or RuntimeError(detail or "The routine failed.")
+    if status == "stopped":
+        raise RuntimeError("The routine was stopped.")
+    reply = (stepper.replies[-1] if stepper.replies else "") or detail
+    if status == "needs-input":
+        if not runner._needs_input(reply):
+            reply = f"{reply}\n\nNeeds input: {detail or 'Waiting for your answer.'}".strip()
+    elif status in ("blocked", "limit-reached"):
+        reply = f"{reply}\n\n{goals.FINAL_LABELS[status]}: {detail}".strip()
+    return {"reply": reply, "status": status, "steps": run["turn"], "worked": stepper.worked()}

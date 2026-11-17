@@ -1,0 +1,131 @@
+"""A routine run that stopped to ask the person something carries on when they answer (Bots B3b, 2026-11-17).
+
+A run that ends with "Needs input:" used to stop for good: the question went to the inbox and the next scheduled
+occurrence started from scratch. Now the run keeps what it needs to continue, on the routine's own status
+(`status["resume"]`): the question, a bounded record of what it did so far, and its own conversation. The inbox item
+that carries the question is stamped with the routine and run it came from. When the person answers that item (the
+app's inbox and a channel reply both end in `agent_service.answer_item`), `answered` starts a resumed run: the same
+routine, the same conversation, the answer in hand.
+
+A resumed run is a real run. It goes through the routine lane's ordinary start (core/bot_routine_runner.py `_spawn`),
+so the bot's daily run cap, its off switch and the spend cap apply exactly as for any run. If the routine was deleted or
+paused meanwhile, or the bot may not run, nothing starts and the run's conversation says so.
+"""
+from __future__ import annotations
+
+import logging
+import time
+from typing import Optional
+
+from services.task_service import task_service
+
+logger = logging.getLogger(__name__)
+
+QUESTION_CHARS = 1500
+CONTEXT_CHARS = 3500
+
+
+def remember(task: dict, run_id: Optional[str], session_id: Optional[str], destination: Optional[str], question: str,
+             worked: str, steps: Optional[int]) -> None:
+    """Keep this run's context so the person's answer can continue it. One pending question per routine: a newer
+    run that asks replaces an older one, whose inbox item then answers as a plain reply."""
+    from core import bot_routine_runner as runner
+    runner._status(task)["resume"] = {
+        "run_id": run_id, "session_id": session_id, "destination": destination, "at": time.time(), "steps": steps,
+        "question": (question or "")[:QUESTION_CHARS], "worked": (worked or "")[-CONTEXT_CHARS:]}
+    task_service._save_tasks()
+    # The inbox item that carries the question knows where the run's conversation is, so the answer can still say
+    # what happened if the routine itself is gone by then.
+    from services.agent_service import agent_service
+    for item in agent_service._inbox:
+        if (item.get("resume") or {}).get("run_id") == run_id and run_id:
+            item["resume"].update(session_id=session_id, destination=destination)
+    agent_service._save_inbox()
+
+
+def thread_for(resume: Optional[dict], run_id: Optional[str]) -> Optional[str]:
+    """The conversation a resumed run continues, when it still exists: the answer is written into it first."""
+    if not resume or not resume.get("session_id"):
+        return None
+    from core.session_manager import session_manager
+    session = session_manager.get_session(resume["session_id"])
+    if session is None:
+        return None
+    try:
+        session_manager.set_thread(session["id"], routine_run_id=run_id)
+        session_manager.append_message(session["id"], "user", f"The person's answer: {resume.get('answer') or ''}")
+    except KeyError:
+        return None
+    return session["id"]
+
+
+def _say(task_id: str, resume: Optional[dict], text: str) -> None:
+    """A plain note in the run's own conversation and in the thread its results go to."""
+    from core.session_manager import session_manager
+    seen = set()
+    for sid in ((resume or {}).get("session_id"), (resume or {}).get("destination")):
+        if not sid or sid in seen or session_manager.get_session(sid) is None:
+            continue
+        seen.add(sid)
+        try:
+            session_manager.append_message(sid, "assistant", text, extra={"display_only": True, "kind": "routine_resume"})
+        except KeyError:
+            pass
+
+
+def answered(item: dict, text: str) -> Optional[str]:
+    """The person answered an inbox item. None when it is not a routine's question that can resume (the caller carries
+    on as before); else what happens next, in words. Never raises for a routine that is gone."""
+    ref = item.get("resume")
+    if not ref:
+        return None
+    from core import bot_routine_runner as runner
+    from services.agent_service import agent_service
+    task = task_service.get_task(ref.get("task_id"))
+    status = runner._status(task) if task is not None and task.get("routine") else {}
+    resume = status.get("resume")
+    if resume is None or resume.get("run_id") != ref.get("run_id"):
+        # Deleted, or a newer run has asked since: the answer is still saved, and the bot reads it on its next run.
+        if task is None:
+            _say(ref["task_id"], ref, "Not resumed: the routine was deleted.")
+            return "the routine was deleted, so nothing carries on"
+        return "it will see your reply on its next run"
+    if not task.get("enabled") and not _finished_by_design(task):
+        status.pop("resume", None)
+        task_service._save_tasks()
+        _say(task["id"], resume, "Not resumed: the routine is paused. Turn it back on and it will see your answer on its next run.")
+        return "the routine is paused, so it did not carry on; it will see your answer on its next run"
+    allowed, reason = agent_service.can_run(task["agent_id"])
+    if not allowed:
+        status.pop("resume", None)
+        task_service._save_tasks()
+        _say(task["id"], resume, f"Not resumed: {reason}. It will see your answer on its next run.")
+        return f"it did not carry on ({reason}); it will see your answer on its next run"
+    resume["answer"] = (text or "").strip()[:4000]
+    task_service._save_tasks()
+    try:
+        runner._spawn(task, "resume")
+    except RuntimeError:
+        # No event loop to run it on (a caller outside the server): keep it for the lane to pick up.
+        logger.warning("routine %s: no event loop to resume on", task["id"])
+        status.pop("resume", None)
+        _say(task["id"], resume, "Not resumed: the app could not start the run. It will see your answer on its next run.")
+        return "it could not carry on right now; it will see your answer on its next run"
+    return "the routine is carrying on from where it stopped"
+
+
+def _finished_by_design(task: dict) -> bool:
+    """A one-time (or limit-reset) routine turns itself off once it has had its time: that is done, not paused,
+    and the question it asked is still the person's to answer."""
+    from services import bot_routines
+    schedule = bot_routines.config_of(task).get("schedule") or {}
+    return schedule.get("kind") in ("once", "limit_reset") and not task.get("next_run_at")
+
+
+def refused(task: dict, reason: str) -> None:
+    """The lane refused a resumed run at the door (the cap was reached between the check and the start)."""
+    from core import bot_routine_runner as runner
+    status = runner._status(task)
+    resume = status.pop("resume", None)
+    task_service._save_tasks()
+    _say(task["id"], resume, f"Not resumed: {reason}. It will see your answer on its next run.")

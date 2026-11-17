@@ -326,6 +326,15 @@ def turn_ended(sid: str, run: dict) -> None:
         store.terminal(sid, generation, pause=pause)
     except KeyError:
         return
+    # The incident feed's two other turn failures (services/bot_incidents.py), sent before the turn's own event so the
+    # ledger files the more exact kind: a turn a watchdog stopped for going quiet, and one that could not begin.
+    refused = run.get("_could_not_start")
+    if refused:
+        events.emit("bot.turn.could_not_start", refused, level="warn", agent_id=bot_id, session_id=sid, owner=owner,
+                    turn_id=generation, run_id=run.get("runId"))
+    elif run.get("_stalled"):
+        events.emit("bot.turn.stalled", "The model went quiet, so the turn was stopped.", level="warn",
+                    agent_id=bot_id, session_id=sid, owner=owner, turn_id=generation, run_id=run.get("runId"))
     kind = {"done": "bot.turn_done", "failed": "bot.turn_failed", "stopped": "bot.turn_stopped"}.get(status)
     if kind:
         events.emit(kind, f"Bot turn {status}", level="warn" if status == "failed" else "info",

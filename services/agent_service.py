@@ -1148,6 +1148,12 @@ class AgentService:
             if original and original["status"] == "open":
                 self.answer_item(original["id"], "reply", wrap_untrusted("person's answer relayed by a bot", text))
             return "the answer was sent to the peer bot"
+        if item.get("resume"):
+            # A routine run that stopped to ask: the answer carries it on (core/bot_routine_resume.py).
+            from core import bot_routine_resume
+            carried = bot_routine_resume.answered(item, text)
+            if carried:
+                return carried
         if item["kind"] == "report":
             return "it will see your reply on its next run"
         return self._continue(item)

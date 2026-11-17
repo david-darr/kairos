@@ -78,7 +78,7 @@ def public(run: dict) -> dict:
         turn = chat_live.current_turn(run["session_id"]) if run["status"] == "working" else None
         tail = logs.scrub_credentials(turn["text"][-400:]) if turn and turn["turn_id"] == run["current_turn_id"] else ""
     return {"root_id": run["root_id"], "status": run["status"], "label": FINAL_LABELS.get(run["status"], "Working"),
-            "goal": run["goal"], "turn": run["turn"], "max_turns": MAX_STEPS,
+            "goal": run["goal"], "turn": run["turn"], "max_turns": run.get("max_steps") or MAX_STEPS,
             "detail": logs.scrub_credentials(run["detail"])[:500], "tail": tail,
             "started_at": run["started_at"], "updated_at": run["updated_at"],
             "turn_id": run["current_turn_id"] if run["status"] == "working" else None}
@@ -121,16 +121,18 @@ def begin(owner: str, sid: str, bot_id: str, payload: dict, generation: str, mes
 
 
 def begin_custom(owner: str, key: str, bot_id: str, goal_text: str, runner, *, emit=None, on_finish=None,
-                 tail_fn=None, instruction: str | None = None) -> dict:
-    """A goal run by someone other than a bot's own thread (a room). `key` names it in _RUNS;
-    `runner` has settle(run), next_step(run, instruction), cancel(run) and optionally strip(run, visible)."""
+                 tail_fn=None, instruction: str | None = None, max_steps: int | None = None) -> dict:
+    """A goal run by someone other than a bot's own thread (a room, or a routine). `key` names it in _RUNS;
+    `runner` has settle(run), next_step(run, instruction), cancel(run) and optionally strip(run, visible) and
+    `no_envelope`: the status to take when a reply has no readable control line (default: block the goal).
+    `max_steps` is this run's own step cap (default MAX_STEPS)."""
     now = time.time()
     run = {"root_id": uuid.uuid4().hex, "session_id": key, "owner": owner, "bot_id": bot_id,
            "goal": " ".join(goal_text.split())[:180], "status": "working", "turn": 1, "detail": "",
            "started_at": now, "updated_at": now, "current_turn_id": None, "cancelled": False,
            "retried": False, "seen": {}, "run_ids": [], "message_id": None, "outcome": None,
            "instruction": instruction or goal_text, "runner": runner, "emit": emit, "on_finish": on_finish,
-           "tail_fn": tail_fn}
+           "tail_fn": tail_fn, "max_steps": max_steps}
     _RUNS[key] = run
     _frame(run, force=True)
     try:
@@ -251,6 +253,8 @@ async def _drive(run: dict) -> None:
             visible, envelope = parse(content or "")
             if content is not None and visible != (content or "").strip() and hasattr(runner, "strip"):
                 runner.strip(run, visible)
+            if envelope is None and getattr(runner, "no_envelope", None):
+                envelope = {"status": runner.no_envelope, "instruction": "", "detail": ""}
             if envelope is None:
                 return _finish(run, "blocked", "The reply did not end with a readable control line, so the goal "
                                                 "stopped. Send a message to carry on.")
@@ -263,8 +267,9 @@ async def _drive(run: dict) -> None:
             run["seen"][key] = run["seen"].get(key, 0) + 1
             if run["seen"][key] >= REPEAT_LIMIT:
                 return _finish(run, "blocked", "The same step came up three times, so the goal stopped.")
-            if run["turn"] >= MAX_STEPS:
-                return _finish(run, "limit-reached", f"The goal used all {MAX_STEPS} steps.")
+            limit = run.get("max_steps") or MAX_STEPS
+            if run["turn"] >= limit:
+                return _finish(run, "limit-reached", f"The goal used all {limit} steps.")
             run["retried"] = False
             run["instruction"] = instruction
             step = await runner.next_step(run, instruction)

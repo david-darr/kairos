@@ -75,6 +75,11 @@ async def session_operation(session_id: str):
 # on the live feed for every chat, not only Forge's.
 LIVE_STEPS: contextvars.ContextVar[bool] = contextvars.ContextVar("chat_live_steps", default=False)
 
+# Sessions whose turn could not begin although it raised nothing (no model chosen): session id -> why, in words
+# for the person. chat_live reads and clears it when the turn ends (Bots B3c, 2026-11-17).
+START_REFUSED: dict[str, str] = {}
+NO_MODEL_REASON = "No model is chosen for this bot, so the turn could not start."
+
 NO_MODEL_MESSAGE = (
     "You haven't added a model yet. Go to Settings → Add Models to connect "
     "Claude Code CLI, Codex CLI, a local model (Ollama, llama.cpp, vLLM), or "
@@ -381,6 +386,29 @@ def _tool_rounds(brain: Optional[AnyBrain], endpoint: dict) -> Optional[dict]:
     if not rounds:
         return None
     return {"tool_rounds": {"endpoint_id": endpoint["id"], "messages": list(rounds)}}
+
+
+_STALL_WORDS = ("produced no output", "without finishing a message", "timed out waiting for a response")
+_USAGE_WORDS = ("usage limit", "limit reached", "exceeded your")
+
+
+def stall_error(error: BaseException) -> bool:
+    """True when a brain's own watchdog stopped the turn for going quiet (Codex's silence limit, the Claude
+    watchdog), not because the provider returned an error."""
+    text = str(error).lower()
+    return any(word in text for word in _STALL_WORDS)
+
+
+def start_refusal(error: BaseException) -> str | None:
+    """Words for the person when a turn failed before it began for a reason that is theirs to fix (machine access
+    refused, a usage limit), else None. Coarse on purpose: never the raw error text."""
+    from core import accounts, bot_policy
+    if isinstance(error, (accounts.MachineAccessDenied, bot_policy.MachineAccessNeeded)):
+        return "This account has no machine access, so the turn could not start."
+    text = str(error).lower()
+    if any(word in text for word in _USAGE_WORDS):
+        return "A usage limit stopped the turn from starting."
+    return None
 
 
 def failure_kind(error: BaseException) -> str:
@@ -863,6 +891,7 @@ async def _stream_message(session_id: str, text: str, attachment_ids: list[str] 
         index = accepted_index
     endpoint = _resolve_endpoint(session_id)
     if endpoint is None:
+        START_REFUSED[session_id] = NO_MODEL_REASON
         session_manager.append_message(session_id, "assistant", NO_MODEL_MESSAGE)
         yield NO_MODEL_MESSAGE
         return

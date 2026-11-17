@@ -446,8 +446,15 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
         raise
     except Exception as error:
         logger.exception("live chat failed for %s", session_id)
+        # What the incident feed needs (services/bot_incidents.py): a brain's watchdog stopped it, or it never began.
+        run["_stalled"] = chat_service.stall_error(error)
+        if not run["text"]:
+            run["_could_not_start"] = chat_service.start_refusal(error)
         _finish(session_id, run, "failed", _client_error(error))
     finally:
+        refused = chat_service.START_REFUSED.pop(session_id, None)
+        if refused and not run.get("_could_not_start"):
+            run["_could_not_start"] = refused
         chat_service.release_session(session_id)
 
 

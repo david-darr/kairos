@@ -72,13 +72,15 @@ def backup_file() -> str:
 # the revision are not configuration.
 CONFIG_KEYS = ("name", "prompt", "enabled", "report_when", "schedule", "overlap", "access", "deliver",
                "duration_minutes", "timeout_minutes", "continuity", "call", "run_on_startup", "attachments",
-               "checks", "source_thread_id", "results_thread_id")
+               "checks", "source_thread_id", "results_thread_id", "multi_step")
 # What a bot's own request may set (U5 enforces the same list on its side).
 BOT_KEYS = ("name", "prompt", "enabled", "report_when", "schedule", "overlap", "access", "duration_minutes",
             "timeout_minutes", "continuity", "call")
 DEFAULTS = {"overlap": "skip", "access": "normal", "deliver": "normal", "duration_minutes": 30, "timeout_minutes": None,
             "continuity": False, "call": False, "run_on_startup": False, "attachments": [], "checks": [],
-            "source_thread_id": None, "results_thread_id": None}
+            "source_thread_id": None, "results_thread_id": None,
+            # Saved routines that never had the setting stay single-shot; create() turns it on for a new one.
+            "multi_step": False}
 
 _LOCK = threading.RLock()
 _recent_requests: dict[str, tuple[float, str]] = {}
@@ -169,7 +171,8 @@ def run_view(run: dict) -> dict:
             "report_state": run.get("report_state"), "model_ran": run.get("model_ran"),
             "summary": bounded(run.get("summary"), 280) or None,
             "output": bounded(run.get("output"), OUTPUT_BOUND), "error": bounded(run.get("error"), ERROR_BOUND) or None,
-            "missed_occurrences": run.get("missed_occurrences"), "run_id": run.get("run_id")}
+            "missed_occurrences": run.get("missed_occurrences"), "run_id": run.get("run_id"),
+            "steps": run.get("steps")}
 
 
 def _runs_for(task_id: str) -> list[dict]:
@@ -204,6 +207,7 @@ def view(task: dict, runs: int = 5) -> dict:
             "overlap": config["overlap"], "access": config["access"], "deliver": config["deliver"],
             "duration_minutes": config["duration_minutes"], "timeout_minutes": config["timeout_minutes"],
             "continuity": config["continuity"], "call": config["call"], "run_on_startup": config["run_on_startup"],
+            "multi_step": config["multi_step"],
             "attachments": config["attachments"], "checks": config["checks"],
             "source_thread_id": config["source_thread_id"], "results_thread_id": config["results_thread_id"],
             "revision": revision_of(task), "legacy": not task.get("routine"), "state": state,
@@ -327,7 +331,7 @@ def normalize_config(raw: dict, *, partial: bool = False, owner: Optional[str] =
             out[key] = raw[key]
         elif key in raw and partial:
             out[key] = None
-    for key in ("continuity", "call", "enabled", "run_on_startup"):
+    for key in ("continuity", "call", "enabled", "run_on_startup", "multi_step"):
         if raw.get(key) is not None:
             if not isinstance(raw[key], bool):
                 raise RoutineError(f"{key.replace('_', ' ').capitalize()} is true or false.", 400, field=key)
@@ -435,6 +439,10 @@ def create(owner: str, bot_id: str, spec: dict, *, application_id: Optional[str]
         if any(t.get("name") == spec["name"] for t in mine):
             raise RoutineError(f'A routine named "{spec["name"]}" already exists. Change that one instead.', 409, "duplicate", "name")
         config = {**copy.deepcopy(DEFAULTS), **spec}
+        if "multi_step" not in spec:
+            # A new routine works over several steps (David, 2026-11-17). A routine an app makes for itself, or one that
+            # delivers to a sink, keeps its single call: its checks and its brief are built around one reply.
+            config["multi_step"] = not application_id and config.get("deliver", "normal") == "normal"
         config.setdefault("enabled", True)
         config.setdefault("report_when", "notable")
         if config["enabled"]:

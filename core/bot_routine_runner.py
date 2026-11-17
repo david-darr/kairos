@@ -25,6 +25,10 @@ Per occurrence, in order:
     composed prompt, a timeout that does not count time spent waiting for the
     person, then one result posted to the destination.
 
+A routine set to work over several steps (core/bot_routine_steps.py) runs as a short loop of model calls,
+still one run. A run that ends with "Needs input:" keeps its context (core/bot_routine_resume.py), and the
+person's answer resumes it instead of waiting for the next occurrence.
+
 Failures are classed. A transient failure retries once after 15 seconds (60
 for a rate limit). Sign-in, credit and setup problems need the owner: they
 fail at once and the owner is told once per bot and cause until a run
@@ -289,6 +293,9 @@ def _spawn(task: dict, source: str) -> None:
             _count_skip(task, "admission")
             task_service._save_tasks()
             logger.info("routine %s not run: %s", task["id"], exc)
+            if source == "resume":
+                from core import bot_routine_resume
+                bot_routine_resume.refused(task, str(exc))
         except Exception:
             logger.exception("routine %s could not start", task["id"])
         finally:
@@ -484,7 +491,7 @@ def recover(lost_tasks: list) -> int:
         if not bot_routines.is_routine(task) or not task.get("routine"):
             continue
         last = next(iter(task_service.list_runs(task["id"])), None) or {}
-        if (last.get("retry_count") or 0) >= 1 or last.get("trigger_type") == "event":
+        if (last.get("retry_count") or 0) >= 1 or last.get("trigger_type") in ("event", "resume"):
             continue
         _status(task)["retry"] = {"at": now, "first_at": now, "count": 1, "cause": "restart"}
         count += 1
@@ -511,7 +518,8 @@ def _previous_report(task_id: str) -> str:
 
 def compose_prompt(task: dict, config: dict, *, source: str, retry: Optional[dict] = None,
                    findings: Optional[dict] = None, batch: Optional[dict] = None,
-                   team_continuation: bool = False) -> tuple[str, bool]:
+                   team_continuation: bool = False, multi_step: bool = False,
+                   resume: Optional[dict] = None) -> tuple[str, bool]:
     """(prompt, tainted). The owner's instructions stay a separate trusted
     block; everything from outside (a previous report, check findings,
     events) is fenced and marks the turn."""
@@ -533,6 +541,14 @@ def compose_prompt(task: dict, config: dict, *, source: str, retry: Optional[dic
         text = json.dumps(batch["events"], ensure_ascii=False, default=str)[:48000]
         parts.append(wrap_untrusted("app event data", text))
         tainted = True
+    if resume:
+        # The earlier part of this run is the bot's own output, so it is fenced like any outside text. The answer is the
+        # owner's own, arriving through the inbox's answer path.
+        parts.append("[This run picks up earlier work. You asked the person a question and they have answered. "
+                     "Carry on from where you stopped; do not start over.]")
+        parts.append(wrap_untrusted("your earlier work and question in this run", resume.get("worked") or resume.get("question") or ""))
+        parts.append("[The person's answer:]\n" + (resume.get("answer") or ""))
+        tainted = True
     if config["attachments"]:
         from core import attachments
         names = [(attachments.staged_file_info(a) or ("", a))[1] for a in config["attachments"]]
@@ -543,6 +559,9 @@ def compose_prompt(task: dict, config: dict, *, source: str, retry: Optional[dic
     if team_continuation:
         parts.append(f"[If nothing is new, reply with exactly {QUIET_REPLY}. After sending an assignment, "
                      "end your turn so Kairos can continue it when the result arrives. Report any deferred work.]")
+    elif multi_step:
+        from core import bot_routine_steps
+        parts.append(bot_routine_steps.MULTI_STEP_RULES)
     else:
         parts.append(f"[If nothing is new, reply with exactly {QUIET_REPLY}. If you need the person to decide something, "
                      "make your last line start with Needs input:]")
@@ -596,7 +615,8 @@ def _destination(config: dict) -> Optional[str]:
     return config.get("results_thread_id") or config.get("source_thread_id")
 
 
-def _post(task: dict, config: dict, run_id: Optional[str], text: str, state: str, trigger: str) -> Optional[str]:
+def _post(task: dict, config: dict, run_id: Optional[str], text: str, state: str, trigger: str,
+          resume: bool = False) -> Optional[str]:
     """Post once to the destination with automation attribution. Returns the
     destination thread id, or None when the result went to the inbox."""
     attribution = {"routine_id": task["id"], "routine_name": task["name"], "run_id": run_id, "trigger": trigger,
@@ -613,6 +633,9 @@ def _post(task: dict, config: dict, run_id: Optional[str], text: str, state: str
         # own row and its own announcement, so it never overwrites a finding and is never silent.
         item = agent_service.add_item(agent["id"], "report", task["name"], text[:POST_BOUND],
                                       routine_id=task["id"] if state == "report" else None)
+        if resume:   # the person's answer to this item resumes the run (core/bot_routine_resume.py)
+            item["resume"] = {"task_id": task["id"], "run_id": run_id}
+            agent_service._save_inbox()
         if item.get("run_count", 1) == 1:   # a later run of the same routine updates its open report quietly
             # The routine's own channel delivery (task_scheduler._deliver, below) already sends the full result
             # there: the bot's channel message must not repeat it on the same channel.
@@ -622,7 +645,8 @@ def _post(task: dict, config: dict, run_id: Optional[str], text: str, state: str
     return None
 
 
-async def _deliver_result(task: dict, config: dict, run_id: Optional[str], reply: str, state: str, trigger: str) -> dict:
+async def _deliver_result(task: dict, config: dict, run_id: Optional[str], reply: str, state: str, trigger: str,
+                          resume: bool = False) -> dict:
     """Where the result goes: a registered sink (the brief), else the
     destination thread or the inbox. Returns fields for the run record."""
     status = _status(task)
@@ -634,7 +658,7 @@ async def _deliver_result(task: dict, config: dict, run_id: Optional[str], reply
                    "text": reply, "state": state, "trigger": trigger, "owner": task_scope.owner_for(task)}
         if await checks_module.deliver(config["deliver"], payload):
             return {"report_state": "sink", "destination": config["deliver"]}
-    destination = _post(task, config, run_id, reply, state, trigger)
+    destination = _post(task, config, run_id, reply, state, trigger, resume)
     return {"report_state": "posted", "destination": destination}
 
 
@@ -670,8 +694,9 @@ async def execute(task: dict, source: str) -> None:
         _claiming.discard(tid)  # claimed: a later occurrence meets the overlap rules again
     batch = status.pop("current_batch", None) if source == "event" else None
     retry = status.pop("retry", None) if source == "retry" else None
+    resume = status.pop("resume", None) if source == "resume" else None
     trigger = {"schedule": "schedule", "manual": "manual", "startup": "startup", "retry": "retry",
-               "event": "event"}.get(source, source)
+               "event": "event", "resume": "resume"}.get(source, source)
     live = task_service.get_task(tid) or task
     due = live.get("run_for")
     if trigger == "schedule" and due:
@@ -720,16 +745,20 @@ async def execute(task: dict, source: str) -> None:
         agent = agent_service.get(task["agent_id"])
         if agent is None:
             raise ValueError("its bot was deleted")
-        session_id = _hidden_session(task, config, run_id)
+        from core import bot_routine_resume
+        session_id = bot_routine_resume.thread_for(resume, run_id) or _hidden_session(task, config, run_id)
         task_service.update_active_run(tid, execution_thread_id=session_id, model_ran=True)
         from services.content_studio import team as studio_team
         coordinator = bool(session_id and config["access"] == "normal" and studio_team.is_producer(task["agent_id"]))
+        multi_step = bool(config["multi_step"]) and not coordinator
         prompt, tainted = compose_prompt(task, config, source=source, retry=retry, findings=findings, batch=batch,
-                                         team_continuation=coordinator and studio_team.without_prompts(task["agent_id"], True))
+                                         team_continuation=coordinator and studio_team.without_prompts(task["agent_id"], True),
+                                         multi_step=multi_step, resume=resume)
         brain = (task_scheduler._task_brain(task, session_id=session_id) if coordinator
                  else task_scheduler._task_brain(task))
         reply = ""
         handoffs = False
+        outcome: dict = {}
         try:
             await brain.connect()
             if tainted and hasattr(brain, "pending_reference_taint"):
@@ -740,20 +769,28 @@ async def execute(task: dict, source: str) -> None:
             full = agent_service.run_prompt(agent, prompt, goal={**task, "report_when": config["report_when"]})
             from core import file_checkpoints
             async with file_checkpoints.around_turn(f"task:{tid}", bot=True):
-                start_finished()
-                work = asyncio.ensure_future(task_scheduler.complete(brain, full, task, "goal"))
-                reply = await _guarded(work, tid, config["timeout_minutes"])
+                if not multi_step:
+                    start_finished()   # a stepped run frees its start slot as its first step's model call begins
+                if multi_step:
+                    from core import bot_routine_steps
+                    outcome = await bot_routine_steps.run_steps(task, config, brain, full, context["owner"], session_id)
+                    reply = outcome["reply"]
+                    task_service.update_active_run(tid, steps=outcome["steps"])
+                else:
+                    work = asyncio.ensure_future(task_scheduler.complete(brain, full, task, "goal"))
+                    reply = await _guarded(work, tid, config["timeout_minutes"])
         finally:
             if coordinator:
                 from services.agent_handoff import close_batch
                 handoffs = close_batch(task["agent_id"], session_id=session_id)
             await brain.disconnect()
         await _busy_phase()  # never while being stopped: a cancel goes straight to the clean-up below
-        await _finish_ok(task, config, run_id, reply, session_id, trigger, source, keep_thread=handoffs)
+        await _finish_ok(task, config, run_id, reply, session_id, trigger, source, keep_thread=handoffs,
+                         worked=outcome.get("worked") or "", steps=outcome.get("steps"))
         session_id = None
     except Exception as error:
         await _busy_phase()
-        await _finish_failed(task, config, run_id, error, source, retry)
+        await _finish_failed(task, config, run_id, error, source, retry, session_id)
     finally:
         start_finished()
         _active.pop(tid, None)
@@ -773,7 +810,8 @@ async def execute(task: dict, source: str) -> None:
 
 
 async def _finish_ok(task: dict, config: dict, run_id: Optional[str], reply: str, session_id: Optional[str],
-                     trigger: str, source: str, *, keep_thread: bool = False) -> None:
+                     trigger: str, source: str, *, keep_thread: bool = False, worked: str = "",
+                     steps: Optional[int] = None) -> None:
     tid = task["id"]
     status = _status(task)
     recovered = int(status.get("failure_streak") or 0) > 0
@@ -790,9 +828,12 @@ async def _finish_ok(task: dict, config: dict, run_id: Optional[str], reply: str
             fields["execution_thread_id"] = None
     elif needs_input:
         fields["attention"] = "needs_you"
-        fields.update(await _deliver_result(task, config, run_id, reply, "needs_you", trigger))
+        from core import bot_routine_resume
+        fields.update(await _deliver_result(task, config, run_id, reply, "needs_you", trigger, resume=True))
+        bot_routine_resume.remember(task, run_id, session_id, _destination(config), reply, worked or reply, steps)
         events.emit("routine.needs_input", f"{task['name']} needs your input.", level="warning", task_id=tid)
     else:
+        status.pop("resume", None)   # a later run that finished: an older question can no longer resume anything
         fields.update(await _deliver_result(task, config, run_id, reply, "report", trigger))
     if recovered and quiet:
         when = datetime.fromtimestamp(_now()).strftime("%H:%M")
@@ -806,7 +847,7 @@ async def _finish_ok(task: dict, config: dict, run_id: Optional[str], reply: str
 
 
 async def _finish_failed(task: dict, config: dict, run_id: Optional[str], error: Exception, source: str,
-                         retry: Optional[dict]) -> None:
+                         retry: Optional[dict], session_id: Optional[str] = None) -> None:
     tid = task["id"]
     status = _status(task)
     klass, cause = classify_failure(error)
@@ -844,3 +885,22 @@ async def _finish_failed(task: dict, config: dict, run_id: Optional[str], error:
     task_service.record_run(tid, output="", error=message)
     events.emit("task.failed", f'{task["name"]} failed: {message}', level="error", task_id=tid)
     logger.warning("routine '%s' (%s) failed (%s): %s", task["name"], tid, cause, message)
+    _report_incident(task, run_id, session_id, klass, cause, final)
+
+
+def _report_incident(task: dict, run_id: Optional[str], session_id: Optional[str], klass: str, cause: str,
+                     final: bool) -> None:
+    """Tell the incident feed (services/bot_incidents.py) about a run that did not finish. A run that failed for good
+    (after its retry) is `routine.failed`; one that never got going for a reason that is the owner's to fix (signed
+    out, no credit, no model, a usage limit that parks it) is `bot.turn.could_not_start`. A run still waiting for its
+    one retry says nothing yet. The words are coarse: the raw error stays in the run record."""
+    if klass == "owner":
+        why = {"signed_out": "It is signed out, so the run could not start.",
+               "credits": "Its model account has no credit, so the run could not start.",
+               "usage_limit": "A usage limit stopped it from starting.",
+               "setup": "Its model is not set up, so the run could not start."}.get(cause, "The run could not start.")
+        events.emit("bot.turn.could_not_start", f'{task["name"]}: {why}', level="warn", agent_id=task["agent_id"],
+                    session_id=session_id, task_id=task["id"], run_id=run_id)
+    elif final:
+        events.emit("routine.failed", f'{task["name"]} failed after its retries.', level="error",
+                    agent_id=task["agent_id"], session_id=session_id, task_id=task["id"], run_id=run_id)

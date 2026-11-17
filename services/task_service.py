@@ -969,7 +969,7 @@ class TaskService:
 # survive the record's finish (services/bot_routines.py, core/bot_routine_runner.py).
 _ROUTINE_RUN_KEYS = ("trigger_type", "event_ref", "retry_cause", "retry_count", "execution_thread_id", "destination",
                      "attention", "seen", "report_state", "wait_seconds", "model_ran", "waiting", "routine_id",
-                     "check_note", "deferred_seconds", "summary")
+                     "check_note", "deferred_seconds", "summary", "steps")
 AUTOMATION_STATUSES = ("queued", "running", "waiting", "completed", "failed", "cancelled", "missed")
 
 
