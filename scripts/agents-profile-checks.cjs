@@ -62,7 +62,7 @@ module.exports = async ({ js, waitFor, delay, navigate, writes, demoState, win, 
     await capture?.('desktop-bots-profile-panel');
     await pressEscape();
     await waitFor(`!document.querySelector('${panel}')`);
-    assert.ok(await js("document.activeElement?.classList.contains('bots-head-pill') || document.activeElement === document.body"), 'focus returns to the header when the panel closes');
+    assert.ok(await js("document.activeElement?.classList.contains('bots-hero-more') || document.activeElement === document.body"), 'focus returns to the header when the panel closes');
     await openPanelFor(bot.id);
 
     // 2. A Memory draft survives a real poll, keeps focus and caret, and is saved only by choice.

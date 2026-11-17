@@ -1527,11 +1527,12 @@ app.whenReady().then(async () => {
           await js("import('/static/js/botsAttentionHost.js').then(m => m.closeAttention())");
           // A bot's page: its face and name, a composer and its conversations.
           await navigate("agents", { agentId: "a1" });
-          await waitFor("!!document.querySelector('.bots-composer-input') && !!document.querySelector('.bots-head-pill .bots-kip')");
-          assert.ok(await js("document.querySelector('.bots-head-pill').textContent.includes('Scout')"), label + ' the header names the bot');
-          await js("document.querySelector('.bots-head-convos').click()");
+          await waitFor("!!document.querySelector('.bots-composer-input') && !!document.querySelector('.bots-hero .bots-kip')");
+          assert.ok(await js("document.querySelector('.bots-hero-name').textContent.includes('Scout')"), label + ' the hero names the bot');
+          // The thread column is open on a wide window and closed on a phone (2026-11-17).
+          await js("innerWidth <= 768 && document.querySelector('.bots-head-convos').click()");
           await waitFor("!document.querySelector('#bots-convos').hidden && document.querySelectorAll('#bots-convos .bots-convo-item').length >= 1");
-          await js("document.querySelector('.bots-head-convos').click()");
+          await js("innerWidth <= 768 && document.querySelector('.bots-head-convos').click()");
           assert.deepEqual(await overflow(), [], label + " overflow on a bot's page");
           await capture(label + "-bot-page");
           // Its Computer page (read only: viewing starts nothing).

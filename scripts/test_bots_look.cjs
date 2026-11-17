@@ -84,7 +84,9 @@ function botsSources() {
       'user', 'users', 'book-open', 'phone', 'repeat', 'monitor', 'rotate-ccw', 'play', 'pause',
       // Phase 4 teams (phase-4-design.md section 7, botsIcons.js row).
       'crown', 'user-plus', 'map', 'network', 'hash', 'hand', 'flag', 'target', 'route', 'shield-alert', 'layout-grid',
-      'zoom-in', 'zoom-out', 'maximize', 'move', 'megaphone'];
+      'zoom-in', 'zoom-out', 'maximize', 'move', 'megaphone',
+      // Round 2 (2026-11-17): the bot page's Access rows (mail, globe, spend) and the Routines sheet (file-text).
+      'mail', 'globe', 'file-text', 'circle-dollar'];
     assert.deepEqual([...ICON_NAMES].sort(), [...new Set(set)].sort());
     for (const name of set) {
       const svg = iconSvg(name);

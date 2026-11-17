@@ -73,7 +73,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     // 3. Window sizes and zoom: the name card, the composer and the thread stay inside the window.
     for (const width of [1280, 1920, 900]) {
       win.setContentSize(width, 800); await delay(300); await fits(String(width));
-      assert.ok(await js("(() => { const p = document.querySelector('.bots-shell-main').getBoundingClientRect(); return ['.bots-head-pill', '.bots-head-convos', '.bots-composer'].every(s => { const r = document.querySelector(s).getBoundingClientRect(); return r.left >= p.left - 1 && r.right <= p.right + 1; }); })()"), `${width}: header controls and composer stay in the page`);
+      assert.ok(await js("(() => { const p = document.querySelector('.bots-shell-main').getBoundingClientRect(); return ['.bots-hero-name', '.bots-head-convos', '.bots-composer'].every(s => { const r = document.querySelector(s).getBoundingClientRect(); return r.left >= p.left - 1 && r.right <= p.right + 1; }); })()"), `${width}: header controls and composer stay in the page`);
     }
     win.setContentSize(1440, 900); await delay(300);
 

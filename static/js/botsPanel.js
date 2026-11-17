@@ -68,12 +68,14 @@ for (const def of sections()) registerBotSection(def);
 const homeOf = id => SIMPLE_HOME[id] || 'page';
 
 // -- the bot's menu ----------------------------------------------------------------------------------------------
-export async function openBotMenu(anchor, agent, { onChanged, onClose } = {}) {
+// `lead` is a list of items put above the bot's own (the bot page's More button adds All settings and Its computer).
+export async function openBotMenu(anchor, agent, { onChanged, onClose, lead = [] } = {}) {
   let team;
   try { const raw = await api('/api/bot-departments', { toast: false }); team = (Array.isArray(raw) ? raw : raw.departments || []).find(t => t.name === agent.section); } catch { /* The dialog reports a missing team service when opened. */ }
   if (!anchor.isConnected) return;
   return openMenu(anchor, [
     { heading: agent.name },
+    ...lead,
     { label: team?.chief_bot_id === agent.id ? 'Remove chief' : 'Make chief', iconName: 'crown', disabled: !!chiefDisabledReason(agent), meta: chiefDisabledReason(agent),
       onSelect: () => openTeamDialog({ agentId: agent.id, departmentId: team?.id, mode: 'chief', onChanged }) },
     { label: 'Duplicate', iconName: 'copy', onSelect: () => duplicateBot(agent) },

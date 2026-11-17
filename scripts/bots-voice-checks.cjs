@@ -106,7 +106,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
     const phonePill = await js(`(()=>{const r=${pill}.getBoundingClientRect(),c=document.querySelector('.bots-shell .bots-composer')?.getBoundingClientRect();return {left:Math.round(r.left),width:Math.round(r.width),bottom:r.bottom,inner:innerHeight,clear:!c||r.bottom<=c.top+1,corner:${pill}.dataset.corner}})()`);
     assert.equal(phonePill.corner, 'bottom', 'on a phone the pill docks at the bottom');
     assert.ok(phonePill.left === 12 && phonePill.width === 390 - 24, `edge to edge inside a 12 px gutter (${JSON.stringify(phonePill)})`);
-    assert.ok(phonePill.clear && phonePill.bottom <= phonePill.inner - 12, 'above the composer and the bottom edge');
+    assert.ok(phonePill.clear && phonePill.bottom <= phonePill.inner - 12, `above the composer and the bottom edge (${JSON.stringify(phonePill)} ${await js("JSON.stringify(document.querySelector('.bots-shell .bots-composer')?.getBoundingClientRect())")})`);
     await capture?.('phone-call-pill');
     await win.setContentSize(...originalSize); await delay(150);
     await js("document.querySelector('.call-pill .call-pill-back').click()");
