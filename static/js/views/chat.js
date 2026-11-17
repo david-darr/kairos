@@ -2261,11 +2261,17 @@ function syncChatBusy(busy) {
   const send = document.getElementById('chat-send');
   if (send) {
     send.disabled = false;
-    send.dataset.mode = busy ? 'stop' : 'send';
+    const mode = busy ? 'stop' : 'send';
+    const changed = send.dataset.mode !== mode || !send.firstChild;
+    send.dataset.mode = mode;
     send.title = busy ? 'Stop' : 'Send';
     send.setAttribute('aria-label', busy ? 'Stop response' : 'Send message');
-    send.replaceChildren();
-    send.insertAdjacentHTML('beforeend', busy ? ICON_STOP : ICON_SEND);
+    // 2026-11-17: swap the icon only when the mode really changes. This runs on every streamed chunk,
+    // and a new <svg> each time would restart the icon's pop-in animation (redesign-chat.css).
+    if (changed) {
+      send.replaceChildren();
+      send.insertAdjacentHTML('beforeend', busy ? ICON_STOP : ICON_SEND);
+    }
   }
   if (busy) document.querySelectorAll('.model-picker-menu').forEach(m => m.classList.add('hidden'));
 }

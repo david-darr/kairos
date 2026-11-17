@@ -224,17 +224,20 @@
 
 /* 2026-11-17: the Customize sheet has motion. The scrim fades in and the sheet slides in from the
    right on the sheet spring; closing plays them backwards for 200ms before redesignHome.js removes
-   the root (.is-leaving, set in closeSheet). Reduced motion: both only fade. */
-.kairos-redesign .hm-scrim { animation: rd-opacity var(--rd-dur-gentle) var(--rd-gentle) both; }
-.kairos-redesign .hm-sheet { animation: rd-side-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) backwards; }
+   the root (.is-leaving, set in closeSheet). They are transitions, not keyframes, so closing during
+   the entrance reverses from wherever the sheet is instead of jumping open first. redesignHome.js
+   adds .is-open one frame after mounting. Reduced motion: both only fade. */
+.kairos-redesign .hm-scrim { opacity: 0; transition: opacity var(--rd-dur-gentle) var(--rd-gentle); }
+.kairos-redesign .hm-sheet { transform: translateX(calc(100% + 24px)); transition: transform var(--rd-dur-spring-sheet) var(--rd-spring-sheet); }
+.kairos-redesign .hm-sheet-root.is-open .hm-scrim { opacity: 1; }
+.kairos-redesign .hm-sheet-root.is-open .hm-sheet { transform: none; }
 .kairos-redesign .hm-sheet-root.is-leaving { pointer-events: none; }
-.kairos-redesign .hm-sheet-root.is-leaving .hm-scrim { animation: hm-fade-out 200ms var(--rd-ease) forwards; }
-.kairos-redesign .hm-sheet-root.is-leaving .hm-sheet { animation: hm-side-out 200ms var(--rd-ease) forwards; }
-@keyframes hm-fade-out { to { opacity: 0; } }
-@keyframes hm-side-out { to { transform: translateX(calc(100% + 24px)); } }
+.kairos-redesign .hm-sheet-root.is-leaving .hm-scrim { opacity: 0; transition-duration: 200ms; transition-timing-function: var(--rd-ease); }
+.kairos-redesign .hm-sheet-root.is-leaving .hm-sheet { transform: translateX(calc(100% + 24px)); transition-duration: 200ms; transition-timing-function: var(--rd-ease); }
 @media (prefers-reduced-motion: reduce) {
-  .kairos-redesign .hm-sheet { animation: rd-opacity var(--rd-dur-fade) var(--rd-ease) backwards; }
-  .kairos-redesign .hm-sheet-root.is-leaving .hm-sheet { animation: hm-fade-out 200ms var(--rd-ease) forwards; }
+  .kairos-redesign .hm-sheet { transform: none; opacity: 0; transition: opacity var(--rd-dur-fade) var(--rd-ease); }
+  .kairos-redesign .hm-sheet-root.is-open .hm-sheet { opacity: 1; }
+  .kairos-redesign .hm-sheet-root.is-leaving .hm-sheet { transform: none; opacity: 0; transition-duration: 200ms; }
 }
 
 /* -- Phones -------------------------------------------------------------------------- */

@@ -166,7 +166,10 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     const previous = liveRows[kind], next = new Map();
     let arrivals = 0;
     const nodes = items.map(item => {
-      const signature = JSON.stringify([item.title, item.detail, item.action, item.agentId || item.agent?.id || '', needsYou]);
+      const face = needsYou ? (item.agent || data().agents?.find(a => a.id === item.agentId) || null) : null;
+      // Everything the row draws: its text and action, and the bot's look (colour, avatar) for the face.
+      const signature = JSON.stringify([item.title, item.detail, item.action, item.agentId || item.agent?.id || '', needsYou,
+        face && [face.id, face.name, face.color, face.avatar, face.avatar_spec, face.kind]]);
       const base = item.key ?? item.id ?? `${item.agentId || ''}|${item.title}`;
       let key = String(base), n = 1;
       while (next.has(key)) key = `${base}#${n++}`;
@@ -176,7 +179,8 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
       if (liveDrawn[kind] && !kept) {
         node.classList.add('rd-arrive'); node.style.setProperty('--i', String(arrivals++));
         const settle = () => node.classList.remove('rd-arrive');
-        node.addEventListener('animationend', settle, { once: true });
+        // animationend bubbles: only the row's own rise ends the entrance, not a child's animation.
+        node.addEventListener('animationend', e => { if (e.target === node && e.animationName === 'rd-rise') settle(); });
         setTimeout(settle, 1200);
       }
       next.set(key, { signature, node });
@@ -393,6 +397,8 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     });
     document.body.append(root);
+    // One frame later, so the transition runs from the closed position (redesign-home.css).
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (root.isConnected && !root.classList.contains('is-leaving')) root.classList.add('is-open'); }));
     sheet = { root, list, returnTo };
     drawSheet();
     done.focus();

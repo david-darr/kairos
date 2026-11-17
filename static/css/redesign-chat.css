@@ -491,17 +491,11 @@
   }
   /* 2026-11-17: your own turn is the iPhone's gold bubble in BOTH message styles (it was a thin
      card in Plain and an ink bubble in Cards): radius 22 with an 8px corner at the bottom-right.
-     Replies stay as they are. Dark text on gold, so links are dark and underlined, inline code
-     gets a faint dark chip, and a selection inverts to dark so it still shows on gold. */
+     Replies stay as they are. Dark text on gold; a selection inverts to dark so it still shows on gold.
+     (Your turns are plain text, so no link or inline-code rules are needed here.) */
   .kairos-redesign[data-view=chat][data-chat-messages]:not([data-chat-style=terminal]) #chat-messages .msg.user .msg-body {
     padding: 12px 16px; border: 0; border-radius: 22px 22px 8px 22px; box-shadow: none;
     background: var(--rd-gold-fill); color: var(--rd-on-gold);
-  }
-  .kairos-redesign[data-view=chat][data-chat-messages]:not([data-chat-style=terminal]) #chat-messages .msg.user .msg-body a {
-    color: inherit; text-decoration: underline; text-underline-offset: 3px;
-  }
-  .kairos-redesign[data-view=chat][data-chat-messages]:not([data-chat-style=terminal]) #chat-messages .msg.user .msg-body :not(pre) > code {
-    color: inherit; background: color-mix(in srgb, var(--rd-on-gold) 14%, transparent);
   }
   .kairos-redesign[data-view=chat][data-chat-messages]:not([data-chat-style=terminal]) #chat-messages .msg.user .msg-body::selection,
   .kairos-redesign[data-view=chat][data-chat-messages]:not([data-chat-style=terminal]) #chat-messages .msg.user .msg-body *::selection {
@@ -540,7 +534,8 @@
     --rd-press: .9; position: relative; isolation: isolate; overflow: hidden;
     width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0; border: 0; border-radius: var(--rd-radius-pill);
     display: grid; place-items: center; background: var(--rd-surface-2); color: var(--rd-ink-dim);
-    transition: color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), filter var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+    transition: color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), filter var(--rd-dur-spring-snappy) var(--rd-spring-snappy),
+      transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
   }
   .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) #chat-send::before {
     content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--rd-gold-fill);
@@ -555,11 +550,15 @@
     .chat-input-bar:has(#chat-input:not(:placeholder-shown)) #chat-send,
     .chat-composer-dock:has(:is(.attach-strip, .chat-reference-chips):not(:empty)) #chat-send,
     #chat-send[data-mode=stop])::before { opacity: 1; transform: none; }
-  .kairos-redesign[data-view=chat] #chat-send:hover:not(:disabled) { filter: brightness(1.06); }
-  .kairos-redesign[data-view=chat] #chat-send > svg { position: relative; animation: chat-send-swap var(--rd-dur-spring-snappy) var(--rd-spring-snappy) both; }
+  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) #chat-send:hover:not(:disabled) { filter: brightness(1.06); }
+  /* The terminal chat style is deliberately sharp, so its send button is exactly what it was before
+     2026-11-17 (a 34px ink square, ink in Stop too), not the round gold one. */
+  .kairos-redesign[data-view=chat][data-chat-style=terminal] #chat-send { width: 34px; height: 34px; min-width: 34px; min-height: 34px; padding: 0; border-radius: 10px; display: grid; place-items: center; background: var(--rd-primary-bg); color: var(--rd-primary-fg); border: 0; }
+  .kairos-redesign[data-view=chat][data-chat-style=terminal] #chat-send:hover { background: var(--rd-primary-hover); }
+  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) #chat-send > svg { position: relative; animation: chat-send-swap var(--rd-dur-spring-snappy) var(--rd-spring-snappy) both; }
   @keyframes chat-send-swap { from { opacity: 0; transform: scale(.5); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) {
-    .kairos-redesign[data-view=chat] #chat-send > svg { animation: rd-opacity var(--rd-dur-fade) var(--rd-ease) both; }
+    .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) #chat-send > svg { animation: rd-opacity var(--rd-dur-fade) var(--rd-ease) both; }
     .kairos-redesign[data-view=chat] #chat-send::before { transform: none; transition: opacity var(--rd-dur-fade) var(--rd-ease); }
   }
   /* No mic on the desktop prompt: Dictate is in the + menu, and the button shows while it records. */
@@ -656,4 +655,13 @@
   .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .chat-input-bar.ms-composer { grid-template-columns: 44px minmax(0, 1fr) minmax(0, 72px) 44px; }
   .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-composer .model-picker-btn { min-width: 0; overflow: hidden; }
   .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-composer .model-picker-btn > :not(svg) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+
+/* 2026-11-17: the glass composer and its project tab turn solid when Windows asks for less transparency
+   (the same fallback as .rd-glass in redesign-parts.css). */
+@media (min-width: 769px) and (prefers-reduced-transparency: reduce) {
+  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) .chat-input-bar,
+  .kairos-redesign[data-view=chat] .chat-prompt-context {
+    background: var(--rd-surface-solid); -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
 }
