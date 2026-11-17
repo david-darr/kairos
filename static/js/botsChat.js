@@ -522,6 +522,8 @@ export async function mountBotsChat(host, options) {
     // So the click goes to the button inside it now, never to the empty slot.
     openCall: () => { const slot = call_.adapter?.button; (slot?.querySelector?.('button') || slot)?.click(); },
     // Whether the hero's Call can do something: a read-only chat has no call; a live call is joined (Return to call); otherwise the call button must be enabled.
+    // True while the call slot holds "Return to call" (a call is live): the hero's Call then returns to it.
+    returningToCall: () => !!call_.adapter?.button?.classList?.contains('agent-call-slot'),
     canCall: () => { const slot = call_.adapter?.button; const target = slot?.querySelector?.('button') || slot; return !!call_.adapter && !!target && !target.disabled; },
     find: () => find.show(), compact, exportConversation: format => downloadExport(sid, format),
     update(next) { if (next?.agent) { agent = { ...agent, ...next.agent }; transcript.redraw(); } },

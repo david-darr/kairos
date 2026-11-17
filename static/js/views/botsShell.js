@@ -22,6 +22,7 @@ import { visibleBots } from '../botsRail.js';
 import { openNewBot, openBotSettings, closeBotSettings, onBotPanelChange, botPanelState } from '../botsPanelHost.js';
 import { GlassSwitch, reducedMotion } from '../botsPageParts.js';
 import { playFaceZoom } from '../botsFaceZoom.js';
+import { ongoingCallName } from '../agentCall.js';
 import * as chatStream from '../chatStream.js';
 
 const SHELL_CSS = '/static/css/bots-shell.css';
@@ -344,7 +345,9 @@ export async function render(container, tabId, options = {}) {
   function setCall() {
     const can = !!chat && typeof chat.openCall === 'function' && (typeof chat.canCall !== 'function' || chat.canCall());
     callButton.disabled = !can;
-    callButton.title = can ? 'Call' : !chat ? 'Call is unavailable while the conversation loads' : 'A call cannot start here right now. Another call may be live, or this conversation is read only.';
+    const back = can && chat.returningToCall?.() ? ongoingCallName() : '';
+    callButton.setAttribute('aria-label', back ? `Return to call with ${back}` : `Call ${agent.name}`);
+    callButton.title = back ? `Return to call with ${back}` : can ? 'Call' : !chat ? 'Call is unavailable while the conversation loads' : 'A call cannot start here right now. Another call may be live, or this conversation is read only.';
   }
   async function openThread(id, { landOn = '' } = {}) {
     const mine = ++opening;

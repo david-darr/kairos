@@ -204,6 +204,6 @@ export function mountFrontDesk(host, options = {}) {
     const current = stream.getInFlight(sessionId); if (current) setLive(current);
   }).catch(() => {});
   selectTab(selected);
-  return { selectTab, refresh, setLive, setBadge, finish, openCall: () => handles.get('chat')?.openCall?.(), canCall: () => typeof handles.get('chat')?.openCall === 'function' && !!handles.get('chat')?.canCall?.(), repaint() { kipPose = ''; paint(); },
+  return { selectTab, refresh, setLive, setBadge, finish, openCall: () => handles.get('chat')?.openCall?.(), canCall: () => typeof handles.get('chat')?.openCall === 'function' && !!handles.get('chat')?.canCall?.(), repaint() { kipPose = ''; paint(); }, returningToCall: () => !!handles.get('chat')?.returningToCall?.(),
     dispose() { if (disposed) return; disposed = true; for (const off of offs) off(); for (const timer of timers) clearTimeout(timer); for (const handle of handles.values()) dispose(handle); clearTimeout(kip._beatTimer); if (embedded) { step.remove(); watchHead.remove(); } else closeBotSettings({ restoreFocus: false }); root.remove(); } };
 }

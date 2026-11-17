@@ -136,6 +136,9 @@
   [data-app-mode="bots"] .fd-card-suggestion .fd-card-actions .bots-btn { min-height:48px; justify-content:center; }
   [data-app-mode="bots"] .bots-shell.bots-frontdesk .fd-make-plus { bottom:calc(110px + env(safe-area-inset-bottom,0px)); right:16px; }
   [data-app-mode="bots"] .bots-shell.bots-frontdesk .fd-make-fan { bottom:calc(180px + env(safe-area-inset-bottom,0px)); right:16px; }
+  /* Embedded under the bot page (no floating tab pill below): the button sits at the corner, clear of the home indicator. */
+  [data-app-mode="bots"] .fd-embedded .fd-make-plus { bottom:calc(24px + env(safe-area-inset-bottom,0px)); right:16px; }
+  [data-app-mode="bots"] .fd-embedded .fd-make-fan { bottom:calc(94px + env(safe-area-inset-bottom,0px)); right:16px; }
 }
 @media(prefers-reduced-motion:reduce) {
   [data-app-mode="bots"] :is(.fd-build,.fd-pop,.fd-tabs::before,.fd-card-suggestion,.fd-make-fan button,.fd-making .fd-make-thumb) { animation:none; transition:none; }
