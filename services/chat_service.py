@@ -587,13 +587,13 @@ async def send_message(session_id: str, text: str, attachment_ids: list[str] | N
 def _taint_turn(session_id: str, brain, reference_context: str) -> None:
     """Untrusted text in this turn's input makes its shell commands ask first:
     an attached reference, or a chat a tab marked as carrying outside text in
-    its own history (session_manager.set_untrusted_context). Codex's own
-    shell runs outside Kairos's permission path, so this covers the Claude
-    and local/API brains only, as reference taint always has."""
+    its own history (session_manager.set_untrusted_context). Codex bots whose
+    tools go through Kairos's broker (core/codex_app_turn.py) read it too
+    (security re-review, 2026-11-17)."""
     if isinstance(brain, _BotRecovery):
         brain.reference_context = reference_context
         return
-    if not isinstance(brain, (Brain, ExternalBrain)):
+    if not isinstance(brain, (Brain, ExternalBrain, CodexBrain)):
         return
     marked = (session_manager.get_session(session_id) or {}).get("untrusted_context")
     if marked:
@@ -788,7 +788,7 @@ async def _turn_resources(scope: Optional[dict], text: str, endpoint: dict, just
     except Exception:
         logger.exception("resource context failed for %s", scope.get("session_id"))
         return None
-    if prepared.taint and isinstance(brain, (Brain, ExternalBrain)) and not brain.pending_reference_taint:
+    if prepared.taint and isinstance(brain, (Brain, ExternalBrain, CodexBrain)) and not brain.pending_reference_taint:
         brain.pending_reference_taint = prepared.taint
     return prepared
 

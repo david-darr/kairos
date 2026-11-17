@@ -59,6 +59,9 @@ CLAUDE_APPROVED_BEFORE = {f"mcp__hive_mind__{name}" for name in (
     # Content Studio, reviewed 2026-11-10: a post's appeal evidence, YouTube's most-popular list (Researcher only) and the
     # format cards with their ports (build unit 2). Role-gated to the team's bots and fenced as data.
     'content_studio_post_evidence content_studio_youtube_trending content_studio_formats '
+    # Content Studio topic research, reviewed 2026-11-17: Researcher only; a 3 to 120 character query to YouTube's API and
+    # Wikipedia's search, results fenced as data (services/content_studio/topic_research.py).
+    'content_studio_research_topics '
     # Pack A characters, reviewed 2026-11-10 (Video Styles unit 3): the account's character list and the scene vocabulary,
     # fenced as data. Designing a character and rendering its sheet are writes and still ask; approving is the person's alone.
     'character_list '
@@ -464,7 +467,9 @@ class CodexTurnTests(unittest.TestCase):
             return FakeProc()
 
         async def run():
+            # The command-line path (ordinary chats and Full bot turns); other bot turns use the in-process broker.
             with (patch("core.codex_brain.asyncio.create_subprocess_exec", new=fake_exec),
+                  patch.object(CodexBrain, "_uses_tool_broker", return_value=False),
                   patch.object(CodexBrain, "_codex_path", return_value="codex"),
                   patch("core.codex_brain._kill_process_tree", new=AsyncMock(return_value=True))):
                 with self.assertRaises(RuntimeError):

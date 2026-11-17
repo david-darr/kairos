@@ -531,6 +531,11 @@ async def decide(*, surface: str, tool: str, arguments: dict, title: str = "", d
         if outcome is not None:
             _bot_log(outcome, saved.behavior, "saved-rule", "rule", target=target)
         return saved
+    if outcome is not None and (outcome.run or outcome.route):
+        from services.content_studio import team as studio_team
+        if studio_team.without_prompts(outcome.bot_id, True):
+            _bot_log(outcome, "deny", "studio-unattended", "policy", target=target)
+            return Decision("deny", studio_team.DEFER_WITHOUT_PROMPT)
     queue = _channels.get(surface)
     run = outcome.run if outcome is not None else None
     route = outcome.route if outcome is not None else None
@@ -994,6 +999,11 @@ def _prepare_question(surface, agent_id, raw_questions, tool):
     questions = normalize_questions(raw_questions)
     if questions is None:
         return None, QuestionOutcome("malformed", reason=f"{tool} needs 1 to 4 questions, each with question text and at most 8 distinct options.")
+    if agent_id:
+        from core import bot_policy
+        from services.content_studio import team as studio_team
+        if studio_team.without_prompts(agent_id, bot_policy.run_context(agent_id) or bot_policy.ask_route(surface)):
+            return None, QuestionOutcome("unavailable", reason=studio_team.DEFER_WITHOUT_PROMPT)
     if not surface.startswith("chat:"):
         return None, QuestionOutcome("unavailable", reason=_nobody_message(agent_id))
     return questions, None

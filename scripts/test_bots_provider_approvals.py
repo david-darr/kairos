@@ -20,7 +20,7 @@ import httpx  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from core import bot_codex_transport, middleware  # noqa: E402
+from core import bot_codex_transport, codex_app_turn, middleware, runs, tool_search  # noqa: E402
 from core.brain import Brain  # noqa: E402
 from core.codex_brain import CodexBrain  # noqa: E402
 from core.external_brain import ExternalBrain  # noqa: E402
@@ -136,15 +136,18 @@ class Native(ApprovalCase):
     async def collect(self, brain):
         return [e async for e in brain.events("hello")]
 
-    async def test_codex_below_full_is_refused_before_anything_runs_and_never_run_as_full(self):
+    async def test_codex_ask_uses_the_broker_without_elevating(self):
         bot = make_bot("Codex")
         agent_service.update(bot, approval_mode="ask")
         sid = make_thread(bot)
-        with patch.object(bot_policy, "provider_for", lambda *a, **k: "codex"):
+        async def brokered(brain, prompt):
+            self.assertEqual(bot_policy.effective_policy(bot, sid, "codex").mode, "ask")
+            yield runs.text("Brokered.")
+            yield runs.result(True)
+        with patch.object(CodexBrain, "_run_brokered_process", brokered):
             events = await self.collect(CodexBrain(agent_id=bot, session_id=sid, is_admin=True))
         text = "".join(e.data["text"] for e in events if e.kind.name == "TEXT")
-        self.assertIn("cannot ask before it runs commands", text)
-        self.assertIn("Full", text)
+        self.assertEqual(text, "Brokered.")
         self.assertEqual(events[-1].kind.name, "RESULT")
 
     async def test_antigravity_below_full_is_refused_and_names_itself(self):
@@ -156,14 +159,148 @@ class Native(ApprovalCase):
         text = "".join(e.data["text"] for e in events if e.kind.name == "TEXT")
         self.assertIn("Antigravity", text)
 
-    async def test_full_is_not_refused_and_a_read_and_draft_run_cannot_use_native_tools(self):
+    async def test_full_keeps_its_native_path_and_read_and_draft_uses_the_broker(self):
         bot = make_bot("Codex2")
         sid = make_thread(bot)
         self.assertIsNone(bot_policy.provider_refusal(bot, sid, "codex"))
         self.assertIsNone(bot_policy.provider_refusal(bot, sid, "claude"))
+        brain = CodexBrain(agent_id=bot, session_id=sid, is_admin=True)
+        self.assertFalse(brain._uses_tool_broker())
         self.with_run({"routine_id": "r", "run_id": "x", "bot_id": bot, "owner": "local", "access": "read-and-draft",
                        "unattended": True, "trigger": "schedule"})
-        self.assertIn("read and draft", bot_policy.provider_refusal(bot, sid, "codex"))
+        self.assertIsNone(bot_policy.provider_refusal(bot, sid, "codex"))
+        self.assertTrue(brain._uses_tool_broker())
+
+    async def test_codex_app_tool_waits_for_the_same_approval_as_claude(self):
+        bot = make_bot("Codex app")
+        set_mode(bot, "ask")
+        sid = make_thread(bot)
+        broker = codex_app_turn.Broker(CodexBrain(agent_id=bot, session_id=sid, is_admin=True))
+        args = {"name": "send_email", "arguments": {"to": "example@example.test", "subject": "Test"}}
+        sent = []
+
+        async def handler(arguments, _context):
+            sent.append(arguments)
+            return "Sent."
+
+        queue = permissions.open_channel(f"chat:{sid}")
+        spec = dataclasses.replace(tool_registry._REGISTRY["send_email"], handler=handler)
+        with patch.dict(tool_registry._REGISTRY, {"send_email": spec}):
+            pending = asyncio.create_task(broker.call(tool_search.CALL, args))
+            approval = await asyncio.wait_for(queue.get(), 5)
+            self.assertEqual(approval["tool"], "send_email")
+            self.assertFalse(pending.done())
+            self.assertEqual(sent, [])
+            self.assertTrue(permissions.answer(approval["id"], "once", "local"))
+            self.assertEqual(await pending, "Sent.")
+        self.assertEqual(sent, [args["arguments"]])
+
+    async def test_codex_broker_keeps_the_read_and_draft_routine_ceiling(self):
+        bot = make_bot("Codex routine")
+        sid = make_thread(bot)
+        self.with_run({"routine_id": "r", "run_id": "x", "bot_id": bot, "owner": "local", "access": "read-and-draft",
+                       "unattended": True, "trigger": "schedule"})
+        broker = codex_app_turn.Broker(CodexBrain(agent_id=bot, session_id=sid, is_admin=True))
+        result = await broker.call(tool_search.CALL, {"name": "send_email", "arguments": {"to": "nobody@example.test"}})
+        self.assertIn("This routine can only read and draft", result)
+        self.assertEqual(permissions._pending, {})
+
+    async def scripted_turn(self, brain, frames):
+        """Drive codex_app_turn.events with Codex's side scripted as JSON lines."""
+        import json as _json
+        lines = [_json.dumps(f) for f in frames]
+
+        class In:
+            def write(self, data):
+                pass
+
+            async def drain(self):
+                pass
+
+        async def next_line(_proc):
+            await asyncio.sleep(0)
+            return lines.pop(0) if lines else ""
+        brain._next_line = next_line
+        return [e async for e in codex_app_turn.events(brain, type("P", (), {"stdin": In()})(), ".", "hi")]
+
+    START = [{"id": 1, "result": {}},
+             {"id": 2, "result": {"approvalPolicy": "never", "sandbox": {"type": "readOnly", "networkAccess": False},
+                                  "thread": {"id": "t"}}},
+             {"id": 3, "result": {"turn": {"id": "u"}}}]
+    DONE = [{"method": "turn/completed", "params": {"turn": {"id": "u", "status": "completed"}}}]
+
+    async def test_codex_bot_turns_switch_off_codexs_own_tools(self):
+        # Security review, 2026-11-17: view_image read any image on disk; apps could add ChatGPT's own connectors.
+        args = codex_app_turn.app_server_args("codex")
+        for feature in ("shell_tool", "view_image", "image_generation", "apps", "in_app_browser", "plugins",
+                        "remote_plugin", "skill_search", "tool_suggest", "multi_agent", "code_mode_host"):
+            self.assertIn(feature, args[args.index("--disable", 0):], feature)
+        self.assertIn("mcp_servers={}", args)
+
+    async def test_a_codex_tool_of_its_own_stops_the_turn(self):
+        bot = make_bot("Codex guard")
+        brain = CodexBrain(agent_id=bot, session_id=make_thread(bot), is_admin=True)
+        for item in ("imageView", "commandExecution", "fileChange", "webSearch", "mcpToolCall", "collabAgentToolCall"):
+            with self.subTest(item=item), self.assertRaises(RuntimeError) as caught:
+                await self.scripted_turn(brain, self.START + [{"method": "item/started", "params": {"item": {"type": item}}}] + self.DONE)
+            self.assertIn("tool of its own", str(caught.exception))
+        events = await self.scripted_turn(brain, self.START + [
+            {"method": "item/started", "params": {"item": {"type": "agentMessage"}}},
+            {"method": "error", "params": {"willRetry": True, "error": {"message": "stream hiccup"}}}] + self.DONE)
+        self.assertEqual(events[-1].kind.name, "RESULT", "a retried error does not end the turn")
+
+    async def test_a_codex_turn_starts_marked_by_outside_content(self):
+        # Security review, 2026-11-17: the broker started every turn clean, so saved "always allow" rules applied to
+        # turns reading another conversation's or a routine's outside content.
+        bot = make_bot("Codex taint")
+        sid = make_thread(bot)
+        brain = CodexBrain(agent_id=bot, session_id=sid, is_admin=True)
+        self.assertIs(brain.pending_reference_taint, False)
+        brain.pending_reference_taint = "routine outside content"
+        broker = codex_app_turn.Broker(brain)
+        self.assertTrue(broker.ctx.turn_taint.tainted)
+        self.assertIn("routine outside content", broker.ctx.turn_taint.reason)
+        self.assertIs(brain.pending_reference_taint, False, "used once")
+        session_manager.set_untrusted_context(sid, "agent reply from another conversation")
+        self.assertTrue(codex_app_turn.Broker(brain).ctx.turn_taint.tainted)
+
+    async def test_a_codex_turns_outside_content_mark_and_request_survive_an_ask_user_round(self):
+        # Security re-review, 2026-11-17: each ask_user round was a fresh broker with a clean mark, and round 2's
+        # prompt held only the answers, so the request and the outside-content mark were both lost.
+        from types import SimpleNamespace
+        from core import codex_questions
+        from services import chat_service
+        bot = make_bot("Codex rounds")
+        sid = make_thread(bot)
+        brain = CodexBrain(agent_id=bot, session_id=sid, is_admin=True)
+        chat_service._taint_turn(sid, brain, "an attached web page")
+        self.assertEqual(brain.pending_reference_taint, True, "chat marks a Codex bot's turn like a Claude one")
+        prompts, marks = [], []
+
+        async def round_(prompt):
+            prompts.append(prompt)
+            marks.append(codex_app_turn.Broker(brain).ctx.turn_taint.tainted)
+            yield runs.text("Which color?")
+            yield runs.result(True)
+
+        async def answered():
+            return SimpleNamespace(status="answered", answers={"Which color?": "Blue"})
+        rounds = [[asyncio.ensure_future(answered())], []]
+
+        async def nothing(*_a, **_k):
+            return None
+        with patch.object(brain, "_machine_refusal", return_value=None), \
+                patch.object(brain, "_grant_refusal", return_value=None), \
+                patch.object(brain, "_uses_tool_broker", return_value=True), \
+                patch.object(brain, "_run_brokered_process", side_effect=round_), \
+                patch.object(codex_questions, "take", side_effect=lambda _sid: rounds.pop(0)), \
+                patch.object(codex_questions, "next_round"), patch.object(codex_questions, "clear", side_effect=nothing):
+            [e async for e in brain.events("Paint the fence")]
+        self.assertEqual(marks, [True, True], "the second round starts marked too")
+        self.assertIn("Paint the fence", prompts[1])
+        self.assertIn("Which color?", prompts[1])
+        self.assertIn("Blue", prompts[1])
+        self.assertIs(brain.carried_turn_taint, False, "the mark ends with the turn")
 
     async def test_codex_runs_interactively_only_once_its_driver_is_ready(self):
         self.assertFalse(bot_codex_transport.available())

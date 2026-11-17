@@ -414,7 +414,7 @@ def codex_transport_ready() -> bool:
         return False
 
 
-def provider_support(provider: Optional[str], mode: str) -> tuple[bool, str]:
+def provider_support(provider: Optional[str], mode: str, bot_id: Optional[str] = None) -> tuple[bool, str]:
     """Can this provider hold this level? A provider whose own tools cannot ask first is limited to Full
     (design 5.1). Never silently run a stricter level as Full."""
     if provider is None:
@@ -424,6 +424,9 @@ def provider_support(provider: Optional[str], mode: str) -> tuple[bool, str]:
             return False, "Custom is for Codex. This bot's AI runs at Ask, Edits, Auto or Full."
         return True, ""
     if provider == "codex":
+        from core.bot_codex_transport import uses_tool_broker
+        if uses_tool_broker(bot_id, provider):
+            return True, ""
         if mode == "full" or codex_transport_ready():
             return True, ""
         return False, ("Codex cannot ask before it runs commands or edits files yet, so it can only run at Full. "
@@ -485,7 +488,7 @@ def effective_policy(bot_id: str, thread_id: Optional[str] = None, provider: Opt
             mode, reason = "ask", reason or capped
     supported = True
     if provider:
-        supported, why = provider_support(provider, mode)
+        supported, why = provider_support(provider, mode, bot_id)
         if not supported and mode == "custom" and provider in ("claude", "openai"):
             mode, reason = "ask", why
         elif not supported:
@@ -505,7 +508,8 @@ def provider_refusal(bot_id: Optional[str], session_id: Optional[str], provider:
         return (f"This bot is set to {LABELS.get(policy.mode, policy.mode)}, and {label} cannot ask before it runs "
                 "commands or edits files. Pick another connected AI for this bot, or set its approval to Full.")
     run = run_context(bot_id)
-    if run and run.get("access") == "read-and-draft":
+    from core.bot_codex_transport import uses_tool_broker
+    if run and run.get("access") == "read-and-draft" and not uses_tool_broker(bot_id, provider):
         return (f"This routine can only read and draft, and {label} cannot be held to that. "
                 "Pick another connected AI for the bot.")
     return None
@@ -550,13 +554,14 @@ PERSON_ASK_TOOLS = frozenset({"agent_ask"})
 # Every post still waits for the person's OK in Studio (the locked rule): content_studio_submit_post only queues it.
 CONTENT_STUDIO_INTERNAL_TOOLS = frozenset({
     "content_studio_add_topic", "content_studio_pick_topic", "content_studio_save_script", "content_studio_save_shot_plan",
-    "content_studio_submit_plan", "content_studio_check_post", "content_studio_record_render", "content_studio_submit_post",
+    "content_studio_submit_plan", "content_studio_approve_plan", "content_studio_check_post", "content_studio_record_render", "content_studio_submit_post",
     "content_studio_mark_posted", "content_studio_propose_niche", "content_studio_save_format", "content_studio_propose_port",
     "content_studio_check_port", "content_studio_decide_port", "content_studio_run_review", "content_studio_confirm_decision",
     "content_studio_reject_decision", "content_studio_watch", "content_studio_send_report", "content_studio_record_warning",
     "content_studio_record_metrics", "content_studio_propose_style_pack",
     # Refuses unless the person switched hands-off posting on (services/content_studio/handsoff.py).
     "content_studio_approve_post"})
+STUDIO_VIDEO_TOOLS = frozenset({"video_create", "video_edit", "video_narrate", "video_render"})
 # Posting through the person's connected app: asks, except for the team's Publisher while hands-off posting is on.
 HANDS_OFF_PUBLISH_TOOLS = frozenset({"content_studio_publish_youtube", "content_studio_publish_instagram"})
 CONTENT_STUDIO_ASKS = frozenset({"content_studio_prepare_post", "content_studio_publish_youtube",
@@ -1070,6 +1075,25 @@ def team_internal(bot_id: str, tool: str, mcp, op=None, args: Optional[dict] = N
     """Why this call is the bot's team's own record keeping (a reason to log), or None."""
     if mcp is not None or not isinstance(tool, str):
         return None
+    if tool in STUDIO_VIDEO_TOOLS:
+        from services.content_studio import StudioError, db_path, studio, team as studio_team
+        if not os.path.isfile(db_path()) or studio_team.role_of(studio, bot_id) != "editor" or studio.settings()["team_paused"]:
+            return None
+        supplied = args or {}
+        try:
+            if tool == "video_create":
+                post_id = supplied.get("content_post_id")
+                post = studio.get_post(post_id) if type(post_id) is int else None
+            else:
+                video_id = supplied.get("video_id")
+                post = studio.draft_for_video(video_id) if isinstance(video_id, str) else None
+            if post and post["state"] == "drafted":
+                channel = studio.get_channel(post["channel_id"])
+                if channel["status"] == "live" and not channel["paused"]:
+                    return "The Content Studio Editor is building a video for a live draft. It is logged."
+        except StudioError:
+            pass
+        return None
     if tool in CONTENT_STUDIO_INTERNAL_TOOLS:
         try:
             from services.content_studio import studio, team as studio_team
@@ -1202,6 +1226,10 @@ def authorize_operation(*, bot_id: str, tool: str, arguments=None, mcp: Optional
 
     if policy.source == "missing":
         return done("deny", policy.reason, "missing")
+    if op.tool == "agent_ask" and (run or route):
+        from services.content_studio import team as studio_team
+        if studio_team.without_prompts(bot_id, True):
+            return done("deny", studio_team.DEFER_WITHOUT_PROMPT, "studio-unattended")
     # 2. A read-and-draft run reads and drafts, whatever its level; Full does not lift that.
     if run and run.get("access") == "read-and-draft" and op.kind not in (READ, DRAFT):
         verb = {OUTBOUND: "send", EDIT: "change things", EXECUTE: "run things", DESTRUCTIVE: "delete things"}.get(
@@ -1647,7 +1675,7 @@ def view(bot_id: str, thread_id: Optional[str] = None, user: Optional[str] = Non
     policy = effective_policy(bot_id, thread_id, provider)
     levels = []
     for mode in MODES:
-        ok, why = provider_support(provider, mode)
+        ok, why = provider_support(provider, mode, bot_id)
         levels.append({"mode": mode, "label": LABELS[mode], "blurb": MODE_BLURB[mode], "available": ok,
                        "reason": why or None})
     return {**policy.public(), "levels": levels, "provider": provider, "stored_bot": agent.get("approval_mode"),
@@ -1792,7 +1820,7 @@ def prepare_elevation(bot_id: str, mode: str, *, scope: str = "bot", thread_id: 
     if not is_elevation(before.mode if scope == "thread" else before.bot_mode, mode):
         raise PolicyError(f"This is not higher than {LABELS[before.mode]}. Use the ordinary change.")
     provider = provider_for(bot_id, _session(thread_id) if thread_id else None)
-    ok, why = provider_support(provider, mode)
+    ok, why = provider_support(provider, mode, bot_id)
     if not ok:
         raise PolicyError(why)
     request_id = uuid.uuid4().hex
