@@ -237,17 +237,23 @@ def inbox_row(user, ident):
     return row
 
 
-def file_done(user, ident, expected_revision=None):
+def file_done(user, ident, expected_revision=None, expected_runs=None):
     """The person filed this row done. Done is a personal choice and never answers a question or approves a review.
     A report has nothing to answer, so filing it also closes its source item: otherwise the source stays open for
     ever and rebuild() republishes it to the feed (2026-11-17). The person's own Done mark stays either way.
     expected_revision: what the person read. A report that changed since (its routine ran again) is not filed:
-    409, so the reader sees the newer text first."""
+    409, so the reader sees the newer text first. expected_runs does the same for the sidebar, which knows a report's
+    run count but not this revision. A report already closed is filed without the check: there is nothing newer to see."""
     from services.agent_service import agent_service
     with _RESPOND_LOCK:
         row = inbox_row(user, ident)
-        if row["kind"] == "report" and expected_revision is not None and row["revision"] != expected_revision:
-            raise HTTPException(409, "That report changed while you were reading it. Reload to see the newer one.")
+        if row["kind"] == "report" and row["status"] == "open":
+            changed = expected_revision is not None and row["revision"] != expected_revision
+            if expected_runs is not None and not changed:
+                source = agent_service.get_item(row["source_id"].split(":", 1)[1])
+                changed = bool(source) and int(source.get("run_count") or 1) != int(expected_runs)
+            if changed:
+                raise HTTPException(409, "That report changed while you were reading it. Reload to see the newer one.")
         if row["kind"] == "report" and row["status"] == "open":
             try:
                 agent_service.resolve(row["source_id"].split(":", 1)[1], "dismissed")

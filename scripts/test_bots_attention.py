@@ -289,6 +289,20 @@ class ReportsAreNews(AttentionCase):
         self.assertEqual(ok.status_code, 200)
         self.assertEqual(agent_service.get_item(first["id"])["status"], "dismissed")
 
+    def test_the_sidebar_done_is_refused_after_another_run_and_a_closed_report_files_quietly(self):
+        # 2026-11-17: the sidebar knows run_count (from /api/agents/inbox), not this inbox's revision.
+        first = agent_service.add_item(self.bot["id"], "report", "Daily check", "Run one", routine_id="t1")
+        ident = "item:" + first["id"]
+        agent_service.add_item(self.bot["id"], "report", "Daily check", "Run two", routine_id="t1")
+        stale = web.post(f"{BASE}/inbox/{ident}/done", json={"expected_runs": 1})
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(agent_service.get_item(first["id"])["status"], "open", "nothing was closed")
+        self.assertEqual(web.post(f"{BASE}/inbox/{ident}/done", json={"expected_runs": 2}).status_code, 200)
+        self.assertEqual(agent_service.get_item(first["id"])["status"], "dismissed")
+        # Filed already (another window, another person): an old revision files it without a misleading 409.
+        again = web.post(f"{BASE}/inbox/{ident}/done", json={"expected_revision": "an-old-revision", "expected_runs": 1})
+        self.assertEqual(again.status_code, 200)
+
     def test_a_merge_waits_for_the_filing_it_races(self):
         import threading
         first = agent_service.add_item(self.bot["id"], "report", "Daily check", "Run one", routine_id="t1")

@@ -100,11 +100,13 @@ async function poll() {
 // remembers it, so it leaves this list, the badges and the Inbox's Needs you.
 async function fileDone(ident) {
   const [lane, id] = ident.split(":");
+  // The run count this list showed: a report whose routine ran again since is refused (409) and comes back with the newer text.
+  const runs = lane === "item" ? remote.inbox.items.find(item => item.id === id)?.run_count : undefined;
   if (lane === "item") remote.inbox.items = remote.inbox.items.filter(item => item.id !== id);
   else remote.inbox.reviews = remote.inbox.reviews.filter(card => card.id !== id);
   refresh();
   // A refused filing comes back on the next read; api() already says why.
-  try { await api(`/api/bot-attention/inbox/${encodeURIComponent(ident)}/done`, { method: "POST" }); } catch {}
+  try { await api(`/api/bot-attention/inbox/${encodeURIComponent(ident)}/done`, { method: "POST", ...(runs ? { body: JSON.stringify({ expected_runs: runs }) } : {}) }); } catch {}
   poll();
 }
 
