@@ -258,8 +258,12 @@ class RunsThroughTheScheduler(RoutineCase):
             self.assertEqual(card["requester"]["session_id"], thread_id)
             self.assertTrue(card.get("batch_closed_at"))
             self.assertEqual(bot_assignments.get(card["assignment_id"])["origin"], "routine")
-            task_service.finish_card(card["id"], "Saved candidate 42.")
-            agent_handoff.finished(card, "Saved candidate 42.")
+            with patch.object(agent_handoff, "schedule_review"):
+                task_service.finish_card(card["id"], "Saved candidate 42.")
+                agent_handoff.finished(card, "Saved candidate 42.")
+            # The Producer reviews the Researcher's result first (services/agent_handoff.py); accepted, the batch resumes.
+            self.assertEqual(bot_assignments.get(card["assignment_id"])["status"], "reviewing")
+            agent_handoff.apply_verdict(card["assignment_id"], "ACCEPT")
             with patch.object(chat_service, "send_message", new_callable=AsyncMock) as send:
                 await agent_handoff.wake_batches()
                 send.assert_awaited_once()

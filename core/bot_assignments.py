@@ -17,8 +17,11 @@ from typing import Optional
 from core import accounts
 
 PATH: Optional[str] = None  # a test can point it at its own file
-TERMINAL = frozenset(("completed", "failed", "cancelled"))
-STATUSES = TERMINAL | {"queued", "running", "needs_input", "waiting", "resume"}
+# "escalated" ends an assignment the delegator could not accept after its revision rounds: the person decides.
+# "reviewing" (the delegator checks a result) and "revising" (sent back with notes) are live states.
+TERMINAL = frozenset(("completed", "failed", "cancelled", "escalated"))
+STATUSES = TERMINAL | {"queued", "running", "needs_input", "waiting", "resume", "reviewing", "revising"}
+MAX_REVISIONS = 2
 OUTCOMES = {"done", "needs_input", "stalled", "interrupted", "budget", "provider_error", "denied",
             "expired", "stopped", "refused", "duplicate", "loop"}
 _LOCK = threading.RLock()
@@ -199,7 +202,8 @@ def admit(requester, assignee_bot_id, brief, *, parent_id=None, origin="person",
                     room_lane=bool(room_lane), status="queued", outcome=None, level_source="own", executions=0,
                     restarts=0, restart_marker=None, result="", evidence={}, rework=bool(rework), question=None,
                     answer=None, batch_key=requester["run_id"], created_at=now, updated_at=now,
-                    fingerprint=fingerprint, reported=False, stale_continuations=0, identical_errors=0)
+                    fingerprint=fingerprint, reported=False, stale_continuations=0, identical_errors=0,
+                    review={"rounds": 0, "state": None, "notes": [], "failures": 0})
         _put(db, node, "admitted", now)
     _changed(node)
     return node
@@ -207,7 +211,7 @@ def admit(requester, assignee_bot_id, brief, *, parent_id=None, origin="person",
 
 def update(aid, *, now=None, **fields):
     allowed = {"card_id", "work_session_id", "status", "outcome", "question", "answer", "result", "evidence",
-               "level_source", "level", "run_id", "restart_marker", "reported", "restarts", "stale_continuations", "identical_errors", "last_error", "progress_marker"}
+               "level_source", "level", "run_id", "restart_marker", "reported", "review", "restarts", "stale_continuations", "identical_errors", "last_error", "progress_marker"}
     if set(fields) - allowed or ("status" in fields and fields["status"] not in STATUSES):
         raise ValueError("Invalid assignment update")
     now = time.time() if now is None else now
@@ -297,6 +301,12 @@ def consume_wake(root_id):
             return False
         db.execute("UPDATE budgets SET wakes=wakes+1 WHERE root_id=?", (root_id,))
     return True
+
+
+def refund_wake(root_id):
+    """A turn that was refused before it started gives its wake back."""
+    with _db() as db:
+        db.execute("UPDATE budgets SET wakes=MAX(wakes-1,0) WHERE root_id=?", (root_id,))
 
 
 def continuation(aid, marker=None, error=None, *, now=None):

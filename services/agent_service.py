@@ -962,7 +962,7 @@ class AgentService:
 
     @contextmanager
     def run(self, agent_id: str, card_id: Optional[str] = None,
-            task_id: Optional[str] = None) -> Iterator[list[dict]]:
+            task_id: Optional[str] = None, count_slot: bool = True) -> Iterator[list[dict]]:
         """Admit background work and hold its slot through every exit.
 
         AdmissionDenied carries the off/capped reason. This is the only
@@ -975,13 +975,17 @@ class AgentService:
             bot_spend.check(agent_id)
         except bot_spend.SpendCap as cap:
             raise AdmissionDenied(cap.detail) from None
+        reservation = None
         with self._admission_lock:
-            may_run, reason = self._can_run(agent_id, claimed_work_id=card_id or task_id)
+            # A team review turn (count_slot False) is part of a delegated card that already counted once: it must
+            # find the bot on, but takes no daily run slot. The spend cap above applies to it like any run.
+            may_run, reason = self._can_run(agent_id, claimed_work_id=card_id or task_id, count=count_slot)
             if not may_run:
                 raise AdmissionDenied(reason)
-            reservation = uuid.uuid4().hex
-            self._reservations[reservation] = {"agent_id": agent_id, "work_id": card_id or task_id,
-                                               "started_at": time.time()}
+            if count_slot:
+                reservation = uuid.uuid4().hex
+                self._reservations[reservation] = {"agent_id": agent_id, "work_id": card_id or task_id,
+                                                   "started_at": time.time()}
         current = {"agent_id": agent_id, "card_id": card_id, "task_id": task_id, "raised": [], "active": True}
         questions: list[dict] = []
         token = self._current.set(current)
@@ -998,7 +1002,8 @@ class AgentService:
                                  if i and i["kind"] != "report")
             finally:
                 with self._admission_lock:
-                    self._reservations.pop(reservation, None)
+                    if reservation:
+                        self._reservations.pop(reservation, None)
                 if card_id:
                     from services.agent_handoff import close_batch
                     close_batch(agent_id, source_card_id=card_id)
@@ -1016,10 +1021,12 @@ class AgentService:
             # the install, and the bot list asks this twice a bot (100-bot scale test, 2026-11-10). A record with
             # no outcome reads as succeeded or failed there, so it is never queued or running here either.
             history = task_service.run_records()
+            # A revision run (the delegator sent a delegated card back with notes) is part of the card's first run:
+            # it takes no slot of its own. Retries, Blocked -> Ready and re-runs after an answer count like any run.
             completed = sum(1 for r in history if r["task_id"] in owned
                             # Missed receipts did no work and must not spend
                             # tomorrow's cap on startup (phase 2-i, 2026-10-13).
-                            and not r.get("missed_reason")
+                            and not r.get("missed_reason") and not r.get("revision")
                             and not (r["task_id"] == claimed_work_id and r.get("outcome") in ("queued", "running"))
                             and (r.get("admitted_at") or r.get("started_at") or r["ran_at"]) >= midnight)
             # Durable starts bridge a restart until lost-work recovery runs.
@@ -1053,17 +1060,32 @@ class AgentService:
                             and (card.get("requester") or {}).get("agent_id") == agent_id)
             return completed + len(unfinished) + reserved + len(resumed) + questions
 
-    def can_run(self, agent_id: str) -> tuple[bool, str]:
-        """Informative only; run() makes this decision while reserving a slot."""
-        return self._can_run(agent_id)
+    def can_run(self, agent_id: str, work_id: Optional[str] = None) -> tuple[bool, str]:
+        """Informative only; run() makes this decision while reserving a slot. work_id: the card about to start, so a
+        revision of an already counted delegated card is seen as free, as run() will see it."""
+        return self._can_run(agent_id, work_id)
 
-    def _can_run(self, agent_id: str, claimed_work_id: Optional[str] = None) -> tuple[bool, str]:
+    def _counted_delegated_card(self, agent_id: str, work_id: Optional[str]) -> bool:
+        """A delegated card waiting for a revision run, whose first run is already counted today: no new slot."""
+        from services.task_service import task_service
+        card = task_service.get_task(work_id) if work_id else None
+        if (not card or card.get("agent_id") != agent_id or (card.get("requester") or {}).get("kind") != "bot"
+                or not card.get("revision_pending")):
+            return False
+        midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        return any(r["task_id"] == work_id and not r.get("missed_reason") and r.get("outcome") not in ("queued", "running")
+                   and not r.get("revision")
+                   and (r.get("admitted_at") or r.get("started_at") or r["ran_at"]) >= midnight
+                   for r in task_service.run_records())
+
+    def _can_run(self, agent_id: str, claimed_work_id: Optional[str] = None, count: bool = True) -> tuple[bool, str]:
         agent = self.get(agent_id)
         if agent is None:
             return False, "its agent was deleted"
         if not agent["enabled"]:
             return False, f"{agent['name']} is turned off"
-        if self._runs_today(agent_id, claimed_work_id) >= agent["daily_run_cap"]:
+        if count and not self._counted_delegated_card(agent_id, claimed_work_id) and \
+                self._runs_today(agent_id, claimed_work_id) >= agent["daily_run_cap"]:
             return False, f"{agent['name']} reached its {agent['daily_run_cap']} runs for today"
         return True, ""
 

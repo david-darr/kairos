@@ -65,6 +65,12 @@ def _snapshot(session):
 
 
 def _assigned(session):
+    # A delegator's review turn (services/agent_handoff.review_pending) is judged there, never replayed from here.
+    flag = (session.get("thread") or {}).get("review_turn")
+    if isinstance(flag, dict):
+        from services import agent_handoff
+        if flag.get("boot") == agent_handoff.BOOT:   # a flag left by a crashed earlier process names another boot
+            return True
     if session.get("assigner") or session.get("requester") or (session.get("thread") or {}).get("assigner"):
         return True
     from services.task_service import task_service

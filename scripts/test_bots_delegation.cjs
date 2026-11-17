@@ -14,6 +14,7 @@ const { pathToFileURL } = require('node:url');
   assert.equal(model.handoffModel({ status: 'running' }).label, 'Working');
   assert.equal(model.handoffModel({ status: 'needs_input', mode: 'consult' }).verb, 'Asked');
   assert.equal(model.handoffModel({ status: 'needs_input' }).label, 'Waiting for you');
+  assert.deepEqual(['reviewing', 'revising', 'escalated'].map(status => model.handoffModel({ status }).label), ['Being checked', 'Revising', 'Needs your review']);
   assert.equal(model.handoffModel({ mode: 'notify' }).verb, 'Notified');
   for (const state of ['failed', 'cancelled']) assert.equal(model.handoffModel({ status: state }).failed, true, state);
   assert.equal(model.handoffModel({ status: 'completed', result: 'All good' }).preview, 'All good');
