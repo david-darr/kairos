@@ -1,209 +1,373 @@
-/* Desktop redesign (2026-10-28, canvas boards Main and Rail): the sidebar,
-   its 56 px rail, the All tabs popover and the chat history popout. Built by
-   sidebarNav.js and chatHistoryPopout.js; desktop only, phones have their
-   own sliding sidebar (mobile-sidebar.css). Sharp edges throughout. Theme tokens only. */
+/* Desktop redesign, round 2 (2026-11-17; the mock's Home, App switcher, Chat history and Collapsed sidebar
+   boards, kairos-desktop-redesign/index.html): the sidebar as a glass panel, its 64 px rail, the logo's app
+   switcher menu, the All tabs popover, the chat history popout and the conversations column. Built by
+   sidebarNav.js, appSwitcher.js and chatHistoryPopout.js; desktop only, phones have their own sliding sidebar
+   (mobile-sidebar.css). Rounded corners by role: the sharp edges of the 2026-10-28 board are gone, as David
+   reversed the sharp board on 2026-11-16. Theme tokens only; no raw colours.
+
+   Motion, all from redesign-motion.css: the sidebar's width and every popout's position move on the snappy
+   spring, menus grow on the bouncy spring, popouts slide in on the sheet spring, rows arrive 25 to 35 ms apart,
+   labels fade in 160 ms. Every movement has a reduced-motion rule at the end. */
+
+/* The logo button, the app switcher menu and the title bar's compact switcher are not desktop-width-only: Electron's
+   title bar shows the switcher in Browse at any window width. */
+.kairos-redesign .rd-brandbtn {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; margin: 0; padding: 6px 6px 6px 6px; box-sizing: border-box;
+  border: 0; border-radius: 18px; background: transparent; color: var(--rd-ink); font: inherit; text-align: left; cursor: pointer;
+  --rd-press: .97;
+}
+.kairos-redesign .rd-brandbtn:hover { background: var(--rd-wash); }
+.kairos-redesign .rd-brandbtn.is-static { cursor: default; }
+.kairos-redesign .rd-brandbtn.is-static:hover { background: transparent; }
+/* The mark sits in a rounded box with a soft glow behind it (the mock's .mk). */
+.kairos-redesign :is(.rd-brand-mk, .rd-mrow-mk) {
+  display: grid; place-items: center; flex: none; overflow: visible; position: relative; z-index: 1;
+  background: radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--rd-glow) 70%, transparent), transparent 70%), var(--rd-raised);
+  border: 1px solid var(--rd-line-strong);
+  box-shadow: inset 0 1px 0 rgba(var(--ink-rgb), .07), 0 6px 14px -8px rgba(var(--shade-rgb), .45);
+}
+.kairos-redesign .rd-brand-mk { width: 54px; height: 54px; border-radius: 17px; }
+.kairos-redesign .rd-brandbtn .rd-brand-txt { display: flex; flex-direction: column; min-width: 0; }
+.kairos-redesign .rd-brandbtn .rd-brand-name { font-weight: 600; letter-spacing: .3em; font-size: 16px; white-space: nowrap; }
+.kairos-redesign .rd-brandbtn .rd-brand-sub { margin-top: 1px; font-size: 11px; font-weight: 400; letter-spacing: 0; color: var(--rd-ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kairos-redesign .rd-brandbtn .rd-brand-chev { margin-left: auto; flex: none; width: 13px; height: 13px; color: var(--rd-ink-faint); transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
+.kairos-redesign .rd-brandbtn[aria-expanded="true"] .rd-brand-chev { transform: rotate(180deg); }
+.kairos-redesign .rd-brandbtn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+
+/* -- The app switcher menu: glass, grows from the logo ---------------------------------------------- */
+.rd-modepop {
+  position: fixed; z-index: 10200; width: 330px; max-width: calc(100vw - 16px); box-sizing: border-box; padding: 8px;
+  border-radius: 24px; border: 1px solid var(--rd-line);
+  background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+  box-shadow: var(--rd-elev-panel); color: var(--rd-ink); font-family: var(--rd-font-ui);
+  opacity: 0; transform: scale(.94) translateY(-6px); pointer-events: none;
+  transition: opacity 180ms var(--rd-gentle), transform var(--rd-dur-spring-bouncy) var(--rd-spring-bouncy);
+}
+.rd-modepop.is-on { opacity: 1; transform: none; pointer-events: auto; }
+.rd-mrow {
+  position: relative; overflow: hidden; display: flex; align-items: center; gap: 13px; width: 100%; box-sizing: border-box; padding: 12px;
+  border: 0; border-radius: 17px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; --rd-press: .98;
+}
+.rd-mrow + .rd-mrow { margin-top: 2px; }
+.rd-mrow:hover { background: var(--rd-wash); }
+.rd-mrow.is-current { background: color-mix(in srgb, var(--rd-ink) 7%, transparent); }
+.rd-mrow:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
+.rd-mrow-mk { width: 50px; height: 50px; border-radius: 16px; }
+.rd-mrow-txt { display: flex; flex-direction: column; min-width: 0; position: relative; z-index: 1; }
+.rd-mrow-txt b { font-weight: 600; letter-spacing: .24em; font-size: 14px; }
+.rd-mrow-txt small { margin-top: 2px; font-size: 13px; color: var(--rd-ink-dim); }
+.rd-mrow-check { margin-left: auto; flex: none; position: relative; z-index: 1; color: var(--rd-ink); opacity: 0; transform: scale(.6); transition: opacity 160ms, transform var(--rd-dur-spring-bouncy) var(--rd-spring-bouncy); }
+.rd-mrow.is-current .rd-mrow-check { opacity: 1; transform: none; }
+/* A faint watermark of the app's mark in its row. */
+.rd-mrow-wmark { position: absolute; right: -14px; top: 50%; width: 104px; height: 104px; transform: translateY(-50%) rotate(-12deg); opacity: .07; color: var(--rd-ink); pointer-events: none; }
+.rd-modepop.is-on .rd-mrow { animation: rd-tile-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay: calc(var(--i) * 35ms); }
+@keyframes rd-tile-in { from { opacity: 0; transform: translateY(10px) scale(.92); } }
+
+/* The title bar's own switcher (Browse hides the sidebar, so the logo lives here): a compact form, no purpose line. */
+.titlebar-switcher { -webkit-app-region: no-drag; }
+.kairos-redesign .rd-brandbtn.is-compact { width: auto; padding: 2px 8px 2px 4px; border-radius: 12px; gap: 8px; --rd-press: .97; }
+.kairos-redesign .rd-brandbtn.is-compact .rd-brand-mk { width: 28px; height: 28px; border-radius: 9px; box-shadow: none; }
+.kairos-redesign .rd-brandbtn.is-compact .rd-brand-name { font-size: 12px; letter-spacing: .24em; }
+.kairos-redesign .rd-brandbtn.is-compact .rd-brand-sub { display: none; }
+
 
 @media (min-width: 769px) {
-  .kairos-redesign:not(.sidebar-collapsed) { --sidebar-width: 232px; }
-  .kairos-redesign { --sidebar-rail-width: 56px; }
-  .kairos-redesign[data-app-mode="kairos"] #sidebar { gap: 10px; padding: 18px 12px 12px; }
-  .kairos-redesign[data-app-mode="kairos"] #sidebar :is(.nav-item, .rd-needs, .sidebar-user-card, .sidebar-settings-btn, #sidebar-toggle) { border-radius: 0; }
-  /* Search replaces Jump to on desktop. */
-  .kairos-redesign[data-app-mode="kairos"] #sidebar .rd-jump { display: none; }
-  .kairos-redesign #sidebar .rd-jump kbd { display: none; }  /* no shortcut text in the sidebar */
-
-  .kairos-redesign[data-app-mode] #sidebar .forge-mode-switch, .kairos-redesign[data-app-mode] #sidebar .forge-mode-switch .segmented-tab { border-radius: 0; }
-  .kairos-redesign #sidebar .rd-needs .rd-needs-count { border-radius: 0; }
-  /* -- Start rows: Home, New chat, Search, Chat history -- */
-  .rd-primary { display: flex; flex-direction: column; gap: 1px; flex: none; }
-  .kairos-redesign #sidebar .rd-primary .nav-item, .kairos-redesign #sidebar #rd-search,
-  .kairos-redesign #sidebar-footer .rd-all-tabs-btn {
-    display: flex; align-items: center; gap: 12px; height: 36px; min-height: 36px; margin: 0; padding: 0 10px;
-    border: 0; border-radius: 0; background: transparent; color: var(--text); font: 13.5px var(--rd-font-ui); text-align: left; cursor: pointer;
+  /* One place for how wide the sidebar is, so popouts beside it follow it on the same spring. On :root, so a page
+     that loads only this file (the chat check's fixture) still places the popout. */
+  :root { --rd-side-w: 232px; --rd-side-gap: 12px; }
+  .kairos-redesign {
+    --sidebar-rail-width: 64px; --sidebar-width: 232px;
+    /* A raised selection: a lighter card on a light look, an ink wash on a dark one (the mock's surface-raised). */
+    --rd-raised: light-dark(var(--rd-surface-solid), color-mix(in srgb, var(--rd-ink) 11%, transparent));
+    --rd-wash: color-mix(in srgb, var(--rd-ink) 5%, transparent);
   }
-  .kairos-redesign:not(.sidebar-collapsed) #sidebar .rd-primary .nav-item > svg, .kairos-redesign:not(.sidebar-collapsed) #sidebar #rd-search > svg,
-  .kairos-redesign:not(.sidebar-collapsed) #sidebar-footer .rd-all-tabs-btn > svg { display: block; width: 17px; height: 17px; flex: none; }
-  .kairos-redesign #sidebar #rd-search:hover, .kairos-redesign #sidebar .rd-primary .nav-item:hover, .kairos-redesign #sidebar-footer .rd-all-tabs-btn:hover { background: rgba(var(--ink-rgb), .06); }
-  .kairos-redesign #sidebar .rd-primary .nav-item.active { background: var(--bg-panel-solid); box-shadow: inset 2px 0 0 var(--point); }
-  .kairos-redesign #sidebar .rd-needs { border-radius: 0; height: 40px; }
+  .kairos-redesign.sidebar-collapsed { --rd-side-w: 64px; }
+  /* Search (with the collapse button beside it) replaces Jump to on desktop, in every mode. */
+  .kairos-redesign #sidebar .rd-jump { display: none; }
 
-  /* -- Pinned strip -- */
-  .kairos-redesign[data-app-mode="kairos"] nav#nav { gap: 14px; padding: 4px 0; overflow-y: auto; min-height: 0; flex: 1; }
+  /* -- The panel: glass, rounded, a hairline; the width moves on the snappy spring ------------------- */
+  .kairos-redesign #sidebar {
+    box-sizing: border-box; margin: 0 0 var(--rd-side-gap) var(--rd-side-gap); padding: 14px 10px; gap: 0; overflow: hidden;
+    border: 1px solid var(--rd-line); border-radius: var(--rd-r-panel);
+    background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+    font-family: var(--rd-font-ui);
+    transition: width var(--rd-dur-spring-snappy) var(--rd-spring-snappy), padding var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+  }
+  /* appearance.css gives every look but Parchment a solid --sidebar-bg on #sidebar at (1,3,0). The sidebar is glass in
+     every look that sits on a flat colour (David, 2026-11-16): Night and Parchment use the glass tint; a Color look keeps its
+     own "slightly darker shade" (--sidebar-bg) as the glass colour, 62 % over the blur (its text tokens are worked out
+     against that, appearance.js). Image, Flow, Animated and Liquid glass keep appearance.css's own sidebar rules, so the
+     glass-strength and "Show art through panels" settings still apply. */
+  :root.kairos-redesign[data-appearance='night'] #sidebar { background: var(--rd-glass-tint-strong); }
+  :root.kairos-redesign[data-appearance='color'] #sidebar {
+    background: color-mix(in srgb, var(--sidebar-bg) 62%, transparent); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+  }
+  /* Inside the sidebar the text tokens are the sidebar's own (appearance.css works them out against the darker sidebar to
+     reach 4.5:1), so the ink tokens follow them here instead of the page's. */
+  .kairos-redesign #sidebar { --rd-ink: var(--text); --rd-ink-dim: var(--text-dim); --rd-ink-faint: var(--text-faint); --rd-focus: var(--accent);
+    --rd-wash: color-mix(in srgb, var(--rd-ink) 5%, transparent); --rd-raised: light-dark(var(--rd-surface-solid), color-mix(in srgb, var(--rd-ink) 11%, transparent)); }
+  /* A browser tab has no title bar above the panel, so it gets its own top margin. */
+  .kairos-redesign:not(.electron-shell) #sidebar { margin-top: var(--rd-side-gap); }
+  .kairos-redesign.sidebar-collapsed #sidebar { padding: 14px 8px; }
+  /* Labels fade in 160 ms as the rail opens and closes. */
+  .kairos-redesign #sidebar :is(.nav-item > span, .sidebar-user-name, .nav-group-label, .rd-pins-edit, .rd-needs-text, .kbd) { transition: opacity 160ms var(--rd-gentle); }
+  .kairos-redesign.sidebar-collapsed #sidebar :is(.nav-item > span, .sidebar-user-name) { opacity: 0; width: 0; }
+
+  /* -- The logo is the app switcher button ------------------------------------------------------------ */
+  .kairos-redesign #sidebar .sidebar-header { height: auto; min-height: 0; margin: 0 0 12px; padding: 0; justify-content: flex-start; }
+  .kairos-redesign :is(#brand, :root.electron-shell #brand) { display: flex; flex: 1; min-width: 0; padding: 0; overflow: visible; letter-spacing: normal; font-size: inherit; font-weight: inherit; }
+  /* Rail: the logo shows its mark only, in a 46 px box (style.css hides #brand in the rail; the mark stays). */
+  .kairos-redesign.sidebar-collapsed #brand { flex: 1; opacity: 1; }
+  .kairos-redesign.sidebar-collapsed .sidebar-header { justify-content: center; }
+  .kairos-redesign.sidebar-collapsed #sidebar .rd-brandbtn { padding: 6px 0; justify-content: center; }
+  .kairos-redesign.sidebar-collapsed #sidebar .rd-brandbtn :is(.rd-brand-txt, .rd-brand-chev) { display: none; }
+  .kairos-redesign.sidebar-collapsed .rd-brand-mk { width: 46px; height: 46px; border-radius: 15px; }
+  .kairos-redesign.sidebar-collapsed .rd-brand-mk > :is(.k-mark-svg) { transform: scale(.74); }
+  .kairos-redesign #brand .instance-badge { margin-top: 2px; align-self: flex-start; }
+
+  /* -- Home, New chat, Chat history: one selection capsule that slides on the snappy spring ---------- */
+  .rd-primary { position: relative; display: flex; flex-direction: column; gap: 2px; flex: none; }
+  .rd-nav-cap {
+    position: absolute; left: 0; right: 0; top: 0; height: 40px; border-radius: var(--rd-radius-pill); z-index: 0; pointer-events: none;
+    background: var(--rd-raised); border: 1px solid var(--rd-line); opacity: 0;
+  }
+  .rd-nav-cap.is-ready { transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), height var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity 160ms var(--rd-gentle); }
+  .kairos-redesign #sidebar :is(.rd-primary .nav-item, #rd-search, .rd-all-tabs-btn) {
+    position: relative; z-index: 1; display: flex; align-items: center; gap: 11px; width: 100%; height: 40px; min-height: 40px; margin: 0; padding: 0 12px; box-sizing: border-box;
+    border: 0; border-radius: var(--rd-radius-pill); background: transparent; box-shadow: none; color: var(--rd-ink-dim);
+    font: 14.5px var(--rd-font-ui); text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden;
+  }
+  .kairos-redesign #sidebar :is(.rd-primary .nav-item, #rd-search, .rd-all-tabs-btn) > svg { display: block; width: 18px; height: 18px; flex: none; opacity: 1; }
+  .kairos-redesign #sidebar :is(.rd-primary .nav-item, #rd-search, .rd-all-tabs-btn):hover { background: var(--rd-wash); color: var(--rd-ink); }
+  .kairos-redesign #sidebar .rd-primary .nav-item:is(.active, .is-selected, .is-open) { background: transparent; color: var(--rd-ink); box-shadow: none; font-weight: 400; }
+  .kairos-redesign #sidebar .rd-primary .nav-item:is(.active, .is-selected):hover { background: transparent; }
+  .kairos-redesign #sidebar .rd-all-tabs-btn[aria-expanded="true"] { background: var(--rd-raised); color: var(--rd-ink); }
+  .kairos-redesign #sidebar :is(.nav-item, .rd-brandbtn):focus-visible, .kairos-redesign #sidebar :is(.rd-chat-row, .rd-pins-edit, .rd-pins-more, .rd-pin-x):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
+
+  /* -- #nav: the pinned grid and the chats ----------------------------------------------------------- */
+  .kairos-redesign[data-app-mode="kairos"] nav#nav { gap: 0; padding: 0 2px 4px; margin: 0 -2px; overflow-y: auto; overflow-x: hidden; min-height: 0; flex: 1; }
+  .kairos-redesign #sidebar .nav-group-label { display: block; margin: 0; padding: 16px 12px 6px; font-size: 11px; font-weight: 400; letter-spacing: .14em; text-transform: uppercase; color: var(--rd-ink-faint); }
   .rd-nav-section-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 0 0; }
-  .kairos-redesign #sidebar .rd-nav-section-head .nav-group-label { margin: 0; padding: 0 10px 6px; }
-  .rd-pins-edit {
-    border: 0; background: none; color: var(--text-dim); font: 11px var(--rd-font-ui); cursor: pointer; padding: 2px 8px 6px;
-  }
-  .rd-pins-edit:hover { color: var(--text); text-decoration: underline; }
-  .rd-pin-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; padding: 0 2px; }
+  .kairos-redesign #sidebar .rd-nav-section-head .nav-group-label { padding: 14px 10px 6px; }
+  .rd-pins-edit { border: 0; border-radius: 8px; background: none; color: var(--rd-ink-faint); font: 12px var(--rd-font-ui); cursor: pointer; padding: 14px 8px 6px; }
+  .rd-pins-edit:hover { color: var(--rd-ink); }
+  .rd-pin-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; padding: 0 2px; }
+  .rd-pin-cell { position: relative; min-width: 0; }
   .kairos-redesign #sidebar .rd-pin-grid .nav-item.rd-pin {
-    position: relative; display: grid; place-items: center; height: 34px; min-height: 34px; margin: 0; padding: 0;
-    border: 1px solid transparent; border-radius: 0; color: var(--text-dim);
+    position: relative; display: grid; place-items: center; width: 100%; height: 36px; min-height: 36px; margin: 0; padding: 0; box-sizing: border-box;
+    border: 0; border-radius: 12px; background: transparent; box-shadow: none; color: var(--rd-ink-dim); --rd-press: .9;
   }
-  .kairos-redesign #sidebar .rd-pin-grid .nav-item.rd-pin > svg { display: block; width: 17px; height: 17px; }
+  .kairos-redesign #sidebar .rd-pin-grid .nav-item.rd-pin > svg { display: block; width: 18px; height: 18px; }
   .kairos-redesign #sidebar .rd-pin-grid .nav-item.rd-pin > span:not(.nav-badge) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .kairos-redesign #sidebar .rd-pin-grid .nav-item.rd-pin:hover { background: rgba(var(--ink-rgb), .06); color: var(--text); }
-  .kairos-redesign #sidebar .rd-pin-grid .nav-item.rd-pin.active { background: var(--bg-panel-solid); border-color: var(--rd-line-strong); color: var(--text); box-shadow: none; }
-  .kairos-redesign #sidebar .rd-pin .nav-badge { position: absolute; top: 1px; right: 1px; min-width: 16px; height: 16px; padding: 0 4px; line-height: 16px; font-size: 9.5px; border-radius: 0; }
-
-  /* -- Active and Today chats -- */
-  .rd-chats[hidden] { display: none; }
-  .kairos-redesign #sidebar .rd-chats .nav-group-label { margin: 0; padding: 0 10px 4px; }
-  .rd-chat-list { display: flex; flex-direction: column; }
-  .rd-chat-row {
-    display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 10px; border: 0; background: transparent;
-    color: var(--text-dim); font: 13px var(--rd-font-ui); text-align: left; cursor: pointer; min-width: 0;
+  .kairos-redesign #sidebar .rd-pin-grid .nav-item.rd-pin:hover { background: var(--rd-wash); color: var(--rd-ink); }
+  .kairos-redesign #sidebar .rd-pin-grid .nav-item.rd-pin.active { background: var(--rd-raised); color: var(--rd-ink); box-shadow: inset 0 0 0 1px var(--rd-line-strong); }
+  .kairos-redesign #sidebar .rd-pin .nav-badge {
+    position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; margin: 0;
+    display: grid; place-items: center; border-radius: 8px; font-size: 10px; line-height: 1; font-weight: 600;
   }
-  .rd-chat-row:hover { background: rgba(var(--ink-rgb), .06); color: var(--text); }
-  .rd-chat-row:focus-visible, .rd-pins-edit:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
-  .rd-chat-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .rd-chat-dot { flex: none; width: 6px; height: 6px; background: var(--rd-line-strong); }
-  .rd-chat-dot.is-running { background: var(--point); animation: rd-chat-pulse 1.4s ease-in-out infinite; }
-  @keyframes rd-chat-pulse { 50% { opacity: .35; } }
+  /* Edit mode: tiles wiggle, a minus unpins (the iPhone home-screen idiom). */
+  .rd-pin-x {
+    position: absolute; top: -9px; left: -9px; z-index: 2; display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
+    border: 0; border-radius: 50%; background: transparent; color: var(--rd-ground); cursor: pointer;
+  }
+  /* The disc stays 16 px; the button around it is the 24 px target. */
+  .rd-pin-x::before { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--rd-ink-faint); }
+  .rd-pin-x > svg { position: relative; }
+  /* The Bots resize handle sits at the sidebar's edge; the panel clips, so it moves inside by its own half. */
+  .kairos-redesign[data-app-mode="bots"] #sidebar .bots-rail-resize { right: 0; }
+  .rd-pins.is-editing .rd-pin-cell { animation: rd-jiggle .28s ease-in-out infinite alternate; }
+  .rd-pins.is-editing .rd-pin-cell:nth-child(2n) { animation-delay: -.14s; }
+  .rd-pins.is-editing .rd-pin-cell.is-dragging { animation: none; opacity: .5; }
+  @keyframes rd-jiggle { from { transform: rotate(-2.5deg); } to { transform: rotate(2.5deg); } }
+  .rd-pins-more { display: block; margin: 8px 2px 0; padding: 4px 10px; border: 0; border-radius: 8px; background: none; color: var(--rd-ink-faint); font: 12px var(--rd-font-ui); text-align: left; cursor: pointer; }
+  .rd-pins-more:hover { color: var(--rd-ink); }
+  .rd-pins-more[hidden] { display: none; }
 
-  /* -- Footer: All tabs, profile, Settings -- */
-  .kairos-redesign[data-app-mode="kairos"] #sidebar-footer { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; }
-  .kairos-redesign #sidebar-footer .rd-all-tabs-btn[aria-expanded="true"] { background: var(--bg-panel-solid); }
+  /* Active and Today chats: a dot that pulses while a turn runs, the name, a Forge tag. */
+  .rd-chats[hidden] { display: none; }
+  .rd-chat-list { display: flex; flex-direction: column; gap: 1px; }
+  .rd-chat-row {
+    display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; height: 32px; padding: 0 10px; box-sizing: border-box; border: 0; border-radius: 10px;
+    background: transparent; color: var(--rd-ink-dim); font: 13.5px var(--rd-font-ui); text-align: left; cursor: pointer; --rd-press: .98;
+  }
+  .rd-chat-row:hover { background: var(--rd-wash); color: var(--rd-ink); }
+  .rd-chat-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rd-chat-dot { position: relative; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--rd-ink-faint); opacity: .5; }
+  .rd-chat-dot.is-running { background: var(--rd-working); opacity: 1; }
+  .rd-chat-dot.is-running::after { content: ""; position: absolute; inset: -1.5px; border-radius: 50%; border: 1.5px solid var(--rd-working); opacity: .55; animation: rd-pulse 1.5s ease-out infinite; }
+  .rd-chat-row.is-forge, .rd-history-row.is-forge .rd-history-open { box-shadow: none; }
+  .kairos-redesign.sidebar-collapsed .rd-chats, .kairos-redesign.sidebar-collapsed .rd-nav-section-head .nav-group-label, .kairos-redesign.sidebar-collapsed .rd-pins-edit, .kairos-redesign.sidebar-collapsed .rd-pins-more { display: none; }
+  .kairos-redesign.sidebar-collapsed .rd-pin-grid { grid-template-columns: 1fr; gap: 4px; padding: 0; margin-top: 12px; }
+  .kairos-redesign.sidebar-collapsed .rd-nav-section-head { justify-content: center; }
+  .kairos-redesign.sidebar-collapsed #sidebar .rd-primary .nav-item, .kairos-redesign.sidebar-collapsed #sidebar #rd-search,
+  .kairos-redesign.sidebar-collapsed #sidebar .rd-all-tabs-btn { justify-content: center; gap: 0; padding: 0; }
+
+  /* -- The foot: Updates card, Search with the collapse button, All tabs, the account ----------------- */
+  .kairos-redesign #sidebar > .rd-needs {
+    order: 0; display: flex; align-items: center; gap: 10px; width: auto; height: auto; min-height: 0; margin: auto 2px 10px; padding: 10px 12px; box-sizing: border-box;
+    border: 1px solid var(--rd-line); border-radius: var(--rd-r-card); background: var(--rd-surface); color: var(--rd-ink); font-size: 13px;
+  }
+  .kairos-redesign #sidebar > .rd-needs[hidden] { display: none; }
+  .kairos-redesign #sidebar > .rd-needs:hover, .kairos-redesign #sidebar > .rd-needs[aria-expanded="true"] { background: var(--rd-raised); }
+  .kairos-redesign.sidebar-collapsed #sidebar > .rd-needs { justify-content: center; height: 40px; margin: auto 0 8px; padding: 0; }
+  .rd-search-row { display: flex; align-items: center; gap: 4px; flex: none; margin-top: auto; padding-top: 8px; }
+  .kairos-redesign #sidebar > .rd-needs:not([hidden]) + .rd-search-row { margin-top: 0; }
+  .kairos-redesign #sidebar .rd-search-row > #rd-search { flex: 1; min-width: 0; width: auto; }
+  .kairos-redesign #sidebar .rd-search-row > #sidebar-toggle { flex: none; width: 40px; height: 40px; border-radius: 12px; color: var(--rd-ink-faint); --rd-press: .9; }
+  .kairos-redesign #sidebar .rd-search-row > #sidebar-toggle:hover { background: var(--rd-wash); color: var(--rd-ink); }
+  .kairos-redesign #sidebar .rd-search-row > #sidebar-toggle:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
+  .kairos-redesign.sidebar-collapsed .rd-search-row { flex-direction: column-reverse; align-items: stretch; gap: 2px; }
+  .kairos-redesign.sidebar-collapsed #sidebar .rd-search-row > #sidebar-toggle { width: 100%; }
+  .kairos-redesign.sidebar-collapsed #sidebar .sidebar-header:not(:has(#sidebar-toggle)) { margin-bottom: 12px; }
+  .kairos-redesign #sidebar-footer { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 2px 0 0; border-top: 0; }
+  .kairos-redesign #sidebar-footer .sidebar-footer-row { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--rd-line); }
+  .kairos-redesign #sidebar .sidebar-user-card { padding: 0 6px; min-height: 40px; border: 0; border-radius: 12px; }
+  .kairos-redesign #sidebar .sidebar-avatar {
+    width: 32px; height: 32px; border: 1.5px solid var(--rd-gold); border-radius: 50%; background: transparent; color: var(--accent);
+    font: 600 13px var(--rd-font-ui); display: grid; place-items: center;
+  }
+  .kairos-redesign #sidebar .sidebar-user-name { font-size: 14px; color: var(--rd-ink); }
+  .kairos-redesign #sidebar .sidebar-settings-btn { width: 40px; height: 40px; border: 0; border-radius: 12px; color: var(--rd-ink-faint); }
+  .kairos-redesign #sidebar .sidebar-settings-btn:hover { background: var(--rd-wash); color: var(--rd-ink); }
+  .kairos-redesign.sidebar-collapsed #sidebar .sidebar-user-card { justify-content: center; padding: 4px 0; }
+
+  /* -- All tabs: a glass panel that grows from the button's corner ------------------------------------ */
   .rd-all-tabs {
-    position: fixed; z-index: 2600; width: 300px; max-height: min(520px, calc(100vh - 24px)); overflow-y: auto; padding: 10px;
-    background: var(--bg-panel-solid); border: 1px solid var(--rd-line-strong); box-shadow: var(--rd-shadow); color: var(--text);
+    position: fixed; z-index: 2600; left: calc(var(--rd-side-gap) + var(--rd-side-w) + 8px); box-sizing: border-box; width: 440px; max-width: calc(100vw - 32px);
+    max-height: min(720px, calc(100vh - 24px)); overflow-y: auto; padding: 14px; border-radius: var(--rd-r-panel); border: 1px solid var(--rd-line);
+    background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+    box-shadow: var(--rd-elev-panel); color: var(--rd-ink); font-family: var(--rd-font-ui);
+    transform-origin: 0 100%; opacity: 0; transform: scale(.9); pointer-events: none;
+    transition: opacity 200ms var(--rd-gentle), transform var(--rd-dur-spring-bouncy) var(--rd-spring-bouncy), left var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
   }
   .rd-all-tabs[hidden] { display: none; }
-  .rd-all-tabs .nav-group-label { display: block; padding: 8px 6px 4px; font: 10px var(--rd-font-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--text-dim); }
-  .rd-all-tabs-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
-  .rd-all-tabs .nav-item {
-    position: relative; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border: 0; border-radius: 0;
-    background: transparent; color: var(--text); font: 13px var(--rd-font-ui); text-align: left; cursor: pointer;
+  .rd-all-tabs.is-on { opacity: 1; transform: none; pointer-events: auto; }
+  .rd-all-tabs .nav-group-label { display: block; padding: 6px 6px 8px; font: 11px var(--rd-font-ui); letter-spacing: .12em; text-transform: uppercase; color: var(--rd-ink-faint); }
+  .rd-all-tabs-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin-bottom: 6px; }
+  .rd-all-tabs .nav-item.rd-atile {
+    position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; height: auto; min-height: 0; padding: 8px 2px; box-sizing: border-box;
+    border: 0; border-radius: 16px; background: transparent; color: var(--rd-ink-dim); font: 12.5px var(--rd-font-ui); text-align: center; cursor: pointer; --rd-press: .92;
   }
-  .rd-all-tabs .nav-item svg { width: 16px; height: 16px; flex: none; }
-  .rd-all-tabs .nav-item > span:not(.nav-badge) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .rd-all-tabs .nav-item:hover { background: rgba(var(--ink-rgb), .06); }
-  .rd-all-tabs .nav-item.active { background: var(--surface-2); box-shadow: inset 2px 0 0 var(--point); }
+  .rd-all-tabs .nav-item.rd-atile:hover { background: var(--rd-wash); color: var(--rd-ink); }
+  .rd-all-tabs .nav-item.rd-atile > span:not(.nav-badge) { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rd-atile-ico {
+    display: grid; place-items: center; width: 46px; height: 46px; border-radius: 15px; background: var(--rd-raised); border: 1px solid var(--rd-line); color: var(--rd-ink);
+    position: relative;
+  }
+  .rd-atile-ico > svg { width: 19px; height: 19px; flex: none; }
+  .rd-atile-ico > .k-mark-svg { width: 34px; height: 34px; }
+  .rd-all-tabs .nav-item.active .rd-atile-ico { box-shadow: inset 0 0 0 1.5px var(--rd-gold); }
+  .rd-all-tabs .nav-item.rd-atile .nav-badge { position: absolute; top: 4px; right: 14px; }
+  .rd-all-tabs.is-on .rd-atile { animation: rd-tile-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay: calc(var(--i, 0) * 25ms); }
   .rd-all-tabs .nav-item:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
-  .rd-all-tabs .nav-badge { border-radius: 0; }
+  /* All tabs keeps its labels while the sidebar is a rail, whatever the rail does to its own rows. */
+  .kairos-redesign.sidebar-collapsed .rd-all-tabs .nav-item.rd-atile { gap: 6px; padding: 8px 2px; justify-content: flex-start; }
+  .kairos-redesign.sidebar-collapsed .rd-all-tabs .nav-item.rd-atile > span { width: auto; opacity: 1; }
 
-  /* -- The 56 px rail -- */
-  .kairos-redesign.sidebar-collapsed[data-app-mode="kairos"] #sidebar { padding: 14px 6px 10px; gap: 8px; align-items: stretch; }
-  .kairos-redesign.sidebar-collapsed #sidebar :is(.rd-primary .nav-item, .rd-pin-grid .nav-item.rd-pin, #rd-search),
-  .kairos-redesign.sidebar-collapsed #sidebar-footer .rd-all-tabs-btn { justify-content: center; gap: 0; height: 40px; min-height: 40px; padding: 0; }
-  .kairos-redesign.sidebar-collapsed #sidebar .rd-primary .nav-item > svg, .kairos-redesign.sidebar-collapsed #sidebar #rd-search > svg,
-  .kairos-redesign.sidebar-collapsed #sidebar-footer .rd-all-tabs-btn > svg { display: block; width: 18px; height: 18px; }
-  .kairos-redesign.sidebar-collapsed #sidebar-footer .rd-all-tabs-btn > span { width: 0; opacity: 0; overflow: hidden; }
-  .kairos-redesign.sidebar-collapsed .rd-pin-grid { grid-template-columns: 1fr; gap: 2px; padding: 0; }
-  .kairos-redesign.sidebar-collapsed .rd-nav-section-head { justify-content: center; border-top: 1px solid var(--rd-line); padding-top: 8px; }
-  .kairos-redesign.sidebar-collapsed .rd-nav-section-head .nav-group-label { display: none; }
-  .kairos-redesign.sidebar-collapsed .rd-pins-edit { padding: 0 0 4px; font-size: 10px; }
-  .kairos-redesign.sidebar-collapsed .rd-chats { display: none; }
-
-  /* -- Chat history popout -- */
+  /* -- Chat history popout: opens beside the sidebar over any tab; the open tab narrows beside it ----- */
   .rd-history {
-    /* Below the desktop app's title bar, which would otherwise cover the panel's header. */
-    position: fixed; z-index: 2550; top: var(--titlebar-h); bottom: 0; width: 340px; max-width: calc(100vw - var(--sidebar-width));
-    display: flex; flex-direction: column; gap: 10px; padding: 16px 14px 12px; box-sizing: border-box;
-    background: var(--bg-panel-solid); border-right: 1px solid var(--rd-line-strong); box-shadow: var(--rd-shadow);
-    color: var(--text); font-family: var(--rd-font-ui);
+    position: fixed; z-index: 2550; top: max(var(--titlebar-h), var(--rd-side-gap)); bottom: var(--rd-side-gap);
+    left: calc(var(--rd-side-gap) + var(--rd-side-w) + 8px); box-sizing: border-box; width: 350px; max-width: calc(100vw - var(--rd-side-w) - 40px);
+    display: flex; flex-direction: column; gap: 10px; padding: 16px 14px 12px;
+    border: 1px solid var(--rd-line); border-radius: var(--rd-r-panel);
+    background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+    box-shadow: var(--rd-elev-panel); color: var(--rd-ink); font-family: var(--rd-font-ui);
+    opacity: 0; transform: translateX(-18px); pointer-events: none;
+    transition: opacity 200ms var(--rd-gentle), transform var(--rd-dur-spring-sheet) var(--rd-spring-sheet), left var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
   }
+  .rd-history.is-on { opacity: 1; transform: none; pointer-events: auto; }
   .rd-history-head { display: flex; align-items: center; gap: 6px; }
-  .rd-history-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: italic 500 24px/1.1 var(--rd-font-title); }
-  .rd-history-keep { height: 28px; padding: 0 8px; border: 1px solid var(--rd-line); background: transparent; color: var(--text-dim); font: 11px var(--rd-font-ui); cursor: pointer; }
-  .rd-history-keep[aria-pressed="true"] { background: var(--rd-primary-bg); color: var(--rd-primary-fg); border-color: transparent; }
-  .rd-history-icon { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid var(--rd-line); background: transparent; color: var(--text); cursor: pointer; }
+  .rd-history-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: italic 600 26px/1.1 var(--rd-font-title); }
+  .rd-history-keep { height: 28px; padding: 0 10px; border: 1px solid var(--rd-line); border-radius: 14px; background: transparent; color: var(--rd-ink-dim); font: 12px var(--rd-font-ui); cursor: pointer; }
+  .rd-history-keep[aria-pressed="true"] { background: var(--rd-gold-fill); color: var(--rd-on-gold); border-color: transparent; }
+  .rd-history-icon {
+    display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--rd-line); border-radius: 50%;
+    background: var(--rd-glass-tint); color: var(--rd-ink); cursor: pointer; --rd-press: .9;
+  }
   .rd-history-icon svg { width: 15px; height: 15px; }
-  .rd-history-icon:hover, .rd-history-keep:hover { background: rgba(var(--ink-rgb), .06); }
-  .rd-history-switch { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--rd-line); }
-  .rd-history-tab { height: 30px; border: 0; background: transparent; color: var(--text-dim); font: 12.5px var(--rd-font-ui); cursor: pointer; }
-  .rd-history-tab[aria-selected="true"] { background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
-  .rd-history-search { height: 34px; padding: 0 10px; border: 1px solid var(--rd-line-strong); border-radius: 0; background: var(--bg); color: var(--text); font: 13px var(--rd-font-ui); }
-  .rd-history-filters { display: flex; gap: 4px; flex-wrap: wrap; }
+  .rd-history-icon:hover, .rd-history-keep:hover { background: var(--rd-wash); }
+  /* Chats | Projects: the glass switch, its thumb slides on the snappy spring. */
+  .rd-history-switch {
+    position: relative; align-self: flex-start; display: inline-grid; grid-template-columns: 1fr 1fr; padding: 4px; isolation: isolate;
+    border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: var(--rd-glass-tint);
+  }
+  .rd-history-switch::before {
+    content: ""; position: absolute; z-index: -1; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); box-sizing: border-box;
+    border: 1px solid var(--rd-line-strong); border-radius: var(--rd-radius-pill); background: var(--rd-raised);
+    transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+  }
+  .rd-history-switch:has(.rd-history-tab:last-child[aria-selected="true"])::before { transform: translateX(100%); }
+  .rd-history-tab { min-width: 84px; height: 30px; padding: 0 14px; border: 0; border-radius: var(--rd-radius-pill); background: transparent; color: var(--rd-ink-dim); font: 500 13px var(--rd-font-ui); cursor: pointer; transition: color 200ms; }
+  .rd-history-tab[aria-selected="true"] { background: transparent; color: var(--rd-ink); }
+  .rd-history-search { height: 40px; padding: 0 14px; border: 1px solid var(--rd-line); border-radius: 20px; background: var(--rd-glass-tint); color: var(--rd-ink); font: 14px var(--rd-font-ui); }
+  .rd-history-filters { display: flex; gap: 6px; flex-wrap: wrap; }
   .rd-history-filters[hidden] { display: none; }
-  .rd-history-filters button { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: 1px solid var(--rd-line); background: transparent; color: var(--text-dim); font: 12px var(--rd-font-ui); cursor: pointer; }
-  .rd-history-filters button[aria-pressed="true"] { border-color: var(--rd-ink); color: var(--text); background: var(--surface-2); }
-  .rd-history-count { font-size: 10.5px; color: var(--text-faint); }
-  .rd-history-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .rd-history-filters button { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 12px; border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: transparent; color: var(--rd-ink-dim); font: 12.5px var(--rd-font-ui); cursor: pointer; }
+  .rd-history-filters button[aria-pressed="true"] { border-color: var(--rd-line-strong); color: var(--rd-ink); background: var(--rd-raised); }
+  .rd-history-count { font-size: 11px; color: var(--rd-ink-faint); }
+  .rd-history-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin: 0 -4px; padding: 0 4px; }
   .rd-history-list { display: flex; flex-direction: column; }
-  .rd-history-group { padding: 10px 6px 4px; font: 500 10px var(--rd-font-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--text-dim); }
+  .rd-history-group { padding: 12px 8px 4px; font: 500 11.5px var(--rd-font-ui); letter-spacing: .12em; text-transform: uppercase; color: var(--rd-ink-faint); }
   .rd-history-row { position: relative; display: flex; align-items: stretch; }
   .rd-history .rd-history-open, .rd-history-project {
-    flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 6px 6px 6px 6px;
-    border: 0; border-bottom: 1px solid var(--rd-line); background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer;
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 8px; box-sizing: border-box;
+    border: 0; border-radius: 12px; background: transparent; color: var(--rd-ink); text-align: left; font: inherit; cursor: pointer; --rd-press: .985;
   }
-  .rd-history-project { padding-right: 6px; }
-  .rd-history .rd-history-open:hover, .rd-history-project:hover { background: rgba(var(--ink-rgb), .05); }
-  .rd-history-dot { flex: none; width: 6px; height: 6px; background: var(--rd-line-strong); }
-  .rd-history-dot.is-working { background: var(--point); animation: rd-chat-pulse 1.4s ease-in-out infinite; }
-  .rd-history-dot.is-needs { background: var(--danger); }
-  .rd-history .model-mark { flex: none; width: 18px; height: 18px; }
+  .rd-history .rd-history-open:hover, .rd-history-project:hover { background: var(--rd-wash); }
+  .rd-history-dot { flex: none; position: relative; width: 8px; height: 8px; border-radius: 50%; background: var(--rd-ink-faint); opacity: .45; }
+  .rd-history-dot.is-working { background: var(--rd-working); opacity: 1; }
+  .rd-history-dot.is-working::after { content: ""; position: absolute; inset: -1.5px; border-radius: 50%; border: 1.5px solid var(--rd-working); opacity: .55; animation: rd-pulse 1.5s ease-out infinite; }
+  .rd-history-dot.is-needs { background: var(--rd-gold); opacity: 1; }
+  .rd-history .model-mark { flex: none; width: 20px; height: 20px; border-radius: 6px; }
   .rd-history-nomark { background: var(--rd-line); }
   .rd-history-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
   .rd-history-name, .rd-history-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .rd-history-name { font-size: 13px; font-weight: 500; }
-  .rd-history-detail { font-size: 11.5px; color: var(--text-dim); }
-  .rd-history-age { flex: none; align-self: flex-start; margin-top: 3px; font-size: 11px; color: var(--text-faint); }
+  .rd-history-name { font-size: 14px; font-weight: 500; }
+  .rd-history-detail { font-size: 12.5px; color: var(--rd-ink-dim); }
+  .rd-history-age { flex: none; align-self: flex-start; margin-top: 3px; font-size: 12px; color: var(--rd-ink-faint); }
   /* The row's actions take their own space beside it, so nothing ever sits on its text. */
-  .rd-history-more { flex: none; align-self: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text); opacity: 0; cursor: pointer; }
+  .rd-history-more { flex: none; align-self: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: var(--rd-ink); opacity: 0; cursor: pointer; }
   .rd-history-row:is(:hover, :focus-within) .rd-history-more { opacity: 1; }
-  .rd-history-letter { flex: none; display: grid; place-items: center; width: 30px; height: 30px; background: var(--surface-2); font: italic 600 17px var(--rd-font-title); }
+  .rd-history-more:hover { background: var(--rd-wash); }
+  .rd-history-letter { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 10px; background: color-mix(in srgb, var(--rd-gold) 14%, transparent); color: var(--accent); font: italic 600 17px var(--rd-font-title); }
   .rd-history-project-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .rd-history-back { border: 0; background: none; color: var(--text-dim); font: 12px var(--rd-font-ui); cursor: pointer; padding: 4px 2px; }
-  .rd-history :is(.rd-history-files, .rd-history-new-project) { border-radius: 0; }
+  .rd-history-back { border: 0; background: none; color: var(--rd-ink-dim); font: 12px var(--rd-font-ui); cursor: pointer; padding: 4px 2px; border-radius: 8px; }
+  .rd-history :is(.rd-history-files, .rd-history-new-project) { border-radius: var(--rd-radius-pill); }
   .rd-history-new-project { align-self: flex-start; }
-  .rd-history-empty { margin: 16px 6px; color: var(--text-dim); font-size: 13px; }
+  .rd-history-empty { margin: 16px 6px; color: var(--rd-ink-dim); font-size: 13px; }
   .rd-history :is(button, input):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
-}
+  /* Rows re-arrive 30 ms apart when a tab, filter or the first load draws them, never on a live repaint. */
+  .rd-history-body.is-arriving .rd-history-open, .rd-history-body.is-arriving .rd-history-project { animation: rd-tile-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay: calc(min(var(--i, 0), 12) * 30ms); }
 
-@media (prefers-reduced-motion: reduce) {
-  .rd-chat-dot.is-running, .rd-history-dot.is-working { animation: none; }
-}
+  /* The open tab makes room instead of being covered: it narrows on the same sheet spring as the panel's slide. */
+  .kairos-redesign #content { transition: margin-left var(--rd-dur-spring-sheet) var(--rd-spring-sheet); }
+  .kairos-redesign.rd-history-docked #content { margin-left: min(366px, calc(100vw - var(--rd-side-gap) - var(--rd-side-w) - 480px)); }
 
-/* Opening chat history moves the page over beside it instead of covering it (David, 2026-10-28). */
-@media (min-width: 769px) {
-  .kairos-redesign #content { transition: margin-left .26s cubic-bezier(.22, 1, .36, 1); }
-  .kairos-redesign.rd-history-docked #content { margin-left: min(340px, calc(100vw - var(--sidebar-width) - 480px)); }
-  .kairos-redesign.rd-history-docked .rd-history { box-shadow: none; }
-}
-@media (min-width: 769px) and (prefers-reduced-motion: reduce) {
-  .kairos-redesign #content { transition: none; }
-}
-
-@media (min-width: 769px) { .kairos-redesign #sidebar #rd-search { flex: none; margin-top: auto; } }
-
-/* Search with the collapse button beside it, just above the line over All tabs; All tabs as a
-   rounded popover like Updates, readable in the rail too (David, 2026-10-28). */
-@media (min-width: 769px) {
-  .rd-search-row { display: flex; align-items: center; gap: 4px; flex: none; margin-top: auto; }
-  .kairos-redesign #sidebar .rd-search-row > #rd-search { flex: 1; min-width: 0; margin: 0; }
-  .kairos-redesign #sidebar .rd-search-row > #sidebar-toggle { flex: none; width: 36px; height: 36px; border-radius: 0; }
-  .kairos-redesign.sidebar-collapsed .rd-search-row { flex-direction: column; align-items: stretch; gap: 2px; }
-  .kairos-redesign.sidebar-collapsed #sidebar .rd-search-row > #sidebar-toggle { width: auto; height: 40px; }
-  .kairos-redesign.sidebar-collapsed #sidebar .sidebar-header:not(:has(#sidebar-toggle)) { display: none; }
-  /* Search is the same palette as Forge's Jump to, so Forge shows it once, at the bottom. */
-  .kairos-redesign #sidebar:has(#rd-search-row) .rd-jump { display: none; }
-
-  .rd-all-tabs {
-    padding: 8px; border-radius: 18px; border-color: var(--rd-line-strong);
-    background: color-mix(in srgb, var(--bg-panel-solid) 92%, transparent);
-    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 12px 40px rgba(var(--shade-rgb), .16);
+  /* -- The chat's own conversations column collapses and expands on the snappy spring; its chevron turns -- */
+  .kairos-redesign[data-view="chat"] #chat-sessions {
+    transition: width var(--rd-dur-spring-snappy) var(--rd-spring-snappy), padding var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity 200ms var(--rd-gentle);
   }
-  .rd-all-tabs .nav-item { border-radius: 12px; }
-  .rd-all-tabs .nav-item.active { box-shadow: none; background: var(--surface-2); }
-  .rd-all-tabs .nav-group-label { padding: 8px 10px 4px; }
-  .kairos-redesign.sidebar-collapsed .rd-all-tabs .nav-item { justify-content: flex-start; gap: 10px; padding: 0 10px; }
-  .kairos-redesign.sidebar-collapsed .rd-all-tabs .nav-item > span { width: auto; opacity: 1; }
+  .kairos-redesign[data-view="chat"] .rd-chat-header #chat-history-toggle > svg:last-child { transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
 }
 
-/* Forge chats are marked wherever chats are listed: a gold tag with the anvil, and a gold edge
-   on the row (David, 2026-10-28). */
+/* Forge chats are marked wherever chats are listed: a small tag in the working blue (the mock's .ftag), no
+   anvil, no edge. It was a gold tag with the anvil on 2026-10-28; David's round-2 mock replaced it (the anvil is gone from the markup too). */
 .rd-forge-tag {
-  display: inline-flex; align-items: center; gap: 3px; flex: none; height: 16px; padding: 0 5px;
-  border: 1px solid color-mix(in srgb, var(--point) 55%, transparent); border-radius: 4px;
-  background: color-mix(in srgb, var(--point) 16%, transparent); color: var(--text);
-  font: 600 9.5px/1 var(--rd-font-ui); letter-spacing: .06em; text-transform: uppercase;
+  display: inline-flex; align-items: center; flex: none; padding: 1px 6px; border: 0; border-radius: 6px;
+  background: color-mix(in srgb, var(--rd-working) 16%, transparent); color: var(--rd-working);
+  font: 500 10.5px/1.5 var(--rd-font-ui);
 }
-.rd-forge-tag svg { width: 10px; height: 10px; color: var(--point); }
-.rd-chat-row.is-forge, .rd-history-row.is-forge .rd-history-open { box-shadow: inset 2px 0 0 var(--point); }
 .rd-history-name-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .rd-history-name-line .rd-history-name { min-width: 0; }
 .kairos-redesign .dashboard-row.is-forge .rd-forge-tag { margin-left: 6px; margin-right: auto; }
 
-/* The Kairos / Forge / Bots switch (app.js): three equal segments, in every mode. */
-.kairos-redesign #sidebar .forge-mode-switch { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (prefers-reduced-motion: reduce) {
+  .rd-pins.is-editing .rd-pin-cell, .rd-chat-dot.is-running::after, .rd-history-dot.is-working::after { animation: none; }
+  /* Movements become fades: no slide, no growth, no spring. */
+  .rd-nav-cap.is-ready, .kairos-redesign #sidebar, .rd-brandbtn .rd-brand-chev, .rd-mrow-check { transition: none; }
+  .rd-modepop, .rd-all-tabs { transform: none; transition: opacity 120ms linear; }
+  .rd-history { transform: none; transition: opacity 120ms linear; }
+  .rd-modepop.is-on .rd-mrow, .rd-all-tabs.is-on .rd-atile, .rd-history-body.is-arriving :is(.rd-history-open, .rd-history-project) { animation: none; }
+  .kairos-redesign #content { transition: none; }
+  .rd-history-switch::before { transition: none; }
+}

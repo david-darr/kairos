@@ -10,7 +10,9 @@ import { kipStyleOf, DEFAULT_KIP_STYLE } from './kipStyle.js';
 const DEFAULTS = Object.freeze({ mode: 'night', color: '#f3eadb', tint: .65,
   distortion: .35, swirl: .3, grainMixer: .2, grainOverlay: .12, motion: true, chatStyle: 'standard', halftone: true, backgroundEffect: 'dithered', effectOptions: null, animatedPiece: DEFAULT_ART_PIECE, kip: DEFAULT_KIP_STYLE, mascot: true,
   artLook: 'original', chatMessages: 'plain', glassWallpaper: 'lagoon', glassStrength: .6, glassDither: .35,
-  glassDesktop: true, glassWindow: .5, artBase: '#15171d', artAccent: '', artPanels: .6 });
+  glassDesktop: true, glassWindow: .5, artBase: '#15171d', artAccent: '', artPanels: .6,
+  // Solid chrome (2026-11-17): the sidebar, menus, popouts and pills use their solid colours, no glass, for slower graphics.
+  solidChrome: false });
 // Liquid glass (desktop redesign, 2026-10-28; canvas board Glass): a drifting
 // wallpaper behind a translucent window. Each wallpaper is a base (the theme
 // is derived from it like a Color base) and three light blooms.
@@ -20,7 +22,7 @@ export const GLASS_WALLPAPERS = Object.freeze({
   parchment: { title: 'Parchment', base: '#efe4d2', blooms: ['#d9b260', '#b9d2e3', '#d99a92'] },
 });
 const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
-const TOKENS = ['--bg', '--bg-panel', '--bg-panel-solid', '--surface-2', '--sidebar-bg',
+const TOKENS = ['--bg', '--bg-panel', '--bg-panel-solid', '--bg-panel-opaque', '--surface-2', '--sidebar-bg',
   '--text', '--text-dim', '--text-faint', '--sidebar-text', '--sidebar-muted', '--sidebar-accent', '--border', '--border-strong', '--accent', '--accent-rgb',
   '--ink-rgb', '--shade-rgb', '--scrim', '--danger', '--danger-rgb', '--success', '--success-rgb', '--warn', '--warn-rgb', '--wash-rgb'];
 // Status colors that stay readable on each kind of base: Kairos's own on a
@@ -84,6 +86,7 @@ function normalize(raw = {}) {
   if (['plain', 'cards'].includes(raw.chatMessages)) value.chatMessages = raw.chatMessages;
   if (Object.hasOwn(GLASS_WALLPAPERS, raw.glassWallpaper || '')) value.glassWallpaper = raw.glassWallpaper;
   if (typeof raw.glassDesktop === 'boolean') value.glassDesktop = raw.glassDesktop;
+  if (typeof raw.solidChrome === 'boolean') value.solidChrome = raw.solidChrome;
   for (const key of ['glassStrength', 'glassDither', 'glassWindow']) {
     if (typeof raw[key] === 'number' && Number.isFinite(raw[key])) value[key] = Math.max(0, Math.min(1, raw[key]));
   }
@@ -140,12 +143,15 @@ function legible(status, base, text) {
   }
   return text;
 }
-function readable(color, fade = 0) {
-  const foreground = luminance(color) > .179 ? 0 : 255;
+function readable(color, fade = 0, best = false) {
+  // `best` picks black or white by which one contrasts more, not by the .179 threshold (the two are equal only near .179, where a
+  // rounding of a channel can leave either just under 4.5:1).
+  const foreground = best ? (contrast(color, [0, 0, 0]) >= contrast(color, [255, 255, 255]) ? 0 : 255) : luminance(color) > .179 ? 0 : 255;
   for (let amount = fade; amount >= 0; amount -= .02) {
     const text = color.map(v => Math.round(v * amount + foreground * (1 - amount)));
     const a = luminance(color), b = luminance(text);
-    if ((Math.max(a, b) + .05) / (Math.min(a, b) + .05) >= 4.5) return text;
+    // A glass sidebar's colour is a composite the page rounds on its own, so its text keeps a little headroom over 4.5:1.
+    if ((Math.max(a, b) + .05) / (Math.min(a, b) + .05) >= (best ? 4.6 : 4.5)) return text;
   }
   return [foreground, foreground, foreground];
 }
@@ -475,6 +481,7 @@ function apply() {
   root.dataset.mascot = settings.mascot ? 'on' : 'off';
   root.dataset.kip = settings.kip;
   root.dataset.chatMessages = settings.chatMessages;
+  root.dataset.solidChrome = settings.solidChrome ? 'on' : 'off';  // one switch for every glass surface (appearance.css)
   syncRedesign(root);
   syncGlass(root);
   syncArt(root);
@@ -490,16 +497,20 @@ function apply() {
     const art = settings.mode === 'animated';
     const color = rgb(settings.mode === 'glass' ? GLASS_WALLPAPERS[settings.glassWallpaper].base : art ? settings.artBase : settings.color), light = luminance(color) > .179;
     const sidebar = mix(color, 0, .18).map(Math.round);
+    // A Color look's sidebar is glass (62% of its shade over the base, redesign-sidebar.css), so its text is worked out
+    // against the colour actually shown, not the opaque shade. Other looks keep the opaque shade (their own sidebar rules).
+    const shown = settings.mode === 'color' ? sidebar.map((v, i) => Math.round(v * .62 + color[i] * .38)) : sidebar;
     const text = readable(color), status = STATUS[light ? 'light' : 'dark'];
     // Animated takes its accent from the art, moved toward the text colour until it reads.
     const artAccent = art && settings.artAccent ? rgb(settings.artAccent) : null;
     const accent = artAccent ? legible(artAccent, color, text) : readable(color, .12);
     const values = {
       '--bg': css(color), '--sidebar-bg': css(sidebar),
-      '--sidebar-text': css(readable(sidebar)), '--sidebar-muted': css(readable(sidebar, .28)),
-      '--sidebar-accent': css(artAccent ? legible(artAccent, sidebar, readable(sidebar)) : readable(sidebar, .12)),
+      '--sidebar-text': css(readable(shown, 0, true)), '--sidebar-muted': css(readable(shown, .28, true)),
+      '--sidebar-accent': css(artAccent ? legible(artAccent, shown, readable(shown, 0, true)) : readable(shown, .12, true)),
       '--bg-panel': css(mix(color, light ? 255 : 0, light ? .24 : .16)),
       '--bg-panel-solid': css(mix(color, light ? 255 : 0, light ? .4 : .25)),
+      '--bg-panel-opaque': css(mix(color, light ? 255 : 0, light ? .4 : .25)),   // never translucent: what Solid chrome paints
       '--surface-2': css(mix(color, light ? 0 : 255, light ? .08 : .1)),
       '--text': css(readable(color)),
       '--text-dim': css(readable(color, .22)),

@@ -24,13 +24,16 @@ export function renderLayoutPanel(body) {
   // The pinned strip: its own ordered list, with Add for any tab not pinned yet.
   function drawPins() {
     const labels = new Map(knownTabs().map((t) => [t.id, t.label]));
-    const pinned = getLayout().pinned.filter((id) => labels.has(id));
+    const saved = getLayout().pinned;
+    const pinned = saved.filter((id) => labels.has(id));
+    // A pin this mode cannot render (Bots outside desktop Kairos) is never dropped: it keeps its place in what is saved.
+    const keep = (visible) => { const queue = visible.slice(); const out = saved.map((id) => (labels.has(id) ? queue.shift() : id)).filter((id) => id !== undefined); return [...out, ...queue]; };
     const ol = el('ol', { class: 'layout-list', 'data-group': 'pinned' });
     pinned.forEach((id, index) => {
       const label = labels.get(id);
       const step = (delta) => {
         const next = pinned.slice(); next.splice(index, 1); next.splice(index + delta, 0, id);
-        setPinned(next); drawPins();
+        setPinned(keep(next)); drawPins();
         pinsHost.querySelector(`[data-id="${id}"] .layout-move:nth-of-type(${delta < 0 ? 1 : 2})`)?.focus();
       };
       ol.append(el('li', { class: 'layout-item', 'data-id': id }, [
@@ -38,7 +41,7 @@ export function renderLayoutPanel(body) {
         el('button', { type: 'button', class: 'layout-move', 'aria-label': `Move ${label} up`, text: '↑', disabled: index === 0, onclick: () => step(-1) }),
         el('button', { type: 'button', class: 'layout-move', 'aria-label': `Move ${label} down`, text: '↓', disabled: index === pinned.length - 1, onclick: () => step(1) }),
         el('button', { type: 'button', class: 'btn quiet layout-unpin', text: 'Unpin', 'aria-label': `Unpin ${label}`,
-          onclick: () => { setPinned(pinned.filter((other) => other !== id)); drawPins(); } }),
+          onclick: () => { setPinned(keep(pinned.filter((other) => other !== id))); drawPins(); } }),
       ]));
     });
     if (!pinned.length) ol.dataset.empty = 'Nothing pinned yet.';
@@ -47,7 +50,7 @@ export function renderLayoutPanel(body) {
     const add = el('select', { class: 'layout-pin-add', 'aria-label': 'Pin a tab' }, [
       el('option', { value: '', text: 'Pin a tab…' }), ...choices.map(([id, label]) => el('option', { value: id, text: label }))]);
     add.disabled = !choices.length;
-    add.addEventListener('change', () => { if (add.value) { setPinned([...pinned, add.value]); drawPins(); } });
+    add.addEventListener('change', () => { if (add.value) { setPinned(keep([...pinned, add.value])); drawPins(); } });
     pinsHost.replaceChildren(ol, add);
   }
 

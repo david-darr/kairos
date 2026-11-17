@@ -1,0 +1,55 @@
+/* The marks of the apps behind the logo (2026-11-17; static/js/appMarks.js, from the desktop redesign mock).
+   Forge: a gold Hex whose flame flickers from its base while sparks rise and fade. Browse: a globe whose
+   meridians turn, with a gold moon orbiting on a dotted path and eyes that scan. Both blink and breathe
+   like Kip. Colours are tokens (kairos-theme.css). Every loop stops under reduced motion; the moon's SMIL path
+   is not drawn then (appMarks.js). */
+
+.k-mark-svg { display: block; flex: none; overflow: visible; }
+.k-mark-kip { position: relative; }
+.k-mark-kip .k-mark-flat { display: none; position: absolute; inset: 0; width: 100%; height: 100%; color: var(--text); }
+:root[data-mascot="off"] .k-mark-kip .k-mark-flat { display: block; }
+
+/* One breath and one blink for every body, as Kip's own. */
+.k-mark-eye { transform-box: fill-box; transform-origin: center; }
+.k-mark-svg.is-live .k-mark-body { transform-box: fill-box; transform-origin: 50% 100%; animation: k-mark-breathe 3.8s ease-in-out infinite alternate; }
+.k-mark-svg.is-live .k-mark-eye { animation: k-mark-blink 4.3s infinite; }
+@keyframes k-mark-breathe { from { transform: scale(1.015, .985); } to { transform: scale(.985, 1.015); } }
+@keyframes k-mark-blink { 0%, 94%, 100% { transform: scaleY(1); } 96%, 97.5% { transform: scaleY(.08); } }
+
+/* Forge: the flame flickers from its base, sparks rise and fade. */
+.k-mark-flame { transform-box: view-box; transform-origin: 100px 48px; }
+.k-mark-svg.is-live .k-mark-flame { animation: k-mark-flicker .9s ease-in-out infinite alternate; }
+@keyframes k-mark-flicker {
+  0% { transform: scale(1, 1) skewX(0); }
+  35% { transform: scale(.94, 1.07) skewX(-5deg); }
+  70% { transform: scale(1.04, .95) skewX(4deg); }
+  100% { transform: scale(.97, 1.05) skewX(-2deg); }
+}
+.k-mark-spark { opacity: 0; transform-box: fill-box; transform-origin: center; }
+.k-mark-svg.is-live .k-mark-spark { animation: k-mark-spark 1.7s ease-out infinite; }
+.k-mark-svg.is-live .k-mark-spark:nth-child(2) { animation-delay: .55s; }
+.k-mark-svg.is-live .k-mark-spark:nth-child(3) { animation-delay: 1.1s; }
+@keyframes k-mark-spark {
+  0% { opacity: 0; transform: translate(0, 0) scale(1); }
+  15% { opacity: 1; }
+  100% { opacity: 0; transform: translate(6px, -26px) scale(.4); }
+}
+
+/* Browse: meridians turn, eyes scan as if reading a page. */
+.k-mark-mer { transform-box: view-box; transform-origin: 70px 76px; }
+.k-mark-mer.m1 { transform: scaleX(.35); }
+.k-mark-mer.m2 { transform: scaleX(.75); }
+.k-mark-svg.is-live .k-mark-mer { animation: k-mark-spin 3.2s linear infinite; }
+.k-mark-svg.is-live .k-mark-mer.m2 { animation-delay: -1.6s; }
+@keyframes k-mark-spin { 0% { transform: scaleX(1); } 50% { transform: scaleX(.02); } 100% { transform: scaleX(1); } }
+.k-mark-svg.is-live .k-mark-gaze { animation: k-mark-scan 4.2s ease-in-out infinite; }
+@keyframes k-mark-scan { 0%, 12% { transform: translateX(0); } 25%, 42% { transform: translateX(-5px); } 58%, 78% { transform: translateX(5px); } 92%, 100% { transform: translateX(0); } }
+
+/* A watermark is a still: Kip's own idle movement stops on it too. */
+kairos-mascot[data-still], kairos-mascot[data-still] * { animation: none !important; transition: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .k-mark-svg :is(.k-mark-body, .k-mark-eye, .k-mark-flame, .k-mark-spark, .k-mark-mer, .k-mark-gaze) { animation: none !important; }
+  /* Sparks are a movement; at rest they are not drawn. The meridians rest at their drawn widths. */
+  .k-mark-spark { display: none; }
+}
