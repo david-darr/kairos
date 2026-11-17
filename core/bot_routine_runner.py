@@ -190,6 +190,15 @@ def is_waiting(task_id: str) -> bool:
     return bool(state and state["waiting_since"] is not None)
 
 
+_stop_reasons: dict[str, str] = {}   # task id -> why its run is being stopped, read once by the run's own clean-up
+
+
+def note_stop(task_id: str, reason: str) -> None:
+    """Record why a run is about to be stopped. Only a person's stop spends the answer a resumed run was carrying;
+    a supersede or a shutdown leaves it for the run to be started again."""
+    _stop_reasons[task_id] = reason
+
+
 def cancel(task_id: str, run_id: Optional[str] = None, reason: str = "user") -> bool:
     """Stop exactly this run. A person's cancel is final: never retried."""
     from core import task_scheduler
@@ -199,7 +208,11 @@ def cancel(task_id: str, run_id: Optional[str] = None, reason: str = "user") -> 
     if reason == "superseded":
         task["stop_note"] = "Superseded by the next scheduled run."
     _notify_end(task_id, task.get("active_run_id"), reason)
-    return task_scheduler.stop_run(task_id)
+    note_stop(task_id, reason)
+    stopped = task_scheduler.stop_run(task_id)
+    if not stopped:
+        _stop_reasons.pop(task_id, None)
+    return stopped
 
 
 # -- failure classes ---------------------------------------------------------------------------
@@ -293,6 +306,13 @@ def _spawn(task: dict, source: str) -> None:
             if slot.gate.locked():
                 await asyncio.sleep(random.uniform(0, START_JITTER_SECONDS))
             await slot.take()
+            while source != "schedule" and task_scheduler._lock(task["id"]).locked():
+                # A run took the routine's lock while this one waited for a slot (the jitter, or the other starts).
+                # Start_run would hold the slot waiting behind it, so give the slot back and wait again.
+                slot.release()
+                async with task_scheduler._lock(task["id"]):
+                    pass
+                await slot.take()
             _slot.set(slot)  # copied into the run's own task by start_run, so execute() can release it
             started = await task_scheduler.start_run(task, source, wait=source != "schedule")
             if source == "resume" and started is False:
@@ -302,8 +322,11 @@ def _spawn(task: dict, source: str) -> None:
             _count_skip(task, "admission")
             task_service._save_tasks()
             logger.info("routine %s not run: %s", task["id"], exc)
-            if source == "resume":
+            carrying = source == "retry" and (_status(task).get("retry") or {}).get("resume")
+            if source == "resume" or carrying:
                 from core import bot_routine_resume
+                if carrying:
+                    _status(task).pop("retry", None)   # a retry of a resumed run counts against the cap like any run
                 bot_routine_resume.refused(task, str(exc))
         except Exception:
             logger.exception("routine %s could not start", task["id"])
@@ -489,10 +512,7 @@ def _requeue_answers() -> None:
         if not bot_routines.is_routine(task) or not task.get("routine"):
             continue
         bot_routine_resume.sweep(task)
-        status = _status(task)
-        if bot_routine_resume.orphaned(task) and bot_routine_resume.resumable(task) and not status.get("retry"):
-            status["retry"] = {"at": _now(), "first_at": _now(), "count": 1, "cause": "restart", "resume": True}
-            task_service._save_tasks()
+        bot_routine_resume.requeue(task)
 
 
 def _startup_runs() -> None:
@@ -522,10 +542,12 @@ def recover(lost_tasks: list) -> int:
             continue
         last = next(iter(task_service.list_runs(task["id"])), None) or {}
         from core import bot_routine_resume
-        waiting = bot_routine_resume.orphaned(task)   # an answer a resumed run had not finished with
-        if not waiting and ((last.get("retry_count") or 0) >= 1 or last.get("trigger_type") in ("event", "resume")):
+        if bot_routine_resume.orphaned(task):   # an answer a resumed run had not finished with: once, never a loop
+            count += bot_routine_resume.requeue(task) in ("queued", "after")
             continue
-        _status(task)["retry"] = {"at": now, "first_at": now, "count": 1, "cause": "restart", "resume": waiting}
+        if (last.get("retry_count") or 0) >= 1 or last.get("trigger_type") in ("event", "resume"):
+            continue
+        _status(task)["retry"] = {"at": now, "first_at": now, "count": 1, "cause": "restart"}
         count += 1
     if count:
         task_service._save_tasks()
@@ -826,12 +848,16 @@ async def execute(task: dict, source: str) -> None:
         session_id = None
     except asyncio.CancelledError:
         from core import bot_routine_resume
-        bot_routine_resume.cancelled(task, resume)
+        if _stop_reasons.pop(tid, None) == "user":   # only a person's stop spends the answer
+            bot_routine_resume.cancelled(task, resume)
         raise
     except Exception as error:
         await _busy_phase()
         await _finish_failed(task, config, run_id, error, source, retry, session_id, resume)
     finally:
+        _stop_reasons.pop(tid, None)
+        from core import bot_routine_resume
+        bot_routine_resume.after_retry(task_service.get_task(tid) or task)
         start_finished()
         _active.pop(tid, None)
         _current.reset(token)

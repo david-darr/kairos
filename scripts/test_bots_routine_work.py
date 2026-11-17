@@ -731,5 +731,132 @@ class Wording(RoutineCase):
         self.assertLess(len(body), 4001)
 
 
+class ResumeEdges(StuckResume):
+    """Pass 3: who may spend an answer, when it may expire, and how often it may be tried."""
+
+    async def hold_a_resume(self, task, item):
+        FakeBrain.gate = asyncio.Event()
+        FakeBrain.script = [step("Used blue.", "completed")]
+        agent_service.answer_item(item["id"], "reply", "Blue.")
+        await self.until(lambda: FakeBrain.started == 2)
+
+    async def test_a_supersede_or_a_shutdown_keeps_the_answer_and_a_restart_runs_it(self):
+        for how in ("superseded", "shutdown"):
+            FakeBrain.reset()
+            task, item = await self.ask(f"Keep {how}")
+            await self.hold_a_resume(task, item)
+            if how == "superseded":
+                self.assertTrue(runner.cancel(task["id"], reason="superseded"))
+            else:
+                self.assertTrue(task_scheduler.stop_run(task["id"]))   # loop teardown: nobody noted a reason
+            FakeBrain.gate.set()
+            await self.settle(task["id"])
+            held = self.state(task)["resume"]
+            self.assertTrue(held["answer"] and not held.get("failed"), how)
+            runner._started_up.clear()
+            FakeBrain.script = [step("Used blue.", "completed")]
+            await self.tick(task_id=task["id"])
+            self.assertIn("Blue.", FakeBrain.prompts[-1], how)
+            self.assertNotIn("resume", self.state(task), how)
+
+    async def test_the_sweep_never_drops_an_answer_a_live_run_holds(self):
+        task, item = await self.ask("Live")
+        await self.hold_a_resume(task, item)
+        self.state(task)["resume"]["answered_at"] -= 25 * 3600
+        await runner.tick()
+        self.assertIn("resume", self.state(task), "the run is going: the answer stays")
+        FakeBrain.gate.set()
+        await self.settle(task["id"])
+        self.assertIn("Blue.", FakeBrain.prompts[-1])
+        self.assertNotIn("resume", self.state(task))
+
+    async def test_the_sweep_never_drops_an_answer_whose_resume_is_queued(self):
+        task, item = await self.ask("Queued")
+        with patch.object(runner, "_spawn", lambda t, s: None):
+            agent_service.answer_item(item["id"], "reply", "Blue.")
+        state = self.state(task)
+        state["resume"]["answered_at"] -= 25 * 3600
+        state["retry"] = {"at": time.time() + 7200, "first_at": time.time(), "count": 0, "cause": "usage_limit", "resume": True}
+        from core import bot_routine_resume
+        bot_routine_resume.sweep(task_service.get_task(task["id"]))
+        self.assertIn("resume", self.state(task), "parked past a day, but still queued")
+
+    async def test_an_answer_gets_one_requeue_then_is_set_aside(self):
+        from core import bot_routine_resume
+        task, item = await self.ask("Loops")
+        thread = bot_routines.run_view(self.runs_of(task["id"])[0])["execution_thread_id"]
+        with patch.object(runner, "_spawn", lambda t, s: None):
+            agent_service.answer_item(item["id"], "reply", "Blue.")
+        live = task_service.get_task(task["id"])
+        self.assertEqual(bot_routine_resume.requeue(live), "queued")
+        self.assertEqual(bot_routine_resume.requeue(live), "queued", "asked again in the same launch: no second count")
+        self.assertEqual(self.state(task)["resume"]["requeues"], 1)
+        self.state(task).pop("retry")   # the run it queued took the app down
+        with patch.object(runner, "LAUNCH_ID", "the-next-launch"):
+            self.assertEqual(runner.recover([live]), 0)
+        self.assertTrue(self.state(task)["resume"]["failed"])
+        self.assertTrue(any("set aside" in n for n in self.notes(thread)))
+        self.assertNotIn("retry", self.state(task))
+
+    async def test_a_retry_of_a_resumed_run_counts_against_the_daily_cap(self):
+        task, item = await self.ask("Capped retry")
+        thread = bot_routines.run_view(self.runs_of(task["id"])[0])["execution_thread_id"]
+        t0 = 1_900_000_000.0
+        FakeBrain.script = [RuntimeError("connection reset by peer")]
+        with patch.object(runner, "_now", lambda: t0):
+            agent_service.answer_item(item["id"], "reply", "Blue.")
+            await self.settle(task["id"])
+        self.assertTrue(self.state(task)["retry"]["resume"])
+        agent_service.update(self.bot["id"], daily_run_cap=1)
+        started = FakeBrain.started
+        with patch.object(runner, "_now", lambda: t0 + 30):
+            await self.tick(now=t0 + 30, task_id=task["id"])
+        self.assertEqual(FakeBrain.started, started, "refused at the door")
+        self.assertNotIn("resume", self.state(task))
+        self.assertNotIn("retry", self.state(task))
+        self.assertTrue(any("Not resumed" in n for n in self.notes(thread)))
+
+    async def test_a_restart_queues_the_answer_behind_an_unrelated_retry(self):
+        task, item = await self.ask("Behind a retry")
+        with patch.object(runner, "_spawn", lambda t, s: None):
+            agent_service.answer_item(item["id"], "reply", "Blue.")
+        now = time.time()
+        self.state(task)["retry"] = {"at": now - 1, "first_at": now - 1, "count": 1, "cause": "transient"}
+        runner._started_up.clear()
+        FakeBrain.script = ["The unrelated retry finished.", step("Used blue.", "completed")]
+        await self.tick(task_id=task["id"])    # the unrelated retry runs first
+        self.assertEqual(self.runs_of(task["id"])[0]["trigger_type"], "retry")
+        self.assertIn("resume", self.state(task))
+        await self.tick(task_id=task["id"])    # then the answer
+        self.assertIn("Blue.", FakeBrain.prompts[-1])
+        self.assertNotIn("resume", self.state(task))
+
+
+class StartSlotWindow(RoutineCase):
+    async def test_a_run_that_takes_the_lock_while_a_resume_waits_for_a_slot_leaves_the_slot_free(self):
+        FakeBrain.script = [step("Looked.\nNeeds input: which?", "needs-input")]
+        task = self.routine("Window", {"kind": "interval", "every_minutes": 60})
+        self.make_due(task["id"])
+        await self.tick(task_id=task["id"])
+        item = next(i for i in reports(self.bot["id"]) if i.get("resume"))
+        with patch.object(runner, "START_CONCURRENCY", 1), patch.object(runner, "START_JITTER_SECONDS", 0.3):
+            runner._gates.clear()
+            gate = runner._start_gate()
+            await gate.acquire()                       # every slot is in use, so the resume will wait, and jitter first
+            FakeBrain.script = [step("Used blue.", "completed")]
+            agent_service.answer_item(item["id"], "reply", "Blue.")
+            await asyncio.sleep(0.05)
+            lock = task_scheduler._lock(task["id"])
+            await lock.acquire()                       # a scheduled run takes the routine's lock in the gap
+            await asyncio.sleep(0.4)                   # the jitter is over; the resume is waiting for a slot
+            gate.release()
+            await asyncio.sleep(0.15)                  # it takes the slot, sees the lock held, and gives the slot back
+            self.assertEqual(gate._value, 1, "the slot is free while the resume waits behind the lock")
+            lock.release()
+            await self.settle(task["id"])
+        runner._gates.clear()
+        self.assertIn("Blue.", FakeBrain.prompts[-1])
+
+
 if __name__ == "__main__":
     unittest.main()

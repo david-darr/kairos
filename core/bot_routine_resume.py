@@ -39,11 +39,61 @@ def sweep(task: dict) -> None:
     from core import bot_routine_runner as runner
     status = runner._status(task)
     resume = status.get("resume")
+    if _live(task, status):
+        return   # a run that holds the answer is going, or queued: never drop it from under that run
     if resume and resume.get("answer") and not _holds_answer(resume):
         status.pop("resume", None)
         task_service._save_tasks()
         _say(task["id"], resume, "Not resumed: your answer was not used within a day, so it was dropped. "
                                  "It will see it on its next run.")
+
+
+def _live(task: dict, status: dict) -> bool:
+    """A run is going for this routine, or a resumed one is waiting to start."""
+    from core import bot_routine_runner as runner, task_scheduler
+    tid = task["id"]
+    return bool(task_scheduler.run_in_progress(tid) or (status.get("retry") or {}).get("resume")
+                or f"{tid}:resume" in runner._inflight or f"{tid}:retry" in runner._inflight)
+
+
+def requeue(task: dict) -> str:
+    """After a restart (or a lost run): start the held answer's resumed run again. At most once: an answer whose run
+    took the app down again is set aside, with a note, so it cannot crash every restart for a day. Once per launch,
+    however many paths ask. "after" means an unrelated retry is pending: the resume goes right behind it."""
+    from core import bot_routine_runner as runner
+    status = runner._status(task)
+    resume = status.get("resume")
+    if not orphaned(task) or not resumable(task):
+        return "none"
+    if resume.get("requeue_launch") == runner.LAUNCH_ID:
+        return "queued"
+    if resume.get("requeues", 0) >= 1:
+        resume["failed"] = True
+        task_service._save_tasks()
+        _say(task["id"], resume, "Not resumed: the run carrying your answer did not finish before the app stopped, "
+                                 "twice, so it was set aside. It will see your answer on its next run.")
+        return "spent"
+    resume["requeues"], resume["requeue_launch"] = 1, runner.LAUNCH_ID
+    if status.get("retry"):
+        resume["after_retry"] = True
+        task_service._save_tasks()
+        return "after"
+    now = runner._now()
+    status["retry"] = {"at": now, "first_at": now, "count": 1, "cause": "restart", "resume": True}
+    task_service._save_tasks()
+    return "queued"
+
+
+def after_retry(task: dict) -> None:
+    """A run just ended. An answer that was queued behind an unrelated retry goes now, if nothing else is waiting."""
+    from core import bot_routine_runner as runner
+    status = runner._status(task)
+    resume = status.get("resume")
+    if resume and resume.get("after_retry") and orphaned(task) and not status.get("retry"):
+        resume.pop("after_retry", None)
+        now = runner._now()
+        status["retry"] = {"at": now, "first_at": now, "count": 1, "cause": "restart", "resume": True}
+        task_service._save_tasks()
 
 
 def orphaned(task: dict) -> bool:
