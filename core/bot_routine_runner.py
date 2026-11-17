@@ -190,13 +190,18 @@ def is_waiting(task_id: str) -> bool:
     return bool(state and state["waiting_since"] is not None)
 
 
-_stop_reasons: dict[str, str] = {}   # task id -> why its run is being stopped, read once by the run's own clean-up
+_stop_reasons: dict[str, str] = {}   # run id -> why that run is being stopped, read once by the run's own clean-up
 
 
 def note_stop(task_id: str, reason: str) -> None:
-    """Record why a run is about to be stopped. Only a person's stop spends the answer a resumed run was carrying;
-    a supersede or a shutdown leaves it for the run to be started again."""
-    _stop_reasons[task_id] = reason
+    """Record why the task's current run is about to be stopped. Only a person's stop spends the answer a resumed run
+    was carrying; a supersede or a shutdown leaves it for the run to be started again. Keyed by the run, so a stop
+    that lands before the run's own code starts can never mark a later run."""
+    run_id = (task_service.get_task(task_id) or {}).get("active_run_id")
+    if run_id:
+        _stop_reasons[run_id] = reason
+        while len(_stop_reasons) > 100:
+            _stop_reasons.pop(next(iter(_stop_reasons)))
 
 
 def cancel(task_id: str, run_id: Optional[str] = None, reason: str = "user") -> bool:
@@ -211,7 +216,7 @@ def cancel(task_id: str, run_id: Optional[str] = None, reason: str = "user") -> 
     note_stop(task_id, reason)
     stopped = task_scheduler.stop_run(task_id)
     if not stopped:
-        _stop_reasons.pop(task_id, None)
+        _stop_reasons.pop(task.get("active_run_id"), None)
     return stopped
 
 
@@ -848,14 +853,17 @@ async def execute(task: dict, source: str) -> None:
         session_id = None
     except asyncio.CancelledError:
         from core import bot_routine_resume
-        if _stop_reasons.pop(tid, None) == "user":   # only a person's stop spends the answer
+        why = _stop_reasons.pop(run_id, None)
+        if why == "user":   # only a person's stop spends the answer
             bot_routine_resume.cancelled(task, resume)
+        elif why == "superseded" and resume is not None:   # the next occurrence took over: the answer goes again after it
+            bot_routine_resume.requeue(task_service.get_task(tid) or task, crashed=False)
         raise
     except Exception as error:
         await _busy_phase()
         await _finish_failed(task, config, run_id, error, source, retry, session_id, resume)
     finally:
-        _stop_reasons.pop(tid, None)
+        _stop_reasons.pop(run_id, None)
         from core import bot_routine_resume
         bot_routine_resume.after_retry(task_service.get_task(tid) or task)
         start_finished()

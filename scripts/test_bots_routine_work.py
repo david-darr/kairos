@@ -753,7 +753,8 @@ class ResumeEdges(StuckResume):
             await self.settle(task["id"])
             held = self.state(task)["resume"]
             self.assertTrue(held["answer"] and not held.get("failed"), how)
-            runner._started_up.clear()
+            if how == "shutdown":
+                runner._started_up.clear()   # a supersede needs no restart: it is queued while the app is up
             FakeBrain.script = [step("Used blue.", "completed")]
             await self.tick(task_id=task["id"])
             self.assertIn("Blue.", FakeBrain.prompts[-1], how)
@@ -830,6 +831,30 @@ class ResumeEdges(StuckResume):
         await self.tick(task_id=task["id"])    # then the answer
         self.assertIn("Blue.", FakeBrain.prompts[-1])
         self.assertNotIn("resume", self.state(task))
+
+
+class StaleStop(StuckResume):
+    async def test_a_stop_that_lands_before_the_run_starts_cannot_mark_a_later_run(self):
+        task, item = await self.ask("Stale stop")
+        thread = bot_routines.run_view(self.runs_of(task["id"])[0])["execution_thread_id"]
+
+        async def stopped_while_landing():
+            runner.note_stop(task["id"], "user")   # the person pressed Stop before the run's own code began
+            raise asyncio.CancelledError()
+        with patch.object(task_service, "landed", stopped_while_landing):
+            agent_service.answer_item(item["id"], "reply", "Blue.")
+            await self.settle(task["id"])
+        self.assertTrue(self.state(task)["resume"]["answer"], "that run never began, so it spent nothing")
+        FakeBrain.gate = asyncio.Event()
+        FakeBrain.script = [step("Used blue.", "completed")]
+        runner._started_up.clear()
+        await runner.tick()
+        await self.until(lambda: FakeBrain.started == 2)
+        task_scheduler.stop_run(task["id"])   # a shutdown of the run that carries the answer
+        FakeBrain.gate.set()
+        await self.settle(task["id"])
+        self.assertTrue(self.state(task)["resume"]["answer"], "kept: nobody stopped this run")
+        self.assertFalse(any("you stopped the run" in n for n in self.notes(thread)))
 
 
 class StartSlotWindow(RoutineCase):

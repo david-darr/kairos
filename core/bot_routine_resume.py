@@ -56,7 +56,7 @@ def _live(task: dict, status: dict) -> bool:
                 or f"{tid}:resume" in runner._inflight or f"{tid}:retry" in runner._inflight)
 
 
-def requeue(task: dict) -> str:
+def requeue(task: dict, crashed: bool = True) -> str:
     """After a restart (or a lost run): start the held answer's resumed run again. At most once: an answer whose run
     took the app down again is set aside, with a note, so it cannot crash every restart for a day. Once per launch,
     however many paths ask. "after" means an unrelated retry is pending: the resume goes right behind it."""
@@ -65,15 +65,16 @@ def requeue(task: dict) -> str:
     resume = status.get("resume")
     if not orphaned(task) or not resumable(task):
         return "none"
-    if resume.get("requeue_launch") == runner.LAUNCH_ID:
+    if crashed and resume.get("requeue_launch") == runner.LAUNCH_ID:
         return "queued"
-    if resume.get("requeues", 0) >= 1:
+    if crashed and resume.get("requeues", 0) >= 1:
         resume["failed"] = True
         task_service._save_tasks()
         _say(task["id"], resume, "Not resumed: the run carrying your answer did not finish before the app stopped, "
                                  "twice, so it was set aside. It will see your answer on its next run.")
         return "spent"
-    resume["requeues"], resume["requeue_launch"] = 1, runner.LAUNCH_ID
+    if crashed:   # a supersede is not a crash: it does not use up the one requeue
+        resume["requeues"], resume["requeue_launch"] = 1, runner.LAUNCH_ID
     if status.get("retry"):
         resume["after_retry"] = True
         task_service._save_tasks()
