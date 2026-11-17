@@ -89,6 +89,10 @@ export async function render(container) {
   let mode = "tasks", filter = "open", query = "", contactFilter = "", projectFilter = "", sourceFilter = "", priorityFilter = "";
   let selected = null, disposed = false, pollTimer = null, editing = false, closeSource = null, closeChat = () => {}, editMode = false;
   let refreshList = () => {}, refreshDetailStatus = () => {};
+  // 2026-11-17: the Follow-ups view is built once and then updated in place, so a keystroke,
+  // chip, tick or row click never replays an entrance. `ui` holds that view's nodes (null when
+  // another section is showing); `entering` is true only when a section arrives.
+  let ui = null, entering = true, shownDetailKey = null;
   const openWork = new Set();
   const wrap = el("div", { class: "view-constrained crm-view" });
   const heading = el("header", { class: "crm-hero" }, [el("div", { class: "crm-hero-text" }, [
@@ -100,13 +104,60 @@ export async function render(container) {
     toast("Scan started. Results will appear as each source finishes.");
     await load();
   }, "crm-ghost");
-  headerActions.append(scanButton, button("New follow-up", () => { mode = "tasks"; selected = {}; editMode = true; draw(); }, "primary crm-gold"));
+  headerActions.append(scanButton, button("New follow-up", () => { showMode("tasks"); selected = {}; editMode = true; draw(); }, "primary crm-gold"));
   heading.append(headerActions);
-  const tabs = el("nav", { class: "crm-segmented", "aria-label": "CRM sections" });
+  // The section switch is the shared glass switch: one thumb that slides on the snappy spring.
+  const tabs = el("nav", { class: "crm-segmented rd-segmented", "aria-label": "CRM sections" });
+  tabs.style.setProperty("--rd-segments", "3");
+  const tabButtons = [["tasks", "Follow-ups"], ["contacts", "Contacts"], ["sources", "Sources"]].map(([id, text]) => {
+    const tab = el("button", { class: "crm-seg rd-press", type: "button", text });
+    tab.addEventListener("click", () => { selected = null; editMode = false; showMode(id); draw(); });
+    return [id, tab];
+  });
+  tabs.append(el("span", { class: "rd-segmented-thumb", "aria-hidden": "true" }), ...tabButtons.map(([, tab]) => tab));
   const content = el("div", { class: "crm-content" });
   content.addEventListener("input", (event) => { if (event.target.closest(".crm-detail, .crm-settings, .disclosure-panel")) editing = true; });
+  // First load: quiet placeholder rows instead of an empty area.
+  content.append(el("div", { class: "crm-loading", role: "status", "aria-label": "Loading your follow-ups" },
+    [0, 1, 2, 3, 4].map(() => el("div", { class: "crm-skel", "aria-hidden": "true" }))));
   wrap.append(heading, tabs, content);
   container.append(wrap);
+
+  // Switching section starts a fresh view that may animate in; the same section just updates.
+  function showMode(next) {
+    if (mode === next) return;
+    mode = next; ui = null; entering = true; shownDetailKey = null;
+  }
+  // An element arrives once: the entrance class goes on, and comes off when it ends so a later
+  // move or reflow can never replay it.
+  function arrive(node, index) {
+    node.classList.add("rd-arrive"); node.style.setProperty("--i", String(index));
+    node.addEventListener("animationend", (event) => {
+      if (event.target !== node) return;
+      node.classList.remove("rd-arrive"); node.style.removeProperty("--i");
+    });
+  }
+  // Put `nodes` in order inside `parent` touching only what is out of place, so focused or
+  // mid-animation nodes are never pulled out and put back.
+  function placeInOrder(parent, nodes) {
+    let ref = parent.firstChild;
+    for (const node of nodes) {
+      if (node === ref) ref = ref.nextSibling;
+      else parent.insertBefore(node, ref);
+    }
+    while (ref) { const next = ref.nextSibling; ref.remove(); ref = next; }
+  }
+  function snapshotFocus(host) {
+    const node = document.activeElement;
+    if (!node || !host.contains(node)) return null;
+    return { tag: node.tagName, text: (node.textContent || "").trim(), label: node.getAttribute("aria-label"), cls: node.className };
+  }
+  function restoreFocus(host, snap) {
+    if (!snap) return;
+    const nodes = [...host.querySelectorAll(snap.tag)];
+    const same = (n) => n.getAttribute("aria-label") === snap.label && (n.textContent || "").trim() === snap.text;
+    (nodes.find((n) => same(n) && n.className === snap.cls) || nodes.find(same))?.focus({ preventScroll: true });
+  }
 
   function statCounts() {
     const open = data.tasks.filter((t) => !closed(t));
@@ -145,132 +196,254 @@ export async function render(container) {
     }), data.scanning ? 3000 : 5000);
   }
 
+  function syncTabs() {
+    tabButtons.forEach(([id, tab], index) => {
+      const on = mode === id;
+      tab.classList.toggle("active", on); tab.setAttribute("aria-pressed", String(on));
+      if (on) tabs.style.setProperty("--rd-selected", String(index));
+    });
+  }
+
   function draw() {
-    refreshList = () => {}; refreshDetailStatus = () => {};
-    tabs.replaceChildren();
-    for (const [id, text] of [["tasks", "Follow-ups"], ["contacts", "Contacts"], ["sources", "Sources"]]) {
-      const tab = el("button", { class: "crm-seg" + (mode === id ? " active" : ""), type: "button", text, "aria-pressed": String(mode === id) });
-      tab.addEventListener("click", () => { mode = id; selected = null; editMode = false; draw(); });
-      tabs.append(tab);
-    }
+    syncTabs();
     scanButton.hidden = !data.can_connect;
     scanButton.textContent = data.scanning ? "Scanning…" : "Scan now";
     scanButton.setAttribute("aria-busy", String(data.scanning));
     scanButton.disabled = data.scanning || !data.settings.endpoint_id || !data.sources.some((s) => s.enabled);
+    const arriving = entering; entering = false;
+    if (mode === "tasks") return drawTasks(arriving);
+    ui = null; shownDetailKey = null;
     content.replaceChildren();
-    closeChat(); closeChat = () => {};
+    closeChat(); closeChat = () => {}; refreshList = () => {}; refreshDetailStatus = () => {};
     if (mode === "sources") return drawSources();
-    if (mode === "contacts") return drawContacts();
-    drawTasks();
+    drawContacts(arriving);
   }
 
-  function drawTasks() {
-    const counts = statCounts();
-    const tiles = [
-      ["Due today", "today", "calendar", "gold"], ["Overdue", "overdue", "warning", "danger"],
-      ["Waiting on others", "waiting", "inbox", "working"], ["Needs review", "review", "edit", "review"], ["Done this month", "done", "check", "done"],
-    ];
-    content.append(el("div", { class: "crm-summary" }, tiles.map(([name, id, iconName, tone], index) =>
-      el("button", { class: "crm-stat tone-" + tone + (filter === id ? " active" : ""), type: "button", onclick: () => { filter = id; selected = null; editMode = false; draw(); } }, [
-        icon(iconName, "crm-stat-icon"), el("span", { class: "crm-stat-text" }, [el("strong", { text: String(counts[index]) }), el("span", { class: "crm-stat-name", text: name })]),
+  const TILES = [
+    ["Due today", "today", "calendar", "gold"], ["Overdue", "overdue", "warning", "danger"],
+    ["Waiting on others", "waiting", "inbox", "working"], ["Needs review", "review", "edit", "review"], ["Done this month", "done", "check", "done"],
+  ];
+  const VIEWS = [["open", "All open"], ["overdue", "Overdue"], ["today", "Today"], ["week", "This week"], ["upcoming", "Upcoming"],
+    ["waiting", "Waiting"], ["review", "Review"], ["snoozed", "Snoozed"], ["done", "Done"], ["dismissed", "Dismissed"], ["all", "Everything"]];
+  const snoozed = (task) => task.snoozed_until && new Date(task.snoozed_until.length === 10 ? task.snoozed_until + "T23:59:59" : task.snoozed_until) > new Date();
+  const matches = (task, view) => {
+    if (contactFilter && task.contact !== contactFilter) return false;
+    if (projectFilter && task.project !== projectFilter) return false;
+    if (sourceFilter && task.source_id !== sourceFilter) return false;
+    if (priorityFilter && task.priority !== priorityFilter) return false;
+    if (query && ![task.title, task.contact, task.project, task.notes].join(" ").toLowerCase().includes(query.toLowerCase())) return false;
+    if (view === "all") return true;
+    if (["done", "dismissed"].includes(view)) return task.status === view;
+    if (closed(task)) return false;
+    if (view === "snoozed") return snoozed(task);
+    if (snoozed(task)) return false;
+    if (view === "today") return dueDay(task.due_date) === todayKey();
+    if (view === "overdue") return overdue(task);
+    if (view === "week") return task.due_date && dueDay(task.due_date) >= todayKey() && dueDay(task.due_date) <= daysFromToday(6);
+    if (view === "waiting") return task.status === "waiting";
+    if (view === "review") return review(task);
+    if (view === "upcoming") return task.due_date && dueDay(task.due_date) > todayKey();
+    return true;
+  };
+
+  function drawTasks(arriving) {
+    if (!ui) buildTasks(arriving);
+    syncTasks();
+  }
+
+  // Builds the Follow-ups scaffold once. Everything after this is syncTasks(), which updates
+  // these same nodes, so typing, filtering, ticking and selecting never rebuild or replay them.
+  function buildTasks(arriving) {
+    content.replaceChildren();
+    closeChat(); closeChat = () => {}; refreshDetailStatus = () => {};
+    const tiles = TILES.map(([name, id, iconName, tone], index) => {
+      const count = el("strong", { text: "0" });
+      const node = el("button", { class: "crm-stat rd-press tone-" + tone, type: "button",
+        onclick: () => { filter = id; selected = null; editMode = false; draw(); } }, [
+        icon(iconName, "crm-stat-icon"), el("span", { class: "crm-stat-text" }, [count, el("span", { class: "crm-stat-name", text: name })]),
         el("span", { class: "crm-stat-go", "aria-hidden": "true", text: "›" }),
-      ]))));
-
-    const snoozed = (task) => task.snoozed_until && new Date(task.snoozed_until.length === 10 ? task.snoozed_until + "T23:59:59" : task.snoozed_until) > new Date();
-    const matches = (task, view) => {
-      if (contactFilter && task.contact !== contactFilter) return false;
-      if (projectFilter && task.project !== projectFilter) return false;
-      if (sourceFilter && task.source_id !== sourceFilter) return false;
-      if (priorityFilter && task.priority !== priorityFilter) return false;
-      if (query && ![task.title, task.contact, task.project, task.notes].join(" ").toLowerCase().includes(query.toLowerCase())) return false;
-      if (view === "all") return true;
-      if (["done", "dismissed"].includes(view)) return task.status === view;
-      if (closed(task)) return false;
-      if (view === "snoozed") return snoozed(task);
-      if (snoozed(task)) return false;
-      if (view === "today") return dueDay(task.due_date) === todayKey();
-      if (view === "overdue") return overdue(task);
-      if (view === "week") return task.due_date && dueDay(task.due_date) >= todayKey() && dueDay(task.due_date) <= daysFromToday(6);
-      if (view === "waiting") return task.status === "waiting";
-      if (view === "review") return review(task);
-      if (view === "upcoming") return task.due_date && dueDay(task.due_date) > todayKey();
-      return true;
-    };
-
+      ]);
+      if (arriving) arrive(node, index);
+      return { id, node, count };
+    });
     const panel = el("section", { class: "crm-panel", "aria-label": "Follow-ups" });
     const search = el("input", { type: "search", class: "crm-search", placeholder: "Search follow-ups, people or projects", value: query, "aria-label": "Search CRM tasks" });
     const chips = el("div", { class: "crm-chips", role: "group", "aria-label": "Task view" });
-    const priority = select([["", "All priorities"], ...priorities.map((p) => [p, cap(p)])], priorityFilter, "Priority filter");
-    const project = select([["", "All projects"], ...[...new Set(data.tasks.map((t) => t.project).filter(Boolean))].sort().map((p) => [p, p])], projectFilter, "Project filter");
-    const source = select([["", "All sources"], ...data.sources.map((s) => [s.id, s.label])], sourceFilter, "Source filter");
-    const activeFilters = [priorityFilter, projectFilter, sourceFilter].filter(Boolean).length;
-    const more = el("details", { class: "crm-more-filters" }, [el("summary", { text: activeFilters ? `Filters · ${activeFilters}` : "Filters" }),
-      el("div", { class: "crm-more-body" }, [priority, project, source])]);
+    const moreSummary = el("summary", { text: "Filters" });
+    const moreBody = el("div", { class: "crm-more-body" });
+    const more = el("details", { class: "crm-more-filters" }, [moreSummary, moreBody]);
     panel.append(el("div", { class: "crm-toolbar" }, [search, more]), chips);
     const head = el("div", { class: "crm-table-head", "aria-hidden": "true" }, [el("span"), el("span", { text: "Follow-up" }),
       el("span", { text: "Project" }), el("span", { text: "Due" }), el("span", { text: "Status" })]);
     const list = el("div", { class: "crm-task-list", "aria-label": "CRM task list" });
     panel.append(head, list);
-    const layout = el("div", { class: "crm-layout" });
+    const layout = el("div", { class: "crm-layout crm-layout-single" }, [panel]);
     const detail = el("section", { class: "crm-detail", "aria-label": "Task details" });
-    layout.append(panel);
-    if (selected) layout.append(detail);
-    else layout.classList.add("crm-layout-single");
-    content.append(layout);
+    detail.addEventListener("animationend", (event) => { if (event.target === detail) detail.classList.remove("is-arriving"); });
+    content.append(el("div", { class: "crm-summary" }, tiles.map((t) => t.node)), layout);
+    ui = { tiles, search, chips, list, layout, detail, moreSummary, moreBody, filterSig: null, detailSig: "",
+      chipNodes: new Map(), rows: new Map(), seen: new Set(), clearButton: null, emptyNode: null, emptyKey: "" };
+    shownDetailKey = null;
+    search.addEventListener("input", () => { query = search.value; syncChips(); syncList(); });
+  }
 
-    const views = [["open", "All open"], ["overdue", "Overdue"], ["today", "Today"], ["week", "This week"], ["upcoming", "Upcoming"],
-      ["waiting", "Waiting"], ["review", "Review"], ["snoozed", "Snoozed"], ["done", "Done"], ["dismissed", "Dismissed"], ["all", "Everything"]];
-    function fillChips() {
-      chips.replaceChildren();
-      for (const [id, text] of views) {
-        const count = data.tasks.filter((task) => matches(task, id)).length;
-        if (!count && !["open", "done", "all"].includes(id) && filter !== id) continue;
-        const chip = el("button", { class: "crm-chip" + (filter === id ? " active" : "") + (id === "overdue" && count ? " late" : ""), type: "button", "aria-pressed": String(filter === id) },
-          [text, el("span", { class: "crm-chip-count", text: String(count) })]);
-        chip.addEventListener("click", () => { filter = id; fillChips(); fillList(); });
-        chips.append(chip);
+  function syncTasks() {
+    const counts = statCounts();
+    ui.tiles.forEach((tile, index) => { tile.count.textContent = String(counts[index]); tile.node.classList.toggle("active", filter === tile.id); });
+    syncFilters(); syncChips(); syncList(); syncDetail();
+    refreshList = () => { syncChips(); syncList(); };
+  }
+
+  function syncFilters() {
+    const projects = [...new Set(data.tasks.map((t) => t.project).filter(Boolean))].sort();
+    const sig = JSON.stringify([projects, data.sources.map((s) => [s.id, s.label])]);
+    if (sig !== ui.filterSig) {
+      ui.filterSig = sig;
+      const priority = select([["", "All priorities"], ...priorities.map((p) => [p, cap(p)])], priorityFilter, "Priority filter");
+      const project = select([["", "All projects"], ...projects.map((p) => [p, p])], projectFilter, "Project filter");
+      const source = select([["", "All sources"], ...data.sources.map((s) => [s.id, s.label])], sourceFilter, "Source filter");
+      for (const [node, setter] of [[priority, (v) => priorityFilter = v], [project, (v) => projectFilter = v], [source, (v) => sourceFilter = v]]) {
+        node.addEventListener("change", () => { setter(node.value); syncFilterSummary(); syncChips(); syncList(); });
       }
+      ui.moreBody.replaceChildren(priority, project, source);
     }
-    function fillList() {
-      list.replaceChildren();
-      const items = data.tasks.filter((task) => matches(task, filter))
-        .sort((a, b) => Number(!!overdue(b)) - Number(!!overdue(a)) || priorities.indexOf(a.priority) - priorities.indexOf(b.priority)
-          || (a.due_date || "9999").localeCompare(b.due_date || "9999"));
-      if (contactFilter) list.append(button(`Clear contact: ${contactFilter}`, () => { contactFilter = ""; draw(); }, "quiet"));
-      if (!items.length) {
-        list.append(emptyState({ icon: ICONS.notes, title: data.tasks.length ? "No matching follow-ups" : "Your follow-ups start here",
+    syncFilterSummary();
+  }
+  function syncFilterSummary() {
+    const active = [priorityFilter, projectFilter, sourceFilter].filter(Boolean).length;
+    ui.moreSummary.textContent = active ? `Filters · ${active}` : "Filters";
+  }
+
+  function syncChips() {
+    const nodes = [], keep = new Set();
+    for (const [id, text] of VIEWS) {
+      const count = data.tasks.filter((task) => matches(task, id)).length;
+      if (!count && !["open", "done", "all"].includes(id) && filter !== id) continue;
+      let chip = ui.chipNodes.get(id);
+      if (!chip) {
+        const number = el("span", { class: "crm-chip-count" });
+        const node = el("button", { class: "crm-chip rd-press", type: "button" }, [text, number]);
+        node.addEventListener("click", () => { filter = id; syncChips(); syncList(); syncTileState(); });
+        chip = { node, number }; ui.chipNodes.set(id, chip);
+      }
+      chip.node.classList.toggle("active", filter === id);
+      chip.node.classList.toggle("late", id === "overdue" && !!count);
+      chip.node.setAttribute("aria-pressed", String(filter === id));
+      if (chip.number.textContent !== String(count)) chip.number.textContent = String(count);
+      nodes.push(chip.node); keep.add(id);
+    }
+    for (const id of [...ui.chipNodes.keys()]) if (!keep.has(id)) ui.chipNodes.delete(id);
+    placeInOrder(ui.chips, nodes);
+  }
+  function syncTileState() { ui.tiles.forEach((tile) => tile.node.classList.toggle("active", filter === tile.id)); }
+
+  // One row's nodes, made once per task and updated in place afterwards.
+  function makeRow(task) {
+    const row = { task, sig: "" };
+    row.check = el("button", { class: "crm-tick rd-press rd-press-round", type: "button" }, [icon("check", "crm-tick-mark")]);
+    row.title = el("strong"); row.meta = el("span", { class: "meta crm-task-meta" });
+    row.project = el("span", { class: "crm-cell-project" }); row.due = el("span"); row.status = el("span", { class: "crm-cell-status" });
+    row.main = el("button", { class: "crm-task rd-press rd-press-row", type: "button" }, [
+      el("span", { class: "crm-task-title" }, [row.title, row.meta]), row.project, row.due, row.status]);
+    row.node = el("div", { class: "crm-row" }, [row.check, row.main]);
+    row.main.addEventListener("click", () => { selected = row.task; editMode = false; draw(); });
+    row.check.addEventListener("click", async () => {
+      if (row.busy) return;
+      row.busy = true; row.check.setAttribute("aria-busy", "true");
+      try { await mutateTask(row.task, { status: closed(row.task) ? "active" : "done" }); }
+      catch (error) { toast(error.message, "error"); }
+      finally { row.busy = false; row.check.removeAttribute("aria-busy"); }
+    });
+    row.check.addEventListener("animationend", () => row.check.classList.remove("pop"));
+    return row;
+  }
+  function updateRow(row, task, isSelected) {
+    row.task = task;
+    const isClosed = closed(task), done = task.status === "done";
+    row.node.classList.toggle("closed", isClosed); row.node.classList.toggle("selected", isSelected);
+    row.main.classList.toggle("selected", isSelected);
+    // The check pops only when a tick is ticked now, never when a done row first appears.
+    if (done && !row.check.classList.contains("on") && row.built) row.check.classList.add("pop");
+    row.check.classList.toggle("on", done);
+    row.check.setAttribute("aria-label", isClosed ? `Reopen ${task.title}` : `Mark ${task.title} complete`);
+    const sig = JSON.stringify([task.title, task.contact, task.project, task.due_date, task.status, task.priority, !!task.proposal]);
+    if (sig !== row.sig) {
+      row.sig = sig;
+      row.title.textContent = task.title;
+      row.meta.textContent = [task.contact, task.project].filter(Boolean).join(" · ") || "Personal follow-up";
+      row.project.replaceChildren(task.project ? el("span", { class: "crm-tag", text: task.project }) : el("span", { class: "meta", text: "—" }));
+      row.due.className = "crm-cell-due" + (overdue(task) && !isClosed ? " late" : ""); row.due.textContent = dueShort(task.due_date);
+      row.status.replaceChildren(pill(task), ...(task.priority === "urgent" || task.priority === "high"
+        ? [el("span", { class: "crm-flag " + task.priority, title: cap(task.priority) + " priority", text: cap(task.priority) })] : []));
+    }
+    row.built = true;
+  }
+
+  function syncList() {
+    const items = data.tasks.filter((task) => matches(task, filter))
+      .sort((a, b) => Number(!!overdue(b)) - Number(!!overdue(a)) || priorities.indexOf(a.priority) - priorities.indexOf(b.priority)
+        || (a.due_date || "9999").localeCompare(b.due_date || "9999"));
+    // Keyboard focus stays where it was, even when its row leaves (a ticked row in "All open").
+    const active = document.activeElement;
+    const focused = [...ui.rows.entries()].find(([, row]) => row.node.contains(active));
+    const focusIndex = focused ? items.findIndex((t) => t.id === focused[0]) : -1;
+    const focusKind = focused && focused[1].check === active ? "check" : "main";
+    const nodes = [];
+    if (contactFilter) {
+      if (!ui.clearButton) ui.clearButton = button("", () => { contactFilter = ""; draw(); }, "quiet");
+      ui.clearButton.textContent = `Clear contact: ${contactFilter}`;
+      nodes.push(ui.clearButton);
+    } else ui.clearButton = null;
+    if (!items.length) {
+      const key = data.tasks.length ? "none" : "start";
+      if (ui.emptyKey !== key || !ui.emptyNode) {
+        ui.emptyKey = key;
+        ui.emptyNode = emptyState({ icon: ICONS.notes, title: data.tasks.length ? "No matching follow-ups" : "Your follow-ups start here",
           hint: data.tasks.length ? "Try another view or add a follow-up." : "Select a connection in Sources and scan it, or add a follow-up yourself.",
-          actionLabel: "Choose sources", onAction: () => { mode = "sources"; draw(); } }));
+          actionLabel: "Choose sources", onAction: () => { showMode("sources"); draw(); } });
       }
-      for (const task of items) {
-        const isClosed = closed(task);
-        const check = el("button", { class: "crm-tick" + (task.status === "done" ? " on" : ""), type: "button",
-          "aria-label": isClosed ? `Reopen ${task.title}` : `Mark ${task.title} complete` }, [icon("check", "crm-tick-mark")]);
-        check.addEventListener("click", async () => {
-          check.disabled = true;
-          try { await mutateTask(task, { status: isClosed ? "active" : "done" }); }
-          catch (error) { toast(error.message, "error"); check.disabled = false; }
-        });
-        const main = el("button", { class: "crm-task" + (selected?.id === task.id ? " selected" : ""), type: "button",
-          onclick: () => { selected = task; editMode = false; draw(); } }, [
-          el("span", { class: "crm-task-title" }, [el("strong", { text: task.title }),
-            el("span", { class: "meta crm-task-meta", text: [task.contact, task.project].filter(Boolean).join(" · ") || "Personal follow-up" })]),
-          el("span", { class: "crm-cell-project" }, task.project ? [el("span", { class: "crm-tag", text: task.project })] : [el("span", { class: "meta", text: "—" })]),
-          el("span", { class: "crm-cell-due" + (overdue(task) && !isClosed ? " late" : ""), text: dueShort(task.due_date) }),
-          el("span", { class: "crm-cell-status" }, [pill(task), task.priority === "urgent" || task.priority === "high"
-            ? el("span", { class: "crm-flag " + task.priority, title: cap(task.priority) + " priority", text: cap(task.priority) }) : ""]),
-        ]);
-        list.append(el("div", { class: "crm-row" + (isClosed ? " closed" : "") + (selected?.id === task.id ? " selected" : "") }, [check, main]));
-      }
+      nodes.push(ui.emptyNode);
     }
-    search.addEventListener("input", () => { query = search.value; fillChips(); fillList(); });
-    for (const [node, setter] of [[priority, (v) => priorityFilter = v], [project, (v) => projectFilter = v], [source, (v) => sourceFilter = v]]) {
-      node.addEventListener("change", () => { setter(node.value); fillChips(); fillList(); });
+    let fresh = 0;
+    for (const task of items) {
+      let row = ui.rows.get(task.id);
+      if (!row) { row = makeRow(task); ui.rows.set(task.id, row); }
+      updateRow(row, task, selected?.id === task.id);
+      // A row arrives the first time it is ever shown; a row seen before just appears.
+      if (!ui.seen.has(task.id)) { ui.seen.add(task.id); arrive(row.node, fresh++); }
+      nodes.push(row.node);
     }
-    fillChips();
-    fillList();
-    refreshList = () => { fillChips(); fillList(); };
-    if (selected) drawDetail(detail, selected);
+    const live = new Set(data.tasks.map((t) => t.id));
+    for (const id of [...ui.rows.keys()]) if (!live.has(id)) { ui.rows.delete(id); ui.seen.delete(id); }
+    placeInOrder(ui.list, nodes);
+    if (focused && !ui.list.contains(document.activeElement)) {
+      const target = ui.rows.get(items[Math.min(Math.max(focusIndex, 0), items.length - 1)]?.id);
+      (target ? target[focusKind] : ui.search).focus({ preventScroll: true });
+    }
+  }
+
+  // The details card: rebuilt only when the selected task (or the edit state) really changed,
+  // and it slides in only when a different task is opened.
+  function syncDetail() {
+    const want = selected ? (selected.id || "new") : null;
+    if (!want) {
+      if (ui.detail.isConnected) { closeChat(); closeChat = () => {}; refreshDetailStatus = () => {}; ui.detail.remove(); ui.layout.classList.add("crm-layout-single"); }
+      shownDetailKey = null; ui.detailSig = "";
+      return;
+    }
+    const sig = JSON.stringify([selected, editMode, agents.length, data.can_connect]);
+    const isNewCard = shownDetailKey !== want || !ui.detail.isConnected;
+    if (!isNewCard && sig === ui.detailSig) return;
+    const scroll = ui.detail.scrollTop, focus = isNewCard ? null : snapshotFocus(ui.detail);
+    if (!ui.detail.isConnected) { ui.layout.append(ui.detail); ui.layout.classList.remove("crm-layout-single"); }
+    closeChat(); closeChat = () => {}; refreshDetailStatus = () => {};
+    ui.detail.replaceChildren();
+    drawDetail(ui.detail, selected);
+    ui.detailSig = sig; shownDetailKey = want;
+    if (isNewCard) {
+      ui.detail.scrollTop = 0;
+      ui.detail.classList.remove("is-arriving"); void ui.detail.offsetWidth; ui.detail.classList.add("is-arriving");
+    } else { ui.detail.scrollTop = scroll; restoreFocus(ui.detail, focus); }
   }
 
   function detailRow(iconName, label, value) {
@@ -280,7 +453,7 @@ export async function render(container) {
 
   function drawDetail(host, task) {
     const isNew = !task.id;
-    const closeButton = el("button", { class: "crm-close", type: "button", "aria-label": "Close details" }, [icon("close")]);
+    const closeButton = el("button", { class: "crm-close rd-press rd-press-round", type: "button", "aria-label": "Close details" }, [icon("close")]);
     closeButton.addEventListener("click", () => { selected = null; editMode = false; draw(); });
     host.append(el("div", { class: "crm-grabber", "aria-hidden": "true" }),
       el("div", { class: "crm-detail-heading" }, [el("p", { class: "crm-eyebrow", text: isNew ? "Add a follow-up" : "Follow-up details" }), closeButton]),
@@ -536,7 +709,7 @@ export async function render(container) {
     close.focus();
   }
 
-  function drawContacts() {
+  function drawContacts(arriving) {
     const contacts = new Map();
     for (const task of data.tasks) {
       if (!task.contact) continue;
@@ -545,11 +718,12 @@ export async function render(container) {
     }
     if (!contacts.size) return content.append(emptyState({ icon: ICONS.notes, title: "No contact history yet", hint: "Contacts appear as you add or scan follow-ups." }));
     const grid = el("div", { class: "crm-contacts" });
+    let place = 0;
     for (const [contact, tasks] of [...contacts].sort(([a], [b]) => a.localeCompare(b))) {
       const open = tasks.filter((t) => !closed(t));
       const initials = contact.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
       const next = open.sort((a, b) => (a.due_date || "9999").localeCompare(b.due_date || "9999"))[0];
-      grid.append(el("div", { class: "crm-contact" }, [
+      const card = el("div", { class: "crm-contact" }, [
         el("div", { class: "crm-contact-top" }, [el("span", { class: "crm-avatar", "aria-hidden": "true", text: initials }),
           el("div", {}, [el("h3", { text: contact }), el("p", { class: "meta", text: [...new Set(tasks.map((t) => t.project).filter(Boolean))].join(", ") || "No project" })])]),
         el("div", { class: "crm-contact-stats" }, [
@@ -557,7 +731,9 @@ export async function render(container) {
           el("span", {}, [el("strong", { text: String(tasks.filter((t) => t.status === "waiting").length) }), " waiting"]),
           el("span", {}, [el("strong", { text: String(tasks.filter((t) => t.status === "done").length) }), " done"])]),
         next ? el("div", { class: "crm-contact-next" }, [el("span", { class: "crm-card-label", text: "Next" }), el("span", { text: next.title }), pill(next)]) : el("p", { class: "meta", text: "Nothing open." }),
-        button("View follow-ups", () => { mode = "tasks"; filter = "all"; contactFilter = contact; selected = null; draw(); }, "crm-ghost")]));
+        button("View follow-ups", () => { showMode("tasks"); filter = "all"; contactFilter = contact; selected = null; draw(); }, "crm-ghost")]);
+      if (arriving) arrive(card, place++);
+      grid.append(card);
     }
     content.append(grid);
   }
@@ -693,7 +869,7 @@ export async function render(container) {
           await api(BASE + "/sources", { method: "POST", body: JSON.stringify({ kind, connection_id, folder: kind === "email" ? folder.value : "INBOX",
             conversations: scope.value.split(",").map((v) => v.trim()).filter(Boolean) }) });
           await load(); toast("Source added", "success");
-        }), el("p", { class: "meta", text: "Connect accounts through Email or Settings > Channels, or add a document to Library, then select it here." })]));
+        }, "primary"), el("p", { class: "meta", text: "Connect accounts through Email or Settings > Channels, or add a document to Library, then select it here." })]));
     } else content.append(el("p", { class: "meta", text: "An administrator manages shared connection access. You can still create and manage your own follow-ups." }));
     for (const source of data.sources) {
       content.append(el("div", { class: "glass card crm-source" }, [el("div", {}, [el("strong", { text: source.label }),
