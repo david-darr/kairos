@@ -1,0 +1,55 @@
+/* The Make a bot look picker (botsLookPicker.js, unit 3b, 2026-11-17): the mock's "Make a bot" board.
+   Loaded by the picker itself through loadBotsCss. Tokens only (--bots-*, --rd-*), no raw colours. */
+
+[data-app-mode="bots"] .blp-root { display: grid; gap: 14px; }
+[data-app-mode="bots"] .blp-preview {
+  display: grid; justify-items: center; align-content: start; gap: 4px; padding: 18px 14px 16px; text-align: center;
+  background: var(--rd-surface, var(--bots-inset)); border: 1px solid var(--rd-line, var(--bots-hairline)); border-radius: var(--rd-r-card, 20px);
+}
+[data-app-mode="bots"] .blp-face { display: grid; place-items: center; }
+/* Every pick pops the preview: 0.9 to 1 on the bouncy spring. */
+[data-app-mode="bots"] .blp-face.is-pop { animation: blp-pop var(--rd-dur-spring-bouncy) var(--rd-spring-bouncy); }
+@keyframes blp-pop { from { transform: scale(.9); } to { transform: scale(1); } }
+[data-app-mode="bots"] .blp-name {
+  max-width: 100%; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: italic 500 34px/1.1 var(--rd-font-title, var(--bots-font-sans)); color: var(--bots-ink);
+}
+[data-app-mode="bots"] .blp-name.is-empty { color: var(--bots-ink-tertiary); }
+[data-app-mode="bots"] .blp-job { max-width: 100%; min-height: 1.4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--bots-text-hint-lg); color: var(--bots-ink-secondary); }
+[data-app-mode="bots"] .blp-shuffle { margin-top: 10px; }
+
+[data-app-mode="bots"] .blp-controls { display: grid; align-content: start; gap: 8px; min-width: 0; }
+[data-app-mode="bots"] .blp-label { margin: 8px 0 0 4px; font: 500 var(--bots-text-hint) / 1.2 var(--bots-font-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--bots-ink-secondary); }
+[data-app-mode="bots"] .blp-label:first-child { margin-top: 0; }
+
+/* The six pastels: round swatches, a gold ring on the chosen one that springs in on snappy. */
+[data-app-mode="bots"] .blp-color { display: flex; flex-wrap: wrap; gap: 10px; padding: 2px 4px 4px; }
+[data-app-mode="bots"] .blp-swatch {
+  width: 40px; height: 40px; padding: 0; background: var(--swatch); border: 0; border-radius: 50%; cursor: pointer;
+  box-shadow: 0 0 0 3px var(--bots-panel); --rd-press: .88;
+  transition: box-shadow var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+}
+[data-app-mode="bots"] .blp-swatch[aria-checked="true"] { box-shadow: 0 0 0 3px var(--bots-panel), 0 0 0 5px var(--rd-gold); }
+[data-app-mode="bots"] .blp-swatch:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 5px; }
+
+/* Shapes and accessories as tiles; the chosen one is ringed in gold, "New" sits top left (never over the point). */
+[data-app-mode="bots"] .blp-shape, [data-app-mode="bots"] .blp-acc { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+[data-app-mode="bots"] .blp-tile {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 4px 8px; cursor: pointer;
+  font: 400 var(--bots-text-hint-lg) / 1.2 var(--bots-font-sans); color: var(--bots-ink-secondary);
+  background: var(--rd-surface, var(--bots-inset)); border: 1px solid var(--rd-line, var(--bots-hairline)); border-radius: 16px; --rd-press: .94;
+  transition: background-color 160ms, box-shadow var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+}
+[data-app-mode="bots"] .blp-tile:hover { background: var(--bots-raised-hover, var(--rd-surface-2)); }
+[data-app-mode="bots"] .blp-tile[aria-checked="true"] { background: var(--rd-surface-2, var(--bots-inset)); color: var(--bots-ink); box-shadow: inset 0 0 0 2px var(--rd-gold); }
+[data-app-mode="bots"] .blp-tile:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }
+[data-app-mode="bots"] .blp-tile img { display: block; width: 56px; height: 56px; pointer-events: none; }
+[data-app-mode="bots"] .blp-new {
+  position: absolute; top: 5px; left: 5px; padding: 1px 5px; border-radius: 6px; font-style: normal; font-size: 9.5px; font-weight: 600; letter-spacing: .06em; line-height: 1.4;
+  background: color-mix(in srgb, var(--rd-gold) 20%, transparent); color: var(--rd-gold-deep);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-app-mode="bots"] .blp-face.is-pop { animation: none; }
+  [data-app-mode="bots"] :is(.blp-swatch, .blp-tile) { transition: none; }
+}

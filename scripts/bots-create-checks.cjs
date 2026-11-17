@@ -92,7 +92,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     assert.equal(await js("document.querySelector('.bots-create-dialog .modal-header').textContent.includes('New bot')"), true);
     assert.ok(await js("document.querySelector('.bots-create-dialog.simple input[aria-label=Name]').value.length > 0"), 'the name starts as a free suggestion');
     assert.equal(await js("document.activeElement === document.querySelector('.bots-create-dialog.simple input[aria-label=Name]')"), true, 'the name has focus');
-    assert.equal(await js("document.querySelectorAll('.bots-create-dialog.simple .bots-swatch').length"), 6, 'six Kip colours');
+    assert.equal(await js("document.querySelectorAll('.bots-create-dialog.simple .blp-swatch').length"), 6, 'six Kip colours');
     assert.equal(await js("getComputedStyle(document.querySelector('.bots-create-dialog.simple')).borderTopLeftRadius"), '20px', 'the dialog takes the Bots corner radius (2026-11-17: the shared 20px card radius, was 14px)');
     assert.ok((await js("getComputedStyle(document.querySelector('.bots-create-dialog.simple')).fontFamily")).includes('Geist'), 'and the Bots font');
     assert.equal(await js("document.querySelector('.bots-create-dialog.simple .bots-btn.primary').disabled"), false, 'a suggested name is enough to create');
@@ -103,8 +103,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     assert.match(await text('.bots-create-dialog.simple .bots-validity'), /already exists/, 'a taken name (any case) is refused before sending');
     await fill('.bots-create-dialog.simple input[aria-label=Name]', 'Fennel Test');
     await fill('.bots-create-dialog.simple input[aria-label=Job]', 'Keeps the reading list');
-    await click('.bots-create-dialog.simple .bots-swatch[data-color="b5c7a5"]');
-    assert.equal(await js("document.querySelector('.bots-create-dialog.simple .bots-swatch[aria-checked=true]').dataset.color"), 'b5c7a5');
+    await click('.bots-create-dialog.simple .blp-swatch[data-color="b5c7a5"]');
+    assert.equal(await js("document.querySelector('.bots-create-dialog.simple .blp-swatch[aria-checked=true]').dataset.color"), 'b5c7a5');
     await capture('bots-create-simple');
     await click('.bots-create-dialog.simple .bots-btn.primary');
     const made = await waitWrite(start, '/api/agents/configured', 'POST');
@@ -399,7 +399,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     const heroPatch = await waitWrite(start, '/api/agents/a1', 'PATCH');
     assert.deepEqual(JSON.parse(heroPatch.body), { role: 'Watches postings and replies' });
     await click('#bots-u4-host .bots-hero-edit');
-    await waitFor("!!document.querySelector('#bots-u4-host .bots-popover .agent-avatar-picker')");
+    await waitFor("!!document.querySelector('#bots-u4-host .bots-popover .blp-root')");
     await key('Escape', '#bots-u4-host .bots-popover button');
     await waitFor("!document.querySelector('#bots-u4-host .bots-popover')");
 
