@@ -93,10 +93,8 @@
 .kairos-redesign .set-group > * + .set-row,
 .kairos-redesign .set-group > .set-row + *,
 .kairos-redesign .set-row-actions,
-.kairos-redesign .set-group-toolbar,
 .kairos-redesign .set-group > details.disclosure-panel + *,
 .kairos-redesign .set-group > * + details.disclosure-panel { border-top-color: var(--rds-divider); }
-.kairos-redesign .set-group-toolbar { border-bottom-color: var(--rds-divider); }
 .kairos-redesign .set-row-title { font-size: 14px; color: var(--rd-ink); }
 .kairos-redesign .set-row-description { font-size: 12px; color: var(--rd-ink-faint); }
 .kairos-redesign .set-row.is-link:hover { background: rgba(var(--ink-rgb), .035); }
@@ -249,6 +247,9 @@
   .kairos-redesign .settings-mobile-page .set-switch { position: relative; }
   .kairos-redesign .settings-mobile-page .set-switch::before { content: ""; position: absolute; inset: -9px -4px; }
   .kairos-redesign .settings-mobile-page .settings-titlebar-btn { min-width: 44px; min-height: 44px; }
+  /* A catalog server's Documentation link: the text stays, the tap area is 44px tall. */
+  .kairos-redesign .settings-mobile-page .mcp-catalog-row a.bots-row-hint { position: relative; }
+  .kairos-redesign .settings-mobile-page .mcp-catalog-row a.bots-row-hint::before { content: ""; position: absolute; inset: -13px 0; }
 }
 @media (max-width: 768px) {
   /* Base-color swatches: the drawn circle stays, the hit area grows. */
@@ -302,6 +303,8 @@
 .kairos-redesign .appearance-preview-copy strong { font-size: 28px; font-weight: 600; }
 .kairos-redesign .appearance-preview-badge { top: 16px; right: 16px; border-radius: 999px; border: 0; padding: 4px 10px; font-size: 11px; background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
 .kairos-redesign .appearance-modes { grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); margin: 0; gap: 12px; }
+/* Night's card: the night ground with the gold point (kairos-theme.css). */
+.kairos-redesign .appearance-mode-art.art-night { background: radial-gradient(circle at 78% 30%, var(--k-night-gold) 0 7px, transparent 8px), radial-gradient(120% 90% at 85% 0%, var(--k-night-glow), var(--k-night-ground) 70%); }
 .kairos-redesign .appearance-panel :is(.appearance-mode, .appearance-chat-style) { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border-radius: 20px; padding: 10px; height: 150px; text-align: center; background: var(--rd-surface-solid); }
 /* Choice cards sit in aligned grids: a staggered rise would leave each row's cards at different heights while it plays. */
 .kairos-redesign .appearance-panel .rd-stagger > :is(.appearance-mode, .appearance-chat-style, .appearance-effect-choice, .appearance-halftone-card) { animation: none; }

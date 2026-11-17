@@ -19,8 +19,10 @@
    corners again, as before the 2026-10-12 mobile redesign floated them as
    rounded cards (David, 2026-10-14). The buttons, pills and controls inside
    keep their newer shapes; only these two containers went back. */
+/* The side margin every tab shares (Home included, redesign-home.css). */
+:root { --view-pad-x: 32px; }
 @media (min-width: 769px) {
-  .view { padding: 28px 32px 36px; }
+  .view { padding: 28px var(--view-pad-x) 36px; }
   .view.chat-layout, .view.forge-shell-view { padding: 0; }
 }
 .nav-item { border-radius: 14px; margin-bottom: 3px; }

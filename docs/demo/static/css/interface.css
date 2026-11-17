@@ -19,8 +19,10 @@
    corners again, as before the 2026-10-12 mobile redesign floated them as
    rounded cards (David, 2026-10-14). The buttons, pills and controls inside
    keep their newer shapes; only these two containers went back. */
+/* The side margin every tab shares (Home included, redesign-home.css). */
+:root { --view-pad-x: 32px; }
 @media (min-width: 769px) {
-  .view { padding: 28px 32px 36px; }
+  .view { padding: 28px var(--view-pad-x) 36px; }
   .view.chat-layout, .view.forge-shell-view { padding: 0; }
 }
 .nav-item { border-radius: 14px; margin-bottom: 3px; }
@@ -500,7 +502,8 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
   /* Scroll remains available by touch, mouse wheel and keyboard. */
   *, *::before, *::after { scrollbar-width: none; }
   *::-webkit-scrollbar { display: none; width: 0; height: 0; }
-  #chat-messages { scrollbar-width: thin; }
+  /* auto (not thin): any scrollbar-width other than auto turns ::-webkit-scrollbar off. */
+  #chat-messages { scrollbar-width: auto; }
   #chat-messages::-webkit-scrollbar { display: block; width: 4px; height: 4px; }
   #chat-main { padding-top: var(--mobile-safe-top); }
   .chat-layout.view { overflow: hidden; }
@@ -582,11 +585,10 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
 .agent-profile-section[open] .agent-profile-chevron { transform: rotate(90deg); }
 .agent-profile-section-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-profile-section-body > .btn { align-self: flex-end; margin: 12px 14px; }
-.agent-profile-section-body > :not(.set-row):not(.btn):not(.agent-avatar-picker) { padding: 12px 16px; }
+.agent-profile-section-body > :not(.set-row):not(.btn) { padding: 12px 16px; }
 .agent-profile-details > .btn { align-self: flex-start; }
 .agent-profile-details > .btn.primary { align-self: flex-end; }
 .agent-profile-details .set-section { margin-bottom: 4px; }
-.agent-profile-details .set-group > .agent-avatar-picker { border: 0; border-radius: 0; box-shadow: none; }
 .agent-profile-identity { border: 0; border-radius: 0; box-shadow: none; }
 /* 2026-10-14: keep the shared model picker's controls and poll semantics;
    only arrange its existing labels as the Settings kit's paired rows. */
@@ -705,7 +707,6 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
   background: var(--ui-surface); box-shadow: var(--ui-shadow); color: var(--text); transition: transform .18s ease, box-shadow .18s ease; }
 .agents-view .agent-tile:hover { transform: translateY(-2px); box-shadow: 0 13px 29px rgba(var(--shade-rgb), .12); }
 .agents-view .agent-tile:focus-visible, .agents-view .agent-tab:focus-visible,
-.agent-avatar-picker :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 .agents-view .agent-tile-head { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .agents-view .agent-tile-name { width: 100%; }
 .agents-view .agent-tile-name .title { font-size: 19px; line-height: 1.25; }
@@ -754,34 +755,10 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
 .agents-view .agent-assignment-card > div { flex: 1; }
 .agent-profile-sheet:not([hidden]) { width: min(560px, 50vw); }
 .agent-profile-sheet .agent-profile-titlebar .agent-dot-avatar { width: 80px !important; height: 80px !important; }
-.agent-avatar-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px;
-  border: 1px solid var(--ui-line); border-radius: 20px; background: var(--ui-surface); }
-.agent-avatar-picker-preview { display: flex; justify-content: center; align-items: center; min-height: 184px;
-  border-radius: 16px; background: var(--ui-wash); }
-.agent-avatar-picker-controls { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.agent-avatar-choice h4 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--text-dim); }
-.agent-avatar-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 7px; }
-.agent-avatar-options-color { display: flex; flex-wrap: wrap; }
-.agent-avatar-options-finish { display: flex; flex-wrap: wrap; }
-.agent-avatar-picker .agent-avatar-option { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-  min-width: 0; min-height: 68px; padding: 5px; border: 1px solid var(--ui-line); border-radius: 12px;
-  background: var(--ui-wash); color: var(--text-dim); font: inherit; font-size: 10px; cursor: pointer; text-transform: capitalize; }
-.agent-avatar-picker .agent-avatar-option img { width: 42px; height: 42px; }
-.agent-avatar-picker .agent-avatar-option[aria-checked="true"] { border: 2px solid var(--accent); color: var(--text); background: var(--ui-surface); }
-.agent-avatar-picker .agent-avatar-swatch { width: 44px; min-height: 44px; height: 44px; padding: 0; border-radius: 50%; background: var(--swatch); color: var(--text); font-size: 22px; }
-/* A swatch is also an option; keep its own colour when chosen, or the option rule above paints it over. */
-.agent-avatar-picker .agent-avatar-swatch[aria-checked="true"] { background: var(--swatch); border: 0; box-shadow: 0 0 0 2px var(--ui-surface), 0 0 0 4px var(--accent); }
-.agent-avatar-picker .segmented-tabs .segmented-tab { flex: 1; min-height: 44px; border-radius: var(--ui-control); }
-.agent-avatar-picker .agent-avatar-custom-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-/* 2026-10-14: interface.css's base .btn wins by load order; scope the picker action here. */
-.agent-avatar-picker-controls .agent-avatar-shuffle.btn { min-height: 40px; align-self: flex-start; border-color: var(--ui-line); }
 .agent-create-dialog .agent-create-identity-grid { grid-template-columns: minmax(0, 1fr) minmax(260px, 1fr); }
-.agent-create-dialog .agent-avatar-picker { grid-template-columns: 1fr; }
-.agent-create-dialog .agent-avatar-picker-preview { justify-content: center; }
 @media (max-width: 700px) {
   .agents-view .agent-back { margin-left: 44px; }
   .agents-view .agent-inbox-actions .btn, .agents-view .agent-inbox-compose .btn,
-  .agent-avatar-picker-controls .agent-avatar-shuffle.btn,
   .agent-create-dialog .agent-create-nav button { min-height: 44px; }
   .agent-profile-sheet .agent-profile-tab { min-height: 44px; }
   .agents-view .agent-header { align-items: flex-start; }
@@ -791,10 +768,8 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
   .agents-view .agent-inbox-actions { grid-column: 1; grid-row: auto; justify-content: flex-start; }
   .agent-profile-sheet:not([hidden]) { width: 100vw; }
   .agent-create-dialog .agent-create-identity-grid { grid-template-columns: minmax(0, 1fr); }
-  .agent-avatar-picker { grid-template-columns: minmax(0, 1fr); }
-  .agent-avatar-picker-controls { display: flex; }
 }
-@media (prefers-reduced-motion: reduce) { .agents-view .agent-tile, .agent-avatar-picker * { transition: none !important; animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .agents-view .agent-tile { transition: none !important; animation: none !important; } }
 
 /* Setup changes in a bot's profile History, each with its Undo (2026-10-14). */
 .agent-profile-subhead { margin: 14px 0 6px; font-size: 13px; font-weight: 600; }

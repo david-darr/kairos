@@ -62,10 +62,12 @@
 [data-app-mode="bots"] .bots-dialog .bots-card + .bots-card, [data-app-mode="bots"] .bots-create-section > .bots-card { margin-bottom: 16px; }
 [data-app-mode="bots"] .bots-dialog .bots-row > .custom-select, [data-app-mode="bots"] .bots-dialog .bots-row > select { flex: none; min-width: 160px; }
 
-/* -- Simple: a face, six colours, a shuffle -- */
-[data-app-mode="bots"] .bots-look { display: flex; align-items: center; gap: 16px; padding: 14px; }
-[data-app-mode="bots"] .bots-look-face { flex: none; display: grid; place-items: center; width: 96px; height: 96px; background: var(--bots-inset); border-radius: var(--bots-radius-card); }
-[data-app-mode="bots"] .bots-look-side { flex: 1; min-width: 0; display: grid; gap: 10px; justify-items: start; }
+/* -- Simple: the "Make a bot" board (2026-11-17). The live preview on the left, fields and look controls
+   on the right (botsLookPicker.js, bots-look-picker.css); the dialog is wider than the old 480px one. -- */
+[data-app-mode="bots"] .modal-backdrop > .panel-dialog.bots-create-dialog.simple { width: min(880px, calc(100vw - 32px)); max-width: 880px; }
+[data-app-mode="bots"] .bots-create-simple { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px; align-items: start; }
+[data-app-mode="bots"] .bots-create-simple-form { display: grid; gap: 12px; min-width: 0; }
+[data-app-mode="bots"] .bots-create-simple-form > .bots-hint { margin: 4px 0 0; }
 [data-app-mode="bots"] .bots-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
 [data-app-mode="bots"] .bots-swatch {
   width: 28px; height: 28px; padding: 0; background: var(--swatch); border: 0; border-radius: 50%; cursor: pointer;
@@ -93,7 +95,7 @@
   [data-app-mode="bots"] .bots-create-nav { position: sticky; z-index: 1; top: 0; flex-direction: row; overflow-x: auto; margin-bottom: 12px; background: var(--bots-panel); }
   [data-app-mode="bots"] .bots-create-nav button { flex: none; min-height: 44px; }
   [data-app-mode="bots"] .bots-create-nav button.active { box-shadow: inset 0 -3px 0 var(--bots-accent); }
-  [data-app-mode="bots"] .bots-look { flex-direction: column; align-items: flex-start; }
+  [data-app-mode="bots"] .bots-create-simple { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* -- Starting role, routines -- */

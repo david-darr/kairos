@@ -5,7 +5,10 @@
    Widths follow OMB: Inbox 380, Notifications 300, Activity 400, Inspector
    min(460px, 45vw). A phone gets an 85 dvh sheet from the bottom. */
 
-[data-app-mode="bots"] .bots-attn-scrim { position: fixed; inset: 0; z-index: 44; background: var(--scrim); }
+[data-app-mode="bots"] .bots-attn-scrim { position: fixed; inset: 0; z-index: 44; background: var(--scrim); animation: bots-fade-in var(--bots-dur-pop) var(--bots-ease); }
+/* 2026-11-17: exits. botsAttentionHost.js sets data-closing, waits --bots-dur-exit, then hides. */
+[data-app-mode="bots"] .bots-attn-scrim[data-closing] { animation: bots-fade-out var(--bots-dur-exit) var(--rd-gentle) forwards; pointer-events: none; }
+[data-app-mode="bots"] .bots-attn[data-closing] { animation: bots-attn-out var(--bots-dur-exit) var(--rd-gentle) forwards; pointer-events: none; }
 [data-app-mode="bots"] .bots-attn-scrim[hidden], [data-app-mode="bots"] .bots-attn[hidden] { display: none; }
 
 [data-app-mode="bots"] .bots-attn {
@@ -14,7 +17,7 @@
   display: flex; flex-direction: column; min-height: 0;
   background: var(--bots-panel); color: var(--bots-ink); font: 400 var(--bots-text-row)/1.4 var(--bots-font-sans);
   border-left: 1px solid var(--bots-hairline); box-shadow: var(--bots-shadow-float);
-  animation: bots-attn-in var(--bots-dur-panel) var(--bots-ease);
+  animation: bots-attn-in var(--bots-dur-panel) var(--bots-ease-sheet);
 }
 [data-app-mode="bots"] .bots-attn[data-panel="notifications"] { --bots-attn-w: 300px; }
 [data-app-mode="bots"] .bots-attn[data-panel="activity"] { --bots-attn-w: 400px; }
@@ -22,6 +25,8 @@
 /* Beside the page, not over it, on a wide desktop: the scrim is only for phones. */
 @media (min-width: 768px) { [data-app-mode="bots"] .bots-attn-scrim { background: transparent; } }
 @keyframes bots-attn-in { from { transform: translateX(16px); opacity: 0; } }
+@keyframes bots-attn-out { to { transform: translateX(16px); opacity: 0; } }
+@keyframes bots-fade-out { to { opacity: 0; } }
 
 [data-app-mode="bots"] .bots-attn-head {
   flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -101,14 +106,16 @@
 @media (max-width: 767px) {
   [data-app-mode="bots"] .bots-attn {
     top: auto; left: 0; right: 0; width: 100%; height: 85dvh; max-height: 85dvh; padding-bottom: env(safe-area-inset-bottom);
-    border-left: 0; border-top: 1px solid var(--bots-hairline); border-radius: 20px 20px 0 0; animation: bots-attn-up var(--bots-dur-sheet) var(--bots-ease);
+    border-left: 0; border-top: 1px solid var(--bots-hairline); border-radius: 20px 20px 0 0; animation: bots-attn-up var(--bots-dur-sheet) var(--bots-ease-sheet);
   }
+  [data-app-mode="bots"] .bots-attn[data-closing] { animation: bots-attn-down var(--bots-dur-exit) var(--rd-gentle) forwards; }
   [data-app-mode="bots"] .bots-attn[data-panel] { --bots-attn-w: 100%; }
   [data-app-mode="bots"] .bots-attn-row, [data-app-mode="bots"] .bots-attn-pin { min-height: 44px; }
 }
 @keyframes bots-attn-up { from { transform: translateY(24px); opacity: 0; } }
+@keyframes bots-attn-down { to { transform: translateY(16px); opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-app-mode="bots"] .bots-attn { animation: none; }
+  [data-app-mode="bots"] .bots-attn, [data-app-mode="bots"] .bots-attn-scrim { animation: none; }
   [data-app-mode="bots"] .bots-attn-row { transition: none; }
 }

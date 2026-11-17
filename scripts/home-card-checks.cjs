@@ -67,7 +67,7 @@ module.exports = async ({js, win, waitFor, capture, navigate, demoState, delay})
   await navigate('home'); await waitFor("!!document.querySelector('[data-provider=claude] .rd-usage-note')");
   assert.ok(await js("document.querySelector('[data-provider=claude] .rd-usage-note').textContent.includes('Sign in') && document.querySelector('[data-provider=claude] .rd-usage-note').textContent.includes('Long authentication diagnostics')"),'Authentication details are available without filling the card');
   assert.equal(await js("document.querySelector('[data-provider=codex] [role=meter]').getAttribute('aria-valuenow')"),'0.1');
-  assert.ok(await js("document.querySelector('[data-provider=codex]').textContent.includes('0.1%') && document.querySelector('[data-provider=codex]').textContent.includes('Updated 1h ago')"),'Tiny usage and stale readings stay honest');
+  assert.ok(await js("document.querySelector('[data-provider=codex]').textContent.includes('0.1%') && [...document.querySelectorAll('[data-provider=codex] .rd-usage-window')].some(w => w.title.includes('Updated 1h ago'))"),'Tiny usage and stale readings stay honest (the age is in the meter tooltip)');
   delete demoState.quotas;
   demoState.empty=true;
   await navigate('home');
