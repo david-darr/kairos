@@ -44,7 +44,7 @@ METHOD = ("How you work: first understand the goal and what done looks like. For
 
 
 def _original_identity_block(agent: dict, memory: str, chat: bool = False, team: bool = False,
-                             session_id: Optional[str] = None) -> str:
+                             session_id: Optional[str] = None, unattended: bool = False) -> str:
     """identity_block as it stands since the working-prompt rewrite (2026-11-17): the F8 split's golden, with the
     "How you work" method and the approval-level rule (a default bot works at Full) written out as literal text.
     The golden test compares to this."""
@@ -65,7 +65,14 @@ def _original_identity_block(agent: dict, memory: str, chat: bool = False, team:
         lines.append("Use agent_remember to keep anything you will need on later runs; use agent_ask when you "
                      "need a decision from the person. You work at the Full level. Authorized actions go ahead "
                      "without asking, so take care with anything that sends, deletes or spends, and report what "
-                     "you did.]")
+                     "you did. One exception: once you have read outside content such as an email or a web page, "
+                     "sending email, posting to a room, handing work to a bot outside your team and a few other "
+                     "steps ask first, even here."
+                     + (" Nobody is here to answer while you run on your own, so a step that asks may not run. Do "
+                        "the parts that go ahead, do not work around a refusal, and say in your report what is "
+                        "waiting for the person." if unattended else
+                        " Say what you want to do and why when something asks, and do not work around a refusal.")
+                     + "]")
     block = "\n".join(lines)
     today = datetime.now().date()
     memory = "".join(line for line in memory.splitlines(keepends=True)
@@ -669,7 +676,7 @@ class IdentityBlockGoldenTests(BotTestCase):
         bot = self.make("Scout", role="Job", soul="Soul.")
         agent_service.remember(bot["id"], "Preferences", "remote roles only")
         prompt = agent_service.run_prompt(bot, "do the thing")
-        self.assertTrue(prompt.startswith(_original_identity_block(bot, "")))
+        self.assertTrue(prompt.startswith(_original_identity_block(bot, "", unattended=True)))
         # The notes arrive once, as the notebook a chat reads, not twice.
         self.assertEqual(prompt.count("remote roles only"), 1)
         self.assertNotIn("<agent_notes>", prompt)

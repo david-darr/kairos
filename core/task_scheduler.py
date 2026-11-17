@@ -119,7 +119,8 @@ async def complete(brain, prompt: str, task: dict, surface: str) -> str:
     # timeline (roadmap phase 8).
     task_service.note_run(task.get("id"), context.run_id)
     scope = getattr(prompt, "scope", None)   # a bot's run prompt (agent_service.run_prompt) carries its scope
-    outside = _prepare_taint(brain, prompt) if scope else False
+    # Outside content the caller marked before the run (a routine's findings, another bot's result, a card's context).
+    outside = bool(getattr(brain, "pending_reference_taint", False)) if scope else False
     status, outcome = "failed", None
     try:
         outcome = await runs.complete(brain, prompt, context, tally=tally)
@@ -146,31 +147,33 @@ async def complete(brain, prompt: str, task: dict, surface: str) -> str:
     return outcome.text
 
 
-def _prepare_taint(brain, prompt) -> bool:
-    """A bot's run reads its resources the way a chat turn does, so the turn carries the same taint (skills and
-    imported text are data). Returns whether the caller had already marked outside content on the run."""
-    already = bool(getattr(brain, "pending_reference_taint", False))
-    if prompt.taint and not already and hasattr(brain, "pending_reference_taint"):
-        brain.pending_reference_taint = prompt.taint
-    return already
+def turn_taint_sources(brain) -> Optional[list]:
+    """The outside-content marks of the brain's last turn, or None when the brain does not report them. A caller
+    that needs to know the turn was clean must treat None as not clean."""
+    taint = getattr(brain, "turn_taint", None)
+    if taint is not None and hasattr(taint, "sources"):
+        return list(taint.sources)
+    reported = getattr(brain, "last_turn_taint_sources", None)
+    return None if reported is None else list(reported)
 
 
 def _finish_bot_turn(brain, prompt, task: dict, surface: str, context, tally, status: str, outcome,
                      outside: bool) -> None:
     """The notebook's part after a bot's unattended run, however it ended (memory capture, skill counter;
-    services/bot_turn_context.py background_done). Never raises into the run."""
+    services/bot_turn_context.py background_done). Never raises into the run.
+
+    The run counts as the person's own work only when the person wrote it (the record says so: task["authored_by"]),
+    it is a routine, goal or card (not a bot's result coming back), and nothing from outside reached it. A brain
+    that cannot say what its turn read is treated as having read outside content."""
     try:
         from services import bot_turn_context
-        marks = getattr(getattr(brain, "turn_taint", None), "sources", None) or []
-        # The run's own resources (skills) taint every turn; only content from outside counts here.
-        outside = outside or any(source not in prompt.taint_sources for source in marks)
-        authored = surface in ("goal", "card")
-        if surface == "card":
-            from services.agent_handoff import delegated_by_bot
-            authored = not delegated_by_bot(task)
-        bot_turn_context.background_done(prompt.scope, run_id=context.run_id, status=status, work=prompt.work,
+        sources = turn_taint_sources(brain)
+        clean = not outside and sources == []
+        authored = surface in ("goal", "card") and task.get("authored_by") == "person"
+        bot_turn_context.background_done(prompt.scope, run_id=context.run_id, status=status,
+                                         work=str(task.get("prompt") or ""),
                                          reply=outcome.text if outcome is not None else "",
-                                         tool_calls=tally.tool_calls, owner_authored=authored, tainted=outside)
+                                         tool_calls=tally.tool_calls, owner_authored=authored, tainted=not clean)
     except Exception:
         logger.exception("the notebook's bookkeeping after run %s failed", context.run_id)
 
@@ -435,6 +438,9 @@ async def _run_goal(task: dict, agent: dict) -> None:
 
 
 async def _run_task_tagged(task: dict, source: str) -> None:
+    if task.get("agent_id"):
+        # The bot's resource context for this run is read off the event loop (the notebook is hashed); run_prompt takes it.
+        await asyncio.to_thread(agent_service.prefetch_context, task["agent_id"])
     if task.get("schedule_kind") == "card":
         await task_service.landed()  # the card's claim is on disk before its work starts
         await _run_card(task)

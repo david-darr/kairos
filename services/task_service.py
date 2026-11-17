@@ -198,6 +198,7 @@ class TaskService:
         origin_session_id: Optional[str] = None,
         owner_user: Optional[str] = None,
         routine: Optional[dict] = None,
+        authored_by: Optional[str] = None,
     ) -> dict:
         if routine is not None:
             # A routine's schedule is already validated and normalized by
@@ -301,6 +302,11 @@ class TaskService:
             task["origin_session_id"] = origin_session_id
         if owner_user is not None:
             task["owner_user"] = owner_user
+        # Who wrote the work: "person" only from a path the person used themselves (the tasks API, the bot's
+        # Goals and Cards tabs, the routine form). Anything else, and every record made before this field, is not
+        # the person's own words (services/bot_turn_context.py background_done reads it).
+        if authored_by is not None:
+            task["authored_by"] = authored_by
         if routine is not None:
             task["routine"] = {k: v for k, v in routine.items() if k != "next_run_at"}
         self._tasks[task_id] = task

@@ -155,7 +155,7 @@ async def create_task(body: CreateTaskRequest, user: str = Depends(require_user)
             body.name, body.prompt, body.schedule_kind, body.run_at, body.interval_seconds,
             deliver_to_channel=body.deliver_to_channel, run_time=body.run_time,
             depends_on=body.depends_on, status=body.status, endpoint_id=body.endpoint_id,
-            time_zone=body.time_zone, weekdays=body.weekdays, owner_user=user,
+            time_zone=body.time_zone, weekdays=body.weekdays, owner_user=user, authored_by="person",
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

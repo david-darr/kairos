@@ -417,7 +417,7 @@ def _legacy_task_args(config: dict) -> dict:
 
 
 def create(owner: str, bot_id: str, spec: dict, *, application_id: Optional[str] = None,
-           origin_session_id: Optional[str] = None) -> dict:
+           origin_session_id: Optional[str] = None, authored_by: Optional[str] = None) -> dict:
     """A new routine. `spec` is already normalized (normalize_config)."""
     from services.agent_service import agent_service
     if agent_service.get(bot_id) is None:
@@ -453,7 +453,7 @@ def create(owner: str, bot_id: str, spec: dict, *, application_id: Optional[str]
                 config["name"], config["prompt"], legacy["schedule_kind"], run_at=legacy["run_at"],
                 interval_seconds=legacy["interval_seconds"], run_time=legacy["run_time"], agent_id=bot_id,
                 report_when=config["report_when"], enabled=config["enabled"], owner_user=owner,
-                origin_session_id=origin_session_id, routine=routine,
+                origin_session_id=origin_session_id, routine=routine, authored_by=authored_by,
                 time_zone=config["schedule"].get("time_zone"), weekdays=config["schedule"].get("weekdays"))
         except ValueError as error:
             raise RoutineError(str(error))
@@ -470,9 +470,12 @@ def _reset_for(schedule: dict) -> Optional[float]:
     return bot_limit_resets.reset_time(schedule.get("endpoint_id"))
 
 
-def create_for_owner(owner: str, bot_id: str, raw: dict, origin_session_id: Optional[str] = None) -> dict:
+def create_for_owner(owner: str, bot_id: str, raw: dict, origin_session_id: Optional[str] = None,
+                     authored_by: Optional[str] = None) -> dict:
+    """authored_by="person" only from the person's own routine form; every other caller (Kip, setup, imports)
+    leaves it off, and the routine's words are then not treated as the person's."""
     spec = normalize_config(raw, owner=owner, bot_id=bot_id)
-    return view(create(owner, bot_id, spec, origin_session_id=origin_session_id))
+    return view(create(owner, bot_id, spec, origin_session_id=origin_session_id, authored_by=authored_by))
 
 
 def _writable(owner: str, is_admin: bool, routine_id: str, expected_revision: Optional[str]) -> dict:
@@ -872,6 +875,7 @@ class AutomationBackend:
             except RoutineError as error:
                 self._refuse(error)
             _apply(task, changes)
+            task["authored_by"] = "bot"   # a bot changed what it says, so it is no longer only the person's words
             task["routine"].setdefault("status", {})["last_application_id"] = application_id
             task_service._save_tasks()
             return task

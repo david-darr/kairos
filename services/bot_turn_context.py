@@ -518,7 +518,10 @@ def prepare(scope: dict, message: str, *, kind: str = "chat", just_created: bool
     if send:
         parts.extend(sections)
         prepared.resources_sent = True
-        if taint:
+        # A chat marks its turn tainted because it carries skills and recalled text. An unattended run does not: that
+        # taint would send every email or room post of a bot with one skill to a person who is not there. Reading
+        # a skill in the run still marks it (bot_skills.read_reviewed), as in chat.
+        if taint and kind == "chat":
             prepared.taint_sources = list(dict.fromkeys(taint))
             prepared.taint = ", ".join(prepared.taint_sources)
     if kind == "chat" and memory_on and message.strip():
@@ -600,11 +603,14 @@ def background_done(scope: Optional[dict], *, run_id: Optional[str] = None, stat
     for it what a chat turn does, with the owner-only rules kept:
 
     - direct notebook changes are journaled, also after a stop or a failure;
-    - memory capture is handed the run only when it finished, the work was written by the owner (not another
-      bot, not a routine's fenced findings) and nothing from outside (a web page, an email, another bot's result)
-      reached the run. Capture then reads the owner's own words in the work, exactly as it does in a chat;
-    - the skill-review counter counts the run's finished tool steps, as it does for chat, with the run's text as
-      the review's transcript.
+    - memory capture is handed the run only when it finished, the person wrote the work (owner_authored: the
+      record says so, a bot's routine, delegated card or another bot's result never does) and nothing from outside
+      (a web page, an email, another bot's result) reached the run, with the brain's own report of what its turn
+      read. `work` is the person's instruction text only, never the composed prompt. Capture then reads the
+      owner's own words, exactly as it does in a chat;
+    - the skill-review counter counts the run's finished tool steps under the same gate, with that instruction and
+      the reply as the review's transcript. Its proposals are only ever staged for the person, never applied by
+      themselves, at any level (services/bot_skill_review.py).
     Never raises into the run."""
     if not scope or not scope.get("bot_id"):
         return
@@ -625,7 +631,7 @@ def background_done(scope: Optional[dict], *, run_id: Optional[str] = None, stat
                                         reply_text=reply, now=now)
         except Exception:
             logger.exception("capture could not note a background run of bot %s", bot_id)
-    if tool_calls:
+    if tool_calls and owner_authored and not tainted:
         try:
             from importlib import import_module
             bot_skills = import_module("services.bot_skills")

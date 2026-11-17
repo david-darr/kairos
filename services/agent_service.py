@@ -38,6 +38,7 @@ from core.constants import DATA_DIR
 from services import bot_memory, bot_memory_entries, bot_memory_store, bot_record
 
 logger = logging.getLogger(__name__)
+PREFETCH_SECONDS = 600   # how long a prefetched background context may wait for its run_prompt
 
 # Overrides a test can point at its own files; otherwise each account has its own bots (Multi-Account
 # group 4): agents.json and agents/ in the account folder.
@@ -320,6 +321,7 @@ class AgentService:
         # an agent's card and goal can overlap, so its identity cannot be a
         # shared slot. No run context means an ordinary, unattached chat item.
         self._current = _CURRENT_WORK
+        self._prefetched: dict = {}   # agent id -> (when, owner, Prepared): see prefetch_context
         # The app runs one scheduler process (Agents 2.0, 2026-10-13).
         # Holds are process-local so a crash cannot strand one forever;
         # task_service's durable claims still recover interrupted work as
@@ -1079,13 +1081,13 @@ class AgentService:
         replies = [i for i in self.inbox(agent["id"], status=None) if i.get("answer")][:REPLIES_IN_PROMPT]
         owner = owner or task_scope.current_owner(agent["id"]) or owner_or_default(None) or SINGLE_USER
         scope = {"bot_id": agent["id"], "owner": owner, "session_id": None}
-        try:
-            prepared = bot_turn_context.prepare(scope, work, kind="background")
-        except Exception:
-            logger.exception("the resource context of a background run of %s could not be built", agent["id"])
-            prepared = bot_turn_context.Prepared()
+        ready = self._prefetched.pop(agent["id"], None)
+        if ready and time.time() - ready[0] < PREFETCH_SECONDS and ready[1] == owner:
+            prepared = ready[2]
+        else:
+            prepared = self._background_context(scope, work)
         # The notes are resource context now, read the way a chat reads them and left out when memory is off.
-        parts = [identity_block(agent, "")]
+        parts = [identity_block(agent, "", unattended=True)]
         if replies:
             parts.append("[What the person told you recently, newest first:]\n" + "\n".join(
                 f"- On \"{i['title']}\": {i['answer']}" for i in replies))
@@ -1103,6 +1105,24 @@ class AgentService:
         prompt.scope, prompt.work = scope, work
         prompt.taint, prompt.taint_sources = prepared.taint, list(prepared.taint_sources)
         return prompt
+
+    def _background_context(self, scope: dict, work: str):
+        from services import bot_turn_context
+        try:
+            return bot_turn_context.prepare(scope, work, kind="background")
+        except Exception:
+            logger.exception("the resource context of a background run of %s could not be built", scope["bot_id"])
+            return bot_turn_context.Prepared()
+
+    def prefetch_context(self, agent_id: str) -> None:
+        """Build a background run's resource context ahead of run_prompt. It reads the notebook and hashes it, which
+        must not happen on the event loop, so async callers run this in a thread first; run_prompt takes the result
+        (once, within PREFETCH_SECONDS) and otherwise builds it itself."""
+        from core import task_scope
+        from core.auth import SINGLE_USER, owner_or_default
+        owner = task_scope.current_owner(agent_id) or owner_or_default(None) or SINGLE_USER
+        scope = {"bot_id": agent_id, "owner": owner, "session_id": None}
+        self._prefetched[agent_id] = (time.time(), owner, self._background_context(scope, ""))
 
     def notify(self, item: dict, skip_channel: Optional[str] = None) -> None:
         """A new inbox item: the activity feed always, the agent's channel
@@ -1277,7 +1297,8 @@ class AgentService:
         session_manager.set_permission_mode(session_id, "auto")
         made = session_manager.set_agent(session_id, agent["id"],
                                          identity_block(agent, self.read_memory(agent["id"]),
-                                                        chat=attended, session_id=session_id),
+                                                        chat=attended, session_id=session_id,
+                                                        unattended=not attended),
                                          unattended=not attended)
         if attended:
             # The bot's first chat with the person is its main thread (Bots
@@ -1361,21 +1382,56 @@ WORKING_METHOD = (
     "whom), or needs input (one specific question). If your instructions give an exact reply for a case, such "
     "as nothing new, use that reply exactly.")
 
-_APPROVAL_RULES = {
-    "ask": "You work at the Ask level. Reading goes ahead. Changes and commands wait for the person's approval, so "
-           "say what you want to do and why, and do not work around a refusal.",
-    "edits": "You work at the Edits level. Edits to your own folders go ahead. Running commands and any change "
-             "outside your folders wait for the person's approval, and a refusal stands.",
-    "auto": "You work at the Auto level. A reviewer lets safe steps go ahead, and anything it doubts waits for the "
-            "person's approval. Take care with anything that sends, deletes or spends.",
-    "full": "You work at the Full level. Authorized actions go ahead without asking, so take care with anything "
-            "that sends, deletes or spends, and report what you did.",
-    "custom": "You work at the Custom level. Only the exact commands the person approved go ahead, and everything "
-              "else waits for their approval.",
-}
+_LEVEL_NAMES = {"ask": "Ask", "edits": "Edits", "auto": "Auto", "full": "Full", "custom": "Custom"}
 
 
-def approval_rule(agent: dict, session_id: Optional[str] = None) -> str:
+def _approval_sentence(mode: str, unattended: bool, outbound: dict) -> str:
+    """The prompt's account of what may be done without asking, built from core/bot_policy.approval_facts so the
+    words and the gate read one table."""
+    from core import bot_policy
+    cap = int((outbound or {}).get("daily_cap") or 25)
+    facts = bot_policy.approval_facts(mode, unattended, (outbound or {}).get("policy") or "ask")
+    head = f"You work at the {_LEVEL_NAMES[mode]} level. "
+    if mode == "full":
+        text = ("Authorized actions go ahead without asking, so take care with anything that sends, deletes or "
+                "spends, and report what you did. One exception: once you have read outside content such as an "
+                "email or a web page, sending email, posting to a room, handing work to a bot outside your team and "
+                "a few other steps ask first, even here.")
+    elif mode == "auto" and facts["reviewer"]:
+        sends = f"Sends go ahead up to {cap} a day, then ask." if facts["send"] == "allowance" else "Sends ask."
+        text = ("A reviewer lets safe steps go ahead and asks the person about anything it doubts. Reading, saving "
+                f"drafts and messages that only reach the person go ahead. {sends} Deletions and steps it cannot "
+                "classify always ask.")
+    else:
+        go = ["reading"]
+        if facts["draft"]:
+            go.append("saving drafts")
+        if facts["own_data_and_folders"]:
+            go.append("changes to Kairos's own data and edits in your own folders")
+        if facts["send"] == "allowance":
+            go.append(f"sends, up to {cap} a day")
+        go.append("messages that only reach the person")
+        ask = ["edits outside your folders" if facts["own_data_and_folders"] else "changes", "running commands",
+               "deletions"]
+        if facts["send"] == "ask":
+            ask.append("sends")
+        text = f"These go ahead: {', '.join(go)}. These ask for the person's approval first: {', '.join(ask)}"
+        if facts["send"] == "allowance":
+            text += f" (and sends past {cap} a day)"
+        text += "."
+        if mode == "custom":
+            text += " A step the person approved before, exactly as it is, goes ahead."
+        elif mode == "auto":
+            text += " Auto's reviewer works only while the person is here, so the steps that ask do not go ahead."
+    if unattended:
+        text += (" Nobody is here to answer while you run on your own, so a step that asks may not run. Do the parts "
+                 "that go ahead, do not work around a refusal, and say in your report what is waiting for the person.")
+    else:
+        text += " Say what you want to do and why when something asks, and do not work around a refusal."
+    return head + text
+
+
+def approval_rule(agent: dict, session_id: Optional[str] = None, unattended: bool = False) -> str:
     """The sentence that tells a bot how much it may do without asking: the approval level in force for this
     bot and conversation (core/bot_policy.py effective_policy), so the prompt says what the gate will do."""
     mode = None
@@ -1388,8 +1444,10 @@ def approval_rule(agent: dict, session_id: Optional[str] = None) -> str:
         logger.exception("could not read the approval level of %s", agent.get("id"))
     if mode is None:  # a bot that is not on the roster (a draft or a test fixture): its own record, as stored
         stored = agent.get("approval_mode")
-        mode = stored if stored in _APPROVAL_RULES else "full"
-    return _APPROVAL_RULES[mode]
+        mode = stored if stored in _LEVEL_NAMES else "full"
+    if mode not in _LEVEL_NAMES:
+        mode = "ask"
+    return _approval_sentence(mode, unattended, agent.get("outbound") or {})
 
 
 def code_for(agent: Optional[dict], ident: str) -> str:
@@ -1398,7 +1456,7 @@ def code_for(agent: Optional[dict], ident: str) -> str:
 
 
 def identity_parts(agent: dict, memory: str, chat: bool = False, team: bool = False,
-                   session_id: Optional[str] = None) -> list[dict]:
+                   session_id: Optional[str] = None, unattended: bool = False) -> list[dict]:
     """identity_block as labelled parts (the "what the model sees" view, F8).
     Each part is {id, label, sep, text}; "".join(sep + text) is exactly the
     block, byte for byte, because the cached prompt must never change
@@ -1426,7 +1484,7 @@ def identity_parts(agent: dict, memory: str, chat: bool = False, team: bool = Fa
                  "something only the person can give. Your reviewer's notes are kept for you.]")
     else:
         rules = ("Use agent_remember to keep anything you will need on later runs; use agent_ask when you "
-                 "need a decision from the person. " + approval_rule(agent, session_id) + "]")
+                 "need a decision from the person. " + approval_rule(agent, session_id, unattended) + "]")
     parts.append({"id": "rules", "label": "Tool rules", "sep": "\n", "text": rules})
     # Expiry affects every prompt surface, never the hand-edited file
     # itself; malformed expiry stays permanent (Agents 2.0, 2026-10-13).
@@ -1454,12 +1512,12 @@ def identity_parts(agent: dict, memory: str, chat: bool = False, team: bool = Fa
 
 
 def identity_block(agent: dict, memory: str, chat: bool = False, team: bool = False,
-                   session_id: Optional[str] = None) -> str:
+                   session_id: Optional[str] = None, unattended: bool = False) -> str:
     """Who the agent is, and its notes. The notes are its own and the
     person's, but parts came from web pages and tool results, so they are
     fenced as data. chat: the person is talking to it directly. team: it is
     working as a teammate (agents phase 5), with only the team's tools."""
-    return "".join(part["sep"] + part["text"] for part in identity_parts(agent, memory, chat, team, session_id))
+    return "".join(part["sep"] + part["text"] for part in identity_parts(agent, memory, chat, team, session_id, unattended))
 
 
 def _memory_date(value: str) -> date:

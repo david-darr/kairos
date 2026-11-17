@@ -161,7 +161,9 @@ def run_review(scope, thread_id, *, runner, transcript, thread_approval=None, no
             row["gave_up"] = row["failures"] >= MAX_FAILURES
             _save(bot_id, state)
             return {"staged": [], "applied": [], "state": "gave_up" if row["gave_up"] else "retry"}
-    staged, applied, full = [], [], effective_full(bot_id, thread_approval)
+    # What a bot did unattended is only ever staged for the person: there is no conversation to vouch for it, so
+    # not even a Full bot applies it by itself.
+    staged, applied, full = [], [], (effective_full(bot_id, thread_approval) and thread_id != bot_skills.BACKGROUND_THREAD)
     for proposal in proposals:
         try:
             card = bot_skill_learning.stage(bot_id, proposal["name"], proposal["skill_md"], references=proposal.get("references") or {},

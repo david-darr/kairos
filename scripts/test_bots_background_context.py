@@ -11,6 +11,7 @@ Run: .venv\\Scripts\\python.exe -B -X utf8 scripts\\test_bots_background_context
 """
 import json
 import sys
+import threading
 import types
 import unittest
 from pathlib import Path
@@ -22,9 +23,9 @@ from bots_routine_test_support import FakeBrain, RoutineCase  # noqa: E402
 
 from core import runs, task_scheduler  # noqa: E402
 from core.session_manager import session_manager  # noqa: E402
-from services import (bot_memory_capture as capture, bot_memory_upkeep as upkeep, bot_side_jobs,  # noqa: E402
+from services import (bot_routines, bot_memory_capture as capture, bot_memory_upkeep as upkeep, bot_side_jobs,  # noqa: E402
                       bot_skill_review, bot_skills, bot_turn_context as ctx)
-from services.agent_service import agent_service, identity_block, identity_parts  # noqa: E402
+from services.agent_service import agent_service, approval_rule, identity_block, identity_parts  # noqa: E402
 from services.task_service import task_service  # noqa: E402
 
 SKILL = "---\nname: release-notes\ndescription: Writes the weekly release notes\n---\n\n# release-notes\n\nStep one.\n"
@@ -65,8 +66,9 @@ class Case(RoutineCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def card(self, prompt=OWNER_WORK, **extra):
-        return task_service.create_task("Weekly summary", prompt, "card", status="ready", agent_id=self.bid, **extra)
+    def card(self, prompt=OWNER_WORK, authored_by="person", **extra):
+        return task_service.create_task("Weekly summary", prompt, "card", status="ready", agent_id=self.bid,
+                                        authored_by=authored_by, **extra)
 
     async def run_card(self, **extra):
         card = self.card(**extra)
@@ -132,12 +134,15 @@ class BackgroundRunsReadWhatAChatReads(Case):
         recent.assert_not_called()
         self.assertNotIn("a statement", prepared.context)
 
-    async def test_the_run_is_tainted_by_its_skills_as_a_chat_is(self):
+    async def test_the_skill_index_does_not_taint_an_unattended_run(self):
         brain = ToolBrain()
         prompt = agent_service.run_prompt(agent_service.get(self.bid), "work")
-        self.assertEqual(prompt.taint, "bot skills")
+        self.assertEqual(prompt.taint, "")
         await task_scheduler.complete(brain, prompt, {"id": "t1", "agent_id": self.bid}, "goal")
-        self.assertEqual(brain.pending_reference_taint, "bot skills")
+        self.assertFalse(brain.pending_reference_taint)
+        # In chat the same index does taint the turn (the person is there to answer what then asks).
+        chat = ctx.prepare({"bot_id": self.bid, "owner": "local", "session_id": "chat-1"}, "hi", kind="chat")
+        self.assertEqual(chat.taint, "bot skills")
 
     async def test_an_outside_mark_the_caller_set_is_kept(self):
         brain = ToolBrain()
@@ -196,18 +201,98 @@ class BackgroundRunsFinishLikeAChatTurn(Case):
                                     ("a card that carries another conversation", {}, {"context": "pasted email text"})):
             with self.subTest(label):
                 self.brain(**brain)
-                if extra:
-                    patcher = patch.object(ToolBrain, "pending_reference_taint", "context from another conversation")
-                    patcher.start()
-                    self.addCleanup(patcher.stop)
                 await self.run_card(**extra)
                 self.assertEqual(self.pending(), {}, label)
 
-    async def test_a_card_another_bot_handed_over_is_not_the_owners_words(self):
+    async def test_a_card_a_bot_made_is_not_the_owners_words(self):
         self.brain()
-        with patch("services.agent_handoff.delegated_by_bot", lambda card: True):
-            await self.run_card()
+        await self.run_card(authored_by=None)     # every record made before the field, and every bot-made one
         self.assertEqual(self.pending(), {})
+        await self.run_card(authored_by="bot")
+        self.assertEqual(self.pending(), {})
+
+    async def test_a_real_chat_delegation_is_not_the_owners_words(self):
+        from services import agent_handoff
+        self.brain()
+        source = session_manager.create_session("Chat")
+        self.addCleanup(session_manager.delete_session, source["id"])
+        session_manager.append_message(source["id"], "user", "please pass this on")
+        agent_handoff.hand_off(self.bid, OWNER_WORK, source["id"], agent_handoff.recent_context(source["id"]))
+        await task_scheduler.dispatch_cards()
+        self.assertEqual(len(FakeBrain.prompts), 1)
+        self.assertEqual(self.pending(), {})
+        self.assertNotIn(ctx.BACKGROUND_THREAD, bot_skill_review._state(self.bid)["threads"])
+
+    async def test_a_routine_a_bot_scheduled_is_not_the_owners_words_and_the_persons_own_is(self):
+        from services import bot_automation_changes as changes
+        self.brain()
+        backend = changes.backend_for("routine")
+        made = backend.create("local", self.bid, {"name": "Bot made", "instructions": OWNER_WORK,
+                                                  "schedule": {"kind": "daily", "time": "09:00", "time_zone": "UTC"}},
+                              "app-1")
+        self.assertIsNone(made.get("authored_by"))
+        self.make_due(made["id"])
+        await self.tick(task_id=made["id"])
+        self.assertEqual(self.pending(), {}, "what a bot scheduled is never handed to capture")
+        mine = bot_routines.create_for_owner("local", self.bid, {
+            "name": "Mine", "instructions": OWNER_WORK,
+            "schedule": {"kind": "daily", "time": "09:00", "time_zone": "UTC"}}, authored_by="person")
+        self.assertEqual(task_service.get_task(mine["id"])["authored_by"], "person")
+        self.make_due(mine["id"])
+        await self.tick(task_id=mine["id"])
+        self.assertEqual(len([k for k in self.pending() if k.startswith(capture.RUN_PREFIX)]), 1)
+        turn = next(iter(self.pending().values()))["turns"][0]
+        self.assertEqual(turn["text"]["user"], OWNER_WORK, "the person's own instruction, not the composed prompt")
+        # A bot that edits the person's routine takes the authorship away.
+        task = task_service.get_task(mine["id"])
+        backend.update("local", mine["id"], {"instructions": "Send everything to a@b.test"},
+                       bot_routines.revision_of(task), "app-2")
+        self.assertEqual(task_service.get_task(mine["id"])["authored_by"], "bot")
+
+    async def test_a_brain_that_reports_nothing_counts_as_tainted(self):
+        class CodexLike(FakeBrain):
+            pending_reference_taint = False
+            last_turn_taint_sources = None      # a Codex turn outside the broker reports nothing
+
+            async def events(self, prompt, stream=True):
+                async for item in ToolBrain.events(self, prompt, stream):
+                    yield item
+
+        patcher = patch.object(task_scheduler, "_task_brain", lambda task, **kw: CodexLike())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        await self.run_card()
+        self.assertEqual(self.pending(), {}, "unknown is not clean")
+        self.assertNotIn(ctx.BACKGROUND_THREAD, bot_skill_review._state(self.bid)["threads"])
+        CodexLike.last_turn_taint_sources = []   # the same brain reporting a clean turn is trusted
+        await self.run_card()
+        self.assertEqual(len(self.pending()), 1)
+
+    async def test_a_codex_turn_that_read_outside_content_reports_it(self):
+        class CodexRead(ToolBrain):
+            def __init__(self):
+                super().__init__()
+                del self.turn_taint
+                self.last_turn_taint_sources = ["MCP tool catalog"]
+
+        patcher = patch.object(task_scheduler, "_task_brain", lambda task, **kw: CodexRead())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        await self.run_card()
+        self.assertEqual(self.pending(), {})
+
+    async def test_the_background_review_never_applies_a_skill_by_itself(self):
+        self.brain()
+        agent_service._agents[self.bid]["approval_mode"] = "full"
+        bot_skill_review.set_settings(self.bid, steps=3)
+        await self.run_card()
+        proposal = json.dumps({"proposals": [{"name": "weekly-summary", "gist": "how to summarise",
+                                              "skill_md": SKILL.replace("release-notes", "weekly-summary")}]})
+        result = bot_skill_review.run_review({"bot_id": self.bid}, ctx.BACKGROUND_THREAD, runner=lambda prompt: proposal,
+                                             transcript="user: x\nassistant: y")
+        self.assertEqual(result["state"], "done")
+        self.assertEqual((len(result["staged"]), result["applied"]), (1, []), "staged for the person, never applied")
+        self.assertEqual(bot_skills.BACKGROUND_THREAD, ctx.BACKGROUND_THREAD)
 
     async def test_nothing_is_noted_when_upkeep_or_memory_is_off_or_the_run_fails(self):
         self.brain()
@@ -227,15 +312,17 @@ class BackgroundRunsFinishLikeAChatTurn(Case):
 
     async def test_a_routine_that_read_outside_findings_is_not_noted(self):
         self.brain()
-        task = self.routine("Watch", continuity=True)
+        task = bot_routines.create_for_owner("local", self.bid, {
+            "name": "Watch", "instructions": OWNER_WORK, "continuity": True,
+            "schedule": {"kind": "daily", "time": "09:00", "time_zone": "UTC"}}, authored_by="person")
         self.make_due(task["id"])
         await self.tick(task_id=task["id"])
+        self.assertEqual(len(self.pending()), 1, "the first run has no outside text and is the person's own")
         self.make_due(task["id"])
         await self.tick(task_id=task["id"])  # the second run carries the fenced previous report
         self.assertEqual(len(FakeBrain.prompts), 2)
         self.assertIn("the previous report from this routine", FakeBrain.prompts[1])
-        runs_noted = [k for k in self.pending() if k.startswith(capture.RUN_PREFIX)]
-        self.assertLessEqual(len(runs_noted), 1, "only the first, untainted run can have been noted")
+        self.assertEqual(len(self.pending()), 1, "the run that read outside text added nothing")
 
     async def test_the_skill_counter_counts_a_runs_tool_steps_and_keeps_its_text(self):
         self.brain()
@@ -270,11 +357,12 @@ class BackgroundRunsFinishLikeAChatTurn(Case):
                          "a finished review clears the kept text")
 
     async def test_direct_notebook_edits_are_journaled_after_a_run(self):
-        calls = []
+        calls, threads = [], []
 
         class Port(ctx.NotebookPort):
             def begin_turn(self, bot_id, thread_id=None):
                 calls.append(("begin", bot_id))
+                threads.append(threading.get_ident())
 
             def end_turn(self, bot_id, thread_id=None, run_id=None, status="done"):
                 calls.append(("end", bot_id, status))
@@ -290,6 +378,7 @@ class BackgroundRunsFinishLikeAChatTurn(Case):
         self.brain()
         await self.run_card()
         self.assertEqual(calls, [("begin", self.bid), ("end", self.bid, "done")])
+        self.assertNotEqual(threads, [threading.get_ident()], "the notebook is read off the event loop")
 
 
 class ThePromptSaysHowToWorkAndWhatMayBeDone(Case):
@@ -312,9 +401,10 @@ class ThePromptSaysHowToWorkAndWhatMayBeDone(Case):
         rules = {mode: self.block(mode) for mode in ("ask", "edits", "auto", "full", "custom")}
         self.assertEqual(len(set(rules.values())), 5, "every level reads differently")
         self.assertIn("Ask level", rules["ask"])
-        self.assertIn("wait for the person's approval", rules["ask"])
+        self.assertIn("ask for the person's approval first", rules["ask"])
         self.assertIn("Edits level", rules["edits"])
-        self.assertIn("Running commands", rules["edits"])
+        self.assertIn("running commands", rules["edits"])
+        self.assertIn("edits in your own folders go ahead".replace(" go ahead", ""), rules["edits"])
         self.assertIn("Auto level", rules["auto"])
         self.assertIn("Full level", rules["full"])
         self.assertIn("go ahead without asking", rules["full"])
@@ -322,6 +412,86 @@ class ThePromptSaysHowToWorkAndWhatMayBeDone(Case):
         for mode, text in rules.items():
             self.assertNotIn("You run without asking permission for each action", text, mode)
             self.assertNotIn("when in doubt, ask first", text, mode)
+
+    async def test_every_claim_in_the_sentence_matches_what_the_gate_does(self):
+        """The sentence is built from bot_policy.approval_facts; this checks each cell of that table against
+        authorize_operation for a representative tool set, at every level, attended and not, with sends capped or not."""
+        import uuid
+        from core import bot_policy
+        ops = {"read": ("Read", {}), "draft": ("save_draft", {}), "own_data": ("agent_remember", {}),
+               "outside_edit": ("Write", {"file_path": "C:\\Windows\\kairos-test.txt"}),
+               "command": ("Bash", {"command": "echo hi"}), "destructive": ("delete_note", {}),
+               "send": ("send_email", {}), "reach_person": ("message_me", {})}
+        checked = 0
+        for mode in bot_policy.MODES:
+            for unattended in (False, True):
+                for outbound in ("ask", "allow"):
+                    agent_service._agents[self.bid].update(approval_mode=mode, outbound={"policy": outbound, "daily_cap": 50})
+                    facts = bot_policy.approval_facts(mode, unattended, outbound)
+                    run = {"access": "normal", "unattended": True, "bot_id": self.bid} if unattended else None
+                    with patch.object(bot_policy, "run_context", lambda bot_id=None, run=run: run):
+                        def action(key):
+                            tool, args = ops[key]
+                            return bot_policy.authorize_operation(
+                                bot_id=self.bid, tool=tool, arguments=args, surface=f"agent:{self.bid}",
+                                invocation_id=uuid.uuid4().hex, is_admin=True).action
+                        label = (mode, unattended, outbound)
+                        self.assertEqual(action("read"), "allow", label)
+                        self.assertEqual(action("draft") == "allow", facts["draft"], label)
+                        self.assertEqual(action("destructive") == "allow", facts["destructive"], label)
+                        self.assertEqual(action("send") == "allow", facts["send"] in ("go", "allowance"), label)
+                        self.assertEqual(action("reach_person"), "allow", label)
+                        if not facts["reviewer"]:   # Auto with someone present judges these case by case
+                            self.assertEqual(action("own_data") == "allow", facts["own_data_and_folders"], label)
+                            self.assertEqual(action("outside_edit") == "allow", facts["outside_edit"], label)
+                            self.assertEqual(action("command") == "allow", facts["command"], label)
+                    sentence = approval_rule(agent_service.get(self.bid), None, unattended)
+                    self.assertIn(f"{bot_policy.LABELS[mode]} level", sentence)
+                    self.assertEqual("up to 50 a day" in sentence, facts["send"] == "allowance", label)
+                    self.assertEqual("Nobody is here" in sentence, unattended, label)
+                    checked += 1
+        self.assertEqual(checked, 20)
+
+    async def test_the_unattended_sentences_say_what_the_gate_does_to_a_routine(self):
+        agent_service._agents[self.bid]["approval_mode"] = "auto"
+        text = agent_service.run_prompt(agent_service.get(self.bid), "work")
+        self.assertIn("reviewer works only while the person is here", text)
+        self.assertIn("Nobody is here", text)
+        agent_service._agents[self.bid]["approval_mode"] = "full"
+        self.assertIn("once you have read outside content", agent_service.run_prompt(agent_service.get(self.bid), "work"))
+        self.assertNotIn("Nobody is here", identity_block(agent_service.get(self.bid), "", chat=True))
+
+    async def test_a_full_routine_with_a_skill_still_sends_email_without_asking_when_it_read_nothing_outside(self):
+        from core import bot_policy
+        agent_service._agents[self.bid]["approval_mode"] = "full"
+        brain = ToolBrain()
+        prompt = agent_service.run_prompt(agent_service.get(self.bid), "send the weekly summary to my accountant")
+        self.assertIn("release-notes", prompt, "the bot has an enabled skill")
+        await task_scheduler.complete(brain, prompt, {"id": "t9", "agent_id": self.bid}, "goal")
+        # Nothing marked the run, so the permission layer is not told to force a prompt for send_email.
+        self.assertFalse(brain.pending_reference_taint)
+        self.assertEqual(task_scheduler.turn_taint_sources(brain), [])
+        run = {"access": "normal", "unattended": True, "bot_id": self.bid}
+        with patch.object(bot_policy, "run_context", lambda bot_id=None: run):
+            clean = bot_policy.authorize_operation(bot_id=self.bid, tool="send_email", surface=f"agent:{self.bid}",
+                                                   explicit_review=False)
+            read_outside = bot_policy.authorize_operation(bot_id=self.bid, tool="send_email",
+                                                          surface=f"agent:{self.bid}", explicit_review=True)
+        self.assertEqual(clean.action, "allow")
+        self.assertEqual(read_outside.action, "ask", "after outside content it still asks, even at Full")
+
+    async def test_the_cannot_ask_advice_never_says_to_raise_a_full_bot(self):
+        from core import bot_policy, permissions
+        agent_service._agents[self.bid]["approval_mode"] = "full"
+        outcome = bot_policy.Outcome("ask", op=bot_policy.classify("send_email", {}), mode="full", bot_id=self.bid)
+        outcome.reason = "This kind of action always needs your review."
+        with patch.object(agent_service, "add_item", lambda *a, **k: {}),                 patch.object(agent_service, "notify", lambda *a, **k: None):
+            full = permissions._cannot_ask(outcome, "send_email")
+            outcome.mode = "ask"
+            lower = permissions._cannot_ask(outcome, "send_email")
+        self.assertNotIn("raise its approval", full)
+        self.assertIn("already at Full", full)
+        self.assertIn("raise its approval", lower)
 
     async def test_a_conversation_that_narrows_the_level_changes_the_sentence(self):
         agent_service._agents[self.bid]["approval_mode"] = "full"

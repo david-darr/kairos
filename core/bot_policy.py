@@ -66,6 +66,23 @@ MODE_BLURB = {
 }
 SCOPES = ("bot", "thread", "all_threads")
 
+
+def approval_facts(mode: str, unattended: bool = False, outbound: str = "ask") -> dict:
+    """What an approval level lets a bot do without asking, for the sentence in its prompt. The table
+    authorize_operation applies, written down once for words: reads always; drafts at Edits, Auto and Full; Kairos's
+    own data and the bot's own folders at Edits and Full; commands, outside edits and deletions at Full only; sends at
+    Full, else within the allowance when the person allows one, else asking; and Auto's reviewer only while someone is
+    there for it (a routine, card or goal has nobody, so every step but a read or a draft asks). Reaching the person
+    themselves goes ahead below Full. `reviewer`: Auto decides each other step by judgement, so no promise is made.
+    scripts/test_bots_background_context.py checks every cell against authorize_operation."""
+    full = mode == "full"
+    own = mode in ("edits", "full")
+    return {"read": True, "draft": mode in ("edits", "auto", "full"), "own_data_and_folders": own,
+            "outside_edit": full, "command": full, "destructive": full,
+            "send": "go" if full else ("allowance" if outbound == "allow" else "ask"),
+            "reach_person": True,
+            "reviewer": mode == "auto" and not unattended}
+
 STATE_FILE: Optional[str] = None  # a test can point it at its own file
 DECISIONS_DIR: Optional[str] = None  # a test can point it at its own folder
 
