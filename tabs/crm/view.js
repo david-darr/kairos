@@ -117,6 +117,9 @@ export async function render(container) {
   tabs.append(el("span", { class: "rd-segmented-thumb", "aria-hidden": "true" }), ...tabButtons.map(([, tab]) => tab));
   const content = el("div", { class: "crm-content" });
   content.addEventListener("input", (event) => { if (event.target.closest(".crm-detail, .crm-settings, .disclosure-panel")) editing = true; });
+  // customSelect (api.js) sends a change that does not bubble: catch it in the capture phase, so a
+  // picked but unsaved Priority or Status is not reset by a poll (round 1 review, 2026-11-17).
+  content.addEventListener("change", (event) => { if (event.target.closest?.(".crm-detail, .crm-settings, .disclosure-panel")) editing = true; }, true);
   // First load: quiet placeholder rows instead of an empty area.
   content.append(el("div", { class: "crm-loading", role: "status", "aria-label": "Loading your follow-ups" },
     [0, 1, 2, 3, 4].map(() => el("div", { class: "crm-skel", "aria-hidden": "true" }))));
@@ -192,7 +195,7 @@ export async function render(container) {
     // redraw still waits until focus is outside the content. A task deleted elsewhere closes its card.
     const inTasks = mode === "tasks" && !!ui, chatOpen = !!content.querySelector('.crm-chat');
     const cardGone = inTasks && !selected && ui.detail.isConnected;
-    if (!poll || (changed && (cardGone || (!editing && !chatOpen && (inTasks || !content.contains(document.activeElement)))))) draw();
+    if (!poll || (changed && (cardGone || (!editing && !editMode && !chatOpen && (inTasks || !content.contains(document.activeElement)))))) draw();
     else {
       scanButton.textContent = data.scanning ? "Scanning…" : "Scan now";
       scanButton.disabled = data.scanning || !data.settings.endpoint_id || !data.sources.some((s) => s.enabled);
@@ -460,7 +463,17 @@ export async function render(container) {
     const isNewCard = shownDetailKey !== want || !ui.detail.isConnected;
     if (!isNewCard && sig === ui.detailSig) return;
     // Only the field being typed in is left alone; the rest catches up on the next change.
-    if (!isNewCard && ui.detail.contains(document.activeElement) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
+    if (!isNewCard && ui.detail.contains(document.activeElement) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) {
+      refreshDetailStatus(selected);
+      if (!ui.detailPending) {
+        ui.detailPending = true;
+        ui.detail.addEventListener("focusout", () => setTimeout(() => {
+          ui.detailPending = false;
+          if (!disposed && !editing && ui.detail.isConnected && !ui.detail.contains(document.activeElement)) syncDetail();
+        }), { once: true });
+      }
+      return;
+    }
     const scroll = ui.detail.scrollTop, focus = isNewCard ? null : snapshotFocus(ui.detail);
     if (!ui.detail.isConnected) { ui.layout.append(ui.detail); ui.layout.classList.remove("crm-layout-single"); }
     closeChat(); closeChat = () => {}; refreshDetailStatus = () => {};
@@ -551,6 +564,9 @@ export async function render(container) {
       workPanel(task, "draft", "Draft a reply", drawReply), workPanel(task, "chat", "Chat about this task", drawChat));
 
     const more = el("details", { class: "disclosure-panel crm-more" }, [el("summary", { text: "More" })]);
+    const moreKey = task.id + ":more";
+    if (openWork.has(moreKey)) more.open = true;
+    more.addEventListener("toggle", () => { if (more.open) openWork.add(moreKey); else openWork.delete(moreKey); });
     const snooze = el("input", { type: "date", value: task.snoozed_until?.slice(0, 10) || "" });
     more.append(el("div", { class: "crm-pair" }, [field("Snooze until", snooze),
       button("Set snooze", () => mutateTask(task, { snoozed_until: snooze.value || null }))]),
@@ -608,14 +624,15 @@ export async function render(container) {
     const body = el("div", { class: "crm-work-body" });
     const panel = el("details", { class: "disclosure-panel crm-work", "data-work": kind }, [el("summary", { text: title }), body]);
     const key = task.id + ":" + kind;
-    const show = () => drawBody(body, task).catch((error) => {
+    let drawn = false;
+    const show = () => { drawn = true; return drawBody(body, task).catch((error) => {
       if (!body.isConnected) return;
       body.replaceChildren(el("p", { class: "crm-review", text: error.message }),
         button("Try again", () => show(), "quiet"));
-    });
+    }); };
     panel.addEventListener("toggle", () => {
-      if (panel.open) { openWork.add(key); show(); }
-      else { openWork.delete(key); if (kind === "chat") { closeChat(); body.replaceChildren(); } }
+      if (panel.open) { openWork.add(key); if (!drawn) show(); }
+      else { drawn = false; openWork.delete(key); if (kind === "chat") { closeChat(); body.replaceChildren(); } }
     });
     if (openWork.has(key)) { panel.open = true; show(); }
     return panel;
