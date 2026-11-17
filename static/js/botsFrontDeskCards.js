@@ -199,7 +199,7 @@ export function renderFrontDeskCard(message, ctx = {}) {
       const value = connected[key], ready = Array.isArray(value) ? value.length > 0 : !!value;
       row.append(text('p', `${label}: ${ready ? 'Connected' : 'Not connected'}`, 'fd-caption'));
     }
-    actions([button('Connections', () => navigate({ tab: 'settings', section: 'integrations' }))]);
+    actions([button('Connections', () => navigate({ tab: 'settings', section: 'connections' }))]);
   }
   row.append(error);
   const delay = entranceDelay(ctx.index || 0, ctx.count || 1, { history: ctx.history !== false, firstDay: !!ctx.firstDay });

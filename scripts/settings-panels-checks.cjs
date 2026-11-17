@@ -482,7 +482,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
     from = await mark();
     await clickText('Reset appearance'); await delay(500);
     const defaults = await saved();
-    assert.equal(defaults.mode, 'default'); assert.equal(defaults.chatStyle, 'standard');
+    assert.equal(defaults.mode, 'night'); assert.equal(defaults.chatStyle, 'standard');  // Night is the default look since 2026-11-16 (David)
     assert.notEqual(defaults.effectOptions[defaults.backgroundEffect].density, 9, 'Appearance: Reset puts the effect density back');
     assert.deepEqual(await saves(from), [], 'Appearance: Reset sends no server request');
     assert.equal(await js("document.documentElement.dataset.chatStyle"), 'standard', 'Appearance: Reset restores the chat style on the page');
@@ -492,7 +492,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
     const afterReset = await bubble();
     assert.ok(afterReset === 'none' || afterReset === 'normal', 'Appearance: the open chat is back to bubbles after Reset');
     await open('appearance');
-    assert.equal(await js("document.querySelector('.settings-window [data-mode=default]').getAttribute('aria-pressed')"), 'true', 'Appearance: reopening after Reset shows Kairos');
+    assert.equal(await js("document.querySelector('.settings-window [data-mode=night]').getAttribute('aria-pressed')"), 'true', 'Appearance: reopening after Reset shows Night');
     // The notch rows talk to the desktop shell: a stub plays the shell and records each call.
     await js(`(() => {
       const state = { supported: true, visible: false, edge: 'top-centre', displayId: null, offset: .5, foldOnHover: true,

@@ -125,8 +125,8 @@ async def checks(owner):
         return (await asyncio.to_thread(connected_apps, owner))[ident]
     rows = await asyncio.gather(one("model", "Model", model, "add-models"),
                                 one("computer", "Computer", computer, "computer-use"),
-                                one("gmail", "Gmail", lambda: app("gmail"), "integrations"),
-                                one("calendar", "Calendar", lambda: app("calendar"), "integrations"),
+                                one("gmail", "Gmail", lambda: app("gmail"), "connections"),
+                                one("calendar", "Calendar", lambda: app("calendar"), "connections"),
                                 one("voice", "Voice engine", voice, "speech"))
     rows.insert(4, {"id": "notifications", "title": "Notifications", "status": "not_checked", "fix": "notifications"})
     return rows

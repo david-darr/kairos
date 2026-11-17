@@ -167,7 +167,7 @@ export function mountFrontDesk(host, options = {}) {
       node.hidden = !line; node.dataset.on = String(watching?.state === 'working');
       // Not connected: the line is the way to Connections.
       node.replaceChildren(connect ? h('button', { type: 'button', class: 'fd-watching-link', text: line,
-        onclick: () => navigate({ tab: 'settings', section: 'integrations' }) }) : document.createTextNode(line));
+        onclick: () => navigate({ tab: 'settings', section: 'connections' }) }) : document.createTextNode(line));
     }
   }
   async function loadToday() {

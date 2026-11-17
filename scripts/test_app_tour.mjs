@@ -8,10 +8,10 @@ const ids = stops => stops.map(stop => stop.id);
 // Everyone gets the Kairos tabs; Forge, Bots and the mode switch are an admin's.
 const person = planStops(STOPS);
 assert.deepEqual(ids(person), ['around', 'home', 'chat', 'notes', 'library', 'calendar', 'email', 'tasks', 'store', 'cookbook', 'settings']);
-assert.ok(!person[0].steps.some(step => step.title === 'Three modes'), 'no mode switch for a non-admin');
+assert.ok(!person[0].steps.some(step => step.title === 'Your apps'), 'no app switcher stop for a non-admin');  // 'Three modes' became 'Your apps' with the logo switcher (2026-11-17)
 const admin = planStops(STOPS, { admin: true });
 assert.deepEqual(ids(admin).slice(-2), ['forge', 'bots']);
-assert.equal(admin[0].steps[0].title, 'Three modes');
+assert.equal(admin[0].steps[0].title, 'Your apps');
 
 // Tabs added from the Tool Store get their own stop, one step each, with a known note where there is one.
 const added = planStops(STOPS, { added: [{ tab: 'tab:studio', label: 'Studio' }, { tab: 'tab:widgets', label: 'Widgets' }] });

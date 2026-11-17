@@ -94,7 +94,9 @@ class BotsShellStaticTests(unittest.TestCase):
     def test_app_js_builds_the_switch_from_appmodes(self):
         app = text(JS / "app.js")
         self.assertIn("from './appModes.js'", app)
-        self.assertIn("MODE_SWITCH", app)
+        # 2026-11-17: the segmented MODE_SWITCH became the logo app switcher (appSwitcher.js, round-2 shell).
+        self.assertIn("from './appSwitcher.js'", app)
+        self.assertIn("createSwitcher({ modes: apps", app)
         self.assertIn("mountBotsRail", app)
         self.assertIn("botsRailCleanup", app)
 

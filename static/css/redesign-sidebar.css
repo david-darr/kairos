@@ -316,7 +316,9 @@
   .rd-history .rd-history-open:hover, .rd-history-project:hover { background: var(--rd-wash); }
   .rd-history-dot { flex: none; position: relative; width: 8px; height: 8px; border-radius: 50%; background: var(--rd-ink-faint); opacity: .45; }
   .rd-history-dot.is-working { background: var(--rd-working); opacity: 1; }
-  .rd-history-dot.is-working::after { content: ""; position: absolute; inset: -1.5px; border-radius: 50%; border: 1.5px solid var(--rd-working); opacity: .55; animation: rd-pulse 1.5s ease-out infinite; }
+  /* The working pulse is a shadow, not a scaled ring: a shadow never widens the dot's own box (the history overlap check, 2026-11-17). */
+  .rd-history-dot.is-working { animation: rd-history-ring 1.5s ease-out infinite; }
+  @keyframes rd-history-ring { from { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--rd-working) 55%, transparent); } to { box-shadow: 0 0 0 6px transparent; } }
   .rd-history-dot.is-needs { background: var(--rd-gold); opacity: 1; }
   .rd-history .model-mark { flex: none; width: 20px; height: 20px; border-radius: 6px; }
   .rd-history-nomark { background: var(--rd-line); }
@@ -362,7 +364,7 @@
 .kairos-redesign .dashboard-row.is-forge .rd-forge-tag { margin-left: 6px; margin-right: auto; }
 
 @media (prefers-reduced-motion: reduce) {
-  .rd-pins.is-editing .rd-pin-cell, .rd-chat-dot.is-running::after, .rd-history-dot.is-working::after { animation: none; }
+  .rd-pins.is-editing .rd-pin-cell, .rd-chat-dot.is-running::after, .rd-history-dot.is-working { animation: none; }
   /* Movements become fades: no slide, no growth, no spring. */
   .rd-nav-cap.is-ready, .kairos-redesign #sidebar, .rd-brandbtn .rd-brand-chev, .rd-mrow-check { transition: none; }
   .rd-modepop, .rd-all-tabs { transform: none; transition: opacity 120ms linear; }
