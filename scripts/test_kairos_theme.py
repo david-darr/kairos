@@ -175,9 +175,14 @@ class ThemeTests(unittest.TestCase):
         self.assertEqual(low, [], "Night below WCAG AA (4.5:1)")
 
     def test_dark_text_reads_on_the_gold_fill(self):
-        # The gold primary button and your own message: --k-on-gold on both ends of the gold fill.
+        # The gold primary button and your own message: --k-on-gold on both ends of the gold fill,
+        # read from redesign.css so a change to the fill is tested (Parchment hi -> --rd-gold-end,
+        # Night hi -> its own --rd-gold-end).
         table = night_tokens()
-        for gold in ("--k-gold-hi", "--k-gold", "--k-night-gold-hi", "--k-night-gold-deep"):
+        css = (STATIC / "css" / "redesign.css").read_text(encoding="utf-8")
+        ends = re.findall(r"--rd-gold-end:\s*var\((--[\w-]+)\)", css)
+        self.assertEqual(len(ends), 2, "expected a Parchment and a Night --rd-gold-end")
+        for gold in ("--k-gold-hi", "--k-night-gold-hi", *ends):
             self.assertGreaterEqual(ratio(resolve("--k-on-gold", table), resolve(gold, table)), 4.5, gold)
 
     def test_the_ink_pill_reads(self):
