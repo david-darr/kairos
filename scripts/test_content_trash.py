@@ -367,12 +367,46 @@ class InUse(Accounts):
         self.assertEqual(studio.get_channel(ch["id"])["style_pack"], "motion-type")
 
     def test_a_style_rendering_its_sample_is_refused(self):
+        from core import style_pack_sample
+
+        class Live:
+            def done(self):
+                return False
         p = pack(unique("Sampling"))
         store.set_sample_status(p["id"], 1, "rendering")
-        with self.assertRaises(trash.InUse) as caught:
-            trash.delete("style_pack", p["id"], "david", "desktop")
+        with patch.dict(style_pack_sample._running, {(p["id"], 1): Live()}):
+            with self.assertRaises(trash.InUse) as caught:
+                trash.delete("style_pack", p["id"], "david", "desktop")
         self.assertEqual(caught.exception.uses[0]["kind"], "sample")
         self.assertFalse(caught.exception.switchable)
+        # Final review, 2026-11-16: a status left at "rendering" with no sample running (a restart, a failed start)
+        # no longer blocks the delete for good.
+        trash.delete("style_pack", p["id"], "david", "desktop")
+
+    def test_switching_to_a_scene_preset_gives_the_video_that_preset(self):
+        from core import style_packs
+        old = pack(unique("To preset"), approve=True)
+        project = video(unique("Preset video"), style=old["id"])
+        trash.switch_and_delete(old["id"], style_packs.ILLUSTRATED, "david", "desktop")
+        saved = video_store.get(project["id"])
+        self.assertEqual(saved.get("style_preset"), style_packs.ILLUSTRATED)
+        self.assertNotIn("style_pack", saved)
+
+    def test_a_failed_switch_puts_every_video_back_and_keeps_the_style(self):
+        # Final review, 2026-11-16: the Studio rows were committed before the videos, so a failure left it half done.
+        old = pack(unique("Half switch"), approve=True)
+        new = pack(unique("Half target"), approve=True)
+        ch = channel()
+        studio.edit_channel(ch["id"], style_pack=old["id"])
+        first = video(unique("First"), style=old["id"])
+        second = video(unique("Second"), style=old["id"])
+        with patch.object(studio, "switch_style_pack", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                trash.switch_and_delete(old["id"], new["id"], "david", "desktop")
+        for v in (first, second):
+            self.assertEqual(video_store.get(v["id"])["style_pack"]["id"], old["id"])
+        self.assertEqual(studio.get_channel(ch["id"])["style_pack"], old["id"])
+        self.assertEqual(store.get(old["id"])["id"], old["id"])
 
 
 class PersonOnly(Accounts):

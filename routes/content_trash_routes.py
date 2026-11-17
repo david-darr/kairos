@@ -16,6 +16,7 @@ model tool reaches core/content_trash.py, so no bot, routine or chat deletes any
 from __future__ import annotations
 
 import secrets
+import threading
 import time
 from typing import Literal, Optional
 
@@ -30,6 +31,7 @@ router = APIRouter(prefix="/api/content-trash", tags=["content-trash"])
 NONCE_SECONDS = 300
 MAX_NONCES = 500
 _nonces: dict[str, dict] = {}
+_nonces_lock = threading.Lock()   # requests run on worker threads (final review, 2026-11-16)
 
 
 class Body(BaseModel):
@@ -68,18 +70,20 @@ def _desktop_only(request: Request) -> None:
 
 def _issue(user: str, action: str, kind, item_id, to, name: str) -> str:
     now = time.time()
-    for key in [k for k, held in _nonces.items() if held["expires"] < now]:
-        _nonces.pop(key, None)
-    while len(_nonces) >= MAX_NONCES:
-        _nonces.pop(next(iter(_nonces)))
     nonce = secrets.token_urlsafe(24)
-    _nonces[nonce] = {"account": accounts.effective_account(), "user": str(user), "action": action, "kind": kind, "id": item_id,
-                      "to": to, "name": name, "expires": now + NONCE_SECONDS}
+    with _nonces_lock:
+        for key in [k for k, held in _nonces.items() if held["expires"] < now]:
+            _nonces.pop(key, None)
+        while len(_nonces) >= MAX_NONCES:
+            _nonces.pop(next(iter(_nonces)))
+        _nonces[nonce] = {"account": accounts.effective_account(), "user": str(user), "action": action, "kind": kind, "id": item_id,
+                          "to": to, "name": name, "expires": now + NONCE_SECONDS}
     return nonce
 
 
 def _held(nonce: str, take: bool) -> dict:
-    held = (_nonces.pop if take else _nonces.get)(nonce, None)
+    with _nonces_lock:
+        held = (_nonces.pop if take else _nonces.get)(nonce, None)
     if not held or held["expires"] < time.time():
         raise HTTPException(409, "This has expired. Reload Studio and try again.")
     return held

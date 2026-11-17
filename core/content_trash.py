@@ -197,8 +197,12 @@ def style_pack_uses(pack_id) -> list[dict]:
         if (project.get("style_pack") or {}).get("id") == meta["id"] and not _rendered(project):
             uses.append({"kind": "video", "id": project["id"], "label": _video_label(project)})
     uses += _render_uses("style_pack", meta["id"])
+    from core import style_pack_sample
     for v in meta["versions"]:
-        if (v.get("sample") or {}).get("status") == "rendering":
+        # The live sample task, not the saved status: a status left at "rendering" by a restart or a failed start
+        # would otherwise block the delete for good (final review, 2026-11-16). Its render job records its own needs.
+        task = style_pack_sample._running.get((meta["id"], v.get("version")))
+        if task is not None and not task.done():
             uses.append({"kind": "sample", "id": v["version"], "label": f"its own sample for version {v['version']}, rendering now"})
     return uses
 
@@ -304,7 +308,7 @@ def switch_and_delete(pack_id, to, by: str, surface: str, now: float | None = No
     _surface(surface)
     now = _now() if now is None else now
     from contextlib import ExitStack
-    from core import video_store
+    from core import style_packs, video_store
     for _attempt in range(3):
         with content_lock.held():
             seen = sorted(u["id"] for u in style_pack_uses(pack_id) if u["kind"] == "video")
@@ -330,15 +334,29 @@ def switch_and_delete(pack_id, to, by: str, surface: str, now: float | None = No
                 project = video_store.get(video_id)
                 changed = {k: v for k, v in project.items() if k not in video_store.META}
                 changed["style_pack"] = pin
+                if pin is None and target["id"] in style_packs.SCENE_PRESETS:
+                    changed["style_preset"] = target["id"]      # a built-in scene preset is the video's look, not None
                 try:
                     video_store.validate(changed)
                 except ValueError as error:
                     raise ValueError(f"The video project \"{project.get('title')}\" cannot switch to {target['name']}: {error}") from None
                 projects.append((video_id, changed, project["version"]))
             from services.content_studio import studio
-            counts = studio.switch_style_pack(meta["id"], target["id"])
-            for video_id, changed, version in projects:
-                video_store.save(video_id, changed, expected_version=version)
+            # All or nothing (final review, 2026-11-16): the videos first, put back if a later save or the Studio
+            # switch fails; the Studio rows then move in one transaction.
+            saved = []
+            try:
+                for video_id, changed, version in projects:
+                    before = {k: v for k, v in video_store.get(video_id).items() if k not in video_store.META}
+                    saved.append((video_id, before, video_store.save(video_id, changed, expected_version=version)["version"]))
+                counts = studio.switch_style_pack(meta["id"], target["id"])
+            except Exception:
+                for video_id, before, version in reversed(saved):
+                    try:
+                        video_store.save(video_id, before, expected_version=version)
+                    except Exception:
+                        logger.exception("could not put back video %s after a failed switch", video_id)
+                raise
             counts["videos"] = len(projects)
             out = _move_to_trash("style_pack", meta["id"], meta["name"], by, surface, now)
             return {**out, "switched_to": {"id": target["id"], "name": target["name"]}, "switched": counts}
