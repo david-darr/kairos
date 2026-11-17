@@ -2467,6 +2467,8 @@ app.whenReady().then(async () => {
     assert.equal(await js("getComputedStyle(document.querySelector('.dashboard-core canvas') || document.body).display === 'none' && getComputedStyle(document.querySelector('.dashboard-core')).backgroundImage"), "none", "A plain Home card when off");
     assert.equal(await appearance({ mode: "shader", halftone: true }), "none", "Shader doesn't offer the halftone");
     assert.equal(await appearance({ mode: "default", halftone: true }), "on", "Back to Kairos");
+    assert.equal(await appearance({ mode: "night", halftone: true }), "on", "Night offers the halftone (two-tone on its ground)");
+    assert.equal(await appearance({ mode: "default", halftone: true }), "on", "Back to Kairos again");
     await waitFor("document.querySelector('.dashboard-core')?.classList.contains('is-dithered')");
     await navigate("chat");
     assert.equal(await js("getComputedStyle(document.querySelector('.border-beam'),'::before').animationName"), "border-orbit");
@@ -2669,7 +2671,7 @@ app.whenReady().then(async () => {
     sessionDelay = 0;
     // 2026-10-25 (David): on desktop the page header (title, description, top buttons) sits on the page, with no
     // container behind it, in every tab and every appearance mode: nothing between it and #view-content paints.
-    for (const mode of ["default", "color", "image", "shader"]) {
+    for (const mode of ["night", "default", "color", "image", "shader"]) {
       await js("import('/static/js/appearance.js').then(m => m.updateAppearance(" + JSON.stringify({ mode }) + "))");
       for (const tab of ["notes", "library", "calendar", "tasks", "email", "tool-store", "cookbook", "school"]) {
         await navigate(tab); await delay(300);

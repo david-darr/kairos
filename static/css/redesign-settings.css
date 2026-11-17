@@ -302,6 +302,8 @@
 .kairos-redesign .appearance-preview-copy strong { font-size: 28px; font-weight: 600; }
 .kairos-redesign .appearance-preview-badge { top: 16px; right: 16px; border-radius: 999px; border: 0; padding: 4px 10px; font-size: 11px; background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
 .kairos-redesign .appearance-modes { grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); margin: 0; gap: 12px; }
+/* Night's card: the night ground with the gold point (kairos-theme.css). */
+.kairos-redesign .appearance-mode-art.art-night { background: radial-gradient(circle at 78% 30%, var(--k-night-gold) 0 7px, transparent 8px), radial-gradient(120% 90% at 85% 0%, var(--k-night-glow), var(--k-night-ground) 70%); }
 .kairos-redesign .appearance-panel :is(.appearance-mode, .appearance-chat-style) { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border-radius: 20px; padding: 10px; height: 150px; text-align: center; background: var(--rd-surface-solid); }
 /* Choice cards sit in aligned grids: a staggered rise would leave each row's cards at different heights while it plays. */
 .kairos-redesign .appearance-panel .rd-stagger > :is(.appearance-mode, .appearance-chat-style, .appearance-effect-choice, .appearance-halftone-card) { animation: none; }

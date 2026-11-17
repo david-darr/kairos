@@ -29,7 +29,7 @@ export function renderAppearancePanel(content, _status, page) {
   ]);
   const modeButtons = new Map();
   const modes = el('div', { class: 'appearance-modes', role: 'group', 'aria-label': 'Background style' });
-  for (const [mode, title, subtitle] of [['default', 'Kairos', 'Parchment & bistre'], ['color', 'Color', 'A clean canvas'], ['image', 'Image', 'Your perspective'], ['shader', 'Flow', 'Color in motion'], ['glass', 'Liquid glass', 'A see-through window'], ['animated', 'Animated', 'Art sets the colours']]) {
+  for (const [mode, title, subtitle] of [['night', 'Night', 'Warm and dark'], ['default', 'Kairos', 'Parchment & bistre'], ['color', 'Color', 'A clean canvas'], ['image', 'Image', 'Your perspective'], ['shader', 'Flow', 'Color in motion'], ['glass', 'Liquid glass', 'A see-through window'], ['animated', 'Animated', 'Art sets the colours']]) {
     const button = el('button', { type: 'button', class: 'appearance-mode', 'data-mode': mode, onclick: () => {
       updateAppearance({ mode }); sync();
     } }, [el('span', { class: `appearance-mode-art art-${mode}`, 'aria-hidden': 'true' }), el('strong', { text: title }), el('span', { text: subtitle })]);
@@ -431,10 +431,10 @@ export function renderAppearancePanel(content, _status, page) {
       // Still frames: five more players would only compete with the backdrop.
       lookPreviewStops = [...lookButtons].map(([id, { thumb }]) => mountArt(thumb, { piece: value.animatedPiece, look: id, still: true, crop: true }));
     }
-    palette.hidden = ['default', 'glass', 'animated'].includes(value.mode); imageOptions.hidden = value.mode !== 'image'; shaderOptions.hidden = value.mode !== 'shader';
-    halftoneSection.hidden = !['default', 'color'].includes(value.mode); halftone.checked = value.halftone;
+    palette.hidden = ['night', 'default', 'glass', 'animated'].includes(value.mode); imageOptions.hidden = value.mode !== 'image'; shaderOptions.hidden = value.mode !== 'shader';
+    halftoneSection.hidden = !['night', 'default', 'color'].includes(value.mode); halftone.checked = value.halftone;
     kip.sync();
-    effectSection.hidden = !['default', 'color'].includes(value.mode);
+    effectSection.hidden = !['night', 'default', 'color'].includes(value.mode);
     for (const [effect, { input }] of effectChoices) input.checked = value.backgroundEffect === effect;
     const effectPrefs = value.effectOptions[value.backgroundEffect];
     density.value = effectPrefs.density; densityValue.textContent = `${effectPrefs.density} px`;
@@ -443,7 +443,7 @@ export function renderAppearancePanel(content, _status, page) {
     if (!piece.options.length) fillPieces();
     piece.value = value.animatedPiece;
     const nextPreviewSource = halftoneSource('home');
-    previewScene.hidden = !animated && (!['default', 'color'].includes(value.mode) || !value.halftone);
+    previewScene.hidden = !animated && (!['night', 'default', 'color'].includes(value.mode) || !value.halftone);
     const homeFocus = value.halftoneSlots.home, ownArt = animated && own ? ownArtSource() : null;
     const sceneKey = animated ? `art:${value.animatedPiece}:${value.artLook}:${ownArt?.url}` : `${nextPreviewSource}:${homeFocus.focusX}:${homeFocus.focusY}`;
     if (sceneKey !== previewSceneKey) {

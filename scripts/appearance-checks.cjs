@@ -18,7 +18,7 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   // Keep every visible card row congruent at the reviewed desktop and phone sizes.
   for (const [width, height] of [[900, 800], [1280, 800], [1440, 900], [1920, 1080], [390, 844]]) {
     win.setContentSize(width, height); await delay(250);
-    for (const mode of ['default', 'color', 'image', 'shader', 'glass', 'animated']) {
+    for (const mode of ['night', 'default', 'color', 'image', 'shader', 'glass', 'animated']) {
       await set({ mode }); await delay(250);
       const failures = await js(`(() => {
         const failures = [], panel = document.querySelector('.appearance-panel');
@@ -44,7 +44,18 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
     }
   }
   win.setContentSize(1440, 900); await delay(250); await set({ mode: 'default' });
-  assert.deepEqual(await js("[...document.querySelectorAll('.appearance-mode')].map(n => n.dataset.mode)"), ['default', 'color', 'image', 'shader', 'glass', 'animated']);
+  assert.deepEqual(await js("[...document.querySelectorAll('.appearance-mode')].map(n => n.dataset.mode)"), ['night', 'default', 'color', 'image', 'shader', 'glass', 'animated']);
+  // Night (2026-11-16): the iPhone's warm dark, fixed values from kairos-theme.css, not derived.
+  await set({ mode: 'night' });
+  assert.equal(await js("getComputedStyle(document.documentElement).getPropertyValue('--bg').trim().toLowerCase()"), '#1b1612', 'Night ground');
+  assert.equal(await js("document.documentElement.style.getPropertyValue('--bg')"), '', 'Night leaves its tokens to the stylesheet');
+  assert.equal(await js("getComputedStyle(document.documentElement).colorScheme"), 'dark');
+  await capture('appearance-night');
+  await js("document.querySelector(\".settings-titlebar-btn[title='Close']\")?.click()");
+  await js("import('/static/js/app.js').then(m=>m.switchTab('home'))"); await delay(900);
+  await capture('appearance-night-home');
+  await open();
+  await set({ mode: 'default' });
   // Chat messages (desktop redesign): Plain by default, Cards on request, on the root for the chat CSS.
   assert.equal(await js("document.documentElement.dataset.chatMessages"), 'plain');
   await js("document.querySelector('.appearance-chat-style[data-chat-messages=cards]').click()");
@@ -411,7 +422,7 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   assert.equal((await state()).mode, 'image'); assert.equal((await state()).hasImage, true, 'Image survives reload');
   // A different signed-in user on this device receives their own preferences.
   await js("import('/static/js/appearance.js').then(m=>m.initAppearance('Other fixture user'))");
-  assert.equal((await state()).mode, 'default'); assert.equal((await state()).hasImage, false);
+  assert.equal((await state()).mode, 'night', 'A new user starts in Night'); assert.equal((await state()).hasImage, false);
   await js("import('/static/js/appearance.js').then(m=>m.initAppearance('Alex'))");
   assert.equal((await state()).hasImage, true);
   await open();
@@ -447,7 +458,7 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   await win.loadURL(base);
   await waitFor("(!!document.querySelector('.dashboard-content.is-filled') && !document.querySelector('.dashboard-content .skeleton') && ![...document.querySelectorAll('.dashboard-stat-value')].some(n => n.textContent === '…'))");
   assert.equal((await state()).hasImage, false, 'Reset racing a write does not resurrect the image');
-  assert.equal((await state()).mode, 'default');
+  assert.equal((await state()).mode, 'night', 'Reset returns to Night');
   await open();
   await set({ mode: 'shader' });
   win.setContentSize(390, 844); await delay(100);
@@ -457,11 +468,11 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   await capture('appearance-mobile');
   await js("import('/static/js/appearance.js').then(m=>m.resetAppearance())");
   assert.equal((await state()).hasImage, false);
-  assert.equal((await state()).mode, 'default');
+  assert.equal((await state()).mode, 'night', 'Reset returns to Night');
   await win.loadURL(base);
   await waitFor("(!!document.querySelector('.dashboard-content.is-filled') && !document.querySelector('.dashboard-content .skeleton') && ![...document.querySelectorAll('.dashboard-stat-value')].some(n => n.textContent === '…'))");
   assert.equal((await state()).hasImage, false, 'Reset removes persisted image');
-  // The halftone slot cards at phone width (mode is back to Kairos default,
+  // The halftone slot cards at phone width (mode is back to Night, the default,
   // which shows them): the window is already narrow here, with nothing left
   // that depends on real screen coordinates (the CDP mouse drag is done).
   await open();

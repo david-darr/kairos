@@ -430,24 +430,22 @@
 
 * { box-sizing: border-box; }
 
-/* -- custom scrollbars everywhere (David's ask, 2026-08-31) -------------- */
-/* Electron/Chromium supports ::-webkit-scrollbar directly, so this applies
-   globally to every scrollable element (sidebar, chat sessions/messages,
-   any .view with overflow-y) without needing per-component wiring. */
-* {
-  scrollbar-width: thin; /* Firefox-shaped fallback, harmless in Chromium */
-  scrollbar-color: var(--border-strong) transparent;
-}
-*::-webkit-scrollbar { width: 9px; height: 9px; }
-*::-webkit-scrollbar-track { background: transparent; }
+/* -- custom scrollbars everywhere (David's ask, 2026-08-31; restyled 2026-11-16) --
+   One style for every scrollable element: a thin rounded capsule floating in a clear track,
+   faint at rest, firmer while the area is hovered, gold under the pointer and while dragged,
+   no arrow buttons (David, 2026-11-16, from the iPhone-style mock).
+   Never set scrollbar-width or scrollbar-color anywhere: since Chromium 121 either one turns
+   these ::-webkit-scrollbar rules off for that element (scrollbar-width: none to hide one is fine). */
+*::-webkit-scrollbar { width: 12px; height: 12px; }
+*::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent; }
+*::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
 *::-webkit-scrollbar-thumb {
-  background: rgba(var(--accent-rgb), 0.25);
-  border-radius: 6px;
-  border: 2px solid transparent;
-  background-clip: padding-box;
+  min-height: 40px; border-radius: 999px; border: 4px solid transparent; background-clip: padding-box;
+  background-color: rgba(var(--ink-rgb), .12);
 }
-*::-webkit-scrollbar-thumb:hover { background: rgba(var(--accent-rgb), 0.45); background-clip: padding-box; }
-*::-webkit-scrollbar-corner { background: transparent; }
+*:hover::-webkit-scrollbar-thumb { background-color: rgba(var(--ink-rgb), .26); }
+*::-webkit-scrollbar-thumb:hover { border-width: 3px; background-color: rgba(var(--accent-rgb), .75); }
+*::-webkit-scrollbar-thumb:active { border-width: 3px; background-color: var(--accent); }
 
 /* The phone page height (2026-10-21). In the browser it is the dynamic
    viewport, so nothing hides behind Safari's or Chrome's toolbars. A

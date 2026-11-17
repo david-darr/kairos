@@ -191,7 +191,15 @@ class Element extends Events {
   }
   await api.resetAppearance();
   assert.ok(document.documentElement.classList.contains('kairos-redesign'));
-  assert.equal(api.getAppearance().mode, 'default');
+  assert.equal(api.getAppearance().mode, 'night', 'Reset returns to Night, the default since 2026-11-16');
+  // Night is the default only for a look never chosen: an account that saved Parchment keeps it.
+  saved.set('jarvis:appearance:v1:parchment', JSON.stringify({ mode: 'default', color: '#f3eadb' }));
+  await api.initAppearance('parchment');
+  assert.equal(api.getAppearance().mode, 'default', 'A saved Parchment stays Parchment');
+  assert.equal(document.documentElement.dataset.appearance, 'default');
+  await api.initAppearance('fresh');
+  assert.equal(api.getAppearance().mode, 'night', 'A new account starts in Night');
+  assert.equal(document.documentElement.dataset.appearance, 'night');
   assert.equal(api.getAppearance().mascot, true);
   await api.initAppearance('one');
   api.updateAppearance({ backgroundEffect: 'binary', animatedPiece: 'snowfall',
@@ -224,7 +232,7 @@ class Element extends Events {
   assert.ok(api.getAppearance().artBase !== '#15171d' && base[2] > base[0], 'The base comes from the piece: a deep blue for the night sky');
   api.updateAppearance({ artBase: 'red', artAccent: 'javascript:', artPanels: 7 });
   assert.deepEqual([api.getAppearance().artBase, api.getAppearance().artAccent, api.getAppearance().artPanels], ['#15171d', '', 1], 'Bad colours fall back to the default base');
-  await api.resetAppearance(); assert.equal(api.getAppearance().mode, 'default');
+  await api.resetAppearance(); assert.equal(api.getAppearance().mode, 'night');
   console.log('Passed: per-user persistence, welcome snapshot, reset, malformed preferences, Animated migration and art colours.');
   console.log('Passed: normalization, exact legacy dither operations, five renderers, 20k cell cap, the full art catalogue and its frames, one loop, hidden/offscreen/reduced-motion/detached cleanup.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

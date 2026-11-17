@@ -450,7 +450,9 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
     for (const node of [face, bigKip]) node.toggleAttribute('still', settings.motion === false);
     const color = HEX.test(settings.color || '') ? settings.color : getComputedStyle(document.documentElement).getPropertyValue('--k-parchment').trim();
     const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
-    document.body.classList.toggle('notch-light', settings.mode !== 'color' || rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722 > 128);
+    // Night (the default, so also no saved look yet) is dark; a Color theme is dark when its base is.
+    const night = !settings.mode || settings.mode === 'night';
+    document.body.classList.toggle('notch-light', !night && (settings.mode !== 'color' || rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722 > 128));
   }
   read('identity', '/api/auth/status', data => {
     identity = { admin: !!data.is_admin, signedIn: !!data.username };

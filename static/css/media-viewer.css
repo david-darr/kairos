@@ -134,7 +134,7 @@ html.media-viewer-open { overflow: hidden; }
 .media-viewer .artifact-media-viewport.is-video video { width: 100%; height: 100%; object-fit: contain; }
 .media-viewer .artifact-image-viewport { display: flex; touch-action: none; }
 .media-viewer .artifact-image-viewport img { margin: auto; }
-.media-viewer-strip { display: flex; gap: 8px; flex: none; padding: 6px 14px 14px; overflow-x: auto; scrollbar-width: thin; }
+.media-viewer-strip { display: flex; gap: 8px; flex: none; padding: 6px 14px 14px; overflow-x: auto; }
 .media-viewer-thumb {
   display: block; flex: none; width: 64px; height: 48px; padding: 0; overflow: hidden; color: var(--mv-ink-dim);
   background: var(--mv-surface-2); border: 2px solid transparent; border-radius: 10px; cursor: pointer; opacity: .7;

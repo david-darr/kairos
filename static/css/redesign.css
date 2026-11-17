@@ -37,6 +37,37 @@
   /* How much of the halftone sky shows on non-chat tabs, and the wash over it */
   --rd-backdrop-strength: .55;
   --rd-backdrop-veil: .1;
+
+  /* The iPhone app's language on the desktop (iOS design audit, 2026-11-16). Decided by David:
+     Night default, rounded corners, a gold primary, glass chrome, the whole app. */
+  /* Gold: a fill with dark text on it (the primary button, your own message); still never body text. */
+  --rd-gold: var(--point);
+  --rd-gold-hi: var(--k-gold-hi);
+  --rd-gold-deep: var(--k-gold-deep);
+  --rd-on-gold: var(--k-on-gold);
+  --rd-gold-fill: linear-gradient(180deg, var(--rd-gold-hi), var(--rd-gold-deep));
+  --rd-working: var(--k-working);
+  --rd-glow: var(--k-glow);
+  /* Glass chrome: sidebar, menus, popouts, pills, composer. Content cards stay solid. */
+  --rd-glass-tint: color-mix(in srgb, var(--bg-panel-solid) 38%, transparent);
+  --rd-glass-tint-strong: color-mix(in srgb, var(--bg-panel-solid) 62%, transparent);
+  --rd-glass-blur: blur(22px) saturate(1.35);
+  /* Corners by role, not by number (iPhone kCard 20, groups 22, sheets 28). */
+  --rd-r-tile: 14px;
+  --rd-r-field: 18px;
+  --rd-r-card: 20px;
+  --rd-r-group: 22px;
+  --rd-r-panel: 28px;
+  /* Elevation: cards are flat (fill and hairline); only floating things cast a shadow. */
+  --rd-elev-float: 0 8px 14px -6px rgba(var(--shade-rgb), .3);
+  --rd-elev-panel: 0 24px 60px -20px rgba(var(--shade-rgb), .45);
+}
+/* Night's own gold, blue and glow (kairos-theme.css). */
+.kairos-redesign[data-appearance="night"] {
+  --rd-gold-hi: var(--k-night-gold-hi);
+  --rd-gold-deep: var(--k-night-gold-deep);
+  --rd-working: var(--k-night-working);
+  --rd-glow: var(--k-night-glow);
 }
 
 /* -- Backdrop ---------------------------------------------------------------
@@ -94,7 +125,9 @@
   letter-spacing: var(--rd-label-tracking); text-transform: uppercase; color: var(--rd-ink-dim);
 }
 
-/* -- Buttons: a dark primary pill and a hairline secondary ------------------- */
+/* -- Buttons: a gold primary pill and a hairline secondary -------------------
+   Gold primary with dark text (David, 2026-11-16), like the iPhone's GoldButton. --rd-primary-bg
+   keeps its ink value for the other places that use it (selected states and the like). */
 .kairos-redesign .btn {
   font-family: var(--rd-font-ui); font-weight: 500; border-radius: var(--rd-radius-pill);
 }
@@ -106,10 +139,11 @@
 }
 .kairos-redesign .btn.primary,
 .kairos-redesign .dashboard-actions .primary {
-  background: var(--rd-primary-bg); color: var(--rd-primary-fg); border-color: transparent;
+  background: var(--rd-gold-fill); color: var(--rd-on-gold); border-color: transparent; font-weight: 600;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--on-image) 28%, transparent), var(--rd-elev-float);
 }
 .kairos-redesign .btn.primary:hover:not(:disabled),
-.kairos-redesign .dashboard-actions .primary:hover:not(:disabled) { background: var(--rd-primary-hover); border-color: transparent; }
+.kairos-redesign .dashboard-actions .primary:hover:not(:disabled) { background: var(--rd-gold-fill); border-color: transparent; filter: brightness(1.06); }
 .kairos-redesign .btn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; box-shadow: none; }
 
 /* -- Inputs ------------------------------------------------------------------ */
@@ -138,5 +172,6 @@
   text-shadow: 0 0 10px rgba(var(--wash-rgb), .95), 0 0 22px rgba(var(--wash-rgb), .8), 0 0 2px rgba(var(--wash-rgb), .9);
 }
 
-/* Desktop cards are a little less round than the phone's (David, 2026-10-28). */
-@media (min-width: 769px) { .kairos-redesign { --rd-radius-card: 18px; } }
+/* Desktop cards: 20px, the iPhone's card (rounded corners everywhere, David 2026-11-16; was 18px
+   from the 2026-10-28 board). Phones keep 26px. */
+@media (min-width: 769px) { .kairos-redesign { --rd-radius-card: var(--rd-r-card); } }

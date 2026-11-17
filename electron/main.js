@@ -460,8 +460,9 @@ async function createWindow() {
     height: 900,
     // The Kairos CLI's --background start: created and loaded, not shown.
     show: !START_IN_BACKGROUND,
-    // Kairos parchment until the page reports its own colors (window:title-bar).
-    backgroundColor: "#F3EADB",
+    // Night's ground (the default look, 2026-11-16) until the page reports its own colors
+    // (window:title-bar), so a Night start does not flash parchment.
+    backgroundColor: "#1B1612",
     title: INSTANCE.label,
     titleBarStyle: "hidden",
     // 35, not --titlebar-h (36): the bar ends in a 1px bottom border, and the

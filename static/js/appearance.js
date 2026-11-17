@@ -5,7 +5,9 @@ import { ART_CATALOG } from './artCatalog.js';
 import { kipStyleOf, DEFAULT_KIP_STYLE } from './kipStyle.js';
 // Device-local appearance. Images are decoded into canvas pixels, never
 // injected as URLs or uploaded. IndexedDB keeps them out of small JSON storage.
-const DEFAULTS = Object.freeze({ mode: 'default', color: '#f3eadb', tint: .65,
+// Night is the default look (David, 2026-11-16: the iPhone app's look on the desktop). Parchment
+// stays as the 'default' mode's light look; a saved choice is always kept.
+const DEFAULTS = Object.freeze({ mode: 'night', color: '#f3eadb', tint: .65,
   distortion: .35, swirl: .3, grainMixer: .2, grainOverlay: .12, motion: true, chatStyle: 'standard', halftone: true, backgroundEffect: 'dithered', effectOptions: null, animatedPiece: DEFAULT_ART_PIECE, kip: DEFAULT_KIP_STYLE, mascot: true,
   artLook: 'original', chatMessages: 'plain', glassWallpaper: 'lagoon', glassStrength: .6, glassDither: .35,
   glassDesktop: true, glassWindow: .5, artBase: '#15171d', artAccent: '', artPanels: .6 });
@@ -61,7 +63,7 @@ function normalizeHalftoneSlot(raw) {
 function normalize(raw = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) raw = {};
   const value = { ...DEFAULTS };
-  if (['default', 'color', 'image', 'shader', 'glass', 'animated'].includes(raw.mode)) value.mode = raw.mode;
+  if (['night', 'default', 'color', 'image', 'shader', 'glass', 'animated'].includes(raw.mode)) value.mode = raw.mode;
   // Animated art was once a background effect; it is now a background style of its own.
   if (raw.backgroundEffect === 'animated' && ['default', 'color', undefined].includes(raw.mode)) value.mode = 'animated';
   if (/^#[\da-f]{6}$/i.test(raw.color)) value.color = raw.color;
@@ -153,9 +155,11 @@ function readable(color, fade = 0) {
 // draws them two-tone, the theme's ink on its base, so they suit any light
 // or dark pick. Image and Shader bring their own background, so they don't
 // offer it. null means the painting's colors.
+// Night's ground (kairos-theme.css --k-night-ground), for the two-tone halftone drawn on it.
+const NIGHT_GROUND = '#1b1612';
 export function halftonePalette() {
-  if (settings.mode !== 'color') return null;
-  const base = rgb(settings.color);
+  if (!['color', 'night'].includes(settings.mode)) return null;
+  const base = rgb(settings.mode === 'night' ? NIGHT_GROUND : settings.color);
   // On a dark base the bright sky has to become the base, so the figure
   // reads light-on-dark; its ink is softened there so it stays a quiet
   // etching rather than a stark negative.
@@ -163,7 +167,7 @@ export function halftonePalette() {
   const ink = readable(base).map((v, i) => Math.round(v + (base[i] - v) * soften));
   return { ink, base };
 }
-const halftoneState = () => !['default', 'color'].includes(settings.mode) ? 'none' : settings.halftone ? 'on' : 'off';
+const halftoneState = () => !['night', 'default', 'color'].includes(settings.mode) ? 'none' : settings.halftone ? 'on' : 'off';
 
 // A slot's picture: the stored one (an object URL) or the Kairos default.
 // `halftoneFocus` returns null for a default picture, so callers keep their
@@ -186,7 +190,7 @@ export function halftoneSharedChatPicture() {
 
 export function appearanceName(value = getAppearance()) {
   const palette = { '#f3eadb': 'Parchment', '#e9e4da': 'Linen', '#a7aca5': 'Stone', '#533c32': 'Clay', '#3c2943': 'Plum', '#233447': 'Ocean', '#23302e': 'Forest', '#202127': 'Graphite', '#18130f': 'Espresso' };
-  return value.mode === 'default' ? 'Parchment' : value.mode === 'color'
+  return value.mode === 'night' ? 'Night' : value.mode === 'default' ? 'Parchment' : value.mode === 'color'
     ? palette[value.color?.toLowerCase()] || value.color : value.mode === 'glass' ? `Liquid glass, ${GLASS_WALLPAPERS[value.glassWallpaper].title}`
     : value.mode === 'animated' ? `Animated, ${value.animatedPiece === OWN_ART ? 'your own'
       : ART_CATALOG.find(([id]) => id === value.animatedPiece)?.[1]}`
@@ -476,8 +480,10 @@ function apply() {
   syncArt(root);
   // The signed-out screens follow the account's own look, never one laid over it.
   const own = saved || settings;
-  try { localStorage.setItem('jarvis:welcome-appearance:v1', JSON.stringify({ mode: own.mode === 'color' ? 'color' : 'default', color: own.color, halftone: own.halftone, backgroundEffect: own.backgroundEffect, effectOptions: own.effectOptions, animatedPiece: own.animatedPiece })); } catch { /* Appearance still works without storage. */ }
-  if (settings.mode === 'default') {
+  try { localStorage.setItem('jarvis:welcome-appearance:v1', JSON.stringify({ mode: ['color', 'night'].includes(own.mode) ? own.mode : 'default', color: own.color, halftone: own.halftone, backgroundEffect: own.backgroundEffect, effectOptions: own.effectOptions, animatedPiece: own.animatedPiece })); } catch { /* Appearance still works without storage. */ }
+  // Parchment and Night are fixed palettes in CSS (style.css :root, kairos-theme.css Night); only
+  // the other looks derive their tokens here.
+  if (['default', 'night'].includes(settings.mode)) {
     TOKENS.forEach(key => root.style.removeProperty(key));
     root.style.removeProperty('color-scheme');
   } else {
@@ -658,7 +664,7 @@ function draw() {
   const width = Math.max(1, Math.round(innerWidth * scale)), height = Math.max(1, Math.round(innerHeight * scale));
   const isShader = settings.mode === 'shader' && !!glScene;
   // Liquid glass draws its own wallpaper (#app-glass), so neither canvas shows.
-  imageCanvas.hidden = ['default', 'glass', 'animated'].includes(settings.mode) || isShader;
+  imageCanvas.hidden = ['night', 'default', 'glass', 'animated'].includes(settings.mode) || isShader;
   shaderCanvas.hidden = !isShader;
   fit(imageCanvas, width, height);
   if (isShader) {
@@ -666,7 +672,7 @@ function draw() {
     glScene.draw(width, height, motionQuery.matches ? 0 : time, settings);
   } else {
     const ctx = imageCanvas.getContext('2d');
-    ctx.fillStyle = settings.mode === 'default' ? token('--bg') : settings.mode === 'animated' ? settings.artBase : settings.color;
+    ctx.fillStyle = ['default', 'night'].includes(settings.mode) ? token('--bg') : settings.mode === 'animated' ? settings.artBase : settings.color;
     ctx.fillRect(0, 0, width, height);
     if (settings.mode === 'image' && imageBitmap) {
       cover(ctx, imageBitmap, width, height);
@@ -681,7 +687,7 @@ function draw() {
   if (previewCanvas?.isConnected) {
     const ctx = previewCanvas.getContext('2d');
     ctx.drawImage(isShader ? shaderCanvas : imageCanvas, 0, 0, previewCanvas.width, previewCanvas.height);
-    ctx.fillStyle = ['default', 'animated'].includes(settings.mode) ? token('--sidebar-bg') : css(mix(rgb(settings.color), 0, .18));
+    ctx.fillStyle = ['default', 'night', 'animated'].includes(settings.mode) ? token('--sidebar-bg') : css(mix(rgb(settings.color), 0, .18));
     ctx.fillRect(0, 0, previewCanvas.width * .16, previewCanvas.height);
   } else previewCanvas = null;
 }

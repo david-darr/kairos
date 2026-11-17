@@ -214,7 +214,8 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     if (host.children.length !== nodes.length || nodes.some((node, i) => host.children[i] !== node)) host.replaceChildren(...nodes);
     if (!entered) {
       entered = true; grid.classList.add('rd-stagger');
-      entranceTimer = setTimeout(() => grid.classList.remove('rd-stagger'), 800);
+      // The longest entrance: 11 steps of 45ms plus the 640ms sheet spring (redesign-motion.css).
+      entranceTimer = setTimeout(() => grid.classList.remove('rd-stagger'), 1300);
     }
   }
   function arrange(order, hidden) {

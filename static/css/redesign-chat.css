@@ -590,7 +590,7 @@
 /* Panes keep every control on its own line at any size: the document toolbar scrolls sideways
    instead of wrapping over the preview (David, 2026-10-28). */
 @media (min-width: 769px) {
-  .kairos-redesign .chat-stacked-pane .artifact-toolbar { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; flex: none; }
+  .kairos-redesign .chat-stacked-pane .artifact-toolbar { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; flex: none; }
   .kairos-redesign .chat-stacked-pane .artifact-toolbar > * { flex: none; }
   .kairos-redesign .chat-stacked-pane .artifact-header > div { min-width: 0; overflow: hidden; }
   .kairos-redesign .chat-stacked-pane .artifact-header :is(h2, .artifact-detail) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

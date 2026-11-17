@@ -500,7 +500,8 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
   /* Scroll remains available by touch, mouse wheel and keyboard. */
   *, *::before, *::after { scrollbar-width: none; }
   *::-webkit-scrollbar { display: none; width: 0; height: 0; }
-  #chat-messages { scrollbar-width: thin; }
+  /* auto (not thin): any scrollbar-width other than auto turns ::-webkit-scrollbar off. */
+  #chat-messages { scrollbar-width: auto; }
   #chat-messages::-webkit-scrollbar { display: block; width: 4px; height: 4px; }
   #chat-main { padding-top: var(--mobile-safe-top); }
   .chat-layout.view { overflow: hidden; }

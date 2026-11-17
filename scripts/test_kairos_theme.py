@@ -80,6 +80,16 @@ def tokens() -> dict:
     return found
 
 
+def night_tokens() -> dict:
+    """The Parchment table with Night's working tokens laid over it (kairos-theme.css)."""
+    text = (STATIC / "css" / "kairos-theme.css").read_text(encoding="utf-8")
+    start = text.find(':root[data-appearance="night"] {')
+    block = text[start:text.find("\n}", start)]
+    table = tokens()
+    table.update({name: value.strip() for name, value in re.findall(r"(--[\w-]+):\s*([^;]+);", block)})
+    return table
+
+
 def resolve(name: str, table: dict) -> tuple:
     value = table[name]
     while value.startswith("var("):
@@ -152,6 +162,23 @@ class ThemeTests(unittest.TestCase):
                 if value < 4.5:
                     low.append(f"{text} on {ground}: {value:.2f}")
         self.assertEqual(low, [], "below WCAG AA (4.5:1)")
+
+    def test_night_text_reads_at_aa_on_every_ground(self):
+        # Night is the default look (2026-11-16): the same bar as Parchment, on Night's own grounds.
+        table = night_tokens()
+        self.assertEqual(table["--bg"], "var(--k-night-ground)", "the Night block was not found")
+        grounds = ["--bg", "--bg-panel-solid", "--surface-2", "--sidebar-bg"]
+        texts = ["--text", "--text-dim", "--text-faint", "--accent", "--danger", "--success", "--warn"]
+        low = [f"{text} on {ground}: {ratio(resolve(text, table), resolve(ground, table)):.2f}"
+               for ground in grounds for text in texts
+               if ratio(resolve(text, table), resolve(ground, table)) < 4.5]
+        self.assertEqual(low, [], "Night below WCAG AA (4.5:1)")
+
+    def test_dark_text_reads_on_the_gold_fill(self):
+        # The gold primary button and your own message: --k-on-gold on both ends of the gold fill.
+        table = night_tokens()
+        for gold in ("--k-gold-hi", "--k-gold", "--k-night-gold-hi", "--k-night-gold-deep"):
+            self.assertGreaterEqual(ratio(resolve("--k-on-gold", table), resolve(gold, table)), 4.5, gold)
 
     def test_the_ink_pill_reads(self):
         table = tokens()

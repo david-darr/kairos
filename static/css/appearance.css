@@ -169,9 +169,10 @@
 .appearance-art-look-thumb { display: flex; align-items: center; justify-content: center; position: relative; height: 54px; overflow: hidden; background: var(--art-stage, var(--bg)); }
 /* The tiles show a crop at a readable size; the player otherwise caps its canvas at the tile's width. */
 .appearance-art-look-thumb > canvas { flex: none; max-width: none !important; }
-/* Six background styles since Animated: two rows of three where there is room, otherwise two
-   columns with the last card spanning its row, so no card sits alone beside a gap. */
+/* Seven background styles since Night (2026-11-16): rows of three where there is room, otherwise
+   two columns; a last card alone on its row spans it, so no card sits beside a gap. */
 .kairos-redesign .appearance-panel .appearance-modes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.kairos-redesign .appearance-panel .appearance-modes > :last-child:nth-child(3n+1) { grid-column: 1 / -1; }
 @container appearance (max-width: 769px) {
   .kairos-redesign .appearance-panel .appearance-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kairos-redesign .appearance-panel .appearance-modes > :last-child:nth-child(odd) { grid-column: 1 / -1; }
