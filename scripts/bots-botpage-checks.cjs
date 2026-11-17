@@ -70,6 +70,17 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     assert.equal(await js("getComputedStyle(document.querySelector('.bots-hero-face')).visibility"), 'visible', 'the real face is back when the flight ends');
     await waitFor("!document.querySelector('.bots-sec-chat').matches('[inert]')");
 
+    // -- With the conversations list collapsed, the chat still has its width (2026-11-17: a collapsed, hidden list let the
+    // card fall into the 0px first column, so every bot's chat was blank in David's app). -----------------------------------
+    await js("localStorage.setItem('kairos:bots-convos-open', '0'); document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'botsHome' } })); true");
+    await waitFor("!!document.querySelector('.bots-home .bots-bot-card[data-agent-id=a1]')");
+    await click('.bots-bot-card[data-agent-id=a1]');
+    await waitFor("!!document.querySelector('.bots-shell[data-agent-id=a1] .bots-chat') && document.querySelector('.bots-chatgrid').classList.contains('is-collapsed')");
+    await delay(600);   // past the collapse, when the list is hidden
+    assert.ok(await js("document.querySelector('.bots-convos').hidden && document.querySelector('.bots-chat').getBoundingClientRect().width > 400"),
+      'a collapsed conversations list leaves the chat its width');
+    await js("localStorage.removeItem('kairos:bots-convos-open'); true");
+
     // -- An empty main conversation is not what opens (2026-11-17, David: bot chats came up blank) --------------------------
     // The bot's main "Chat with ..." is empty while its other thread has messages: the page opens the one with messages, and
     // an empty conversation says so rather than drawing nothing.

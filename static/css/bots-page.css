@@ -80,6 +80,10 @@
   transition: grid-template-columns var(--rd-dur-spring-snappy) var(--rd-spring-snappy), column-gap var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
 }
 [data-app-mode="bots"] .bots-chatgrid.is-collapsed { grid-template-columns: 0px minmax(0, 1fr); column-gap: 0; }
+/* Each in its own column. A collapsed list is hidden (display: none), and without this the conversation card moved into
+   the 0px first column: every bot's chat came up blank once the list had been collapsed (David, 2026-11-17). */
+[data-app-mode="bots"] .bots-chatgrid > .bots-convos { grid-column: 1; grid-row: 1; }
+[data-app-mode="bots"] .bots-chatgrid > .bots-convo-card { grid-column: 2; grid-row: 1; }
 [data-app-mode="bots"] .bots-convos {
   display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 0; overflow: hidden; padding: 8px; box-sizing: border-box;
   background: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: var(--rd-r-card); transition: opacity 200ms var(--rd-gentle);
