@@ -36,8 +36,8 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
     await js("document.querySelector('.hm-heading')?.scrollIntoView({block:'start'})"); // back to the top for the pictures
   };
   const sections = () => js("[...document.querySelectorAll('.dashboard-grid [data-home-section]')].map(n => n.dataset.homeSection)");
-  // 2026-11-17: Home is two columns (main, then a 340px side column), then the hero and This week side by
-  // side, then Systems. Every row still fills the grid edge to edge; rows of cards share top and bottom edges,
+  // 2026-11-17: Home is two columns (main, then a 320-380px side column; the main column splits in two from 1500px of
+  // Home's width), then the hero and This week side by side, then Systems. Every row still fills the grid edge to edge; rows of cards share top and bottom edges,
   // the two columns share a top and may differ in height.
   const congruent = async () => {
     await settle();
@@ -59,7 +59,7 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
     })()`);
     assert.ok(result.filled, 'Every desktop row fills the grid edge to edge');
     assert.ok(result.equal, 'Rows of cards share top/bottom edges within 2px');
-    assert.ok(Math.abs(result.side - 340) <= 2, 'The side column is 340px wide, got ' + result.side);
+    assert.ok(result.side >= 318 && result.side <= 382, 'The side column is 320-380px wide, got ' + result.side);
   };
   const hero = async phone => {
     if (phone) {
@@ -179,9 +179,9 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
         await js("Object.keys(localStorage).filter(k => k.startsWith('kairos.notNow.v1')).forEach(k => localStorage.removeItem(k)); true");
         win.setContentSize(1440, 1000);
         await reload();
-        const card = detail => `[...document.querySelectorAll('[data-home-section=needs] .hm-needcard')].find(n => n.textContent.includes(${JSON.stringify(detail)}))`;
+        const card = detail => `[...document.querySelectorAll('[data-home-section=needs] .hm-needrow')].find(n => n.textContent.includes(${JSON.stringify(detail)}))`;
         await waitFor(`!!(${card('New postings')}) && !!(${card('press')})`);
-        await js(`${card('New postings')}.querySelector('.rd-needs-actions button:last-child').click()`);
+        await js(`${card('New postings')}.querySelector('.hm-need-actions button:first-child').click()`);
         await waitFor("document.querySelector('.bots-attn:not([hidden]) .bots-attn-read')?.dataset.id === 'item:i2'", 8000);
         assert.ok((await js("document.querySelector('.bots-attn .bots-attn-read').textContent")).includes('Backend Engineer at Acme'), 'Review opens the clicked report');
         for (let i = 0; i < 60 && !(demoState.botsAttention.prefs['item:i2']?.done); i++) await delay(50);
@@ -195,7 +195,7 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
         const pill = () => js("parseInt(document.querySelector('#rd-needs .rd-needs-count')?.textContent || '0', 10) || 0");
         const pillBefore = await pill();
         assert.ok(pillBefore >= 1, 'the sidebar pill counts the waiting question');
-        await js(`${card('press')}.querySelector('.rd-needs-actions button:first-child').click()`);
+        await js(`${card('press')}.querySelector('.hm-need-actions button:nth-child(2)').click()`);
         await waitFor(`!(${card('press')})`, 6000);
         assert.ok((await js("Object.entries(localStorage).filter(([k]) => k.startsWith('kairos.notNow.v1')).map(([, v]) => v).join('')")).includes('inbox:i1'), 'Not now is kept in storage');
         await reload();
@@ -207,6 +207,116 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
         demoState.botsLive = priorLive; demoState.botsAttention = priorAttention; delete demoState.agentInboxGone;
         if (!priorAttention) delete demoState.botsAttention;
         if (priorLive === undefined) delete demoState.botsLive;
+      }
+    }
+    // 2026-11-17: the layout. Home has the same side margin as the other tabs and no centred cap; three columns from
+    // 1500px of Home's own width, two below, one on a phone; the Needs you card is a compact list.
+    {
+      const priorLive = demoState.botsLive, priorAttention = demoState.botsAttention;
+      const at = Date.now() / 1000;
+      demoState.empty = false; demoState.homeClear = false; delete demoState.agentInboxGone;
+      demoState.botsLive = true;
+      demoState.botsAttention = { items: [
+        { id: 'item:i1', kind: 'question', bot: 'a1', subject: "Ready for you: press 'Send' at example.com", body: 'The computer is ready.', at: at - 300, status: 'open', actions: ['reply', 'close'] },
+        { id: 'item:i2', kind: 'report', bot: 'a1', subject: 'New postings', body: 'Two new remote roles match: Backend Engineer at Acme, Platform Engineer at Initech.', at: at - 3600, status: 'open', actions: ['reply', 'open'] }],
+        feed: [], events: {}, runs: {}, prefs: {}, failNext: null, responses: [] };
+      try {
+        await js("Object.keys(localStorage).filter(k => k.startsWith('kairos.notNow.v1')).forEach(k => localStorage.removeItem(k)); true");
+        const night = () => js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'night' }))");
+        await night();
+        const rows = () => js("document.querySelectorAll('[data-home-section=needs] .hm-needrow').length");
+        const shape = () => js(`(() => {
+          const left = sel => { const n = document.querySelector(sel); return n && n.getClientRects().length ? Math.round(n.getBoundingClientRect().left) : null; };
+          const lefts = [left('[data-home-section=needs]'), left('[data-home-section=chats]'), left('.hm-col-side')];
+          return { lefts, columns: new Set(lefts.filter(v => v !== null)).size };
+        })()`);
+        const sized = async (w, h) => { win.setContentSize(w, h); await delay(700); await settle(); };
+        // Side padding: Home and Calendar read the same shared value, and Home has no centred cap.
+        win.setContentSize(1920, 1080);
+        await reload();
+        await waitFor("document.querySelectorAll('[data-home-section=needs] .hm-needrow').length === 3", 15000);
+        const pad = () => js("(() => { const c = getComputedStyle(document.getElementById('view-content')); return [c.paddingLeft, c.paddingRight].join(' '); })()");
+        const homePad = await pad();
+        const fit = await js(`(() => {
+          const node = document.getElementById('view-content'), view = node.getBoundingClientRect(), grid = document.querySelector('.dashboard-grid').getBoundingClientRect();
+          const pad = parseFloat(getComputedStyle(node).paddingLeft);
+          // The page scrollbar is not part of the content width.
+          return { left: grid.left - view.left, right: view.left + node.clientLeft + node.clientWidth - grid.right, pad, home: document.querySelector('.hm-home').getBoundingClientRect().width };
+        })()`);
+        assert.ok(Math.abs(fit.left - fit.pad) <= 1 && Math.abs(fit.right - fit.pad) <= 1 && fit.home > 1500, 'Home has no centred cap at 1920: it fills the page between the side margins ' + JSON.stringify(fit));
+        let layoutShape = await shape();
+        assert.equal(layoutShape.columns, 3, 'Three columns at 1920 (Needs you, Conversations, the side column): ' + JSON.stringify(layoutShape));
+        assert.ok(layoutShape.lefts[0] < layoutShape.lefts[1] && layoutShape.lefts[1] < layoutShape.lefts[2], 'Needs you, then Conversations, then the side column, left to right');
+        assert.ok(await js(`(() => { const a = document.querySelector('[data-home-section=needs] .dashboard-section-header').getBoundingClientRect(), b = document.querySelector('[data-home-section=chats] .dashboard-section-header').getBoundingClientRect(); return Math.abs(a.top - b.top) <= 2; })()`), 'Needs you and Conversations start on the same line');
+        await capture('desktop-home-1920');
+        await navigate('calendar');
+        await waitFor("document.getElementById('view-content').dataset.view === 'calendar'");
+        assert.equal(await pad(), homePad, 'Home side padding equals Calendar side padding');
+        await navigate('home');
+        await waitFor("document.querySelectorAll('[data-home-section=needs] .hm-needrow').length === 3");
+        // Two columns at 1440, one on a phone; a needs row is about 64px.
+        await sized(1440, 900);
+        layoutShape = await shape();
+        assert.equal(layoutShape.columns, 2, 'Two columns at 1440: ' + JSON.stringify(layoutShape));
+        assert.equal(layoutShape.lefts[0], layoutShape.lefts[1], 'Needs you sits above Conversations at 1440');
+        const heights = await js("[...document.querySelectorAll('[data-home-section=needs] .hm-needrow')].map(n => Math.round(n.getBoundingClientRect().height))");
+        assert.equal(heights.length, 3);
+        assert.ok(heights.every(h => h >= 56 && h <= 72), 'A needs row is at most about 72px tall at 1440, got ' + heights);
+        assert.ok(await js("(() => { const h = document.querySelector('[data-home-section=chats] .dashboard-section-header h2').getBoundingClientRect(); return h.top >= 0 && h.bottom <= innerHeight; })()"), 'Conversations heading is above the fold at 1440x900 with three needs items');
+        // Row contents: the action first in tab order, then Not now; Mark done only on a report; target sizes.
+        assert.deepEqual(await js("[...document.querySelectorAll('[data-home-section=needs] .hm-needrow')].map(r => [...r.querySelectorAll('button:not([tabindex=\"-1\"])')].map(b => b.textContent).join('|') + ' @ ' + r.querySelector('.hm-live-title').textContent)"),
+          ['Answer|Not now @ Scout asked a question', 'Review|Not now|Mark done @ Scout sent a report', 'Review|Not now @ GitHub pushes is waiting'], 'Each row: the action, then Not now, then Mark done');
+        assert.ok(await js("[...document.querySelectorAll('[data-home-section=needs] .hm-needrow .rd-pill')].every(b => { const r = b.getBoundingClientRect(); return r.height >= 32 && r.height <= 36; })"), 'Row buttons are 34px tall');
+        assert.ok(await js("(() => { const b = document.querySelector('.hm-chiprow').getBoundingClientRect(); const faces = [...document.querySelectorAll('.hm-chiprow .hm-bot')]; return faces.length >= 2 && !document.querySelector('.hm-col-main .hm-botrow') && faces.every(f => f.getBoundingClientRect().top >= b.top - 1 && f.getBoundingClientRect().height <= 40); })()"), 'The bot faces sit in the chips row, small');
+        assert.ok(await js("(() => { const l = document.querySelector('[data-home-section=models] .rd-usage-provider'); return !!l && !l.textContent.includes('Resets') && [...l.querySelectorAll('.rd-usage-window')].every(w => w.getBoundingClientRect().height <= 24); })()"), 'Model usage is one line per meter, with no visible reset text');
+        await capture('desktop-home-1440');
+        await sized(1180, 800);
+        layoutShape = await shape();
+        assert.equal(layoutShape.columns, 2, 'Two columns at 1180: ' + JSON.stringify(layoutShape));
+        await capture('desktop-home-1180');
+        // Parchment.
+        await sized(1440, 900);
+        await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'color', color: '#f3eadb' }))");
+        await delay(600); await settle();
+        await capture('desktop-home-1440-parchment');
+        await night(); await delay(400);
+        // A phone: one column, 44px targets.
+        win.setContentSize(390, 844); await delay(900); await settle();
+        layoutShape = await shape();
+        assert.equal(layoutShape.columns, 1, 'One column on a phone: ' + JSON.stringify(layoutShape));
+        assert.ok(await js("[...document.querySelectorAll('[data-home-section=needs] .hm-need-actions button')].every(b => { const r = b.getBoundingClientRect(); return r.height >= 43.5; })"), 'Phone needs buttons are 44px tall');
+        assert.ok(await js("[...document.querySelectorAll('.hm-chiprow .hm-bot')].every(b => { const r = b.getBoundingClientRect(); return r.height >= 43.5 && r.width >= 43.5; })"), 'Phone bot faces are 44px targets');
+        assert.ok(await js("[...document.querySelectorAll('.hm-needrow')].every(r => r.scrollWidth <= r.clientWidth + 2)"), 'A phone needs row fits');
+        await js("document.querySelector('.hm-heading')?.scrollIntoView({block:'start'})");
+        await capture('mobile-home-top');
+        await js("document.querySelector('[data-home-section=needs]').scrollIntoView({block:'start'})");
+        await capture('mobile-home-needs');
+        // Mark done files the report and its row leaves Home.
+        win.setContentSize(1440, 900); await delay(700); await settle();
+        const rowOf = detail => `[...document.querySelectorAll('[data-home-section=needs] .hm-needrow')].find(n => n.textContent.includes(${JSON.stringify(detail)}))`;
+        await js(`${rowOf('sent a report')}.querySelector('.hm-need-done').click()`);
+        await waitFor(`!(${rowOf('sent a report')})`, 8000);
+        for (let i = 0; i < 60 && demoState.botsAttention.items.find(i => i.id === 'item:i2').status !== 'resolved'; i++) await delay(50);
+        assert.equal(demoState.botsAttention.items.find(i => i.id === 'item:i2').status, 'resolved', 'Mark done files the report and its row leaves Home');
+        // Customize still hides and shows Needs you in the new arrangement, and Not now still sets a row aside.
+        await js("document.querySelector('.hm-customize').click()");
+        await waitFor("!!document.querySelector('.hm-sheet')");
+        await js("document.querySelector('[data-focus=\"needs:toggle\"]').click()");
+        assert.ok(!(await sections()).includes('needs'), 'Customize hides Needs you');
+        await js("document.querySelector('[data-focus=\"needs:toggle\"]').click()");
+        assert.ok((await sections()).includes('needs'), 'and shows it again');
+        await js("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
+        await delay(400);
+        await js(`${rowOf('press')}.querySelector('.hm-need-actions button:nth-child(2)').click()`);
+        await waitFor(`!(${rowOf('press')})`, 6000);
+        assert.equal(await rows(), 1, 'Not now sets that row aside and the others stay');
+      } finally {
+        await js("Object.keys(localStorage).filter(k => k.startsWith('kairos.notNow.v1')).forEach(k => localStorage.removeItem(k)); true");
+        demoState.botsLive = priorLive; demoState.botsAttention = priorAttention; delete demoState.agentInboxGone;
+        if (!priorAttention) delete demoState.botsAttention;
+        if (priorLive === undefined) delete demoState.botsLive;
+        await js(`import('/static/js/appearance.js').then(m => m.updateAppearance(${JSON.stringify(original)}))`);
+        await js("import('/static/js/layout.js').then(m => m.resetHomeLayout())");
       }
     }
     // Completely empty optional sections also disappear, including Model usage.

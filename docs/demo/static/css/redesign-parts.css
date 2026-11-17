@@ -1,11 +1,16 @@
+/* The segmented control is the iPhone's GlassSwitch: a glass track, and a raised thumb that slides
+   on the snappy spring (it was a 240ms ease). */
 .kairos-redesign .rd-segmented {
   position: relative; display: inline-grid; grid-template-columns: repeat(var(--rd-segments), minmax(0, 1fr));
-  padding: 4px; border-radius: var(--rd-radius-pill); background: var(--rd-surface-2); isolation: isolate;
+  padding: 4px; border-radius: var(--rd-radius-pill); isolation: isolate;
+  background: var(--rd-glass-tint); border: 1px solid var(--rd-line);
+  -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
 }
 .kairos-redesign .rd-segmented-thumb {
   position: absolute; inset: 4px auto 4px 4px; width: calc((100% - 8px) / var(--rd-segments));
-  border-radius: var(--rd-radius-pill); background: var(--rd-surface-solid); box-shadow: var(--rd-shadow);
-  transform: translateX(calc(var(--rd-selected) * 100%)); transition: transform var(--rd-dur-tab) var(--rd-ease); z-index: -1;
+  border-radius: var(--rd-radius-pill); background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong);
+  box-sizing: border-box; transform: translateX(calc(var(--rd-selected) * 100%));
+  transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy); z-index: -1;
 }
 .kairos-redesign .rd-segmented button {
   min-height: 40px; padding: 0 18px; border: 0; border-radius: var(--rd-radius-pill);
@@ -17,8 +22,12 @@
   min-height: 40px; padding: 0 20px; border: 1px solid transparent; border-radius: var(--rd-radius-pill);
   font: inherit; text-decoration: none; cursor: pointer;
 }
-.kairos-redesign .rd-pill-primary { background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
-.kairos-redesign .rd-pill-primary:hover { background: var(--rd-primary-hover); }
+/* The primary pill is gold with dark text (the iPhone's GoldButton; David, 2026-11-16). */
+.kairos-redesign .rd-pill-primary {
+  background: var(--rd-gold-fill); color: var(--rd-on-gold); font-weight: 600;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--on-image) 28%, transparent), var(--rd-elev-float);
+}
+.kairos-redesign .rd-pill-primary:hover { background: var(--rd-gold-fill); filter: brightness(1.06); }
 .kairos-redesign .rd-pill-secondary { background: transparent; border-color: var(--rd-line-strong); color: var(--rd-ink); }
 .kairos-redesign .rd-pill-quiet { background: transparent; color: var(--rd-ink); }
 .kairos-redesign :is(.rd-pill, .rd-segmented button):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
@@ -48,4 +57,80 @@
 .kairos-redesign .rd-tone-crit .rd-dot-a { background: var(--danger); }
 @media (max-width: 768px) {
   .kairos-redesign :is(.rd-pill, .rd-segmented button) { min-height: 44px; min-width: 44px; }
+}
+
+/* -- The iPhone's shared parts on the desktop (iOS design audit, 2026-11-16) ---------------- */
+
+/* Press: what you press sinks a little and dims on the snappy spring (the iPhone's PressStyle),
+   so every click is felt. .rd-press opts anything else in; rows sink less, round buttons more.
+   The hover wash and the focus ring stay as they are. */
+.kairos-redesign :is(.btn, .rd-pill, .rd-press) {
+  transition: background-color .18s, border-color .18s, color .18s, filter .18s, opacity .18s,
+    transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+}
+.kairos-redesign :is(.btn, .rd-pill, .rd-press):active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(var(--rd-press, .97)); opacity: .85;
+}
+.kairos-redesign .btn:active:not(:disabled) { translate: none; }
+.kairos-redesign .rd-press-row { --rd-press: .985; }
+.kairos-redesign .rd-press-round { --rd-press: .9; }
+
+/* Glass chrome (David, 2026-11-16): sidebars, menus, popouts, pills and the composer. Content
+   cards stay solid. Turns solid when Windows asks for less transparency. */
+.kairos-redesign .rd-glass {
+  background: var(--rd-glass-tint-strong); border: 1px solid var(--rd-line);
+  -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .kairos-redesign :is(.rd-glass, .rd-segmented, .rd-side-sheet, .toast) {
+    background: var(--rd-surface-solid); -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+}
+
+/* Status dot: online, working (blue, its ring pulses), needs you (gold, pulsing), off. */
+.kairos-redesign .rd-pulse-dot {
+  position: relative; display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%;
+  background: currentColor; color: var(--rd-ink-faint);
+}
+.kairos-redesign .rd-pulse-dot.is-online { color: var(--success); }
+.kairos-redesign .rd-pulse-dot.is-working { color: var(--rd-working); }
+.kairos-redesign .rd-pulse-dot.is-needs { color: var(--rd-gold); }
+.kairos-redesign .rd-pulse-dot:is(.is-working, .is-needs)::after {
+  content: ""; position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid currentColor;
+  animation: rd-pulse 1.5s ease-out infinite;
+}
+@keyframes rd-pulse { from { transform: scale(1); opacity: .55; } to { transform: scale(2.6); opacity: 0; } }
+
+/* Side sheet: the desktop form of the iPhone's sheet. Slides in from the right on the sheet
+   spring, a warm frosted panel with the screen's glow at its top. */
+.kairos-redesign .rd-side-sheet {
+  position: fixed; top: 12px; right: 12px; bottom: 12px; width: min(440px, calc(100vw - 24px)); z-index: 1400;
+  display: flex; flex-direction: column; overflow: auto; padding: 22px; box-sizing: border-box;
+  border-radius: var(--rd-r-panel); border: 1px solid var(--rd-line); box-shadow: var(--rd-elev-panel);
+  background: radial-gradient(420px 300px at 50% 0, color-mix(in srgb, var(--rd-glow) 55%, transparent), transparent),
+    color-mix(in srgb, var(--rd-ground) 82%, transparent);
+  -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+  animation: rd-side-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) backwards;
+}
+@keyframes rd-side-in { from { transform: translateX(calc(100% + 24px)); } }
+
+/* Needs you: one card for an approval, a question or a review, wherever it shows (Home, a bot's
+   Inbox, a chat). Raised, with a gold rim while it waits; Approve is the gold pill. */
+.kairos-redesign .rd-needs-card {
+  display: flex; flex-direction: column; gap: 10px; padding: 16px 18px;
+  background: var(--rd-surface-solid); border: 1px solid color-mix(in srgb, var(--rd-gold) 45%, transparent);
+  border-radius: var(--rd-r-group);
+}
+.kairos-redesign .rd-needs-card.is-settled { border-color: var(--rd-line); }
+.kairos-redesign .rd-needs-label { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--accent); }
+.kairos-redesign .rd-needs-card .rd-needs-actions { display: flex; gap: 10px; }
+.kairos-redesign .rd-needs-card .rd-needs-actions > * { flex: 1; min-height: 44px; }
+.kairos-redesign .rd-needs-done { animation: rd-pop var(--rd-dur-spring-bouncy) var(--rd-spring-bouncy) backwards; }
+@keyframes rd-pop { from { opacity: 0; transform: scale(.6); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .kairos-redesign :is(.btn, .rd-pill, .rd-press):active:not(:disabled) { transform: none; }
+  .kairos-redesign .rd-pulse-dot::after { animation: none; }
+  .kairos-redesign :is(.rd-side-sheet, .rd-needs-done) { animation: rd-opacity 120ms ease both; }
+  .kairos-redesign .toast { transform: none; }
 }

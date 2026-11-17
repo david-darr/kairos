@@ -31,7 +31,8 @@ const META = {
   store: { label: "Tool Store", sub: "Installed items and updates" },
 };
 
-// 2026-11-17: Home is the mock's two columns, a main column and a 340px side column. Each built-in card
+// 2026-11-17: Home is a main column and a side column (320-380px). From 1500px of Home's own width the main column
+// itself splits in two, Needs you beside Conversations (redesign-home.css). Each built-in card
 // has a fixed column; Customize shows, hides and reorders them within their column as before. Tab cards
 // join the main column; Systems is the slim strip at the very bottom. When nobody has arranged the side
 // column it follows the mock (Coming up, Working now, then the rest).
@@ -40,6 +41,7 @@ const SIDE_CARDS = ['schedule', 'working', 'models', 'agents', 'store'];
 // Phone order (the phone is one column); desktop uses the two columns above.
 const DEFAULT_ORDER = ["needs", "working", "models", "chats", "schedule", "system", "stats", "projects", "agents", "activity", "store"];
 const DEFAULT_SHOWN = 6;
+const NEEDS_SHOWN = 3;
 const AUTO_KEY = "kairos:redesign-home-auto";
 const readAuto = () => { try { return localStorage.getItem(AUTO_KEY); } catch { return null; } };
 const writeAuto = (value) => { try { value ? localStorage.setItem(AUTO_KEY, value) : localStorage.removeItem(AUTO_KEY); } catch { /* optional */ } };
@@ -132,9 +134,12 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
   settingsButton.innerHTML = ICONS.settings;
   controls.append(settingsButton, notificationsButton);
   heading.append(controls, bannerParking);
-  // The usage chips and the bot faces sit under the title; both draw only from real data and hide without it.
+  // The usage chips and the bot faces share one row under the title (chips first, then the faces); both draw only
+  // from real data and hide without it.
   const chips = el('div', { class: 'hm-chips', hidden: true });
   const botrow = el('nav', { class: 'hm-botrow', 'aria-label': 'Bots', hidden: true });
+  const chiprow = el('div', { class: 'hm-chiprow', hidden: true }, [chips, botrow]);
+  const syncChiprow = () => { chiprow.hidden = chips.hidden && botrow.hidden; };
   const colMain = el('div', { class: 'hm-col hm-col-main' });
   const colSide = el('div', { class: 'hm-col hm-col-side' });
   const week = el('section', { class: 'dashboard-section hm-week', 'aria-label': 'This week' });
@@ -146,12 +151,8 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     ]);
     return { panel, body };
   };
-  // Needs you has no card of its own: everything that waits is its own raised card (rd-needs-card). The
-  // section is that stack, a heading for screen readers, and a link to everything in Bots.
-  const needsBody = el('div', { class: 'dashboard-section-body' });
-  const needs = { body: needsBody, panel: el('section', { class: 'dashboard-section', 'data-home-section': 'needs' }, [
-    el('h2', { class: 'hm-sr', text: 'Needs you' }), needsBody,
-    el('button', { type: 'button', class: 'btn quiet hm-needs-all', text: 'See all', onclick: () => navigate('botsHome') })]) };
+  // Needs you is one card with a compact row per thing that waits (hm-needrow); its header links to everything in Bots.
+  const needs = makeSection('Needs you', 'needs', 'See all', () => navigate('botsHome'));
   const working = makeSection('Working now', 'working', 'All tasks', () => navigate('tasks'));
   const models = makeSection('Model usage', 'models', 'Models', () => navigate('settings', { section: 'added-models' }));
   let glance = null;
@@ -193,14 +194,16 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
   function needCard(item) {
     const agent = item.agent || data().agents?.find(a => a.id === item.agentId);
     const who = agent?.name || ({ chat: 'Chat', alert: 'Kairos', review: 'Trigger' })[item.kind] || 'Kairos';
-    // 2026-11-17: the mock's Needs you card, Not now | gold. Answer and Review open the same place they always
-    // did; nothing is answered or approved from Home.
+    // 2026-11-17: one compact row in the Needs you card: eyebrow, title and one-line detail on the left; a quiet
+    // Not now and the gold action on the right. Answer and Review open the same place they always did; nothing
+    // is answered or approved from Home.
     const open = item.action === 'Reply' ? 'Answer' : item.action;
-    const card = el('div', { class: 'rd-needs-card hm-live-row hm-needcard' });
+    const card = el('div', { class: 'hm-live-row hm-needrow' });
     // Once: a second Enter or click during the fold does nothing (Mark done would file the item twice).
-    // Focus then moves to the next card's first button, else the previous one's, else the page title.
+    // Focus then moves to the next row's action, else the previous one's, else the page title.
     let settling = false;
     const buttons = [], notNow = pill({ text: 'Not now', kind: 'soft', onClick: () => settle(() => snooze(item)) });
+    const action = pill({ text: open, kind: 'primary', onClick: item.go });
     buttons.push(notNow);
     const settle = after => {
       if (settling) return;
@@ -212,21 +215,21 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
         after(); drawActivity(); rearrange();
         // Still listed (the item did not leave, e.g. a filing that failed): unfold it and allow another try.
         if (card.parentElement === needs.body) { card.classList.remove('is-folding'); card.style.height = ''; for (const b of buttons) b.removeAttribute('aria-disabled'); settling = false; }
-        (target?.querySelector('button') || (heading.querySelector('h1').tabIndex = -1, heading.querySelector('h1'))).focus();
+        (target?.querySelector('.hm-need-actions button') || (heading.querySelector('h1').tabIndex = -1, heading.querySelector('h1'))).focus();
       });
     };
     const label = el('div', { class: 'rd-needs-label' }, [el('span', { class: 'rd-pulse-dot is-needs', 'aria-hidden': 'true' }), el('span', { text: `Needs you · ${who}` })]);
+    // The title opens the item for the mouse; the keyboard reaches it through the action button, so it is no extra stop.
+    const copy = el('button', { type: 'button', class: 'hm-live-copy', tabindex: '-1', onclick: item.go }, [
+      el('span', { class: 'hm-live-title', text: item.title }), el('span', { class: 'hm-live-detail', text: item.detail }),
+    ]);
+    // Tab order: the action, then Not now, then Mark done; the row is drawn reversed so Not now sits left of the action.
+    const actions = [action, notNow];
     if (item.done) {
       const doneButton = el('button', { type: 'button', class: 'hm-need-done', text: 'Mark done', 'aria-label': `Mark done: ${item.title}`, onclick: () => settle(() => item.done()) });
-      buttons.push(doneButton); label.append(doneButton);
+      buttons.push(doneButton); actions.push(doneButton);
     }
-    card.append(label,
-      el('button', { type: 'button', class: 'hm-live-copy', onclick: item.go }, [
-        el('span', { class: 'hm-live-title', text: item.title }), el('span', { class: 'hm-live-detail', text: item.detail }),
-      ]),
-      el('div', { class: 'rd-needs-actions' }, [
-        notNow, pill({ text: open, kind: 'primary', onClick: item.go }),
-      ]));
+    card.append(el('div', { class: 'hm-need-copy' }, [label, copy]), el('div', { class: 'hm-need-actions' }, actions));
     return card;
   }
   // Working now: one block per running chat or bot: a pulsing dot, who it is, what it is doing.
@@ -282,7 +285,7 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     const ids = new Set(activity.need.map(needId));
     for (const id of ids) seenNeeds.add(id);
     for (const id of snoozedIds()) if (seenNeeds.has(id) && !ids.has(id)) { forget(id); seenNeeds.delete(id); }
-    syncLive('need', needs.body, visibleNeeds(), true);
+    syncLive('need', needs.body, visibleNeeds().slice(0, NEEDS_SHOWN), true);
     syncLive('work', working.body, activity.work, false);
   }
 
@@ -325,7 +328,7 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
       nodes.push(chip([icon, el('span', { class: 'hm-chip-text', text: `${card.due_today} due today · ${card.tab_name || card.title || card.slug}` })], { go: () => navigate(card.slug) }));
     }
     chips.replaceChildren(...nodes);
-    chips.hidden = !nodes.length;
+    chips.hidden = !nodes.length; syncChiprow();
   }
 
   // -- Bot faces: live Kip first, then the bots that need you or are working, then the rest -------------
@@ -338,20 +341,20 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     const signature = JSON.stringify(shown.map(a => [a.id, a.name, a.status, a.color, a.avatar, a.avatar_spec, a.avatar_image, a.builtin]));
     if (signature === botSignature) return;
     botSignature = signature;
-    botrow.hidden = !shown.length;
+    botrow.hidden = !shown.length; syncChiprow();
     const dotFor = agent => agent.status === 'needs_you' ? 'is-needs' : agent.status === 'working' ? 'is-working' : agent.status === 'off' ? '' : 'is-online';
     const faces = shown.map(agent => {
       const state = agent.status === 'needs_you' ? 'needs' : agent.status === 'working' ? 'thinking' : 'idle';
       // The front desk is Kip himself, live. The other bots are their static cached faces: a roster of live
       // faces was the 2026-10-14 flake (agentAvatar.js).
-      const face = agent.builtin === 'front_desk' ? createMascot({ state, size: 70, decorative: true }) : agentAvatar(agent, 70, state === 'needs' ? 'needs' : 'idle');
+      const face = agent.builtin === 'front_desk' ? createMascot({ state, size: 34, decorative: true }) : agentAvatar(agent, 34, state === 'needs' ? 'needs' : 'idle');
       const wrap = el('span', { class: 'hm-facewrap' }, [face, el('span', { class: 'rd-pulse-dot hm-bot-dot ' + dotFor(agent), 'aria-hidden': 'true' })]);
       // Opens the bot's page. (Its face zoom, botsFaceZoom.js, is not on this branch yet, so nothing is recorded.)
-      return el('button', { type: 'button', class: 'hm-bot rd-press', 'data-agent-id': agent.id, 'aria-label': agent.name, onclick: () => navigate('botsShell', { agentId: agent.id }) },
+      return el('button', { type: 'button', class: 'hm-bot rd-press', 'data-agent-id': agent.id, 'aria-label': agent.name, title: agent.name, onclick: () => navigate('botsShell', { agentId: agent.id }) },
         [wrap, el('span', { class: 'hm-bot-name', text: agent.name })]);
     });
     const more = el('span', { class: 'hm-bot-all-face', 'aria-hidden': 'true' }); more.innerHTML = ICONS.more;
-    botrow.replaceChildren(...faces, el('button', { type: 'button', class: 'hm-bot hm-bot-all rd-press', onclick: () => navigate('botsHome') }, [more, el('span', { class: 'hm-bot-name', text: 'All bots' })]));
+    botrow.replaceChildren(...faces, el('button', { type: 'button', class: 'hm-bot hm-bot-all rd-press', title: 'All bots', onclick: () => navigate('botsHome') }, [more, el('span', { class: 'hm-bot-name', text: 'All bots' })]));
   }
 
   // -- Conversations: the rows views/home.js draws get the mock's round icon and a working dot ----------
@@ -409,7 +412,7 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     // Every connected model, with its quota or the tokens Kairos counted.
     const list = data().quotas?.models || [];
     models.panel.hidden = !list.length;
-    models.body.replaceChildren(...(list.length ? [usageCard({ models: list })] : []));
+    models.body.replaceChildren(...(list.length ? [usageCard({ models: list, compact: true })] : []));
   }
   function hasItems(id) {
     if (id === 'needs') return visibleNeeds().length > 0;
@@ -431,7 +434,7 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     if (launchSurface || disposed) return false;
     if (!active) {
       active = true; ensureArrangement(); ({ order, hidden } = homeLayout());
-      content.classList.add('hm-home'); content.prepend(heading); heading.after(chips);
+      content.classList.add('hm-home'); content.prepend(heading); heading.after(chiprow);
       hiddenChrome.forEach(node => node.remove());
       customizeButton = el('button', { type: 'button', class: 'hm-customize', 'aria-label': 'Customize Home', 'aria-haspopup': 'dialog', onclick: openSheet }, [el('span', { text: 'Customize' })]);
       const customizeIcon = el('span', { class: 'hm-customize-icon', 'aria-hidden': 'true' });
@@ -471,9 +474,7 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     }
     let sequence;
     if (phone.matches) {
-      // One column, as before: the week, then the cards in the saved order. The bot faces scroll sideways
-      // between the title and the first card.
-      if (botrow.parentElement !== content) grid.before(botrow);
+      // One column, as before: the week, then the cards in the saved order.
       const nodes = [...(!week.hidden ? [week] : []), ...cards.map(cardFor)].filter(Boolean);
       place(grid, nodes);
       grid.classList.remove('hm-no-side', 'hm-no-main');
@@ -483,25 +484,25 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
       const sideIds = columnOrder(getLayout(), 'side').filter(id => cards.includes(id));
       const mainNodes = column(false).map(cardFor).filter(Boolean), sideNodes = sideIds.map(cardFor).filter(Boolean);
       const lower = [hero, ...(!week.hidden ? [week] : []), parts.system];
-      place(colMain, [...(!botrow.hidden ? [botrow] : []), ...mainNodes]);
+      place(colMain, mainNodes);
       place(colSide, sideNodes);
       place(grid, [colMain, colSide, ...lower]);
       grid.classList.toggle('hm-no-side', !sideNodes.length);
-      grid.classList.toggle('hm-no-main', !mainNodes.length && botrow.hidden);
-      const depth = Math.max(mainNodes.length + (botrow.hidden ? 0 : 1), sideNodes.length);
+      grid.classList.toggle('hm-no-main', !mainNodes.length);
+      const depth = Math.max(mainNodes.length, sideNodes.length);
       sequence = [...mainNodes, ...sideNodes, ...lower];
       // Columns arrive side by side, then the lower band (the mock staggers the two columns together).
-      mainNodes.forEach((node, i) => arrive(node, 3 + i + (botrow.hidden ? 0 : 1)));
+      mainNodes.forEach((node, i) => arrive(node, 3 + i));
       sideNodes.forEach((node, i) => arrive(node, 3 + i));
       lower.forEach((node, i) => arrive(node, 3 + depth + i, node === hero ? 'hero' : node === week ? 'week' : undefined));
     }
-    arrive(heading, 0, 'heading'); if (!chips.hidden) arrive(chips, 1, 'chips'); if (!botrow.hidden) arrive(botrow, 2, 'botrow');
+    arrive(heading, 0, 'heading'); if (!chiprow.hidden) arrive(chiprow, 1, 'chips');
     if (phone.matches) sequence.forEach((node, i) => arrive(node, 3 + i, node === week ? 'week' : undefined));
     return true;
   }
   function deactivate() {
     if (!active) return;
-    active = false; for (const timer of foldTimers) clearTimeout(timer); foldTimers.clear(); closeSheet(false, true); heading.remove(); chips.remove(); botrow.remove(); stopChats?.(); stopChats = null;
+    active = false; for (const timer of foldTimers) clearTimeout(timer); foldTimers.clear(); closeSheet(false, true); heading.remove(); chiprow.remove(); stopChats?.(); stopChats = null;
     content.querySelector('.hm-phone-customize')?.remove(); content.querySelector('.hm-phone-kip')?.remove(); stopPhoneKip?.(); stopPhoneKip = null; customizeButton?.remove(); customizeButton = null;
     bannerAnchor.after(banner); heroAnchor.after(hero); heroMascot?.removeAttribute('follow-pointer'); content.classList.remove('hm-home');
     grid.classList.remove('hm-custom-order', 'hm-no-side', 'hm-no-main');

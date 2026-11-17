@@ -45,6 +45,13 @@ assert.equal(card.all(n => n.attrs.role === 'meter').length, 3, 'Shared account 
 assert.equal(card.all(n => n.attrs.role === 'meter')[0].attrs['aria-valuenow'], '34');
 assert.ok(card.all(n => n.attrs.title).some(n => n.attrs.title.includes('34% Used') && n.attrs.title.includes('66% left')));
 assert.ok(card.textContent.includes('Resets in 10 min'));
+{ // Home's compact card: one line per meter; the reset times live in each meter's tooltip, not in a line of their own.
+  const small = context.render({ models, compact: true });
+  assert.ok(!small.textContent.includes('Resets in 10 min'), 'Compact: no visible reset line');
+  const rows = small.all(n => n.attrs['data-quota-tone']);
+  assert.ok(rows.some(n => n.attrs.title.includes('34% Used') && n.attrs.title.includes('Resets in 10 min')), 'Compact: the reset time is in the meter tooltip');
+  assert.ok(small.all(n => n.classList.contains('rd-usage-note')).every(n => !n.textContent.includes('Resets')), 'Compact: the reset note is gone');
+}
 const tokens = card.all(n => n.classList.contains('rd-usage-tokens')).map(n => n.textContent);
 assert.deepEqual([...tokens], ['5.4K tokens this week · 1.2K today', 'None this week · 842K tokens in all', 'No usage yet'], 'Quota-less models show what Kairos counted');
 assert.ok(card.all(n => n.classList.contains('rd-usage-tokens')).every(n => n.attrs.title.includes('Not a quota')));

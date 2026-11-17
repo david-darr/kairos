@@ -34,7 +34,13 @@
 /* The status dot: working pulses (not under reduced motion), needs you is the warm one. */
 [data-app-mode="bots"] .bots-status-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--bots-ink-tertiary); }
 [data-app-mode="bots"] .bots-status-dot[data-state="working"] { background: var(--bots-success); animation: bots-dot-pulse 1.4s ease-in-out infinite; }
-[data-app-mode="bots"] .bots-status-dot[data-state="needs_you"] { background: var(--bots-warning); }
+/* 2026-11-17: needs you pulses too: a ring on ::after that scales and fades every 1.5s (the shared .rd-pulse-dot, on transform and
+   opacity so the compositor runs it; the rd-pulse keyframes are in redesign-parts.css). Off under reduced motion (bots.css kills every animation). */
+[data-app-mode="bots"] .bots-status-dot[data-state="needs_you"] { position: relative; background: var(--bots-warning); }
+[data-app-mode="bots"] :is(.bots-status-dot[data-state="needs_you"], .bots-pin-circle[data-state="needs_you"])::after {
+  content: ""; position: absolute; inset: 0; box-sizing: border-box; border-radius: 50%; pointer-events: none;
+  border: 1.5px solid var(--bots-warning); animation: rd-pulse 1.5s ease-out infinite;
+}
 [data-app-mode="bots"] .bots-status-dot[data-state="teammate"], [data-app-mode="bots"] .bots-status-dot[data-state="queued"] { background: var(--bots-accent); }
 [data-app-mode="bots"] .bots-status-dot[data-state="off"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--bots-ink-tertiary); }
 @keyframes bots-dot-pulse { 50% { opacity: .35; } }
@@ -46,7 +52,7 @@
 
 /* The Bots home button above the rail keeps the working sidebar look; only the count is ours. */
 [data-app-mode="bots"] #sidebar nav#nav > .nav-item { flex: none; }
-/* Outweighs redesign-shell.css, which hides nav icons in the expanded sidebar. */
+/* Shows the nav icon in the Bots sidebar, whatever the shared sidebar rules say. */
 .kairos-redesign[data-app-mode="bots"] #sidebar nav#nav > .nav-item > svg, .kairos-redesign[data-app-mode="bots"] #sidebar .bots-rail .nav-item > svg.bots-icon { display: block; width: 17px; height: 17px; flex: none; }
 
 /* The collapsed 56 px rail: faces only. */
@@ -63,35 +69,61 @@
 
 /* -- Pages ---------------------------------------------------------------------- */
 
-[data-app-mode="bots"] .view.bots-home-view { padding: 28px 32px 36px; overflow-y: auto; background: var(--bots-app); }
+[data-app-mode="bots"] .view.bots-home-view { padding: 28px 36px 40px; overflow-y: auto; background: var(--bots-app); }
 [data-app-mode="bots"] .view.bots-shell-view { padding: 0; overflow: hidden; animation: none; background: var(--bots-app); }
 
 /* -- Bots home ------------------------------------------------------------------ */
+/* 2026-11-17 (round 2): the roster is the mock's "Bots list" board: a title and a glass filter on one line, a grid of 20px cards (the bot's
+   face with a status dot, its name in the display serif, its job, a status line), a dashed "Make a bot" card, Teams as a list below. */
 
-[data-app-mode="bots"] .bots-home { width: 100%; max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; color: var(--bots-ink); font-family: var(--bots-font-sans); }
-[data-app-mode="bots"] .bots-home-header { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; }
+[data-app-mode="bots"] .bots-home { width: 100%; max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; color: var(--bots-ink); font-family: var(--bots-font-sans); }
+[data-app-mode="bots"] .bots-home-header { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; padding: 6px 0 0; }
 [data-app-mode="bots"] .bots-home-frontdesk { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin-block: 12px; padding: 12px; border: 1px solid var(--bots-hairline); border-radius: var(--bots-radius-card); background: var(--bots-card); }
 [data-app-mode="bots"] .bots-home-frontdesk[hidden] { display: none; }
 [data-app-mode="bots"] .bots-home-frontdesk p { margin: 0; flex: 1 1 240px; color: var(--bots-ink-secondary); }
-[data-app-mode="bots"] .bots-home-title { margin: 0; font: 600 24px/1.2 var(--bots-font-sans); letter-spacing: -.01em; }
-[data-app-mode="bots"] .bots-home-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-[data-app-mode="bots"] .bots-home-actions .bots-btn[hidden] { display: none; }
+[data-app-mode="bots"] .bots-home-title { margin: 0; font: 600 32px/1.1 var(--bots-font-sans); letter-spacing: -.01em; }
+[data-app-mode="bots"] .bots-home-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+[data-app-mode="bots"] .bots-home-actions .bots-btn[hidden], [data-app-mode="bots"] .bots-home-actions .bots-home-filter[hidden] { display: none; }
+[data-app-mode="bots"] .bots-home-actions .bots-btn { min-height: 40px; padding: 0 16px; }
 
-[data-app-mode="bots"] .bots-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+[data-app-mode="bots"] .bots-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
+/* A card is flat: a fill and a hairline, no shadow. Pressing sinks it (bots.css); hover adds a soft wash. */
 [data-app-mode="bots"] .bots-bot-card {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-height: 148px; padding: 16px; text-align: left;
-  font-family: var(--bots-font-sans); color: var(--bots-ink); background: var(--bots-card);
-  border: 1px solid var(--bots-hairline); border-radius: var(--bots-radius-card); cursor: pointer;
-  transition: background var(--bots-dur-tap) var(--bots-ease), border-color var(--bots-dur-tap) var(--bots-ease);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-height: 206px; padding: 18px; text-align: left;
+  font-family: var(--bots-font-sans); color: var(--bots-ink); background: var(--rd-surface);
+  border: 1px solid var(--rd-line); border-radius: var(--rd-r-card); cursor: pointer;
+  transition: background var(--bots-dur-tap) var(--bots-ease), border-color var(--bots-dur-tap) var(--bots-ease), transform var(--bots-dur-tap) var(--bots-ease), opacity var(--bots-dur-tap) var(--bots-ease);
 }
-[data-app-mode="bots"] .bots-bot-card:hover { background: var(--bots-raised); border-color: var(--bots-accent-border); }
+[data-app-mode="bots"] .bots-bot-card:hover { background: color-mix(in srgb, var(--rd-ink) 5%, var(--rd-surface-solid)); border-color: var(--rd-line-strong); }
 [data-app-mode="bots"] .bots-bot-card:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }
-[data-app-mode="bots"] .bots-bot-card-top { display: flex; align-items: flex-start; justify-content: space-between; width: 100%; margin-bottom: 6px; }
-[data-app-mode="bots"] .bots-bot-card-name { font-size: 15px; font-weight: 600; }
-[data-app-mode="bots"] .bots-bot-card-job { font-size: var(--bots-text-hint-lg); color: var(--bots-ink-secondary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-[data-app-mode="bots"] .bots-bot-card-status { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 8px; font-size: var(--bots-text-hint); color: var(--bots-ink-tertiary); }
-[data-app-mode="bots"] .bots-new-card { align-items: center; justify-content: center; gap: 10px; background: transparent; border-style: dashed; border-color: var(--bots-control-line); color: var(--bots-ink-secondary); }
-[data-app-mode="bots"] .bots-new-mark { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--bots-inset); }
+[data-app-mode="bots"] .bots-bot-card-top { display: flex; align-items: flex-start; justify-content: space-between; width: 100%; }
+[data-app-mode="bots"] .bots-face-wrap { position: relative; display: inline-block; line-height: 0; }
+/* The dot sits on the face's lower right with a ring the colour of the page, so it reads on any bot colour. */
+[data-app-mode="bots"] .bots-face-dot { position: absolute; right: 4%; bottom: 8%; width: 12px; height: 12px; border-radius: 50%; background: var(--bots-ink-tertiary); box-shadow: 0 0 0 3px var(--bots-app); }
+[data-app-mode="bots"] .bots-face-dot[data-state="working"] { background: var(--rd-working); }
+[data-app-mode="bots"] .bots-face-dot[data-state="needs_you"] { background: var(--rd-gold); }
+[data-app-mode="bots"] .bots-face-dot[data-state="teammate"], [data-app-mode="bots"] .bots-face-dot[data-state="queued"], [data-app-mode="bots"] .bots-face-dot[data-state="idle"] { background: var(--success); }
+[data-app-mode="bots"] .bots-bot-card-id { display: flex; flex-direction: column; gap: 4px; min-width: 0; width: 100%; }
+[data-app-mode="bots"] .bots-bot-card-name { font-family: var(--rd-font-title); font-style: italic; font-weight: 600; font-size: 26px; line-height: 1.05; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-app-mode="bots"] .bots-bot-card-job { font-size: 13.5px; color: var(--rd-ink-dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+[data-app-mode="bots"] .bots-bot-card-status { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--rd-line); font-size: 13px; color: var(--rd-ink-dim); }
+[data-app-mode="bots"] .bots-bot-card-status > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-app-mode="bots"] .bots-new-card { align-items: center; justify-content: center; gap: 8px; background: transparent; border-style: dashed; border-color: var(--bots-control-line); color: var(--rd-ink-dim); }
+[data-app-mode="bots"] .bots-new-mark { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: var(--rd-glass-tint); border: 1px solid var(--rd-line); color: var(--rd-ink); }
+[data-app-mode="bots"] .bots-new-title { font-size: 15px; font-weight: 500; color: var(--rd-ink-dim); }
+[data-app-mode="bots"] .bots-new-sub { font-size: 13px; color: var(--rd-ink-faint); }
+[data-app-mode="bots"] .bots-grid-empty { grid-column: 1 / -1; margin: 0; align-self: center; color: var(--rd-ink-dim); font-size: var(--bots-text-row); }
+
+/* Teams: a list, stacked faces then a name and what the team is doing. */
+[data-app-mode="bots"] .bots-teams { display: flex; flex-direction: column; max-width: 620px; }
+[data-app-mode="bots"] .bots-teams-list { padding: 6px; }
+[data-app-mode="bots"] .bots-team-row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 10px 12px; border: 0; border-radius: 14px; background: transparent; color: var(--bots-ink); text-align: left; cursor: pointer; font-family: var(--bots-font-sans); }
+[data-app-mode="bots"] .bots-team-row + .bots-team-row { border-top: 1px solid var(--rd-line); border-radius: 0; }
+[data-app-mode="bots"] .bots-team-row:hover { background: rgba(var(--ink-rgb), .05); }
+[data-app-mode="bots"] .bots-team-row:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: -2px; }
+[data-app-mode="bots"] .bots-team-faces { display: flex; flex: none; }
+[data-app-mode="bots"] .bots-team-faces > * + * { margin-left: -14px; }
+[data-app-mode="bots"] .bots-team-faces .agent-avatar { box-shadow: 0 0 0 2px var(--bots-app); border-radius: 50%; }
 
 [data-app-mode="bots"] .bots-home-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 56px 16px; text-align: center; }
 [data-app-mode="bots"] .bots-home-empty h2 { margin: 8px 0 0; font: 600 20px/1.3 var(--bots-font-sans); }
@@ -101,40 +133,13 @@
 [data-app-mode="bots"] .bots-home-message-page p { margin: 0; }
 [data-app-mode="bots"] .bots-home-message-page .bots-btn { margin-top: 0; }
 
+
 /* -- One bot's page ---------------------------------------------------------------- */
+/* 2026-11-17 (round 2): the page itself (the hero, the glass switch, the four sections) is bots-page.css. This file keeps the frame it sits in. */
 
 [data-app-mode="bots"] .bots-shell { display: flex; flex: 1; width: 100%; min-width: 0; height: 100%; min-height: 0; color: var(--bots-ink); font-family: var(--bots-font-sans); background: var(--bots-app); }
 [data-app-mode="bots"] .bots-shell-main { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
-
-[data-app-mode="bots"] .bots-shell-header { display: flex; align-items: center; gap: 8px; flex: none; min-height: 52px; padding: 8px 16px; }
 [data-app-mode="bots"] .bots-head-fill { flex: 1; }
-[data-app-mode="bots"] .bots-head-pill {
-  display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 36px; padding: 4px 12px 4px 8px;
-  font: 600 var(--bots-text-row)/1.2 var(--bots-font-sans); color: var(--bots-ink); background: var(--bots-card);
-  border: 1px solid var(--bots-hairline); border-radius: var(--bots-radius-pill); cursor: pointer;
-  transition: background var(--bots-dur-tap) var(--bots-ease);
-}
-[data-app-mode="bots"] .bots-head-pill:hover, [data-app-mode="bots"] .bots-head-pill[aria-expanded="true"] { background: var(--bots-raised); }
-[data-app-mode="bots"] .bots-head-pill:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }
-[data-app-mode="bots"] .bots-head-pill .bots-icon { color: var(--bots-ink-tertiary); opacity: 0; transition: opacity var(--bots-dur-tap) var(--bots-ease); }
-[data-app-mode="bots"] .bots-head-pill:is(:hover, :focus-visible, [aria-expanded="true"]) .bots-icon { opacity: 1; }
-@media (pointer: coarse) { [data-app-mode="bots"] .bots-head-pill .bots-icon { opacity: 1; } }
-[data-app-mode="bots"] .bots-head-pill .bots-kip { flex: none; }
-[data-app-mode="bots"] .bots-head-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-[data-app-mode="bots"] .bots-head-thread { min-width: 0; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--bots-ink-secondary); }
-[data-app-mode="bots"] .bots-head-thread[hidden] { display: none; }
-[data-app-mode="bots"] .bots-head-role { display: none; font-weight: 400; color: var(--bots-ink-secondary); }
-[data-bots-interface="advanced"][data-app-mode="bots"] .bots-head-role:not(:empty) { display: inline; }
-[data-app-mode="bots"] .bots-head-status { font-size: var(--bots-text-hint-lg); color: var(--bots-ink-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-[data-app-mode="bots"] .bots-head-back { display: none; place-items: center; width: 36px; height: 36px; padding: 0; color: var(--bots-ink-secondary); background: transparent; border: 0; border-radius: var(--bots-radius-pill); cursor: pointer; }
-
-/* The conversation list: a popover under the header (its rows are styled by bots-chat.css). */
-[data-app-mode="bots"] .bots-convos {
-  position: absolute; z-index: 30; top: 52px; right: 16px; width: min(340px, calc(100% - 32px)); max-height: min(70%, 520px); overflow-y: auto;
-  padding: 8px; background: var(--bots-menu); border: 1px solid var(--bots-hairline); border-radius: var(--bots-radius-menu);
-  box-shadow: var(--bots-shadow-float); animation: bots-pop-in var(--bots-dur-pop) var(--bots-ease); transform-origin: top right;
-}
-[data-app-mode="bots"] .bots-convos[hidden] { display: none; }
 
 /* The conversation host; the chat itself is styled by bots-chat.css and bots-composer.css (unit U3). */
 [data-app-mode="bots"] .bots-chat-host { display: flex; flex: 1; min-height: 0; min-width: 0; flex-direction: column; }
@@ -159,33 +164,15 @@
 @media (max-width: 768px) {
   [data-app-mode="bots"] .view.bots-home-view { padding: calc(20px + var(--mobile-safe-top, 0px)) 16px calc(24px); }
   [data-app-mode="bots"] .bots-grid { grid-template-columns: 1fr; }
-  [data-app-mode="bots"] .bots-bot-card { min-height: 0; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 14px; gap: 4px 12px; }
-  [data-app-mode="bots"] .bots-bot-card-top { width: auto; margin: 0; }
-  [data-app-mode="bots"] .bots-bot-card-name { flex: 1; min-width: 0; }
-  [data-app-mode="bots"] .bots-bot-card-job, [data-app-mode="bots"] .bots-bot-card-status { flex-basis: 100%; margin: 0; padding: 0; }
-  [data-app-mode="bots"] .bots-new-card { flex-direction: row; justify-content: center; }
+  [data-app-mode="bots"] .bots-bot-card { min-height: 0; padding: 14px; gap: 8px; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 14px; }
+  [data-app-mode="bots"] .bots-bot-card-top { width: auto; grid-row: 1 / span 2; }
+  [data-app-mode="bots"] .bots-bot-card-status { grid-column: 1 / -1; margin: 0; padding-top: 8px; }
+  [data-app-mode="bots"] .bots-new-card { display: flex; flex-direction: row; justify-content: center; }
   [data-app-mode="bots"] .bots-home-actions { width: 100%; }
+  [data-app-mode="bots"] .bots-home-actions .bots-home-filter { flex: 1 1 100%; }
   [data-app-mode="bots"] .bots-home-actions .bots-btn { flex: 1 1 auto; min-height: 44px; white-space: nowrap; padding: 0 12px; }
 
   [data-app-mode="bots"] .view.bots-shell-view { padding-bottom: 0; }
-  /* The page already keeps the status bar clear (its padding below); adding it here again left a 70px gap on an iPhone (2026-11-02). */
-  [data-app-mode="bots"] .bots-shell-header { padding: 8px 12px; }
-  /* A bot's chat on a phone scrolls up under its header and tools, softly blurred (David, 2026-11-02: as Duet does).
-     The header and the chat's tools float; the conversation starts below them and passes beneath. */
-  [data-app-mode="bots"] .bots-shell:not(.is-frontdesk) > .bots-shell-main > .bots-shell-header { position: absolute; top: 0; left: 0; right: 0; z-index: 6; }
-  [data-app-mode="bots"] .bots-shell:not(.is-frontdesk) > .bots-shell-main::before { content: ""; position: absolute; top: 0; left: 0; right: 0; z-index: 3; pointer-events: none;
-    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
-    background: linear-gradient(to bottom, color-mix(in srgb, var(--bots-app) 50%, transparent), color-mix(in srgb, var(--bots-app) 0%, transparent));
-    -webkit-mask-image: linear-gradient(to bottom, var(--rd-ink) 0, var(--rd-ink) 40%, transparent 100%); mask-image: linear-gradient(to bottom, var(--rd-ink) 0, var(--rd-ink) 40%, transparent 100%); height: 120px; }
-  [data-app-mode="bots"] .bots-shell:not(.is-frontdesk) .bots-chat-toolbar { position: absolute; top: 60px; left: 0; right: 0; z-index: 5; }
-  [data-app-mode="bots"] .bots-shell:not(.is-frontdesk) .bots-log { padding-top: 112px; }
-  [data-app-mode="bots"] .bots-head-back { display: grid; flex: none; width: 44px; height: 44px; margin-left: -8px; }
-  [data-app-mode="bots"] .bots-head-pill { min-height: 44px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
-  /* The job is Advanced-only and long; on a phone it would push the Conversations button off screen. */
-  [data-bots-interface="advanced"][data-app-mode="bots"] .bots-head-role:not(:empty) { display: none; }
-  [data-app-mode="bots"] .bots-head-status { display: none; }
-  [data-app-mode="bots"] .bots-head-convos, [data-app-mode="bots"] .bots-monitor { flex: none; width: 44px; height: 44px; }
-  [data-app-mode="bots"] .bots-convos { top: 60px; right: 12px; }
   /* The panel covers the page. */
   [data-app-mode="bots"] .bots-panel-aside, [data-app-mode="bots"] .bots-panel-aside[data-mode="advanced"] {
     position: fixed; inset: 0; z-index: 60; width: auto; height: auto; border-left: 0; background: var(--bots-app);

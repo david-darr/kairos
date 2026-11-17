@@ -167,8 +167,6 @@
 .kairos-redesign .forge-project-row:hover, .kairos-redesign .forge-project-row[aria-pressed=true] { background: var(--rd-surface-solid); }
 .kairos-redesign .forge-project-row[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--rd-line-strong); }
 .kairos-redesign .forge-project-section > header { letter-spacing: var(--rd-label-tracking); text-transform: uppercase; font-size: var(--rd-label-size); }
-.kairos-redesign[data-app-mode="forge"] .forge-mode-switch { border-color: transparent; background: var(--rdf-tint); border-radius: 12px; }
-.kairos-redesign[data-app-mode="forge"] .forge-mode-switch .segmented-tab { border-radius: 9px; }
 
 /* -- The workspace: tabs and panes --------------------------------------------- */
 .kairos-redesign .forge-workspace { background: var(--rd-ground); }
@@ -434,12 +432,19 @@
 }
 
 /* -- Desktop redesign (2026-10-28, canvas board Forge) ---------------------------------------------
-   Sharp edges everywhere in Forge on desktop (Kip and model logos keep their own shape), hairlines
-   instead of shadows, and the prompt laid out like Kairos chat's: model pill with its logo,
-   permission pill, square send. Phones keep the Forge layout above. */
+   Hairlines instead of shadows, and the prompt laid out like Kairos chat's: model pill with its logo,
+   permission pill, send. The sharp edges this board had everywhere in Forge (Kip and model logos kept their
+   own shape) are reversed: David reversed the sharp board on 2026-11-16 (rounded corners, the whole app), so
+   Forge takes the role radii (--rd-r-tile 14, card 20, group 22, pill) like the rest. Phones keep the Forge
+   layout above. */
 @media (min-width: 769px) {
-  .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"]) #view-content :not(kairos-mascot, kairos-mascot *, .model-mark, .model-mark *),
-  .kairos-redesign[data-app-mode="forge"] #sidebar :not(kairos-mascot, kairos-mascot *, .model-mark, .model-mark *) { border-radius: 0; }
+  .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"]) #view-content :is(.forge-session-card, .forge-widget, .forge-pane, .forge-inline-diff, .forge-inline-permission, .forge-prompt, .forge-turn-review) { border-radius: var(--rd-r-card); }
+  .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"]) #view-content :is(.forge-hero-composer, .forge-transcript-composer) { border-radius: var(--rd-r-group); }
+  .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"]) #view-content :is(.forge-composer-chips .session-chat-models, .forge-composer-chips .custom-select-btn, .session-chat-permission-pill .custom-select-btn,
+    .forge-transcript-footer .btn, .forge-session-header .btn, .forge-running-strip button, .forge-inline-permission .btn, .forge-session-search input, .forge-git-actions .forge-small-button) { border-radius: var(--rd-radius-pill); }
+  .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"]) #view-content :is(.forge-icon-button, .forge-tree-row, .forge-change-row, .forge-project-mark, .forge-git-content textarea) { border-radius: var(--rd-r-tile); }
+  .kairos-redesign[data-app-mode="forge"] #sidebar :is(.forge-project-row, .forge-icon-button) { border-radius: 12px; }
+  .kairos-redesign[data-app-mode="forge"] #sidebar .forge-project-mark { border-radius: 7px; }
   .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"]) #view-content :is(.forge-session-card, .forge-widget, .forge-hero-composer, .forge-pane, .forge-inline-diff, .forge-turn-review, .forge-inline-permission, .forge-transcript-composer) {
     box-shadow: none; border-color: var(--rd-line-strong);
   }
@@ -456,23 +461,12 @@
   .kairos-redesign .session-chat-permission-pill[data-mode="auto"] .custom-select-btn { border-color: var(--danger); color: var(--danger); }
   .kairos-redesign .forge-transcript-footer .forge-send { min-width: 36px; height: 36px; padding: 0 12px; }
 
-  /* Left nav in Forge mode: a hard-edged Kairos/Forge switch, plain Home row, project rows with a
-     filled letter mark. The collapsed rail keeps its own layout (expanded sidebar only). */
-  .kairos-redesign[data-app-mode="forge"]:not(.sidebar-collapsed) #sidebar .forge-mode-switch {
-    gap: 0; padding: 0; margin-bottom: 10px; border: 1px solid var(--rd-line-strong); background: transparent;
-  }
-  .kairos-redesign[data-app-mode="forge"]:not(.sidebar-collapsed) #sidebar .forge-mode-switch .segmented-tab {
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; min-height: 36px; height: auto; padding: 3px 4px;
-    background: transparent; box-shadow: none; color: var(--rd-ink-dim); font-size: 13px; font-weight: 400;
-  }
-  .kairos-redesign[data-app-mode="forge"]:not(.sidebar-collapsed) #sidebar .forge-mode-switch .segmented-tab.active {
-    background: var(--rd-primary-bg); color: var(--rd-primary-fg); font-weight: 500;
-  }
-  .kairos-redesign[data-app-mode="forge"]:not(.sidebar-collapsed) #sidebar .forge-mode-switch small { display: block; margin: 0; font-size: 9px; line-height: 1.1; color: inherit; opacity: .75; }
+  /* Left nav in Forge mode: a plain Home row and project rows with a filled letter mark; the logo above is the
+     app switcher (appSwitcher.js). The collapsed rail keeps its own layout (expanded sidebar only). */
   .kairos-redesign[data-app-mode="forge"]:not(.sidebar-collapsed) #sidebar .nav-item { height: 36px; min-height: 36px; gap: 10px; padding: 0 10px; font-size: 14px; color: var(--rd-ink); }
   .kairos-redesign[data-app-mode="forge"] #sidebar .nav-item svg { width: 17px; height: 17px; }
   .kairos-redesign[data-app-mode="forge"] #sidebar .nav-item:hover { background: var(--rdf-tint); }
-  .kairos-redesign[data-app-mode="forge"] #sidebar .nav-item.active { background: var(--rdf-tint); box-shadow: inset 2px 0 0 var(--point); font-weight: 500; }
+  .kairos-redesign[data-app-mode="forge"] #sidebar .nav-item.active { background: var(--rdf-tint); box-shadow: none; font-weight: 500; }
   .kairos-redesign[data-app-mode="forge"]:not(.sidebar-collapsed) #sidebar .forge-project-section { margin-top: 4px; }
   .kairos-redesign[data-app-mode="forge"]:not(.sidebar-collapsed) #sidebar .forge-project-section > header {
     height: auto; padding: 14px 10px 4px; font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--rd-ink-dim);

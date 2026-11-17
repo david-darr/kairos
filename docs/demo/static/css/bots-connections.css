@@ -1,66 +1,137 @@
 /* Bots connections (Phase 2, unit U5): connected apps, MCP servers, keys, saved logins and the setup import.
    Loaded through loadBotsCss() by botsSectionConnections.js, botsSectionKeys.js and botsSectionLogins.js.
-   Scope: [data-app-mode="bots"]. Tokens only: --bots-* from bots.css. Settings wraps these pages in a local
-   data-app-mode="bots" element, so nothing here depends on the application's selected mode. */
+   Scope: [data-app-mode="bots"]. Tokens only: --bots-* from bots.css and the shared --rd-* ones. Settings wraps these pages in a local
+   data-app-mode="bots" element, so nothing here depends on the application's selected mode.
+   2026-11-17 (round 2, settings): Settings > Connections is ONE page (it replaced "Connected apps" and "Integrations"). Rows follow
+   the mock's Access board: a 34px icon tile (14px corners), the name and what it can do, a status pill, the actions and, for rows that
+   open, a chevron. Cards are flat (fill and hairline). The toolbar is a search pill with an Add button, then the glass filter switch
+   (All, Connected, Not connected, Tool servers) and the category chips. */
 
 [data-app-mode="bots"] .bots-conn { display: grid; gap: 14px; min-width: 0; }
+[data-app-mode="bots"] .bots-conn-sections { display: grid; gap: 0; min-width: 0; }
 [data-app-mode="bots"] .bots-conn :is(input, textarea, select) { font-family: var(--bots-font-sans); }
 
 /* Status lines */
-[data-app-mode="bots"] .bots-conn-status { padding: 10px 12px; font-size: var(--bots-text-hint-lg); color: var(--bots-ink-secondary); background: var(--bots-inset); border-radius: var(--bots-radius-menu); }
+[data-app-mode="bots"] .bots-conn-status { padding: 10px 14px; font-size: var(--bots-text-hint-lg); color: var(--bots-ink-secondary); background: var(--bots-inset); border-radius: var(--rd-r-tile); }
 [data-app-mode="bots"] .bots-conn-status.error { color: var(--bots-danger); }
 [data-app-mode="bots"] .bots-conn-status.warn { color: var(--bots-warning); }
 [data-app-mode="bots"] .bots-conn-status.good { color: var(--bots-success); }
 [data-app-mode="bots"] .bots-conn-status .bots-btn { margin-left: 8px; }
+[data-app-mode="bots"] .bots-conn-status[hidden] { display: none; }
 [data-app-mode="bots"] .bots-conn-empty { display: flex; align-items: center; gap: 12px; padding: 14px; color: var(--bots-ink-secondary); }
 [data-app-mode="bots"] .bots-conn-empty .bots-icon { flex: none; }
+[data-app-mode="bots"] .bots-conn-card-note { padding: 10px 14px 0; }
 
-/* Toolbar */
-[data-app-mode="bots"] .bots-conn-toolbar { display: grid; gap: 8px; }
+/* Toolbar: the search pill and Add, then the glass filter switch and the category chips */
+[data-app-mode="bots"] .bots-conn-toolbar { display: grid; gap: 12px; }
+[data-app-mode="bots"] .bots-conn-searchrow { display: flex; align-items: center; gap: 10px; min-width: 0; }
+[data-app-mode="bots"] .bots-conn-searchbox {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; box-sizing: border-box;
+  color: var(--bots-ink-tertiary); background: var(--rd-glass-tint); border: 1px solid var(--rd-line); border-radius: var(--bots-radius-pill);
+  -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+  transition: border-color var(--rd-dur-fade) var(--rd-ease);
+}
+[data-app-mode="bots"] .bots-conn-searchbox:focus-within { border-color: var(--rd-line-strong); outline: 2px solid var(--bots-focus); outline-offset: 1px; }
+[data-app-mode="bots"] .bots-conn-searchbox .bots-icon { flex: none; }
 [data-app-mode="bots"] .bots-conn-search {
-  width: 100%; min-height: 34px; box-sizing: border-box; padding: 4px 12px; font: inherit; color: var(--bots-ink);
-  background: var(--bots-inset); border: 1px solid transparent; border-radius: var(--bots-radius-pill);
+  flex: 1; min-width: 0; height: 100%; padding: 0; font: inherit; font-size: 14px; color: var(--bots-ink);
+  background: transparent; border: 0; outline: none; -webkit-appearance: none; appearance: none;
 }
-[data-app-mode="bots"] .bots-conn-search:focus { background: var(--bots-control); border-color: var(--bots-control-line); outline: none; }
-[data-app-mode="bots"] .bots-conn-search:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 1px; }
-[data-app-mode="bots"] .bots-conn-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+[data-app-mode="bots"] .bots-conn-search::placeholder { color: var(--bots-ink-tertiary); }
+[data-app-mode="bots"] .bots-conn-add { flex: none; height: 40px; padding: 0 18px; }
+[data-app-mode="bots"] .bots-conn-addwrap { position: relative; flex: none; }
+[data-app-mode="bots"] .bots-conn-menu { min-width: 270px; z-index: 30; }
+/* The menu's headings and the reason an entry is off, at every width (the shared heading rule only applies on desktop) */
+[data-app-mode="bots"] .bots-conn-menu .overflow-menu-heading { padding: 8px 10px 3px; font: 500 10px/1.4 var(--bots-font-sans); letter-spacing: .16em; text-transform: uppercase; color: var(--bots-ink-tertiary); }
+[data-app-mode="bots"] .bots-conn-menu .overflow-menu-heading:first-child { padding-top: 4px; }
+[data-app-mode="bots"] .bots-conn-menu .bots-conn-menu-reason { display: block; flex-basis: 100%; font-size: 12px; color: var(--bots-ink-tertiary); white-space: normal; }
+[data-app-mode="bots"] .bots-conn-menu .overflow-menu-item:has(.bots-conn-menu-reason) { flex-wrap: wrap; }
+[data-app-mode="bots"] .bots-conn-filterrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-width: 0; }
+[data-app-mode="bots"] .bots-conn-filterrow .rd-segmented { max-width: 100%; }
+[data-app-mode="bots"] .bots-conn-filterrow .rd-segmented button { min-height: 36px; padding: 0 16px; white-space: nowrap; font-size: var(--bots-text-row); }
+[data-app-mode="bots"] .bots-conn-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 
-/* Chips */
-[data-app-mode="bots"] .bots-conn-chip {
-  flex: none; padding: 2px 8px; font: 500 var(--bots-text-caps)/1.5 var(--bots-font-sans); color: var(--bots-ink-secondary);
-  background: var(--bots-inset); border: 1px solid transparent; border-radius: var(--bots-radius-pill);
+/* Chips: category filters are buttons; statuses are the pills below */
+[data-app-mode="bots"] button.bots-conn-chip {
+  flex: none; display: inline-flex; align-items: center; height: 30px; padding: 0 12px; box-sizing: border-box; cursor: pointer;
+  font: 500 13px/1 var(--bots-font-sans); color: var(--bots-ink-secondary); background: transparent;
+  border: 1px solid var(--rd-line); border-radius: var(--bots-radius-pill);
+  transition: background-color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
 }
-[data-app-mode="bots"] .bots-conn-chip.good { color: var(--bots-success); }
-[data-app-mode="bots"] .bots-conn-chip.warn { color: var(--bots-warning); }
-[data-app-mode="bots"] .bots-conn-chip.bad { color: var(--bots-danger); }
-[data-app-mode="bots"] button.bots-conn-chip { cursor: pointer; }
-[data-app-mode="bots"] button.bots-conn-chip[aria-pressed="true"] { color: var(--bots-accent-ink); background: var(--bots-ink); }
+[data-app-mode="bots"] button.bots-conn-chip:hover { background: color-mix(in srgb, var(--rd-ink) 5%, transparent); }
+[data-app-mode="bots"] button.bots-conn-chip:active { transform: scale(.97); }
+[data-app-mode="bots"] button.bots-conn-chip[aria-pressed="true"] { color: var(--bots-ink); background: color-mix(in srgb, var(--rd-ink) 12%, transparent); border-color: transparent; }
 [data-app-mode="bots"] button.bots-conn-chip:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 1px; }
+/* The status pill (the mock's .spill): 24px, 12px corners, a tint of its own colour */
+[data-app-mode="bots"] span.bots-conn-chip {
+  flex: none; display: inline-flex; align-items: center; height: 24px; padding: 0 10px; box-sizing: border-box; white-space: nowrap;
+  font: 500 12px/1 var(--bots-font-sans); color: var(--bots-ink-tertiary);
+  background: color-mix(in srgb, var(--rd-ink) 10%, transparent); border-radius: 12px;
+}
+[data-app-mode="bots"] span.bots-conn-chip.good { color: var(--bots-success); background: color-mix(in srgb, var(--bots-success) 16%, transparent); }
+[data-app-mode="bots"] span.bots-conn-chip.warn { color: var(--bots-accent-text); background: color-mix(in srgb, var(--rd-gold) 18%, transparent); }
+[data-app-mode="bots"] span.bots-conn-chip.bad { color: var(--bots-danger); background: color-mix(in srgb, var(--bots-danger) 16%, transparent); }
 
-/* App and server rows */
+/* App, server and integration rows (the mock's row: tile, name and line, pill, actions, chevron) */
 [data-app-mode="bots"] .bots-conn-item { border-bottom: 1px solid var(--bots-hairline-dense); min-width: 0; }
 [data-app-mode="bots"] .bots-conn-item:last-child { border-bottom: 0; }
-[data-app-mode="bots"] .bots-conn-row { gap: 10px; flex-wrap: wrap; }
+[data-app-mode="bots"] .bots-conn-row { gap: 14px; flex-wrap: wrap; min-height: 52px; padding: 10px 14px; transition: background-color 160ms var(--rd-gentle); }
+[data-app-mode="bots"] .bots-conn-item > .bots-conn-row:hover { background: color-mix(in srgb, var(--rd-ink) 5%, transparent); }
 [data-app-mode="bots"] .bots-conn-mark {
-  flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; font: 600 13px/1 var(--bots-font-sans);
-  color: var(--bots-ink); background: var(--bots-inset);
+  flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 12px; font: 600 14px/1 var(--bots-font-sans);
+  color: var(--bots-accent-text); background: color-mix(in srgb, var(--rd-gold) 12%, transparent);
 }
+[data-app-mode="bots"] .bots-conn-mark svg { width: 17px; height: 17px; }
 [data-app-mode="bots"] .bots-conn-main {
   flex: 1; min-width: 160px; display: grid; gap: 2px; padding: 4px 0; text-align: left; color: inherit; background: transparent; border: 0; cursor: pointer; font: inherit;
+  transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
 }
+[data-app-mode="bots"] .bots-conn-main:not(.static):active { transform: scale(.985); }
+[data-app-mode="bots"] .bots-conn-main .bots-row-title { font-size: 15px; }
 [data-app-mode="bots"] .bots-conn-main.static { cursor: default; }
-[data-app-mode="bots"] .bots-conn-main .bots-row-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-app-mode="bots"] .bots-conn-main .bots-row-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
 [data-app-mode="bots"] .bots-conn-main:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; border-radius: 6px; }
-[data-app-mode="bots"] .bots-conn-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-[data-app-mode="bots"] .bots-conn-detail { display: grid; gap: 10px; padding: 0 14px 14px; min-width: 0; }
+[data-app-mode="bots"] .bots-conn-chev {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; color: var(--bots-ink-tertiary); background: transparent; border: 0; border-radius: 50%; cursor: pointer;
+}
+[data-app-mode="bots"] .bots-conn-chev[data-open="true"] { transform: rotate(180deg); }
+/* The chevron turns, and the detail rises, once, at the moment a row is opened; a redraw never replays it. */
+[data-app-mode="bots"] .bots-conn-chev.is-turning { animation: bots-conn-turn var(--rd-dur-spring-snappy) var(--rd-spring-snappy) backwards; }
+@keyframes bots-conn-turn { from { transform: rotate(0deg); } to { transform: rotate(180deg); } }
+[data-app-mode="bots"] .bots-conn-detail.is-entering { animation: rd-rise var(--rd-dur-spring-sheet) var(--rd-spring-sheet) backwards; }
+[data-app-mode="bots"] .bots-conn-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+[data-app-mode="bots"] .bots-conn-actions input[type="password"] {
+  min-width: 0; width: 220px; max-width: 100%; box-sizing: border-box; min-height: 34px; padding: 4px 12px; font: inherit; font-size: var(--bots-text-row); color: var(--bots-ink);
+  background: var(--bots-control); border: 1px solid var(--bots-control-line); border-radius: var(--rd-r-tile);
+}
+[data-app-mode="bots"] .bots-conn-actions input[type="password"]:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 1px; }
+/* A server's second line of actions lines up under its name */
+[data-app-mode="bots"] .bots-conn-item > .bots-conn-row:nth-child(2) { min-height: 0; padding-top: 0; padding-left: 62px; }
+[data-app-mode="bots"] .bots-conn-addrow { padding: 10px 14px; }
+[data-app-mode="bots"] .bots-conn-detail { display: grid; gap: 10px; padding: 0 14px 14px 62px; min-width: 0; }
 [data-app-mode="bots"] .bots-conn-detail .bots-row-hint { white-space: normal; overflow-wrap: anywhere; }
 [data-app-mode="bots"] .bots-conn-account { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; min-width: 0; }
 [data-app-mode="bots"] .bots-conn-account > .bots-conn-name { flex: 1; min-width: 140px; font-size: var(--bots-text-row); color: var(--bots-ink); overflow-wrap: anywhere; }
-[data-app-mode="bots"] .bots-conn-account input { min-width: 0; width: 160px; box-sizing: border-box; min-height: 30px; padding: 2px 10px; font: inherit; color: var(--bots-ink); background: var(--bots-control); border: 1px solid var(--bots-control-line); border-radius: var(--bots-radius-menu); }
+[data-app-mode="bots"] .bots-conn-account input { min-width: 0; width: 160px; box-sizing: border-box; min-height: 34px; padding: 2px 12px; font: inherit; color: var(--bots-ink); background: var(--bots-control); border: 1px solid var(--bots-control-line); border-radius: var(--rd-r-tile); }
 [data-app-mode="bots"] .bots-conn-account input:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 1px; }
 
+/* The MCP catalog (a fold inside its card) */
+[data-app-mode="bots"] .mcp-catalog > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px; cursor: pointer; list-style: none; font-size: 15px; font-weight: 500; color: var(--bots-ink); }
+[data-app-mode="bots"] .mcp-catalog > summary::-webkit-details-marker { display: none; }
+[data-app-mode="bots"] .mcp-catalog > summary::after { content: "+"; color: var(--bots-ink-tertiary); }
+[data-app-mode="bots"] .mcp-catalog[open] > summary::after { content: "\2212"; }
+[data-app-mode="bots"] .mcp-catalog > summary:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: -2px; }
+[data-app-mode="bots"] .mcp-catalog-note { margin: 0; padding: 0 14px 12px; }
+[data-app-mode="bots"] .mcp-catalog-tools { padding: 0 14px 12px; }
+[data-app-mode="bots"] .mcp-catalog-search {
+  width: 100%; min-height: 38px; box-sizing: border-box; padding: 0 16px; font: inherit; font-size: var(--bots-text-row); color: var(--bots-ink);
+  background: var(--rd-glass-tint); border: 1px solid var(--rd-line); border-radius: var(--bots-radius-pill);
+}
+[data-app-mode="bots"] .mcp-catalog-search:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 1px; }
+[data-app-mode="bots"] .mcp-catalog-list { max-height: 420px; overflow-y: auto; border-top: 1px solid var(--bots-hairline-dense); }
+
 /* Probe strip */
-[data-app-mode="bots"] .bots-conn-probe { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; font-size: var(--bots-text-hint-lg); background: var(--bots-inset); border-radius: var(--bots-radius-menu); }
+[data-app-mode="bots"] .bots-conn-probe { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 14px 12px 62px; padding: 8px 12px; font-size: var(--bots-text-hint-lg); background: var(--bots-inset); border-radius: var(--rd-r-tile); }
 [data-app-mode="bots"] .bots-conn-probe.good { color: var(--bots-success); }
 [data-app-mode="bots"] .bots-conn-probe.warn { color: var(--bots-warning); }
 [data-app-mode="bots"] .bots-conn-probe.bad { color: var(--bots-danger); }
@@ -71,9 +142,10 @@
 [data-app-mode="bots"] .bots-conn-field { display: grid; gap: 4px; min-width: 0; }
 [data-app-mode="bots"] .bots-conn-field > label, [data-app-mode="bots"] .bots-conn-label { font-size: var(--bots-text-hint-lg); font-weight: 500; color: var(--bots-ink); }
 [data-app-mode="bots"] .bots-conn-field > .bots-row-hint { white-space: normal; }
+[data-app-mode="bots"] .bots-conn-field[hidden] { display: none; }
 [data-app-mode="bots"] .bots-conn-field :is(input:not([type=checkbox]), textarea, select) {
-  width: 100%; box-sizing: border-box; min-height: 34px; padding: 6px 10px; font: inherit; font-size: var(--bots-text-row); color: var(--bots-ink);
-  background: var(--bots-control); border: 1px solid var(--bots-control-line); border-radius: var(--bots-radius-menu);
+  width: 100%; box-sizing: border-box; min-height: 38px; padding: 6px 12px; font: inherit; font-size: var(--bots-text-row); color: var(--bots-ink);
+  background: var(--bots-control); border: 1px solid var(--bots-control-line); border-radius: var(--rd-r-tile);
 }
 [data-app-mode="bots"] .bots-conn-field textarea { min-height: 76px; resize: vertical; }
 [data-app-mode="bots"] .bots-conn-field :is(input, textarea, select):focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 1px; }
@@ -82,7 +154,7 @@
 [data-app-mode="bots"] .bots-conn-pair input { min-width: 0; }
 [data-app-mode="bots"] .bots-conn-pair .saved { font-size: var(--bots-text-hint); color: var(--bots-ink-secondary); }
 [data-app-mode="bots"] .bots-conn-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
-[data-app-mode="bots"] .bots-conn-found { padding: 8px 10px; font-size: var(--bots-text-hint-lg); color: var(--bots-success); background: var(--bots-inset); border-radius: var(--bots-radius-menu); }
+[data-app-mode="bots"] .bots-conn-found { padding: 8px 12px; font-size: var(--bots-text-hint-lg); color: var(--bots-success); background: var(--bots-inset); border-radius: var(--rd-r-tile); }
 [data-app-mode="bots"] .bots-conn-checks { display: grid; gap: 6px; }
 [data-app-mode="bots"] .bots-conn-check { display: flex; align-items: flex-start; gap: 8px; font-size: var(--bots-text-row); color: var(--bots-ink); }
 [data-app-mode="bots"] .bots-conn-check input { margin-top: 3px; }
@@ -112,6 +184,18 @@
   [data-app-mode="bots"] .bots-conn textarea { min-height: 44px; }
   [data-app-mode="bots"] .bots-conn .bots-icon-btn { min-width: 44px; }
   [data-app-mode="bots"] .bots-conn button.bots-conn-chip, [data-app-mode="bots"] .bots-conn .bots-segmented button { min-height: 44px; }
+  /* Connections: the switch and the chips stay in reach, rows lose their indent, the detail uses the full width */
+  [data-app-mode="bots"] .bots-conn-filterrow .rd-segmented { width: 100%; }
+  [data-app-mode="bots"] .bots-conn-filterrow .rd-segmented button { padding: 0 4px; min-height: 44px; font-size: 13px; }
+  [data-app-mode="bots"] .bots-conn-add { min-height: 44px; }
+  [data-app-mode="bots"] .bots-conn-searchbox { height: 44px; }
+  [data-app-mode="bots"] .bots-conn-chev { width: 44px; height: 44px; margin: -8px -8px -8px 0; }
+  [data-app-mode="bots"] .bots-conn-item > .bots-conn-row:nth-child(2) { padding-left: 14px; }
+  [data-app-mode="bots"] .bots-conn-detail { padding-left: 14px; }
+  [data-app-mode="bots"] .bots-conn-probe { margin-left: 14px; }
+  [data-app-mode="bots"] .bots-conn-actions input[type="password"] { width: 100%; }
+  [data-app-mode="bots"] .bots-conn-menu { right: 0; max-width: calc(100vw - 32px); }
+  [data-app-mode="bots"] .bots-conn-menu .overflow-menu-item { min-height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

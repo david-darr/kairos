@@ -32,7 +32,7 @@
 [data-app-mode="bots"] .bots-announcer { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 [data-app-mode="bots"] .bots-day { align-self: center; margin: 14px 0 6px; padding: 2px 10px; font: 500 var(--bots-text-hint)/1.4 var(--bots-font-sans); color: var(--bots-ink-tertiary); }
-[data-app-mode="bots"] .bots-unread { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; font: 500 var(--bots-text-hint)/1 var(--bots-font-sans); color: var(--bots-warning); transition: opacity 480ms var(--bots-ease); }
+[data-app-mode="bots"] .bots-unread { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; font: 500 var(--bots-text-hint)/1 var(--bots-font-sans); color: var(--bots-warning); transition: opacity 480ms var(--ease-out); }
 [data-app-mode="bots"] .bots-unread::before, [data-app-mode="bots"] .bots-unread::after { content: ""; flex: 1; height: 1px; background: currentColor; opacity: .5; }
 
 [data-app-mode="bots"] .bots-pinned { display: flex; align-items: center; gap: 8px; flex: none; margin: 0 16px 4px; padding: 4px 8px 4px 12px; background: var(--bots-card); border: 1px solid var(--bots-hairline); border-radius: var(--bots-radius-pill); }
@@ -72,12 +72,15 @@
 [data-app-mode="bots"] .bots-msg-body > :last-child { margin-bottom: 0; }
 [data-app-mode="bots"] .bots-msg-body pre, [data-app-mode="bots"] .bots-raw { font-family: var(--bots-font-mono); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-x: auto; margin: 6px 0; }
 [data-app-mode="bots"] .bots-msg-body code { font-family: var(--bots-font-mono); font-size: .92em; }
+[data-app-mode="bots"] .bots-empty-thread { margin: auto; padding: 48px 20px; max-width: 420px; text-align: center; display: grid; gap: 6px; }
+[data-app-mode="bots"] .bots-empty-thread-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--bots-ink); }
+[data-app-mode="bots"] .bots-empty-thread-detail { margin: 0; font-size: 14px; color: var(--bots-ink-secondary); }
 [data-app-mode="bots"] .bots-msg-body.collapsed { max-height: 10rem; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, var(--bots-ink) 70%, transparent); mask-image: linear-gradient(to bottom, var(--bots-ink) 70%, transparent); }
 [data-app-mode="bots"] .bots-collapsible { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 [data-app-mode="bots"] .bots-msg-meta { display: flex; align-items: center; gap: 8px; min-height: 18px; font-size: var(--bots-text-hint); color: var(--bots-ink-tertiary); }
 [data-app-mode="bots"] .bots-msg-time { opacity: 0; transition: opacity var(--bots-dur-tap) var(--bots-ease); }
 [data-app-mode="bots"] .bots-msg:is(:hover, :focus-within, [data-tray-open]) .bots-msg-time { opacity: 1; }
-[data-app-mode="bots"] .bots-msg.flash .bots-msg-bubble { animation: bots-flash 1800ms var(--bots-ease); }
+[data-app-mode="bots"] .bots-msg.flash .bots-msg-bubble { animation: bots-flash 1800ms var(--ease-out); }
 @keyframes bots-flash { 0%, 60% { box-shadow: 0 0 0 3px var(--bots-accent); } 100% { box-shadow: 0 0 0 0 transparent; } }
 
 /* The action tray: on hover, on keyboard focus, and on touch after a tap or a long press. */
@@ -195,19 +198,6 @@
   [data-app-mode="bots"] .bots-unread, [data-app-mode="bots"] .bots-msg-time { transition: none; }
 }
 
-/* -- The conversation list popover opened from the header (views/botsShell.js) ---------------------- */
-[data-app-mode="bots"] .bots-convos .bots-convo-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 6px; }
-[data-app-mode="bots"] .bots-convos .bots-convo-head h3 { margin: 0; font: 600 var(--bots-text-row)/1.2 var(--bots-font-sans); }
-[data-app-mode="bots"] .bots-convos .bots-convo-new { min-height: 32px; padding: 0 12px; font-size: var(--bots-text-hint-lg); }
-[data-app-mode="bots"] .bots-convo-list { display: flex; flex-direction: column; gap: 2px; max-height: 360px; overflow-y: auto; }
-[data-app-mode="bots"] .bots-convo-item { display: flex; align-items: center; gap: 4px; border-radius: 8px; }
-[data-app-mode="bots"] .bots-convo-item:hover { background: var(--bots-raised-hover); }
-[data-app-mode="bots"] .bots-convo-item.active { background: var(--bots-menu-active); }
-[data-app-mode="bots"] .bots-convo-open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; text-align: left; font: inherit; color: inherit; background: transparent; border: 0; cursor: pointer; }
-[data-app-mode="bots"] .bots-convo-open:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: -2px; border-radius: 8px; }
-[data-app-mode="bots"] .bots-convo-title { font-size: var(--bots-text-row); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-[data-app-mode="bots"] .bots-convo-meta, [data-app-mode="bots"] .bots-convo-none { font-size: var(--bots-text-hint); color: var(--bots-ink-tertiary); }
-[data-app-mode="bots"] .bots-convo-delete { flex: none; width: 28px; height: 28px; }
-[data-app-mode="bots"] .bots-convo-delete:hover { color: var(--bots-danger); }
+/* The conversation list (a column beside the chat on a bot's page) is styled in bots-page.css. */
 /* A reply that failed before any text (botsTranscript.js). */
 [data-app-mode="bots"] .bots-msg-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--bots-ink-secondary); }

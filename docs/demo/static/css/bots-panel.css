@@ -16,7 +16,7 @@
 [data-app-mode="bots"] .bots-panel-bar { display: flex; align-items: center; gap: 4px; min-height: 50px; padding: 8px 10px 0 14px; }
 [data-app-mode="bots"] .bots-spacer { flex: 1; }
 [data-app-mode="bots"] .bots-panel-bar .bots-icon-btn { width: 34px; height: 34px; }
-[data-app-mode="bots"] .bots-panel-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 14px 24px; }
+[data-app-mode="bots"] .bots-panel-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: clip; /* the tab slide (translateX 20px) must never show a scrollbar */ overscroll-behavior: contain; padding: 4px 14px 24px; }
 [data-app-mode="bots"] .bots-panel-body { padding: 18px 14px; }
 [data-app-mode="bots"] .bots-lazy:empty { min-height: 40px; }
 
@@ -51,7 +51,6 @@
   max-height: 60vh; overflow: auto; background: var(--bots-menu); border: 1px solid var(--bots-hairline);
   border-radius: var(--bots-radius-card); box-shadow: var(--bots-shadow-float); animation: bots-pop-in var(--bots-dur-pop) var(--bots-ease);
 }
-[data-app-mode="bots"] .bots-popover .agent-avatar-picker { padding: 0; border: 0; box-shadow: none; background: transparent; }
 
 /* Advanced header and search */
 [data-app-mode="bots"] .bots-adv-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -78,7 +77,10 @@
 [data-app-mode="bots"] .bots-acc-head > .bots-icon:first-child { color: var(--bots-ink-secondary); }
 [data-app-mode="bots"] .bots-acc-label { flex: 1; }
 [data-app-mode="bots"] .bots-acc-head > .bots-icon:last-child { color: var(--bots-ink-tertiary); }
-[data-app-mode="bots"] .bots-acc-body { padding: 4px 0 16px; animation: bots-fade-in var(--bots-dur-pop) var(--bots-ease); }
+[data-app-mode="bots"] .bots-acc-body { padding: 4px 0 16px; }
+/* 2026-11-17: the fade plays once, when the section opens (botsPanel.js adds .is-arriving on that draw only); it used to
+   replay on every full panel draw. */
+[data-app-mode="bots"] .bots-acc-body.is-arriving { animation: bots-fade-in var(--bots-dur-pop) var(--bots-ease); }
 
 /* Pages, facts, notes */
 [data-app-mode="bots"] .bots-page-section > * { margin-bottom: 14px; }
@@ -133,12 +135,24 @@
 [data-app-mode="bots"] .bots-conv-foot, [data-app-mode="bots"] .bots-conv-bulk { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 
 /* Phase 1: the Simple tabs and the new sections */
-[data-app-mode="bots"] .bots-tabs { display: flex; gap: 2px; margin: 0 14px 6px; padding: 3px; background: var(--bots-inset); border-radius: var(--bots-radius-pill); }
+[data-app-mode="bots"] .bots-tabs { position: relative; isolation: isolate; display: flex; gap: 2px; margin: 0 14px 6px; padding: 3px; background: var(--bots-inset); border-radius: var(--bots-radius-pill); }
 [data-app-mode="bots"] .bots-tab {
   flex: 1; min-height: 32px; padding: 4px 8px; color: var(--bots-ink-secondary); background: transparent; border: 0; border-radius: var(--bots-radius-pill);
   font: 500 var(--bots-text-hint-lg) var(--bots-font-sans); cursor: pointer;
+  transition: color var(--bots-dur-tap) var(--bots-ease);
 }
-[data-app-mode="bots"] .bots-tab[aria-selected="true"] { color: var(--bots-ink); background: var(--bots-raised); }
+/* 2026-11-17: the selected tab is a thumb that slides to it on the snappy spring (like .rd-segmented), not a background swap.
+   Three tabs, 2px gaps, 3px padding: the thumb is one tab wide and steps one tab plus a gap per index. */
+[data-app-mode="bots"] .bots-tab-thumb {
+  position: absolute; z-index: -1; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 10px) / 3); pointer-events: none;
+  background: var(--bots-raised); border-radius: var(--bots-radius-pill);
+  transform: translateX(calc(var(--bots-tab-selected, 0) * (100% + 2px)));
+  transition: transform var(--bots-dur-tap) var(--bots-ease);
+}
+[data-app-mode="bots"] .bots-tab[aria-selected="true"] { color: var(--bots-ink); }
+/* The page under the tabs slides in 20px from the side the person moved toward (set by botsPanel.js on that draw only). */
+@keyframes bots-tab-in { from { opacity: 0; transform: translateX(var(--bots-tab-from, 20px)); } to { opacity: 1; transform: none; } }
+[data-app-mode="bots"] .bots-pages.bots-tab-in { animation: bots-tab-in var(--bots-dur-tap) var(--bots-ease); }
 [data-app-mode="bots"] .bots-tab:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 1px; }
 [data-app-mode="bots"] .bots-drift { padding: 12px 14px; display: grid; gap: 8px; border: 1px solid var(--bots-warning); }
 [data-app-mode="bots"] .bots-routine { align-items: flex-start; flex-wrap: wrap; gap: 8px; }

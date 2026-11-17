@@ -243,6 +243,88 @@
   --eco-fff0ce: #fff0ce;
 }
 
+/* The iPhone app's palette, brought to the desktop (iOS design audit, 2026-11-16; the vault note
+   "Kairos iOS Design Audit (Desktop Migration)"). Values from kairos-ios Design/Palette.swift. */
+:root {
+  --k-gold-deep:  #9C7430;  /* the bottom of a gold fill */
+  --k-on-gold:    #1B1612;  /* text and icons on a gold fill, in every look */
+  --k-working:    #4F84A8;  /* a bot at work: dots and rings, never body text */
+  --k-glow:       #FBF6EE;  /* the soft light behind a screen's header */
+
+  /* Night: the iPhone's default look, now the desktop's default too (David, 2026-11-16).
+     Fixed values, not derived from a base colour like a Color theme. */
+  --k-night-ground:      #1B1612;
+  --k-night-ground-deep: #120E0B;
+  --k-night-glow:        #4A3524;
+  --k-night-sidebar:     #16120F;
+  --k-night-surface:     #2A221C;
+  --k-night-surface-2:   #3A3029;
+  --k-night-ink:         #F2E8D8;
+  --k-night-ink-dim:     #C9BBA8;
+  --k-night-ink-faint:   #A8998A;
+  --k-night-gold:        #E2B154;
+  --k-night-gold-hi:     #EDC274;
+  --k-night-gold-deep:   #C9933A;
+  --k-night-working:     #8CB8D9;
+  --k-night-success:     #6FBF73;
+  --k-night-danger:      #E8836E;
+  --k-night-warn:        #D9B67D;
+  --k-night-hairline:      rgba(242, 232, 216, .20);
+  --k-night-hairline-soft: rgba(242, 232, 216, .11);
+}
+
+/* The working tokens in Night (appearance.js sets data-appearance="night" and leaves these to CSS).
+   style.css :root holds the Parchment ones; this block wins by specificity, whatever the load order. */
+:root[data-appearance="night"] {
+  color-scheme: dark;
+  --bg: var(--k-night-ground);
+  --bg-panel: rgba(42, 34, 28, .86);
+  --bg-panel-solid: var(--k-night-surface);
+  --surface-2: var(--k-night-surface-2);
+  --sidebar-bg: var(--k-night-sidebar);
+  --sidebar-text: var(--k-night-ink);
+  --sidebar-muted: var(--k-night-ink-faint);
+  --sidebar-accent: var(--k-night-gold);
+  --accent: var(--k-night-gold);
+  --accent-rgb: 226, 177, 84;
+  --text: var(--k-night-ink);
+  --text-dim: var(--k-night-ink-dim);
+  --text-faint: var(--k-night-ink-faint);
+  --danger: var(--k-night-danger);
+  --danger-rgb: 232, 131, 110;
+  --success: var(--k-night-success);
+  --success-rgb: 111, 191, 115;
+  --warn: var(--k-night-warn);
+  --warn-rgb: 217, 182, 125;
+  --ink-rgb: 242, 232, 216;
+  --shade-rgb: 0, 0, 0;
+  --scrim: rgba(0, 0, 0, .55);
+  --hairline: var(--k-night-hairline);
+  --hairline-soft: var(--k-night-hairline-soft);
+  --wash-rgb: 27, 22, 18;
+  --point: var(--k-night-gold);
+}
+
+/* The app marks (2026-11-17; static/js/appMarks.js, css/app-marks.css): Forge's gold Hex with its flame and
+   Browse's powder-blue globe. Illustration colours like the bot pastels, so they stay fixed across looks.
+   Values from the desktop redesign mock (kairos-desktop-redesign/index.html, forgeFace and browseFace). */
+:root {
+  --k-mark-eye:          #1B1612;  /* the pill eyes on a pastel or metal body (same as --k-on-gold) */
+  --k-mark-glint:        #FFFFFF;  /* the soft highlight on a body */
+  --k-forge-hi:          #F0CB7E;  /* Forge's Hex: gold, top and bottom of its gradient */
+  --k-forge-lo:          #C38A33;
+  --k-forge-rim:         #FFF1CF;  /* the thin rim line inside the Hex */
+  --k-forge-flame-lo:    #E06A4E;  /* the flame, base to tip */
+  --k-forge-flame-mid:   #EDB04F;
+  --k-forge-flame-hi:    #FCE7B0;
+  --k-forge-flame-core:  #FFF3D1;
+  --k-forge-spark:       #F3C969;
+  --k-browse-hi:         #E4F0F8;  /* Browse's globe: powder blue, light to deep */
+  --k-browse-mid:        #B9D2E3;
+  --k-browse-lo:         #7FA9C9;
+  --k-browse-line:       #3F6E91;  /* its meridians */
+}
+
 /* Display type: headlines, empty states, the tagline. Never body copy,
    labels, buttons or data. Sentence case, no trailing period. */
 .k-display { font-family: var(--k-font-serif); font-style: italic; font-weight: 500; letter-spacing: 0; }

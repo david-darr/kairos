@@ -1,0 +1,307 @@
+/* A bot's page and the parts it shares with the roster (round 2, 2026-11-17). The spec is the desktop mock's "Bot" and "Bots list" boards
+   (kairos-desktop-redesign/index.html): a hero (the face large, the name in the display serif, one meta line, round glass Call and More),
+   ONE glass switch with four sections (Chat, Inbox, Routines, Access) that slide 40px and fade on the snappy spring, cards that are flat
+   (fill and a hairline), rows with a tinted icon tile, status pills, a press-and-hold button and a side sheet.
+   Scope: [data-app-mode="bots"]. Colours are tokens only (--rd-*, --bots-*), so scripts/test_kairos_theme.py finds none here.
+   Loaded by views/botsShell.js and views/botsHome.js with loadBotsCss(). The old header, pill and popover are gone with their rules. */
+
+/* -- The page ------------------------------------------------------------------------------ */
+
+[data-app-mode="bots"] .bots-page { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 8px 36px 24px; box-sizing: border-box; }
+[data-app-mode="bots"] .bots-topbar { display: flex; align-items: center; gap: 10px; flex: none; padding: 14px 0 4px; }
+
+/* Round glass buttons (back, Call, More, close). */
+[data-app-mode="bots"] .bots-glass-btn {
+  display: inline-grid; place-items: center; flex: none; width: 40px; height: 40px; padding: 0; box-sizing: border-box;
+  color: var(--rd-ink); background: var(--rd-glass-tint); border: 1px solid var(--rd-line); border-radius: 50%; cursor: pointer;
+  -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur); --rd-press: .9;
+}
+[data-app-mode="bots"] .bots-glass-btn:hover:not([disabled]) { background: color-mix(in srgb, var(--rd-ink) 8%, var(--rd-glass-tint)); }
+[data-app-mode="bots"] .bots-glass-btn[disabled] { opacity: .45; cursor: default; }
+[data-app-mode="bots"] .bots-glass-btn:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }
+
+/* The hero. The face is measured by the zoom (botsFaceZoom.js), so it does not move itself. */
+[data-app-mode="bots"] .bots-hero { display: flex; align-items: center; flex-wrap: wrap; gap: 14px 22px; flex: none; padding: 6px 0 18px; }
+[data-app-mode="bots"] .bots-hero-face { display: grid; place-items: center; flex: none; width: 104px; height: 104px; }
+[data-app-mode="bots"] .bots-hero-face .bots-kip { --kip-size: 104px; }
+/* A picture avatar (agentAvatar writes its pixel size inline) fills the box, whatever the box is: 104px, or 72px on a phone. */
+[data-app-mode="bots"] .bots-hero-face > .agent-avatar { width: 100% !important; height: 100% !important; }
+/* The drawn face too: createMascot writes its 104px inline, so it follows the box (72px on a phone, 44px in short landscape). */
+[data-app-mode="bots"] .bots-hero-face .bots-kip > kairos-mascot, [data-app-mode="bots"] .bots-hero-face .bots-kip > kairos-mascot > svg { width: 100% !important; height: 100% !important; }
+/* The front desk's step and what it watches sit under the name, in the hero. */
+[data-app-mode="bots"] .bots-fd-status { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 4px; }
+[data-app-mode="bots"] .bots-fd-status .fd-step { min-height: 0; max-width: none; text-align: left; font-size: 13px; color: var(--rd-ink-faint); }
+[data-app-mode="bots"] .bots-fd-status .fd-step:empty { display: none; }
+[data-app-mode="bots"] .bots-fd-status .fd-watching { margin: 0; font-size: 13px; color: var(--rd-ink-faint); }
+[data-app-mode="bots"] .bots-fd-status .fd-watching[hidden] { display: none; }
+[data-app-mode="bots"] .bots-fd-status .fd-watching-dock { display: none; }
+/* The front desk embedded in the page: its pages and the Today panel fill the section. */
+[data-app-mode="bots"] .bots-sec-fd { display: flex; flex-direction: column; }
+[data-app-mode="bots"] .bots-sec-fd > .bots-chat-host { flex: 1; min-height: 0; }
+[data-app-mode="bots"] .fd-embedded { display: flex; flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+[data-app-mode="bots"] .fd-embedded > .fd-body { flex: 1; }
+[data-app-mode="bots"] .bots-hero-id { min-width: 0; flex: 1 1 260px; }
+[data-app-mode="bots"] .bots-hero-name {
+  margin: 0; font-family: var(--rd-font-title); font-style: italic; font-weight: 600; font-size: 44px; line-height: 1; letter-spacing: 0; color: var(--rd-ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+[data-app-mode="bots"] .bots-hero-meta { margin-top: 6px; font-size: 14px; color: var(--rd-ink-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-app-mode="bots"] .bots-hero-meta:empty { display: none; }
+[data-app-mode="bots"] .bots-head-status { display: flex; align-items: center; gap: 8px; margin-top: 6px; min-height: 18px; font-size: 13px; color: var(--rd-ink-faint); }
+[data-app-mode="bots"] .bots-hero-switch { margin-left: auto; }
+
+/* -- The glass switch (shared .rd-segmented; the parts it adds) ----------------------------- */
+
+.kairos-redesign[data-app-mode="bots"] .rd-segmented.bots-glass button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 0 16px; font-size: 14px; font-weight: 500; white-space: nowrap;
+}
+.kairos-redesign[data-app-mode="bots"] .rd-segmented.bots-glass :is([aria-selected="true"], [aria-checked="true"]) { color: var(--rd-ink); }
+.kairos-redesign[data-app-mode="bots"] .rd-segmented.bots-glass .bots-glass-count { font-size: 12px; font-weight: 500; color: var(--rd-ink-faint); }
+.kairos-redesign[data-app-mode="bots"] .rd-segmented.bots-glass .bots-glass-count[hidden] { display: none; }
+.kairos-redesign[data-app-mode="bots"] .rd-segmented.bots-glass button[disabled] { opacity: .4; cursor: default; }
+/* The gold switch (Approvals): its thumb is the gold fill and the chosen word is dark. */
+.kairos-redesign[data-app-mode="bots"] .rd-segmented.is-gold .rd-segmented-thumb { background: var(--rd-gold-fill); border-color: transparent; }
+.kairos-redesign[data-app-mode="bots"] .rd-segmented.is-gold :is([aria-selected="true"], [aria-checked="true"]) { color: var(--rd-on-gold); }
+
+/* -- The four sections ------------------------------------------------------------------------ */
+
+[data-app-mode="bots"] .bots-secwrap { position: relative; flex: 1; min-height: 0; }
+[data-app-mode="bots"] .bots-sec {
+  position: absolute; inset: 0; overflow-x: hidden; overflow-y: auto; padding: 2px 4px 24px 0; opacity: 0; visibility: hidden; transform: translateX(var(--from, 0px));
+  transition: opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), visibility 0s linear var(--rd-dur-spring-snappy);
+}
+[data-app-mode="bots"] .bots-sec.is-on { opacity: 1; visibility: visible; transform: none;
+  transition: opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
+[data-app-mode="bots"] .bots-sec-chat { overflow: hidden; padding: 0 0 4px; }
+
+/* Chat: a column of threads that collapses, and the conversation in a card. */
+[data-app-mode="bots"] .bots-chatgrid {
+  display: grid; grid-template-columns: 260px minmax(0, 1fr); column-gap: 18px; height: 100%; min-height: 0;
+  transition: grid-template-columns var(--rd-dur-spring-snappy) var(--rd-spring-snappy), column-gap var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+}
+[data-app-mode="bots"] .bots-chatgrid.is-collapsed { grid-template-columns: 0px minmax(0, 1fr); column-gap: 0; }
+[data-app-mode="bots"] .bots-convos {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 0; overflow: hidden; padding: 8px; box-sizing: border-box;
+  background: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: var(--rd-r-card); transition: opacity 200ms var(--rd-gentle);
+}
+[data-app-mode="bots"] .bots-convos[hidden] { display: none; }
+[data-app-mode="bots"] .bots-chatgrid.is-collapsed > .bots-convos { opacity: 0; pointer-events: none; border-width: 0; padding: 0; }
+[data-app-mode="bots"] .bots-convo-new { flex: none; margin: 6px 6px 10px; min-height: 40px; justify-content: center; font-size: 14.5px; }
+[data-app-mode="bots"] .bots-convo-list { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow-y: auto; }
+[data-app-mode="bots"] .bots-convo-item { display: flex; align-items: center; gap: 4px; border-radius: 14px; }
+[data-app-mode="bots"] .bots-convo-item:hover { background: rgba(var(--ink-rgb), .05); }
+[data-app-mode="bots"] .bots-convo-item.active { background: color-mix(in srgb, var(--rd-ink) 8%, transparent); }
+[data-app-mode="bots"] .bots-convo-open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; min-height: 48px; justify-content: center; padding: 6px 10px; text-align: left; font: inherit; color: inherit; background: transparent; border: 0; border-radius: 14px; cursor: pointer; }
+[data-app-mode="bots"] .bots-convo-open:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: -2px; }
+[data-app-mode="bots"] .bots-convo-title { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-app-mode="bots"] .bots-convo-meta, [data-app-mode="bots"] .bots-convo-none { font-size: 12.5px; color: var(--rd-ink-faint); }
+[data-app-mode="bots"] .bots-convo-none { padding: 6px 10px; }
+[data-app-mode="bots"] .bots-convo-delete { flex: none; width: 28px; height: 28px; opacity: 0; }
+[data-app-mode="bots"] .bots-convo-item:is(:hover, :focus-within) .bots-convo-delete { opacity: 1; }
+[data-app-mode="bots"] .bots-convo-delete:hover { color: var(--bots-danger); }
+[data-app-mode="bots"] .bots-convo-card { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: var(--rd-r-card); }
+[data-app-mode="bots"] .bots-convo-top { display: flex; align-items: center; gap: 8px; flex: none; padding: 10px 12px; border-bottom: 1px solid var(--rd-line); }
+[data-app-mode="bots"] .bots-chip-btn {
+  display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; border-radius: var(--rd-radius-pill); font: 13px/1 var(--bots-font-sans);
+  color: var(--rd-ink-dim); background: transparent; border: 1px solid var(--rd-line); cursor: pointer;
+}
+[data-app-mode="bots"] .bots-chip-btn:hover { background: rgba(var(--ink-rgb), .05); }
+[data-app-mode="bots"] .bots-chip-btn:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }
+[data-app-mode="bots"] .bots-convos-count { color: var(--rd-ink-faint); font-size: 11px; }
+[data-app-mode="bots"] .bots-convos-count:empty { display: none; }
+[data-app-mode="bots"] .bots-convos-chev { display: inline-grid; transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy); transform: rotate(90deg); }
+[data-app-mode="bots"] .bots-head-convos[aria-expanded="false"] .bots-convos-chev { transform: rotate(0deg); }
+[data-app-mode="bots"] .bots-head-thread { min-width: 0; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; padding: 5px 12px; border-radius: var(--rd-radius-pill); background: color-mix(in srgb, var(--rd-ink) 12%, transparent); color: var(--rd-ink); }
+[data-app-mode="bots"] .bots-head-thread[hidden] { display: none; }
+
+/* -- Rows, groups, pills -------------------------------------------------------------------- */
+
+[data-app-mode="bots"] .bots-gcaps { margin: 0 0 8px 6px; font-size: 11.5px; font-weight: 500; letter-spacing: .12em; text-transform: uppercase; color: var(--rd-ink-faint); }
+[data-app-mode="bots"] .bots-ggroup { display: flex; flex-direction: column; padding: 4px; background: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: var(--rd-r-group); }
+[data-app-mode="bots"] .bots-grow {
+  display: flex; align-items: center; gap: 14px; width: 100%; min-height: 52px; padding: 10px 14px; box-sizing: border-box; border: 0; border-radius: 14px;
+  background: transparent; color: var(--rd-ink); font: inherit; text-align: left;
+}
+[data-app-mode="bots"] .bots-grow + .bots-grow { border-top: 1px solid var(--rd-line); border-radius: 0; }
+[data-app-mode="bots"] button.bots-grow { cursor: pointer; }
+[data-app-mode="bots"] button.bots-grow:hover { background: rgba(var(--ink-rgb), .05); }
+[data-app-mode="bots"] button.bots-grow:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: -2px; }
+[data-app-mode="bots"] .bots-grow-wrap { flex-wrap: wrap; row-gap: 10px; }
+[data-app-mode="bots"] .bots-grow-wrap > .bots-grow-main { flex: 1 1 180px; }
+[data-app-mode="bots"] .bots-grow-wrap > .bots-grow-main .bots-grow-hint { white-space: normal; }
+[data-app-mode="bots"] .bots-grow-ico { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 12px; background: color-mix(in srgb, var(--rd-gold) 12%, transparent); color: var(--accent); }
+[data-app-mode="bots"] .bots-grow-main { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 1px; }
+[data-app-mode="bots"] .bots-grow-title { font-size: 15px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-app-mode="bots"] .bots-grow-hint { display: flex; align-items: center; gap: 7px; font-size: 13.5px; color: var(--rd-ink-dim); }
+[data-app-mode="bots"] .bots-grow-main > .bots-grow-hint { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-app-mode="bots"] .bots-grow-value { font-size: 12.5px; color: var(--rd-ink-faint); }
+[data-app-mode="bots"] .bots-grow-chev { flex: none; color: var(--rd-ink-faint); display: inline-grid; }
+[data-app-mode="bots"] .bots-grow-note { flex: 1 0 100%; margin: 0 0 0 48px; font-size: 13px; color: var(--rd-ink-faint); }
+[data-app-mode="bots"] .bots-ggroup-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 8px; }
+[data-app-mode="bots"] .bots-ggroup-cols .bots-grow { border-top: 1px solid var(--rd-line); border-radius: 0; }
+[data-app-mode="bots"] .bots-ggroup-cols .bots-grow:nth-child(-n+2) { border-top: 0; }
+[data-app-mode="bots"] .bots-spill { display: inline-flex; align-items: center; flex: none; gap: 6px; height: 24px; padding: 0 10px; border-radius: 12px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+[data-app-mode="bots"] .bots-spill.is-ok { background: color-mix(in srgb, var(--success) 16%, transparent); color: var(--success); }
+[data-app-mode="bots"] .bots-spill.is-warn { background: color-mix(in srgb, var(--rd-gold) 18%, transparent); color: var(--accent); }
+[data-app-mode="bots"] .bots-spill.is-off { background: color-mix(in srgb, var(--rd-ink) 10%, transparent); color: var(--rd-ink-faint); }
+
+/* -- Inbox ----------------------------------------------------------------------------------- */
+
+[data-app-mode="bots"] .bots-inbox { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; align-items: start; }
+[data-app-mode="bots"] .bots-inbox-stack { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+[data-app-mode="bots"] .bots-inbox-note { margin: 0; padding: 8px 4px; color: var(--rd-ink-dim); font-size: var(--bots-text-row); }
+[data-app-mode="bots"] .bots-icard { display: block; width: 100%; padding: 16px 18px; box-sizing: border-box; text-align: left; font: inherit; color: var(--rd-ink); background: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: var(--rd-r-card); }
+[data-app-mode="bots"] button.bots-icard { cursor: pointer; }
+[data-app-mode="bots"] button.bots-icard:hover { background: color-mix(in srgb, var(--rd-ink) 5%, var(--rd-surface-solid)); }
+[data-app-mode="bots"] button.bots-icard:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }
+[data-app-mode="bots"] .bots-icard-lab { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; }
+[data-app-mode="bots"] .bots-icard-lab.is-working { color: var(--rd-working); }
+[data-app-mode="bots"] .bots-icard-lab.is-done { color: var(--success); }
+[data-app-mode="bots"] .bots-icard-lab.is-bad { color: var(--danger); }
+[data-app-mode="bots"] .bots-icard-x { margin-top: 6px; font-size: 15.5px; overflow-wrap: anywhere; }
+[data-app-mode="bots"] .bots-need-age { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--rd-ink-faint); }
+[data-app-mode="bots"] .bots-need-card { gap: 6px; }
+[data-app-mode="bots"] .bots-need-q { margin-top: 2px; font-size: 16px; color: var(--rd-ink); overflow-wrap: anywhere; }
+[data-app-mode="bots"] .bots-need-body { font-size: 14px; color: var(--rd-ink-dim); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+[data-app-mode="bots"] .bots-need-actions { margin-top: 8px; }
+[data-app-mode="bots"] .bots-need-actions .bots-btn { min-height: 44px; }
+[data-app-mode="bots"] .bots-need-soft { background: color-mix(in srgb, var(--rd-ink) 10%, transparent); border-color: transparent; }
+[data-app-mode="bots"] .bots-need-sent { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--success); font-weight: 500; }
+[data-app-mode="bots"] .bots-need-error { margin: 4px 0 0; font-size: 13px; color: var(--danger); }
+[data-app-mode="bots"] .bots-prog { position: relative; height: 4px; margin-top: 12px; border-radius: 2px; background: var(--rd-line); overflow: hidden; }
+[data-app-mode="bots"] .bots-prog > i { position: absolute; inset: 0 auto 0 0; width: 38%; border-radius: 2px; background: linear-gradient(90deg, var(--rd-gold-deep), var(--rd-gold-hi)); animation: bots-prog-slide 1.8s var(--rd-gentle) infinite alternate; }
+@keyframes bots-prog-slide { from { transform: translateX(0); } to { transform: translateX(163%); } }
+[data-app-mode="bots"] .bots-inbox-reports { min-width: 0; }
+[data-app-mode="bots"] .bots-grow.is-unread .bots-grow-title { font-weight: 650; }
+[data-app-mode="bots"] .bots-inbox-side { display: flex; flex-direction: column; min-width: 0; }
+
+/* -- Routines -------------------------------------------------------------------------------- */
+
+[data-app-mode="bots"] .bots-routines-page { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; align-items: start; }
+[data-app-mode="bots"] .bots-routines-list { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+[data-app-mode="bots"] .bots-routines-note { margin: 0; padding: 8px 4px; color: var(--rd-ink-dim); font-size: var(--bots-text-row); }
+[data-app-mode="bots"] .bots-rcard { display: flex; align-items: center; gap: 12px; padding: 0 16px 0 0; background: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: var(--rd-r-card); }
+[data-app-mode="bots"] .bots-rcard-open { display: flex; align-items: center; gap: 16px; flex: 1; min-width: 0; padding: 14px 8px 14px 16px; border: 0; border-radius: var(--rd-r-card); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+[data-app-mode="bots"] .bots-rcard-open:hover { background: rgba(var(--ink-rgb), .05); }
+[data-app-mode="bots"] .bots-rcard-open:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: -2px; }
+[data-app-mode="bots"] .bots-rcard[data-enabled="false"] .bots-grow-title { color: var(--rd-ink-dim); }
+[data-app-mode="bots"] .bots-rcard-trouble { margin-top: 4px; font-size: 13px; color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-app-mode="bots"] .bots-runs { display: flex; gap: 3px; margin-top: 7px; }
+[data-app-mode="bots"] .bots-runs > i { width: 7px; height: 7px; border-radius: 2px; background: var(--success); opacity: .8; }
+[data-app-mode="bots"] .bots-runs > i.is-bad, [data-app-mode="bots"] .bots-run-dot.is-bad { background: var(--danger); opacity: 1; }
+[data-app-mode="bots"] .bots-runs > i.is-quiet, [data-app-mode="bots"] .bots-run-dot.is-quiet { background: var(--rd-line-strong); opacity: 1; }
+[data-app-mode="bots"] .bots-run-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--success); }
+/* The switch is the gold toggle on the snappy spring. */
+[data-app-mode="bots"] .bots-tog { position: relative; flex: none; width: 46px; height: 28px; padding: 0; border: 0; border-radius: 14px; cursor: pointer; background: color-mix(in srgb, var(--rd-ink) 18%, transparent); transition: background var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy); --rd-press: .9; }
+[data-app-mode="bots"] .bots-tog > i { position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--on-image); box-shadow: var(--rd-elev-float); transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
+[data-app-mode="bots"] .bots-tog[aria-checked="true"] { background: var(--rd-gold); }
+[data-app-mode="bots"] .bots-tog[aria-checked="true"] > i { transform: translateX(18px); }
+[data-app-mode="bots"] .bots-tog:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }
+[data-app-mode="bots"] .bots-routines-foot { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+[data-app-mode="bots"] .bots-routines-foot .bots-btn { min-height: 40px; padding: 0 16px; background: color-mix(in srgb, var(--rd-ink) 10%, transparent); border-color: transparent; }
+[data-app-mode="bots"] .bots-cal-card { padding: 16px; background: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: var(--rd-r-card); }
+[data-app-mode="bots"] .bots-cal-head { display: flex; justify-content: space-between; align-items: center; }
+[data-app-mode="bots"] .bots-cal-count { font-size: 13px; color: var(--rd-ink-faint); }
+[data-app-mode="bots"] .bots-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 12px; }
+[data-app-mode="bots"] .bots-cal-dow { text-align: center; font-size: 11px; color: var(--rd-ink-faint); }
+[data-app-mode="bots"] .bots-cal-day { position: relative; height: 36px; padding: 4px 6px; box-sizing: border-box; border-radius: 10px; background: var(--rd-surface); font-size: 11.5px; color: var(--rd-ink-faint); }
+[data-app-mode="bots"] .bots-cal-day.is-out { opacity: .35; background: transparent; }
+[data-app-mode="bots"] .bots-cal-day > b { position: absolute; bottom: 5px; left: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--rd-gold); }
+[data-app-mode="bots"] .bots-cal-day.is-today { outline: 1.5px solid var(--rd-gold); color: var(--rd-ink); }
+
+/* -- Access ---------------------------------------------------------------------------------- */
+
+[data-app-mode="bots"] .bots-access { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+[data-app-mode="bots"] .bots-access-col { display: flex; flex-direction: column; min-width: 0; gap: 0; }
+[data-app-mode="bots"] .bots-access-col .bots-gcaps + .bots-ggroup { margin-bottom: 18px; }
+[data-app-mode="bots"] .bots-access-more { grid-column: 1 / -1; }
+[data-app-mode="bots"] .bots-outward { padding: 14px; gap: 10px; }
+[data-app-mode="bots"] .bots-outward-copy { margin: 0; font-size: 14px; color: var(--rd-ink-dim); }
+[data-app-mode="bots"] .bots-outward-hint { margin: 0; font-size: 12.5px; color: var(--rd-ink-faint); }
+[data-app-mode="bots"] .bots-outward-state { margin: 0; font-size: 14px; font-weight: 500; color: var(--success); }
+[data-app-mode="bots"] .bots-outward .bots-btn { align-self: flex-start; min-height: 40px; }
+[data-app-mode="bots"] .bots-hold {
+  position: relative; display: block; width: 100%; height: 44px; padding: 0; overflow: hidden; border-radius: 22px; cursor: pointer; font: 500 14.5px/1 var(--bots-font-sans);
+  color: var(--danger); background: transparent; border: 1px solid color-mix(in srgb, var(--danger) 50%, transparent); --rd-press: .98; touch-action: none; user-select: none;
+}
+[data-app-mode="bots"] .bots-hold-fill { position: absolute; inset: 0; background: color-mix(in srgb, var(--danger) 22%, transparent); transform: scaleX(0); transform-origin: left; transition: transform 200ms ease-out; }
+[data-app-mode="bots"] .bots-hold.is-holding .bots-hold-fill { transform: scaleX(1); transition: transform var(--hold-ms, 900ms) linear; }
+[data-app-mode="bots"] .bots-hold-label { position: relative; }
+[data-app-mode="bots"] .bots-hold:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }
+
+/* -- The side sheet ---------------------------------------------------------------------------- */
+
+[data-app-mode="bots"] .bots-side-scrim { position: fixed; inset: 0; z-index: 1399; background: var(--scrim); }
+[data-app-mode="bots"] .bots-side-sheet { gap: 0; font-family: var(--bots-font-sans); color: var(--rd-ink); }
+[data-app-mode="bots"] .bots-side-sheet:focus { outline: none; }
+[data-app-mode="bots"] .bots-side-sheet .bots-gcaps { margin: 18px 0 8px 6px; }
+[data-app-mode="bots"] .bots-sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+[data-app-mode="bots"] .bots-sheet-head .bots-gcaps { margin: 0 0 4px 0; }
+[data-app-mode="bots"] .bots-sheet-title { margin: 0 0 14px; font-family: var(--rd-font-title); font-style: italic; font-weight: 600; font-size: 34px; line-height: 1.05; overflow-wrap: anywhere; }
+[data-app-mode="bots"] .bots-sheet-note { margin: 0 0 10px; font-size: 13.5px; color: var(--accent); }
+[data-app-mode="bots"] .bots-side-sheet .bots-grow-hint { white-space: normal; display: block; }
+[data-app-mode="bots"] .bots-side-sheet .bots-grow-main > .bots-grow-hint { overflow: visible; text-overflow: clip; white-space: normal; }
+[data-app-mode="bots"] .bots-sheet-actions { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+[data-app-mode="bots"] .bots-sheet-links { display: flex; gap: 10px; }
+[data-app-mode="bots"] .bots-sheet-links .bots-btn { flex: 1; min-height: 40px; }
+[data-app-mode="bots"] .bots-run-now { position: relative; overflow: hidden; width: 100%; min-height: 48px; font-size: 16px; }
+[data-app-mode="bots"] .bots-run-fill { position: absolute; inset: 0; background: color-mix(in srgb, var(--rd-ink) 22%, transparent); transform: scaleX(0); transform-origin: left; }
+[data-app-mode="bots"] .bots-run-now.is-starting .bots-run-fill { transform: scaleX(.85); transition: transform 1.1s cubic-bezier(.16, 1, .3, 1); }
+[data-app-mode="bots"] .bots-run-now.is-started .bots-run-fill { transform: scaleX(1); transition: transform 300ms ease-out; }
+[data-app-mode="bots"] .bots-run-text { position: relative; }
+[data-app-mode="bots"] .bots-side-sheet[data-closing] { animation: bots-sheet-out var(--bots-dur-exit) var(--rd-gentle) forwards; pointer-events: none; }
+[data-app-mode="bots"] .bots-side-scrim[data-closing] { animation: bots-scrim-out var(--bots-dur-exit) var(--rd-gentle) forwards; pointer-events: none; }
+@keyframes bots-sheet-out { to { opacity: 0; transform: translateX(32px); } }
+@keyframes bots-scrim-out { to { opacity: 0; } }
+
+/* -- Under reduced motion every move above is a fade (the Bots-wide rule in bots.css also stops animation and transition). ---- */
+
+@media (prefers-reduced-motion: reduce) {
+  [data-app-mode="bots"] .bots-sec { transform: none; }
+  [data-app-mode="bots"] .bots-prog > i { width: 52%; animation: none; transform: none; }
+  [data-app-mode="bots"] .bots-hold.is-holding .bots-hold-fill { transform: scaleX(.4); }
+}
+
+/* -- Phone and narrow windows ----------------------------------------------------------------------------------- */
+
+@media (max-width: 1100px) {
+  [data-app-mode="bots"] .bots-inbox, [data-app-mode="bots"] .bots-routines-page, [data-app-mode="bots"] .bots-access { grid-template-columns: minmax(0, 1fr); }
+  [data-app-mode="bots"] .bots-hero-switch { margin-left: 0; }
+}
+@media (max-width: 768px) {
+  [data-app-mode="bots"] .bots-page { padding: calc(8px + var(--mobile-safe-top, 0px)) 14px 8px; }
+  [data-app-mode="bots"] .bots-topbar { padding-top: 6px; }
+  [data-app-mode="bots"] .bots-glass-btn { width: 44px; height: 44px; }
+  [data-app-mode="bots"] .bots-hero { gap: 10px 14px; padding-bottom: 12px; }
+  [data-app-mode="bots"] .bots-hero-face, [data-app-mode="bots"] .bots-hero-face .bots-kip { --kip-size: 72px; width: 72px; height: 72px; }
+  [data-app-mode="bots"] .bots-hero-name { font-size: 32px; }
+  [data-app-mode="bots"] .bots-hero-id { flex-basis: 0; }
+  [data-app-mode="bots"] .bots-hero-switch { flex: 1 1 100%; }
+  [data-app-mode="bots"] .bots-hero-switch .rd-segmented { display: grid; width: 100%; }
+  .kairos-redesign[data-app-mode="bots"] .rd-segmented.bots-glass button { min-height: 44px; padding: 0 6px; }
+  /* The threads open over the chat, not beside it. */
+  [data-app-mode="bots"] .bots-chatgrid, [data-app-mode="bots"] .bots-chatgrid.is-collapsed { display: block; position: relative; }
+  [data-app-mode="bots"] .bots-chatgrid > .bots-convos { position: absolute; z-index: 4; top: 54px; left: 8px; width: min(320px, calc(100% - 16px)); max-height: 70%; box-shadow: var(--rd-elev-float); background: var(--rd-surface-solid); }
+  [data-app-mode="bots"] .bots-chatgrid.is-collapsed > .bots-convos { opacity: 0; transform: translateY(-8px); }
+  [data-app-mode="bots"] .bots-convo-card { height: 100%; }
+  [data-app-mode="bots"] .bots-convo-delete { opacity: 1; width: 44px; height: 44px; }
+  [data-app-mode="bots"] .bots-chip-btn { min-height: 44px; }
+  [data-app-mode="bots"] .bots-ggroup-cols { grid-template-columns: minmax(0, 1fr); }
+  [data-app-mode="bots"] .bots-ggroup-cols .bots-grow:nth-child(2) { border-top: 1px solid var(--rd-line); }
+  [data-app-mode="bots"] .bots-grow { min-height: 52px; }
+  [data-app-mode="bots"] .bots-tog { min-width: 46px; }
+  [data-app-mode="bots"] .bots-side-sheet { top: 0; right: 0; bottom: 0; width: 100vw; border-radius: 0; }
+}
+
+/* A short landscape phone (or a very short window): the hero folds into one slim row, so the chat and its composer
+   keep the height. Face 44, name 22, no meta line, the switch beside the name instead of under it. */
+@media (max-height: 520px) {
+  [data-app-mode="bots"] .bots-hero { flex-wrap: nowrap; gap: 12px; padding: 0 0 8px; }
+  [data-app-mode="bots"] .bots-hero-face, [data-app-mode="bots"] .bots-hero-face .bots-kip { --kip-size: 44px; width: 44px; height: 44px; }
+  [data-app-mode="bots"] .bots-hero-name { font-size: 22px; }
+  [data-app-mode="bots"] :is(.bots-hero-meta, .bots-fd-status) { display: none; }
+  [data-app-mode="bots"] .bots-hero-id { flex: 1 1 0; }
+  [data-app-mode="bots"] .bots-hero-switch { flex: none; margin-left: auto; }
+  [data-app-mode="bots"] .bots-hero-switch .rd-segmented { display: inline-flex; width: auto; }
+  .kairos-redesign[data-app-mode="bots"] .rd-segmented.bots-glass button { padding: 0 12px; }
+}

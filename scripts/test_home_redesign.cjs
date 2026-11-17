@@ -106,8 +106,17 @@ ui.update('quotas');
 assert.deepEqual(grid.querySelector('usage').models.map(m => m.id), ['x1', 'g1', 'l1'], 'Signed-out and quota-less subscriptions are items, in the order the route gives');
 listener({ need: [{ title: 'Question', detail: 'Please choose', action: 'Reply', go() {}, agent: { id: 'a' } }], work: [] });
 assert.equal(hero.parentElement, grid, 'Live need preserves the same hero');
-assert.equal(grid.querySelector('.hm-needcard').children[0].children[1].text, 'Needs you · Kairos', 'A need names who it is from');
-assert.deepEqual(grid.querySelector('.rd-needs-actions').children.map(b => b.kind), ['soft', 'primary'], 'Needs you card: Not now, then the gold primary');
+assert.equal(grid.querySelector('.hm-needrow').children[0].children[0].children[1].text, 'Needs you · Kairos', 'A need names who it is from');
+assert.deepEqual(grid.querySelector('.hm-need-actions').children.map(b => b.kind), ['primary', 'soft'], 'Needs row: the action first in tab order, then Not now (drawn left of it)');
+{ // One card, at most three rows; a report also offers Mark done after the two buttons.
+  const rowsOf = () => grid.querySelector('[data-home-section=needs]').querySelector('.dashboard-section-body').children;
+  const many = n => Array.from({ length: n }, (_, i) => ({ key: 'n' + i, title: 'Q' + i, detail: 'd', action: i === 1 ? 'Review' : 'Reply', go() {}, ...(i === 1 ? { done() {} } : {}) }));
+  listener({ need: many(5), work: [] });
+  assert.equal(rowsOf().length, 3, 'At most three needs rows are shown');
+  assert.deepEqual(rowsOf()[1].querySelector('.hm-need-actions').children.map(b => b.text || b.textContent), ['Review', 'Not now', 'Mark done'], 'Review, Not now, then Mark done');
+  assert.deepEqual(rowsOf()[0].querySelector('.hm-need-actions').children.map(b => b.text || b.textContent), ['Answer', 'Not now'], 'A question has Answer and Not now only');
+  listener({ need: [{ title: 'Question', detail: 'Please choose', action: 'Reply', go() {}, agent: { id: 'a' } }], work: [] });
+}
 assert.equal(grid.querySelector('.hm-week'), null, 'A failed week read is hidden');
 data.week = { start: '2026-10-19', end: '2026-10-25', totals: { chats: 3, agent_runs: 2, notes_done: 0 }, unavailable: ['notes_done'], busiest: 'Mon', slots: Array.from({ length: 14 }, (_, i) => ({ chats: i ? 0 : 3, agent_runs: i ? 0 : 2 })) };
 ui.update('week');
@@ -166,8 +175,10 @@ assert.ok(colSide().children.includes(parts.schedule), 'Only filtered upcoming c
   data.events = null; data.tabCards = null; data.quotas.models.shift(); ui.update('events'); ui.update('tabCards'); ui.update('quotas');
   assert.equal(chipsBox.hidden, true, 'Chips hide again when their data goes');
 
-  assert.ok(!colMain().children.some(n => n.classList.contains('hm-botrow')), 'No bots data: no bot faces');
-  const botBox = () => colMain().children.find(n => n.classList.contains('hm-botrow'));
+  const chiprow = content.querySelector('.hm-chiprow');
+  assert.equal(chiprow.hidden, true, 'No chips and no bots: the row is hidden');
+  assert.ok(!colMain().children.some(n => n.classList.contains('hm-botrow')), 'The bot faces are not in the main column');
+  const botBox = () => chiprow.children.find(n => n.classList.contains('hm-botrow') && !n.hidden);
   let botNode;
   let opened = null;
   document.addEventListener('jarvis:navigate', e => { opened = JSON.parse(JSON.stringify(e.detail)); });
@@ -175,7 +186,8 @@ assert.ok(colSide().children.includes(parts.schedule), 'Only filtered upcoming c
   ui.update('agents');
   botNode = botBox();
   assert.equal(botNode.hidden, false);
-  assert.equal(colMain().children[0], botNode, 'On desktop the bot faces lead the main column');
+  assert.deepEqual(chiprow.children.map(n => n.classList.contains('hm-chips') ? 'chips' : 'bots'), ['chips', 'bots'], 'The bot faces follow the chips, in the same row');
+  assert.equal(chiprow.hidden, false, 'Bots alone show the row');
   assert.deepEqual(botBox().children.map(b => b.children[1].text), ['Kip', 'Scout', 'Ledger', 'All bots'], 'Kip first, then who needs you, then the rest, then All bots');
   botBox().children[1].onclick();
   assert.deepEqual(opened, { tab: 'botsShell', agentId: 'a2' }, 'A face opens that bot’s page');
@@ -183,7 +195,7 @@ assert.ok(colSide().children.includes(parts.schedule), 'Only filtered upcoming c
   assert.equal(opened.tab, 'botsHome', 'All bots opens the bots list');
   data.agents = []; ui.update('agents');
   assert.equal(botNode.hidden, true);
-  assert.ok(!botBox(), 'and the row leaves the column');
+  assert.ok(!botBox() && chiprow.hidden, 'and the faces leave the row');
 
   // Conversations: each row gets a round icon, and a chat that is running gets a working dot.
   const chatRow = title => el('button', { class: 'dashboard-row' }, [el('span', { class: 'dashboard-row-title', textContent: title })]);
@@ -342,29 +354,29 @@ for (const selector of ['.hm-phone-customize', '.hm-customize']) {
   data.agents = [{ id: 'g', name: 'Old' }];
   listener({ need: [{ ...row('c'), agentId: 'g' }], work: [] });
   const withName = body().children[0];
-  assert.equal(withName.children[0].children[1].text, 'Needs you · Old');
+  assert.equal(withName.children[0].children[0].children[1].text, 'Needs you · Old');
   data.agents = [{ id: 'g', name: 'New' }];
   listener({ need: [{ ...row('c'), agentId: 'g' }], work: [] });
   assert.notEqual(body().children[0], withName, 'A card redraws when its bot is renamed');
-  assert.equal(body().children[0].children[0].children[1].text, 'Needs you · New');
+  assert.equal(body().children[0].children[0].children[0].children[1].text, 'Needs you · New');
 }
 // 2026-11-17: Not now sets one Needs you card aside (it folds away on the real fold path, then stays off Home
 // until the page reloads); Mark done runs the item's own done once, after the fold. Focus moves on.
 {
   const body = () => grid.querySelector('[data-home-section=needs]')?.children[1];
-  const actions = card => card.children[2].children;
+  const actions = card => card.children[1].children;
   let went = 0, done = 0;
   const A = { key: 'a', title: 'Card A', detail: 'detail', action: 'Review', go() { went++; } };
   const B = { key: 'b', title: 'Card B', detail: 'detail', action: 'Review', go() {}, done() { done++; listener({ need: [], work: [] }); } };
   listener({ need: [A, B], work: [] });
   const [cardA, cardB] = body().children;
-  assert.deepEqual(Array.from(actions(cardA)).map(b => b.textContent), ['Not now', 'Review']);
-  actions(cardA)[1].onclick(); assert.equal(went, 1, 'The gold button opens the item');
-  actions(cardA)[0].onclick(); actions(cardA)[0].onclick();
+  assert.deepEqual(Array.from(actions(cardA)).map(b => b.textContent), ['Review', 'Not now']);
+  actions(cardA)[0].onclick(); assert.equal(went, 1, 'The gold button opens the item');
+  actions(cardA)[1].onclick(); actions(cardA)[1].onclick();
   assert.ok(cardA.classList.contains('is-folding') && body().children.length === 2, 'Not now starts the fold (the card is still there)');
   await wait(550);
   assert.deepEqual(Array.from(body().children), [cardB], 'Not now sets aside only that card');
-  assert.equal(document.activeElement, cardB.querySelector('button'), 'Focus moves to the next card’s first button');
+  assert.equal(document.activeElement, cardB.querySelector('.hm-need-actions button'), 'Focus moves to the next row’s action');
   listener({ need: [A, B], work: [] });
   assert.equal(body().children.length, 1, 'A card set aside stays off Home when the activity refreshes');
   // 2026-11-17: it also survives a reload (the set-aside is in storage under the account's key, read again on load).
@@ -373,7 +385,7 @@ for (const selector of ['.hm-phone-customize', '.hm-customize']) {
   assert.equal(context.isSnoozed(A), true, 'A card set aside is still set aside after a reload');
   assert.equal(context.isSnoozed({ ...A, detail: 'changed' }), false, 'but a changed item shows again');
   // Mark done twice (a double click or a repeated Enter) files once, and with no card left focus goes to the page title.
-  const doneButton = cardB.children[0].children[2];
+  const doneButton = cardB.children[1].children[2];
   doneButton.onclick(); doneButton.onclick();
   assert.equal(doneButton.attributes.get('aria-disabled'), 'true', 'Mark done is disabled once clicked');
   await wait(550);
@@ -383,11 +395,11 @@ for (const selector of ['.hm-phone-customize', '.hm-customize']) {
   const finished = { key: 'chat:1', kind: 'chat', title: 'Garden chat', detail: 'Chat · finished', action: 'Open', go() {} };
   const approval = { ...finished, detail: 'Chat · waiting for your approval', action: 'Review' };
   listener({ need: [finished], work: [] });
-  actions(body().children[0])[0].onclick(); await wait(550);
+  actions(body().children[0])[1].onclick(); await wait(550);
   assert.equal(grid.querySelector('[data-home-section=needs]'), null, 'The finished chat is set aside');
   listener({ need: [approval], work: [] });
   assert.ok(grid.querySelector('[data-home-section=needs]'), 'The same chat’s later approval request shows');
-  actions(body().children[0])[0].onclick(); await wait(550);
+  actions(body().children[0])[1].onclick(); await wait(550);
   listener({ need: [], work: [] }); listener({ need: [approval], work: [] });
   assert.ok(grid.querySelector('[data-home-section=needs]'), 'A new request under the same key shows once the old one has gone');
   listener({ need: [], work: [{ key: 'w', kind: 'agent', agent: { id: 'a2', name: 'Scout' }, title: 'Scout is working', detail: 'Reading prices', go() {} }] });
@@ -401,7 +413,7 @@ for (const selector of ['.hm-phone-customize', '.hm-customize']) {
   assert.equal(sheetRoots().length, 1);
   // A fold still running when Home is left must not wake a detached Home (its timer is cancelled).
   listener({ need: [{ key: 'late', title: 'Late', detail: 'd', action: 'Review', go() {} }], work: [] });
-  grid.querySelector('[data-home-section=needs]').children[1].children[0].children[2].children[0].onclick();
+  grid.querySelector('[data-home-section=needs]').children[1].children[0].children[1].children[1].onclick();
   ui.dispose();
   assert.equal(sheetRoots().length, 0, 'Leaving Home removes an open sheet at once');
   await wait(550);

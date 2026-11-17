@@ -73,7 +73,8 @@
 
   /* Corners: rounded inside Bots mode only (spec decision, Q1). One line per
      token puts D12's hard corners back. */
-  --bots-radius-card: 14px;
+  /* 2026-11-17: cards follow the shared role-named radius (20px) instead of their own 14px. */
+  --bots-radius-card: var(--rd-r-card);
   --bots-radius-bubble: 18px;
   --bots-radius-menu: 12px;
   --bots-radius-pill: 999px;
@@ -81,12 +82,20 @@
   --bots-shadow-float: var(--popup-shadow);
 
   /* Motion (all off under prefers-reduced-motion, see the end of this file) */
-  --bots-ease: var(--ease-out);
-  --bots-dur-tap: 120ms;
-  --bots-dur-msg: 180ms;
-  --bots-dur-pop: 200ms;
-  --bots-dur-panel: 240ms;
-  --bots-dur-sheet: 350ms;
+  /* 2026-11-17: Bots no longer has its own ease-out ladder. The names stay, the values are the
+     foundation's springs (redesign-motion.css): tap and pop are snappy, a new message is bouncy,
+     panel and sheet are the sheet spring. A spring is a timing function plus its own duration, so
+     each use pairs a duration with its ease: --bots-ease (snappy), --bots-ease-bouncy, --bots-ease-sheet. */
+  --bots-ease: var(--rd-spring-snappy);
+  --bots-ease-bouncy: var(--rd-spring-bouncy);
+  --bots-ease-sheet: var(--rd-spring-sheet);
+  --bots-dur-tap: var(--rd-dur-spring-snappy);
+  --bots-dur-msg: var(--rd-dur-spring-bouncy);
+  --bots-dur-pop: var(--rd-dur-spring-snappy);
+  --bots-dur-panel: var(--rd-dur-spring-sheet);
+  --bots-dur-sheet: var(--rd-dur-spring-sheet);
+  /* Exits are quick and plain (the 200ms timers in botsUi.js and botsAttentionHost.js match). */
+  --bots-dur-exit: 200ms;
 
   /* Type */
   --bots-text-caps: 11px;
@@ -141,10 +150,26 @@
   transition: background var(--bots-dur-tap) var(--bots-ease), border-color var(--bots-dur-tap) var(--bots-ease);
 }
 [data-app-mode="bots"] .bots-btn:hover { background: var(--bots-raised-hover); }
-[data-app-mode="bots"] .bots-btn.primary { color: var(--bots-accent-ink); background: var(--bots-ink); border-color: var(--bots-ink); }
-[data-app-mode="bots"] .bots-btn.primary:hover { background: var(--bots-ink-secondary); border-color: var(--bots-ink-secondary); }
+/* 2026-11-17: the primary is the gold capsule with dark text (was solid ink); hover lifts a touch, it no longer dims to grey. */
+[data-app-mode="bots"] .bots-btn.primary { color: var(--rd-on-gold); background: var(--rd-gold-fill); border-color: transparent; font-weight: 600; }
+[data-app-mode="bots"] .bots-btn.primary:hover { background: var(--rd-gold-fill); filter: brightness(1.06); }
 [data-app-mode="bots"] .bots-btn.danger { color: var(--bots-danger); }
 [data-app-mode="bots"] .bots-btn[disabled], [data-app-mode="bots"] .bots-icon-btn[disabled] { opacity: .5; cursor: default; }
+
+/* Press: what you press sinks and dims on the snappy spring, the same as the shared .rd-press
+   (redesign-parts.css). Not on a disabled or aria-disabled control. Rows sink less, round buttons more.
+   The attribute is doubled (and the rail rows carry #sidebar) so these beat each control's own
+   one-property transition, which would otherwise leave the sink without a spring back. */
+[data-app-mode="bots"][data-app-mode="bots"] :is(.bots-btn, .bots-icon-btn, .bots-bot-card, .bots-pin-circle, .bots-thread-row, .bots-rail-room, .bots-attn-row),
+[data-app-mode="bots"][data-app-mode="bots"] #sidebar .bots-rail :is(.bots-rail-row, .bots-rail-new, .bots-rail-archived) {
+  transition-property: background, border-color, color, filter, opacity, transform;
+  transition-duration: var(--bots-dur-tap); transition-timing-function: var(--bots-ease);
+}
+[data-app-mode="bots"] :is(.bots-btn, .bots-icon-btn, .bots-bot-card, .bots-pin-circle, .bots-thread-row, .bots-rail-room, .bots-attn-row, .bots-rail-row, .bots-rail-new, .bots-rail-archived):active:not([disabled]):not([aria-disabled="true"]) {
+  transform: scale(var(--rd-press, .97)); opacity: .85;
+}
+[data-app-mode="bots"] :is(.bots-bot-card, .bots-rail-row, .bots-thread-row, .bots-rail-new, .bots-rail-archived, .bots-rail-room, .bots-attn-row) { --rd-press: .985; }
+[data-app-mode="bots"] :is(.bots-icon-btn, .bots-pin-circle) { --rd-press: .9; }
 
 [data-app-mode="bots"] .bots-icon-btn {
   display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0;
@@ -272,7 +297,7 @@
   transform-origin: var(--menu-origin, top left);
   animation: bots-pop-in var(--bots-dur-pop) var(--bots-ease);
 }
-[data-app-mode="bots"] .bots-menu[data-closing] { animation: bots-pop-out var(--bots-dur-pop) var(--bots-ease) forwards; pointer-events: none; }
+[data-app-mode="bots"] .bots-menu[data-closing] { animation: bots-pop-out var(--bots-dur-exit) var(--rd-gentle) forwards; pointer-events: none; }
 [data-app-mode="bots"] .bots-menu-row {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: var(--bots-menu-row-h); padding: 4px 8px;
   font: inherit; color: inherit; text-align: left; background: transparent; border: 0;
@@ -298,9 +323,9 @@
 @keyframes bots-sheet-in { from { transform: translateY(100%); } to { transform: none; } }
 @keyframes bots-msg-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
-[data-app-mode="bots"] .bots-panel-in { animation: bots-panel-in var(--bots-dur-panel) var(--bots-ease); }
-[data-app-mode="bots"] .bots-sheet-in { animation: bots-sheet-in var(--bots-dur-sheet) var(--bots-ease); }
-[data-app-mode="bots"] .bots-msg-in { animation: bots-msg-in var(--bots-dur-msg) var(--bots-ease); }
+[data-app-mode="bots"] .bots-panel-in { animation: bots-panel-in var(--bots-dur-panel) var(--bots-ease-sheet); }
+[data-app-mode="bots"] .bots-sheet-in { animation: bots-sheet-in var(--bots-dur-sheet) var(--bots-ease-sheet); }
+[data-app-mode="bots"] .bots-msg-in { animation: bots-msg-in var(--bots-dur-msg) var(--bots-ease-bouncy); }
 
 @media (prefers-reduced-motion: reduce) {
   [data-app-mode="bots"] *, [data-app-mode="bots"] *::before, [data-app-mode="bots"] *::after {

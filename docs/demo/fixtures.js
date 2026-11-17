@@ -1434,8 +1434,10 @@
     // Read-aloud asks which engine Kairos Voice speaks with (botsSpeak.js); the demo has no Kokoro download.
     if (route === "/api/agent-calls/voices") return { url: "", protocol: "kokoro", models: [], voices: [], error: "Kokoro is not downloaded. The device voice is used instead." };
     if (route === "/api/bot-voice/voices") return { voices: [], models: [] };
-    if (route === "/api/agents/inbox") return state.empty || state.homeClear ? { items: [], reviews: [], count: 0 } :
-      { items: agentInbox, reviews: state.agentReview ? agentDetail('a1').cards : [], count: agentInbox.length + (state.agentReview ? 1 : 0) };
+    // state.agentInboxGone: items a check filed done; the real server closes a filed report's source item.
+    if (route === "/api/agents/inbox") { const open = agentInbox.filter(item => !(state.agentInboxGone || []).includes(item.id));
+      return state.empty || state.homeClear ? { items: [], reviews: [], count: 0 } :
+      { items: open, reviews: state.agentReview ? agentDetail('a1').cards : [], count: open.length + (state.agentReview ? 1 : 0) }; }
     if (/^\/api\/agents\/a\d$/.test(route)) return agentDetail(route.split("/")[3]);
     // Teams (agents phase 5) are listed in the Agents tab from Swarm.
     if (route === "/api/swarm/systems") return { items: state.empty ? [] : [{ id: "s1", name: "Launch team", mission: "Launch the newsletter with two agents and a fact checker.",

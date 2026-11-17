@@ -214,7 +214,7 @@
 /* The channel dashboard: a rail of channels and libraries beside the scope's header, tabs and cards. */
 .sc-shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 24px; align-items: start; }
 .sc-main { min-width: 0; }
-.sc-rail { position: sticky; top: 8px; display: flex; flex-direction: column; gap: 10px; padding: 10px 8px; border: 1px solid var(--border); border-radius: 16px; background: var(--bg-panel-solid); max-height: calc(100vh - 120px); overflow-y: auto; scrollbar-width: thin; }
+.sc-rail { position: sticky; top: 8px; display: flex; flex-direction: column; gap: 10px; padding: 10px 8px; border: 1px solid var(--border); border-radius: 16px; background: var(--bg-panel-solid); max-height: calc(100vh - 120px); overflow-y: auto; }
 .sc-rail-top, .sc-rail-lower { display: grid; gap: 2px; }
 .sc-rail-lower { border-top: 1px solid var(--border); padding-top: 8px; }
 .sc-rail-heading { margin: 10px 10px 4px; font-size: 11px; font-weight: 550; letter-spacing: .05em; text-transform: uppercase; color: var(--text-faint); overflow-wrap: anywhere; }
