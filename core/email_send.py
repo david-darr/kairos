@@ -17,16 +17,29 @@ MAX_RECIPIENTS = 20
 
 
 def accounts(user: str) -> list[dict]:
+    """The addresses this user may send from: their own accounts (one from before ownership only for an admin or the
+    single local user, as the Email tab shows it), each with whether sending is on (2026-11-16: a per-account switch)."""
+    from core.email_read import _is_admin
     from services.email_service import email_service
+
+    def mine(owner) -> bool:
+        return owner == user or (owner is None and _is_admin(user))
+    records = google._state().get("accounts") or {}
     rows = []
     for account in google.status(user)["accounts"]:
+        if not mine((records.get(account["id"]) or {}).get("owner")):
+            continue
+        granted = (account.get("email_granted") or {}).get("send", account["can_send_email"])
         rows.append({"email": account["email"], "via": "Google", "id": account["id"],
                      "can_send": account["can_send_email"],
-                     "note": "" if account["can_send_email"] else "reconnect it in Library to allow sending"})
+                     "note": "" if account["can_send_email"] else
+                     "sending is turned off for it in Library" if granted else "reconnect it in Library to allow sending"})
     seen = {r["email"].lower() for r in rows if r["can_send"]}
     for account in email_service.list_accounts():
-        if account.get("owner") in (None, user) and account["email"].lower() not in seen:
-            rows.append({"email": account["email"], "via": "Email tab", "id": account["id"], "can_send": True, "note": ""})
+        if mine(account.get("owner")) and account["email"].lower() not in seen:
+            off = bool(account.get("send_off"))
+            rows.append({"email": account["email"], "via": "Email tab", "id": account["id"], "can_send": not off,
+                         "note": "sending is turned off for it in the Email tab" if off else ""})
     return rows
 
 
@@ -71,6 +84,13 @@ def validate(args: dict, user: str) -> dict:
 
 
 async def send(message: dict, user: str) -> dict:
+    # The switch may have been turned off while the approval waited (2026-11-16): checked again right before sending.
+    current = next((a for a in accounts(user) if a["id"] == message["account_id"] and a["via"] == message["via"]), None)
+    if current is None:   # removed, or no longer this user's, while the approval waited
+        raise ValueError(f"{message['from']} is not a connected account. Use list_email_accounts"
+                         if message["via"] == "Google" else "That sending account is no longer available")
+    if not current["can_send"]:
+        raise ValueError(f"Sending is turned off for {message['from']}")
     if message["via"] == "Google":
         return await google.send_gmail(message["account_id"], message["to"], message["subject"], message["body"],
                                        cc=message["cc"], in_reply_to=message["in_reply_to"], user=user)

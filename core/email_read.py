@@ -26,7 +26,7 @@ from core.atomic_io import read_json, write_json_atomic
 LIST_MAX = 50
 BODY_CAP = 20_000        # characters per message
 CALL_CAP = 60_000        # characters of bodies per read_email call
-DAILY_LIMITS = {"list": 500, "read": 300}   # per Kairos account per day, so a looping bot can't burn a mail quota
+DAILY_LIMITS = {"list": 500, "read": 300, "write": 300}   # per Kairos account per day, so a looping bot can't burn a mail quota
 FOLDERS = ("inbox", "sent", "all")
 _usage_lock = threading.Lock()
 
@@ -39,25 +39,32 @@ class ReadRefused(Exception):
 
 def readable_accounts(user: str) -> list[dict]:
     """The mailboxes this Kairos user has turned reading on for: {email, via, id}."""
+    return mailboxes(user, "read")
+
+
+def mailboxes(user: str, kind: str) -> list[dict]:
+    """The user's own mailboxes with a switch on: "read", "write" or "send". {email, via, id}."""
     from core import google_workspace as google
     from services.email_service import email_service
 
     def mine(owner) -> bool:
         # The user's own account; one from before ownership only for an admin (or the single local user), as the
-        # Email tab shows it. Never a member reading a shared or someone else's inbox.
+        # Email tab shows it. Never a member using a shared or someone else's inbox.
         return owner == user or (owner is None and _is_admin(user))
 
+    google_flag = {"read": "can_read_email", "write": "can_write_email", "send": "can_send_email"}[kind]
     rows = []
     try:
         records = (google._state().get("accounts") or {})
         for item in google.status(user)["accounts"]:
-            if item.get("can_read_email") and mine((records.get(item["id"]) or {}).get("owner")):
+            if item.get(google_flag) and mine((records.get(item["id"]) or {}).get("owner")):
                 rows.append({"email": item["email"], "via": "Google", "id": item["id"]})
     except Exception:   # noqa: BLE001 - no Google setup is simply no Google mailboxes
         pass
     seen = {r["email"].lower() for r in rows}
     for item in email_service.list_accounts():
-        if mine(item.get("owner")) and item.get("read_enabled") and item["email"].lower() not in seen:
+        on = {"read": item.get("read_enabled"), "write": item.get("write_enabled"), "send": not item.get("send_off")}[kind]
+        if mine(item.get("owner")) and on and item["email"].lower() not in seen:
             rows.append({"email": item["email"], "via": "Email tab", "id": item["id"]})
     return rows
 
@@ -67,19 +74,21 @@ def _is_admin(user: str) -> bool:
     return user == SINGLE_USER or bool(auth_manager.is_admin(user))
 
 
-def _pick(user: str, account: Optional[str], via: Optional[str] = None) -> dict:
-    rows = readable_accounts(user)
+def _pick(user: str, account: Optional[str], via: Optional[str] = None, kind: str = "read") -> dict:
+    rows = mailboxes(user, kind)
     if via and not account:
         rows = [r for r in rows if r["via"] == via] or rows
     if not rows:
-        raise ReadRefused("No inbox has reading turned on. Turn on \"Let Kairos read this inbox\" for an account in "
-                          "Library (Google) or the Email tab.")
+        verb = {"read": "read", "write": "write in"}[kind]
+        raise ReadRefused(f"No inbox has {'reading' if kind == 'read' else 'writing'} turned on. Turn on \"Let Kairos "
+                          f"{verb} this inbox\" for an account in Library (Google) or the Email tab.")
     if not account:
         return rows[0]
     wanted = str(account).strip().lower()
     match = next((r for r in rows if r["email"].lower() == wanted), None)
     if match is None:
-        raise ReadRefused(f"{account} is not an inbox Kairos may read. Readable: " + ", ".join(r["email"] for r in rows))
+        raise ReadRefused(f"{account} is not an inbox Kairos may {'read' if kind == 'read' else 'write in'}. Allowed: "
+                          + ", ".join(r["email"] for r in rows))
     return match
 
 
@@ -100,7 +109,8 @@ def spend(kind: str) -> None:
             data = {"day": today}
         used = int(data.get(key) or 0)
         if used >= DAILY_LIMITS[kind]:
-            raise ReadRefused(f"Today's limit of {DAILY_LIMITS[kind]} email {'searches' if kind == 'list' else 'reads'} "
+            raise ReadRefused(f"Today's limit of {DAILY_LIMITS[kind]} email "
+                              f"{ {'list': 'searches', 'read': 'reads', 'write': 'changes'}[kind] } "
                               "is used up. It resets tomorrow.")
         data[key] = used + 1
         write_json_atomic(path, data)

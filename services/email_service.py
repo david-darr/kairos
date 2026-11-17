@@ -12,6 +12,7 @@ per the resolved harness principle — no agent email tool exists yet to need
 that gate.
 """
 import email
+import email.utils
 import re
 import imaplib
 import smtplib
@@ -222,14 +223,88 @@ class EmailService:
         return {**fields, "records": wrap_untrusted("email message", json.dumps({**fields, "body": body}, ensure_ascii=False)),
                 "tainted": True}
 
-    def set_read_enabled(self, account_id: str, enabled: bool) -> dict:
-        """The Email tab's "Let Kairos read this inbox" switch (core/email_read.py). Off by default."""
+    # The Email tab's switches (core/email_read.py, core/email_write.py): reading and writing start off; sending
+    # starts on (it always was) and can be switched off.
+    SWITCH_FIELDS = {"read": "read_enabled", "write": "write_enabled", "send": "send_off"}
+
+    def set_switch(self, account_id: str, kind: str, enabled: bool) -> dict:
         account = self._accounts.get(account_id)
         if account is None:
             raise KeyError("Email account not found")
-        account["read_enabled"] = bool(enabled)
+        field = self.SWITCH_FIELDS[kind]
+        account[field] = (not enabled) if field == "send_off" else bool(enabled)
         self._save()
         return self._masked(account)
+
+    def set_read_enabled(self, account_id: str, enabled: bool) -> dict:
+        return self.set_switch(account_id, "read", enabled)
+
+    def append_draft(self, account_id: str, to: str, cc: str, subject: str, body: str,
+                     in_reply_to: str | None = None) -> dict:
+        """Save a draft in the account's Drafts folder. Nothing is sent."""
+        account = self.get_account(account_id, decrypted=True)
+        if account is None:
+            raise KeyError("Email account not found")
+        msg = MIMEText(body)
+        msg["From"] = account["email"]
+        if to:
+            msg["To"] = to
+        if cc:
+            msg["Cc"] = cc
+        msg["Subject"] = subject
+        msg["Date"] = email.utils.formatdate(localtime=True)
+        if in_reply_to:
+            msg["In-Reply-To"] = in_reply_to
+            msg["References"] = in_reply_to
+        with imaplib.IMAP4_SSL(account["imap_host"], account["imap_port"], timeout=15) as imap:
+            imap.login(account["email"], decrypt(account["password_encrypted"]))
+            box = _special_folder(imap, "\\drafts", _DRAFT_NAMES, "Drafts")
+            status, _ = imap.append(_quoted(box), "(\\Draft \\Seen)", imaplib.Time2Internaldate(time.time()),
+                                    msg.as_bytes())
+            if status != "OK":
+                raise ValueError("The mail server refused to save the draft")
+        return {"mailbox": box}
+
+    def modify_message(self, account_id: str, mailbox: str, uid: str, uidvalidity: str, action: str,
+                       folder: str | None = None) -> dict:
+        """mark_read, mark_unread, archive (move to the Archive folder), move_to_inbox, or label (copy into an existing
+        folder; IMAP has no labels). Never deletes: a move uses the server's MOVE and is refused where it has none."""
+        if not str(uid).isdigit() or int(uid) < 1 or not str(uidvalidity).isdigit():
+            raise ValueError("Invalid message reference")
+        account = self.get_account(account_id, decrypted=True)
+        if account is None:
+            raise KeyError("Email account not found")
+        with imaplib.IMAP4_SSL(account["imap_host"], account["imap_port"], timeout=15) as imap:
+            imap.login(account["email"], decrypt(account["password_encrypted"]))
+            status, _ = imap.select(_quoted(mailbox), readonly=False)
+            if status != "OK":
+                raise ValueError("Could not open that mailbox")
+            if _uidvalidity(imap) != str(uidvalidity):
+                raise KeyError("This mailbox changed. List the mail again.")
+            if action in ("mark_read", "mark_unread"):
+                status, _ = imap.uid("store", str(uid), "+FLAGS" if action == "mark_read" else "-FLAGS", "(\\Seen)")
+                if status != "OK":
+                    raise ValueError("The mail server refused the change")
+                return {"done": action}
+            if action == "label":
+                target = _existing_folder(imap, folder or "", refuse_special=True)
+                status, _ = imap.uid("copy", str(uid), _quoted(target))
+                if status != "OK":
+                    raise ValueError("The mail server refused to copy the message")
+                return {"done": action, "folder": target}
+            if action in ("archive", "move_to_inbox"):
+                target = "INBOX" if action == "move_to_inbox" else _special_folder(imap, "\\archive", _ARCHIVE_NAMES, "Archive")
+                if target == mailbox:
+                    return {"done": action, "folder": target}
+                # Servers list MOVE only once signed in, and imaplib keeps the list it read before login.
+                _, caps = imap.capability()
+                if b"MOVE" not in b" ".join(c for c in caps or [] if isinstance(c, bytes)).upper().split():
+                    raise ValueError("This mail server cannot move messages safely, so Kairos leaves it where it is")
+                status, _ = imap.uid("move", str(uid), _quoted(target))
+                if status != "OK":
+                    raise ValueError("The mail server refused to move the message")
+                return {"done": action, "folder": target}
+        raise ValueError("Unknown action")
 
     def search_messages(self, account_id: str, *, folder: str = "inbox", text: str = "", since: Optional[date] = None,
                         unseen_only: bool = False, limit: int = 20) -> list[dict]:
@@ -356,10 +431,18 @@ _SENT_NAMES = ("Sent", "Sent Items", "Sent Mail", "Sent Messages", "[Gmail]/Sent
 _LIST_LINE = re.compile(r'^\((?P<flags>[^)]*)\)\s+(?:"[^"]*"|NIL)\s+(?P<name>.+)$')
 
 
+_DRAFT_NAMES = ("Drafts", "Draft", "[Gmail]/Drafts", "INBOX.Drafts", "INBOX/Drafts")
+_ARCHIVE_NAMES = ("Archive", "Archives", "[Gmail]/All Mail", "INBOX.Archive", "INBOX/Archive")
+
+
 def _sent_folder(imap) -> str:
-    """The account's Sent folder: the one the server flags as Sent, else the first common name it has."""
+    return _special_folder(imap, "\\sent", _SENT_NAMES, "Sent")
+
+
+def _folders(imap) -> list[tuple[str, str]]:
+    """(flags, name) for every folder the server lists."""
     status, data = imap.list()
-    names = []
+    out = []
     for line in (data or []) if status == "OK" else []:
         if not isinstance(line, bytes):
             continue
@@ -369,14 +452,38 @@ def _sent_folder(imap) -> str:
         name = match["name"].strip()
         if len(name) >= 2 and name[0] == name[-1] == '"':
             name = name[1:-1].replace('\\"', '"').replace("\\\\", "\\")
-        if "\\sent" in match["flags"].lower():
+        out.append((match["flags"].lower(), name))
+    return out
+
+
+def _special_folder(imap, flag: str, names: tuple, label: str) -> str:
+    """A special folder: the one the server flags (Sent, Drafts, Archive), else the first common name it has."""
+    folders = _folders(imap)
+    for flags, name in folders:
+        if flag in flags:
             return name
-        names.append(name)
-    for wanted in _SENT_NAMES:
-        found = next((n for n in names if n.lower() == wanted.lower()), None)
+    for wanted in names:
+        found = next((n for _, n in folders if n.lower() == wanted.lower()), None)
         if found:
             return found
-    raise ValueError("Could not find this account's Sent folder")
+    raise ValueError(f"Could not find this account's {label} folder")
+
+
+_NEVER_FILE_FLAGS = ("\\trash", "\\junk", "\\drafts", "\\all", "\\flagged")
+_NEVER_FILE_NAMES = ("trash", "deleted", "deleted items", "deleted messages", "bin", "junk", "junk e-mail", "junk email",
+                     "spam", "bulk mail", "drafts", "draft")
+
+
+def _existing_folder(imap, wanted: str, refuse_special: bool = False) -> str:
+    wanted = " ".join(str(wanted).split())
+    found = next(((f, n) for f, n in _folders(imap) if n.lower() == wanted.lower()), None) if wanted else None
+    if not found:
+        raise ValueError("Name a folder this mailbox already has")
+    flags, name = found
+    leaf = name.replace("\\", "/").split("/")[-1].split(".")[-1].strip().lower()
+    if refuse_special and (any(f in flags for f in _NEVER_FILE_FLAGS) or leaf in _NEVER_FILE_NAMES):
+        raise ValueError("Kairos does not file mail into Trash, Spam or Drafts")
+    return name
 
 
 def _quoted(value: str) -> str:

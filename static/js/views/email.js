@@ -197,15 +197,16 @@ async function refreshSending(host, form) {
       } catch (e) { toast(e.message || "Google sign-in failed", "error"); }
     });
     allow.disabled = !onSignInHost();
+    // Switched off by the person (Library or below), not missing a permission: no Google sign-in can change that.
+    const switchedOff = !account.can_send && /turned off/.test(account.note || "");
     allow.title = `Sign in again as ${account.email} and approve sending email`;
     return el("div", { class: "email-sending-row", "data-mobile-row": "" }, [
       el("div", { class: "email-sending-address" }, [
         el("div", { class: "title", text: account.email }),
-        el("div", { class: "meta", text: google
-          ? (account.can_send ? "Google · can send" : "Google · needs permission to send")
-          : "Email tab account · can send" }),
+        el("div", { class: "meta", text: (google ? "Google · " : "Email tab account · ") + (account.can_send ? "can send"
+          : switchedOff ? "sending turned off" : "needs permission to send") }),
       ]),
-      google && !account.can_send ? allow : null,
+      google && !account.can_send && !switchedOff ? allow : null,
     ]);
   });
 
@@ -285,20 +286,28 @@ async function refresh(list, focusTarget) {
       toast("Account removed", "success");
     }, { danger: true });
 
-    const readBtn = el("button", { class: "btn quiet", text: account.read_enabled ? "Stop reading this inbox" : "Let Kairos read this inbox",
-      title: account.read_enabled ? "Kairos chats, scheduled runs and the bots you allow can search and read this inbox with the email tools."
-        : "Lets Kairos chats, scheduled runs and the bots you allow search and read this inbox with the email tools (read-only).",
-      onclick: async () => {
-        readBtn.disabled = true;
-        try {
-          await api(`/api/email/accounts/${account.id}`, { method: "PATCH", body: JSON.stringify({ read_enabled: !account.read_enabled }) });
-          toast(account.read_enabled ? `Kairos no longer reads ${account.email}` : `Kairos can read ${account.email}`, "success");
-          await refresh(list, focusTarget);
-        } catch (e) {
-          toast(e.message || "Could not change reading", "error");
-          readBtn.disabled = false;
-        }
-      } });
+    // Three switches per account: read, write (drafts, read/unread, archive, folders) and send. Sending starts on.
+    const switches = [
+      ["read", "read_enabled", !!account.read_enabled, "Let Kairos read this inbox", "Stop reading this inbox", "search and read this inbox (read-only)"],
+      ["write", "write_enabled", !!account.write_enabled, "Let Kairos write in this inbox", "Stop writing in this inbox", "save drafts, mark mail read or unread, archive and file it (never delete)"],
+      ["send", "send_enabled", !account.send_off, "Let Kairos send from this inbox", "Stop sending from this inbox", "send email (each send still asks you, or follows a bot's approval level)"],
+    ].map(([kind, field, on, onLabel, offLabel, what]) => {
+      const control = el("button", { class: "btn quiet", text: on ? offLabel : onLabel,
+        title: on ? `Kairos chats, scheduled runs and the bots you allow can ${what}.`
+          : `Lets Kairos chats, scheduled runs and the bots you allow ${what}.`,
+        onclick: async () => {
+          control.disabled = true;
+          try {
+            await api(`/api/email/accounts/${account.id}`, { method: "PATCH", body: JSON.stringify({ [field]: !on }) });
+            toast(`${account.email}: ${kind} ${on ? "off" : "on"}`, "success");
+            await refresh(list, focusTarget);
+          } catch (e) {
+            toast(e.message || "Could not change that", "error");
+            control.disabled = false;
+          }
+        } });
+      return control;
+    });
 
     const card = el("div", { class: "glass bracket card has-row-actions email-account", "data-mobile-row": "" }, [
       el("div", { class: "card-row" }, [
@@ -307,7 +316,7 @@ async function refresh(list, focusTarget) {
           el("div", { class: "meta", text: `${account.imap_host} / ${account.smtp_host}` }),
           statusEl,
         ]),
-        el("div", { class: "card-row", style: "gap:6px;" }, [readBtn, testBtn, el("div", { class: "row-actions" }, [delBtn])]),
+        el("div", { class: "card-row", style: "gap:6px;flex-wrap:wrap;" }, [...switches, testBtn, el("div", { class: "row-actions" }, [delBtn])]),
       ]),
     ]);
     list.appendChild(card);

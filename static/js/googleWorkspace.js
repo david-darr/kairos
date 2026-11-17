@@ -67,8 +67,8 @@ export async function signIn(control, idleLabel, done, request = { add: true }) 
 
 // Library's "Let Kairos read this inbox" switch (core/email_read.py). Turning it on for an account that has not granted
 // reading opens Google's page for read-only Gmail access, then waits for the account to show reading on.
-export async function setEmailRead(control, account, enabled, done) {
-  const result = await post(`/accounts/${encodeURIComponent(account.id)}/email-read`, { enabled });
+export async function setEmailSwitch(control, account, kind, enabled, done) {
+  const result = await post(`/accounts/${encodeURIComponent(account.id)}/email-switch`, { kind, enabled });
   if (!result.url) { done(); return; }
   if (window.jarvis?.openGoogleSignIn) {
     if (!await window.jarvis.openGoogleSignIn(result.url)) throw new Error('Could not open Google sign-in');
@@ -81,7 +81,7 @@ export async function setEmailRead(control, account, enabled, done) {
     if (!control.isConnected || Date.now() - started > 10 * 60 * 1000) { control.disabled = false; control.textContent = idle; return; }
     try {
       const status = await api(`${BASE}/status`);
-      if ((status.accounts || []).find(a => a.id === account.id)?.can_read_email) { done(); return; }
+      if ((status.accounts || []).find(a => a.id === account.id)?.[`can_${kind}_email`]) { done(); return; }
     } catch { /* retry */ }
     setTimeout(poll, 1800);
   };
@@ -246,20 +246,31 @@ function renderDrive(host, status, refreshAll, header) {
   const desktopAdd = addAccount(); desktopAdd.className = 'btn quiet';
   const enableSending = signInButton('Reconnect to send email', { add: true, account: current.id },
     next => Boolean((next.accounts || []).find(a => a.id === current.id)?.can_send_email), refreshAll);
-  enableSending.className = 'btn quiet'; enableSending.hidden = Boolean(current.can_send_email);
-  const readSwitch = current.id && !current.error ? button(current.can_read_email ? 'Stop reading this inbox' : 'Let Kairos read this inbox', async event => {
-    const control = event.currentTarget;
-    if (!current.can_read_email && !onHost()) throw new Error('Turn this on from the computer running Kairos.');
-    await setEmailRead(control, current, !current.can_read_email, refreshAll);
-  }, 'btn quiet') : null;
-  if (readSwitch) readSwitch.title = current.can_read_email
-    ? 'Kairos chats, scheduled runs and the bots you allow can search and read this inbox with the email tools. Turn it off any time.'
-    : 'Lets Kairos chats, scheduled runs and the bots you allow search and read this inbox with the email tools (read-only). Google asks you once.';
+  // Only for an account that never granted sending; one that switched sending off turns it back on with its switch.
+  enableSending.className = 'btn quiet'; enableSending.hidden = Boolean(current.can_send_email || current.email_granted?.send);
+  // Three switches per account: read, write (drafts, read/unread, archive, labels) and send. Each can be turned off.
+  const EMAIL_SWITCH = {
+    read: ['Let Kairos read this inbox', 'Stop reading this inbox', 'search and read this inbox (read-only)'],
+    write: ['Let Kairos write in this inbox', 'Stop writing in this inbox', 'save drafts, mark mail read or unread, archive and label (never delete)'],
+    send: ['Let Kairos send from this inbox', 'Stop sending from this inbox', 'send email (each send still asks you, or follows a bot\'s approval level)'],
+  };
+  const emailSwitches = current.id && !current.error ? Object.entries(EMAIL_SWITCH).map(([kind, [onLabel, offLabel, what]]) => {
+    const on = Boolean(current[`can_${kind}_email`]);
+    const control = button(on ? offLabel : onLabel, async event => {
+      const target = event.currentTarget;
+      if (!on && !current.email_granted?.[kind] && !onHost()) throw new Error('Turn this on from the computer running Kairos.');
+      await setEmailSwitch(target, current, kind, !on, refreshAll);
+    }, 'btn quiet');
+    control.title = on ? `Kairos chats, scheduled runs and the bots you allow can ${what}. Turn it off any time.`
+      : `Lets Kairos chats, scheduled runs and the bots you allow ${what}.${current.email_granted?.[kind] ? '' : ' Google asks you once.'}`;
+    return control;
+  }) : [];
   const desktopReconnect = current.error ? signInButton('Reconnect', { add: true, account: current.id }, accountsChanged, refreshAll) : null;
   main.append(el('div', { class: 'google-toolbar' }, [search, kind, gridButton, listButton, button('Refresh', () => load())]),
     quick, breadcrumbs, selectionBar, statusLine,
     el('div', { class: 'google-content' }, [el('div', { class: 'google-files' }, [list, more]), detail]));
-  host.append(el('div', { class: 'google-account-line' }, [picker || el('strong', { text: label(current) }), el('span', { class: 'meta', text: `${current.can_send_email ? 'Can send email' : 'Cannot send email yet'}${current.can_read_email ? ' · Can read email' : ''}` }), enableSending, readSwitch, desktopReconnect, desktopAdd, disconnect]),
+  host.append(el('div', { class: 'google-account-line' }, [picker || el('strong', { text: label(current) }), el('span', { class: 'meta', text: ['read', 'write', 'send'].filter(k => current[`can_${k}_email`]).length
+    ? `Email: can ${['read', 'write', 'send'].filter(k => current[`can_${k}_email`]).join(', ')}` : 'Email: off' }), enableSending, ...emailSwitches, desktopReconnect, desktopAdd, disconnect]),
     chips, el('div', { class: 'google-browser' }, [rail, main]));
   header.querySelectorAll('.library-drive-search, .library-drive-options').forEach(node => node.remove());
   const find = button('Search Drive', () => { search.scrollIntoView({ block: 'center' }); search.focus(); }, 'btn workspace-phone-only workspace-round library-drive-search');
@@ -286,7 +297,7 @@ function renderDrive(host, status, refreshAll, header) {
       row.setAttribute('aria-pressed', String(item.id === current.id));
       row.append(avatar(item), el('span', {}, [el('strong', { text: label(item) }),
         el('small', { text: item.error ? 'Sign-in expired or revoked' : item.id === current.id ? 'Browsing now' : 'Switch to this Drive' })]));
-      if (!item.error && item.can_send_email) return [row];
+      if (!item.error && (item.can_send_email || item.email_granted?.send)) return [row];
       // Reconnecting names the account, so the same email refreshes it in place.
       const reconnect = signInButton(`${item.error ? 'Reconnect' : 'Allow sending from'} ${label(item)}`, { add: true, account: item.id }, accountsChanged, () => { close(); refreshAll(); });
       reconnect.className = 'btn quiet drive-account-reconnect';

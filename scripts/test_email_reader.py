@@ -189,10 +189,9 @@ class Mail(unittest.IsolatedAsyncioTestCase):
         self.assertIn("belongs to a Kairos user", text)
         self.assertEqual(self.requests, [])
 
-    def test_non_admin_runs_see_the_read_tools_but_not_send(self):
+    def test_non_admin_runs_see_the_read_tools(self):
         names = {s.name for s in tool_registry.specs("claude", is_admin=False)}
         self.assertTrue({"list_email", "read_email"} <= names)
-        self.assertNotIn("send_email", names)
         self.assertEqual(tool_registry._REGISTRY["read_email"].effect, tool_registry.READ)
 
     async def test_any_failure_is_tainted_and_never_echoes_mail_text(self):

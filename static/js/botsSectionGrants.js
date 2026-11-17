@@ -14,7 +14,8 @@ import {
   withTool, withOptIn, regularNames,
 } from './botsGrantsModel.js';
 
-const OPT_IN_LABEL = { list_email: 'Search the inbox (list_email)', read_email: 'Read emails (read_email)' };
+const OPT_IN_LABEL = { list_email: 'Search the inbox (list_email)', read_email: 'Read emails (read_email)',
+  draft_email: 'Save drafts (draft_email)', organize_email: 'Mark, archive and label mail (organize_email)' };
 
 export const GRANTS_CSS = '/static/css/bots-grants.css';
 
@@ -106,7 +107,9 @@ export function mount(host, ctx) {
       for (const tool of app.tools.filter(t => t.opt_in)) {
         const blocked = switchState(tool, app.available);
         const row = SwitchRow({ title: OPT_IN_LABEL[tool.name] || tool.name,
-          hint: blocked.disabled ? blocked.reason : 'Off until you turn it on. What it reads is treated as outside content, and a send after reading always asks you.',
+          hint: blocked.disabled ? blocked.reason : (tool.effect === 'read'
+            ? 'Off until you turn it on. What it reads is treated as outside content, and a send after reading always asks you.'
+            : 'Off until you turn it on. Changes stay in your own inbox: nothing is sent or deleted.'),
           checked: (state.extra || []).includes(tool.name) && !blocked.disabled, disabled: blocked.disabled,
           onChange: on => change(withOptIn(form, app.id, tool.name, on)) });
         row.dataset.tool = `${app.id}:${tool.name}`;

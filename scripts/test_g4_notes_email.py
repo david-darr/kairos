@@ -362,6 +362,9 @@ class EmailBase(unittest.TestCase):
         self.tmp = TemporaryDirectory(dir=_DATA.name)
         self.addCleanup(self.tmp.cleanup)
         p = patch.object(email_module, "ACCOUNTS_FILE", str(Path(self.tmp.name) / "accounts.json")); p.start(); self.addCleanup(p.stop)
+        # These fixtures are the install's admin (accounts from before ownership are theirs); a member's view is
+        # tested in scripts/test_email_write.py (2026-11-16: sending opened to non-admin runs, owner-scoped).
+        p = patch("core.email_read._is_admin", lambda user: True); p.start(); self.addCleanup(p.stop)
         p = patch.object(email_triage, "TRIAGE_FILE", str(Path(self.tmp.name) / "triage.json")); p.start(); self.addCleanup(p.stop)
         self.svc = email_module.email_service
         self.old = self.svc._accounts

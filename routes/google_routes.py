@@ -145,21 +145,32 @@ async def start(body: SignInRequest | None = None, user: str = Depends(require_u
         raise HTTPException(problem.status, str(problem)) from problem
 
 
-class EmailReadRequest(BaseModel):
+class EmailSwitchRequest(BaseModel):
+    kind: Literal["read", "write", "send"] = "read"
     enabled: bool
 
 
 @router.post("/accounts/{account_id}/email-read")
-async def email_read(account_id: str, body: EmailReadRequest, user: str = Depends(require_user)) -> dict:
-    """Library's "Let Kairos read this inbox" switch. Turning it on for an account that has not granted reading yet
-    answers {"url": ...}: Google's page asking for read-only Gmail access, kept on top of what the account has."""
+@router.post("/accounts/{account_id}/email-switch")
+async def email_switch(account_id: str, body: EmailSwitchRequest, user: str = Depends(require_user)) -> dict:
+    """Library's per-account email switches: read, write (drafts, read/unread, archive, labels) and send. Turning one on
+    for an account that has not granted it yet answers {"url": ...}: Google's page asking for that permission, kept on
+    top of what the account has. Sending comes with every Library sign-in, so its "on" never needs Google again unless
+    the account predates it."""
     try:
         ident = google.resolve_account(user, account_id)
+        from core.email_read import _is_admin
+        owner = ((google._state().get("accounts") or {}).get(ident) or {}).get("owner")
+        if owner != user and not (owner is None and _is_admin(user)):
+            raise HTTPException(404, "Unknown Google account")
         info = google.account_info(ident) or {}
-        if body.enabled and google.GMAIL_READ_SCOPE not in info.get("granted_scopes", []):
+        scope = google.EMAIL_SWITCHES[body.kind][0]
+        if body.enabled and scope not in info.get("granted_scopes", []):
+            if body.kind == "send":
+                return {"url": google.start_sign_in(local_api_base() + CALLBACK, user, add=True, account_id=ident)}
             return {"url": google.start_sign_in(local_api_base() + CALLBACK, user, add=True, account_id=ident,
-                                                extra_scopes=(google.GMAIL_READ_SCOPE,))}
-        return google.set_email_read(ident, body.enabled, user)
+                                                extra_scopes=(scope,))}
+        return google.set_email_switch(ident, body.kind, body.enabled, user)
     except google.GoogleError as problem:
         raise HTTPException(problem.status, str(problem)) from problem
 

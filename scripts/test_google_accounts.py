@@ -585,7 +585,8 @@ class SendToolTests(GoogleFixture):
         self.addCleanup(agent_service.delete, self.bot["id"])
         await self.sign_in("chris.coach@gmail.com")
         self.smtp = []
-        for change in (patch.object(email_service, "list_accounts",
+        for change in (patch("core.email_read._is_admin", lambda user: True),   # the fixture user is the install's admin
+                       patch.object(email_service, "list_accounts",
                                     return_value=[{"id": "smtp1", "email": "office@club.org"}]),
                        patch.object(email_service, "send_message", side_effect=lambda *a, **kw: self.smtp.append((a, kw)))):
             change.start(); self.addCleanup(change.stop)
@@ -636,9 +637,11 @@ class SendToolTests(GoogleFixture):
         self.assertEqual(len(self.calls), before)
         self.assertFalse(self.smtp)
 
-    async def test_send_tools_are_admin_only_and_not_in_read_only_chats(self):
+    async def test_send_tools_reach_non_admin_runs_but_not_read_only_chats(self):
+        # 2026-11-16: no longer admin-only, so a member's scheduled run can send from the member's own accounts
+        # (email_send.accounts is owner-scoped; every send still goes through the approval broker).
         names = {s.name for s in tool_registry.specs(tool_registry.CODEX, is_admin=False)}
-        self.assertFalse({"send_email", "list_email_accounts"} & names)
+        self.assertTrue({"send_email", "list_email_accounts"} <= names)
         names = {s.name for s in tool_registry.specs(tool_registry.CODEX, is_admin=True, read_only=True)}
         self.assertNotIn("send_email", names)
 

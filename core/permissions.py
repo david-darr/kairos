@@ -380,7 +380,9 @@ def ceiling_denial(surface: str, tool: str, arguments: dict, agent_id: str | Non
 EXPLICIT_REVIEW_TOOLS = frozenset({"save_skill", "add_mcp_server", "forge_app_start", "model_setup_install",
                                    "forge_git_push", "forge_git_merge", "hand_to_agent", "coordinate_bots",
                                    "post_to_room", "computer_local_app", "creative_tools", "folder_access",
-                                   "dial_someone"})
+                                   "dial_someone", "send_email"})
+# send_email joined 2026-11-16 with the email reader: a turn that read outside content (an email above all) asks before
+# any send, at every bot level and in an admin's Auto chat too. A clean turn keeps its usual approval path.
 
 # Tools the person approves at every call, at every level (Full included), with what exactly is approved in the
 # title and description. dial_someone: a bot phoning someone else (build spec step 9, services/outbound_calls.py).
@@ -753,6 +755,10 @@ async def gate_bot_call(ctx, name: str, args: dict | None, provider: str | None 
     from core import bot_policy
     arguments = args if isinstance(args, dict) else {}
     if bot_policy.classify(name, arguments).kind == bot_policy.READ:
+        return Decision("allow", "")
+    if name == "send_email" and getattr(getattr(ctx, "turn_taint", None), "tainted", False):
+        # Its handler asks with the sender, recipients and message itself (explicit review on a turn that read outside
+        # content, with the grant ceiling checked again there); asking here too would put two cards before one send.
         return Decision("allow", "")
     per_call = PER_CALL_REVIEW.get(name)
     title, description = per_call(arguments) if per_call else (f"Let this bot use {name}", "")

@@ -96,16 +96,25 @@ async def delete_account(account_id: str = Depends(owned_account), user: str = D
     return {"ok": True}
 
 
-class ReadSwitchRequest(BaseModel):
-    read_enabled: bool
+class SwitchRequest(BaseModel):
+    read_enabled: bool | None = None
+    write_enabled: bool | None = None
+    send_enabled: bool | None = None
 
 
 @router.patch("/accounts/{account_id}")
-async def update_account(body: ReadSwitchRequest, account_id: str = Depends(owned_account),
+async def update_account(body: SwitchRequest, account_id: str = Depends(owned_account),
                          user: str = Depends(require_user)) -> dict:
-    """The "Let Kairos read this inbox" switch (core/email_read.py). Reading reaches only the owner's own accounts."""
+    """The per-account email switches (core/email_read.py, core/email_write.py): read, write and send. Kairos reads,
+    writes and sends only in the owner's own accounts."""
     try:
-        return email_service.set_read_enabled(account_id, body.read_enabled)
+        result = email_service.get_account(account_id)
+        if result is None:
+            raise KeyError(account_id)
+        for kind, value in (("read", body.read_enabled), ("write", body.write_enabled), ("send", body.send_enabled)):
+            if value is not None:
+                result = email_service.set_switch(account_id, kind, value)
+        return result
     except KeyError:
         raise HTTPException(status_code=404, detail="account not found")
 

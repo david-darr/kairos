@@ -55,6 +55,11 @@ GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 # Reading mail (core/email_read.py, 2026-11-16). Never part of SCOPES: an account gets it only when its user turns on
 # "Let Kairos read this inbox" in Library, as an incremental grant, and the user can turn reading off again here.
 GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+# Writing in the inbox (drafts, read/unread, archive, labels; core/email_write.py, 2026-11-16): same rules as reading,
+# asked for only when the user turns on "Let Kairos write in this inbox". Never permanent deletion.
+GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
+EMAIL_SWITCHES = {"read": (GMAIL_READ_SCOPE, "email_read_off"), "write": (GMAIL_MODIFY_SCOPE, "email_write_off"),
+                  "send": (GMAIL_SEND_SCOPE, "email_send_off")}
 CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar"
 # Content Studio's read-only YouTube analytics. Never part of SCOPES: an account gets them only when its user
 # asks for them (start_sign_in(extra_scopes=...)), as an incremental grant on top of the sign-in it already has.
@@ -291,32 +296,56 @@ def _public(item: dict, chosen: str | None) -> dict:
     # Never a token: only what the account switcher shows.
     return {"id": item["id"], "email": item.get("email"), "default": item["id"] == chosen,
             "error": item.get("error"),
-            "can_send_email": GMAIL_SEND_SCOPE in (item.get("granted_scopes") or []),
+            "can_send_email": can_send_email(item),
             "calendar_connected": CALENDAR_SCOPE in (item.get("granted_scopes") or []),
-            "can_read_email": can_read_email(item)}
+            "can_read_email": can_read_email(item), "can_write_email": can_write_email(item),
+            # Which permissions Google holds, so Library can tell "switched off" from "never granted".
+            "email_granted": {kind: scope in (item.get("granted_scopes") or []) for kind, (scope, _) in EMAIL_SWITCHES.items()}}
+
+
+def _email_allowed(item: dict, kind: str) -> bool:
+    scope, off = EMAIL_SWITCHES[kind]
+    return scope in (item.get("granted_scopes") or []) and not item.get(off)
 
 
 def can_read_email(item: dict) -> bool:
     """Whether Kairos may read this account's mail: the read permission was granted and the person has not turned
     reading off since."""
-    return GMAIL_READ_SCOPE in (item.get("granted_scopes") or []) and not item.get("email_read_off")
+    return _email_allowed(item, "read")
 
 
-def set_email_read(account: str, enabled: bool, user: str | None = None) -> dict:
-    """Turn reading on (only once the permission is granted; else the caller starts the sign-in) or off. Off is kept
-    locally; Google still holds the grant until the person removes it on their Google account page."""
+def can_write_email(item: dict) -> bool:
+    """Drafts, read/unread, archive and labels: the modify permission was granted and writing is not switched off."""
+    return _email_allowed(item, "write")
+
+
+def can_send_email(item: dict) -> bool:
+    """Sending: granted with every Library sign-in, and on until the person switches it off for this account."""
+    return _email_allowed(item, "send")
+
+
+def set_email_switch(account: str, kind: str, enabled: bool, user: str | None = None) -> dict:
+    """Turn reading, writing or sending on (only once Google holds that permission; else the caller starts the sign-in)
+    or off. Off is kept locally; Google still holds the grant until the person removes it on their Google account."""
+    if kind not in EMAIL_SWITCHES:
+        raise GoogleError("Unknown email permission")
+    scope, off = EMAIL_SWITCHES[kind]
     with _lock:
         ident = resolve_account(user, account)
         data = _state()
         item = data["accounts"][ident]
-        if enabled and GMAIL_READ_SCOPE not in (item.get("granted_scopes") or []):
-            raise GoogleError("Give Kairos permission to read this inbox first", 409)
+        if enabled and scope not in (item.get("granted_scopes") or []):
+            raise GoogleError("Give Kairos that permission for this inbox first", 409)
         if enabled:
-            item.pop("email_read_off", None)
+            item.pop(off, None)
         else:
-            item["email_read_off"] = True
+            item[off] = True
         _save(data)
     return status(user)
+
+
+def set_email_read(account: str, enabled: bool, user: str | None = None) -> dict:
+    return set_email_switch(account, "read", enabled, user)
 
 
 def account_info(ident: str | None) -> dict | None:
@@ -441,16 +470,19 @@ def start_sign_in(redirect_uri: str, owner: str | None = None, add: bool = False
     `failed`, a plain callable (Google's error code), runs when Google sends the person back refused or cancelled, so the
     feature that asked can say so where the person looks next (Content Studio's setup: a Testing consent screen whose
     Test users list does not have the account)."""
-    if extra_scopes and not set(extra_scopes) <= set(YOUTUBE_SCOPES) | set(YOUTUBE_UPLOAD_SCOPES) | {GMAIL_READ_SCOPE}:
+    if extra_scopes and not set(extra_scopes) <= set(YOUTUBE_SCOPES) | set(YOUTUBE_UPLOAD_SCOPES) | {GMAIL_READ_SCOPE, GMAIL_MODIFY_SCOPE}:
         raise GoogleError("Unknown Google permission requested")
     if only_extra and (not extra_scopes or account_id is not None):
         raise GoogleError("A YouTube-only sign-in adds a new account and needs its YouTube permissions")
     if account_id is not None:
         account_id = resolve_account(owner, account_id)
         record = (_state().get("accounts") or {}).get(account_id) or {}
-        if not only_extra and can_read_email(record) and GMAIL_READ_SCOPE not in extra_scopes:
-            # A Library reconnect asks again for reading too, so it does not quietly switch reading off.
-            extra_scopes = (*extra_scopes, GMAIL_READ_SCOPE)
+        if not only_extra:
+            # A Library reconnect asks again for reading and writing when they are on, so it never quietly drops them.
+            for kind in ("read", "write"):
+                scope = EMAIL_SWITCHES[kind][0]
+                if _email_allowed(record, kind) and scope not in extra_scopes:
+                    extra_scopes = (*extra_scopes, scope)
     client_id = _state().get("client_id")
     if not client_id:
         raise GoogleError("Set a Google OAuth Desktop client ID first")
@@ -560,8 +592,9 @@ async def finish_sign_in(state: str, code: str | None, redirect_uri: str, error:
                            expires_at=time.time() + int(tokens.get("expires_in") or 3600), email=email,
                            granted_scopes=granted)
             account.pop("error", None)
-            if GMAIL_READ_SCOPE in (pending.get("extra_scopes") or []) and GMAIL_READ_SCOPE in granted:
-                account.pop("email_read_off", None)   # the person just turned reading on in Library
+            for scope, off in EMAIL_SWITCHES.values():
+                if scope in (pending.get("extra_scopes") or []) and scope in granted:
+                    account.pop(off, None)   # the person just turned this on in Library
             # A YouTube grant (pending extra_scopes) never moves the Library or Calendar default.
             if not account.get("youtube_only") and not pending.get("extra_scopes") and (not pending["add"] or not _default(data)):
                 data["default_account"] = account["id"]
@@ -687,6 +720,8 @@ _DRIVE_FILE = re.compile(r"^/files/[^/:]+$")
 _SAFE_DRIVE_FIELDS = {"name", "starred", "description"}
 _SHEET_VALUES = re.compile(r"^/spreadsheets/[^/:]+/values/[^/]+(:append)?$")
 _EVENTS = re.compile(r"^/calendars/[^/]+/events(/[^/:]+)?$")
+_GMAIL_DRAFT = re.compile(r"^/users/me/drafts/[A-Za-z0-9_-]+$")
+_GMAIL_MODIFY = re.compile(r"^/users/me/messages/[A-Za-z0-9_-]+/modify$")
 
 
 def request_kind(api: str, method: str, path: str, body, params=None) -> str | None:
@@ -728,6 +763,11 @@ def request_kind(api: str, method: str, path: str, body, params=None) -> str | N
             return None   # no delete request (checked above)
     if api == "forms" and method == "POST" and (tail == "/forms" or tail.endswith(":batchUpdate")):
         return None
+    if api == "gmail" and ((method == "POST" and tail == "/users/me/drafts")
+                           or (method == "PUT" and _GMAIL_DRAFT.match(tail))
+                           or (method == "POST" and _GMAIL_MODIFY.match(tail))):
+        return None   # a draft or a label change stays in the person's own mailbox; nothing is sent
+
     if api == "calendar" and method in ("POST", "PATCH", "PUT") and _EVENTS.match(tail):
         quiet = str(params.get("sendUpdates") or "none") == "none" and not body.get("attendees")
         if quiet:
@@ -1249,13 +1289,16 @@ async def calendar_action(action: str, *, calendar_id: str = "primary", event_id
 
 
 async def send_gmail(account: str, to: list[str], subject: str, body: str,
-                     cc: list[str] | None = None, in_reply_to: str | None = None, user: str | None = None) -> dict:
+                     cc: list[str] | None = None, in_reply_to: str | None = None, user: str | None = None,
+                     by_kairos: bool = True) -> dict:
     """Send one plain-text message as the given connected Google account."""
     data = _state()
     ident = resolve_account(user, account)
     record = data["accounts"][ident]
     if GMAIL_SEND_SCOPE not in (record.get("granted_scopes") or []):
         raise GoogleError(f"Reconnect {record.get('email') or 'this account'} in Library to allow sending email", 409)
+    if by_kairos and record.get("email_send_off"):
+        raise GoogleError(f"Sending is turned off for {record.get('email') or 'this account'}. Turn it on in Library", 409)
     message = EmailMessage()
     message["From"] = record.get("email") or ""
     message["To"] = ", ".join(to)
@@ -1373,3 +1416,83 @@ def _b64_text(data: str) -> str:
     except (ValueError, TypeError):
         return ""
     return raw.decode("utf-8", errors="replace")
+
+
+# -- writing in the inbox (core/email_write.py) ---------------------------------------------------
+
+def _gmail_writer(user: str | None, account: str) -> str:
+    ident = resolve_account(user, account)
+    record = (_state().get("accounts") or {})[ident]
+    if not can_write_email(record):
+        raise GoogleError(f"Writing isn't turned on for {record.get('email') or 'this account'}. Turn it on in Library", 409)
+    return ident
+
+
+def _raw_message(sender: str, to: list[str], cc: list[str], subject: str, body: str, in_reply_to: str | None) -> str:
+    message = EmailMessage()
+    message["From"] = sender
+    if to:
+        message["To"] = ", ".join(to)
+    if cc:
+        message["Cc"] = ", ".join(cc)
+    message["Subject"] = subject
+    if in_reply_to:
+        message["In-Reply-To"] = in_reply_to
+        message["References"] = in_reply_to
+    message.set_content(body)
+    return base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
+
+
+async def gmail_draft(account: str, *, to: list[str], cc: list[str], subject: str, body: str,
+                      reply_to_id: str | None = None, draft_id: str | None = None, user: str | None = None) -> dict:
+    """Create a draft, or replace one this inbox already has. A reply draft joins the original's thread."""
+    ident = _gmail_writer(user, account)
+    record = (_state().get("accounts") or {})[ident]
+    thread_id, in_reply_to = None, None
+    if reply_to_id:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", reply_to_id):
+            raise GoogleError("Unknown message id", 404)
+        original = await request("gmail", "GET", f"/users/me/messages/{reply_to_id}", account=ident,
+                                 params={"format": "metadata", "metadataHeaders": ["Message-ID"]})
+        thread_id = original.get("threadId")
+        headers = {str(h.get("name", "")).lower(): str(h.get("value", "")) for h in (original.get("payload") or {}).get("headers") or []}
+        in_reply_to = headers.get("message-id") or None
+    message = {"raw": _raw_message(record.get("email") or "", to, cc, subject, body, in_reply_to)}
+    if thread_id:
+        message["threadId"] = thread_id
+    if draft_id:
+        # Only a draft Kairos made in this account: never one the person wrote themselves.
+        if draft_id not in (record.get("kairos_drafts") or []):
+            raise GoogleError("Kairos can replace only a draft it saved in this inbox", 404)
+        result = await request("gmail", "PUT", f"/users/me/drafts/{draft_id}", body={"id": draft_id, "message": message},
+                               account=ident)
+    else:
+        result = await request("gmail", "POST", "/users/me/drafts", body={"message": message}, account=ident)
+        made = result.get("id")
+        if isinstance(made, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", made):
+            with _lock:
+                data = _state()
+                item = (data.get("accounts") or {}).get(ident)
+                if item is not None:
+                    item["kairos_drafts"] = [*(item.get("kairos_drafts") or []), made][-200:]
+                    _save(data)
+    return {"draft_id": result.get("id"), "thread_id": (result.get("message") or {}).get("threadId")}
+
+
+async def gmail_labels(account: str, user: str | None = None) -> list[dict]:
+    ident = _gmail_writer(user, account)
+    found = await request("gmail", "GET", "/users/me/labels", account=ident)
+    return [{"id": str(l.get("id")), "name": str(l.get("name"))} for l in found.get("labels") or [] if isinstance(l, dict)]
+
+
+async def gmail_modify(account: str, message_id: str, *, add: list[str] = (), remove: list[str] = (),
+                       user: str | None = None) -> dict:
+    """Add or remove labels on one message (UNREAD, INBOX or a label id). Never trash, never delete."""
+    ident = _gmail_writer(user, account)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", message_id or ""):
+        raise GoogleError("Unknown message id", 404)
+    if {"TRASH", "SPAM"} & (set(add) | set(remove)):
+        raise GoogleError("Kairos does not move mail to trash or spam", 400)
+    result = await request("gmail", "POST", f"/users/me/messages/{message_id}/modify", account=ident,
+                           body={"addLabelIds": list(add), "removeLabelIds": list(remove)})
+    return {"id": result.get("id"), "labels": result.get("labelIds") or []}
