@@ -34,6 +34,8 @@ class Node {
 const el = (tag, attrs, children) => new Node(tag, attrs, children);
 let on = true, listener;
 const phone = { matches: false, addEventListener() {}, removeEventListener() {} };
+// 2026-11-17: each media query answers for itself, so the reduced-motion query is false and the real fold runs.
+const reduced = { matches: false, addEventListener() {}, removeEventListener() {} };
 const document = new EventTarget();
 document.documentElement = { classList: { contains: () => on } };
 document.createComment = () => el('comment');
@@ -47,7 +49,7 @@ const parts = {};
 for (const id of order.filter(id => !['needs', 'working'].includes(id))) parts[id] = el('section', { 'data-home-section': id }, [el('div', { class: 'dashboard-section-header' }, [el('h2'), el('button', { textContent: 'arrow' })])]);
 const stored = new Map();
 const context = {
-  document, el, console, CustomEvent, setTimeout, clearTimeout, requestAnimationFrame: cb => setTimeout(cb, 0), Date, Set, Map, WeakSet, Number, JSON, matchMedia: () => phone,
+  document, el, console, CustomEvent, setTimeout, clearTimeout, requestAnimationFrame: cb => setTimeout(cb, 0), Date, Set, Map, WeakSet, Number, JSON, matchMedia: query => (/max-width/.test(query) ? phone : reduced),
   localStorage: { getItem: k => stored.get(k), setItem: (k, v) => stored.set(k, v), removeItem: k => stored.delete(k) },
   HOME_SECTIONS: order.map(id => ({ id })), getLayout: () => structuredClone(layout), saveLayout: x => { layout = x; },
   homeLayout: () => ({ order: layout.home, hidden: layout.hiddenHome }), resetHomeLayout() {},
@@ -67,7 +69,7 @@ source = source.replace('return { arrange, update(key)', 'return { arrange, swap
 vm.createContext(context);
 // Home's usage chips read quotas through quotaReadings.js (no imports of its own), run here as the real code.
 vm.runInContext(fs.readFileSync('static/js/quotaReadings.js', 'utf8').replace(/^export /gm, ''), context);
-vm.runInContext(source + '\nthis.mount = mountRedesignHome; this.ensure = ensureArrangement; this.legacySnapshot = legacySnapshot;', context);
+vm.runInContext(source + '\nthis.mount = mountRedesignHome; this.ensure = ensureArrangement; this.legacySnapshot = legacySnapshot; this.snapshot = snapshot;', context);
 const initialLayout = structuredClone(layout);
 layout = { home: ['tab:crm:follow-ups', ...order], hiddenHome: [] };
 stored.set('kairos:redesign-home-auto', context.legacySnapshot(layout));
@@ -146,10 +148,12 @@ assert.ok(colSide().children.includes(parts.schedule), 'Only filtered upcoming c
   ui.update('events');
   assert.equal(chipsBox.children.length, 2);
   assert.match(chipsBox.children[1].children[1].text, /Report due$/, 'The next calendar item');
-  data.tabCards = { cards: [{ slug: 'crm', kind: 'list', tab_name: 'CRM', rows: [{ badge: 'Today' }, { badge: 'Today' }, { badge: 'Overdue' }] }] };
+  // Counted from the CRM card's own total (every open task due today), not from its five list rows.
+  const overdueRows = Array.from({ length: 5 }, () => ({ badge: 'Overdue' }));
+  data.tabCards = { cards: [{ slug: 'crm', kind: 'list', tab_name: 'CRM', rows: overdueRows }, { slug: 'crm', kind: 'stat', tab_name: 'CRM', value: 9, due_today: 7 }] };
   ui.update('tabCards');
-  assert.equal(chipsBox.children[2].children[1].text, '2 CRM tasks today');
-  data.tabCards = { cards: [{ slug: 'crm', kind: 'list', tab_name: 'CRM', rows: [{ badge: 'Overdue' }] }] };
+  assert.equal(chipsBox.children[2].children[1].text, '7 CRM tasks today', 'Even with five overdue rows, the count of tasks due today shows');
+  data.tabCards = { cards: [{ slug: 'crm', kind: 'stat', tab_name: 'CRM', value: 9, due_today: 0 }] };
   ui.update('tabCards');
   assert.equal(chipsBox.children.length, 2, 'No CRM task due today: no CRM chip');
   data.events = null; data.tabCards = null; data.quotas.models.shift(); ui.update('events'); ui.update('tabCards'); ui.update('quotas');
@@ -215,8 +219,11 @@ assert.equal(grid.querySelector('[data-home-section=needs]'), null);
 assert.ok(colMain().children.includes(parts.chats), 'All clear preserves recent chats with items');
 assert.ok(colSide().children.includes(parts.schedule), 'All clear preserves calendar with items');
 assert.ok(grid.querySelector('usage'), 'All clear preserves usage with items');
-layout.home = order; arrange();
-assert.ok(colMain().children.includes(parts.chats) && colSide().children[0] === parts.schedule, 'Default arrangement: Conversations in the main column, Coming up leads the side column');
+layout = { home: order, hiddenHome: order.slice(5) }; stored.set('kairos:redesign-home-auto', context.snapshot(layout)); arrange();
+assert.ok(colMain().children.includes(parts.chats) && colSide().children[0] === parts.schedule, 'The automatic default: Conversations in the main column, Coming up leads the side column');
+stored.clear(); arrange();
+assert.ok(colSide().children[0] !== parts.schedule, 'A saved order is shown as saved (no re-sorting)');
+layout.hiddenHome = [...order.slice(5)];
 assert.equal(grid.children.at(-1), parts.system, 'Systems is the strip at the very bottom');
 assert.ok(grid.querySelector('usage'));
 layout.hiddenHome.push('models'); arrange();
@@ -236,6 +243,46 @@ ui.swap('tab:crm:follow-ups', 1);
 assert.deepEqual(layout.home.slice(0, 3), ['needs', 'tab:crm:follow-ups', 'tab:crm:open-count'], 'Customize moves tab cards past built-ins');
 ui.swap('tab:crm:follow-ups', -1);
 assert.deepEqual(layout.home.slice(0, 3), ['tab:crm:follow-ups', 'needs', 'tab:crm:open-count'], 'Customize restores mixed order');
+// Customize lists two columns, and any order a person picks is the order Home shows.
+{
+  listener({ need: [], work: [{ key: 'w', kind: 'agent', agent: { id: 'a2', name: 'Scout' }, title: 't', detail: 'd', go() {} }] });
+  const sideIds = () => colSide().children.map(n => n.dataset.homeSection).filter(id => ['working', 'models', 'schedule'].includes(id));
+  const sheetSide = () => Array.from(ui.sheetRows().side).filter(id => ['working', 'models', 'schedule'].includes(id));
+  layout = { home: [...order], hiddenHome: [] }; stored.clear(); arrange();
+  assert.deepEqual(sideIds(), ['working', 'models', 'schedule'], 'A saved side order is shown as saved');
+  assert.deepEqual(sheetSide(), sideIds(), 'The sheet lists the side column in the order Home shows');
+  const lists = ui.sheetRows();
+  assert.ok(!lists.main.some(id => lists.side.includes(id)), 'A card is in one list only');
+  for (const id of order.filter(id => id !== 'system')) assert.ok(lists.main.includes(id) || lists.side.includes(id), id + ' is in a list');
+  // A non-default side order: Coming up, Model usage, Working now (each press moves within the side list only).
+  ui.swap('schedule', -1); ui.swap('schedule', -1); arrange();
+  assert.deepEqual(sideIds(), ['schedule', 'working', 'models'], 'Coming up moves up within the side column');
+  ui.swap('models', -1); arrange();
+  assert.deepEqual(sideIds(), ['schedule', 'models', 'working']);
+  assert.deepEqual(sheetSide(), sideIds(), 'The sheet and Home agree after every press');
+  assert.deepEqual(Array.from(ui.sheetRows().main), Array.from(lists.main), 'The main list is untouched by side moves');
+  // The automatic default shows the mock's side order; the first change keeps what is displayed.
+  layout = { home: [...order], hiddenHome: [] }; stored.set('kairos:redesign-home-auto', context.snapshot(layout)); arrange();
+  assert.deepEqual(sideIds(), ['schedule', 'working', 'models']);
+  assert.deepEqual(sheetSide(), sideIds(), 'The sheet lists what Home shows in the automatic default too');
+  ui.swap('working', -1); arrange();
+  assert.deepEqual(sideIds(), ['working', 'schedule', 'models'], 'Working now moves up from where it is shown');
+  assert.deepEqual(sheetSide(), sideIds());
+  layout = { home: [...order], hiddenHome: [] }; stored.set('kairos:redesign-home-auto', context.snapshot(layout)); arrange();
+  ui.swap('models', -1); layout.hiddenHome.push('chats'); arrange();
+  assert.deepEqual(sideIds(), ['schedule', 'models', 'working'], 'Hiding a card does not reshuffle the side column');
+  listener({ need: [], work: [] });
+}
+// An entrance is remembered by card id: a refresh that rebuilds a tab card never replays it.
+{
+  const id = 'tab:crm:follow-ups';
+  layout = { home: [id, ...order], hiddenHome: [] }; arrange();
+  assert.ok(colMain().children.includes(parts[id]) && parts[id].classList.contains('rd-arrive'), 'A tab card arrives the first time it is shown');
+  parts[id].classList.remove('rd-arrive');
+  parts[id] = el('section', { 'data-home-section': id });
+  arrange();
+  assert.ok(colMain().children.includes(parts[id]) && !parts[id].classList.contains('rd-arrive'), 'A rebuilt tab card does not arrive again');
+}
 layout = savedLayout;
 phone.matches = true; arrange();
 // Programmatic/touch activation can leave focus on a different element.
@@ -294,24 +341,43 @@ for (const selector of ['.hm-phone-customize', '.hm-customize']) {
   assert.notEqual(body().children[0], withName, 'A card redraws when its bot is renamed');
   assert.equal(body().children[0].children[0].children[1].text, 'Needs you · New');
 }
-// 2026-11-17: Not now sets a Needs you card aside (it folds away, then stays off Home until the page reloads);
-// Mark done runs the item's own done after the fold. Open (the gold button) goes where the row always went.
+// 2026-11-17: Not now sets one Needs you card aside (it folds away on the real fold path, then stays off Home
+// until the page reloads); Mark done runs the item's own done once, after the fold. Focus moves on.
 {
   const body = () => grid.querySelector('[data-home-section=needs]')?.children[1];
+  const actions = card => card.children[2].children;
   let went = 0, done = 0;
-  const item = { key: 'later', title: 'Later one', detail: 'detail', action: 'Review', go() { went++; }, done() { done++; } };
-  listener({ need: [item], work: [] });
-  const card = body().children[0], [notNow, open] = card.children[2].children;
-  assert.deepEqual([notNow.textContent, open.textContent], ['Not now', 'Review']);
-  open.onclick(); assert.equal(went, 1, 'The gold button opens the item');
-  card.children[0].children[2].onclick();
-  assert.equal(done, 1, 'Mark done runs the item’s own done');
-  notNow.onclick();
-  assert.equal(grid.querySelector('[data-home-section=needs]'), null, 'Not now takes the only card away, and the section with it');
-  listener({ need: [item], work: [] });
-  assert.equal(grid.querySelector('[data-home-section=needs]'), null, 'A card set aside stays off Home when the activity refreshes');
-  listener({ need: [{ ...item, key: 'other' }], work: [] });
-  assert.ok(grid.querySelector('[data-home-section=needs]'), 'Another need still shows');
+  const A = { key: 'a', title: 'Card A', detail: 'detail', action: 'Review', go() { went++; } };
+  const B = { key: 'b', title: 'Card B', detail: 'detail', action: 'Review', go() {}, done() { done++; listener({ need: [], work: [] }); } };
+  listener({ need: [A, B], work: [] });
+  const [cardA, cardB] = body().children;
+  assert.deepEqual(Array.from(actions(cardA)).map(b => b.textContent), ['Not now', 'Review']);
+  actions(cardA)[1].onclick(); assert.equal(went, 1, 'The gold button opens the item');
+  actions(cardA)[0].onclick(); actions(cardA)[0].onclick();
+  assert.ok(cardA.classList.contains('is-folding') && body().children.length === 2, 'Not now starts the fold (the card is still there)');
+  await wait(550);
+  assert.deepEqual(Array.from(body().children), [cardB], 'Not now sets aside only that card');
+  assert.equal(document.activeElement, cardB.querySelector('button'), 'Focus moves to the next card’s first button');
+  listener({ need: [A, B], work: [] });
+  assert.equal(body().children.length, 1, 'A card set aside stays off Home when the activity refreshes');
+  // Mark done twice (a double click or a repeated Enter) files once, and with no card left focus goes to the page title.
+  const doneButton = cardB.children[0].children[2];
+  doneButton.onclick(); doneButton.onclick();
+  assert.equal(doneButton.attributes.get('aria-disabled'), 'true', 'Mark done is disabled once clicked');
+  await wait(550);
+  assert.equal(done, 1, 'Mark done files once');
+  assert.equal(document.activeElement, content.querySelector('h1'), 'With no card left, focus goes to the page title');
+  // A set-aside is that one item: a finished chat set aside does not hide its later approval request.
+  const finished = { key: 'chat:1', kind: 'chat', title: 'Garden chat', detail: 'Chat · finished', action: 'Open', go() {} };
+  const approval = { ...finished, detail: 'Chat · waiting for your approval', action: 'Review' };
+  listener({ need: [finished], work: [] });
+  actions(body().children[0])[0].onclick(); await wait(550);
+  assert.equal(grid.querySelector('[data-home-section=needs]'), null, 'The finished chat is set aside');
+  listener({ need: [approval], work: [] });
+  assert.ok(grid.querySelector('[data-home-section=needs]'), 'The same chat’s later approval request shows');
+  actions(body().children[0])[0].onclick(); await wait(550);
+  listener({ need: [], work: [] }); listener({ need: [approval], work: [] });
+  assert.ok(grid.querySelector('[data-home-section=needs]'), 'A new request under the same key shows once the old one has gone');
   listener({ need: [], work: [{ key: 'w', kind: 'agent', agent: { id: 'a2', name: 'Scout' }, title: 'Scout is working', detail: 'Reading prices', go() {} }] });
   const block = grid.querySelector('[data-home-section=working]').children[1].children[0];
   assert.deepEqual(block.children.map(n => n.text ?? n.children[1]?.text), ['Scout', 'Reading prices'], 'Working now: who, then what it is doing');
@@ -321,8 +387,14 @@ for (const selector of ['.hm-phone-customize', '.hm-customize']) {
   const opener = content.querySelector('.hm-customize');
   opener.onclick({ currentTarget: opener });
   assert.equal(sheetRoots().length, 1);
+  // A fold still running when Home is left must not wake a detached Home (its timer is cancelled).
+  listener({ need: [{ key: 'late', title: 'Late', detail: 'd', action: 'Review', go() {} }], work: [] });
+  grid.querySelector('[data-home-section=needs]').children[1].children[0].children[2].children[0].onclick();
   ui.dispose();
   assert.equal(sheetRoots().length, 0, 'Leaving Home removes an open sheet at once');
+  await wait(550);
+  assert.equal(content.querySelector('.hm-heading'), null, 'A fold finishing after Home is left does not mount it again');
+  assert.equal(ui.arrange(layout.home, layout.hiddenHome), false, 'A disposed Home never arranges');
 }
 assert.equal(listener, null, 'Activity subscription is disposed');
 })().catch(error => { console.error(error); process.exit(1); });

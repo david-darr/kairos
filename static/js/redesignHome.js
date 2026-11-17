@@ -78,10 +78,30 @@ function ensureArrangement() {
   if (untouched(layout) || automatic) applyDefault({ remember: true });
 }
 
+// Which column a card lives in, and the order that column shows. The saved order is one list (layout.js);
+// each column shows its own cards in that list's order. The one exception is an arrangement nobody has
+// changed (the automatic default): its side column shows the mock's order (Coming up first). The sheet
+// materialises that order into the saved list before any change, so what it lists is what Home shows.
+const columnOf = id => id === 'system' ? 'system' : SIDE_CARDS.includes(id) ? 'side' : 'main';
+const isAuto = layout => !!readAuto() && snapshot(layout) === readAuto();
+function columnOrder(layout, column) {
+  const ids = layout.home.filter(id => columnOf(id) === column);
+  return column === 'side' && isAuto(layout) ? SIDE_CARDS.filter(id => ids.includes(id)) : ids;
+}
+// Put `next` (a reordering of `peers`) back into the saved list, in the slots the peers already hold.
+function reorder(layout, peers, next) {
+  const slots = peers.map(id => layout.home.indexOf(id)).sort((a, b) => a - b);
+  next.forEach((id, i) => { layout.home[slots[i]] = id; });
+}
+
 // "Needs you" cards the person set aside with Not now. They stay off Home until the page reloads; the
-// sidebar's updates list and the Bots Inbox still show them.
-const snoozed = new Set();
-const needKey = item => String(item.key ?? item.id ?? item.title);
+// sidebar's updates list and the Bots Inbox still show them. 2026-11-17: a set-aside is that one thing, by
+// the item's key, its kind, what it asks (action) and what it says (detail): a chat's "finished" card does not
+// hide the same chat's later approval request. It is also forgotten as soon as the item leaves Needs you, so a
+// new request from the same chat always shows. Not now changes no server state.
+const snoozed = new Map();
+const needId = item => String(item.key ?? item.id ?? item.title);
+const needSignature = item => JSON.stringify([item.kind || '', item.action || '', item.detail || '']);
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const eventDate = value => new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? value + 'T00:00:00' : value);
 // A quota ring: a 16px circle drawn once per chip (its colours come from CSS, by tone).
@@ -148,14 +168,15 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     }
     return parts[id];
   };
-  const visibleNeeds = () => activity.need.filter(item => !snoozed.has(needKey(item)));
+  const visibleNeeds = () => activity.need.filter(item => snoozed.get(needId(item)) !== needSignature(item));
 
   // The entrance, on arrival only (the mock's .arrive: 45ms steps, 14px rise, the sheet spring, capped at 12):
-  // a node gets it the first time it is shown, then drops the class so moving it later cannot replay it.
-  const arrived = new WeakSet();
-  function arrive(node, index) {
-    if (!node || arrived.has(node)) return;
-    arrived.add(node);
+  // a card gets it the first time its id is shown, then drops the class so moving it later cannot replay it.
+  // Remembered by id (data-home-section, or a fixed name), not by node: a refresh builds new tab-card nodes.
+  const arrived = new Set();
+  function arrive(node, index, name = node?.dataset?.homeSection) {
+    if (!node || !name || arrived.has(name)) return;
+    arrived.add(name);
     node.classList.add('rd-arrive'); node.style.setProperty('--i', String(index));
     const settle = () => node.classList.remove('rd-arrive');
     // animationend bubbles: only the node's own rise (or its reduced-motion fade) ends the entrance.
@@ -163,12 +184,14 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     setTimeout(settle, 1400);
   }
   // A card folds away on the snappy spring (its height, fade and margins), then `after` runs.
+  const foldTimers = new Set(), seenNeeds = new Set();
   function fold(node, after) {
     if (reducedMotion()) { after(); return; }
     node.style.height = node.offsetHeight + 'px';
     void node.offsetHeight;
     node.classList.add('is-folding'); node.style.height = '0px';
-    setTimeout(after, 420);
+    const timer = setTimeout(() => { foldTimers.delete(timer); after(); }, 420);
+    foldTimers.add(timer);
   }
   function needCard(item) {
     const agent = item.agent || data().agents?.find(a => a.id === item.agentId);
@@ -177,16 +200,35 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     // did; nothing is answered or approved from Home.
     const open = item.action === 'Reply' ? 'Answer' : item.action;
     const card = el('div', { class: 'rd-needs-card hm-live-row hm-needcard' });
-    const settle = after => fold(card, () => { after(); drawActivity(); rearrange(); });
+    // Once: a second Enter or click during the fold does nothing (Mark done would file the item twice).
+    // Focus then moves to the next card's first button, else the previous one's, else the page title.
+    let settling = false;
+    const buttons = [], notNow = pill({ text: 'Not now', kind: 'soft', onClick: () => settle(() => snoozed.set(needId(item), needSignature(item))) });
+    buttons.push(notNow);
+    const settle = after => {
+      if (settling) return;
+      settling = true;
+      for (const b of buttons) b.setAttribute('aria-disabled', 'true');
+      fold(card, () => {
+        const cards = [...needs.body.children], i = cards.indexOf(card);
+        const target = cards[i + 1] || cards[i - 1];
+        after(); drawActivity(); rearrange();
+        // Still listed (the item did not leave, e.g. a filing that failed): unfold it and allow another try.
+        if (card.parentElement === needs.body) { card.classList.remove('is-folding'); card.style.height = ''; for (const b of buttons) b.removeAttribute('aria-disabled'); settling = false; }
+        (target?.querySelector('button') || (heading.querySelector('h1').tabIndex = -1, heading.querySelector('h1'))).focus();
+      });
+    };
     const label = el('div', { class: 'rd-needs-label' }, [el('span', { class: 'rd-pulse-dot is-needs', 'aria-hidden': 'true' }), el('span', { text: `Needs you · ${who}` })]);
-    if (item.done) label.append(el('button', { type: 'button', class: 'hm-need-done', text: 'Mark done', 'aria-label': `Mark done: ${item.title}`, onclick: () => settle(() => item.done()) }));
+    if (item.done) {
+      const doneButton = el('button', { type: 'button', class: 'hm-need-done', text: 'Mark done', 'aria-label': `Mark done: ${item.title}`, onclick: () => settle(() => item.done()) });
+      buttons.push(doneButton); label.append(doneButton);
+    }
     card.append(label,
       el('button', { type: 'button', class: 'hm-live-copy', onclick: item.go }, [
         el('span', { class: 'hm-live-title', text: item.title }), el('span', { class: 'hm-live-detail', text: item.detail }),
       ]),
       el('div', { class: 'rd-needs-actions' }, [
-        pill({ text: 'Not now', kind: 'soft', onClick: () => settle(() => snoozed.add(needKey(item))) }),
-        pill({ text: open, kind: 'primary', onClick: item.go }),
+        notNow, pill({ text: open, kind: 'primary', onClick: item.go }),
       ]));
     return card;
   }
@@ -238,6 +280,11 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     heading.querySelector('h1').textContent = greeting + (name && name !== 'local' ? ', ' + name : '');
   }
   function drawActivity() {
+    // A set-aside is forgotten once its item, seen here, has left Needs you (answered, filed, resolved), so a
+    // new request under the same key shows. (Items not yet seen in this visit are kept: data may still be loading.)
+    const ids = new Set(activity.need.map(needId));
+    for (const id of ids) seenNeeds.add(id);
+    for (const id of [...snoozed.keys()]) if (seenNeeds.has(id) && !ids.has(id)) { snoozed.delete(id); seenNeeds.delete(id); }
     syncLive('need', needs.body, visibleNeeds(), true);
     syncLive('work', working.body, activity.work, false);
   }
@@ -271,14 +318,12 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
       const icon = el('span', { class: 'hm-chip-icon', 'aria-hidden': 'true' }); icon.innerHTML = ICONS.calendar;
       nodes.push(chip([icon, el('span', { class: 'hm-chip-text', text: `${when} · ${upcoming.title}` })], { title: `${date.toLocaleString()} · ${upcoming.title}`, go: () => navigate('calendar') }));
     }
-    // CRM tasks due today, only when the CRM tab is installed and reports some. Its Home card lists the five
-    // most urgent tasks, so a full list of due ones reads "5+".
-    const crm = (Array.isArray(data().tabCards?.cards) ? data().tabCards.cards : []).find(card => card.slug === 'crm' && card.kind === 'list');
-    const due = crm?.rows?.filter(row => row.badge === 'Today').length || 0;
-    if (due) {
-      const more = crm.rows.length >= 5 && crm.rows.every(row => ['Today', 'Overdue'].includes(row.badge)) ? '+' : '';
+    // CRM tasks due today, only when the CRM tab is installed and its Home card carries the count (the tab
+    // counts every open task due today, not just the five rows its list card shows).
+    const crm = (Array.isArray(data().tabCards?.cards) ? data().tabCards.cards : []).find(card => card.slug === 'crm' && card.kind === 'stat' && Number.isFinite(card.due_today));
+    if (crm?.due_today > 0) {
       const icon = el('span', { class: 'hm-chip-icon', 'aria-hidden': 'true' }); icon.innerHTML = crm.tab_icon || ICONS.tasks;
-      nodes.push(chip([icon, el('span', { class: 'hm-chip-text', text: `${due}${more} ${crm.tab_name || 'CRM'} ${due === 1 && !more ? 'task' : 'tasks'} today` })], { go: () => navigate('crm') }));
+      nodes.push(chip([icon, el('span', { class: 'hm-chip-text', text: `${crm.due_today} ${crm.tab_name || 'CRM'} ${crm.due_today === 1 ? 'task' : 'tasks'} today` })], { go: () => navigate('crm') }));
     }
     chips.replaceChildren(...nodes);
     chips.hidden = !nodes.length;
@@ -383,9 +428,8 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
   }
   // Within a column, cards keep the saved order. Unless someone has moved them, the side column follows the
   // mock's order.
-  const inDefaultOrder = ids => ids.every((id, i) => !i || DEFAULT_ORDER.indexOf(ids[i - 1]) < DEFAULT_ORDER.indexOf(id));
   function arrange(order, hidden) {
-    if (launchSurface) return false;
+    if (launchSurface || disposed) return false;
     if (!active) {
       active = true; ensureArrangement(); ({ order, hidden } = homeLayout());
       content.classList.add('hm-home'); content.prepend(heading); heading.after(chips);
@@ -437,8 +481,7 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
       sequence = nodes;
     } else {
       const column = side => cards.filter(id => id !== 'system' && SIDE_CARDS.includes(id) === side);
-      let sideIds = column(true);
-      if (inDefaultOrder(sideIds)) sideIds = SIDE_CARDS.filter(id => sideIds.includes(id));
+      const sideIds = columnOrder(getLayout(), 'side').filter(id => cards.includes(id));
       const mainNodes = column(false).map(cardFor).filter(Boolean), sideNodes = sideIds.map(cardFor).filter(Boolean);
       const lower = [hero, ...(!week.hidden ? [week] : []), parts.system];
       place(colMain, [...(!botrow.hidden ? [botrow] : []), ...mainNodes]);
@@ -451,15 +494,15 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
       // Columns arrive side by side, then the lower band (the mock staggers the two columns together).
       mainNodes.forEach((node, i) => arrive(node, 3 + i + (botrow.hidden ? 0 : 1)));
       sideNodes.forEach((node, i) => arrive(node, 3 + i));
-      lower.forEach((node, i) => arrive(node, 3 + depth + i));
+      lower.forEach((node, i) => arrive(node, 3 + depth + i, node === hero ? 'hero' : node === week ? 'week' : undefined));
     }
-    arrive(heading, 0); if (!chips.hidden) arrive(chips, 1); if (!botrow.hidden) arrive(botrow, 2);
-    if (phone.matches) sequence.forEach((node, i) => arrive(node, 3 + i));
+    arrive(heading, 0, 'heading'); if (!chips.hidden) arrive(chips, 1, 'chips'); if (!botrow.hidden) arrive(botrow, 2, 'botrow');
+    if (phone.matches) sequence.forEach((node, i) => arrive(node, 3 + i, node === week ? 'week' : undefined));
     return true;
   }
   function deactivate() {
     if (!active) return;
-    active = false; closeSheet(false, true); heading.remove(); chips.remove(); botrow.remove(); stopChats?.(); stopChats = null;
+    active = false; for (const timer of foldTimers) clearTimeout(timer); foldTimers.clear(); closeSheet(false, true); heading.remove(); chips.remove(); botrow.remove(); stopChats?.(); stopChats = null;
     content.querySelector('.hm-phone-customize')?.remove(); content.querySelector('.hm-phone-kip')?.remove(); stopPhoneKip?.(); stopPhoneKip = null; customizeButton?.remove(); customizeButton = null;
     bannerAnchor.after(banner); heroAnchor.after(hero); heroMascot?.removeAttribute('follow-pointer'); content.classList.remove('hm-home');
     grid.classList.remove('hm-custom-order', 'hm-no-side', 'hm-no-main');
@@ -467,26 +510,29 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
   }
   // -- Customize sheet -----------------------------------------------------------
   const tabCard = (id) => knownHomeCards().find((c) => c.id === id);
-  function sheetRows() {
-    const layout = getLayout();
+  function sheetRows(layout = getLayout()) {
+    const known = id => META[id] || (isTab(id) && tabCard(id) && !layout.hiddenHome.includes(id));
     const tabs = layout.home.filter((id) => isTab(id) && tabCard(id) && layout.hiddenHome.includes(id));
-    const main = layout.home.filter((id) => META[id] || (isTab(id) && tabCard(id) && !layout.hiddenHome.includes(id)));
-    return { layout, main, tabs };
+    return { layout, main: columnOrder(layout, 'main').filter(known), side: columnOrder(layout, 'side').filter(known), tabs };
   }
   function change(mutate) {
     const layout = getLayout();
+    // Show what Home shows: an unchanged default arrangement is written out in its displayed order first.
+    if (isAuto(layout)) reorder(layout, layout.home.filter(id => columnOf(id) === 'side'), SIDE_CARDS.filter(id => layout.home.includes(id)));
     mutate(layout);
     saveLayout(layout);
   }
+  // Up and down move a card within its own list (main column, side column, or the hidden tab cards).
   function swap(id, step) {
     change((layout) => {
-      const { main, tabs } = sheetRows();
-      const peers = main.includes(id) ? main : tabs;
-      const i = layout.home.indexOf(id);
-      let j = i + step;
-      while (j >= 0 && j < layout.home.length && !peers.includes(layout.home[j])) j += step;
-      if (j < 0 || j >= layout.home.length) return;
-      [layout.home[i], layout.home[j]] = [layout.home[j], layout.home[i]];
+      const lists = sheetRows(layout);
+      const peers = [lists.main, lists.side, lists.tabs].find(list => list.includes(id));
+      if (!peers) return;
+      const i = peers.indexOf(id), j = i + step;
+      if (j < 0 || j >= peers.length) return;
+      const next = [...peers];
+      [next[i], next[j]] = [next[j], next[i]];
+      reorder(layout, peers, next);
     });
   }
   function toggleCard(id) {
@@ -507,13 +553,15 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
   function drawSheet() {
     if (!sheet) return;
     const focused = document.activeElement?.dataset?.focus;
-    const { layout, main, tabs } = sheetRows();
-    const shownCount = [...main, ...tabs].filter((id) => !layout.hiddenHome.includes(id)).length;
+    const { layout, main, side, tabs } = sheetRows();
     const list = (ids, labelOf, subOf) => ids.map((id, i) => sheetRow(id, labelOf(id), subOf(id), !layout.hiddenHome.includes(id), i === 0, i === ids.length - 1));
+    const group = (title, ids) => el("div", { class: "hm-sheet-group" }, [el("h3", { text: title }), el("span", { text: `${ids.filter((id) => !layout.hiddenHome.includes(id)).length} of ${ids.length} shown` })]);
+    const labelOf = (id) => META[id]?.label || tabCard(id).title, subOf = (id) => META[id]?.sub || "From " + tabCard(id).tab_name;
     sheet.list.replaceChildren(
-      el("div", { class: "hm-sheet-group" }, [el("h3", { text: "Cards" }), el("span", { text: `${shownCount} of ${main.length + tabs.length} shown` })]),
-      ...list(main, (id) => META[id]?.label || tabCard(id).title, (id) => META[id]?.sub || "From " + tabCard(id).tab_name),
-      ...(tabs.length ? [el("div", { class: "hm-sheet-group" }, [el("h3", { text: "From your tabs" })]), ...list(tabs, (id) => tabCard(id).title, (id) => "From " + tabCard(id).tab_name)] : []),
+      group("Main column", main), ...list(main, labelOf, subOf),
+      group("Side column", side), ...list(side, labelOf, subOf),
+      el("div", { class: "hm-sheet-group" }, [el("h3", { text: "Bottom strip" })]), sheetRow("system", META.system.label, META.system.sub, true, true, true),
+      ...(tabs.length ? [el("div", { class: "hm-sheet-group" }, [el("h3", { text: "From your tabs" })]), ...list(tabs, labelOf, subOf)] : []),
     );
     if (focused) sheet.list.querySelector(`[data-focus="${CSS.escape(focused)}"]`)?.focus();
   }
@@ -525,10 +573,10 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     const list = el("div", { class: "hm-sheet-list" });
     const panel = el("aside", { class: "hm-sheet", role: "dialog", "aria-modal": "true", "aria-label": "Customize Home" }, [
       el("div", { class: "hm-sheet-top" }, [el("h2", { text: "Customize Home" }), done]),
-      el("p", { class: "hm-sheet-intro", text: "Switch cards on or off and move them up or down within their column. Your choices are saved on this device." }),
+      el("p", { class: "hm-sheet-intro", text: "Switch cards on or off and move them up or down. Cards move within their own list: the main column or the side column. Your choices are saved on this device." }),
       list,
       el("div", { class: "hm-sheet-foot" }, [
-        el("button", { type: "button", class: "hm-btn hm-btn-secondary", text: "Reset to default", onclick: () => applyDefault() }),
+        el("button", { type: "button", class: "hm-btn hm-btn-secondary", text: "Reset to default", onclick: () => applyDefault({ remember: true }) }),
         el("button", { type: "button", class: "hm-link", text: "Layout settings ↗", onclick: () => { closeSheet(false); navigate("settings", { section: "layout" }); } }),
       ]),
     ]);

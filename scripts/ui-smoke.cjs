@@ -2547,12 +2547,12 @@ app.whenReady().then(async () => {
     assert.deepEqual((await navOrder()).slice(0, 3), ["home", "chat", "notes"], "Chats follows Home (Agents is the Bots mode now)");
     await js(`import('/static/js/layout.js').then(m => { const l = m.getLayout(); l.groups.main = ['home', 'notes', 'chat']; l.groups.workspace = l.groups.workspace.filter(t => t !== 'notes'); l.hiddenTabs = ['cookbook']; l.home = ['models', 'stats', 'chats', 'schedule', 'projects', 'activity', 'system']; l.hiddenHome = ['projects']; m.saveLayout(l); })`);
     await waitFor("document.querySelectorAll('#rd-all-tabs .nav-item[data-tab]')[1]?.dataset.tab === 'notes'");
-    assert.ok(await js("!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]') && document.querySelector('.dashboard-grid [data-home-section]').dataset.homeSection === 'models' && document.querySelectorAll('.dashboard-grid [data-home-section]').length === 8 && document.querySelector('.dashboard-grid [data-home-section=store]') === document.querySelector('.dashboard-grid').lastElementChild"), "Layout changes apply live; sections added later join at the end");
+    assert.ok(await js("!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]') && document.querySelector('.dashboard-grid [data-home-section]').dataset.homeSection === 'stats' && document.querySelectorAll('.dashboard-grid [data-home-section]').length === 8 && document.querySelector('.dashboard-grid [data-home-section=store]') === document.querySelector('.hm-col-side').lastElementChild && document.querySelector('.dashboard-grid').lastElementChild.dataset.homeSection === 'system'"), "Layout changes apply live (first main card, Systems last); sections added later join at the end of their column");
     await win.loadURL(base);
     await waitFor("document.querySelectorAll('#rd-all-tabs .nav-item[data-tab]').length >= 9");
     assert.deepEqual((await navOrder()).slice(0, 4), ["home", "notes", "chat", "library"], "The sidebar layout survives a reload");
     await waitFor("document.querySelectorAll('.dashboard-grid [data-home-section]').length === 8");
-    assert.ok(await js("!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]') && document.querySelector('.dashboard-grid [data-home-section]').dataset.homeSection === 'models' && document.querySelector('[data-home-section=models] h2').textContent === 'Model usage'"), "Home's layout survives a reload");
+    assert.ok(await js("!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]') && document.querySelector('.dashboard-grid [data-home-section]').dataset.homeSection === 'stats' && document.querySelector('[data-home-section=models] h2').textContent === 'Model usage'"), "Home's layout survives a reload");
     // The Layout page lists every tab, with Home's switch locked on.
     await js("document.querySelector('.sidebar-settings-btn').click()");
     await waitFor("!!document.querySelector('.settings-nav-item[data-section=layout]')");
