@@ -18,7 +18,7 @@ export function mount(host, ctx = {}) {
   const fan = h('div', { class: 'fd-make-fan', role: 'menu', 'aria-label': 'Make something', hidden: true });
   for (const [index, item] of MAKE_KINDS.filter(k => k.id !== 'all').entries()) {
     const button = h('button', { type: 'button', class: 'bots-btn', role: 'menuitem', text: item.label, onclick: () => { setFan(false, false); openNewTask(item); } });
-    button.style.setProperty('--fd-delay', `calc(var(--bots-dur-tap) * ${index} / 3)`); fan.append(button);
+    button.style.setProperty('--fd-delay', `${Math.round(index * 40)}ms`); fan.append(button);
   }
   const root = h('div', { class: 'fd-make' }, [h('h2', { text: 'Make' }), h('p', { class: 'fd-caption', text: `What ${ctx.agent?.name || 'Kip'} made for you.` }), filters, notice, grid, scrim, fan, plus]);
   host.replaceChildren(root);

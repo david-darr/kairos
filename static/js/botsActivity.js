@@ -45,7 +45,7 @@ export async function mount(root, ctx) {
       ...(groups.length ? groups.map(group => h('section', { class: 'bots-attn-day' }, [
         h('div', { class: 'bots-caps bots-attn-day-label', text: group.label }),
         h('div', { class: 'bots-attn-rows', role: 'list' }, group.entries.map(entry)),
-      ])) : [h('p', { class: 'bots-attn-note', text: !view.agentId ? 'There are no bots yet.' : view.loaded ? 'No activity yet.' : 'Loading...' })]),
+      ])) : [h('p', { class: 'bots-attn-note', text: !view.agentId ? 'There are no bots yet.' : view.loaded ? 'No activity yet.' : 'Loading…' })]),
     );
   }
 

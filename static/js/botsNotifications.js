@@ -50,7 +50,7 @@ export async function mount(root, ctx) {
         filters,
       ]),
       view.error ? h('p', { class: 'bots-attn-note error', role: 'alert', text: view.error }) : null,
-      h('div', { class: 'bots-attn-rows', role: 'list' }, rows.length ? rows.map(item) : [h('p', { class: 'bots-attn-note', text: view.loaded ? 'No notifications here.' : 'Loading...' })]),
+      h('div', { class: 'bots-attn-rows', role: 'list' }, rows.length ? rows.map(item) : [h('p', { class: 'bots-attn-note', text: view.loaded ? 'No notifications here.' : 'Loading…' })]),
     );
   }
 

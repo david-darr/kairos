@@ -420,7 +420,7 @@ export function mountBotsRail(nav) {
   function botChildren(bot) {
     const data = threads.get(bot.id);
     const holder = h('div', { class: 'bots-rail-children', role: 'list', 'aria-label': `Conversations with ${bot.name || 'Bot'}` });
-    if (!data) { holder.append(h('p', { class: 'bots-rail-empty', text: loading.has(bot.id) ? 'Loading...' : 'Conversations could not load.' })); return holder; }
+    if (!data) { holder.append(h('p', { class: 'bots-rail-empty', text: loading.has(bot.id) ? 'Loading…' : 'Conversations could not load.' })); return holder; }
     const folders = data.folders;
     const all = showAll.has(bot.id);
     const tree = botTree(data.rows, folders, { currentId: currentId(bot), all });

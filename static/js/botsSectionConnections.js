@@ -426,7 +426,7 @@ export function mount(host, ctx = {}) {
   // -- the page ------------------------------------------------------------------------------------------------------------
   function draw() {
     if (destroyed) return;
-    if (loading) { root.replaceChildren(statusBox('Loading your apps...')); return; }
+    if (loading) { root.replaceChildren(statusBox('Loading your apps…')); return; }
     if (loadError) { root.replaceChildren(statusBox(loadError, 'error'), Button({ label: 'Retry', iconName: 'refresh-cw', onClick: () => load() })); return; }
     const parts = ctx.embedded ? [] : [PageHeader({ title: 'Connected apps', intro: 'The apps and tool servers your bots can use. Each bot is given only the ones you choose in its Access settings.' })];
     if (notice) parts.push(statusBox(notice, 'good'));

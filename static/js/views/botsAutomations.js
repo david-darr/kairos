@@ -152,7 +152,7 @@ export async function render(container, tabId, options = {}) {
 
   function drawList(shown) {
     if (state.failed) { main.replaceChildren(h('p', { class: 'bots-auto-message', role: 'alert', text: 'Automations could not load. Try opening this page again.' })); return; }
-    if (!state.loaded) { main.replaceChildren(h('p', { class: 'bots-auto-message', role: 'status', text: 'Loading...' })); return; }
+    if (!state.loaded) { main.replaceChildren(h('p', { class: 'bots-auto-message', role: 'status', text: 'Loading…' })); return; }
     const focused = document.activeElement?.closest?.('.bots-auto-row')?.dataset.key;
     const focusedSwitch = document.activeElement?.matches?.('.bots-switch') && !!focused;
     if (!shown.length) {

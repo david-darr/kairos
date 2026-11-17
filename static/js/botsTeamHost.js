@@ -31,7 +31,7 @@ export function mountTeamModule(host, name, ctx = {}) {
   let disposed = false, handle = null, generation = 0;
   async function refresh() {
     const at = ++generation;
-    host.replaceChildren(h('p', { role: 'status', text: 'Loading...' }));
+    host.replaceChildren(h('p', { role: 'status', text: 'Loading…' }));
     try {
       const mod = await loadBotsTeamModule(name);
       if (disposed || at !== generation) return;

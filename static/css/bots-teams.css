@@ -13,7 +13,7 @@
 [data-app-mode="bots"] .bots-team-bot { width: 236px; height: 126px; box-sizing: border-box; padding: 10px 12px; display: flex; flex-direction: column; justify-content: space-between; border: 1px solid var(--bots-hairline-dense); border-radius: var(--bots-radius-card); background: var(--bots-card); }
 [data-app-mode="bots"] :is(.bots-team-bot, .bots-team-tile).selected { outline: 2px solid var(--bots-accent); outline-offset: 2px; }
 [data-app-mode="bots"] .bots-team-bot.partner { border-color: var(--bots-accent-border); }
-[data-app-mode="bots"] .bots-team-bot.sent { animation: bots-team-sent 1.4s var(--bots-ease); }
+[data-app-mode="bots"] .bots-team-bot.sent { animation: bots-team-sent 1.4s var(--ease-out); }
 [data-app-mode="bots"] .bots-team-bot.moving, [data-app-mode="bots"] .bots-team-tile-head.moving { opacity: .35; }
 [data-app-mode="bots"] .bots-team-bot-main { display: flex; gap: 8px; min-width: 0; align-items: center; }
 [data-app-mode="bots"] .bots-team-bot-copy { min-width: 0; flex: 1; }

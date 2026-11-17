@@ -71,7 +71,7 @@ export async function mount(root, ctx) {
       view.failed ? h('p', { class: 'bots-attn-note error', role: 'alert', text: 'The inbox could not load.' }) : results,
     ]);
   }
-  const emptyText = () => view.query ? 'Nothing matches that search.' : !view.loaded ? 'Loading...' : {
+  const emptyText = () => view.query ? 'Nothing matches that search.' : !view.loaded ? 'Loading…' : {
     'needs-you': 'Nothing is waiting on you.', news: 'No news right now.', done: 'Nothing is done yet.',
   }[view.bucket];
 
