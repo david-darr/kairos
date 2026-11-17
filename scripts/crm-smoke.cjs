@@ -205,8 +205,50 @@ app.whenReady().then(async () => {
     assert.ok(await js("document.querySelector('.crm-completion').textContent.includes('Completed automatically from chat')"));
     assert.ok(await js("[...document.querySelectorAll('.crm-detail button')].some(b=>b.textContent==='Reopen')"));
     await capture('desktop-auto-completed');
+    const chatOpens = () => writes.filter((w) => w.path === '/api/tab-crm/tasks/task1/chat').length;
+    const cardButton = (text) => `[...document.querySelectorAll('.crm-detail button')].some(b=>b.textContent===${JSON.stringify(text)})`;
+    const pollOnce = () => delay(5600);
+    assert.equal(chatOpens(), 1, 'the task chat is opened once per open');
+    // (C) Reopen while the chat composer has focus: the card shows the new status and the chat keeps its unsent text.
     await click('Reopen');
     assert.equal(state.tasks[0].status, 'active');
+    await wait(cardButton('Mark complete'));
+    assert.equal(await js("document.querySelector('.crm-chat')===window.__crmChat"), true, 'Reopen keeps the chat controller');
+    assert.equal(await js("window.__crmComposer.value"), 'Keep this unsent follow-up', 'Reopen keeps unsent chat text');
+    assert.equal(await js("document.activeElement===window.__crmComposer"), true, 'Reopen keeps focus in the chat field');
+    assert.equal(chatOpens(), 1, 'Reopen does not open the chat again');
+    // (A) A focused reply draft: a server-side status change shows on the card while the field keeps focus
+    // and text; other changes wait until focus leaves, then the card catches up.
+    await js("document.querySelector('[data-work=chat]').open=false");
+    await wait("!document.querySelector('.crm-chat')");
+    await wait("!!document.querySelector('[data-work=draft] textarea')");
+    await js("{ const d=document.querySelector('[data-work=draft] textarea'); window.__crmDraft=d; d.value='Draft kept while polling'; d.focus(); }");
+    state.tasks[0].status = 'done'; state.tasks[0].notes = 'server note while focused';
+    state.tasks[0].completion = { kind: 'chat', actor: 'user', quote: 'Done elsewhere.', at: Date.now() / 1000 };
+    await pollOnce();
+    assert.ok(await js(cardButton('Reopen')), 'card shows the new status while the draft is focused');
+    assert.equal(await js("document.querySelector('[data-work=draft] textarea')===window.__crmDraft && document.activeElement===window.__crmDraft"), true, 'draft keeps focus');
+    assert.equal(await js("window.__crmDraft.value"), 'Draft kept while polling', 'draft keeps its text');
+    assert.equal(await js("document.querySelector('.crm-notes')?.textContent||''"), '', 'other changes wait while the field is focused');
+    // blur() alone does not fire focusout in this window, so send it the way a real blur does.
+    await js("window.__crmDraft.blur(); window.__crmDraft.dispatchEvent(new FocusEvent('focusout',{bubbles:true}))");
+    await wait("(document.querySelector('.crm-notes')?.textContent||'').includes('server note while focused')");
+    await pollOnce();
+    assert.ok(await js(cardButton('Reopen')), 'card stays correct after focus leaves and another poll');
+    // (B) An unsaved pick in the editor survives a server change, and the editor stays open.
+    await click('Edit');
+    await wait("!!document.querySelector('.crm-form')");
+    const priorityButton = "[...document.querySelectorAll('.crm-form .field')].find((f)=>f.querySelector('label')?.textContent==='Priority')?.querySelector('.custom-select-btn')";
+    await js(`${priorityButton}.click()`);
+    await wait("[...document.querySelectorAll('.custom-select-item')].some((o)=>o.textContent==='Urgent')");
+    await js("[...document.querySelectorAll('.custom-select-item')].find((o)=>o.textContent==='Urgent').click()");
+    await wait(`${priorityButton}.textContent.includes('Urgent')`);
+    state.tasks[0].notes = 'changed again on the server';
+    await pollOnce();
+    assert.equal(await js("!!document.querySelector('.crm-form')"), true, 'the editor stays open across a poll');
+    assert.ok(await js(`${priorityButton}.textContent.includes('Urgent')`), 'the unsaved Priority pick is kept');
+    await click('Cancel');
+    state.tasks[0].status = 'active'; state.tasks[0].notes = '';
     await click('New follow-up');
     await wait("document.querySelector('.crm-detail h3').textContent==='New follow-up'");
     await js("document.querySelector('.crm-detail input').value='Call the client'; document.querySelector('.crm-detail input').dispatchEvent(new Event('input',{bubbles:true}))");
@@ -251,6 +293,8 @@ app.whenReady().then(async () => {
     assert.equal(await overflow(), false, 'Tasks fit a phone');
     await js("document.querySelector('.crm-task').click()");
     await capture('mobile-detail');
+    await delay(400);
+    assert.equal(chatOpens(), 1, 'no chat is opened while its panel is closed');
     assert.equal(await overflow(), false, 'Task editor fits a phone');
     state.tasks = []; state.sources = [];
     await js("import('/static/js/app.js').then(m=>m.switchTab('crm'))");
