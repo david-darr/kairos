@@ -11,9 +11,8 @@
 
 /* -- Hero: the washed figure as a soft tint, copy on the left -------------------- */
 .kairos-redesign .dashboard-hero {
-  min-height: 440px; margin: 0; padding: 30px 32px 28px; border-radius: 22px;
-  border: 1px solid var(--rd-line-strong); box-shadow: 0 10px 36px rgba(var(--shade-rgb), .1);
-  background: var(--rd-ground);
+  min-height: 440px; margin: 0; padding: 30px 32px 28px; border-radius: var(--rd-r-card);
+  border: 1px solid var(--rd-line-strong); background: var(--rd-ground);
 }
 .kairos-redesign .dashboard-core::after {
   background: linear-gradient(90deg, rgba(var(--wash-rgb), .96) 0%, rgba(var(--wash-rgb), .88) 36%, rgba(var(--wash-rgb), .1) 70%, rgba(var(--wash-rgb), 0) 100%);
@@ -56,7 +55,7 @@
 /* -- Cards ------------------------------------------------------------------------- */
 .kairos-redesign .dashboard-section {
   box-sizing: border-box; display: flex; flex-direction: column; padding: 18px 22px 12px; min-width: 0;
-  border-radius: var(--rd-radius-card); background: var(--rd-surface); border: 1px solid var(--rd-line); box-shadow: var(--rd-shadow);
+  border-radius: var(--rd-r-card); background: var(--rd-surface); border: 1px solid var(--rd-line);
 }
 .kairos-redesign .dashboard-section-header { margin: 0; padding-bottom: 6px; }
 .kairos-redesign .dashboard-section-header h2 { color: var(--rd-ink-dim); }
@@ -223,6 +222,24 @@
 .kairos-redesign .hm-sheet-root :is(.hm-ib, .hm-switch, .hm-link):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .kairos-redesign .hm-switch-knob { transition: none; } }
 
+/* 2026-11-17: the Customize sheet has motion. The scrim fades in and the sheet slides in from the
+   right on the sheet spring; closing plays them backwards for 200ms before redesignHome.js removes
+   the root (.is-leaving, set in closeSheet). They are transitions, not keyframes, so closing during
+   the entrance reverses from wherever the sheet is instead of jumping open first. redesignHome.js
+   adds .is-open one frame after mounting. Reduced motion: both only fade. */
+.kairos-redesign .hm-scrim { opacity: 0; transition: opacity var(--rd-dur-gentle) var(--rd-gentle); }
+.kairos-redesign .hm-sheet { transform: translateX(calc(100% + 24px)); transition: transform var(--rd-dur-spring-sheet) var(--rd-spring-sheet); }
+.kairos-redesign .hm-sheet-root.is-open .hm-scrim { opacity: 1; }
+.kairos-redesign .hm-sheet-root.is-open .hm-sheet { transform: none; }
+.kairos-redesign .hm-sheet-root.is-leaving { pointer-events: none; }
+.kairos-redesign .hm-sheet-root.is-leaving .hm-scrim { opacity: 0; transition-duration: 200ms; transition-timing-function: var(--rd-ease); }
+.kairos-redesign .hm-sheet-root.is-leaving .hm-sheet { transform: translateX(calc(100% + 24px)); transition-duration: 200ms; transition-timing-function: var(--rd-ease); }
+@media (prefers-reduced-motion: reduce) {
+  .kairos-redesign .hm-sheet { transform: none; opacity: 0; transition: opacity var(--rd-dur-fade) var(--rd-ease); }
+  .kairos-redesign .hm-sheet-root.is-open .hm-sheet { opacity: 1; }
+  .kairos-redesign .hm-sheet-root.is-leaving .hm-sheet { transform: none; opacity: 0; transition-duration: 200ms; }
+}
+
 /* -- Phones -------------------------------------------------------------------------- */
 @media (max-width: 768px) {
   .kairos-redesign .dashboard { padding: 72px 16px max(24px, var(--mobile-safe-bottom, 0px)); }
@@ -269,7 +286,7 @@
 .kairos-redesign .hm-home .dashboard-grid > * { grid-column: span var(--rd-span, 4); min-width: 0; }
 .kairos-redesign .hm-home .hm-custom-order { grid-template-columns: repeat(12, minmax(0, 1fr)); }
 .kairos-redesign .hm-home .hm-custom-order > * { grid-column: span var(--rd-span, 4); }
-.kairos-redesign .hm-home .dashboard-section { border-radius: 26px; padding: 20px 22px; }
+.kairos-redesign .hm-home .dashboard-section { border-radius: var(--rd-r-card); padding: 20px 22px; }
 .kairos-redesign .hm-home .dashboard-section-header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 0 0 10px; }
 .kairos-redesign .hm-home .dashboard-section-header h2 { margin: 0; color: var(--rd-ink); font: italic 600 24px/1.1 var(--rd-font-title); letter-spacing: 0; text-transform: none; }
 .kairos-redesign .hm-home .dashboard-row { min-height: 48px; padding: 11px 0; }
@@ -319,7 +336,7 @@
   .kairos-redesign .hm-week .rd-dot-matrix { gap: 3px; }
 }
 
-.kairos-redesign .hm-home .dashboard-hero { position: relative; min-height: 320px; padding: 30px 34px; border-radius: 26px; box-sizing: border-box; }
+.kairos-redesign .hm-home .dashboard-hero { position: relative; min-height: 320px; padding: 30px 34px; border-radius: var(--rd-r-card); box-sizing: border-box; }
 .kairos-redesign .hm-home .dashboard-intro { position: static; padding: 0; min-height: 0; max-width: none; }
 .kairos-redesign .hm-home .dashboard-intro h1 { max-width: 440px; margin-top: 14px; font-size: clamp(36px, 3.5vw, 52px); }
 .kairos-redesign .hm-home .dashboard-intro > .eyebrow { padding-right: 72px; }
@@ -365,7 +382,7 @@
   .kairos-redesign .hm-home .dashboard-section[data-home-section]:not([data-home-section="system"]) .dashboard-section-header { padding: 0; }
   .kairos-redesign .hm-home .dashboard-section[data-home-section] h2 { font-size: 26px; }
   .kairos-redesign .hm-home .dashboard-section-header .btn.quiet { min-height: 0; }
-  .kairos-redesign .hm-home .dashboard-section[data-home-section]:not([data-home-section="system"]) > .dashboard-section-body { padding: 4px 16px; border: 1px solid var(--rd-line); border-radius: 26px; background: var(--rd-surface-solid); box-shadow: var(--rd-shadow); }
+  .kairos-redesign .hm-home .dashboard-section[data-home-section]:not([data-home-section="system"]) > .dashboard-section-body { padding: 4px 16px; border: 1px solid var(--rd-line); border-radius: 26px; background: var(--rd-surface-solid); }
   .kairos-redesign .hm-home .dashboard-section-body > .dashboard-row:first-child { border-top: 0; }
   .kairos-redesign .hm-home .dashboard-row { min-height: 0; padding: 12px 0; }
   .kairos-redesign .hm-home .dashboard-row-title { font-weight: 500; }
@@ -411,7 +428,9 @@
   .kairos-redesign .hm-home .rd-usage-card { padding-top: 8px; }
 }
 
-/* Desktop: Home's hero and cards a little less round (David, 2026-10-28). */
-@media (min-width: 769px) {
-  .kairos-redesign .hm-home :is(.dashboard-section, .dashboard-hero), .kairos-redesign .dashboard-hero { border-radius: 18px; }
+/* 2026-11-17: Home's cards and hero have one radius, the iPhone's 20px (--rd-r-card), and no shadow:
+   flat fill and a hairline. This replaces the layers of 22 / 26 px and the 18px override of
+   2026-10-28 that used to sit here. A phone-width window keeps its softer 26px cards. */
+@media (max-width: 768px) {
+  .kairos-redesign .hm-home .dashboard-section { border-radius: 26px; }
 }

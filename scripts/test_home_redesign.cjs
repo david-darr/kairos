@@ -25,7 +25,7 @@ class Node {
     for (const child of this.children) { if (child.matches(selector)) return child; const result = child.querySelector(selector); if (result) return result; }
     return null;
   }
-  addEventListener() {}
+  addEventListener(type, fn) { (this.listeners ||= new Map()).set(type, fn); }
   focus() { document.activeElement = this; }
   get isConnected() { return this === document.body || !!this.parentElement?.isConnected; }
   setAttribute(k, v) { this.attributes.set(k, v); }
@@ -47,7 +47,7 @@ const parts = {};
 for (const id of order.filter(id => !['needs', 'working'].includes(id))) parts[id] = el('section', { 'data-home-section': id }, [el('div', { class: 'dashboard-section-header' }, [el('h2'), el('button', { textContent: 'arrow' })])]);
 const stored = new Map();
 const context = {
-  document, el, console, setTimeout, clearTimeout, Date, Set, Map, WeakSet, Number, JSON, matchMedia: () => phone,
+  document, el, console, setTimeout, clearTimeout, requestAnimationFrame: cb => setTimeout(cb, 0), Date, Set, Map, WeakSet, Number, JSON, matchMedia: () => phone,
   localStorage: { getItem: k => stored.get(k), setItem: (k, v) => stored.set(k, v), removeItem: k => stored.delete(k) },
   HOME_SECTIONS: order.map(id => ({ id })), getLayout: () => structuredClone(layout), saveLayout: x => { layout = x; },
   homeLayout: () => ({ order: layout.home, hidden: layout.hiddenHome }), resetHomeLayout() {},
@@ -168,6 +168,10 @@ layout = savedLayout;
 phone.matches = true; arrange();
 // Programmatic/touch activation can leave focus on a different element.
 // Closing Customize must return to the actual opener on either surface.
+// 2026-11-17: the sheet now plays a 200ms exit and its own 220ms timer removes the root; these checks wait for it.
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const sheetRoots = () => document.body.children.filter(n => n.classList.contains('hm-sheet-root'));
+(async () => {
 for (const selector of ['.hm-phone-customize', '.hm-customize']) {
   const opener = content.querySelector(selector);
   document.activeElement = document.body;
@@ -176,9 +180,56 @@ for (const selector of ['.hm-phone-customize', '.hm-customize']) {
   assert.equal(document.activeElement, done, 'Customize focuses Done when opened');
   done.onclick();
   assert.equal(document.activeElement, opener, `Customize restores focus to ${selector} after an unfocused click`);
-  assert.equal(document.body.querySelector('.hm-sheet-root'), null, 'Customize removes the sheet on Done');
+  const leaving = sheetRoots()[0];
+  assert.ok(leaving.classList.contains('is-leaving') && leaving.attributes.has('inert'), 'Customize plays its exit on Done');
+  await wait(300);
+  assert.equal(sheetRoots().length, 0, 'The exit timer removes the sheet root by itself');
 }
-ui.dispose(); assert.equal(listener, null, 'Activity subscription is disposed');
+{ // Opening it again during the exit: the old root finishes leaving, the new one stays.
+  const opener = content.querySelector('.hm-customize');
+  opener.onclick({ currentTarget: opener });
+  document.body.querySelector('.hm-sheet-top button').onclick();
+  opener.onclick({ currentTarget: opener });
+  assert.equal(sheetRoots().length, 2, 'A second sheet opens while the first is still leaving');
+  await wait(300);
+  const [only] = sheetRoots();
+  assert.equal(sheetRoots().length, 1, 'Only the new sheet is left after the exit');
+  assert.ok(!only.classList.contains('is-leaving'), 'The new sheet is not leaving');
+  only.querySelector('.hm-sheet-top button').onclick();
+  await wait(300);
+  assert.equal(sheetRoots().length, 0, 'The reopened sheet closes and is removed too');
+}
+// 2026-11-17: a "needs you" row that appears later arrives (.rd-arrive); rows already there keep their node.
+{
+  const row = (key) => ({ key, title: 'Row ' + key, detail: 'detail', action: 'Review', go() {} });
+  const body = () => grid.querySelector('[data-home-section=needs]').children[1];
+  listener({ need: [row('a')], work: [] });
+  const first = body().children[0];
+  listener({ need: [row('a'), row('b')], work: [] });
+  assert.equal(body().children[0], first, 'An existing needs-you row is kept, so it never replays');
+  assert.ok(body().children[1].classList.contains('rd-arrive'), 'A row that appears later arrives');
+  assert.equal(body().children[1].properties.get('--i'), '0', 'Arrivals are staggered from the first new row');
+  // A changed bot look (same id and text) redraws the row's face; a child's animationend does not end the entrance.
+  const second = body().children[1];
+  second.listeners?.get('animationend')?.({ target: el('span'), animationName: 'kip-swap' });
+  assert.ok(second.classList.contains('rd-arrive'), "A child's animation does not end the row's entrance");
+  data.agents = [{ id: 'g', color: 'red' }];
+  listener({ need: [{ ...row('c'), agentId: 'g' }], work: [] });
+  const withFace = body().children[0];
+  data.agents = [{ id: 'g', color: 'blue' }];
+  listener({ need: [{ ...row('c'), agentId: 'g' }], work: [] });
+  assert.notEqual(body().children[0], withFace, 'A row redraws when its bot changes colour');
+}
+// Leaving Home with the sheet open removes it at once (no exit to wait for).
+{
+  const opener = content.querySelector('.hm-customize');
+  opener.onclick({ currentTarget: opener });
+  assert.equal(sheetRoots().length, 1);
+  ui.dispose();
+  assert.equal(sheetRoots().length, 0, 'Leaving Home removes an open sheet at once');
+}
+assert.equal(listener, null, 'Activity subscription is disposed');
+})().catch(error => { console.error(error); process.exit(1); });
 console.log('PASS: Home gates, week matrix, live transitions, refresh motion, custom order and cleanup.');
 
 // Account startup must not overwrite an appearance choice made before auth resolves.
