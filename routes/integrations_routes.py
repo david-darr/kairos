@@ -6,13 +6,13 @@ import asyncio
 import html
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
-from core import contacts_store, dav_client, integrations, mcp_client, mcp_oauth, rea_integration, sync_engine
+from core import contacts_store, dav_client, integrations, mcp_client, mcp_oauth, phone_devices, rea_integration, sync_engine
 from core.auth import auth_manager
-from core.middleware import local_api_base, require_admin, require_user
+from core.middleware import local_api_base, phone_device, require_admin, require_user
 from services.calendar_service import calendar_service
 
 router = APIRouter(prefix="/api/integrations", tags=["integrations"])
@@ -60,8 +60,10 @@ async def rea_status(user: str = Depends(require_admin)) -> dict:
 
 
 @router.post("/rea")
-async def add_rea(user: str = Depends(require_admin)) -> dict:
+async def add_rea(request: Request, user: str = Depends(require_admin)) -> dict:
     """The UI reviews the download; this route rechecks before running npx."""
+    if phone_device(request) is not None:  # REA is a local command (core/phone_devices.local_command_server)
+        raise HTTPException(status_code=403, detail=phone_devices.DESKTOP_ONLY_MESSAGE)
     current = rea_integration.existing()
     if current:
         return current
@@ -81,7 +83,10 @@ async def add_rea(user: str = Depends(require_admin)) -> dict:
 
 
 @router.post("/mcp-server")
-async def create_mcp_server(body: CreateMcpServerRequest, user: str = Depends(require_user)) -> dict:
+async def create_mcp_server(body: CreateMcpServerRequest, request: Request, user: str = Depends(require_user)) -> dict:
+    stored = integrations.get_integration(body.replace_id) if body.replace_id else None
+    if phone_device(request) is not None and phone_devices.local_command_server(body.mcp_type, body.command, body.args, stored):
+        raise HTTPException(status_code=403, detail=phone_devices.DESKTOP_ONLY_MESSAGE)
     # Editing a saved server through this route is for admins (a member edits through the bots editor, which has its own rules).
     if body.replace_id and not auth_manager.is_admin(user):
         raise HTTPException(status_code=403, detail="admin privileges required")

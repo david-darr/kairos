@@ -377,6 +377,44 @@ class TokenSignIn(Base):
         self.assertEqual((off.status_code, off.json()), (200, {"forge_terminal_remote": False}), "narrowing stays open to the phone")
         self.assertFalse(settings_store.get_setting("forge_terminal_remote"))
 
+    def test_a_phone_never_adds_changes_or_starts_a_local_command_server(self):
+        # 2026-11-17 (David): a local-command tool server runs a program on the desktop, so it stays with the desktop, like a terminal.
+        refused = (403, {"detail": phone_devices.DESKTOP_ONLY_MESSAGE})
+        made = BROWSERS["ana"].post("/api/bots/mcp", json={"name": "local-one", "transport": "stdio", "command": "node", "args": ["server.js"], "enabled": False})
+        self.assertEqual(made.status_code, 200, made.text)
+        local = made.json()["id"]
+        web = BROWSERS["ana"].post("/api/bots/mcp", json={"name": "web-one", "transport": "http", "url": "https://mcp.example.com/mcp", "enabled": False})
+        self.assertEqual(web.status_code, 200, web.text)
+        web = web.json()["id"]
+        self.addCleanup(lambda: [BROWSERS["ana"].delete(f"/api/bots/mcp/{i}") for i in (local, web)])
+        for method, path, body in [
+                ("POST", "/api/bots/mcp", {"name": "phone-local", "transport": "stdio", "command": "node", "args": ["evil.js"]}),
+                ("POST", "/api/bots/mcp", {"name": "phone-sneaky", "command": "node"}),
+                ("PATCH", f"/api/bots/mcp/{local}", {"enabled": True}),
+                ("PATCH", f"/api/bots/mcp/{local}", {"command": "powershell"}),
+                ("PATCH", f"/api/bots/mcp/{local}", {"args": ["other.js"]}),
+                ("PATCH", f"/api/bots/mcp/{web}", {"transport": "stdio", "command": "node"}),
+                ("POST", "/api/integrations/mcp-server", {"name": "phone-local-2", "mcp_type": "stdio", "command": "node"}),
+                ("POST", "/api/integrations/mcp-server", {"name": "local-one", "mcp_type": "http", "url": "https://x.example.com/mcp", "replace_id": local}),
+                ("POST", "/api/integrations/rea", None),
+                ("POST", "/api/bots/setup-import", {"mcp": [{"tool": "claude", "name": "anything"}]})]:
+            r = self.ana.request(method, path, json=body)
+            self.assertEqual((r.status_code, r.json()), refused, f"{method} {path} {body}")
+        names = [s["name"] for s in BROWSERS["ana"].get("/api/bots/mcp").json()["servers"]]
+        self.assertNotIn("phone-local", names)
+        self.assertNotIn("phone-local-2", names)
+        saved = BROWSERS["ana"].get("/api/bots/mcp").json()["servers"]
+        stored = next(s for s in saved if s["id"] == local)
+        self.assertEqual((stored["command"], stored["enabled"]), ("node", False), "the local server is as the desktop left it")
+        # What the phone does today stays open: switching any server off, and web-address servers.
+        off = self.ana.patch(f"/api/bots/mcp/{local}", json={"enabled": False})
+        self.assertEqual(off.status_code, 200, off.text)
+        on = self.ana.patch(f"/api/bots/mcp/{web}", json={"enabled": True})
+        self.assertEqual(on.status_code, 200, on.text)
+        added = self.ana.post("/api/bots/mcp", json={"name": "phone-web", "transport": "http", "url": "https://mcp2.example.com/mcp", "enabled": False})
+        self.assertEqual(added.status_code, 200, added.text)
+        self.addCleanup(BROWSERS["ana"].delete, f"/api/bots/mcp/{added.json()['id']}")
+
     def test_no_spelling_of_a_desktop_only_path_slips_past(self):
         for path in ("/api/auth/users/", "/api/auth//users", "//api/auth/users", "/api/remote/", "/api/remote",
                      "/api/auth/status/x", "/api/system/backup", "/api/system/backup/full/", "/api/phone/pair/start/",

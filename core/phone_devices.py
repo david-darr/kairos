@@ -78,6 +78,14 @@ DESKTOP_ONLY = (
 )
 DESKTOP_ONLY_MESSAGE = "Do this in Kairos on your desktop. A paired phone cannot."
 
+# A local-command (stdio) tool server runs a program on this computer with the account's rights, like a Forge terminal. A paired phone
+# may add and edit web-address servers and switch any server off, but never add a local-command server, change one, import them
+# (setup import) or switch one on: a bot can propose one (saved off), and the phone must not be what starts it (David, 2026-11-17).
+def local_command_server(transport=None, command=None, args=None, stored=None) -> bool:
+    """True when a tool-server request names or touches a local command."""
+    return transport == "stdio" or command is not None or args is not None or bool(
+        stored and stored.get("kind") == "mcp_server" and stored.get("mcp_type") == "stdio")
+
 # Called with the ids of devices whose token just ended (unpaired, password changed, account deleted).
 ended_listeners: list = []
 
