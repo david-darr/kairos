@@ -1227,7 +1227,7 @@ app.whenReady().then(async () => {
     await waitFor("Math.abs(document.querySelector('#sidebar').getBoundingClientRect().width - 64) <= 1");
     nearWidth(await railWidth(), 64);
     assert.ok(await js("(() => { const side = document.querySelector('#sidebar').getBoundingClientRect(); return [...document.querySelectorAll('#sidebar .nav-item svg')].every(e=>{const r=e.getBoundingClientRect();return r.left>=side.left&&r.right<=side.right}); })()"), 'Icons fit the slim rail');
-    assert.ok(await js("[...document.querySelectorAll('#sidebar .nav-item > span, #sidebar .sidebar-user-name')].every(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return (r.width===0||s.opacity==='0'||s.display==='none')&&r.right<=document.querySelector('#sidebar').getBoundingClientRect().right})"), 'Labels are hidden in the slim rail');
+    assert.ok(await js("[...document.querySelectorAll('#sidebar .nav-item > span:not(.nav-badge), #sidebar .sidebar-user-name')].every(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return (r.width===0||s.opacity==='0'||s.display==='none')&&r.right<=document.querySelector('#sidebar').getBoundingClientRect().right})"), 'Labels are hidden in the slim rail');
     assert.equal(await js("document.querySelector('#sidebar-toggle').getAttribute('aria-expanded')"), "false");
     assert.equal(await js("localStorage.getItem('jarvis:sidebar-collapsed')"), "true");
     assert.ok(await js("[...document.querySelectorAll('#nav .nav-item')].every(b => b.getAttribute('aria-label') && b.querySelector('svg'))"), "Every icon-only tab has an accessible name and an icon");
@@ -2466,8 +2466,7 @@ app.whenReady().then(async () => {
     assert.ok(formed.history, "History never animates");
     await navigate("home");
     assert.equal(await js("window.__viewTransitions"), 2, "Chat to Home runs a view transition");
-    await js("document.querySelector('.dashboard-hero')?.scrollIntoView({block:'center'})");
-    await waitFor("document.querySelector('.dashboard-core')?.classList.contains('is-dithered')");
+    // Desktop Home has no hero any more: its halftone banner is parked out of sight (it paints on a phone, in the week card).
     // The halftone switch (appearance.js): two-tone in Color, transitions kept;
     // off means no chat halftone, no transition and a plain Home card; Image
     // and Shader don't offer it.
@@ -2482,13 +2481,12 @@ app.whenReady().then(async () => {
     assert.equal(await js("getComputedStyle(document.querySelector('.chat-layout > .chat-backdrop')).display"), "none", "No chat halftone when off");
     await navigate("home");
     assert.equal(await js("window.__viewTransitions"), 3, "No transition when off");
-    assert.equal(await js("getComputedStyle(document.querySelector('.dashboard-core canvas') || document.body).display === 'none' && getComputedStyle(document.querySelector('.dashboard-core')).backgroundImage"), "none", "A plain Home card when off");
+    assert.equal(await js("getComputedStyle(document.querySelector('.dashboard-core')).backgroundImage"), "none", "A plain banner when off");
     assert.equal(await appearance({ mode: "shader", halftone: true }), "none", "Shader doesn't offer the halftone");
     assert.equal(await appearance({ mode: "default", halftone: true }), "on", "Back to Kairos");
     assert.equal(await appearance({ mode: "night", halftone: true }), "on", "Night offers the halftone (two-tone on its ground)");
     assert.equal(await appearance({ mode: "default", halftone: true }), "on", "Back to Kairos again");
-    await js("document.querySelector('.dashboard-hero')?.scrollIntoView({block:'center'})");
-    await waitFor("document.querySelector('.dashboard-core')?.classList.contains('is-dithered')");
+    // Desktop Home has no hero any more: its halftone banner is parked out of sight (it paints on a phone, in the week card).
     await navigate("chat");
     assert.equal(await js("getComputedStyle(document.querySelector('.border-beam'),'::before').animationName"), "border-orbit");
     await js("document.querySelector('.border-beam').dataset.active='false'");
@@ -2620,8 +2618,7 @@ app.whenReady().then(async () => {
     await navigate("home");
     assert.deepEqual(await js("[...document.querySelectorAll('.dashboard-grid [data-home-section]')].map(n => n.dataset.homeSection)"), ['needs', 'chats', 'schedule', 'working', 'models', 'system'], "Reset restores Home's default cards");
     await navigate("home");
-    await js("document.querySelector('.dashboard-hero')?.scrollIntoView({block:'center'})");
-    await waitFor("document.querySelector('.dashboard-core')?.classList.contains('is-dithered')");
+    // Desktop Home has no hero any more: its halftone banner is parked out of sight (it paints on a phone, in the week card).
     await capture("desktop-reduced-motion");
     await win.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [] });
     const landingWriteBaseline = writes.length;
