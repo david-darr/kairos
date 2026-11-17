@@ -106,7 +106,7 @@ def task_endpoint_id(task: dict) -> Optional[str]:
     return claude[0]["id"] if len(claude) == 1 else None
 
 
-async def complete(brain, prompt: str, task: dict, surface: str) -> str:
+async def complete(brain, prompt: str, task: dict, surface: str, used: Optional[dict] = None) -> str:
     """One task, card or goal run through the run contract (core/runs.py):
     the reply as run_turn gave it, and the run's usage - every provider call
     - counted on Home, which task runs never were before 2026-10-05. A run
@@ -118,6 +118,8 @@ async def complete(brain, prompt: str, task: dict, surface: str) -> str:
     # The task's run record names this run, so its history opens the run's
     # timeline (roadmap phase 8).
     task_service.note_run(task.get("id"), context.run_id)
+    if used is not None:
+        used["run_id"] = context.run_id
     scope = getattr(prompt, "scope", None)   # a bot's run prompt (agent_service.run_prompt) carries its scope
     # Outside content the caller marked before the run (a routine's findings, another bot's result, a card's context).
     outside = bool(getattr(brain, "pending_reference_taint", False)) if scope else False
@@ -144,6 +146,8 @@ async def complete(brain, prompt: str, task: dict, surface: str) -> str:
         if scope:
             await asyncio.to_thread(_finish_bot_turn, brain, prompt, task, surface, context, tally, status, outcome,
                                     outside)
+    if used is not None:
+        used["tool_calls"] = outcome.tool_calls   # a stepped routine reads this to judge what its next step may trust
     return outcome.text
 
 

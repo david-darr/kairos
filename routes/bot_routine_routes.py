@@ -51,6 +51,7 @@ class RoutineBody(Strict):
     continuity: Optional[bool] = None
     call: Optional[bool] = None
     run_on_startup: Optional[bool] = None
+    multi_step: Optional[bool] = None
     attachments: Optional[list[str]] = Field(default=None, max_length=50)
     checks: Optional[list[str]] = Field(default=None, max_length=3)
     source_thread_id: Optional[str] = Field(default=None, max_length=80)
@@ -72,6 +73,7 @@ class PatchBody(Strict):
     continuity: Optional[bool] = None
     call: Optional[bool] = None
     run_on_startup: Optional[bool] = None
+    multi_step: Optional[bool] = None
     attachments: Optional[list[str]] = Field(default=None, max_length=50)
     checks: Optional[list[str]] = Field(default=None, max_length=3)
     source_thread_id: Optional[str] = Field(default=None, max_length=80)

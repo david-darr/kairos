@@ -155,7 +155,7 @@ export function openRoutineEditor({ id = '', agentId = '', onSaved, routine = nu
 function buildRoutineDialog({ draft, bots, editing, onSaved, opener }) {
   const state = { draft: { ...draft }, errors: {}, serverError: '', preview: null, saving: false, advancedOpen: false, endpoints: null, threads: [] };
   const fields = {};
-  const TEXT_ONLY = ['name', 'prompt', 'botId', 'resultsThreadId', 'overlap', 'runOnStartup', 'continuity', 'access', 'call', 'durationMinutes', 'timeoutMinutes'];
+  const TEXT_ONLY = ['name', 'prompt', 'botId', 'resultsThreadId', 'overlap', 'runOnStartup', 'continuity', 'multiStep', 'access', 'call', 'durationMinutes', 'timeoutMinutes'];
   const set = patch => {
     Object.assign(state.draft, patch);
     // Fields that do not change when it runs need no new preview (and keep any error already shown for them).
@@ -249,6 +249,7 @@ function buildRoutineDialog({ draft, bots, editing, onSaved, opener }) {
   fields.results = field({ label: 'Post results to', control: results, name: 'resultsThreadId' });
   const startup = toggleRow('Also run when Kairos starts', state.draft.runOnStartup, on => set({ runOnStartup: on }));
   const continuity = toggleRow('Remember the last report', state.draft.continuity, on => set({ continuity: on }), 'The bot sees how the last run ended.');
+  const multiStep = toggleRow('Work in several steps', state.draft.multiStep, on => set({ multiStep: on }), 'Keeps going until the job is done, then reports once. Stops after 20 minutes unless you set a run limit.');
   const access = toggleRow('Read and draft only', state.draft.access === 'read-and-draft', on => set({ access: on ? 'read-and-draft' : 'normal' }), 'It cannot send or change anything.');
   const call = toggleRow('Show as a call on the calendar', state.draft.call, on => set({ call: on }), 'Calls can be stretched on the calendar.');
 
@@ -258,7 +259,7 @@ function buildRoutineDialog({ draft, bots, editing, onSaved, opener }) {
     fields.intervalDays, windowSwitch, fields.window,
     fields.cron, fields.endpointId, fields.resetRepeat, fields.timeZone,
     el('div', { class: 'bots-ed-grid' }, [fields.durationMinutes, fields.timeoutMinutes]),
-    fields.overlap, fields.results, startup, continuity, access, call,
+    fields.overlap, fields.results, startup, continuity, multiStep, access, call,
   ]);
   const more = el('button', { type: 'button', class: 'bots-btn bots-ed-more', 'aria-expanded': 'false', 'aria-controls': advanced.id }, [icon('sliders-horizontal', { size: 16 }), 'More options']);
   more.addEventListener('click', () => { state.advancedOpen = !state.advancedOpen; sync(); });

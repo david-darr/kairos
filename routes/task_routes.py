@@ -233,7 +233,10 @@ async def stop_task(task_id: str, user: str = Depends(require_user), _own: None 
     recorded as stopped; a stopped card goes to Blocked."""
     if task_service.get_task(task_id) is None:
         raise HTTPException(status_code=404, detail="task not found")
+    from core import bot_routine_runner
+    bot_routine_runner.note_stop(task_id, "user")   # a person pressed Stop: a resumed run's answer is spent
     if not task_scheduler.stop_run(task_id):
+        bot_routine_runner._stop_reasons.pop((task_service.get_task(task_id) or {}).get("active_run_id"), None)
         raise HTTPException(status_code=409, detail="this is not running")
     return {"ok": True}
 

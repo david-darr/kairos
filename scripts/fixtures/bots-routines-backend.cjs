@@ -6,7 +6,7 @@ const STATUSES = ['queued', 'running', 'waiting', 'completed', 'failed', 'cancel
 // The legacy `outcome` every run record still carries, per canonical status.
 const OUTCOME = { queued: 'queued', running: 'running', waiting: 'running', completed: 'succeeded', failed: 'failed', cancelled: 'stopped', missed: 'lost' };
 const ROUTINE_KEYS = ['id', 'bot_id', 'name', 'instructions', 'enabled', 'report', 'schedule', 'sentence', 'next_run_at', 'overlap', 'access',
-  'deliver', 'duration_minutes', 'timeout_minutes', 'continuity', 'call', 'run_on_startup', 'attachments', 'checks', 'source_thread_id',
+  'deliver', 'duration_minutes', 'timeout_minutes', 'continuity', 'multi_step', 'call', 'run_on_startup', 'attachments', 'checks', 'source_thread_id',
   'results_thread_id', 'revision', 'legacy', 'state', 'status', 'running', 'waiting', 'recent_runs', 'last_run'];
 const RUN_KEYS = ['id', 'routine_id', 'status', 'outcome', 'scheduled_for', 'started_at', 'finished_at', 'trigger_type', 'retry_count',
   'execution_thread_id', 'destination', 'attention', 'seen', 'report_state', 'output', 'error'];
@@ -69,7 +69,7 @@ module.exports = ({ state, now }) => {
         if (s.routines.some(r => r.bot_id === body.bot_id && r.name === body.name)) return refuse(409, 'A routine with that name already exists.', 'name', 'duplicate');
         const routine = { id: `rt${++s.counter}`, bot_id: body.bot_id, name: body.name, instructions: body.instructions, enabled: body.enabled !== false, report: body.report || 'notable',
           schedule: sch, next_run_at: nextTimes(sch, clock(), 1)[0], overlap: body.overlap || 'skip', access: body.access || 'normal', deliver: body.deliver || 'normal',
-          duration_minutes: body.duration_minutes || 30, timeout_minutes: body.timeout_minutes ?? null, continuity: !!body.continuity, call: false, run_on_startup: !!body.run_on_startup,
+          duration_minutes: body.duration_minutes || 30, timeout_minutes: body.timeout_minutes ?? null, continuity: !!body.continuity, multi_step: body.multi_step !== false, call: false, run_on_startup: !!body.run_on_startup,
           attachments: [], checks: body.checks || [], source_thread_id: body.source_thread_id || null, results_thread_id: body.results_thread_id || null,
           legacy: false, status: { skipped: {}, check_trouble: [], failure_streak: 0, weekly: {}, wake_at: null, queued: false }, rev: 1 };
         s.routines.push(routine);

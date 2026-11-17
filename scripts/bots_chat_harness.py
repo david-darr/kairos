@@ -10,7 +10,7 @@ AFTER setting JARVIS_DATA_DIR to a throwaway folder.
     await h.idle()
 
 A user message containing [hold] makes its turn wait until h.release(); [fail]
-makes it raise; [reply:text] sets the reply text. Every prompt the model was
+makes it raise ([stall]: a watchdog stop; [refuse]: machine access refused); [reply:text] sets the reply text. Every prompt the model was
 sent is kept in h.prompts. Domain events are kept in h.events (never written).
 """
 import asyncio
@@ -62,6 +62,11 @@ class ScriptedBrain:
             await gate.wait()
         if "[fail]" in prompt:
             raise RuntimeError("scripted failure")
+        if "[stall]" in prompt:
+            raise RuntimeError("Codex produced no output for 10 minutes and its session log stopped growing, so it was stopped.")
+        if "[refuse]" in prompt:
+            from core import accounts
+            raise accounts.MachineAccessDenied("This account can't do that on this computer.")
         match = re.search(r"\[reply:(.*?)\]", prompt, re.DOTALL)
         if h.replies:
             reply = h.replies.pop(0)
