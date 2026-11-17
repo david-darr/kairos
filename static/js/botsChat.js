@@ -519,6 +519,8 @@ export async function mountBotsChat(host, options) {
     sessionId: () => sid,
     jumpToMessage, insert: text => composer.insert(text), focus: () => composer.focus(), refresh: async () => { await refreshLatest({ keepPosition: true }); await refreshState(); },
     openCall: () => call_.adapter?.button.click(),
+    // Whether a call can start now: a read-only chat has no call, and the call button may be disabled (a call already live elsewhere).
+    canCall: () => !!call_.adapter && !call_.adapter.button.disabled,
     find: () => find.show(), compact, exportConversation: format => downloadExport(sid, format),
     update(next) { if (next?.agent) { agent = { ...agent, ...next.agent }; transcript.redraw(); } },
     dispose() {

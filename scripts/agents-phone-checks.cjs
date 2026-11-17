@@ -80,8 +80,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, re
         await js("document.querySelector('#bots-panel .bots-panel-close').click()");
         await waitFor("!document.querySelector('#bots-panel')");
         await navigate('botsHome');
-        await waitFor("!!document.querySelector('.bots-home-actions .bots-btn.primary')");
-        await js("document.querySelector('.bots-home-actions .bots-btn.primary').click()");
+        await waitFor("!!document.querySelector('.bots-new-card')");
+        await js("document.querySelector('.bots-new-card').click()");
         await waitFor("!!document.querySelector('.panel-dialog.bots-create-dialog')");
         await check(`${at} new bot`, '.bots-create-dialog');
         await js("document.querySelector('.bots-create-dialog .modal-close-btn')?.click()");

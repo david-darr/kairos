@@ -13,7 +13,7 @@ import { api, toast } from './api.js';
 import { h } from './botsUi.js';
 import { icon } from './botsIcons.js';
 import { Group, Caps, Row, openSideSheet, reducedMotion } from './botsPageParts.js';
-import { normalizeRoutine, describeSchedule, whenMid, firstLine, refusalOf, RUN_WORDS, localZone, dateKey, zonedParts, zonedWallToMs } from './botsAutomationModel.js';
+import { normalizeRoutine, normalizeRun, describeSchedule, whenMid, firstLine, refusalOf, RUN_WORDS, localZone, dateKey, zonedParts, zonedWallToMs } from './botsAutomationModel.js';
 import { sortRoutines } from './botsSectionRoutines.js';
 import { buildEvents, monthGrid } from './botsAutomationCalendar.js';
 
@@ -66,7 +66,8 @@ export function mountRoutines(host, ctx) {
       const data = await api(`/api/bot-routines?start=${from / 1000}&end=${to / 1000}&bot_id=${encodeURIComponent(agentId())}`, { toast: false });
       if (disposed) return;
       const list = (Array.isArray(data) ? data : data?.routines || []).map(normalizeRoutine).filter(Boolean);
-      const runs = [...list.flatMap(r => r.runs.map(run => ({ ...run, routineId: run.routineId || r.id })))];
+      // Runs come from each routine and from the response's own list, as the Automations page reads them.
+      const runs = [...(data?.runs || []).map(normalizeRun).filter(Boolean), ...list.flatMap(r => r.runs.map(run => ({ ...run, routineId: run.routineId || r.id })))];
       const occurrences = Array.isArray(data?.occurrences) ? data.occurrences : (data?.routines || []).flatMap(r => (r.occurrences || []).map(o => ({ ...(typeof o === 'string' ? { at: o } : o), routine_id: r.id })));
       const events = buildEvents(list, { from, to, occurrences, runs, now: Date.now() });
       const days = new Map();
@@ -201,6 +202,7 @@ export function mountRoutines(host, ctx) {
     if (next === signature) return;
     signature = next;
     const focused = root.contains(document.activeElement) ? document.activeElement.closest('.bots-rcard')?.dataset.routineId : '';
+    const onToggle = !!document.activeElement?.closest?.('.bots-tog');
     const add = h('button', { type: 'button', class: 'bots-btn bots-rnew rd-press', 'data-action': 'new-routine' }, [icon('plus', { size: 15 }), 'New routine']);
     add.addEventListener('click', () => openEditor(null, add));
     const all = h('button', { type: 'button', class: 'bots-btn rd-press', text: 'See all automations', onclick: () => go('botsAutomations', { botId: agentId() }) });
@@ -213,7 +215,7 @@ export function mountRoutines(host, ctx) {
       h('div', { class: 'bots-routines-list', id: 'routineList' }, [...list, h('div', { class: 'bots-routines-foot' }, [add, routines.length ? all : null])]),
       monthNode);
     drawMonth();
-    if (focused) root.querySelector(`.bots-rcard[data-routine-id="${CSS.escape(focused)}"] .bots-rcard-open`)?.focus({ preventScroll: true });
+    if (focused) root.querySelector(`.bots-rcard[data-routine-id="${CSS.escape(focused)}"] ${onToggle ? '.bots-tog' : '.bots-rcard-open'}`)?.focus({ preventScroll: true });
   }
 
   const onChanged = () => load();

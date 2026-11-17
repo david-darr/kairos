@@ -31,6 +31,8 @@ export function mountInbox(host, ctx) {
   const errors = new Map(); // a row's last refusal, shown on its own card until it changes
 
   const mine = () => rows.filter(row => row.sender?.id === ctx.agent().id);
+  // One filter for the cards and the count, so the badge never says more than the cards show.
+  const needsRows = () => mine().filter(row => row.bucket === 'needs-you' && row.status !== 'done');
   const working = () => {
     const ids = ctx.threadIds();
     const live = chatStream.listInFlight().filter(entry => entry.status === 'processing' && ids.has(entry.sessionId));
@@ -50,7 +52,7 @@ export function mountInbox(host, ctx) {
       if (disposed) return;
       failed = errorText(error); loaded = true;
     }
-    ctx.onCount?.(mine().filter(row => row.bucket === 'needs-you').length);
+    ctx.onCount?.(needsRows().length);
     draw();
   }
 
@@ -139,7 +141,7 @@ export function mountInbox(host, ctx) {
   function draw() {
     if (disposed) return;
     const mineRows = mine();
-    const needs = mineRows.filter(row => row.bucket === 'needs-you' && row.status !== 'done');
+    const needs = needsRows();
     const work = working();
     const finished = mineRows.filter(row => row.bucket !== 'needs-you').slice(0, DONE_SHOWN);
     const next = JSON.stringify([needs.map(r => [r.id, r.revision, r.subject, r.snippet, r.actions]), work.map(w => w.key + w.text), finished.map(r => [r.id, r.subject]),

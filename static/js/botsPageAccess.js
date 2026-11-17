@@ -101,7 +101,7 @@ export function mountAccess(host, ctx) {
     const levels = levelOptions(view).filter(level => level.value !== 'custom' || view.bot_mode === 'custom');
     const current = view.bot_mode;
     const sw = GlassSwitch({ kind: 'radio', gold: true, label: 'Approvals', value: current, className: 'bots-approvals-switch',
-      options: levels.map(level => ({ value: level.value, label: level.label, disabled: busy || (level.disabled && level.value !== current),
+      options: levels.map(level => ({ value: level.value, label: level.label, disabled: level.disabled && level.value !== current,
         title: `${level.hint}${level.raise ? ' Confirming this opens a prompt in the desktop app.' : ''}` })),
       onChange: value => choose(value) });
     const blurb = levels.find(level => level.value === current)?.hint || '';
@@ -139,7 +139,7 @@ export function mountAccess(host, ctx) {
     const agent = ctx.agent();
     const policy = agent.outbound?.policy || outbound?.policy || 'ask';
     const full = view?.mode === 'full';
-    const body = h('div', { class: 'bots-ggroup bots-outward' });
+    const body = h('div', { class: 'bots-ggroup bots-outward', 'data-row': 'outward' });
     const copy = h('p', { class: 'bots-outward-copy', id: 'bots-outward-copy',
       text: `Let ${agent.name} send messages outside the app without asking. Anything it sends leaves your computer and cannot be pulled back.` });
     body.append(copy);
@@ -177,7 +177,11 @@ export function mountAccess(host, ctx) {
       agent.name, agent.endpoint_id, agent.model_override, agent.model_effort, agent.deliver_to_channel, agent.outbound]);
     if (next === signature) return;
     signature = next;
-    const focus = root.contains(document.activeElement) ? document.activeElement.closest('[data-row]')?.dataset.row || '' : '';
+    // Focus stays on the control being used: the Approvals switch keeps its place through a change or a refusal, and the hold button hands it to
+    // "Ask before sending again" when it succeeds.
+    const here = root.contains(document.activeElement) ? document.activeElement : null;
+    const focus = here?.closest('[data-row]')?.dataset.row || '';
+    const onHold = !!here?.closest('.bots-hold');
     const act = Group([
       approvals(),
       Row({ iconName: 'sliders-horizontal', title: 'Model', hint: modelHint(), onClick: () => open('model'), className: 'bots-model-row' }),
@@ -188,10 +192,11 @@ export function mountAccess(host, ctx) {
     const right = h('div', { class: 'bots-access-col' }, [Caps(`Connections ${agent.name} can use`), connections()]);
     const more = h('div', { class: 'bots-access-more' }, [Caps(`Everything else about ${agent.name}`),
       Group([
-        Row({ iconName: 'monitor', title: 'Its computer', hint: 'Watch it work: browser, files and data', onClick: e => { const opener = e.currentTarget; import('./botsWorkbenchHost.js').then(m => m.openWorkbench(agent.id, { tab: 'computer', opener })).catch(problem => toast(problem.message || 'The workbench could not open.', 'error')); } }),
+        Row({ iconName: 'monitor', title: 'Its computer', hint: 'Watch it work: browser, files and data', onClick: e => { const opener = e.currentTarget; import('./botsWorkbenchHost.js').then(m => m.openWorkbench(agent.id, { threadId: ctx.threadId?.() || undefined, tab: 'computer', opener })).catch(problem => toast(problem.message || 'The workbench could not open.', 'error')); } }),
         ...MORE_ROWS.map(([section, iconName, title, hint]) => Row({ iconName, title, hint, onClick: () => open(section), className: `bots-more-${section}` }))], { className: 'bots-ggroup-cols' })]);
     root.replaceChildren(left, right, more);
-    if (focus) root.querySelector(`[data-row="${CSS.escape(focus)}"] [role=radio][tabindex="0"]`)?.focus({ preventScroll: true });
+    if (onHold) (root.querySelector('[data-action=ask-again]') || root.querySelector('.bots-hold'))?.focus({ preventScroll: true });
+    else if (focus === 'approvals') root.querySelector('[data-row="approvals"] [role=radio][tabindex="0"]')?.focus({ preventScroll: true });
   }
 
   const onChanged = event => { if (event?.detail?.source !== 'access') load(); };

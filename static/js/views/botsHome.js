@@ -75,10 +75,10 @@ export function teamLine(members) {
   return { state: 'idle', text: members.length ? 'Quiet today' : 'No bots yet' };
 }
 
-function teamRow(team, at) {
+function teamRow(team, at, arrive) {
   const members = team.members.slice(0, 3);
   const line = teamLine(team.members);
-  const node = h('button', { type: 'button', class: 'bots-team-row rd-press rd-press-row rd-arrive', style: `--i:${Math.min(at, 12)}`, 'data-team-id': team.id, 'aria-label': `${team.name}, ${line.text}` }, [
+  const node = h('button', { type: 'button', class: `bots-team-row rd-press rd-press-row${arrive ? ' rd-arrive' : ''}`, style: arrive ? `--i:${Math.min(at, 12)}` : undefined, 'data-team-id': team.id, 'aria-label': `${team.name}, ${line.text}` }, [
     h('span', { class: 'bots-team-faces', 'aria-hidden': 'true' }, members.map(bot => agentAvatar(bot, 36))),
     h('span', { class: 'bots-grow-main' }, [h('span', { class: 'bots-grow-title', text: team.name }),
       h('span', { class: 'bots-grow-hint' }, [h('span', { class: `rd-pulse-dot${dotTone(line.state)}`, 'aria-hidden': 'true' }), h('span', { text: line.text })])]),
@@ -95,14 +95,14 @@ export async function render(container) {
   await Promise.all([loadBotsCss(SHELL_CSS), loadBotsCss(PAGE_CSS)]);
   applyBotsInterface();
   container.classList.add('bots-home-view');
-  let disposed = false, version = 0, signature = '', agents = null, departments = [], filter = 'all', seen = new Set();
+  let disposed = false, version = 0, signature = '', agents = null, departments = [], filter = 'all', seen = new Set(), seenTeams = new Set();
 
   const heading = h('h1', { class: 'bots-home-title', text: 'Bots' });
   const archived = actionButton('Archived', 'archive', () => openArchived());
   archived.hidden = true;
   const filterSwitch = GlassSwitch({ kind: 'radio', label: 'Show bots', value: 'all', className: 'bots-home-filter',
     options: FILTERS.map(([value, label]) => ({ value, label })),
-    onChange: value => { filter = value; seen = new Set(); signature = ''; draw(); } });
+    onChange: value => { filter = value; seen = new Set(); seenTeams = new Set(); signature = ''; draw(); } });
   const actions = h('div', { class: 'bots-home-actions' }, [
     filterSwitch,
     actionButton('Ready-made bots', 'sparkles', () => openNewBot({ gallery: true })),
@@ -162,7 +162,7 @@ export async function render(container) {
     const grid = h('div', { class: 'bots-grid', role: 'list', 'aria-label': 'Your bots' }, [...cards, newCard]);
     if (!shown.length) grid.insertBefore(h('p', { class: 'bots-grid-empty', role: 'status', text: `No bots are ${filter === 'needs' ? 'waiting on you' : filter === 'working' ? 'working' : 'off'} right now.` }), newCard);
     const teams = teamGroups(bots, departments).filter(team => !team.ungrouped && team.members.length);
-    const teamBlock = teams.length ? h('section', { class: 'bots-teams', 'aria-label': 'Teams' }, [h('div', { class: 'bots-gcaps', text: 'Teams' }), h('div', { class: 'bots-ggroup bots-teams-list' }, teams.map((team, at) => teamRow(team, at)))]) : null;
+    const teamBlock = teams.length ? h('section', { class: 'bots-teams', 'aria-label': 'Teams' }, [h('div', { class: 'bots-gcaps', text: 'Teams' }), h('div', { class: 'bots-ggroup bots-teams-list' }, teams.map((team, at) => { const fresh = !seenTeams.has(team.id); seenTeams.add(team.id); return teamRow(team, at, fresh); }))]) : null;
     // A re-draw while a card has focus keeps the focus on the same bot.
     const focused = document.activeElement?.closest?.('.bots-bot-card')?.dataset.agentId;
     body.replaceChildren(grid, ...(teamBlock ? [teamBlock] : []));

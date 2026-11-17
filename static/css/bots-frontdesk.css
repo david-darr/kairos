@@ -2,8 +2,7 @@
 [data-app-mode="bots"] .bots-shell.bots-frontdesk { display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto minmax(0,1fr); position:relative; width:100%; height:100%; min-width:0; min-height:0; color:var(--bots-ink); background:var(--bots-app); font-family:var(--bots-font-sans); }
 [data-app-mode="bots"] .fd-header { display:flex; flex:none; align-items:center; gap:16px; padding:16px 24px; background:var(--bots-app); }
 [data-app-mode="bots"] .fd-header-main { display:grid; justify-items:start; min-width:0; }
-/* The bot header steps aside while the front desk is on screen; Kip's own header carries its name and controls. */
-[data-app-mode="bots"] .bots-shell.is-frontdesk:has(.bots-frontdesk) > .bots-shell-main > .bots-shell-header { display:none; }
+/* On a bot's page the front desk is embedded (botsFrontDesk.js embedded): the page's hero and switch carry its name and Chat, Tasks and Make. */
 [data-app-mode="bots"] .bots-shell-main .fd-back { display:none; }
 [data-app-mode="bots"] .fd-float { display:none; }
 [data-app-mode="bots"] .fd-glyph { display:inline-flex; }

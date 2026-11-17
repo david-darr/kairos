@@ -116,10 +116,12 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     await parchment(); await delay(500); await capture('desktop-bots-page-routines-parchment'); await night(); await delay(300);
     // The gold toggle writes the same PATCH the Automations page does.
     const patches = wrote('PATCH', /\/api\/bot-routines\/r5$/).length;
+    await js("document.querySelector('.bots-rcard[data-routine-id=r5] .bots-tog').focus(); true");
     await click('.bots-rcard[data-routine-id=r5] .bots-tog');
     for (let i = 0; i < 40 && wrote('PATCH', /\/api\/bot-routines\/r5$/).length === patches; i++) await delay(50);
     assert.equal(wrote('PATCH', /\/api\/bot-routines\/r5$/).length, patches + 1, 'the toggle sends one PATCH');
     assert.match(String(wrote('PATCH', /\/api\/bot-routines\/r5$/).at(-1).body), /"enabled":true/);
+    await waitFor("!!document.activeElement.matches('.bots-tog')");
     // A card opens a side sheet with the run history and a gold Run now.
     await js("document.querySelector('.bots-rcard[data-routine-id=r1] .bots-rcard-open').focus(); true");
     await click('.bots-rcard[data-routine-id=r1] .bots-rcard-open');
@@ -167,11 +169,13 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     await parchment(); await delay(500); await capture('desktop-bots-page-access-parchment'); await night(); await delay(300);
     // Lowering saves at once.
     const modes = wrote('POST', /\/api\/bots-approvals\/a1\/mode$/).length;
+    await js("document.querySelector('.bots-approvals-switch [data-value=ask]').focus(); true");
     await click('.bots-approvals-switch [data-value=ask]');
     for (let i = 0; i < 40 && wrote('POST', /\/api\/bots-approvals\/a1\/mode$/).length === modes; i++) await delay(25);
     assert.equal(wrote('POST', /\/api\/bots-approvals\/a1\/mode$/).length, modes + 1, 'lowering is a plain request, sent at once');
     await waitFor("document.querySelector('.bots-approvals-switch [aria-checked=true]').dataset.value === 'ask'");
     await waitFor("document.querySelector('.bots-hero-meta').textContent.includes('Ask first')");
+    assert.equal(await js("!!document.activeElement.closest('.bots-approvals-switch')"), true, 'focus stays on the Approvals switch after a change');
     // Raising asks the desktop; a refusal there changes nothing.
     await js("window.__accept = false; true");
     await click('.bots-approvals-switch [data-value=auto]');

@@ -31,7 +31,10 @@ const LAST_THREAD = 'jarvis:agent-chat:';
 const CONVOS_KEY = 'kairos:bots-convos-open';
 const POLL_MS = 10000;
 const SECTIONS = ['chat', 'inbox', 'routines', 'access'];
-const SECTION_LABELS = { chat: 'Chat', inbox: 'Inbox', routines: 'Routines', access: 'Access' };
+// The front desk (Kip) has one page too: its own Chat, Tasks and Make are sections of the same switch (round 2 fix pass, 2026-11-17).
+const FD_TABS = ['chat', 'tasks', 'make'];
+const SECTIONS_FD = [...FD_TABS, 'inbox', 'routines', 'access'];
+const SECTION_LABELS = { chat: 'Chat', tasks: 'Tasks', make: 'Make', inbox: 'Inbox', routines: 'Routines', access: 'Access' };
 // The approval level in the words the meta line and the switch use.
 export const APPROVAL_WORDS = { ask: 'Ask first', edits: 'Edits allowed', auto: 'Auto', full: 'Just do it', custom: 'Custom' };
 const COLLAPSE_MS = 420;
@@ -94,9 +97,12 @@ export async function render(container, tabId, options = {}) {
 
   container.classList.add('bots-shell-view');
   let disposed = false, mainId = '', kipState = '', models = [], approval = '';
-  let threads = [], currentId = '', needsCount = 0, sectionNow = 'chat';
+  let threads = [], currentId = '', needsCount = 0, sectionNow = 'chat', chat = null, opening = 0, fdTab = 'chat';
+  const fdMode = agent.builtin === 'front_desk';
+  const SECTIONS_NOW = fdMode ? SECTIONS_FD : SECTIONS;
   const threadIds = () => new Set(threads.map(item => item.id));
   const offs = [];
+  const mounted = {};
 
   // -- Top row: back, Call, More ----------------------------------------------------------------
   const back = h('button', { type: 'button', class: 'bots-glass-btn bots-head-back rd-press rd-press-round', 'aria-label': 'All bots', title: 'All bots', onclick: () => go('botsHome') }, [icon('arrow-left', { size: 18 })]);
@@ -111,13 +117,14 @@ export async function render(container, tabId, options = {}) {
     const key = JSON.stringify([agent.avatar, agent.avatar_image, agent.color, agent.id]);
     if (key === faceKey) return;
     faceKey = key;
-    if (agent.avatar_image) { kip = null; faceBox.replaceChildren(agentAvatar(agent, 104)); return; }
+    if (agent.avatar_image && !fdMode) { kip = null; faceBox.replaceChildren(agentAvatar(agent, 104)); return; }
     kip = botKip(agent, { size: 104, state: kipState || 'idle', beat: 'arrive' });
     faceBox.replaceChildren(kip);
   };
   const nameEl = h('h1', { class: 'bots-hero-name bots-head-name', text: agent.name });
   const metaEl = h('div', { class: 'bots-hero-meta' });
   const statusEl = h('div', { class: 'bots-head-status', 'aria-live': 'polite' });
+  const fdStatus = h('div', { class: 'bots-fd-status' });
   const modelLabel = () => {
     const found = models.find(model => model.id === agent.endpoint_id);
     return [found?.name || (agent.endpoint_id ? '' : 'Default model'), agent.model_override].filter(Boolean).join(' ');
@@ -128,9 +135,9 @@ export async function render(container, tabId, options = {}) {
     nameEl.textContent = agent.name;
   };
   const sectionSwitch = GlassSwitch({ kind: 'tabs', label: `${agent.name} sections`, value: 'chat', className: 'bots-sections-switch',
-    options: SECTIONS.map(id => ({ value: id, label: SECTION_LABELS[id], id: `bots-sec-tab-${id}`, controls: `bots-sec-${id}` })),
+    options: SECTIONS_NOW.map(id => ({ value: id, label: SECTION_LABELS[id], id: `bots-sec-tab-${id}`, controls: `bots-sec-${id}` })),
     onChange: (value, move) => showSection(value, move) });
-  const hero = h('div', { class: 'bots-hero' }, [faceBox, h('div', { class: 'bots-hero-id' }, [nameEl, metaEl, statusEl]), h('div', { class: 'bots-hero-switch rd-arrive', style: '--i:1' }, [sectionSwitch])]);
+  const hero = h('div', { class: 'bots-hero' }, [faceBox, h('div', { class: 'bots-hero-id' }, [nameEl, metaEl, statusEl, fdMode ? fdStatus : null]), h('div', { class: 'bots-hero-switch rd-arrive', style: '--i:1' }, [sectionSwitch])]);
 
   // -- Chat section: a column of threads and the conversation ----------------------------------------------
   const threadEl = h('span', { class: 'bots-head-thread', hidden: true });
@@ -145,7 +152,7 @@ export async function render(container, tabId, options = {}) {
   const chatGrid = h('div', { class: 'bots-chatgrid' }, [convos, convoCard]);
   // 2026-11-17: the conversations are a column that collapses on the snappy spring (they were a popover from a header button). Open by
   // default on a wide window, remembered per device; on a phone they open over the chat and start closed.
-  let convosOpen = phone() ? false : storedConvos() !== '0', convosTimer = 0;
+  let convosOpen = fdMode || phone() ? false : storedConvos() !== '0', convosTimer = 0;
   const setConvos = (open, { focus = false, remember: keep = true } = {}) => {
     clearTimeout(convosTimer);
     convosOpen = open; convoButton.setAttribute('aria-expanded', String(open));
@@ -163,36 +170,46 @@ export async function render(container, tabId, options = {}) {
   };
   convos.hidden = !convosOpen; convos.inert = !convosOpen; chatGrid.classList.toggle('is-collapsed', !convosOpen);
   convoButton.addEventListener('click', () => { const open = !convosOpen; setConvos(open, { focus: open }); if (!open) convoButton.focus(); });
+  // Escape belongs to whatever is on top: an open panel, dialog, menu, sheet or drawer takes it first. The page takes it only when the column is
+  // open and focus is inside the page itself (not the panel beside it).
   const onKey = event => {
     if (event.key !== 'Escape' || !convosOpen || event.defaultPrevented) return;
-    // The column is part of the page: Escape closes it only from inside it, or when it is a sheet over the chat (a phone).
-    if (!(convos.contains(document.activeElement) || (phone() && sectionNow === 'chat'))) return;
+    if (document.querySelector('#bots-panel, .bots-menu, dialog[open], .modal-panel, .bots-side-sheet, .bots-attn:not([hidden])')) return;
+    if (!main.contains(document.activeElement) || !(convos.contains(document.activeElement) || (phone() && sectionNow === 'chat'))) return;
     event.preventDefault(); setConvos(false); convoButton.focus();
   };
+  // The column's state follows the window: a phone closes it (it would be a sheet over the chat), a wide window brings back what was chosen.
+  const narrow = typeof matchMedia === 'function' ? matchMedia('(max-width: 768px)') : null;
+  const onNarrow = () => { if (!fdMode) setConvos(narrow.matches ? false : storedConvos() !== '0', { remember: false }); };
+  narrow?.addEventListener?.('change', onNarrow);
+  offs.push(() => narrow?.removeEventListener?.('change', onNarrow));
   const onPointer = event => { if (phone() && convosOpen && !convos.contains(event.target) && !convoButton.contains(event.target)) setConvos(false, { remember: false }); };
   document.addEventListener('keydown', onKey);
   document.addEventListener('pointerdown', onPointer, true);
   offs.push(() => { clearTimeout(convosTimer); document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onPointer, true); });
 
   // -- The four sections ----------------------------------------------------------------------------------
-  const secNodes = Object.fromEntries(SECTIONS.map(id => [id, h('section', { id: `bots-sec-${id}`, class: `bots-sec bots-sec-${id}`, role: 'tabpanel', 'aria-labelledby': `bots-sec-tab-${id}`, 'data-sec': id })]));
-  secNodes.chat.append(chatGrid);
+  const secNodes = Object.fromEntries(SECTIONS_NOW.map(id => [id, h('section', { id: `bots-sec-${id}`, class: `bots-sec bots-sec-${id}`, role: 'tabpanel', 'aria-labelledby': `bots-sec-tab-${id}`, 'data-sec': id })]));
+  if (fdMode) {
+    // Chat, Tasks and Make are pages of the front desk's one surface: one node holds it, the front desk shows the page asked for, and its own
+    // panels carry the ids and labels the switch points at (botsFrontDesk.js, embedded).
+    const fdNode = h('section', { id: 'bots-sec-fd', class: 'bots-sec bots-sec-chat bots-sec-fd', 'data-sec': 'chat' }, [chatHost]);
+    for (const id of FD_TABS) secNodes[id] = fdNode;
+  } else secNodes.chat.append(chatGrid);
   // No entrance on the wrapper: the chat inside it is measured by the call pill and the composer, and the cards in the other sections rise on their own.
-  const secWrap = h('div', { class: 'bots-secwrap' }, SECTIONS.map(id => secNodes[id]));
+  const secWrap = h('div', { class: 'bots-secwrap' }, [...new Set(SECTIONS_NOW.map(id => secNodes[id]))]);
   const page = h('div', { class: 'bots-page' }, [topbar, hero, secWrap]);
   const main = h('div', { class: 'bots-shell-main' }, [page]);
-  // The front desk brings its own header (botsFrontDesk.js), so the bot's page steps aside for it.
   const shell = h('div', { class: agent.builtin === 'front_desk' ? 'bots-shell is-frontdesk' : 'bots-shell', 'data-agent-id': agent.id, 'data-bot-name': agent.name, 'data-section': 'chat' }, [main]);
   withBotColor(shell, agent.color);
   container.replaceChildren(shell);
   document.documentElement.dataset.botsAgent = agent.id;
   document.dispatchEvent(new CustomEvent('kairos:bots-selected', { detail: { agentId: agent.id } }));
-  const mounted = {};
-  for (const id of SECTIONS) { if (id !== 'chat') { secNodes[id].inert = true; } }
+  for (const id of SECTIONS_NOW) if (secNodes[id] !== secNodes.chat) secNodes[id].inert = true;
   secNodes.chat.classList.add('is-on');
 
   const mountSection = async id => {
-    if (mounted[id] || disposed) return;
+    if (mounted[id] || disposed || FD_TABS.includes(id) && fdMode) return;
     if (id === 'inbox') {
       const { mountInbox } = await import('../botsPageInbox.js');
       if (disposed || mounted.inbox) return;
@@ -205,16 +222,19 @@ export async function render(container, tabId, options = {}) {
     } else if (id === 'access') {
       const { mountAccess } = await import('../botsPageAccess.js');
       if (disposed || mounted.access) return;
-      mounted.access = mountAccess(secNodes.access, { agent: () => agent, onChanged: () => { document.dispatchEvent(new CustomEvent('jarvis:agents-changed', { detail: { agentId: agent.id, source: 'access' } })); readApproval(); reread(); } });
+      mounted.access = mountAccess(secNodes.access, { agent: () => agent, threadId: () => currentId, onChanged: () => { document.dispatchEvent(new CustomEvent('jarvis:agents-changed', { detail: { agentId: agent.id, source: 'access' } })); readApproval(); reread(); } });
     }
   };
   // Move to a section. The incoming one slides 40px in from the side you moved toward and fades; the outgoing one goes the other way.
   function showSection(next, move = null) {
     if (next === sectionNow || !secNodes[next]) { if (next !== sectionNow) sectionSwitch.select(sectionNow); return; }
-    const dir = (move ? move.to >= move.from : SECTIONS.indexOf(next) >= SECTIONS.indexOf(sectionNow)) ? 1 : -1;
+    const dir = (move ? move.to >= move.from : SECTIONS_NOW.indexOf(next) >= SECTIONS_NOW.indexOf(sectionNow)) ? 1 : -1;
     const from = secNodes[sectionNow], to = secNodes[next];
-    from.style.setProperty('--from', `${-dir * 40}px`); from.classList.remove('is-on'); from.inert = true;
-    to.style.setProperty('--from', `${dir * 40}px`); to.classList.remove('is-on'); void to.offsetWidth; to.classList.add('is-on'); to.inert = false;
+    if (from !== to) {
+      from.style.setProperty('--from', `${-dir * 40}px`); from.classList.remove('is-on'); from.inert = true;
+      to.style.setProperty('--from', `${dir * 40}px`); to.classList.remove('is-on'); void to.offsetWidth; to.classList.add('is-on'); to.inert = false;
+    }
+    if (fdMode && FD_TABS.includes(next)) { fdTab = next; chat?.selectTab?.(next); }
     sectionNow = next; shell.dataset.section = next;
     sectionSwitch.select(next);
     mountSection(next);
@@ -236,7 +256,9 @@ export async function render(container, tabId, options = {}) {
     statusEl.replaceChildren(h('span', { class: `rd-pulse-dot${line.state === 'needs_you' ? ' is-needs' : line.state === 'working' ? ' is-working' : line.state === 'off' ? '' : ' is-online'}`, 'aria-hidden': 'true' }), h('span', { text: line.text }));
     statusEl.dataset.state = line.state;
     if (next !== kipState) {
-      const before = kipState; kipState = next; kip?.setState?.(next);
+      const before = kipState; kipState = next;
+      if (fdMode) return;  // the front desk sets its own face (botsFrontDesk.js kipState)
+      kip?.setState?.(next);
       if (before && BEATS[next]) kip?.beat?.(BEATS[next]);
       else if (before === 'thinking' && next === 'idle') kip?.beat?.('success');
     }
@@ -307,8 +329,13 @@ export async function render(container, tabId, options = {}) {
   offs.push(onBotPanelChange(paintPanel)); paintPanel(botPanelState());
 
   // -- The conversation ----------------------------------------------------------------
-  let chat = null, opening = 0;
-  const closeChat = () => { chat?.dispose(); chat = null; callButton.disabled = true; if (active?.owner === shell) active = null; };
+  function closeChat() { chat?.dispose(); chat = null; setCall(); if (active?.owner === shell) active = null; }
+  // Call is live only when the chat can start one; otherwise it says why on hover (a read-only chat, a call already running, the front desk's own page).
+  function setCall() {
+    const can = !!chat && typeof chat.openCall === 'function' && (typeof chat.canCall !== 'function' || chat.canCall());
+    callButton.disabled = !can;
+    callButton.title = can ? 'Call' : !chat ? 'Call is unavailable while the conversation loads' : 'A call cannot start here right now. Another call may be live, or this conversation is read only.';
+  }
   async function openThread(id, { landOn = '' } = {}) {
     const mine = ++opening;
     if (phone()) setConvos(false, { remember: false });
@@ -316,13 +343,15 @@ export async function render(container, tabId, options = {}) {
     currentId = id; rememberThread(agent.id, id);
     paintConvos(); paintTitle(); paintState();
     // The front desk (Phase 5) has its own page around the conversation: Chat, Tasks and Make tabs.
-    const next = agent.builtin === 'front_desk'
-      ? (await import('../botsFrontDesk.js')).mountFrontDesk(chatHost, { agent, sessionId: id, onThreadChanged: () => { readThreads(); } })
+    const next = fdMode
+      ? (await import('../botsFrontDesk.js')).mountFrontDesk(chatHost, { agent, sessionId: id, embedded: true, tab: fdTab, slots: { status: fdStatus },
+        kip: { setState: value => kip?.setState?.(value), beat: name => kip?.beat?.(name) }, onTasksBadge: n => sectionSwitch.setBadge('tasks', n),
+        onThreadChanged: () => { readThreads(); } })
       : await mountBotsChat(chatHost, { agent, sessionId: id, initialMessage: landOn, onRetry: () => openThread(id),
         onThreadChanged: () => { readThreads(); }, mentions: () => visibleBots(knownBots).filter(bot => bot.id !== agent.id) });
     if (disposed || mine !== opening || !shell.isConnected) { next.dispose(); return; }
     chat = next;
-    callButton.disabled = typeof next.openCall !== 'function';
+    setCall();
     const none = () => {};
     active = { owner: shell, jumpToMessage: next.jumpToMessage || none, insert: next.insert || none, focus: next.focus || none, sessionId: () => id };
     paintState();
@@ -375,8 +404,21 @@ export async function render(container, tabId, options = {}) {
   const pickThread = wanted => [wanted, lastThread(agent.id), mainId, threads[0]?.id].find(id => id && threads.some(item => item.id === id)) || '';
   let knownBots = [];
   api('/api/agents').then(list => { knownBots = Array.isArray(list) ? list : []; }).catch(() => {});
+  // Registered now, not at the end: leaving during the first read (a quick second click on the rail) must still dispose the Inbox poll, the
+  // listeners and the timers.
+  function cleanup() {
+    if (disposed) return;
+    disposed = true;
+    for (const off of offs) off();
+    for (const piece of Object.values(mounted)) piece?.dispose?.();
+    closeBotSettings({ restoreFocus: false });
+    opening++; closeChat();
+    if (document.documentElement.dataset.botsAgent === agent.id) delete document.documentElement.dataset.botsAgent;
+    document.dispatchEvent(new CustomEvent('kairos:bots-selected', { detail: { agentId: '' } }));
+  }
+  options.registerCleanup?.(cleanup);
   await readThreads();
-  if (disposed || !shell.isConnected) return undefined;
+  if (disposed || !shell.isConnected) { cleanup(); return undefined; }
   // The face arrives from the card or row that was pressed (botsFaceZoom.js); with reduced motion it fades in.
   requestAnimationFrame(() => { if (!disposed && shell.isConnected) playFaceZoom(agent.id, faceBox); });
   const first = pickThread(options.sessionId || '');
@@ -388,13 +430,5 @@ export async function render(container, tabId, options = {}) {
     openBotSettings(agent.id, { section: typeof options.panel === 'string' ? options.panel : '', page: options.panelPage || '', card: options.panelCard || '', opener: moreButton });
   }
 
-  return () => {
-    disposed = true;
-    for (const off of offs) off();
-    for (const piece of Object.values(mounted)) piece?.dispose?.();
-    closeBotSettings({ restoreFocus: false });
-    opening++; closeChat();
-    if (document.documentElement.dataset.botsAgent === agent.id) delete document.documentElement.dataset.botsAgent;
-    document.dispatchEvent(new CustomEvent('kairos:bots-selected', { detail: { agentId: '' } }));
-  };
+  return cleanup;
 }
