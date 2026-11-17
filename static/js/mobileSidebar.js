@@ -37,9 +37,9 @@ const GLYPHS = {
   write: glyph('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>'),
 };
 const mode = () => document.documentElement.dataset.appMode || 'kairos';
-// Forge and Bots are admin-only; the sidebar's own mode switch exists only for an admin.
-// The desktop app keeps its modes in the title bar (app.js), the web client in the sidebar switch.
-const hasMode = id => !!document.querySelector(`#forge-mode-switch [data-mode="${id}"], #titlebar-modes [data-mode="${id}"]`);
+// Forge needs machine access (Bots is for every account); the apps this person may use are listed on the page's root by app.js
+// (data-app-modes), since the logo's app switcher builds its menu only when it opens (2026-11-17).
+const hasMode = id => (document.documentElement.dataset.appModes || '').split(' ').includes(id);
 const ROWS = [
   { id: 'home', label: 'Home', badge: 'activity', open: () => go('home') },
   { id: 'chats', label: 'Chats', open: () => {

@@ -181,15 +181,25 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   assert.equal(await js("document.querySelector('.appearance-preview-copy strong').textContent"), 'Not more time. The right time.');
   await js("document.querySelector('[data-mode=color]').click()");
   await set({ mode: 'color', color: '#23302e' });
-  assert.equal(await js("getComputedStyle(document.querySelector('#sidebar')).backgroundColor"), 'rgb(29, 39, 38)');
+  // 2026-11-17: the sidebar is glass in every look (David's choice), so a Color theme's "slightly darker" shade is the
+  // glass colour (62% over a blur) instead of a solid fill; the derived shade itself is still checked.
+  assert.equal(await js("getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim()"), 'rgb(29, 39, 38)');
+  assert.ok(await js("getComputedStyle(document.querySelector('#sidebar')).backdropFilter.includes('blur') && getComputedStyle(document.querySelector('#sidebar')).backgroundColor !== 'rgb(29, 39, 38)'"), 'the Color sidebar is glass');
   // Light colors switch foregrounds, including the independently darker rail.
   await set({ color: '#e6dfd1' });
+  await new Promise(r => setTimeout(r, 450));  // the sidebar's rows fade their colour (.18s); measure once they have settled
   const contrast = await js(`(() => {
-    const c = getComputedStyle(document.querySelector('#sidebar'));
+    const c = getComputedStyle(document.querySelector('#sidebar')), root = getComputedStyle(document.documentElement);
     const l = s => s.match(/[0-9.]+/g).slice(0,3).map(Number).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
-    const a=l(c.backgroundColor), b=l(c.color); return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+    // The glass colour is the derived sidebar shade; contrast is measured against it, for the text, the dim and the faint ink.
+    // The Color sidebar shows 62% of its shade over the base, so measure against that composite.
+    const P = t => t.match(/[0-9.]+/g).slice(0,3).map(Number), sb = P(root.getPropertyValue('--sidebar-bg')), base = P(root.getPropertyValue('--bg'));
+    const shown = sb.map((v, i) => .62 * v + .38 * base[i]);
+    const bg = l('rgb(' + shown.join(',') + ')'), ratio = s => { const x = l(s); return (Math.max(bg,x)+.05)/(Math.min(bg,x)+.05); };
+    const dim = document.querySelector('#sidebar .rd-primary .nav-item'), faint = document.querySelector('#sidebar .nav-group-label');
+    return Math.min(ratio(c.color), ratio(getComputedStyle(dim).color), ratio(getComputedStyle(faint).color));
   })()`);
-  assert.ok(contrast >= 4.5, 'Light sidebar text stays readable');
+  assert.ok(contrast >= 4.5, 'Light sidebar text stays readable: ' + contrast);
   await capture('appearance-light');
 
   // Custom halftone pictures (Build spec, 2026-10-08): Home, New chat

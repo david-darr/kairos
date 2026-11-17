@@ -67,8 +67,8 @@ module.exports = async ({ js, waitFor, navigate, capture, win, demoState, base, 
       await js("document.querySelector('#bots-panel .bots-panel-close').click()");
       await waitFor("!document.querySelector('#bots-panel')");
       await navigate('botsHome');
-      await waitFor("!!document.querySelector('.bots-home-actions .bots-btn.primary')");
-      await js("document.querySelector('.bots-home-actions .bots-btn.primary').click()");
+      await waitFor("!!document.querySelector('.bots-new-card')");
+      await js("document.querySelector('.bots-new-card').click()");
       await waitFor("!!document.querySelector('.panel-dialog.bots-create-dialog')");
       await check('.bots-create-dialog', '.bots-create-dialog .modal-header', dark);
       await capture(`bots-${name}-create`);
@@ -84,8 +84,8 @@ module.exports = async ({ js, waitFor, navigate, capture, win, demoState, base, 
     assert.deepEqual(await js(moving('#bots-panel')), [], 'the panel has no reduced-motion animation');
     await js("document.querySelector('#bots-panel .bots-panel-close').click()");
     await navigate('botsHome');
-    await waitFor("!!document.querySelector('.bots-home-actions .bots-btn.primary')");
-    await js("document.querySelector('.bots-home-actions .bots-btn.primary').click()");
+    await waitFor("!!document.querySelector('.bots-new-card')");
+    await js("document.querySelector('.bots-new-card').click()");
     await waitFor("!!document.querySelector('.panel-dialog.bots-create-dialog')");
     await delay(300);
     assert.deepEqual(await js(moving('.bots-create-dialog')), [], 'the creation dialog has no reduced-motion animation');

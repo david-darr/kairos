@@ -31,8 +31,9 @@ const DEFAULT_GROUPS = {
   intelligence: ["tool-store", "cookbook"],
 };
 // The desktop sidebar's pinned strip (desktop redesign, 2026-10-28): tab
-// icons under Search, chosen in Settings > Layout or the strip's Edit.
-export const DEFAULT_PINS = ["notes", "library", "calendar", "email", "tasks"];
+// icons under Search, chosen in Settings > Layout or the strip's Edit. Bots leads (2026-11-17, the redesign
+// mock): Bots is a mode of Kairos, entered from its pinned tile (app.js adds the tab to the desktop sidebar).
+export const DEFAULT_PINS = ["botsHome", "notes", "library", "calendar", "email", "tasks"];
 const defaults = () => ({
   groups: structuredClone(DEFAULT_GROUPS), hiddenTabs: [], pinned: DEFAULT_PINS.slice(),
   home: HOME_SECTIONS.map((s) => s.id), hiddenHome: ["needs", "working"],
@@ -53,7 +54,16 @@ function normalize(raw = {}) {
   value.hiddenTabs = ids(raw.hiddenTabs).filter((tab) => tab !== ALWAYS_SHOWN);
   // Home is a fixed row above the strip, so it is never pinned. A layout saved
   // before pins existed gets the default strip.
-  if (Array.isArray(raw.pinned)) value.pinned = ids(raw.pinned).filter((tab) => tab !== ALWAYS_SHOWN).slice(0, 18);
+  if (Array.isArray(raw.pinned)) {
+    let list = ids(raw.pinned).filter((tab) => tab !== ALWAYS_SHOWN);
+    // Over the cap, pins that are kept but cannot be shown (a tab no longer installed) go first, never a newly added one.
+    if (list.length > 18 && known.length) {
+      const here = new Set([...known.map((t) => t.id), "botsHome"]);
+      let over = list.length - 18;
+      list = list.filter((id) => !(over > 0 && !here.has(id) && over--));
+    }
+    value.pinned = list.slice(0, 18);
+  }
   const homeIds = HOME_SECTIONS.map((s) => s.id);
   const order = ids(raw.home, Infinity).filter((id) => homeIds.includes(id) || tabCardId(id));
   value.home = [...order, ...homeIds.filter((id) => !order.includes(id))];

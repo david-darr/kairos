@@ -39,7 +39,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
     // 1. Both entry points open one dialog. An untouched dialog closes on Escape and writes nothing.
     await setAdvanced(false);
     let mark = writes.length;
-    await click('.bots-home-actions .bots-btn.primary');
+    await click('.bots-new-card');
     await waitFor(`!!document.querySelector('${dialog}.simple')`);
     await capture?.('desktop-bots-birth-dialog');
     assert.equal(await js(`document.querySelectorAll('${dialog} .blp-swatch').length`), 6, 'creation leads with the six Kip colours');
@@ -54,7 +54,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
 
     // 2. In Advanced, a typed draft asks before Escape can discard it; Keep editing keeps it; phone fills the screen.
     await setAdvanced(true);
-    await click('.bots-home-actions .bots-btn.primary');
+    await click('.bots-new-card');
     await waitFor(`!!document.querySelector('${dialog}.advanced .bots-start-list')`);
     assert.ok(await js(`document.querySelectorAll('${dialog} .bots-text-row, ${dialog} .bots-card-body > *').length >= 8`), 'Advanced creation uses the Bots rows');
     await fill(`${dialog} input[aria-label=Name]`, 'Temporary');
@@ -76,7 +76,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
     assert.equal(creates(mark).length, 0, 'a discarded draft creates nothing');
 
     // 3. A name gates creation; a starting role fills editable fields; the exact connection, version, effort and look are saved.
-    await click('.bots-home-actions .bots-btn.primary');
+    await click('.bots-new-card');
     await waitFor(`!!document.querySelector('${dialog}.advanced .bots-start-list')`);
     await fill(`${dialog} input[aria-label=Name]`, '');
     assert.equal(await js(`document.querySelector('${dialog} .bots-btn.primary').disabled`), true, 'no name, no Create');

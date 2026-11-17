@@ -1,20 +1,36 @@
-// The desktop sidebar (desktop redesign, 2026-10-28; canvas boards Main and
-// Rail). Expanded: Home, New chat and Chat history, the pinned strip
-// with Edit, then the running and today's chats. The footer gains All tabs,
-// which lists every shown tab by its Settings > Layout group. Collapsed, the
-// same items are a 56 px icon rail (redesign-sidebar.css). Phones and Forge
-// mode keep app.js's own nav; Forge on a desktop gets only the Search row. Every tab button stays a `.nav-item[data-tab]`,
-// so app.js marks the open tab the same way as before.
-import { api, el } from './api.js';
+// The desktop sidebar (desktop redesign, 2026-10-28; round 2, 2026-11-17: the mock's Personal sidebar, as a
+// glass panel). Expanded: Home, New chat and Chat history in one group with ONE selection capsule that slides
+// between rows on the snappy spring, the pinned grid with Edit (edit mode: tiles wiggle, a - unpins, a tile can
+// be dragged to reorder), then the running and today's chats. The footer holds Search with the collapse button
+// beside it, then All tabs, which lists every shown tab by its Settings > Layout group and, last, the apps
+// (Forge and Browse, with their marks). Collapsed, the same items are a 64 px icon rail (redesign-sidebar.css).
+// Phones keep their own drawer; Forge, Bots and Browse keep their own nav and get only the Search row. Every tab
+// button stays a `.nav-item[data-tab]`, so app.js marks the open tab the same way as before.
+import { api, el, toast } from './api.js';
 import { ICONS } from './icons.js';
 import * as chatStream from './chatStream.js';
+import { getLayout, setPinned } from './layout.js';
+import { appMark, APPS } from './appMarks.js';
 
 let cleanup = () => {};
+let focusEditNext = false;   // after a minus unpins a tile, the rebuild puts focus on Done
+let editingPins = false;   // Edit mode survives the sidebar's rebuilds (a layout change rebuilds it)
+const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function tabButton(item, onClick, extra = '') {
-  const button = el('button', { type: 'button', class: `nav-item ${extra}`.trim(), 'data-tab': item.id, 'aria-label': item.label });
+  const button = el('button', { type: 'button', class: `nav-item rd-press ${extra}`.trim(), 'data-tab': item.id, 'aria-label': item.label });
   button.innerHTML = `${item.svg}<span></span>`;
   button.querySelector('span').textContent = item.label;
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+// An All tabs tile: its icon in a box above its name. `<i>` holds the icon so every `.nav-item > span` is a label.
+function tileButton(item, onClick) {
+  const button = el('button', { type: 'button', class: 'nav-item rd-press rd-atile', 'data-tab': item.id, 'aria-label': item.label });
+  const box = el('i', { class: 'rd-atile-ico', 'aria-hidden': 'true' });
+  if (item.mark) box.append(appMark(item.mark, 34, { live: true })); else box.innerHTML = item.svg;
+  button.append(box, el('span', { text: item.label }));
   button.addEventListener('click', onClick);
   return button;
 }
@@ -33,7 +49,7 @@ export function mountSearchRow(openSearch) {
 }
 
 function actionButton(icon, label, cls, onClick) {
-  const button = el('button', { type: 'button', class: `nav-item rd-nav-action ${cls}`, 'aria-label': label });
+  const button = el('button', { type: 'button', class: `nav-item rd-nav-action rd-press ${cls}`, 'aria-label': label });
   button.innerHTML = `${icon}<span></span>`;
   button.querySelector('span').textContent = label;
   button.addEventListener('click', onClick);
@@ -43,17 +59,16 @@ function actionButton(icon, label, cls, onClick) {
 // A chat that belongs to Forge (the list's is_forge, or a session's forge record) carries a Forge
 // mark wherever chats are listed, and opens in Forge (David, 2026-10-28).
 export const isForgeChat = session => !!(session?.is_forge || session?.forge);
-export const FORGE_MARK = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h11l-2 4H6z"/><path d="M15 9h3a2 2 0 0 1 0 4h-1"/><path d="M9 13v5M7 18h6"/></svg>';
 export function forgeTag() {
-  const tag = el('span', { class: 'rd-forge-tag', title: 'A Forge chat' }, [el('span', { text: 'Forge' })]);
-  tag.insertAdjacentHTML('afterbegin', FORGE_MARK);
-  return tag;
+  return el('span', { class: 'rd-forge-tag', title: 'A Forge chat' }, [el('span', { text: 'Forge' })]);
 }
 
 const sameDay = (seconds, now = new Date()) => {
   const date = new Date(seconds * 1000);
   return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
 };
+
+const MINUS = '<svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 12h12"/></svg>';
 
 /**
  * Build the desktop sidebar into #nav and the footer.
@@ -62,14 +77,18 @@ const sameDay = (seconds, now = new Date()) => {
  * @param {Map} o.items                  every known tab: id -> {id, label, svg}
  * @param {Array} o.groups               layout.js sidebarLayout() groups (hidden tabs left out)
  * @param {string[]} o.pinned            pinned tab ids, in order
+ * @param {string[]} [o.apps]            the apps beyond Kairos this person may open ('forge', 'browse'), for All tabs
+ * @param {(mode: string) => void} [o.openApp]
  * @param {(id: string, options?: object) => void} o.switchTab
  * @param {() => void} o.openSearch
  * @param {() => void} o.openHistory
- * @param {() => void} o.editPins
+ * @param {() => void} o.editPins        opens Settings > Layout
  */
-export function renderDesktopNav({ nav, items, groups, pinned, switchTab, openSearch, openHistory, editPins }) {
+export function renderDesktopNav({ nav, items, groups, pinned, apps = [], openApp = () => {}, switchTab, openSearch, openHistory, editPins }) {
   // A rebuild (layout change, resize across the desktop width) keeps keyboard focus on the same tab.
   const focusedTab = document.activeElement?.closest?.('#sidebar .nav-item[data-tab]')?.dataset.tab;
+  const focusedEdit = document.activeElement?.classList?.contains('rd-pins-edit') || focusEditNext;
+  focusEditNext = false;
   cleanup();
   const sidebar = document.getElementById('sidebar');
   const go = id => () => switchTab(id);
@@ -79,21 +98,104 @@ export function renderDesktopNav({ nav, items, groups, pinned, switchTab, openSe
     if (own && document.documentElement.dataset.view === 'chat') own.click(); else switchTab('chat');
   };
   const home = items.get('home');
-  const primary = el('div', { id: 'rd-primary', class: 'rd-primary', role: 'group', 'aria-label': 'Main actions' }, [
-    tabButton(home, go('home')),
-    actionButton(ICONS.plus, 'New chat', 'rd-new-chat', newChat),
-    actionButton(ICONS.chats, 'Chat history', 'rd-history-trigger', openHistory),
-  ]);
+  const history = actionButton(ICONS.chats, 'Chat history', 'rd-history-trigger', openHistory);
+  history.setAttribute('aria-haspopup', 'dialog'); history.setAttribute('aria-expanded', 'false');
+  const cap = el('span', { class: 'rd-nav-cap', 'aria-hidden': 'true' });
+  const fresh = actionButton(ICONS.plus, 'New chat', 'rd-new-chat', newChat);
+  const primary = el('div', { id: 'rd-primary', class: 'rd-primary', role: 'group', 'aria-label': 'Main actions' }, [cap, tabButton(home, go('home')), fresh, history]);
   document.getElementById('rd-primary')?.remove();
   const removeSearchRow = mountSearchRow(openSearch);
   // Before the Updates row (redesignShell.js), which sits just above #nav.
   (document.getElementById('rd-jump') || nav).before(primary);
 
-  const edit = el('button', { type: 'button', class: 'rd-pins-edit', text: 'Edit', 'aria-label': 'Edit pinned tabs', onclick: editPins });
-  const grid = el('div', { class: 'rd-pin-grid', role: 'group', 'aria-label': 'Pinned tabs' },
-    pinned.map(id => tabButton(items.get(id), go(id), 'rd-pin')));
+  // The one selection capsule: it sits under Home while Home is open and under New chat on a fresh chat, and
+  // slides between them on the snappy spring. No capsule when neither is the open screen.
+  let capReady = false;
+  const placeCap = () => {
+    const target = primary.querySelector('.nav-item.active[data-tab="home"]') || primary.querySelector('.rd-new-chat.is-selected');
+    if (!target) { cap.style.opacity = '0'; return; }
+    cap.style.height = `${target.offsetHeight}px`;
+    cap.style.transform = `translateY(${target.offsetTop}px)`;
+    cap.style.opacity = '1';
+    if (!capReady) requestAnimationFrame(() => { capReady = true; cap.classList.add('is-ready'); });
+  };
+  const syncFresh = () => {
+    const chatOpen = document.documentElement.dataset.view === 'chat' && !document.querySelector('#chat-messages')?.dataset.sessionId;
+    fresh.classList.toggle('is-selected', chatOpen);
+    if (chatOpen) fresh.setAttribute('aria-current', 'page'); else fresh.removeAttribute('aria-current');
+    placeCap();
+  };
+  const watchPrimary = new MutationObserver(placeCap);
+  watchPrimary.observe(primary, { attributes: true, attributeFilter: ['class'], subtree: true });
+  const watchPage = new MutationObserver(syncFresh);
+  watchPage.observe(document.documentElement, { attributes: true, attributeFilter: ['data-view'] });
+  const content = document.getElementById('content');
+  if (content) watchPage.observe(content, { attributes: true, attributeFilter: ['data-session-id'], subtree: true });
+  document.addEventListener('kairos:chat-session', syncFresh);
+  const onHistory = event => {
+    const on = !!event.detail?.open;
+    history.setAttribute('aria-expanded', String(on)); history.classList.toggle('is-open', on);
+  };
+  document.addEventListener('kairos:chat-history', onHistory);
+  onHistory({ detail: { open: document.documentElement.classList.contains('rd-history-docked') } });
+  requestAnimationFrame(syncFresh);
+
+  // -- Pinned: the grid, and Edit mode ---------------------------------------------------------------
+  const edit = el('button', { type: 'button', class: 'rd-pins-edit rd-press', text: 'Edit', 'aria-label': 'Edit pinned tabs', 'aria-pressed': 'false' });
+  const grid = el('div', { class: 'rd-pin-grid', role: 'group', 'aria-label': 'Pinned tabs' });
+  const more = el('button', { type: 'button', class: 'rd-pins-more', text: 'Add or arrange in Settings', onclick: editPins });
   const pins = el('section', { class: 'rd-pins' }, [
-    el('div', { class: 'rd-nav-section-head' }, [el('span', { class: 'nav-group-label', text: 'Pinned' }), edit]), grid]);
+    el('div', { class: 'rd-nav-section-head' }, [el('span', { class: 'nav-group-label', text: 'Pinned' }), edit]), grid, more]);
+  // Pins hidden in Settings > Layout stay saved; the strip only reorders and removes what it shows.
+  const savePins = visible => setPinned([...visible, ...getLayout().pinned.filter(id => !visible.includes(id))]);
+  const move = (id, by) => {
+    const list = pinned.slice(), at = list.indexOf(id), to = at + by;
+    if (at < 0 || to < 0 || to >= list.length) return;
+    list.splice(to, 0, ...list.splice(at, 1));
+    savePins(list);
+  };
+  const drawPins = () => {
+    pins.classList.toggle('is-editing', editingPins);
+    edit.textContent = editingPins ? 'Done' : 'Edit';
+    edit.setAttribute('aria-pressed', String(editingPins)); edit.setAttribute('aria-label', editingPins ? 'Done editing pinned tabs' : 'Edit pinned tabs');
+    more.hidden = !editingPins;
+    grid.replaceChildren(...pinned.map(id => {
+      const open = go(id);
+      const tile = tabButton(items.get(id), event => { if (editingPins) { event.preventDefault(); toast('Drag to reorder, or tap the minus to unpin'); return; } open(); }, 'rd-pin');
+      const cell = el('div', { class: 'rd-pin-cell', 'data-pin': id });
+      cell.append(tile);
+      if (editingPins) {
+        // Edit mode: a - unpins, the tile can be dragged to a new place, Alt+Arrow moves it from the keyboard.
+        const label = items.get(id).label;
+        const minus = el('button', { type: 'button', class: 'rd-pin-x', 'aria-label': `Unpin ${label}`, onclick: () => { focusEditNext = true; setPinned(getLayout().pinned.filter(p => p !== id)); } });
+        minus.innerHTML = MINUS;
+        cell.append(minus);
+        cell.draggable = true;
+        tile.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight');
+        tile.setAttribute('aria-description', 'Drag to reorder, or Alt and the arrow keys');
+        cell.addEventListener('dragstart', event => { event.dataTransfer.setData('text/x-kairos-pin', id); event.dataTransfer.effectAllowed = 'move'; cell.classList.add('is-dragging'); });
+        cell.addEventListener('dragend', () => cell.classList.remove('is-dragging'));
+        cell.addEventListener('dragover', event => { if (event.dataTransfer.types.includes('text/x-kairos-pin')) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } });
+        cell.addEventListener('drop', event => {
+          const from = event.dataTransfer.getData('text/x-kairos-pin');
+          if (!from || from === id) return;
+          event.preventDefault();
+          const list = pinned.filter(p => p !== from); list.splice(list.indexOf(id) + (pinned.indexOf(from) < pinned.indexOf(id) ? 1 : 0), 0, from);
+          savePins(list);
+        });
+        tile.addEventListener('keydown', event => {
+          if (!event.altKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+          event.preventDefault(); move(id, event.key === 'ArrowLeft' ? -1 : 1);
+        });
+      }
+      return cell;
+    }));
+  };
+  edit.addEventListener('click', () => { editingPins = !editingPins; drawPins(); });
+  // The rail hides Edit and Done, so collapsing leaves edit mode instead of leaving the pins stuck wiggling.
+  const watchRail = new MutationObserver(() => { if (editingPins && document.documentElement.classList.contains('sidebar-collapsed')) { editingPins = false; drawPins(); } });
+  watchRail.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  drawPins();
 
   const activeList = el('div', { class: 'rd-chat-list', role: 'list' });
   const todayList = el('div', { class: 'rd-chat-list', role: 'list' });
@@ -102,12 +204,12 @@ export function renderDesktopNav({ nav, items, groups, pinned, switchTab, openSe
   nav.replaceChildren(pins, activeSection, todaySection);
   if (focusedTab && (!document.activeElement || document.activeElement === document.body)) {
     document.querySelector(`#sidebar .nav-item[data-tab="${CSS.escape(focusedTab)}"]`)?.focus({ preventScroll: true });
-  }
+  } else if (focusedEdit && (!document.activeElement || document.activeElement === document.body)) edit.focus({ preventScroll: true });
 
   let sessions = [], disposed = false, timer = null;
   const row = (session, running) => {
     const forge = isForgeChat(session);
-    const button = el('button', { type: 'button', class: `rd-chat-row${forge ? ' is-forge' : ''}`, role: 'listitem', 'data-session-id': session.id, title: session.title,
+    const button = el('button', { type: 'button', class: `rd-chat-row rd-press rd-press-row${forge ? ' is-forge' : ''}`, role: 'listitem', 'data-session-id': session.id, title: session.title,
       'aria-label': `${session.title}${forge ? ', Forge' : ''}${running ? ', working' : ''}`,
       onclick: () => switchTab(forge ? 'forgeSession' : 'chat', { sessionId: session.id }) }, [
       el('span', { class: `rd-chat-dot${running ? ' is-running' : ''}`, 'aria-hidden': 'true' }),
@@ -142,30 +244,47 @@ export function renderDesktopNav({ nav, items, groups, pinned, switchTab, openSe
   document.addEventListener('kairos:chat-session', onChats);
   load();
 
-  // All tabs: every shown tab, by group, in a popover above the footer.
+  // -- All tabs: every shown tab, by group, then the apps, in a glass panel that grows from the button's corner
+  // (scale .9 to 1 on the bouncy spring, tiles arriving 25 ms apart). Beside the sidebar, or beside the rail.
   const allPanel = el('div', { id: 'rd-all-tabs', class: 'rd-all-tabs', role: 'dialog', 'aria-label': 'All tabs', hidden: true });
+  let tileNumber = 0;
+  const tile = (item, onClick) => { const node = tileButton(item, onClick); node.style.setProperty('--i', String(tileNumber++)); return node; };
   for (const group of groups) {
     if (!group.ids.length) continue;
     allPanel.append(el('span', { class: 'nav-group-label', text: group.label || 'Kairos' }),
-      el('div', { class: 'rd-all-tabs-grid' }, group.ids.map(id => tabButton(items.get(id), () => { closeAll(); switchTab(id); }))));
+      el('div', { class: 'rd-all-tabs-grid' }, group.ids.map(id => tile(items.get(id), () => { closeAll(); switchTab(id); }))));
   }
-  const allButton = el('button', { type: 'button', id: 'rd-all-tabs-btn', class: 'nav-item rd-nav-action rd-all-tabs-btn',
+  if (apps.length) {
+    allPanel.append(el('span', { class: 'nav-group-label', text: 'Apps' }),
+      el('div', { class: 'rd-all-tabs-grid' }, apps.map(mode => tile({ id: `app-${mode}`, label: APPS[mode].label, mark: mode }, () => { closeAll(); openApp(mode); }))));
+  }
+  const allButton = el('button', { type: 'button', id: 'rd-all-tabs-btn', class: 'nav-item rd-nav-action rd-press rd-all-tabs-btn',
     'aria-label': 'All tabs', 'aria-expanded': 'false', 'aria-controls': 'rd-all-tabs' });
-  allButton.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><rect x="14" y="14" width="6" height="6"/></svg><span>All tabs</span>`;
+  allButton.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg><span>All tabs</span>`;
+  // The panel's left edge follows the sidebar's own width in CSS (so it moves with the rail on the snappy
+  // spring); only its height, which depends on where the button is, is measured here.
   const place = () => {
-    const box = allButton.getBoundingClientRect(), side = sidebar.getBoundingClientRect();
-    allPanel.style.left = `${side.right + 8}px`;
+    const box = allButton.getBoundingClientRect();
     allPanel.style.bottom = `${Math.max(8, innerHeight - box.bottom)}px`;
   };
-  const openAll = () => { allPanel.hidden = false; allButton.setAttribute('aria-expanded', 'true'); place(); allPanel.querySelector('.nav-item')?.focus(); };
+  let hideTimer = null;
+  const openAll = () => {
+    clearTimeout(hideTimer);
+    allPanel.hidden = false; allButton.setAttribute('aria-expanded', 'true'); place();
+    void allPanel.offsetWidth;                  // commit the closed state, so opening transitions
+    allPanel.classList.add('is-on');
+    allPanel.querySelector('.nav-item')?.focus();
+  };
   function closeAll(restore = false) {
     if (allPanel.hidden) return;
-    allPanel.hidden = true; allButton.setAttribute('aria-expanded', 'false');
+    allPanel.classList.remove('is-on'); allButton.setAttribute('aria-expanded', 'false');
+    clearTimeout(hideTimer);
+    if (reduced()) allPanel.hidden = true; else hideTimer = setTimeout(() => { allPanel.hidden = true; }, 200);
     if (restore) allButton.focus();
   }
-  allButton.addEventListener('click', event => { event.stopPropagation(); allPanel.hidden ? openAll() : closeAll(); });
-  const outside = event => { if (!allPanel.contains(event.target) && event.target !== allButton) closeAll(); };
-  const onKey = event => { if (event.key === 'Escape' && !allPanel.hidden) { event.preventDefault(); closeAll(true); } };
+  allButton.addEventListener('click', event => { event.stopPropagation(); allPanel.classList.contains('is-on') ? closeAll() : openAll(); });
+  const outside = event => { if (!allPanel.contains(event.target) && !allButton.contains(event.target)) closeAll(); };
+  const onKey = event => { if (event.key === 'Escape' && !allPanel.hidden && allPanel.classList.contains('is-on')) { event.preventDefault(); closeAll(true); } };
   document.addEventListener('click', outside);
   document.addEventListener('keydown', onKey);
   addEventListener('resize', place);
@@ -173,8 +292,10 @@ export function renderDesktopNav({ nav, items, groups, pinned, switchTab, openSe
   document.body.append(allPanel);
 
   cleanup = () => {
-    disposed = true; clearTimeout(timer); unsubscribe();
-    document.removeEventListener('kairos:chat-session', onChats);
+    disposed = true; clearTimeout(timer); clearTimeout(hideTimer); unsubscribe();
+    watchPrimary.disconnect(); watchPage.disconnect(); watchRail.disconnect();
+    document.removeEventListener('kairos:chat-session', onChats); document.removeEventListener('kairos:chat-session', syncFresh);
+    document.removeEventListener('kairos:chat-history', onHistory);
     document.removeEventListener('click', outside); document.removeEventListener('keydown', onKey);
     removeEventListener('resize', place);
     removeSearchRow();

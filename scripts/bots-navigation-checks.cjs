@@ -6,6 +6,7 @@
 // search, section and resize keyboard use, density, and the Preview badge matching appModes.
 // It creates its own bot, threads and folder through the fixture API and removes them in `finally`.
 const assert = require('node:assert/strict');
+const shell = require('./shell-support.cjs');
 const { isolateBotsCheck } = require('./bots-check-support.cjs');
 
 module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, demoState, base }) => {
@@ -73,7 +74,9 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
 
     // -- Preview badge follows appModes (it leaves with the phase's final pass) -----------------------------------------
     const badge = await js("import('/static/js/appModes.js').then(m => m.MODE_BADGES.bots || '')");
-    assert.equal(await js("document.querySelector('#forge-mode-switch [data-mode=bots] small')?.textContent || ''"), badge, 'the switch shows exactly what appModes says');
+    // The tile shows a badge only when appModes has one (none since 2026-11-03), as its aria-label and its text say.
+    assert.equal(await js("(() => { const t = document.querySelector('#nav .rd-pin[data-tab=botsHome]'); return [...t.childNodes].filter(n => n.nodeType === 1 && n.tagName === 'SMALL').map(n => n.textContent).join('') + (t.getAttribute('aria-label').startsWith('Bots') ? '' : 'wrong label'); })()"), badge, 'the Bots tile shows exactly what appModes says');
+    assert.equal(await js("document.querySelector('#rd-all-tabs .nav-item[data-tab=botsHome] span')?.textContent"), 'Bots' + badge, 'and so does its All tabs tile');
 
     // -- Legacy links, desktop ----------------------------------------------------------------------------------------------------
     await navigate('agents');
@@ -285,7 +288,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     await waitFor("document.querySelector('.bots-rail').dataset.density === 'comfortable'");
     assert.equal(await sidebarWidth(), keptWidth);
     // Leaving Bots gives the sidebar its own width back.
-    await js("document.querySelector('#forge-mode-switch [data-mode=kairos]').click()");
+    await js(shell.pickApp('kairos'));
     await waitFor("document.documentElement.dataset.appMode === 'kairos'");
     await waitFor("document.documentElement.style.getPropertyValue('--sidebar-width') === '' && !document.querySelector('.bots-rail')");
 

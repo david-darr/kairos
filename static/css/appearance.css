@@ -217,3 +217,22 @@
 .appearance-art-picker :is(input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .appearance-preview-own { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .appearance-art-options > .meta { font-size: 12px; line-height: 1.6; }
+
+/* Solid chrome (2026-11-17; Settings > Appearance, "No glass, for slower graphics"): one root attribute turns every
+   glass surface solid. The glass tokens (redesign.css) become the solid surface colour and no blur, and any other
+   backdrop blur is switched off, so the sidebar, menus, popouts, pills and the composer read the same, only flat. */
+:root[data-solid-chrome="on"].kairos-redesign {
+  --rd-glass-tint: var(--bg-panel-opaque, var(--rd-surface-solid));
+  --rd-glass-tint-strong: var(--bg-panel-opaque, var(--rd-surface-solid));
+  --rd-glass-blur: none;
+}
+:root[data-solid-chrome="on"] *, :root[data-solid-chrome="on"] *::before, :root[data-solid-chrome="on"] *::after {
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+/* Surfaces that paint their own translucent colour (the Liquid glass and Animated looks, the Updates flyout, the Forge composer,
+   the Tool Store header, Browse's side panel, the Settings window, the stacked chat panes, the Forge sidebar and tabs, the Bots
+   tabs and work sheet) get an opaque colour too (--bg-panel-opaque, which Animated's see-through panel colour never touches). */
+:root[data-solid-chrome="on"] :is(.rd-flyout, .rd-history, .rd-all-tabs, .rd-modepop, .rd-needs, .forge-composer.chat-input-bar, .forge-transcript-composer, .forge-hero-composer,
+  .tool-store-top, .browse-side, .settings-window, .settings-nav, .chat-input-bar, .toast, .palette-panel, .overflow-menu, .model-picker-menu,
+  .chat-stacked-pane, .artifact-panel, .forge-shell-sidebar, .forge-tab-strip, #chat-sessions, .fd-tabs, .bots-work-sheet) { background: var(--bg-panel-opaque, var(--bg-panel-solid)) !important; }
+:root[data-solid-chrome="on"] #sidebar, :root[data-solid-chrome="on"] .titlebar { background: var(--sidebar-bg) !important; }

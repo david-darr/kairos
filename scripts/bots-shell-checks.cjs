@@ -8,6 +8,7 @@
 // the server for a file that may not exist.
 const assert = require('node:assert/strict');
 const { isolateBotsCheck } = require('./bots-check-support.cjs');
+const shell = require('./shell-support.cjs');
 
 module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState, liveChunk, liveFinish, liveRuns, base, overflow }) => {
   const call = (path, method, body) => js(`fetch(${JSON.stringify(path)}, { method: ${JSON.stringify(method)}, headers: { 'Content-Type': 'application/json' },
@@ -34,6 +35,12 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     } });
     return true; })`);
   const open = (id, options = {}) => navigate('botsShell', { agentId: id, ...options });
+  // 2026-11-17: the header pill is gone; the panel opens from the page's More menu (All settings) or an Access row.
+  const moreMenu = async label => {
+    await js("document.querySelector('.bots-hero-more').click()");
+    await waitFor("!!document.querySelector('.bots-menu .bots-menu-row')");
+    await js(`[...document.querySelectorAll('.bots-menu .bots-menu-row')].find(n => n.textContent.includes(${JSON.stringify(label)})).click()`);
+  };
   const errorToasts = "[...document.querySelectorAll('#toast-host .toast.error')].map(n => n.textContent)";
   const restore = await isolateBotsCheck({ js, demoState }, {
     sessionFields: { ...(demoState.sessionFields || {}), as1: { agent_id: 'a1' } },
@@ -69,17 +76,17 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await js("localStorage.removeItem('kairos:app-mode'); localStorage.removeItem('kairos:bots-interface'); localStorage.removeItem('kairos:bots-last-bot'); true");
     await stubs();
 
-    // -- The switch ---------------------------------------------------------------------
-    assert.deepEqual(await js("[...document.querySelectorAll('#forge-mode-switch [data-mode]')].map(n => n.dataset.mode)"), ['kairos', 'forge', 'bots'], 'the switch has three modes, in order');
-    assert.equal(await js("!!document.querySelector('#forge-mode-switch [data-mode=bots] small')"), false, 'Bots carries no Preview badge (David, 2026-11-03)');
-    assert.equal(await js("!!document.querySelector('#forge-mode-switch [data-mode=kairos] small')"), false, 'Kairos carries no badge');
+    // -- The switch (2026-11-17: the logo is the app switcher; Bots is a mode entered from its pinned tile) -----
+    assert.deepEqual((await js(shell.menuApps)).map(r => r.mode), ['kairos', 'forge'], 'the logo menu lists Kairos and Forge; Bots is a tile, not in the menu');
+    assert.equal(await js("!!document.querySelector('#nav .rd-pin[data-tab=botsHome]')"), true, 'Bots is a pinned tile');
+    assert.equal(await js("!document.querySelector('#app-switcher small, .rd-mrow small + small, #nav .rd-pin[data-tab=botsHome] small')"), true, 'Bots carries no Preview badge (David, 2026-11-03)');
     assert.equal(await mode(), 'kairos');
-    await js("document.querySelector('#forge-mode-switch [data-mode=bots]').click()");
+    await js(shell.enterBots);
     await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home .bots-grid')");
     assert.equal(await view(), 'botsHome', 'Bots opens on its roster');
     assert.equal(await js("document.getElementById('titlebar-tab')?.textContent || 'Bots'"), 'Bots');
-    assert.equal(await js("document.querySelector('#forge-mode-switch [data-mode=bots]').getAttribute('aria-pressed')"), 'true');
-    assert.equal(await js("document.querySelector('#forge-mode-switch [data-mode=kairos]').getAttribute('aria-pressed')"), 'false');
+    assert.equal(await js("document.querySelector('#app-switcher .rd-brand-name').textContent"), 'KAIROS', 'in Bots the logo still shows KAIROS');
+    assert.deepEqual((await js(shell.menuApps)).filter(r => r.checked).map(r => r.mode), ['kairos'], 'and KAIROS is the checked row');
     assert.equal(await js("localStorage.getItem('kairos:app-mode')"), 'bots', 'the mode is remembered');
     assert.deepEqual(await js("[...document.querySelectorAll('#nav > .nav-item[data-tab]')].map(n => n.dataset.tab)"), ['botsHome'], 'Bots mode has its own nav item');
     assert.equal(await js("getComputedStyle(document.documentElement).getPropertyValue('--bots-ink').trim() !== '' && getComputedStyle(document.documentElement).fontFamily.includes('Geist')"), true, 'the Bots tokens and font are on');
@@ -117,7 +124,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.equal(await js("document.querySelector('.bots-rail-archived').hidden"), !archivedCount);
 
     // -- Bots home -----------------------------------------------------------------------
-    assert.equal(await js("document.querySelector('.bots-home-title').textContent"), 'Your bots');
+    assert.equal(await js("document.querySelector('.bots-home-title').textContent"), 'Bots');
     const expectedCards = [...roster.map(a => a.id), 'new'];
     await waitFor(`JSON.stringify(${cardIds}) === ${JSON.stringify(JSON.stringify(expectedCards))}`);
     assert.deepEqual(await js(cardIds), expectedCards, 'every visible bot in rail order, then New bot last');
@@ -126,14 +133,29 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.equal(await js("document.querySelector('.bots-bot-card[data-agent-id=a1] .bots-bot-card-status').textContent"), 'Needs you: 2 items');
     assert.equal(await js("document.querySelector('.bots-bot-card[data-agent-id=a2] .bots-bot-card-status').textContent"), 'Working on Sort inbox notes');
     assert.equal(await js("document.querySelectorAll('.bots-bot-card img').length"), roster.length, 'every bot card uses the static face');
-    assert.deepEqual(await js("[...document.querySelectorAll('.bots-home-actions .bots-btn')].filter(n => !n.hidden).map(n => n.textContent)"), ['Ready-made bots', ...(archivedCount ? [`Archived (${archivedCount})`] : []), 'New bot'], 'Home actions include Archived exactly when bots are archived');
+    assert.deepEqual(await js("[...document.querySelectorAll('.bots-home-actions .bots-btn')].filter(n => !n.hidden).map(n => n.textContent)"), ['Ready-made bots', ...(archivedCount ? [`Archived (${archivedCount})`] : [])], 'Home actions include Archived exactly when bots are archived; making a bot is the dashed card');
+    assert.deepEqual(await js("[...document.querySelectorAll('.bots-home-filter button')].map(n => n.textContent)"), ['All', 'Needs you', 'Working', 'Off'], 'a glass filter switch: All, Needs you, Working, Off');
+    assert.equal(await js("document.querySelector('.bots-home-filter').getAttribute('role')"), 'radiogroup');
+    assert.equal(await js("getComputedStyle(document.querySelector('.bots-bot-card-name')).fontStyle"), 'italic', 'the name is in the display serif');
+    assert.equal(await js("Math.round(document.querySelector('.bots-bot-card[data-agent-id=a1] .agent-avatar').getBoundingClientRect().width)"), 64, 'the face is 64 px');
+    assert.equal(await js("document.querySelector('.bots-bot-card[data-agent-id=a1] .bots-face-dot').dataset.state"), 'needs_you', 'the face carries its status dot');
+    assert.equal(await js("document.querySelector('.bots-bot-card[data-agent-id=a1] .bots-bot-card-status .rd-pulse-dot').classList.contains('is-needs')"), true, 'Needs you pulses');
+    assert.equal(await js("document.querySelector('.bots-new-card .bots-new-title').textContent"), 'Make a bot');
+    assert.equal(await js("getComputedStyle(document.querySelector('.bots-new-card')).borderStyle"), 'dashed');
+    // The filter keeps the bots whose status matches and the dashed card, and brings the grid back in with the stagger.
+    await js("[...document.querySelectorAll('.bots-home-filter button')].find(n => n.textContent === 'Needs you').click()");
+    await waitFor("[...document.querySelectorAll('.bots-grid .bots-bot-card')].every(n => n.dataset.state === 'needs_you' || n.classList.contains('bots-new-card'))");
+    assert.equal(await js("[...document.querySelectorAll('.bots-grid .bots-bot-card[data-agent-id]')].some(n => n.dataset.agentId === 'a1')"), true, 'Scout needs you, so it stays');
+    assert.equal(await js("[...document.querySelectorAll('.bots-grid .bots-bot-card[data-agent-id]')].some(n => n.dataset.agentId === 'a2')"), false, 'Archivist is working, so it goes');
+    assert.equal(await js("document.querySelector('.bots-grid .bots-bot-card').classList.contains('rd-arrive')"), true, 'the filtered grid arrives again');
+    await js("[...document.querySelectorAll('.bots-home-filter button')].find(n => n.textContent === 'All').click()");
+    await waitFor(`JSON.stringify(${cardIds}) === ${JSON.stringify(JSON.stringify(expectedCards))}`);
     await capture('desktop-bots-home');
-    await js("document.querySelector('.bots-home-actions .bots-btn.primary').click()");
     await js("[...document.querySelectorAll('.bots-home-actions .bots-btn')].find(n => n.textContent === 'Ready-made bots').click()");
     await js("document.querySelector('.bots-new-card').click()");
     await js("document.querySelector('.bots-rail-new').click()");
-    await waitFor("window.__botsCalls.length === 4");
-    assert.deepEqual(await tell(), [['new', '{}'], ['new', '{"gallery":true}'], ['new', '{}'], ['new', '{}']], 'New bot and Ready-made bots go to botsCreate.js');
+    await waitFor("window.__botsCalls.length === 3");
+    assert.deepEqual(await tell(), [['new', '{"gallery":true}'], ['new', '{}'], ['new', '{}']], 'Make a bot and Ready-made bots go to botsCreate.js');
     // Mod+N is Bots mode only.
     await pressKey('n', { ctrlKey: true });
     await waitFor("window.__botsCalls.length === 1");
@@ -147,30 +169,40 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.equal(await js("document.querySelector('.bots-rail-row[data-agent-id=a2]').classList.contains('active')"), false, 'and only that one');
     assert.equal(await js("document.documentElement.dataset.botsAgent"), 'a1');
     assert.equal(await js("document.querySelector('.bots-head-name').textContent"), 'Scout');
-    assert.equal(await js("document.querySelectorAll('.bots-head-pill kairos-mascot').length"), 1, 'the header has one live Kip');
-    assert.equal(await js("document.querySelector('.bots-head-pill .bots-kip').offsetWidth"), 24, 'the Kip is 24 px');
-    assert.equal(await js("document.querySelector('.bots-head-pill').getAttribute('aria-expanded')"), 'false');
+    assert.equal(await js("document.querySelectorAll('.bots-hero kairos-mascot').length"), 1, 'the hero has one live Kip');
+    assert.equal(await js("document.querySelector('.bots-hero .bots-kip').offsetWidth"), 104, 'the hero face is 104 px');
+    assert.equal(await js("getComputedStyle(document.querySelector('.bots-hero-name')).fontStyle + ' ' + Math.round(parseFloat(getComputedStyle(document.querySelector('.bots-hero-name')).fontSize))"), 'italic 44', 'the name is the display serif at 44 px');
+    assert.equal(await js("document.querySelector('.bots-hero-meta').textContent.startsWith('Watches job postings and applications')"), true, 'the meta line starts with the job');
+    assert.deepEqual(await js("[...document.querySelectorAll('.bots-topbar button')].map(n => n.getAttribute('aria-label'))"), ['All bots', 'Call Scout', 'More'], 'a back button, and round glass Call and More');
+    assert.deepEqual(await js("[...document.querySelectorAll('.bots-sections-switch [role=tab]')].map(n => n.querySelector('.bots-glass-label').textContent)"), ['Chat', 'Inbox', 'Routines', 'Access'], 'one glass switch with four sections');
+    assert.equal(await js("document.querySelector('.bots-sections-switch [data-value=inbox] .bots-glass-count').textContent"), '2', 'the Inbox segment counts what needs you');
+    assert.equal(await js("document.querySelector('.bots-sections-switch [aria-selected=true]').dataset.value"), 'chat');
     assert.equal(await js("!!document.querySelector('.bots-shell .bots-log') && !!document.querySelector('.bots-shell .bots-composer-input')"), true, 'the chat is the real conversation');
-    assert.equal(await js("document.querySelectorAll('.bots-convos .bots-convo-list').length"), 1, 'its conversation list is in the popover');
-    assert.equal(await js("document.querySelector('.bots-convos').hidden"), true);
+    assert.equal(await js("document.querySelectorAll('.bots-convos .bots-convo-list').length"), 1, 'its conversation list is a column beside the chat');
+    assert.equal(await js("document.querySelector('.bots-convos').hidden"), false, 'the thread column is open by default on a wide window');
+    assert.equal(await js("document.querySelector('.bots-convo-new').textContent.trim()"), 'New chat', 'the gold New chat button sits on top of the thread column');
     await capture('desktop-bots-shell');
 
-    // The conversations popover opens, closes on Escape and returns focus.
-    await js("document.querySelector('.bots-head-convos').click()");
-    assert.equal(await js("!document.querySelector('.bots-convos').hidden && document.querySelector('.bots-head-convos').getAttribute('aria-expanded')"), 'true');
+    // The thread column collapses (the snappy spring) and opens again; Escape from inside it collapses it and returns focus to its button.
     assert.equal(await js("document.querySelectorAll('.bots-convos .bots-convo-item').length > 0 || !!document.querySelector('.bots-convos .bots-convo-new')"), true, 'it holds the conversation list');
     await capture('desktop-bots-conversations');
-    await pressKey('Escape');
-    // 2026-11-17: the popover plays a 200ms exit before it is hidden, so wait for it (it used to hide at once).
+    await js("document.querySelector('.bots-head-convos').click()");
+    assert.equal(await js("document.querySelector('.bots-head-convos').getAttribute('aria-expanded')"), 'false');
     await waitFor("document.querySelector('.bots-convos').hidden", 3000);
-    assert.equal(await js("document.querySelector('.bots-convos').hidden"), true);
+    await js("document.querySelector('.bots-head-convos').click()");
+    assert.equal(await js("!document.querySelector('.bots-convos').hidden && document.querySelector('.bots-head-convos').getAttribute('aria-expanded')"), 'true');
+    assert.equal(await js("document.querySelector('.bots-convos').contains(document.activeElement)"), true, 'opening it moves focus into the column');
+    await pressKey('Escape');
+    await waitFor("document.querySelector('.bots-convos').hidden", 3000);
     assert.equal(await js("document.activeElement === document.querySelector('.bots-head-convos')"), true, 'focus returns to the opener');
+    await js("document.querySelector('.bots-head-convos').click()");
+    await waitFor("!document.querySelector('.bots-convos').hidden");
 
     // Away from the main conversation the header says which one is open; on the main one it says nothing.
     await open('a1', { sessionId: 'bots-t2' });
     await waitFor("document.querySelector('.bots-convos .bots-convo-item.active')?.dataset.session === 'bots-t2' && !document.querySelector('.bots-head-thread').hidden");
     assert.equal(await js("document.querySelector('.bots-head-thread').textContent"), '> Weekly postings');
-    assert.match(await js("document.querySelector('.bots-head-pill').getAttribute('aria-label')"), /^Scout, Weekly postings, /);
+    assert.match(await js("document.querySelector('.bots-hero-name').getAttribute('aria-label')"), /^Scout, Weekly postings$/);
     await capture('desktop-bots-away-from-main');
     await open('a1', { sessionId: 'bots-t1' });
     await waitFor("document.querySelector('.bots-convos .bots-convo-item.active')?.dataset.session === 'bots-t1'");
@@ -181,24 +213,24 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await waitFor("!!document.querySelector('.bots-shell[data-agent-id=a1] .bots-composer-input')");
 
     // -- The panel host (botsPanel.js stubbed) -----------------------------------------------
-    await js("document.querySelector('.bots-head-pill').click()");
+    await moreMenu('All settings');
     await waitFor("!!document.querySelector('#bots-panel .stub-panel')");
-    assert.deepEqual(await tell(), [['panel', 'a1', '', 'simple']], 'the pill opens the panel in Simple');
+    assert.deepEqual(await tell(), [['panel', 'a1', '', 'simple']], 'the More menu opens the panel in Simple');
     assert.equal(await js("document.querySelector('#bots-panel').getAttribute('role')"), 'dialog');
     assert.equal(await js("document.querySelector('#bots-panel').tagName"), 'ASIDE');
     assert.equal(await js("Math.round(document.querySelector('#bots-panel').getBoundingClientRect().width)"), 320, 'Simple is 320 px');
-    assert.equal(await js("document.querySelector('.bots-head-pill').getAttribute('aria-expanded')"), 'true');
+    assert.equal(await js("document.querySelector('.bots-shell').classList.contains('has-panel')"), true);
     assert.equal(await js("document.querySelector('#bots-panel').contains(document.activeElement)"), true, 'focus moves into the panel');
     await capture('desktop-bots-panel-simple');
     await pressKey('Escape');
     await waitFor("!document.querySelector('#bots-panel')");
-    assert.equal(await js("document.activeElement === document.querySelector('.bots-head-pill')"), true, 'Escape closes the panel and focus returns to the pill');
+    assert.equal(await js("document.activeElement === document.querySelector('.bots-hero-more')"), true, 'Escape closes the panel and focus returns to the button that opened it');
     assert.deepEqual(await tell(), [['panel-dispose', 'a1']], 'closing disposes what the panel mounted');
-    assert.equal(await js("document.querySelector('.bots-head-pill').getAttribute('aria-expanded')"), 'false');
+    assert.equal(await js("document.querySelector('.bots-shell').classList.contains('has-panel')"), false);
     // Advanced is wider and redraws the sections.
     await js("document.querySelector('.bots-rail .bots-segmented button[data-value=advanced]').click()");
     assert.equal(await js("document.documentElement.dataset.botsInterface"), 'advanced');
-    await js("document.querySelector('.bots-head-pill').click()");
+    await moreMenu('All settings');
     await waitFor("!!document.querySelector('#bots-panel .stub-panel')");
     assert.equal(await js("Math.round(document.querySelector('#bots-panel').getBoundingClientRect().width)"), 420, 'Advanced is min(420px, 42vw)');
     assert.deepEqual(await tell(), [['panel', 'a1', '', 'advanced']]);
@@ -244,7 +276,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await js(`window.__botsHost.stubBotsModule('create', () => Promise.reject(new Error('stubbed failure')))`);
     await navigate('botsHome');
     await waitFor("!!document.querySelector('.bots-home-actions')");
-    await js("document.querySelector('.bots-home-actions .bots-btn.primary').click()");
+    await js("document.querySelector('.bots-new-card').click()");
     await waitFor(`${errorToasts}.some(t => /new-bot dialog could not load/.test(t))`);
     await js("document.querySelectorAll('#toast-host .toast').forEach(n => n.remove())");
     await stubs();
@@ -253,11 +285,11 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await js("document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'agents', agentId: 'a1' } }))");
     await waitFor("document.documentElement.dataset.view === 'botsShell' && !!document.querySelector('.bots-shell[data-agent-id=a1]')");
     assert.equal(await mode(), 'bots', 'a notification-style link opens the bot in Bots');
-    assert.equal(await js("document.querySelector('#forge-mode-switch [data-mode=bots]').getAttribute('aria-pressed')"), 'true');
+    assert.equal(await js("document.querySelector('#app-switcher .rd-brand-name').textContent"), 'KAIROS', 'the logo shows KAIROS in Bots');
     assert.equal(await js("document.querySelector('#nav .nav-item[data-tab=agents], #rd-all-tabs .nav-item[data-tab=agents]') === null"), true, 'there is no Agents tab in any nav');
 
     // -- Mode survives a reload -----------------------------------------------------------------------
-    await js("document.querySelector('#forge-mode-switch [data-mode=bots]').click()");
+    await js(shell.switchMode('bots'));
     await waitFor("document.documentElement.dataset.view === 'botsHome'");
     await win.loadURL(base);
     await waitFor("!!document.querySelector('.bots-home .bots-grid')");
@@ -266,44 +298,48 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.equal(await view(), 'botsHome');
     await stubs();
 
-    // The collapsed rail steps Kairos, Bots, Forge.
+    // The collapsed rail: the logo is its mark alone, and its menu still switches apps (it replaced the rail's mode button).
     await js("document.querySelector('#sidebar-toggle').click()");
-    await delay(350);
-    assert.equal(await js("document.querySelector('.forge-mode-rail').getAttribute('aria-label')"), 'Switch to Forge', 'in Bots the rail goes to Forge next');
+    await delay(600);
+    assert.equal(await js("getComputedStyle(document.querySelector('#app-switcher .rd-brand-txt')).display"), 'none', 'the collapsed logo shows its mark only');
     assert.equal(await js("getComputedStyle(document.querySelector('.bots-rail-name')).display"), 'none', 'the collapsed rail shows faces only');
     await capture('desktop-bots-collapsed');
-    await js("document.querySelector('.forge-mode-rail').click()");
+    await js(shell.pickApp('forge'));
     await waitFor("document.documentElement.dataset.appMode === 'forge' && !!document.querySelector('.forge-home')");
-    assert.equal(await js("document.querySelector('.forge-mode-rail').getAttribute('aria-label')"), 'Switch to Kairos');
-    await js("document.querySelector('.forge-mode-rail').click()");
+    await js(shell.pickApp('kairos'));
     await waitFor("document.documentElement.dataset.appMode === 'kairos' && !!document.querySelector('.dashboard-content.is-filled')");
-    assert.equal(await js("document.querySelector('.forge-mode-rail').getAttribute('aria-label')"), 'Switch to Bots', 'in Kairos the rail goes to Bots next');
-    await js("document.querySelector('.forge-mode-rail').click()");
+    await js(shell.enterBots);
+    await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
+    await js(shell.pickApp('kairos'));
+    await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
+    await js(shell.enterBots);
     await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
     await js("document.querySelector('#sidebar-toggle').click()");
-    await delay(350);
+    await delay(600);
 
     // -- A member gets Bots but not Forge (Forge needs machine access) ------------------------------------------------
     demoState.isAdmin = false;
     await js("localStorage.setItem('kairos:app-mode', 'kairos'); true");
     await win.loadURL(base);
     await waitFor("!!document.querySelector('.dashboard-core')");
-    assert.deepEqual(await js("[...document.querySelectorAll('#forge-mode-switch .segmented-tab')].map(b => b.dataset.mode)"), ['kairos', 'bots'], 'a member sees Kairos and Bots, no Forge');
-    assert.equal(await js("document.querySelector('.forge-mode-rail').getAttribute('aria-label')"), 'Switch to Bots', 'the member rail steps Kairos to Bots (no Preview badge since 2026-11-03)');
+    assert.equal(await js("document.documentElement.dataset.appModes"), 'kairos bots', 'a member may use Kairos and Bots, no Forge');
+    assert.equal(await js("document.querySelector('#app-switcher').classList.contains('is-static') && !document.querySelector('#rd-all-tabs .nav-item[data-tab=app-forge]') && !!document.querySelector('#nav .rd-pin[data-tab=botsHome]')"), true, 'a member sees a plain logo (one app), no Forge tile, and the Bots tile');
     await navigate('forgeHome');
     assert.equal(await view(), 'home', 'a member cannot route to Forge');
     await navigate('forgeShell', { projectId: 'p1' });
     assert.equal(await view(), 'home');
-    await js("document.querySelector('#forge-mode-switch [data-mode=bots]').click()");
+    await js(shell.enterBots);
     await waitFor("document.documentElement.dataset.appMode === 'bots'");
-    assert.equal(await js("document.querySelector('.forge-mode-rail').getAttribute('aria-label')"), 'Switch to Kairos', 'in Bots the member rail goes back to Kairos');
+    assert.deepEqual((await js(shell.menuApps)).map(r => r.mode), ['kairos'], 'in Bots the member logo opens a menu with KAIROS, the way back to Kairos Home');
+    await js(shell.pickApp('kairos'));
+    await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
     await js("localStorage.setItem('kairos:app-mode', 'forge'); true");
     await win.loadURL(base);
     await waitFor("!!document.querySelector('.dashboard-core')");
     assert.equal(await mode(), 'kairos', 'a stored Forge mode does not apply without machine access');
     demoState.isAdmin = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('#forge-mode-switch')");
+    await waitFor("!!document.querySelector('#app-switcher')");
     await stubs();
 
     // -- Phone -------------------------------------------------------------------------------------------------------
@@ -332,10 +368,10 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await waitFor("document.querySelector('.ms-menu-btn').hidden");
     assert.equal(await js("getComputedStyle(document.querySelector('.bots-head-back')).display !== 'none'"), true, 'a phone gets a back button');
     assert.deepEqual(await overflow(), [], 'a bot page has no sideways scroll on a phone: ' + await js("[...document.querySelectorAll('#view-content *')].filter(n => n.getBoundingClientRect().right > innerWidth + 1 && n.getClientRects().length).slice(0, 8).map(n => n.tagName + '.' + n.className + ' ' + Math.round(n.getBoundingClientRect().right)).join(' | ') + ' CHAIN ' + (() => { const out = []; for (let n = document.querySelector('.side-chat-composer'); n && n.id !== 'app'; n = n.parentElement) { const r = n.getBoundingClientRect(); out.push(n.className.toString().slice(0, 30) + ':' + Math.round(r.left) + '-' + Math.round(r.right) + ' m' + getComputedStyle(n).marginLeft + '/' + getComputedStyle(n).marginRight); } return out.join(' > '); })()"));
-    assert.equal(await js("document.querySelector('.bots-head-pill').getBoundingClientRect().height >= 44 && document.querySelector('.bots-head-convos').getBoundingClientRect().height >= 44"), true, '44 px targets');
+    assert.equal(await js("['.bots-head-back', '.bots-hero-call', '.bots-hero-more', '.bots-head-convos', '.bots-sections-switch [role=tab]'].every(s => document.querySelector(s).getBoundingClientRect().height >= 43.5)"), true, '44 px targets ' + await js("['.bots-head-back', '.bots-hero-call', '.bots-hero-more', '.bots-head-convos', '.bots-sections-switch [role=tab]'].map(s => s + ':' + document.querySelector(s).getBoundingClientRect().height).join(' ')"));
     await capture('mobile-bots-shell');
     // The panel covers the page.
-    await js("document.querySelector('.bots-head-pill').click()");
+    await moreMenu('All settings');
     await waitFor("!!document.querySelector('#bots-panel .stub-panel')");
     await waitFor("(() => { const r = document.querySelector('#bots-panel').getBoundingClientRect(); return Math.abs(r.left) < 1 && Math.abs(r.top) < 1 && Math.abs(r.width - innerWidth) < 1 && Math.abs(r.height - innerHeight) < 1; })()", 4000);
     await capture('mobile-bots-panel');

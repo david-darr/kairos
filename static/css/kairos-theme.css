@@ -305,6 +305,26 @@
   --point: var(--k-night-gold);
 }
 
+/* The app marks (2026-11-17; static/js/appMarks.js, css/app-marks.css): Forge's gold Hex with its flame and
+   Browse's powder-blue globe. Illustration colours like the bot pastels, so they stay fixed across looks.
+   Values from the desktop redesign mock (kairos-desktop-redesign/index.html, forgeFace and browseFace). */
+:root {
+  --k-mark-eye:          #1B1612;  /* the pill eyes on a pastel or metal body (same as --k-on-gold) */
+  --k-mark-glint:        #FFFFFF;  /* the soft highlight on a body */
+  --k-forge-hi:          #F0CB7E;  /* Forge's Hex: gold, top and bottom of its gradient */
+  --k-forge-lo:          #C38A33;
+  --k-forge-rim:         #FFF1CF;  /* the thin rim line inside the Hex */
+  --k-forge-flame-lo:    #E06A4E;  /* the flame, base to tip */
+  --k-forge-flame-mid:   #EDB04F;
+  --k-forge-flame-hi:    #FCE7B0;
+  --k-forge-flame-core:  #FFF3D1;
+  --k-forge-spark:       #F3C969;
+  --k-browse-hi:         #E4F0F8;  /* Browse's globe: powder blue, light to deep */
+  --k-browse-mid:        #B9D2E3;
+  --k-browse-lo:         #7FA9C9;
+  --k-browse-line:       #3F6E91;  /* its meridians */
+}
+
 /* Display type: headlines, empty states, the tagline. Never body copy,
    labels, buttons or data. Sentence case, no trailing period. */
 .k-display { font-family: var(--k-font-serif); font-style: italic; font-weight: 500; letter-spacing: 0; }

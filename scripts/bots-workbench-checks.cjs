@@ -21,16 +21,23 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     sid = (await call(`/api/agents/${botId}/threads`, 'POST', { title: 'Workbench checks' })).body.id;
     assert.ok(sid, 'created its own conversation');
     await navigate('botsShell', { agentId: botId, sessionId: sid });
-    await waitFor("!!document.querySelector('.bots-monitor')");
-    await js("document.querySelector('.bots-monitor').focus()");
+    // 2026-11-17: the Computer button left the header; the page's More menu opens it ("Its computer"), and the Access section has a row for it.
+    const openComputer = async () => {
+      await click('.bots-hero-more');
+      await waitFor("!!document.querySelector('.bots-menu .bots-menu-row')");
+      await js("[...document.querySelectorAll('.bots-menu .bots-menu-row')].find(n => n.textContent.includes('Its computer')).click()");
+      await waitFor("!document.querySelector('.bots-menu')");  // the menu's 200 ms exit: Escape is ignored while a menu is on screen
+    };
+    await waitFor("!!document.querySelector('.bots-hero-more')");
+    await js("document.querySelector('.bots-hero-more').focus()");
     const startMark = writes.length;
-    await click('.bots-monitor');
+    await openComputer();
     await waitFor("document.querySelector('.bots-workbench-computer')?.dataset.phase === 'asleep'");
     assert.equal(writes.slice(startMark).filter(w => w.path.endsWith('/computer/start')).length, 0, 'opening only looks');
     await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
     await waitFor("!document.querySelector('.bots-workbench')");
-    assert.equal(await js("document.activeElement.classList.contains('bots-monitor')"), true, 'Escape restores focus');
-    await click('.bots-monitor');
+    assert.equal(await js("document.activeElement.classList.contains('bots-hero-more')"), true, 'Escape restores focus');
+    await openComputer();
     await waitFor("document.querySelector('.bots-workbench-computer')?.dataset.phase === 'asleep'");
     for (const [phase, message, button] of [['starting', 'Starting the computer', 'Check again'], ['ready', 'Computer is ready', 'Take control'], ['off', 'Computer use is off', 'Choose a place'], ['asleep', 'Computer is asleep', 'Start']]) {
       demoState.botsWorkbench.bots[botId].phase = phase;
@@ -50,7 +57,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     assert.equal(demoState.botsWorkbench.bots[botId].taken_over, true, 'stale release keeps control');
     // Reopen to obtain the current lease, then hand it back.
     await js("import('/static/js/botsWorkbenchHost.js').then(m=>m.closeWorkbench())");
-    await click('.bots-monitor');
+    await openComputer();
     await waitFor("document.querySelector('.bots-workbench-computer')?.dataset.phase === 'taken'");
     await click('.bots-workbench-action');
     await waitFor("document.querySelector('.bots-workbench-computer')?.dataset.phase === 'ready'");

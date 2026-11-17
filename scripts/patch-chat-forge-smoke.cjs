@@ -41,7 +41,7 @@ app.whenReady().then(async () => {
   const navigate = async (tab, options = {}) => { await js(`import('/static/js/app.js').then(m => m.switchTab(${JSON.stringify(tab)}, ${JSON.stringify(options)}))`); await waitFor("!document.documentElement.classList.contains('tab-transition')"); };
   try {
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('#forge-mode-switch')");
+    await waitFor("!!document.querySelector('#app-switcher')");
     win.webContents.debugger.attach('1.3');
     await require('./patch-chat-forge-checks.cjs')({js, win, waitFor, capture, delay, navigate});
     if (process.argv.includes('--artifacts')) await require('./artifact-pane-checks.cjs')({js, win, waitFor, capture, delay, navigate, base});

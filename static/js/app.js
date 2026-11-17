@@ -1,5 +1,5 @@
 import { ICONS } from "./icons.js";
-import { WORDMARK, ICON as KAIROS_MARK } from "./brand.js";
+import { WORDMARK } from "./brand.js";
 import { api, toast, useAppMenusForSelects } from "./api.js";
 import * as onboarding from "./onboarding.js";
 import * as auth from "./auth.js";
@@ -21,7 +21,8 @@ import { hasLeaveGuard, canLeaveView } from './leaveGuard.js';
 
 import { mountForgeRail } from './forgeRail.js';
 import { mountBotsRail } from './botsRail.js';
-import { MODES, FORGE_NAV, BOTS_NAV, MODE_SWITCH, MODE_BADGES, TAB_LABELS, restoreMode, modeForTab, homeTabFor, railLabel, nextRailMode } from './appModes.js';
+import { MODES, FORGE_NAV, BOTS_NAV, TAB_LABELS, restoreMode, modeForTab, homeTabFor } from './appModes.js';
+import { createSwitcher } from './appSwitcher.js';
 import { normalizeBotsTarget, notificationTarget, sessionTarget } from './botsNavigation.js';
 import { createWatcher as watchBotInbox, prefs as botNotifyPrefs } from './botNotifications.js';
 import './cliPair.js'; // terminal pairing prompts (Kairos CLI)
@@ -174,8 +175,11 @@ function switchTabNow(tabId, options) {
     return modules.forgeShell.open(options);
   }
   const homeAndChat = (activeTab === "home" && tabId === "chat") || (activeTab === "chat" && tabId === "home");
-  if (isPhoneShell() || !homeAndChat || !document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (isPhoneShell() || !homeAndChat || !document.startViewTransition || reduced
       || document.documentElement.dataset.halftone !== "on") {
+    // Every other tab change cross-fades (below). Home and Chat keep their own halftone grow above.
+    if (!isPhoneShell() && activeTab && tabId !== activeTab && document.startViewTransition) return fadeSwitch(tabId, options);
     return performSwitch(tabId, options);
   }
   let landed;
@@ -193,6 +197,31 @@ function switchTabNow(tabId, options) {
     // the switch itself still happens, so that's not an error.
     transition.ready.catch(() => {});
     transition.finished.finally(() => root.classList.remove("tab-transition"));
+  });
+}
+
+// Tab change (2026-11-17, the mock's "tab change" curve): the old tab fades out and settles to .985 while the new
+// one fades in from .985 and settles to 1, on the gentle curve in 240 ms (style.css :root.tab-fade; reduced
+// motion: a plain fade). Only #view-content is captured, so the sidebar and the rest of the page stay put. The
+// new tab is captured once it has drawn, or after 220 ms at most, so a slow tab never freezes the screen: it
+// fades in as "Loading" and fills as it arrives. Changing to the same tab (a chat opening another chat) is
+// not a tab change and does not fade.
+let fadeRun = 0;
+function fadeSwitch(tabId, options) {
+  const root = document.documentElement;
+  root.classList.add("tab-fade");
+  const run = ++fadeRun;   // a quick second change skips the first transition; only the latest may end the fade
+  return new Promise((resolve) => {
+    let transition;
+    try {
+      transition = document.startViewTransition(() => {
+        const run = performSwitch(tabId, options);
+        run.then(resolve, resolve);
+        return Promise.race([run, new Promise((r) => setTimeout(r, 220))]);
+      });
+    } catch (_) { root.classList.remove("tab-fade"); performSwitch(tabId, options).then(resolve, resolve); return; }
+    transition.ready.catch(() => {});
+    transition.finished.finally(() => { if (run === fadeRun) root.classList.remove("tab-fade"); });
   });
 }
 
@@ -368,70 +397,42 @@ async function buildSidebar() {
   forgeAccess = !!(identity?.machine_access || identity?.is_admin);
   if (!modeAllowed(appMode)) rememberMode('kairos');
   if (appMode === 'bots') mountAttention(); else unmountAttention();
-  document.getElementById('forge-mode-switch')?.remove();
-  document.getElementById('titlebar-modes')?.remove();
-  // The desktop app shows the modes in its title bar (David, 2026-11-03,
-  // option C): Kairos, Forge and Bots as tabs, then Browse set apart as a
-  // pill, the same in every mode. The web and phone clients keep the
-  // sidebar switch, which never has Browse.
-  const titlebar = document.documentElement.classList.contains('electron-shell') && document.getElementById('titlebar');
-  const modeButton = (mode, label, className) => {
-    const button = document.createElement('button');
-    button.type = 'button'; button.className = className; button.dataset.mode = mode;
-    button.setAttribute('aria-pressed', String(appMode === mode));
-    button.classList.toggle('active', appMode === mode); button.textContent = label;
-    if (MODE_BADGES[mode]) { const badge = document.createElement('small'); badge.textContent = MODE_BADGES[mode]; button.append(badge); }
-    button.onclick = () => switchMode(mode);
-    return button;
-  };
+  document.getElementById('titlebar-switcher')?.remove();
+  // The apps this person may use, on the root for the phone drawer (mobileSidebar.js), which has no logo menu.
   const modes = allowedModes();
-  if (titlebar) {
-    const shown = MODE_SWITCH.filter(([mode]) => modes.includes(mode));
-    if (shown.length > 1) {
-      const nav = document.createElement('nav');
-      nav.id = 'titlebar-modes'; nav.className = 'titlebar-modes'; nav.setAttribute('aria-label', 'App mode');
-      for (const [mode, label] of shown.filter(([m]) => m !== 'browse')) nav.append(modeButton(mode, label, 'titlebar-mode'));
-      if (shown.some(([m]) => m === 'browse')) {
-        const divider = document.createElement('span'); divider.className = 'titlebar-modes-divider'; divider.setAttribute('aria-hidden', 'true');
-        const browse = modeButton('browse', 'Browse', 'titlebar-mode titlebar-browse');
-        browse.insertAdjacentHTML('afterbegin', '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>');
-        nav.append(divider, browse);
-      }
-      document.getElementById('titlebar-brand').after(nav);
-    }
-  } else {
-    const control = document.createElement('div');
-    control.id = 'forge-mode-switch';
-    control.className = 'forge-mode-switch';
-    control.setAttribute('role', 'group');
-    control.setAttribute('aria-label', 'App mode');
-    for (const [mode, label] of MODE_SWITCH.filter(([mode]) => mode !== 'browse' && modes.includes(mode))) control.append(modeButton(mode, label, 'segmented-tab'));
-    const rail = document.createElement('button'); rail.type = 'button'; rail.className = 'forge-mode-rail';
-    rail.setAttribute('aria-label', railLabel(appMode, modes));
-    rail.title = rail.getAttribute('aria-label'); rail.innerHTML = KAIROS_MARK; // The Kairos circle mark (David, 2026-10-09).
-    rail.onclick = () => switchMode(nextRailMode(appMode, modes)); control.append(rail);
-    document.querySelector('.sidebar-header').after(control);
-  }
+  document.documentElement.dataset.appModes = modes.join(' ');
   const brand = document.getElementById("brand");
-  brand.setAttribute('role', 'img'); brand.setAttribute('aria-label', 'Kairos');
+  brand.removeAttribute('role'); brand.removeAttribute('aria-label');
   brand.innerHTML = WORDMARK;
   brand.firstElementChild.classList.add("brand-wordmark");
   brand.firstElementChild.setAttribute("role", "img");
   brand.firstElementChild.setAttribute("aria-label", "Kairos");
-  const redesignBrand = document.createElement('span');
-  redesignBrand.className = 'rd-sidebar-brand'; redesignBrand.setAttribute('aria-hidden', 'true');
-  redesignBrand.innerHTML = `<svg width="26" height="26" viewBox="0 0 40 40"><circle cx="20" cy="21" r="15" fill="currentColor"/><circle cx="30" cy="10" r="7" class="rd-kip-cut"/><circle cx="30" cy="10" r="3.4" class="rd-kip-point"/><rect x="13" y="16" width="4" height="9" rx="2" class="rd-kip-cut"/><rect x="21" y="16" width="4" height="9" rx="2" class="rd-kip-cut"/></svg><span>KAIROS</span>`;
-  brand.append(redesignBrand);
   // In the desktop app the wordmark lives in the title bar instead.
   const titlebarBrand = document.getElementById("titlebar-brand");
   if (titlebarBrand) titlebarBrand.innerHTML = brand.innerHTML;
+  // The app switcher (2026-11-17, replacing the Kairos | Forge | Bots switch and the title bar's mode tabs):
+  // the KAIROS logo is a button that opens Kairos, Forge and Browse, whichever this person may use. Bots is
+  // a mode of Kairos, entered from its tile, so in Bots the logo still shows KAIROS (appSwitcher.js).
+  const apps = modes.filter(mode => mode !== 'bots');
+  const shownApp = appMode === 'bots' ? 'kairos' : appMode;
+  // With one app (Kairos only) the logo is plain, except in Bots, where it is the way back to Kairos Home.
+  const menu = apps.length > 1 || appMode === 'bots';
+  const switcher = createSwitcher({ modes: apps, current: shownApp, pick: mode => switchMode(mode).then(() => { const back = () => { if (!document.activeElement || document.activeElement === document.body) document.querySelector('#titlebar-switcher, #app-switcher')?.focus({ preventScroll: true }); }; back(); setTimeout(back, 300); }), menu });
+  brand.replaceChildren(switcher);
+  // Browse draws its own sidebar and hides this one, so its title bar carries the same switcher.
+  const titlebar = document.documentElement.classList.contains('electron-shell') && document.getElementById('titlebar');
+  if (titlebar && appMode === 'browse' && titlebarBrand) {
+    const own = createSwitcher({ modes: apps, current: shownApp, pick: mode => switchMode(mode), compact: true, menu: true, id: 'titlebar-switcher' });
+    own.classList.add('titlebar-switcher');
+    titlebarBrand.after(own);
+  }
   // A development copy (scripts/dev_instance.py) says so on every page, so it
   // is never mistaken for the real app.
   api("/api/auth/status").then((status) => {
     if (!status?.instance) return;
     const badge = () => Object.assign(document.createElement("span"), { className: "instance-badge", textContent: status.instance.toUpperCase(),
       title: `Development copy "${status.instance}": its own data, separate from your real Kairos` });
-    brand.append(badge());
+    (brand.querySelector('.rd-brand-name') || brand).append(badge());
     document.getElementById("titlebar-brand")?.append(badge());
     document.title = `Kairos (${status.instance})`;
   }).catch(() => {});
@@ -453,6 +454,9 @@ async function buildSidebar() {
     if (item.style === 'own') customStyleModes[item.id] = 'own';
     items.set(item.id, { id: item.id, label: item.label, svg: item.icon_svg || ICONS.library });
   }
+  // Bots is a mode of Kairos, entered from its tile (pinned by default) and from All tabs (2026-11-17), so on a
+  // desktop Kairos sidebar it is a tab like the rest. It is not in the logo's app menu. Phones have their own.
+  if (appMode === 'kairos' && desktopSidebar.matches) items.set('botsHome', { id: 'botsHome', label: 'Bots', svg: ICONS.agents });
   setKnownTabs([...items.values()]);
   // Groups, order and hidden tabs: Settings > Layout (layout.js).
   // Browse draws its own sidebar (views/browse.js); the app's is hidden there.
@@ -465,6 +469,8 @@ async function buildSidebar() {
   forgeSearchCleanup?.(); forgeSearchCleanup = null;
   if (appMode === 'kairos' && desktopSidebar.matches) {
     desktopNav = renderDesktopNav({ nav, items, groups, pinned: pinnedTabs([...items.keys()]), switchTab, openSearch,
+      // All tabs also lists the apps behind the logo, with their marks (Bots is a tab above, not an app here).
+      apps: allowedModes().filter(mode => mode === 'forge' || mode === 'browse'), openApp: mode => switchMode(mode),
       openHistory: () => import('./chatHistoryPopout.js').then(module => module.openChatHistory({ switchTab })),
       editPins: () => openSettings({ section: 'layout' }) });
   } else clearDesktopNav();

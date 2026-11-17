@@ -271,17 +271,13 @@ module.exports = async function sidebarChecks(c) {
     ok(await js("!!document.querySelector('.ms-conversation:not(.ms-launch-chat)') && !/ms-back-/.test(document.documentElement.className) && getComputedStyle(document.getElementById('content')).transform === 'none'"), 'A short pull on a pushed page eases back and stays there');
   } finally { await cdp('Emulation.setTouchEmulationEnabled', { enabled: false }); }
 
-  // ---- 9. Kip: its own menu button opens the sidebar ------------------------------------------------
+  // ---- 9. Kip: its page is the bot page (round 2): Back is the way out, and there is no floating menu button ------
   const kip = await js("fetch('/api/agents').then(r => r.json()).then(list => list.find(b => b.builtin === 'front_desk')?.id || null)");
   if (kip) {
-    await navigate('botsShell', { agentId: kip }); await waitFor("!!document.querySelector('.bots-frontdesk .fd-menu')"); await delay(400);
+    await navigate('botsShell', { agentId: kip }); await waitFor("!!document.querySelector('.bots-frontdesk .fd-page-chat')"); await delay(400);
     await menuGone();
-    eq(await js("[document.querySelector('.fd-menu').getAttribute('aria-label'), document.querySelector('.fd-menu').getAttribute('aria-controls')]"), ['Open menu', 'ms-drawer'], 'Kip’s menu button names the sidebar');
-    await js("document.querySelector('.fd-menu').focus(); document.querySelector('.fd-menu').click()"); await waitFor("document.documentElement.classList.contains('ms-drawer-open')"); await settled();
-    eq(await navCurrent(), 'bots', 'From Kip, Bots is current');
-    await shot('sidebar-from-kip');
-    await press('Escape'); await closed();
-    ok(await js("document.activeElement === document.querySelector('.fd-menu') && document.querySelector('.fd-menu').getAttribute('aria-expanded') === 'false'"), 'Escape returns focus to Kip’s menu button');
+    ok(await js("!document.querySelector('.fd-menu') && !document.querySelector('.fd-float') && !!document.querySelector('.bots-head-back') && !!document.querySelector('.bots-hero')"), 'Kip’s page is the bot page: a hero and a Back button, no floating menu');
+    await js("document.querySelector('.bots-head-back').click()"); await waitFor("document.documentElement.dataset.view === 'botsHome'"); await menuShown();
   }
   await navigate('home'); await waitFor("document.documentElement.dataset.appMode === 'kairos'"); await menuShown();
 

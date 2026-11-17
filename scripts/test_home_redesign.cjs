@@ -152,7 +152,11 @@ assert.ok(colSide().children.includes(parts.schedule), 'Only filtered upcoming c
   const overdueRows = Array.from({ length: 5 }, () => ({ badge: 'Overdue' }));
   data.tabCards = { cards: [{ slug: 'crm', kind: 'list', tab_name: 'CRM', rows: overdueRows }, { slug: 'crm', kind: 'stat', tab_name: 'CRM', value: 9, due_today: 7 }] };
   ui.update('tabCards');
-  assert.equal(chipsBox.children[2].children[1].text, '7 CRM tasks today', 'Even with five overdue rows, the count of tasks due today shows');
+  assert.equal(chipsBox.children[2].children[1].text, '7 due today · CRM', 'Even with five overdue rows, the count of tasks due today shows');
+  // Any tab can report items due today; Home names no tab (test_tab_boundaries.py). One chip per tab.
+  data.tabCards = { cards: [{ slug: 'crm', kind: 'stat', tab_name: 'CRM', value: 9, due_today: 7 }, { slug: 'school', kind: 'stat', tab_name: 'School', value: 3, due_today: 2 }] };
+  ui.update('tabCards');
+  assert.deepEqual([chipsBox.children[2].children[1].text, chipsBox.children[3].children[1].text], ['7 due today · CRM', '2 due today · School'], 'Each tab with items due today gets its own chip');
   data.tabCards = { cards: [{ slug: 'crm', kind: 'stat', tab_name: 'CRM', value: 9, due_today: 0 }] };
   ui.update('tabCards');
   assert.equal(chipsBox.children.length, 2, 'No CRM task due today: no CRM chip');

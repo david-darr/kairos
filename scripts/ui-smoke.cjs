@@ -9,6 +9,7 @@ const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
+const shell = require('./shell-support.cjs');
 const root = path.resolve(__dirname, "..");
 const output = path.join(root, "data", "ui-review", "run-" + Date.now());
 // 2026-10-14: baseline captures read HEAD without rewriting the worktree.
@@ -549,6 +550,13 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['app shell'], errors }, null, 2));
       return;
     }
+    if (process.argv.includes('--shell-only')) {  // The round-2 shell: app switcher, marks, sidebar, rail, history popout, tab fades, Solid chrome (shell-checks.cjs).
+      await require('./shell-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, output });
+      assert.deepEqual(errors, [], 'Shell renderer errors');
+      console.log('PASS: shell (app switcher, marks, sidebar, rail, history popout, tab fades, Solid chrome).');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['shell'], errors }, null, 2));
+      return;
+    }
     if (process.argv.includes('--g8-only')) {  // Part 2 group g8: A21 admin panels (g8-checks.cjs).
       await require('./g8-checks.cjs')({ js, win, waitFor, delay, navigate, capture, writes, reads, demoState, base, fixtures: calendarFixtures });
       assert.deepEqual(errors, [], 'g8 renderer errors');
@@ -807,7 +815,7 @@ app.whenReady().then(async () => {
       await navigate('home');
       if (label === 'mobile') await waitFor("!document.querySelector('.ms-menu-btn').hidden");
       // A phone switches modes from the sliding sidebar's Forge row (mobileSidebar.js).
-      await js(label === 'mobile' ? "document.querySelector('.ms-drawer-row[data-drawer=forge]').click()" : "document.querySelector('#forge-mode-switch [data-mode=forge]').click()");
+      await js(label === 'mobile' ? "document.querySelector('.ms-drawer-row[data-drawer=forge]').click()" : shell.pickApp('forge'));
       if (width <= 768) {
         await require('./mobile-forge-checks.cjs')({ js, win, waitFor, delay, navigate, capture, writes, reads, demoState, overflow });
         await navigate('home');
@@ -821,7 +829,7 @@ app.whenReady().then(async () => {
         assert.equal(await js("document.getElementById('view-content').dataset.view"), 'home', 'phone non-admin cannot route to Forge');
         demoState.isAdmin = true; delete demoState.sessionFields;
         await win.loadURL(base);
-        await waitFor("!!document.querySelector('#forge-mode-switch') && !!document.querySelector('.dashboard-content.is-filled')");
+        await waitFor("!!document.querySelector('#app-switcher') && !!document.querySelector('.dashboard-content.is-filled')");
         continue;
       }
       await waitFor("document.querySelectorAll('.forge-stats .forge-stat').length === 5 && document.querySelectorAll('.forge-widget-grid > section').length === 5");
@@ -1152,16 +1160,16 @@ app.whenReady().then(async () => {
       await navigate('home');
       if (label === 'desktop') {
         await js("document.querySelector('#sidebar-toggle').click()"); await delay(350);
-        // The collapsed button steps Kairos, Bots, Forge, back to Kairos.
-        await js("document.querySelector('.forge-mode-rail').click()");
+        // The collapsed logo is its mark alone (2026-11-17); its menu still switches apps, and Bots is its pinned tile.
+        await js(shell.enterBots);
         await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
-        assert.equal(await js("document.querySelector('.forge-mode-rail').getAttribute('aria-label')"), 'Switch to Forge');
-        await js("document.querySelector('.forge-mode-rail').click()");
+        assert.equal(await js("document.querySelector('#app-switcher .rd-brand-name').textContent"), 'KAIROS', 'in Bots the collapsed logo still shows KAIROS');
+        await js(shell.pickApp('forge'));
         await waitFor("!!document.querySelector('.forge-home') && document.querySelectorAll('#nav [data-tab]').length === 1");
-        assert.equal(await js("document.querySelector('.forge-mode-rail').getAttribute('aria-label')"), 'Switch to Kairos');
-        assert.ok(await js("!!document.querySelector('.forge-mode-rail svg .brand-point')"), 'Collapsed mode toggle is the Kairos circle mark');
+        assert.equal(await js("document.querySelector('#app-switcher .rd-brand-name').textContent"), 'FORGE', 'in Forge the logo shows FORGE');
+        assert.ok(await js("getComputedStyle(document.querySelector('#app-switcher .rd-brand-txt')).display === 'none' && document.querySelector('#app-switcher .rd-brand-mk').getBoundingClientRect().width >= 44"), 'The collapsed logo is the app mark alone');
         await capture('desktop-forge-switch-collapsed');
-        await js("document.querySelector('.forge-mode-rail').click()"); await waitFor("!!document.querySelector('.dashboard-content.is-filled')");
+        await js(shell.pickApp('kairos')); await waitFor("!!document.querySelector('.dashboard-content.is-filled')");
         await js("document.querySelector('#sidebar-toggle').click()"); await delay(350);
       } else {
         // Saved desktop collapse does not affect the phone sidebar's modes.
@@ -1176,18 +1184,18 @@ app.whenReady().then(async () => {
       demoState.isAdmin = false;
       await js("localStorage.setItem('kairos:app-mode', 'forge')"); await win.loadURL(base);
       await waitFor("(!!document.querySelector('.hm-home.is-filled .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip') && ![...document.querySelectorAll('.dashboard-content .skeleton, .dashboard-stat-value')].some(n => n.getClientRects().length && (n.classList.contains('skeleton') || n.textContent === '…')))");
-      assert.ok(await js("!document.querySelector('#forge-mode-switch [data-mode=forge], #nav [data-tab=forgeHome], #nav [data-tab=forgeProjects], #nav [data-tab=forgeSessions]')"), label + ' non-admin sees no Forge switch');
+      assert.ok(await js("!document.documentElement.dataset.appModes.split(' ').includes('forge') && !document.querySelector('#rd-all-tabs [data-tab=app-forge], #nav [data-tab=forgeHome], #nav [data-tab=forgeProjects], #nav [data-tab=forgeSessions]')"), label + ' non-admin sees no Forge switch');
       await navigate('forgeHome');
       assert.equal(await js("document.getElementById('view-content').dataset.view"), 'home', label + ' non-admin cannot route to Forge');
       demoState.isAdmin = true; delete demoState.sessionFields;
-      await win.loadURL(base); await waitFor("!!document.querySelector('#forge-mode-switch') && (!!document.querySelector('.hm-home.is-filled .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip') && ![...document.querySelectorAll('.dashboard-content .skeleton, .dashboard-stat-value')].some(n => n.getClientRects().length && (n.classList.contains('skeleton') || n.textContent === '…')))");
+      await win.loadURL(base); await waitFor("!!document.querySelector('#app-switcher') && (!!document.querySelector('.hm-home.is-filled .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip') && ![...document.querySelectorAll('.dashboard-content .skeleton, .dashboard-stat-value')].some(n => n.getClientRects().length && (n.classList.contains('skeleton') || n.textContent === '…')))");
     }
     writes.splice(forgeWrites);
     win.setContentSize(1440, 900); await delay(350);
     // Sub-pixel layout (zoom, scrollbars) can land a hair off the nominal width, so compare within a pixel.
     const nearWidth = (actual, nominal, message) => assert.ok(Math.abs(actual - nominal) <= 1, `${message || 'Sidebar width'}: expected ${nominal}, got ${actual}`);
     const railWidth = () => js("Math.round(document.querySelector('#sidebar').getBoundingClientRect().width)");
-    // Desktop redesign (canvas boards Main and Rail): 232px expanded, a 56px icon rail collapsed.
+    // Desktop redesign round 2 (the mock's Collapsed sidebar board): 232px expanded, a 64px icon rail collapsed, in a glass panel 12px in.
     nearWidth(await railWidth(), 232);
     const transitionProperties = await js(`(async () => {
       const rail = document.querySelector('#sidebar');
@@ -1199,10 +1207,10 @@ app.whenReady().then(async () => {
       return properties;
     })()`);
     assert.ok(transitionProperties.includes('width'), `Sidebar animates between widths: ${transitionProperties.join(',')}`);
-    await waitFor("Math.abs(document.querySelector('#sidebar').getBoundingClientRect().width - 56) <= 1");
-    nearWidth(await railWidth(), 56);
-    assert.ok(await js("[...document.querySelectorAll('#sidebar .nav-item svg')].every(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=56})"), 'Icons fit the slim rail');
-    assert.ok(await js("[...document.querySelectorAll('#sidebar .nav-item > span, #sidebar .sidebar-user-name')].every(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return (r.width===0||s.opacity==='0'||s.display==='none')&&r.right<=56})"), 'Labels are hidden in the slim rail');
+    await waitFor("Math.abs(document.querySelector('#sidebar').getBoundingClientRect().width - 64) <= 1");
+    nearWidth(await railWidth(), 64);
+    assert.ok(await js("(() => { const side = document.querySelector('#sidebar').getBoundingClientRect(); return [...document.querySelectorAll('#sidebar .nav-item svg')].every(e=>{const r=e.getBoundingClientRect();return r.left>=side.left&&r.right<=side.right}); })()"), 'Icons fit the slim rail');
+    assert.ok(await js("[...document.querySelectorAll('#sidebar .nav-item > span, #sidebar .sidebar-user-name')].every(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return (r.width===0||s.opacity==='0'||s.display==='none')&&r.right<=document.querySelector('#sidebar').getBoundingClientRect().right})"), 'Labels are hidden in the slim rail');
     assert.equal(await js("document.querySelector('#sidebar-toggle').getAttribute('aria-expanded')"), "false");
     assert.equal(await js("localStorage.getItem('jarvis:sidebar-collapsed')"), "true");
     assert.ok(await js("[...document.querySelectorAll('#nav .nav-item')].every(b => b.getAttribute('aria-label') && b.querySelector('svg'))"), "Every icon-only tab has an accessible name and an icon");
@@ -1217,7 +1225,7 @@ app.whenReady().then(async () => {
     await win.loadURL(base);
     await waitFor("(!!document.querySelector('.hm-home.is-filled .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip') && ![...document.querySelectorAll('.dashboard-content .skeleton, .dashboard-stat-value')].some(n => n.getClientRects().length && (n.classList.contains('skeleton') || n.textContent === '…')))");
     await delay(350);
-    nearWidth(await railWidth(), 56, "Collapsed state survives reload");
+    nearWidth(await railWidth(), 64, "Collapsed state survives reload");
     for (const tab of ["chat", "notes", "library", "calendar", "tasks", "email", "tool-store", "cookbook", "school"]) {
       await navigate(tab);
       assert.deepEqual(await overflow(), [], "collapsed " + tab);
@@ -1519,11 +1527,12 @@ app.whenReady().then(async () => {
           await js("import('/static/js/botsAttentionHost.js').then(m => m.closeAttention())");
           // A bot's page: its face and name, a composer and its conversations.
           await navigate("agents", { agentId: "a1" });
-          await waitFor("!!document.querySelector('.bots-composer-input') && !!document.querySelector('.bots-head-pill .bots-kip')");
-          assert.ok(await js("document.querySelector('.bots-head-pill').textContent.includes('Scout')"), label + ' the header names the bot');
-          await js("document.querySelector('.bots-head-convos').click()");
+          await waitFor("!!document.querySelector('.bots-composer-input') && !!document.querySelector('.bots-hero .bots-kip')");
+          assert.ok(await js("document.querySelector('.bots-hero-name').textContent.includes('Scout')"), label + ' the hero names the bot');
+          // The thread column is open on a wide window and closed on a phone (2026-11-17).
+          await js("innerWidth <= 768 && document.querySelector('.bots-head-convos').click()");
           await waitFor("!document.querySelector('#bots-convos').hidden && document.querySelectorAll('#bots-convos .bots-convo-item').length >= 1");
-          await js("document.querySelector('.bots-head-convos').click()");
+          await js("innerWidth <= 768 && document.querySelector('.bots-head-convos').click()");
           assert.deepEqual(await overflow(), [], label + " overflow on a bot's page");
           await capture(label + "-bot-page");
           // Its Computer page (read only: viewing starts nothing).
@@ -2540,7 +2549,7 @@ app.whenReady().then(async () => {
     // tab, and Home's order, apply live and survive a reload; resets restore.
     // Desktop redesign: the groups and order show in All tabs (#rd-all-tabs); #nav is the pinned strip.
     const navOrder = () => js("[...document.querySelectorAll('#rd-all-tabs .nav-item[data-tab]')].map(n => n.dataset.tab)");
-    assert.deepEqual(await js("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab)"), ['notes', 'library', 'calendar', 'email', 'tasks'], 'The default pinned strip');
+    assert.deepEqual(await js("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab)"), ['botsHome', 'notes', 'library', 'calendar', 'email', 'tasks'], 'The default pinned strip: Bots leads (2026-11-17)');
     assert.deepEqual(await js("[...document.querySelectorAll('#rd-primary .nav-item')].map(n => n.getAttribute('aria-label'))"), ['Home', 'New chat', 'Chat history'], 'Start rows: Home, New chat, Chat history');
     assert.ok(await js("(() => { const row = document.querySelector('#sidebar > #rd-search-row'); const s = row?.querySelector('#rd-search'); const f = document.querySelector('#sidebar-footer'); return !!s && row.nextElementSibling === f && s.getAttribute('aria-label') === 'Search' && row.contains(document.querySelector('#sidebar-toggle')) && row.getBoundingClientRect().bottom <= f.getBoundingClientRect().top + 1; })()"), 'Search, with the collapse button beside it, sits just above the line over All tabs');
     assert.ok(await js("[...document.querySelectorAll('#sidebar kbd')].every(k => !k.getClientRects().length) && getComputedStyle(document.querySelector('#rd-jump')).display === 'none' && !/Ctrl|⌘/.test(document.querySelector('#sidebar').innerText)"), 'No shortcut text shows in the desktop sidebar');
@@ -2573,12 +2582,17 @@ app.whenReady().then(async () => {
     await js("[...document.querySelectorAll('.set-section .btn')].filter(b => /^Reset (sidebar|Home)$/.test(b.textContent)).forEach(b => b.click())");
     await waitFor("[...document.querySelectorAll('#rd-all-tabs .nav-item[data-tab]')].slice(0, 3).map(n => n.dataset.tab).join() === 'home,chat,notes' && !!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]')");
     assert.ok(await js("!!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]')"), "Reset shows hidden tabs again");
-    assert.deepEqual(await js("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab)"), ['notes', 'library', 'calendar', 'email', 'tasks'], 'Reset sidebar restores the default pins');
+    assert.deepEqual(await js("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab)"), ['botsHome', 'notes', 'library', 'calendar', 'email', 'tasks'], 'Reset sidebar restores the default pins');
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
-    // The strip's Edit opens Settings > Layout; All tabs opens over the footer and closes on Escape.
+    // The strip's Edit is edit mode (tiles wiggle, a minus unpins); its Add or arrange link opens Settings > Layout.
+    // All tabs opens beside the sidebar and closes on Escape.
     await js("document.querySelector('.rd-pins-edit').click()");
+    await waitFor("document.querySelector('.rd-pins').classList.contains('is-editing') && document.querySelectorAll('.rd-pin-x').length === 6");
+    await js("document.querySelector('.rd-pins-more').click()");
     await waitFor("!!document.querySelector('#layout-pins')");
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    await js("document.querySelector('.rd-pins-edit').click()");
+    await waitFor("!document.querySelector('.rd-pins').classList.contains('is-editing') && !document.querySelector('.rd-pin-x')");
     await js("document.querySelector('#rd-all-tabs-btn').click()");
     try { await waitFor("!document.querySelector('#rd-all-tabs').hidden && document.querySelector('#rd-all-tabs-btn').getAttribute('aria-expanded') === 'true'"); }
     catch (error) {  // Diagnostics (2026-10-29): this step failed now and then when Escape left Settings open; say what was in the way
@@ -2916,7 +2930,7 @@ app.whenReady().then(async () => {
       await waitDemo("[...d.querySelectorAll('.msg.assistant')].some(m => m.textContent.includes('Demo reply') && m.textContent.includes('download Kairos'))", "the demo's scripted reply");
       await waitDemo("d.querySelector('.chat-backdrop').dataset.scene === 'sky' && !d.querySelector('.chat-backdrop').classList.contains('is-dissolving')", "the background turns to the sky after the first message");
       await capture(label + "-website-demo");
-      await inDemo("d.querySelector('#forge-mode-switch [data-mode=forge]').click()");
+      await inDemo("(d.querySelector('#app-switcher').click(), d.querySelector('.rd-modepop .rd-mrow[data-mode=forge]').click())");
       await waitDemo("!!d.querySelector('.forge-home .forge-composer')", 'Forge Home opens in the demo');
       await waitDemo("!!d.querySelector('[data-forge-project=fp1]')", 'Forge projects load in the demo sidebar');
       await inDemo("d.querySelector('[data-forge-project=fp1]').click()");
@@ -2926,7 +2940,7 @@ app.whenReady().then(async () => {
       await inDemo("d.querySelector('" + sessionEntry + "').click()");
       await waitDemo("!!d.querySelector('.forge-shell .forge-transcript-layout')", 'Forge session renders in the bundle');
       assert.ok(await inDemo("d.querySelector('.forge-session-header').textContent.includes('Kairos garden')"), label + ' demo Forge header');
-      await inDemo("d.querySelector('#forge-mode-switch [data-mode=kairos]').click()");
+      await inDemo("(d.querySelector('#app-switcher').click(), d.querySelector('.rd-modepop .rd-mrow[data-mode=kairos]').click())");
       await waitDemo("!!d.querySelector('.dashboard-core')", 'demo returns to Kairos');
       if (label === "mobile") {
         assert.ok(await js("getComputedStyle(document.querySelector('.menu-button')).display !== 'none' && getComputedStyle(document.querySelector('.nav-links')).display === 'none'"), "phone menu starts closed");

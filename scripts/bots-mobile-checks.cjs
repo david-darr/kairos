@@ -47,7 +47,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
     await js(`document.querySelector('#ms-bots-sheet [data-key="bot:${ada}"] .bots-rail-row').click()`);
     await waitFor(`!document.querySelector('#ms-bots-sheet[open]') && document.querySelector('.bots-shell')?.dataset.agentId === ${q(ada)}`);
     await waitFor("!!document.querySelector('.bots-shell .bots-composer') || !!document.querySelector('.bots-chat-blocked')");
-    assert.ok(await js("document.querySelector('.bots-shell-header').getBoundingClientRect().top < 30"), 'no blank band above the bot header');
+    assert.ok(await js("document.querySelector('.bots-topbar').getBoundingClientRect().top < 30"), 'no blank band above the bot page header');
     await waitFor("document.querySelector('.ms-menu-btn').hidden");
     assert.ok(await js("getComputedStyle(document.querySelector('.bots-head-back')).display !== 'none'"), 'a bot page has its own back button');
     await js("document.querySelector('.bots-head-back').click()");

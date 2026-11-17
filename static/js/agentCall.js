@@ -33,6 +33,8 @@ let ongoingCall = null;
 // Whether a call is on, and ending it: the account switcher asks before switching away from a call, then ends it
 // (accountSwitcher.js).
 export function callInProgress() { return !!ongoingCall?.isActive(); }
+// Who the live call is with (the hero Call says "Return to call with <name>").
+export const ongoingCallName = () => (ongoingCall?.isActive() ? ongoingCall.botName || '' : '');
 export function endOngoingCall() { ongoingCall?.hangup?.(); }
 
 export function agentCall(agent, controller) {
@@ -899,7 +901,7 @@ export function agentCall(agent, controller) {
       }
       firstAudioPending = true; callStartedAt = performance.now(); endWhenQuiet = false;
       if (!room) { typedUndo?.(); typedUndo = registerTyped(controller.sessionId(), async text => { if (!active || !transport.record) return false; const sent = await api(`/api/agent-calls/${transport.record.id}/typed`, { method: 'POST', toast: false, body: JSON.stringify({ text }) }); return sent?.ok === true; }); }
-      showSettings(false); openSheet(false); settingsToggle.textContent = 'End call and change settings'; hold.hidden = holdHint.hidden = isCloud()||inputMode.value !== 'hold'; button.classList.add('is-call-active'); startedAt = lastActivity = Date.now(); ongoingCall = { isActive: () => active, restore, hangup }; listen();
+      showSettings(false); openSheet(false); settingsToggle.textContent = 'End call and change settings'; hold.hidden = holdHint.hidden = isCloud()||inputMode.value !== 'hold'; button.classList.add('is-call-active'); startedAt = lastActivity = Date.now(); ongoingCall = { isActive: () => active, restore, hangup, botName: agent.name }; listen();
       if (ringOpening && callMode.value === 'local') { ringOpening = null; workUpdates.push('ring-opening'); scheduleFlush(); }
       timer = setInterval(() => { const seconds = Math.floor((Date.now() - startedAt) / 1000); clock.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`; drawRealtimeCost(seconds); if (Date.now() - lastActivity > livePrefs.idle_minutes * 60000 && !voiceBusy && !speechActive) hangup(); }, 1000);
     } catch (problem) {

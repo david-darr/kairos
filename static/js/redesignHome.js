@@ -318,12 +318,14 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
       const icon = el('span', { class: 'hm-chip-icon', 'aria-hidden': 'true' }); icon.innerHTML = ICONS.calendar;
       nodes.push(chip([icon, el('span', { class: 'hm-chip-text', text: `${when} · ${upcoming.title}` })], { title: `${date.toLocaleString()} · ${upcoming.title}`, go: () => navigate('calendar') }));
     }
-    // CRM tasks due today, only when the CRM tab is installed and its Home card carries the count (the tab
-    // counts every open task due today, not just the five rows its list card shows).
-    const crm = (Array.isArray(data().tabCards?.cards) ? data().tabCards.cards : []).find(card => card.slug === 'crm' && card.kind === 'stat' && Number.isFinite(card.due_today));
-    if (crm?.due_today > 0) {
-      const icon = el('span', { class: 'hm-chip-icon', 'aria-hidden': 'true' }); icon.innerHTML = crm.tab_icon || ICONS.tasks;
-      nodes.push(chip([icon, el('span', { class: 'hm-chip-text', text: `${crm.due_today} ${crm.tab_name || 'CRM'} ${crm.due_today === 1 ? 'task' : 'tasks'} today` })], { go: () => navigate('crm') }));
+    // Items due today from any installed tab whose Home stat card carries a due_today count (core/home_cards.py;
+    // the CRM is one). Base code names no tab (scripts/test_tab_boundaries.py): the chip uses the card's own
+    // tab name, icon and slug. One chip per tab.
+    const dueCards = (Array.isArray(data().tabCards?.cards) ? data().tabCards.cards : [])
+      .filter(card => card.kind === 'stat' && Number.isFinite(card.due_today) && card.due_today > 0 && card.slug);
+    for (const card of new Map(dueCards.map(card => [card.slug, card])).values()) {
+      const icon = el('span', { class: 'hm-chip-icon', 'aria-hidden': 'true' }); icon.innerHTML = card.tab_icon || ICONS.tasks;
+      nodes.push(chip([icon, el('span', { class: 'hm-chip-text', text: `${card.due_today} due today · ${card.tab_name || card.title || card.slug}` })], { go: () => navigate(card.slug) }));
     }
     chips.replaceChildren(...nodes);
     chips.hidden = !nodes.length;
