@@ -51,6 +51,7 @@ export async function leaveAccount() {
   try { navigator.serviceWorker?.controller?.postMessage({ type: 'kairos:clear-notifications' }); } catch { /* no worker */ }
   try { sessionStorage.clear(); } catch { /* storage blocked */ }
   try { localStorage.removeItem('kairos.questionDrafts.v1'); } catch { /* storage blocked */ }
+  try { localStorage.removeItem('kairos.notNow.v1'); } catch { /* storage blocked */ }
   try { indexedDB.deleteDatabase('kairos-faces'); } catch { /* no IndexedDB */ }
   try { const channel = new BroadcastChannel(CHANNEL); channel.postMessage({ type: 'switched' }); channel.close(); } catch { /* old browser */ }
   // The app's start page, not this address: a chat or bot link of the old account must not reopen under the new one.

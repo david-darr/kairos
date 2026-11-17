@@ -140,6 +140,12 @@ def inbox_preferences(owner):
                 db.execute("SELECT * FROM inbox_state WHERE owner=?", (owner,))}
 
 
+def seen_by_anyone(ident):
+    """Whether any account has read or filed this inbox row (a routine's report is merged only while none has)."""
+    with database() as db:
+        return db.execute("SELECT 1 FROM inbox_state WHERE id=? AND (read=1 OR done=1)", (ident,)).fetchone() is not None
+
+
 def set_inbox(owner, ident, *, read=None, done=None):
     with database() as db:
         db.execute("INSERT OR IGNORE INTO inbox_state(owner,id) VALUES(?,?)", (owner, ident))

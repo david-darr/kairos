@@ -689,6 +689,13 @@ async function startApp() {
     const { tab, ...options } = event.detail;
     if (tab === "settings") { openSettings(options); return; }
     await switchTab(tab, options);
+    // Review on Home or the sidebar comes from outside Bots mode, where the attention host is not mounted yet when this
+    // event fires: mount it and open the named panel (and report), or the drawer would never appear.
+    if (options.attention && tab === 'botsShell') {
+      await mountAttention();
+      const host = await import('./botsAttentionHost.js');
+      host.openAttention(options.attention, { agentId: options.agentId, sessionId: options.sessionId, ...(options.sourceId ? { sourceId: options.sourceId } : {}) });
+    }
     if (tab === 'tool-store' && options.query) {
       const search = document.querySelector('.tool-store-search');
       if (search) { search.value = options.query; search.dispatchEvent(new Event('input')); }

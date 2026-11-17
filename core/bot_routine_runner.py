@@ -609,8 +609,11 @@ def _post(task: dict, config: dict, run_id: Optional[str], text: str, state: str
             return thread
     agent = agent_service.get(task["agent_id"])
     if agent is not None and state != "recovered":
-        item = agent_service.add_item(agent["id"], "report", task["name"], text[:POST_BOUND])
-        agent_service.notify(item)
+        item = agent_service.add_item(agent["id"], "report", task["name"], text[:POST_BOUND], routine_id=task["id"])
+        if item.get("run_count", 1) == 1:   # a later run of the same routine updates its open report quietly
+            # The routine's own channel delivery (task_scheduler._deliver, below) already sends the full result
+            # there: the bot's channel message must not repeat it on the same channel.
+            agent_service.notify(item, skip_channel=task.get("deliver_to_channel"))
     return None
 
 

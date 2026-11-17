@@ -165,6 +165,50 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
       // first (an in-view reading from there once left it blank; backgroundEffects.js wake re-observes after a move).
       await reload(); await hero(true);
     }
+    // 2026-11-17: Review on a report opens that report and files it, so it leaves Home; Not now outlives a reload.
+    {
+      const priorLive = demoState.botsLive, priorAttention = demoState.botsAttention;
+      const at = Date.now() / 1000;
+      demoState.empty = false; demoState.homeClear = false; delete demoState.agentInboxGone;
+      demoState.botsLive = true;
+      demoState.botsAttention = { items: [
+        { id: 'item:i1', kind: 'question', bot: 'a1', subject: "Ready for you: press 'Send' at example.com", body: 'The computer is ready.', at: at - 300, status: 'open', actions: ['reply', 'close'] },
+        { id: 'item:i2', kind: 'report', bot: 'a1', subject: 'New postings', body: 'Two new remote roles match: Backend Engineer at Acme, Platform Engineer at Initech.', at: at - 3600, status: 'open', actions: ['reply', 'open'] }],
+        feed: [], events: {}, runs: {}, prefs: {}, failNext: null, responses: [] };
+      try {
+        await js("localStorage.removeItem('kairos.notNow.v1'); true");
+        win.setContentSize(1440, 1000);
+        await reload();
+        const card = detail => `[...document.querySelectorAll('[data-home-section=needs] .hm-needcard')].find(n => n.textContent.includes(${JSON.stringify(detail)}))`;
+        await waitFor(`!!(${card('New postings')}) && !!(${card('press')})`);
+        await js(`${card('New postings')}.querySelector('.rd-needs-actions button:last-child').click()`);
+        await waitFor("document.querySelector('.bots-attn:not([hidden]) .bots-attn-read')?.dataset.id === 'item:i2'", 8000);
+        assert.ok((await js("document.querySelector('.bots-attn .bots-attn-read').textContent")).includes('Backend Engineer at Acme'), 'Review opens the clicked report');
+        for (let i = 0; i < 60 && !(demoState.botsAttention.prefs['item:i2']?.done); i++) await delay(50);
+        assert.equal(demoState.botsAttention.items.find(i => i.id === 'item:i2').status, 'resolved', 'it is filed and its source closed');
+        await js("import('/static/js/botsAttentionHost.js').then(m => m.closeAttention())");
+        await navigate('home');
+        await waitFor(`!!(${card('press')})`);
+        await waitFor(`!(${card('New postings')})`, 8000);
+        assert.ok(await js(`!(${card('New postings')})`), 'the report left Home');
+        // Not now: the question card goes, and stays gone after a reload.
+        const pill = () => js("parseInt(document.querySelector('#rd-needs .rd-needs-count')?.textContent || '0', 10) || 0");
+        const pillBefore = await pill();
+        assert.ok(pillBefore >= 1, 'the sidebar pill counts the waiting question');
+        await js(`${card('press')}.querySelector('.rd-needs-actions button:first-child').click()`);
+        await waitFor(`!(${card('press')})`, 6000);
+        assert.ok((await js("localStorage.getItem('kairos.notNow.v1') || ''")).includes('inbox:i1'), 'Not now is kept in storage');
+        await reload();
+        await delay(1200);
+        assert.ok(await js(`!(${card('press')})`), 'Not now survives a reload');
+        assert.equal(await pill(), pillBefore - 1, 'and the sidebar pill honours it');
+      } finally {
+        await js("localStorage.removeItem('kairos.notNow.v1'); true");
+        demoState.botsLive = priorLive; demoState.botsAttention = priorAttention; delete demoState.agentInboxGone;
+        if (!priorAttention) delete demoState.botsAttention;
+        if (priorLive === undefined) delete demoState.botsLive;
+      }
+    }
     // Completely empty optional sections also disappear, including Model usage.
     demoState.empty = true; demoState.quotas = { providers: [] };
     win.setContentSize(1440, 900); await reload();

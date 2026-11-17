@@ -81,7 +81,7 @@ export async function mount(root, ctx) {
       h('span', { class: 'bots-attn-row-main' }, [
         h('span', { class: 'bots-attn-row-top' }, [
           h('span', { class: 'bots-attn-sender', text: row.sender?.name || 'A bot' }),
-          h('span', { class: 'bots-attn-age', text: formatAge(row.at) }),
+          h('span', { class: 'bots-attn-age', text: `${formatAge(row.at)}${row.runs ? ` · ${row.runs} runs` : ''}` }),
         ]),
         h('span', { class: 'bots-attn-subject', text: row.subject }),
         row.snippet ? h('span', { class: 'bots-attn-snippet', text: row.snippet }) : null,
@@ -96,10 +96,26 @@ export async function mount(root, ctx) {
   async function openItem(row) {
     view.openId = row.id; view.error = '';
     draw();
-    if (!row.read) {
+    // A report has nothing to answer: opening it reads it and files it done, so it leaves Home, the sidebar pill
+    // and the bot's counts (the server closes its source item too). Everything else is only marked read.
+    if (row.kind === 'report' && row.status === 'open') {
+      try {
+        await ctx.post(`${BASE}/inbox/${encodeURIComponent(row.id)}/done`);
+        Object.assign(row, { read: true, done: true, status: 'resolved', bucket: 'done', actions: [] });
+        document.dispatchEvent?.(new CustomEvent('jarvis:agents-changed'));   // Home and the sidebar read it again now
+      } catch (error) { view.error = errorText(error); draw(); }
+    } else if (!row.read) {
       row.read = true;
       try { await ctx.post(`${BASE}/inbox/${encodeURIComponent(row.id)}/read`); } catch { row.read = false; }
     }
+  }
+
+  // Review, a notification or a bot page card names the row to read (args.sourceId): open it on the tab it lives in.
+  async function openNamed(id) {
+    const row = view.rows.find(r => r.id === id);
+    if (!row) { view.error = 'That item is no longer in your inbox.'; draw(); return; }
+    view.bucket = row.bucket;
+    await openItem(row);
   }
 
   // -- reading -----------------------------------------------------------------
@@ -142,7 +158,8 @@ export async function mount(root, ctx) {
     if (hasAction(row, 'skip')) actions.push(button(ACTION_LABELS.skip, () => act('skip')));
     if (hasAction(row, 'close')) actions.push(button('Close question', () => act('close')));
 
-    const replyBlock = hasAction(row, 'reply') ? h('div', { class: 'bots-attn-replybox' }, [reply,
+    // A report is read, not answered: no reply box (Open in chat is still there).
+    const replyBlock = hasAction(row, 'reply') && row.kind !== 'report' ? h('div', { class: 'bots-attn-replybox' }, [reply,
       button(row.kind === 'review' ? 'Request changes' : 'Send reply', () => {
         if (!reply.value.trim()) { view.error = 'Write a reply first.'; status.textContent = view.error; status.className = 'bots-attn-note error'; status.setAttribute('role', 'alert'); return; }
         act('reply', { text: reply.value });
@@ -152,7 +169,8 @@ export async function mount(root, ctx) {
     back.addEventListener('click', () => { view.openId = ''; view.error = ''; draw(); });
     // An open question or approval is settled by its own buttons; Mark done would only hide it while the bot still waits.
     const asks = row.status === 'open' && (row.kind === 'question' || row.kind === 'approval');
-    const filing = h('button', { type: 'button', class: 'bots-btn', text: row.done ? 'Move back to inbox' : 'Mark done', hidden: asks && !row.done });
+    // A report is filed when it opens, and its source is closed: there is nothing to move back.
+    const filing = h('button', { type: 'button', class: 'bots-btn', text: row.done ? 'Move back to inbox' : 'Mark done', hidden: (asks && !row.done) || row.kind === 'report' });
     filing.addEventListener('click', async () => {
       try { await ctx.post(`${BASE}/inbox/${encodeURIComponent(row.id)}/${row.done ? 'reopen' : 'done'}`); view.openId = ''; await load(); }
       catch (error) { view.error = errorText(error); draw(); }
@@ -166,7 +184,8 @@ export async function mount(root, ctx) {
       h('header', { class: 'bots-attn-read-head' }, [
         h('span', { class: 'bots-caps', text: `${kindLabel(row.kind)} from ${row.sender?.name || 'a bot'}` }),
         h('h3', { class: 'bots-attn-read-title', text: row.subject }),
-        h('span', { class: 'bots-attn-age', text: row.status === 'open' ? formatAge(row.at) : `${formatAge(row.at)}, answered` }),
+        h('span', { class: 'bots-attn-age', text: row.kind === 'report' ? `${formatAge(row.at)}${row.runs ? ` · ${row.runs} runs` : ''}`
+          : row.status === 'open' ? formatAge(row.at) : `${formatAge(row.at)}, answered` }),
       ]),
       row.body ? h('p', { class: 'bots-attn-body-text', text: row.body }) : null,
       row.answer ? h('p', { class: 'bots-attn-answer', text: `Your answer: ${row.answer}` }) : null,
@@ -226,6 +245,7 @@ export async function mount(root, ctx) {
   }
 
   await load();
+  if (ctx.args?.sourceId && !disposed) await openNamed(ctx.args.sourceId);
   const timer = setInterval(() => { if (!view.busy && !document.hidden && !root.querySelector('textarea:focus, input:focus')) load(); }, 15000);
   return { dispose() { disposed = true; clearInterval(timer); }, refresh: load };
 }

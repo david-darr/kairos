@@ -243,7 +243,7 @@ export function mountAttentionHost({ parent = hasDom ? document.body : null, pol
             face = await mascotPng(avatarSpec(agent || { id: note.agentId }), note.kind === 'needs_you' ? 'needs' : 'success', 64);
           } catch { /* A notification without its face is still a notification. */ }
           const shown = new Notification(note.title, { body: note.body, tag: `kairos-bot-${note.agentId}`, ...(face ? { icon: face } : {}) });
-          shown.onclick = () => { window.focus?.(); openTarget(note.target) || openTarget({ tab: 'botsShell', agentId: note.agentId }); shown.close(); };
+          shown.onclick = () => { window.focus?.(); (note.inboxId && open('inbox', { agentId: note.agentId, sourceId: note.inboxId })) || openTarget(note.target) || openTarget({ tab: 'botsShell', agentId: note.agentId }); shown.close(); };
         },
       });
     }
@@ -333,7 +333,7 @@ export function mountAttentionHost({ parent = hasDom ? document.body : null, pol
     close();
   };
   document.addEventListener('keydown', onEscape);
-  const onNavigate = event => { if (event.detail?.attention && PANELS[event.detail.attention]) open(event.detail.attention, { agentId: event.detail.agentId, sessionId: event.detail.sessionId }); };
+  const onNavigate = event => { if (event.detail?.attention && PANELS[event.detail.attention]) open(event.detail.attention, { agentId: event.detail.agentId, sessionId: event.detail.sessionId, ...(event.detail.sourceId ? { sourceId: event.detail.sourceId } : {}) }); };
   document.addEventListener('jarvis:navigate', onNavigate);
   const onFocus = () => { if (!document.hidden) refreshCounts().catch(() => {}); };
   document.addEventListener('visibilitychange', onFocus);

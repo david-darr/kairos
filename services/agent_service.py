@@ -883,12 +883,21 @@ class AgentService:
     def get_item(self, item_id: str) -> Optional[dict]:
         return next((i for i in self._inbox if i["id"] == item_id), None)
 
-    def add_item(self, agent_id: str, kind: str, title: str, body: str = "", team_id: Optional[str] = None) -> dict:
+    def add_item(self, agent_id: str, kind: str, title: str, body: str = "", team_id: Optional[str] = None,
+                 routine_id: Optional[str] = None) -> dict:
         """team_id: the item is about a team the agent is on (phase 5), not
-        about whatever card the agent itself may be running right now."""
+        about whatever card the agent itself may be running right now.
+        routine_id: the routine (task id) a report comes from. A routine that runs again while its last report
+        is still unopened updates that report (newest text and time, run_count + 1) instead of adding a row
+        (2026-11-17: a 5-minute routine filled the inbox). Opening a report files it done, so an opened one is
+        never merged into. A merged item has run_count > 1: its caller should not announce it a second time."""
         if kind not in INBOX_KINDS:
             raise ValueError(f"kind must be one of {INBOX_KINDS}")
         self._require(agent_id)
+        if routine_id and kind == "report":
+            merged = self._merge_report(agent_id, routine_id, title, body)
+            if merged is not None:
+                return merged
         current = self._current.get() or {}
         if team_id or current.get("agent_id") != agent_id or not current.get("active"):
             current = {}
@@ -897,6 +906,8 @@ class AgentService:
                 "task_id": current.get("task_id"), "answer": None}
         if team_id:
             item["team_id"] = team_id
+        if routine_id and kind == "report":
+            item.update(routine_id=routine_id, run_count=1)
         self._inbox.append(item)
         self._save_inbox()
         if current:
@@ -904,6 +915,20 @@ class AgentService:
         from services.agent_handoff import mirror_question
         mirror_question(item)
         return item
+
+    def _merge_report(self, agent_id: str, routine_id: str, title: str, body: str) -> Optional[dict]:
+        """The routine's open report nobody has opened, brought up to date; None when there is no such report."""
+        from core import bot_attention_store
+        for item in self._inbox:
+            if (item["kind"] == "report" and item["status"] == "open" and item["agent_id"] == agent_id
+                    and item.get("routine_id") == routine_id):
+                if bot_attention_store.seen_by_anyone("item:" + item["id"]):
+                    continue        # read or filed by someone: this run's report is news again
+                item.update(title=title[:200], body=body, created_at=time.time(),
+                            run_count=int(item.get("run_count") or 1) + 1)
+                self._save_inbox()
+                return item
+        return None
 
     def resolve(self, item_id: str, status: str, answer: Optional[str] = None) -> dict:
         item = self.get_item(item_id)
@@ -1048,14 +1073,15 @@ class AgentService:
             parts.append(work)
         return "\n\n".join(parts)
 
-    def notify(self, item: dict) -> None:
+    def notify(self, item: dict, skip_channel: Optional[str] = None) -> None:
         """A new inbox item: the activity feed always, the agent's channel
-        when it has one."""
+        when it has one. skip_channel: a channel that is already sent this item in full (a routine's own delivery
+        to the same channel), so it is not messaged twice."""
         verb = {"question": "has a question", "report": "has a report"}[item["kind"]]
         how = "Reply to this message to answer." if item["kind"] == "question" else "Reply to this message to answer it."
         self._announce(item["agent_id"], "agent.inbox", verb, item["title"], item.get("body") or "",
-                       f"{how} {code_for(self.get(item['agent_id']), item['id'])}", item_id=item["id"],
-                       item_kind=item["kind"])
+                       f"{how} {code_for(self.get(item['agent_id']), item['id'])}", skip_channel=skip_channel,
+                       item_id=item["id"], item_kind=item["kind"])
         from services.hook_service import hook_service
         hook_service.emit("agent.inbox", {"source": "agent", "agent_id": item["agent_id"],
                                           "agent": (self.get(item["agent_id"]) or {}).get("name", ""),
@@ -1068,11 +1094,14 @@ class AgentService:
                        f"Reply 'approve', or say what should change. {code_for(self.get(agent_id), card['id'])}",
                        task_id=card["id"])
 
-    def _announce(self, agent_id: str, event: str, verb: str, title: str, body: str, footer: str = "", **extra) -> None:
+    def _announce(self, agent_id: str, event: str, verb: str, title: str, body: str, footer: str = "",
+                  skip_channel: Optional[str] = None, **extra) -> None:
         from core import events
         agent = self.get(agent_id) or {"name": "An agent"}
         events.emit(event, f"{agent['name']} {verb}: {title}", agent_id=agent_id, **extra)
         channel = agent.get("deliver_to_channel")
+        if channel and channel == skip_channel:
+            channel = None
         if channel and _reach_paused():
             channel = None      # the person replied STOP (Settings > Reach me): the feed keeps it, no channel message
         if channel:

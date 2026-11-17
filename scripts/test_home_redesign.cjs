@@ -69,6 +69,9 @@ source = source.replace('return { arrange, update(key)', 'return { arrange, swap
 vm.createContext(context);
 // Home's usage chips read quotas through quotaReadings.js (no imports of its own), run here as the real code.
 vm.runInContext(fs.readFileSync('static/js/quotaReadings.js', 'utf8').replace(/^export /gm, ''), context);
+// Not now is kept by needsSnooze.js (no imports of its own), run here as the real code against this page's storage.
+vm.runInContext(fs.readFileSync('static/js/needsSnooze.js', 'utf8').replace(/^export /gm, ''), context);
+vm.runInContext('this.isSnoozed = isSnoozed; this.reloadSnoozes = reloadForTest; this.snoozeKey = KEY;', context);
 vm.runInContext(source + '\nthis.mount = mountRedesignHome; this.ensure = ensureArrangement; this.legacySnapshot = legacySnapshot; this.snapshot = snapshot;', context);
 const initialLayout = structuredClone(layout);
 layout = { home: ['tab:crm:follow-ups', ...order], hiddenHome: [] };
@@ -364,6 +367,11 @@ for (const selector of ['.hm-phone-customize', '.hm-customize']) {
   assert.equal(document.activeElement, cardB.querySelector('button'), 'Focus moves to the next card’s first button');
   listener({ need: [A, B], work: [] });
   assert.equal(body().children.length, 1, 'A card set aside stays off Home when the activity refreshes');
+  // 2026-11-17: it also survives a reload (the set-aside is in storage under the account's key, read again on load).
+  assert.ok(String(stored.get(context.snoozeKey)).includes('"a"'), 'Not now is written to storage');
+  context.reloadSnoozes();
+  assert.equal(context.isSnoozed(A), true, 'A card set aside is still set aside after a reload');
+  assert.equal(context.isSnoozed({ ...A, detail: 'changed' }), false, 'but a changed item shows again');
   // Mark done twice (a double click or a repeated Enter) files once, and with no card left focus goes to the page title.
   const doneButton = cardB.children[0].children[2];
   doneButton.onclick(); doneButton.onclick();

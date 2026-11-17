@@ -40,7 +40,7 @@ class Node {
   querySelectorAll(sel) { return sel === 'input[type=radio]' ? this.all().filter(n => n.tag === 'input' && n.attrs.type === 'radio') : []; }
   get dataset() { return new Proxy({}, { get: (_, k) => this.attrs[`data-${k}`], set: (_, k, v) => { this.attrs[`data-${k}`] = v; return true; } }); }
 }
-global.document = { createElement: tag => new Node(tag), hidden: false, addEventListener() {}, removeEventListener() {} };
+global.document = { createElement: tag => new Node(tag), hidden: false, events: [], dispatchEvent(event) { this.events.push(event.type); }, addEventListener() {}, removeEventListener() {} };
 global.matchMedia = () => ({ matches: false });
 const timers = [];
 const realSet = global.setInterval;
@@ -63,7 +63,7 @@ function makeCtx(rows, args = {}) {
   const calls = [];
   const state = { rows, failNext: null };
   const ctx = {
-    args, calls, state, counts: [], opened: [], closed: 0,
+    args, calls, state, counts: [], opened: [], panels: [], closed: 0,
     get: async url => {
       calls.push(['GET', url]);
       if (url.endsWith('/inbox')) return { rows: state.rows, count: state.rows.filter(r => r.bucket === 'needs-you').length };
@@ -75,7 +75,7 @@ function makeCtx(rows, args = {}) {
       if (state.failNext) { const error = state.failNext; state.failNext = null; throw error; }
       return { ok: true };
     },
-    setCounts: counts => ctx.counts.push(counts), openTarget: target => { ctx.opened.push(target); return true; }, open: () => true, close: () => { ctx.closed += 1; },
+    setCounts: counts => ctx.counts.push(counts), openTarget: target => { ctx.opened.push(target); return true; }, open: (name, args) => { ctx.panels.push([name, args]); return true; }, close: () => { ctx.closed += 1; },
     errorText: e => String(e.message).replace(/^\d+: /, ''),
   };
   return ctx;
@@ -252,6 +252,52 @@ const posts = ctx => ctx.calls.filter(c => c[0] === 'POST');
     assert.deepEqual(root.filter(n => n.has('bots-attn-row')).map(n => n.attrs['data-id']), ['item:2']);
   });
 
+  const report = (id, extra = {}) => row(id, 'news', { kind: 'report', actions: ['reply', 'open'], ...extra });
+
+  await named('opening a report reads it and files it done: no reply box, no Mark done, Home told to look again', async () => {
+    const root = new Node('div');
+    document.events.length = 0;
+    const ctx = makeCtx([report('item:r1')]);
+    await Inbox.mount(root, ctx);
+    root.find(n => n.attrs['data-value'] === 'news').click();
+    root.find(n => n.has('bots-attn-row')).click(); await tick(); await tick();
+    assert.ok(root.find(n => n.has('bots-attn-read')), 'the reading view is open');
+    assert.deepEqual(posts(ctx).map(c => c[1]), ['/api/bot-attention/inbox/item%3Ar1/done'], 'done files and reads; the report is not left half-filed');
+    const shown = label => root.find(n => n.tag === 'button' && text(n).includes(label) && n.attrs.hidden === undefined);
+    assert.ok(!root.find(n => n.tag === 'textarea') && !shown('Mark done') && !shown('Send reply'), 'a report is read, not answered');
+    assert.ok(button(root, 'Open in chat'));
+    assert.ok(document.events.includes('jarvis:agents-changed'), 'Home and the sidebar re-read the inbox');
+  });
+
+  await named('Review names the report: the Inbox opens that row on News and files it', async () => {
+    const root = new Node('div');
+    const ctx = makeCtx([row('item:q', 'needs-you'), report('item:r1'), report('item:r2', { subject: 'The other report' })], { agentId: 'a1', sourceId: 'item:r2' });
+    await Inbox.mount(root, ctx);
+    const reading = root.find(n => n.has('bots-attn-read'));
+    assert.equal(reading.attrs['data-id'], 'item:r2', 'the clicked report, not the first row');
+    assert.ok(text(root).includes('The other report'));
+    assert.deepEqual(posts(ctx).map(c => c[1]), ['/api/bot-attention/inbox/item%3Ar2/done']);
+    root.find(n => n.attrs['data-action'] === 'back').click();
+    assert.ok(root.find(n => n.attrs['data-value'] === 'news' && n.attrs['aria-checked'] === 'true') || text(root).includes('News'), 'back lands on the tab it lives in');
+  });
+
+  await named('a named item that is gone says so instead of opening something else', async () => {
+    const root = new Node('div');
+    const ctx = makeCtx([report('item:r1')], { agentId: 'a1', sourceId: 'item:missing' });
+    await Inbox.mount(root, ctx);
+    assert.ok(!root.find(n => n.has('bots-attn-read')));
+    assert.ok(text(root).includes('no longer in your inbox'));
+    assert.equal(posts(ctx).length, 0);
+  });
+
+  await named('a repeated routine shows how many runs its one report covers', async () => {
+    const root = new Node('div');
+    const ctx = makeCtx([report('item:r1', { runs: 4 })]);
+    await Inbox.mount(root, ctx);
+    root.find(n => n.attrs['data-value'] === 'news').click();
+    assert.ok(text(root).includes('4 runs'));
+  });
+
   // -- the feed ---------------------------------------------------------------------
   const note = (id, extra = {}) => ({ id, kind: 'question', agent_id: 'a1', title: `Alert ${id}`, body: '', at: Date.now() / 1000, read: false, pinned: false,
     target: { tab: 'botsShell', agentId: 'a1', sessionId: 's1', messageId: 'm' + id }, ...extra });
@@ -279,6 +325,16 @@ const posts = ctx => ctx.calls.filter(c => c[0] === 'POST');
     root.find(n => n.has('bots-attn-row')).click(); await tick();
     assert.deepEqual(ctx.opened, [{ tab: 'botsShell', agentId: 'a1', sessionId: 's1', messageId: 'mn7' }]);
     assert.deepEqual(posts(ctx).map(c => c[1]), ['/api/bot-attention/notifications/n7/read']);
+  });
+
+  await named('a reports notification opens that report in the Inbox, not a chat', async () => {
+    const root = new Node('div');
+    const ctx = makeCtx([]);
+    ctx.state.feed = [note('n8', { kind: 'done', inbox_id: 'item:r8' })];
+    await Feed.mount(root, ctx);
+    root.find(n => n.has('bots-attn-row')).click(); await tick();
+    assert.deepEqual(ctx.panels, [['inbox', { agentId: 'a1', sourceId: 'item:r8' }]]);
+    assert.deepEqual(ctx.opened, [], 'no conversation is opened');
   });
 
   await named('pinning moves an alert to the top and a failed pin rolls back', async () => {

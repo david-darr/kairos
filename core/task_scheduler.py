@@ -381,8 +381,9 @@ async def _run_goal(task: dict, agent: dict) -> None:
             output = await complete(brain, agent_service.run_prompt(agent, task["prompt"], goal=task), task, "goal")
         task_service.record_run(task["id"], output=output)
         if task.get("report_when") == "always" or not is_silent(output):
-            item = agent_service.add_item(agent["id"], "report", task["name"], output)
-            agent_service.notify(item)
+            item = agent_service.add_item(agent["id"], "report", task["name"], output, routine_id=task["id"])
+            if item.get("run_count", 1) == 1:
+                agent_service.notify(item)
         events.emit("task.run", f"{agent['name']} checked \"{task['name']}\"", task_id=task["id"])
     except Exception as e:
         task_service.record_run(task["id"], output="", error=str(e))

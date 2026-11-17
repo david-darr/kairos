@@ -46,9 +46,8 @@ def inbox_read(ident: str, user: str = Depends(require_user)) -> dict:
 
 @router.post("/inbox/{ident}/done")
 def inbox_done(ident: str, user: str = Depends(require_user)) -> dict:
-    # Done is a personal filing choice. It never approves or answers anything.
-    bot_attention.inbox_row(user, ident)
-    store.set_inbox(user, ident, read=True, done=True)
+    # Done is a personal filing choice. It never approves or answers anything (a report is closed at its source).
+    bot_attention.file_done(user, ident)
     return {"ok": True}
 
 

@@ -204,9 +204,94 @@ class ReadVersusDone(AttentionCase):
         data = legacy()
         self.assertEqual([i["id"] for i in data["items"]], [question["id"]], "a question stays until it is answered")
         self.assertEqual((data["reviews"], data["count"]), ([], 1))
-        self.assertEqual(agent_service.get_item(report["id"])["status"], "open", "Done files the report; it answers nothing")
-        web.post(f"{BASE}/inbox/item:{report['id']}/reopen")
-        self.assertIn(report["id"], [i["id"] for i in legacy()["items"]], "moving it back to the inbox brings it back")
+        self.assertEqual(agent_service.get_item(report["id"])["status"], "dismissed", "Done closes a report's source item")
+        self.assertEqual(agent_service.get_item(question["id"])["status"], "open", "Done never answers a question")
+        self.assertEqual(task_service.get_task(card["id"])["status"], "review", "Done never approves a result")
+
+
+class ReportsAreNews(AttentionCase):
+    def test_done_resolves_the_report_so_the_feed_stops_republishing_it(self):
+        report = agent_service.add_item(self.bot["id"], "report", "Weekly roundup", "All quiet")
+        ident = "item:" + report["id"]
+        self.assertIn(ident, [r["inbox_id"] for r in bot_attention.notifications("david")["rows"]])
+        before = len(bot_attention.notifications("david")["rows"])
+        self.assertEqual(web.post(f"{BASE}/inbox/{ident}/done").status_code, 200)
+        row = self.row(ident)
+        self.assertEqual((row["status"], row["bucket"], row["done"], row["read"]), ("resolved", "done", True, True))
+        self.assertEqual(agent_service.inbox(self.bot["id"]), [], "the source item is closed")
+        self.assertEqual(len(bot_attention.notifications("david")["rows"]), before, "nothing new is published for it")
+        self.assertEqual(web.post(f"{BASE}/inbox/{ident}/done").status_code, 200, "filing twice is harmless")
+
+    def test_the_bots_status_and_page_agree_reports_are_not_needs_you(self):
+        report = agent_service.add_item(self.bot["id"], "report", "Weekly roundup", "All quiet")
+        got = next(a for a in web.get("/api/agents").json() if a["id"] == self.bot["id"])
+        self.assertEqual((got["needs_you"], got["unread_reports"], got["status"]), (0, 1, "idle"))
+        self.assertEqual(web.get(f"{BASE}/inbox").json()["unread_reports"], 1)
+        web.post(f"{BASE}/inbox/item:{report['id']}/read")
+        got = next(a for a in web.get("/api/agents").json() if a["id"] == self.bot["id"])
+        self.assertEqual(got["unread_reports"], 0)
+        self.question()
+        got = next(a for a in web.get("/api/agents").json() if a["id"] == self.bot["id"])
+        self.assertEqual((got["needs_you"], got["status"]), (1, "needs_you"), "a question still needs the person")
+
+    def test_a_routine_that_runs_again_updates_its_unopened_report(self):
+        first = agent_service.add_item(self.bot["id"], "report", "Daily check", "Run one", routine_id="t1")
+        first["created_at"] -= 600
+        again = agent_service.add_item(self.bot["id"], "report", "Daily check", "Run two", routine_id="t1")
+        self.assertIs(again, first)
+        self.assertEqual((again["body"], again["run_count"]), ("Run two", 2))
+        self.assertGreater(again["created_at"], time.time() - 60, "it carries the latest time")
+        self.assertEqual(len(agent_service.inbox(self.bot["id"])), 1)
+        row = self.row("item:" + first["id"])
+        self.assertEqual((row["runs"], row["snippet"]), (2, "Run two"))
+        third = agent_service.add_item(self.bot["id"], "report", "Daily check", "Run three", routine_id="t1")
+        self.assertEqual(third["run_count"], 3)
+
+    def test_separate_routines_and_other_producers_keep_their_own_rows(self):
+        a = agent_service.add_item(self.bot["id"], "report", "A", "x", routine_id="t1")
+        b = agent_service.add_item(self.bot["id"], "report", "B", "x", routine_id="t2")
+        c = agent_service.add_item(self.bot["id"], "report", "Spend cap", "x")
+        d = agent_service.add_item(self.bot["id"], "report", "Spend cap", "x")
+        self.assertEqual(len({a["id"], b["id"], c["id"], d["id"]}), 4)
+        self.assertEqual(len(agent_service.inbox(self.bot["id"])), 4)
+
+    def test_an_opened_report_is_never_merged_into(self):
+        first = agent_service.add_item(self.bot["id"], "report", "Daily check", "Run one", routine_id="t1")
+        web.post(f"{BASE}/inbox/item:{first['id']}/read")      # read without filing: still never overwritten under the reader
+        second = agent_service.add_item(self.bot["id"], "report", "Daily check", "Run two", routine_id="t1")
+        self.assertNotEqual(second["id"], first["id"])
+        self.assertEqual(first["body"], "Run one")
+        web.post(f"{BASE}/inbox/item:{second['id']}/done")      # filed: the source is closed, so the next run starts fresh
+        third = agent_service.add_item(self.bot["id"], "report", "Daily check", "Run three", routine_id="t1")
+        self.assertNotIn(third["id"], (first["id"], second["id"]))
+
+    def test_a_routines_second_post_updates_the_report_and_announces_once(self):
+        from core import bot_routine_runner
+        task = {"id": "t9", "name": "Hourly check", "agent_id": self.bot["id"], "deliver_to_channel": "chan1"}
+        with patch.object(agent_service, "notify") as notify:
+            bot_routine_runner._post(task, {}, "run1", "First look", "report", "schedule")
+            bot_routine_runner._post(task, {}, "run2", "Second look", "report", "schedule")
+        items = agent_service.inbox(self.bot["id"])
+        self.assertEqual([(i["body"], i["run_count"]) for i in items], [("Second look", 2)])
+        notify.assert_called_once()
+        self.assertEqual(notify.call_args.kwargs, {"skip_channel": "chan1"},
+                         "the routine's own delivery to that channel carries the full result")
+
+    def test_the_bots_channel_is_not_sent_what_the_routines_channel_already_got(self):
+        self.bot["deliver_to_channel"] = "chan1"
+        item = agent_service.add_item(self.bot["id"], "report", "R", "body")
+        with patch("core.outbox.enqueue_agent_batch") as batch:
+            agent_service.notify(item, skip_channel="chan1")
+            batch.assert_not_called()
+            agent_service.notify(item, skip_channel="other")
+            agent_service.notify(item)
+            self.assertEqual(batch.call_count, 2)
+
+    def test_a_new_routine_reports_only_when_notable(self):
+        from services import bot_routines
+        task = task_service.create_task("Check", "Look", "interval", interval_seconds=3600, agent_id=self.bot["id"])
+        self.assertEqual(task["report_when"], "notable")
+        self.assertEqual(bot_routines.config_of(task)["report_when"], "notable")
 
 
 class Responding(AttentionCase):

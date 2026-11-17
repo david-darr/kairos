@@ -164,6 +164,15 @@ assert.deepEqual(filed, ['item:r', 'review:c'], 'Done files the report and the r
 assert.ok(collectorContext.collect({ chats: new Map(), remote: inboxRemote }).need.every(item => !item.done), 'without a filer (the notch) nothing offers Done');
 console.log('PASS: reports and results offer Done in Updates; questions do not');
 
+// Review names the clicked row, so the Inbox opens that report and not just the bot's list (sourceId is the row id).
+const went = [];
+const named = collectorContext.collect({ chats: new Map(), remote: inboxRemote, go: detail => went.push(detail) });
+const goFor = key => named.need.find(item => item.key === key).go();
+goFor('inbox:r'); goFor('review:c');
+assert.deepEqual(JSON.parse(JSON.stringify(went)), [{ tab: 'botsShell', agentId: 'bot', attention: 'inbox', sourceId: 'item:r' },
+  { tab: 'botsShell', agentId: 'bot', attention: 'inbox', sourceId: 'review:c' }]);
+console.log('PASS: Review carries the clicked row id to the Inbox');
+
 // Fewer than two agents at work: the quiet view takes the row. Two or more: the agent chips return, unchanged.
 const panel = elements.get('notch-panel'), bigKip = elements.get('notch-kip-large');
 const holds = (node, target) => node === target || (node.children || []).some(child => holds(child, target));
@@ -180,3 +189,33 @@ controller.setEdge('left', .5); assert.equal(panel.dataset.layout, 'side', 'a si
 assert.equal(showing(working('scout', 'quill')), 'side');
 controller.setEdge('top-centre'); assert.equal(panel.dataset.layout, 'agents', 'back at the top, the count decides again');
 console.log('PASS: quiet layout under two working agents, agent chips from two, side edge stacks everything');
+
+// Not now (static/js/needsSnooze.js): kept in localStorage per account, so it survives a reload; blocked storage still works.
+(async () => {
+  const store = {};
+  global.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } };
+  const events = []; global.document = { dispatchEvent: e => events.push(e.type) };
+  const S = await import(require('node:url').pathToFileURL(require.resolve('../static/js/needsSnooze.js')).href);
+  const report = { key: 'inbox:r1', kind: 'agent', action: 'Review', detail: 'All quiet' };
+  assert.equal(S.isSnoozed(report), false);
+  S.snooze(report);
+  assert.equal(S.isSnoozed(report), true);
+  assert.ok(events.includes('kairos:not-now'), 'the sidebar pill hears it');
+  S.reloadForTest();
+  assert.equal(S.isSnoozed(report), true, 'still set aside after a reload');
+  assert.equal(S.isSnoozed({ ...report, detail: 'New numbers' }), false, 'a changed item shows again');
+  assert.equal(S.isSnoozed({ ...report, action: 'Reply' }), false, 'a later request on the same key shows');
+  S.forget('inbox:r1'); S.reloadForTest();
+  assert.equal(S.isSnoozed(report), false, 'forgotten items stay forgotten');
+  assert.equal(store['kairos.notNow.v1'], undefined, 'an empty set leaves no key behind');
+  S.snooze(report);
+  const old = JSON.parse(store[S.KEY]); old['inbox:old'] = { sig: 'x', at: Date.now() - 40 * 86400000 };
+  store[S.KEY] = JSON.stringify(old); S.reloadForTest();
+  assert.deepEqual(S.snoozedIds(), ['inbox:r1'], 'month-old set-asides are dropped');
+  global.localStorage = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); }, removeItem() { throw new Error('blocked'); } };
+  S.reloadForTest();
+  S.snooze(report);
+  assert.equal(S.isSnoozed(report), true, 'blocked storage falls back to memory');
+  console.log('PASS: Not now survives a reload, per item and request, and works without storage');
+  delete global.localStorage; delete global.document;
+})().catch(error => { console.error(error); process.exit(1); });

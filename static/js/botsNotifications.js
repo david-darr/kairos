@@ -67,7 +67,9 @@ export async function mount(root, ctx) {
     open.setAttribute('aria-label', `${row.read ? '' : 'Unread. '}${kindLabel(row.kind)}: ${row.title}`);
     open.addEventListener('click', async () => {
       if (!row.read) { row.read = true; ctx.post(`${BASE}/notifications/${encodeURIComponent(row.id)}/read`).catch(() => {}); ctx.setCounts({ notifications: unreadCount(view.rows) }); }
-      if (target) ctx.openTarget(row.target); else draw();
+      // A report's notification opens that report in the Inbox, not a chat (it has no conversation of its own).
+      if (row.kind === 'done' && String(row.inbox_id || '').startsWith('item:') && row.agent_id) ctx.open('inbox', { agentId: row.agent_id, sourceId: row.inbox_id });
+      else if (target) ctx.openTarget(row.target); else draw();
     });
     const pin = h('button', { type: 'button', class: `bots-icon-btn bots-attn-pin${row.pinned ? ' on' : ''}`, 'aria-pressed': row.pinned ? 'true' : 'false',
       'aria-label': row.pinned ? 'Unpin' : 'Pin', title: row.pinned ? 'Unpin' : 'Pin' }, [icon('pin', { size: 16 })]);

@@ -13,6 +13,7 @@ import * as chatStream from './chatStream.js';
 
 const POLL_MS = 15000;
 const DONE_SHOWN = 6;
+const REPORTS_SHOWN = 5;
 
 // Which of a row's actions this card offers, refusing ones first. `respond` and `reply` need typing, so they open the item.
 export function cardActions(row) {
@@ -26,13 +27,15 @@ export function cardActions(row) {
 export function mountInbox(host, ctx) {
   const root = h('div', { class: 'bots-inbox' });
   host.replaceChildren(root);
-  let disposed = false, rows = [], loaded = false, failed = '', signature = '', busyId = '', timer = 0;
+  let disposed = false, rows = [], loaded = false, failed = '', signature = '', busyId = '', timer = 0, allReports = false;
   const seen = new Set();   // card keys already drawn once: only a new card arrives with the rise
   const errors = new Map(); // a row's last refusal, shown on its own card until it changes
 
   const mine = () => rows.filter(row => row.sender?.id === ctx.agent().id);
   // One filter for the cards and the count, so the badge never says more than the cards show.
   const needsRows = () => mine().filter(row => row.bucket === 'needs-you' && row.status !== 'done');
+  // Every report this bot has sent, newest first. A report is news: it is not a need and it is not "finished".
+  const reportRows = () => mine().filter(row => row.kind === 'report').sort((a, b) => (b.at - a.at) || (a.id < b.id ? 1 : -1));
   const working = () => {
     const ids = ctx.threadIds();
     const live = chatStream.listInFlight().filter(entry => entry.status === 'processing' && ids.has(entry.sessionId));
@@ -124,6 +127,30 @@ export function mountInbox(host, ctx) {
     return withRise(card, `done:${row.id}`);
   }
 
+  // One report as a row of the page's own list kit. An unread one says so (a "New" pill and a heavier title), and
+  // opening it shows that report in the inbox drawer (never a chat); opening it reads and files it.
+  function reportRow(row) {
+    const unread = !row.read;
+    const runs = row.runs ? ` · ran ${row.runs} times` : '';
+    const node = Row({ iconName: 'file-text', title: row.subject, hint: `${ago(row.at)}${runs}${row.snippet ? ` · ${row.snippet}` : ''}`,
+      pill: unread ? h('span', { class: 'bots-spill is-warn', text: 'New' }) : null, className: unread ? 'is-unread' : '',
+      label: `${unread ? 'Unread report. ' : 'Report. '}${row.subject}`,
+      onClick: () => openAttention('inbox', { agentId: ctx.agent().id, sourceId: row.id }) });
+    node.dataset.id = row.id; node.dataset.kind = 'report'; node.dataset.unread = String(unread);
+    return node;
+  }
+  function reportsGroup(list) {
+    const shown = allReports ? list : list.slice(0, REPORTS_SHOWN);
+    const unread = list.filter(row => !row.read).length;
+    const more = list.length > REPORTS_SHOWN ? Row({ iconName: 'chevron-down', title: allReports ? 'Show fewer' : `Show all ${list.length} reports`,
+      onClick: () => { allReports = !allReports; signature = ''; draw(); } }) : null;
+    const group = h('div', { class: 'bots-inbox-reports', 'data-reports': '' }, [
+      Caps(unread ? `Reports · ${unread} new` : 'Reports'),
+      Group([...shown.map(reportRow), more].filter(Boolean)),
+    ]);
+    return withRise(group, 'reports');
+  }
+
   function madeBy() {
     const agent = ctx.agent();
     const open = name => () => openAttention(name, { agentId: agent.id });
@@ -143,8 +170,10 @@ export function mountInbox(host, ctx) {
     const mineRows = mine();
     const needs = needsRows();
     const work = working();
-    const finished = mineRows.filter(row => row.bucket !== 'needs-you').slice(0, DONE_SHOWN);
+    const finished = mineRows.filter(row => row.bucket !== 'needs-you' && row.kind !== 'report').slice(0, DONE_SHOWN);
+    const reports = reportRows();
     const next = JSON.stringify([needs.map(r => [r.id, r.revision, r.subject, r.snippet, r.actions]), work.map(w => w.key + w.text), finished.map(r => [r.id, r.subject]),
+      reports.map(r => [r.id, r.revision, r.read, r.subject, r.snippet, r.runs]), allReports,
       busyId, [...settled], [...errors], failed, loaded, ctx.agent().name]);
     if (next === signature) return;
     signature = next;
@@ -152,8 +181,8 @@ export function mountInbox(host, ctx) {
     const stack = h('div', { class: 'bots-inbox-stack' });
     if (failed) stack.append(h('p', { class: 'bots-inbox-note', role: 'alert', text: `The inbox could not load. ${failed}` }));
     else if (!loaded) stack.append(h('p', { class: 'bots-inbox-note', role: 'status', text: 'Loading…' }));
-    stack.append(...needs.map(needCard), ...work.map(workingCard), ...finished.map(doneCard));
-    if (loaded && !failed && !needs.length && !work.length && !finished.length) stack.append(h('p', { class: 'bots-inbox-note', text: `Nothing is waiting on you, and ${ctx.agent().name} has nothing in progress.` }));
+    stack.append(...needs.map(needCard), ...work.map(workingCard), ...(reports.length ? [reportsGroup(reports)] : []), ...finished.map(doneCard));
+    if (loaded && !failed && !needs.length && !work.length && !finished.length && !reports.length) stack.append(h('p', { class: 'bots-inbox-note', text: `Nothing is waiting on you, and ${ctx.agent().name} has nothing in progress.` }));
     root.replaceChildren(stack, madeBy());
     if (focus) root.querySelector(`[data-id="${CSS.escape(focus[0])}"] [data-action="${CSS.escape(focus[1] || '')}"]`)?.focus({ preventScroll: true });
   }

@@ -44,8 +44,10 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
       { id: 'item:ask', kind: 'question', bot: 'a1', subject: 'Which account should it use?', body: 'Two accounts are connected.', at: now - 300, status: 'open', actions: ['respond'],
         questions: [{ question: 'Which account?', options: [{ label: 'Work' }, { label: 'Home' }] }] },
       { id: 'item:done', kind: 'done', bot: 'a1', subject: 'Morning brief sent at 8:00', body: 'Sent.', at: now - 7200, status: 'resolved', actions: [] },
+      { id: 'item:rep1', kind: 'report', bot: 'a1', subject: 'Hourly check', body: 'Latest numbers are in.', at: now - 600, status: 'open', actions: ['reply', 'open'], runs: 4 },
+      { id: 'item:rep2', kind: 'report', bot: 'a1', subject: 'Weekly roundup', body: 'A quiet week.', at: now - 90000, status: 'resolved', actions: [] },
       { id: 'item:other', kind: 'approval', bot: 'a2', subject: 'Not this bot', body: '', at: now - 60, status: 'open', actions: ['allow', 'deny'] },
-    ], feed: [], events: {}, runs: {}, prefs: {}, failNext: null, responses: [] };
+    ], feed: [], events: {}, runs: {}, prefs: { 'item:rep2': { read: true, done: true } }, failNext: null, responses: [] };
     await win.loadURL(base);
     await waitFor("!!document.querySelector('.dashboard-core')");
     await js("localStorage.removeItem('kairos:bots-convos-open'); localStorage.removeItem('kairos:bots-last-bot'); true");
@@ -91,6 +93,15 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     assert.deepEqual(demoState.botsAttention.responses, [], 'nothing was approved on arrival');
     assert.equal(await js("[...document.querySelectorAll('.bots-need-card[data-id=\"item:ask\"] button')].map(n => n.dataset.action).join()"), 'open', 'a question that needs typing opens in its chat; it has no quick answer');
     assert.equal(await text('.bots-icard-done .bots-icard-x'), 'Morning brief sent at 8:00', 'what it finished sits below');
+    // Reports are their own group: newest first, unread marked, never in "finished" and never labelled Done.
+    assert.equal(await js("document.querySelectorAll('.bots-icard-done').length"), 1, 'only the finished brief is a finished card; reports are not');
+    assert.equal(await text('.bots-inbox [data-reports] .bots-gcaps'), 'Reports · 1 new');
+    assert.deepEqual(await js("[...document.querySelectorAll('.bots-inbox [data-reports] .bots-grow')].map(n => [n.dataset.id, n.dataset.unread])"), [['item:rep1', 'true'], ['item:rep2', 'false']], 'all of this bots reports, newest first');
+    assert.equal(await js("document.querySelector('.bots-inbox [data-reports] [data-id=\"item:rep1\"] .bots-spill').textContent"), 'New', 'an unread report says so');
+    assert.equal(await js("document.querySelector('.bots-inbox [data-reports] [data-id=\"item:rep2\"] .bots-spill')"), null, 'a read one does not');
+    assert.match(await text('.bots-inbox [data-reports] [data-id="item:rep1"] .bots-grow-hint'), /ran 4 times/, 'a repeated routine says how often it ran');
+    assert.ok(!(await text('.bots-inbox [data-reports]')).includes('Done'), 'nothing in Reports says Done');
+    assert.equal(await js("document.querySelector('.bots-inbox [data-reports] [data-id=\"item:rep1\"]').getAttribute('aria-label')"), 'Unread report. Hourly check');
     assert.equal(await js("document.querySelector('.bots-inbox-side .bots-gcaps').textContent"), 'Made by Scout');
     assert.equal(await js("document.querySelectorAll('.bots-inbox-side .bots-grow').length"), 4, 'report, notifications, activity, the full inbox');
     await capture('desktop-bots-page-inbox');
@@ -98,6 +109,19 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     await js("document.querySelector('.bots-need-card[data-id=\"item:approve\"] [data-action=allow]').click()");
     await waitFor("document.querySelectorAll('.bots-need-card').length === 1", 4000);
     assert.deepEqual(demoState.botsAttention.responses.map(r => [r.id, r.action]), [['item:approve', 'allow']], 'Allow once sent exactly the allow');
+
+    // A report card opens that report's reading view (never a chat), reads it and files it done.
+    await js("window.__nav2 = []; document.addEventListener('jarvis:navigate', e => window.__nav2.push(e.detail)); true");
+    await click('.bots-inbox [data-reports] [data-id="item:rep1"]');
+    await waitFor("document.querySelector('.bots-attn:not([hidden]) .bots-attn-read')?.dataset.id === 'item:rep1'");
+    assert.match(await text('.bots-attn .bots-attn-read'), /Latest numbers are in\./, 'the report itself is open');
+    assert.deepEqual(await js('window.__nav2'), [], 'no conversation was opened');
+    for (let i = 0; i < 40 && demoState.botsAttention.items.find(x => x.id === 'item:rep1').status !== 'resolved'; i++) await delay(50);
+    assert.deepEqual([demoState.botsAttention.items.find(x => x.id === 'item:rep1').status, demoState.botsAttention.prefs['item:rep1']?.done], ['resolved', true], 'opening it filed it done and closed its source');
+    await js("import('/static/js/botsAttentionHost.js').then(m => m.closeAttention())");
+    await waitFor("!document.querySelector('.bots-attn:not([hidden])')");
+    await waitFor("document.querySelector('.bots-inbox [data-reports] .bots-gcaps')?.textContent === 'Reports'", 4000);
+    assert.equal(await js("document.querySelectorAll('.bots-inbox [data-reports] .bots-spill').length"), 0, 'no report is unread now');
 
     // -- Routines ---------------------------------------------------------------------------------------------------------------
     await goTo('routines');

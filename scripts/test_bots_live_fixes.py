@@ -140,9 +140,21 @@ class NeedsYouTests(unittest.TestCase):
         self.assertEqual(self.summary(None)["status"], "idle")
 
     def test_a_bot_count_drops_what_was_marked_done(self):
-        items = [{"id": "q1", "kind": "report"}, {"id": "q2", "kind": "report"}]
+        items = [{"id": "q1", "kind": "question"}, {"id": "q2", "kind": "question"}]
         self.assertEqual(self.summary(None, items)["needs_you"], 2)
         self.assertEqual(self.summary(None, items, done=["item:q1"])["needs_you"], 1)
+
+    def test_reports_are_not_needs_you_in_the_bots_status(self):
+        # 2026-11-17: the page's Needs you leaves reports out, so the bot's status and count must too.
+        import time
+        fresh = time.time()
+        items = [{"id": "r1", "kind": "report", "created_at": fresh}, {"id": "r2", "kind": "report", "created_at": fresh},
+                 {"id": "q1", "kind": "question", "created_at": fresh}]
+        got = self.summary(None, items)
+        self.assertEqual((got["needs_you"], got["unread_reports"]), (1, 2))
+        only = self.summary(None, items[:2])
+        self.assertEqual((only["needs_you"], only["unread_reports"], only["status"]), (0, 2, "idle"))
+        self.assertEqual(self.summary(None, items[:2], done=["item:r1"])["unread_reports"], 1)
 
 
 class SetupCardTests(unittest.TestCase):

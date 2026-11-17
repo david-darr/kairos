@@ -6,6 +6,7 @@ import { getAppearance } from "./appearance.js";
 import { KIP_STYLE_NAMES } from "./kipStyle.js";
 import { ICONS } from "./icons.js";
 import { subscribeActivity } from "./redesignShell.js";
+import { isSnoozed, snooze, snoozedIds, forget, needId } from "./needsSnooze.js";
 import { dotMatrix, pill, usageCard } from "./kairosParts.js";
 import * as chatStream from "./chatStream.js";
 import { modelGroups, toneOf, pctText, usedCopy } from "./quotaReadings.js";
@@ -94,14 +95,10 @@ function reorder(layout, peers, next) {
   next.forEach((id, i) => { layout.home[slots[i]] = id; });
 }
 
-// "Needs you" cards the person set aside with Not now. They stay off Home until the page reloads; the
-// sidebar's updates list and the Bots Inbox still show them. 2026-11-17: a set-aside is that one thing, by
-// the item's key, its kind, what it asks (action) and what it says (detail): a chat's "finished" card does not
-// hide the same chat's later approval request. It is also forgotten as soon as the item leaves Needs you, so a
-// new request from the same chat always shows. Not now changes no server state.
-const snoozed = new Map();
-const needId = item => String(item.key ?? item.id ?? item.title);
-const needSignature = item => JSON.stringify([item.kind || '', item.action || '', item.detail || '']);
+// "Needs you" cards the person set aside with Not now stay off Home (and off the sidebar's updates pill) until
+// the item changes or leaves Needs you; the Bots Inbox still shows them. They survive a reload (needsSnooze.js,
+// per account). Not now changes no server state. It is forgotten as soon as the item leaves Needs you, so a
+// new request from the same chat always shows.
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const eventDate = value => new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? value + 'T00:00:00' : value);
 // A quota ring: a 16px circle drawn once per chip (its colours come from CSS, by tone).
@@ -168,7 +165,7 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     }
     return parts[id];
   };
-  const visibleNeeds = () => activity.need.filter(item => snoozed.get(needId(item)) !== needSignature(item));
+  const visibleNeeds = () => activity.need.filter(item => !isSnoozed(item));
 
   // The entrance, on arrival only (the mock's .arrive: 45ms steps, 14px rise, the sheet spring, capped at 12):
   // a card gets it the first time its id is shown, then drops the class so moving it later cannot replay it.
@@ -203,7 +200,7 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     // Once: a second Enter or click during the fold does nothing (Mark done would file the item twice).
     // Focus then moves to the next card's first button, else the previous one's, else the page title.
     let settling = false;
-    const buttons = [], notNow = pill({ text: 'Not now', kind: 'soft', onClick: () => settle(() => snoozed.set(needId(item), needSignature(item))) });
+    const buttons = [], notNow = pill({ text: 'Not now', kind: 'soft', onClick: () => settle(() => snooze(item)) });
     buttons.push(notNow);
     const settle = after => {
       if (settling) return;
@@ -284,7 +281,7 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     // new request under the same key shows. (Items not yet seen in this visit are kept: data may still be loading.)
     const ids = new Set(activity.need.map(needId));
     for (const id of ids) seenNeeds.add(id);
-    for (const id of [...snoozed.keys()]) if (seenNeeds.has(id) && !ids.has(id)) { snoozed.delete(id); seenNeeds.delete(id); }
+    for (const id of snoozedIds()) if (seenNeeds.has(id) && !ids.has(id)) { forget(id); seenNeeds.delete(id); }
     syncLive('need', needs.body, visibleNeeds(), true);
     syncLive('work', working.body, activity.work, false);
   }

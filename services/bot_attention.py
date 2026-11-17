@@ -155,12 +155,13 @@ def _row(user, source_id, kind, source, agent, *, actions, open=True, sessions=N
     if kind == "review":
         body = next((c.get("text") for c in reversed(source.get("comments") or []) if c.get("kind") == "result"), body)
     revision = store.stable_id(source_id, source.get("status"), source.get("answer"), subject, body,
-                               source.get("expires_at"), actions, source.get("questions"))
+                               source.get("expires_at"), actions, source.get("questions"), source.get("run_count"))
     return {"id": source_id, "source_id": source_id, "kind": kind, "sender": {"id": agent["id"], "name": clean(agent.get("name"), 100)},
             "subject": subject, "snippet": clean(" ".join(str(body).split()), 240), "body": clean(body, 16000),
             "at": source.get("created_at") or source.get("updated_at") or 0, "status": "open" if open else "resolved",
             "target": target_for(agent["id"], user, source, sessions), "actions": actions if open else [], "revision": revision,
-            "answer": clean(source.get("answer"), 4000) or None, "questions": source.get("questions") or []}
+            "answer": clean(source.get("answer"), 4000) or None, "questions": source.get("questions") or [],
+            "runs": source.get("run_count") if (source.get("run_count") or 0) > 1 else None}
 
 
 def inbox(user):
@@ -224,7 +225,9 @@ def inbox(user):
     ordinary = [r for r in rows if id(r) not in live_ids]  # by identity: comparing whole rows was O(rows x live)
     rows = (live + ordinary)[:2000]
     counts = {key: sum(r["bucket"] == key for r in rows) for key in ("needs-you", "news", "done")}
-    return {"rows": rows, "counts": counts, "count": counts["needs-you"]}
+    # Reports are news, never needs-you; the unread ones are counted on their own.
+    unread = sum(r["kind"] == "report" and r["status"] == "open" and not r["read"] and not r["done"] for r in rows)
+    return {"rows": rows, "counts": counts, "count": counts["needs-you"], "unread_reports": unread}
 
 
 def inbox_row(user, ident):
@@ -232,6 +235,21 @@ def inbox_row(user, ident):
     if not row:
         raise HTTPException(404, "Inbox item not found")
     return row
+
+
+def file_done(user, ident):
+    """The person filed this row done. Done is a personal choice and never answers a question or approves a review.
+    A report has nothing to answer, so filing it also closes its source item: otherwise the source stays open for
+    ever and rebuild() republishes it to the feed (2026-11-17). The person's own Done mark stays either way."""
+    from services.agent_service import agent_service
+    with _RESPOND_LOCK:
+        row = inbox_row(user, ident)
+        if row["kind"] == "report" and row["status"] == "open":
+            try:
+                agent_service.resolve(row["source_id"].split(":", 1)[1], "dismissed")
+            except (KeyError, ValueError):
+                pass    # resolved a moment ago somewhere else: it is closed either way
+        store.set_inbox(user, ident, read=True, done=True)
 
 
 def respond(user, ident, *, action, text="", expected_revision, answers=None, request=None):

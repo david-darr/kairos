@@ -171,6 +171,8 @@
 [data-app-mode="bots"] .bots-prog { position: relative; height: 4px; margin-top: 12px; border-radius: 2px; background: var(--rd-line); overflow: hidden; }
 [data-app-mode="bots"] .bots-prog > i { position: absolute; inset: 0 auto 0 0; width: 38%; border-radius: 2px; background: linear-gradient(90deg, var(--rd-gold-deep), var(--rd-gold-hi)); animation: bots-prog-slide 1.8s var(--rd-gentle) infinite alternate; }
 @keyframes bots-prog-slide { from { transform: translateX(0); } to { transform: translateX(163%); } }
+[data-app-mode="bots"] .bots-inbox-reports { min-width: 0; }
+[data-app-mode="bots"] .bots-grow.is-unread .bots-grow-title { font-weight: 650; }
 [data-app-mode="bots"] .bots-inbox-side { display: flex; flex-direction: column; min-width: 0; }
 
 /* -- Routines -------------------------------------------------------------------------------- */

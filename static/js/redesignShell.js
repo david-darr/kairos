@@ -21,6 +21,7 @@ import { settingsOpen } from "./settingsOpen.js";
 import * as chatStream from "./chatStream.js";
 import { api } from "./api.js";
 import { openSession } from "./floatingProgress.js";
+import { isSnoozed } from "./needsSnooze.js";
 
 const root = document.documentElement;
 const phone = matchMedia("(max-width: 768px)");
@@ -108,6 +109,9 @@ async function fileDone(ident) {
 }
 
 function collect() { return collectActivity({ chats, remote, dismissed, chatStream, openSession, go, refresh, fileDone }); }
+// What the pill and the flyout show: the same items Home does, less the ones set aside with Not now (needsSnooze.js).
+// Home subscribes to the whole list and applies the same filter itself.
+function visible() { const all = collect(); return { need: all.need.filter(item => !isSnoozed(item)), work: all.work }; }
 
 // -- view ---------------------------------------------------------------------
 
@@ -198,7 +202,7 @@ function unmount() {
 function refresh() {
   for (const listener of activityListeners) listener(collect());
   if (!ui || !started) return;
-  const { need, work } = collect();
+  const { need, work } = visible();
   const n = need.length, w = work.length;
   const needText = `${n} ${n === 1 ? "needs" : "need"} you`;
   const workText = w ? `${w} working` : "";
@@ -259,7 +263,7 @@ function openFlyout() {
   if (!ui || open) return;
   open = true;
   lastFocus = document.activeElement;
-  const { need, work } = collect();
+  const { need, work } = visible();
   ui.flyout.hidden = false;
   ui.row.setAttribute("aria-expanded", "true");
   if (phone.matches) {
@@ -309,6 +313,7 @@ document.addEventListener("pointerdown", event => {
 addEventListener("resize", () => place());
 phone.addEventListener("change", () => { if (open) closeFlyout(false); });
 document.addEventListener("jarvis:agents-changed", () => { if (started) poll(); });
+document.addEventListener("kairos:not-now", () => { if (started) refresh(); });
 document.addEventListener("visibilitychange", () => { if (started && !document.hidden) poll(); });
 document.addEventListener("kairos:settings-visibility", event => { if (started && !event.detail.open) poll(); });
 document.addEventListener("transitionend", event => { if (open && event.target?.id === "sidebar") place(); });

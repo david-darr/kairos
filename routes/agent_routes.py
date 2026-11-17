@@ -3,6 +3,7 @@
 Every signed-in account has its own bots (Multi-Account phase 4c). A bot of an account without machine
 access is held at Ask (core/bot_policy.py), so directing one never approves shell or file work on this
 computer. The image provider (one key and limit for the install) stays admin."""
+import time
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -208,23 +209,29 @@ def _owned(agent_id: str) -> list[dict]:
     return [t for t in task_service.list_tasks() if t.get("agent_id") == agent_id]
 
 
-def _done_keys(user: str | None) -> set:
+def _prefs(user: str | None) -> dict:
     from core import bot_attention_store
-    return {key for key, pref in bot_attention_store.inbox_preferences(user).items() if pref.get("done")} if user else set()
+    return bot_attention_store.inbox_preferences(user) if user else {}
 
 
-def _summary(agent: dict, user: str | None = None, done: set | None = None) -> dict:
+def _summary(agent: dict, user: str | None = None, prefs: dict | None = None) -> dict:
     """The agent plus what its card on the Agents list shows. With `user`, items that person marked done in the
-    inbox no longer count as needing them (2026-11-02: "Needs you" stayed after Mark done). `done`: those keys,
-    read once by a caller summarising many agents."""
+    inbox no longer count as needing them (2026-11-02: "Needs you" stayed after Mark done). `prefs`: that
+    person's inbox marks, read once by a caller summarising many agents. Reports are news, not needs: they are
+    counted apart as `unread_reports` (2026-11-17: the page's Needs you and the status disagreed)."""
     from services.agent_handoff import person_inbox
     from services.chat_live import agent_activity
-    done = _done_keys(user) if done is None else done
+    prefs = _prefs(user) if prefs is None else prefs
+    done = {key for key, pref in prefs.items() if pref.get("done")}
     owned = _owned(agent["id"])
     running = next((t for t in owned if t["schedule_kind"] == "card" and t.get("status") == "running"), None) \
         or next((t for t in owned if t["schedule_kind"] != "card" and t.get("run_started_at")), None)
-    needs_you = sum(1 for item in person_inbox(agent["id"]) if "item:" + item["id"] not in done) + sum(
+    inbox = person_inbox(agent["id"])
+    needs_you = sum(1 for item in inbox if item["kind"] != "report" and "item:" + item["id"] not in done) + sum(
         1 for t in owned if t["schedule_kind"] == "card" and t.get("status") == "review" and "review:" + t["id"] not in done)
+    cutoff = time.time() - 30 * 86400
+    unread_reports = sum(1 for item in inbox if item["kind"] == "report" and (item.get("created_at") or 0) >= cutoff
+                         and not prefs.get("item:" + item["id"], {}).get("read") and "item:" + item["id"] not in done)
     chat = agent_activity(agent["id"])
     needs_you += int(bool(chat and chat["waiting"]))
     activity = ({"kind": "task", "working": True, "waiting": bool(chat and chat["waiting"]),
@@ -240,7 +247,7 @@ def _summary(agent: dict, user: str | None = None, done: set | None = None) -> d
     return {**agent, "blurb": agent.get("blurb", ""), "soul": agent.get("soul"),
             "instructions": agent.get("soul") or "", "revision": agent.get("revision", 0),
             "status": status, "status_detail": activity["name"] if activity else why_not, "activity": activity,
-            "needs_you": needs_you, "runs_today": agent_service.runs_today(agent["id"])}
+            "needs_you": needs_you, "unread_reports": unread_reports, "runs_today": agent_service.runs_today(agent["id"])}
 
 
 def _teams(agent_id: str, owner: str) -> list[dict]:
@@ -288,8 +295,8 @@ def _refused(error: ValueError) -> HTTPException:
 @router.get("")
 async def list_agents(user: str = Depends(require_user)) -> list[dict]:
     # The done list once, not once a bot: each read opens the attention database (100-bot scale test, 2026-11-10).
-    done = _done_keys(user)
-    return [_summary(a, user, done) for a in agent_service.list_agents()]
+    prefs = _prefs(user)
+    return [_summary(a, user, prefs) for a in agent_service.list_agents()]
 
 
 @router.post("")

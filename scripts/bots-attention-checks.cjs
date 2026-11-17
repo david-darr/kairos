@@ -163,6 +163,23 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.deepEqual((await js('window.__nav'))[0], { tab: 'botsShell', agentId: botId, sessionId }, 'the exact conversation opens');
     assert.equal(await js('document.getElementById("view-content").dataset.view'), 'botsShell');
 
+    // Review names a report: the drawer opens that report's reading view on News, files it done and closes its source.
+    const report = state().items.find(i => i.id === 'item:r1');
+    const answered = state().responses.length;
+    state().items.push({ id: 'item:r2', kind: 'report', bot: botId, subject: 'Hourly check', body: 'Latest numbers.', at: at - 5, status: 'open', actions: ['reply', 'open'], session: sessionId, runs: 3 });
+    await openPanel('inbox', { agentId: botId, sourceId: 'item:r1' });
+    await waitFor("document.querySelector('.bots-attn .bots-attn-read')?.dataset.id === 'item:r1'");
+    assert.ok((await text('.bots-attn .bots-attn-read')).includes('A quiet week.'), 'the clicked report opens, not the list');
+    assert.equal(await js("[...document.querySelectorAll('.bots-attn .bots-attn-read button')].some(b => b.textContent.trim() === 'Send reply' || (b.textContent.trim() === 'Mark done' && !b.hidden))"), false, 'a report has no reply and nothing to mark done');
+    for (let i = 0; i < 40 && report.status !== 'resolved'; i++) await delay(50);
+    assert.deepEqual([report.status, state().prefs['item:r1']?.read, state().prefs['item:r1']?.done], ['resolved', true, true], 'opening a report reads it, files it done and closes its source');
+    assert.equal(state().responses.length, answered, 'filing a report answers nothing');
+    await click('.bots-attn [data-action="back"]');
+    await tab('news');
+    await waitRows('.bots-attn', ['item:r2'], 'the filed report left News; the other is still there');
+    assert.ok((await text('.bots-attn')).includes('3 runs'), 'a repeated routine says how many runs its report covers');
+    await closePanel();
+
     // -- Notifications ----------------------------------------------------------------------------------------------------
     await openPanel('notifications');
     await waitFor("document.querySelectorAll('.bots-attn .bots-attn-row').length === 3");

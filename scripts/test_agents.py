@@ -878,8 +878,10 @@ class RunTests(AgentTestCase):
         self.assertEqual(agent_service.inbox(self.agent["id"]), [], "silence: no inbox item")
         self.run_goal(goal)
         self.run_goal(goal)
-        reports = [i["body"] for i in agent_service.inbox(self.agent["id"])]
-        self.assertEqual(len(reports), 2, "a real report, and a reply only quoting the marker")
+        # 2026-11-17: the same routine's second report updates its unopened one instead of adding a row.
+        items = agent_service.inbox(self.agent["id"])
+        self.assertEqual([(i["body"], i["run_count"]) for i in items], [("I found nothing; I would normally say [SILENT] here.", 2)],
+                         "a real report, then a reply only quoting the marker, as one report that ran twice")
         self.assertEqual(len(task_service.list_runs(goal["id"])), 3, "every check is in the history")
         self.assertIn("reply with exactly [SILENT]", FakeBrain.prompts[0])
 
