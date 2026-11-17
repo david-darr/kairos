@@ -177,6 +177,8 @@ async def update_task(task_id: str, body: UpdateTaskRequest, user: str = Depends
         existing = task_service.get_task(task_id)
         if existing and existing.get("agent_id"):
             task_service.bind_owner(task_id, user)
+        if "prompt" in fields:
+            fields["authored_by"] = "person"   # the person's own edit of the instructions
         return task_service.update_task(task_id, **fields)
     except KeyError:
         raise HTTPException(status_code=404, detail="task not found")

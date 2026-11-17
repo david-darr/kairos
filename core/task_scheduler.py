@@ -351,7 +351,11 @@ async def _run_card(card: dict) -> None:
         if card.get("context") and hasattr(brain, "pending_reference_taint"):
             brain.pending_reference_taint = "context from another conversation"
         prompt = task_service.card_prompt(card)
+        if agent and task_service.card_has_dependency_result(card)                 and hasattr(brain, "pending_reference_taint") and not brain.pending_reference_taint:
+            # Another card's result sits in this prompt: outside content, whatever wrote it.
+            brain.pending_reference_taint = "result of another card"
         if agent:
+            await agent_service.aprefetch_context(agent["id"])
             prompt = agent_service.run_prompt(agent, prompt)
         async with file_checkpoints.around_turn(f"card:{card['id']}", bot=bool(card.get("agent_id"))):
             output = await complete(brain, prompt, card, "card")
@@ -419,6 +423,7 @@ async def _run_goal(task: dict, agent: dict) -> None:
         await brain.connect()
         if task.get("taint") and hasattr(brain, "pending_reference_taint"):
             brain.pending_reference_taint = task["taint"]
+        await agent_service.aprefetch_context(agent["id"])
         async with file_checkpoints.around_turn(f"task:{task['id']}", bot=True):
             output = await complete(brain, agent_service.run_prompt(agent, task["prompt"], goal=task), task, "goal")
         task_service.record_run(task["id"], output=output)
@@ -438,9 +443,6 @@ async def _run_goal(task: dict, agent: dict) -> None:
 
 
 async def _run_task_tagged(task: dict, source: str) -> None:
-    if task.get("agent_id"):
-        # The bot's resource context for this run is read off the event loop (the notebook is hashed); run_prompt takes it.
-        await asyncio.to_thread(agent_service.prefetch_context, task["agent_id"])
     if task.get("schedule_kind") == "card":
         await task_service.landed()  # the card's claim is on disk before its work starts
         await _run_card(task)

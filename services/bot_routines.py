@@ -493,6 +493,10 @@ def patch(owner: str, is_admin: bool, routine_id: str, raw: dict, expected_revis
         changes = normalize_config(raw, partial=True, owner=owner, bot_id=task["agent_id"])
         _check_once_enable(changes, task)
         _apply(task, changes)
+        if "prompt" in changes:   # the person's own edit of the instructions
+            task["authored_by"] = "person"
+            task.pop("authored_before", None)
+            task_service._save_tasks()
         return view(task)
 
 
@@ -874,8 +878,13 @@ class AutomationBackend:
                 _check_once_enable(changes, task)
             except RoutineError as error:
                 self._refuse(error)
+            changed_words = "prompt" in changes and changes["prompt"] != task.get("prompt")
             _apply(task, changes)
-            task["authored_by"] = "bot"   # a bot changed what it says, so it is no longer only the person's words
+            if changed_words:
+                # A bot changed what the routine says, so it is no longer only the person's words. A pause or any
+                # other toggle keeps whose words they are. Undo puts the earlier authorship back (replace).
+                task["authored_before"] = task.get("authored_by")
+                task["authored_by"] = "bot"
             task["routine"].setdefault("status", {})["last_application_id"] = application_id
             task_service._save_tasks()
             return task
@@ -888,6 +897,13 @@ class AutomationBackend:
             if "schedule" in changes and changes["schedule"]:
                 changes["schedule"] = dict(changes["schedule"])
             _apply(task, changes, reset_next=True)
+            if "prompt" in changes and "authored_before" in task:
+                earlier = task.pop("authored_before")
+                if earlier is None:
+                    task.pop("authored_by", None)
+                else:
+                    task["authored_by"] = earlier
+                task_service._save_tasks()
             return task
 
     def delete(self, owner, routine_id, expected_revision, application_id):

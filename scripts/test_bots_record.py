@@ -67,7 +67,7 @@ def _original_identity_block(agent: dict, memory: str, chat: bool = False, team:
                      "without asking, so take care with anything that sends, deletes or spends, and report what "
                      "you did. One exception: once you have read outside content such as an email or a web page, "
                      "sending email, posting to a room, handing work to a bot outside your team and a few other "
-                     "steps ask first, even here."
+                     "steps ask first, even here. Phoning someone always asks."
                      + (" Nobody is here to answer while you run on your own, so a step that asks may not run. Do "
                         "the parts that go ahead, do not work around a refusal, and say in your report what is "
                         "waiting for the person." if unattended else

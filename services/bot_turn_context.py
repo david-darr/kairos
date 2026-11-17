@@ -553,6 +553,20 @@ def _recall_for_turn(scope: dict, message: str, now: Optional[float]) -> dict:
         return empty
 
 
+def notebook_stamp(bot_id: str) -> str:
+    """A short digest of the notebook as a turn would read it (index text and topic list), so a context read ahead
+    of a run can be told apart from one the notebook has since moved past."""
+    port = notebook()
+    if port is None:
+        return ""
+    try:
+        index = port.read(bot_id, INDEX)
+        topics = port.topics(bot_id)
+    except Exception:
+        return "unreadable"
+    return sha(repr(((index or {}).get("hash"), sorted((t["name"], t["bytes"]) for t in topics))))
+
+
 def apply(prepared: Optional[Prepared], text):
     """Put the context in front of the (already history-primed) message text. A message that is not text (a
     list of image parts) is left alone: the context is added by the caller to its text part."""

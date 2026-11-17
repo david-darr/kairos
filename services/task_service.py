@@ -329,9 +329,14 @@ class TaskService:
         self._save_tasks()
 
     def update_task(self, task_id: str, **fields) -> dict:
+        """Change a task's editable fields. A change to the prompt is written by whoever called, so it drops the
+        task's "authored_by" to "bot" unless the caller is a person's own route and says authored_by="person"
+        (routes/task_routes.py). The `update_task` tool and every other bot-reachable path take the default."""
+        authored_by = fields.pop("authored_by", None)
         task = self._tasks.get(task_id)
         if task is None:
             raise KeyError(f"no such task: {task_id}")
+        old_prompt = task.get("prompt")
         if "depends_on" in fields:
             if task["schedule_kind"] != "card":
                 raise ValueError("depends_on is for cards")
@@ -362,6 +367,8 @@ class TaskService:
         for key in ("name", "prompt", "enabled", "deliver_to_channel", "endpoint_id", "depends_on", "report_when"):
             if key in fields:
                 task[key] = list(fields[key] or []) if key == "depends_on" else fields[key]
+        if "prompt" in fields and fields["prompt"] != old_prompt:
+            task["authored_by"] = "person" if authored_by == "person" else "bot"
         if schedule_changed:
             for key in ("time_zone", "weekdays"):
                 if key in fields:
@@ -533,6 +540,10 @@ class TaskService:
                  and (c.get("claimed_until") or 0) < now and c["id"] not in running]
         return [self.fail_card(c["id"], "The run did not finish (Kairos may have closed while it ran).", lost=True)
                 for c in stale]
+
+    def card_has_dependency_result(self, card: dict) -> bool:
+        """Whether card_prompt puts another card's result into this card's prompt."""
+        return any(self._latest(self._tasks.get(dep) or {}, "result") for dep in card.get("depends_on") or [])
 
     def card_prompt(self, card: dict) -> str:
         """What the model is asked: the card itself, the results of the
