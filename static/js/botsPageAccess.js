@@ -145,7 +145,7 @@ export function mountAccess(host, ctx) {
     body.append(copy);
     if (policy === 'allow') {
       const used = outbound?.policy === 'allow' ? `${outbound.used} of ${outbound.cap} outside messages used today.` : '';
-      body.append(h('p', { class: 'bots-outward-state', role: 'status', 'data-state': 'allowed', text: `Allowed. ${used}`.trim() }),
+      body.append(h('p', { class: 'bots-outward-state', role: 'status', tabindex: '-1', 'data-state': 'allowed', text: `Allowed. ${used}`.trim() }),
         h('button', { type: 'button', class: 'bots-btn rd-press', 'data-action': 'ask-again', text: 'Ask before sending again', onclick: () => setOutbound('ask') }));
     } else {
       body.append(HoldButton({ label: 'Press and hold to allow', holdLabel: 'Keep holding to allow', describedBy: 'bots-outward-copy', onDone: () => setOutbound('allow') }));
@@ -182,6 +182,7 @@ export function mountAccess(host, ctx) {
     const here = root.contains(document.activeElement) ? document.activeElement : null;
     const focus = here?.closest('[data-row]')?.dataset.row || '';
     const onHold = !!here?.closest('.bots-hold');
+    const onAsk = !!here?.closest('[data-action=ask-again]');
     const act = Group([
       approvals(),
       Row({ iconName: 'sliders-horizontal', title: 'Model', hint: modelHint(), onClick: () => open('model'), className: 'bots-model-row' }),
@@ -195,7 +196,10 @@ export function mountAccess(host, ctx) {
         Row({ iconName: 'monitor', title: 'Its computer', hint: 'Watch it work: browser, files and data', onClick: e => { const opener = e.currentTarget; import('./botsWorkbenchHost.js').then(m => m.openWorkbench(agent.id, { threadId: ctx.threadId?.() || undefined, tab: 'computer', opener })).catch(problem => toast(problem.message || 'The workbench could not open.', 'error')); } }),
         ...MORE_ROWS.map(([section, iconName, title, hint]) => Row({ iconName, title, hint, onClick: () => open(section), className: `bots-more-${section}` }))], { className: 'bots-ggroup-cols' })]);
     root.replaceChildren(left, right, more);
-    if (onHold) (root.querySelector('[data-action=ask-again]') || root.querySelector('.bots-hold'))?.focus({ preventScroll: true });
+    // After a successful hold the key or pointer may still be down: focus goes to the status line (not activatable), never to the button
+    // that undoes it. Asking again hands focus back to the new hold button.
+    if (onHold) (root.querySelector('.bots-outward-state') || root.querySelector('.bots-hold'))?.focus({ preventScroll: true });
+    else if (onAsk) root.querySelector('.bots-hold')?.focus({ preventScroll: true });
     else if (focus === 'approvals') root.querySelector('[data-row="approvals"] [role=radio][tabindex="0"]')?.focus({ preventScroll: true });
   }
 

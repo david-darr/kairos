@@ -120,6 +120,7 @@ export async function render(container, tabId, options = {}) {
     if (agent.avatar_image && !fdMode) { kip = null; faceBox.replaceChildren(agentAvatar(agent, 104)); return; }
     kip = botKip(agent, { size: 104, state: kipState || 'idle', beat: 'arrive' });
     faceBox.replaceChildren(kip);
+    if (fdMode) queueMicrotask(() => chat?.repaint?.());  // the front desk sets its own pose again on the new face
   };
   const nameEl = h('h1', { class: 'bots-hero-name bots-head-name', text: agent.name });
   const metaEl = h('div', { class: 'bots-hero-meta' });
@@ -180,12 +181,21 @@ export async function render(container, tabId, options = {}) {
   };
   // The column's state follows the window: a phone closes it (it would be a sheet over the chat), a wide window brings back what was chosen.
   const narrow = typeof matchMedia === 'function' ? matchMedia('(max-width: 768px)') : null;
-  const onNarrow = () => { if (!fdMode) setConvos(narrow.matches ? false : storedConvos() !== '0', { remember: false }); };
+  const onNarrow = () => {
+    if (fdMode) return;
+    const held = convos.contains(document.activeElement);
+    setConvos(narrow.matches ? false : storedConvos() !== '0', { remember: false });
+    if (held && narrow.matches) convoButton.focus();  // the column goes inert: keep focus on the control that brings it back
+  };
   narrow?.addEventListener?.('change', onNarrow);
   offs.push(() => narrow?.removeEventListener?.('change', onNarrow));
   const onPointer = event => { if (phone() && convosOpen && !convos.contains(event.target) && !convoButton.contains(event.target)) setConvos(false, { remember: false }); };
   document.addEventListener('keydown', onKey);
   document.addEventListener('pointerdown', onPointer, true);
+  // Call follows the chat's real state: it is re-read when a call starts or ends anywhere.
+  const onCallState = () => setCall();
+  document.addEventListener('kairos:bots-call-state', onCallState);
+  offs.push(() => document.removeEventListener('kairos:bots-call-state', onCallState));
   offs.push(() => { clearTimeout(convosTimer); document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onPointer, true); });
 
   // -- The four sections ----------------------------------------------------------------------------------
@@ -345,7 +355,7 @@ export async function render(container, tabId, options = {}) {
     // The front desk (Phase 5) has its own page around the conversation: Chat, Tasks and Make tabs.
     const next = fdMode
       ? (await import('../botsFrontDesk.js')).mountFrontDesk(chatHost, { agent, sessionId: id, embedded: true, tab: fdTab, slots: { status: fdStatus },
-        kip: { setState: value => kip?.setState?.(value), beat: name => kip?.beat?.(name) }, onTasksBadge: n => sectionSwitch.setBadge('tasks', n),
+        kip: { setState: value => kip?.setState?.(value), beat: name => kip?.beat?.(name) }, onTasksBadge: n => sectionSwitch.setBadge('tasks', n), onChatReady: () => setCall(),
         onThreadChanged: () => { readThreads(); } })
       : await mountBotsChat(chatHost, { agent, sessionId: id, initialMessage: landOn, onRetry: () => openThread(id),
         onThreadChanged: () => { readThreads(); }, mentions: () => visibleBots(knownBots).filter(bot => bot.id !== agent.id) });

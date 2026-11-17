@@ -107,7 +107,7 @@ export function mountFrontDesk(host, options = {}) {
           onWorkChanged: setBadge, onNeedsInputCount: n => setBadge({ needs_input_count: n }),
           onFinished: finish, onThreadChanged: (...args) => { refresh(); options.onThreadChanged?.(...args); } });
         if (disposed) dispose(handle); else handles.set(tab, handle || {});
-        if (tab === 'chat') panel.querySelector('.bots-composer')?.prepend(watchDock);
+        if (tab === 'chat') { panel.querySelector('.bots-composer')?.prepend(watchDock); options.onChatReady?.(); }
       } catch { if (!disposed) notice(tab, () => { mounting.delete(tab); mountTab(tab); }); }
       finally { mounting.delete(tab); }
     })();
@@ -204,6 +204,6 @@ export function mountFrontDesk(host, options = {}) {
     const current = stream.getInFlight(sessionId); if (current) setLive(current);
   }).catch(() => {});
   selectTab(selected);
-  return { selectTab, refresh, setLive, setBadge, finish, openCall: () => handles.get('chat')?.openCall?.(), canCall: () => typeof handles.get('chat')?.openCall === 'function' && !!handles.get('chat')?.canCall?.(),
-    dispose() { if (disposed) return; disposed = true; for (const off of offs) off(); for (const timer of timers) clearTimeout(timer); for (const handle of handles.values()) dispose(handle); clearTimeout(kip._beatTimer); if (!embedded) closeBotSettings({ restoreFocus: false }); root.remove(); } };
+  return { selectTab, refresh, setLive, setBadge, finish, openCall: () => handles.get('chat')?.openCall?.(), canCall: () => typeof handles.get('chat')?.openCall === 'function' && !!handles.get('chat')?.canCall?.(), repaint() { kipPose = ''; paint(); },
+    dispose() { if (disposed) return; disposed = true; for (const off of offs) off(); for (const timer of timers) clearTimeout(timer); for (const handle of handles.values()) dispose(handle); clearTimeout(kip._beatTimer); if (embedded) { step.remove(); watchHead.remove(); } else closeBotSettings({ restoreFocus: false }); root.remove(); } };
 }

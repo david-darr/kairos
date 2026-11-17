@@ -59,7 +59,19 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.equal(await visible('.fd-page-chat .bots-composer-input'), 1, 'back on Chat the composer is there');
     // Settings and the menu are still reachable, and Call is disabled with its reason when the front desk's chat cannot start one.
     assert.equal(await visible('.bots-hero-more'), 1);
-    assert.ok(await js("document.querySelector('.bots-hero-call').disabled ? document.querySelector('.bots-hero-call').title.length > 5 : true"), 'a disabled Call says why');
+    await waitFor("document.querySelector('.bots-hero-call').disabled === false");
+    assert.equal(await js("document.querySelector('.bots-hero-call').disabled"), false, 'Kip can be called, so Call is enabled once its chat is up');
+    assert.ok(await js("document.querySelector('.fd-page-chat .bots-composer').getBoundingClientRect().bottom > innerHeight - 140"), 'the composer sits at the bottom of the section');
+
+    // A phone: the page's own layout, no floating-header offsets, the composer on screen and the six-segment switch inside the window.
+    await win.setContentSize(390, 844); await delay(500);
+    assert.deepEqual(await js("(() => { const s = document.querySelector('.bots-sections-switch').getBoundingClientRect(); return [s.left >= 0, s.right <= innerWidth + 1]; })()"), [true, true], 'the switch fits at 390px');
+    assert.equal(await js("getComputedStyle(document.querySelector('.fd-body'), '::before').content"), 'none', 'no blur band over the section');
+    assert.ok(await js("parseFloat(getComputedStyle(document.querySelector('.fd-page-chat .bots-log')).paddingTop) < 40"), 'no 148px offset under the hero');
+    assert.ok(await js("(() => { const c = document.querySelector('.fd-page-chat .bots-composer').getBoundingClientRect(); return c.bottom <= innerHeight && c.top > 0; })()"), 'the composer is on screen');
+    assert.ok(await js("document.documentElement.scrollWidth <= innerWidth + 1"), 'no sideways scroll');
+    await capture('mobile-bots-page-kip');
+    await win.setContentSize(1440, 900); await delay(400);
   } finally {
     // Leave the page before the fixtures go: Kip's chat would otherwise keep polling a conversation that no longer exists.
     await win.loadURL(base).catch(() => {});

@@ -518,9 +518,11 @@ export async function mountBotsChat(host, options) {
   return {
     sessionId: () => sid,
     jumpToMessage, insert: text => composer.insert(text), focus: () => composer.focus(), refresh: async () => { await refreshLatest({ keepPosition: true }); await refreshState(); },
-    openCall: () => call_.adapter?.button.click(),
-    // Whether a call can start now: a read-only chat has no call, and the call button may be disabled (a call already live elsewhere).
-    canCall: () => !!call_.adapter && !call_.adapter.button.disabled,
+    // While a call is live the adapter's button is a slot holding "Return to call"; when it ends the slot is refilled with the real call button.
+    // So the click goes to the button inside it now, never to the empty slot.
+    openCall: () => { const slot = call_.adapter?.button; (slot?.querySelector?.('button') || slot)?.click(); },
+    // Whether the hero's Call can do something: a read-only chat has no call; a live call is joined (Return to call); otherwise the call button must be enabled.
+    canCall: () => { const slot = call_.adapter?.button; const target = slot?.querySelector?.('button') || slot; return !!call_.adapter && !!target && !target.disabled; },
     find: () => find.show(), compact, exportConversation: format => downloadExport(sid, format),
     update(next) { if (next?.agent) { agent = { ...agent, ...next.agent }; transcript.redraw(); } },
     dispose() {
