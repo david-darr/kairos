@@ -52,7 +52,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     await js("fetch('/api/agents').then(r => r.json()).then(() => true)");
     assert.equal((await call('/api/agents/a1', 'PATCH', { name: 'Scout', role: 'Watches job postings', hidden: false, enabled: true })).status, 200);
     Object.assign(demoState.botsCore.agents.find(a => a.id === 'a1'), { status: 'needs_you', needs_you: 2, status_detail: '' });
-    await js("document.querySelector('#forge-mode-switch [data-mode=bots]').click()");
+    await js("import('/static/js/app.js').then(m => m.switchMode('bots')).then(() => true)");  // the sidebar mode switch is gone (round-2 shell); Bots is a mode of its own
     await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home .bots-grid')");
     await stubs();
 

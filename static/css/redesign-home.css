@@ -355,7 +355,7 @@
   .kairos-redesign .dashboard { padding: 72px 16px max(24px, var(--mobile-safe-bottom, 0px)); }
   .kairos-redesign .dashboard-content { gap: 16px; }
   .kairos-redesign .hm-home { gap: 0; }
-  .kairos-redesign .hm-heading { align-items: center; gap: 12px; padding-bottom: 16px; }
+  .kairos-redesign .hm-heading { align-items: center; gap: 12px; padding: 0 0 16px; }  /* level with the other tabs' titles (no desktop top pad) */
   .kairos-redesign .hm-heading > div:first-child, .kairos-redesign .hm-heading h1 { min-width: 0; }
   .kairos-redesign .hm-heading h1 { font-size: 28px; }
   .kairos-redesign .hm-heading-actions { flex-shrink: 0; flex-wrap: nowrap; }

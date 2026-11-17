@@ -20,7 +20,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     const ensured = await call('/api/front-desk/ensure', 'POST', {});
     assert.equal(ensured.status, 200);
     const bot = ensured.body.agent;
-    await js("document.querySelector('#forge-mode-switch [data-mode=bots]').click()");
+    await js("import('/static/js/app.js').then(m => m.switchMode('bots')).then(() => true)");  // the sidebar mode switch is gone (round-2 shell); Bots is a mode of its own
     await waitFor("document.documentElement.dataset.appMode === 'bots'");
     // The Today panel's read has no fixture lane; answer it here so the page runs clean.
     await js(`(() => { const real = window.fetch.bind(window); window.fetch = (input, init) => String(input?.url || input).includes('/api/front-desk/today')

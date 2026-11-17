@@ -247,6 +247,9 @@
   .kairos-redesign .settings-mobile-page .set-switch { position: relative; }
   .kairos-redesign .settings-mobile-page .set-switch::before { content: ""; position: absolute; inset: -9px -4px; }
   .kairos-redesign .settings-mobile-page .settings-titlebar-btn { min-width: 44px; min-height: 44px; }
+  /* A catalog server's Documentation link: the text stays, the tap area is 44px tall. */
+  .kairos-redesign .settings-mobile-page .mcp-catalog-row a.bots-row-hint { position: relative; }
+  .kairos-redesign .settings-mobile-page .mcp-catalog-row a.bots-row-hint::before { content: ""; position: absolute; inset: -13px 0; }
 }
 @media (max-width: 768px) {
   /* Base-color swatches: the drawn circle stays, the hit area grows. */

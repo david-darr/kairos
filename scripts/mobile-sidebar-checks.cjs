@@ -63,7 +63,9 @@ module.exports = async function sidebarChecks(c) {
   ok(await js("(() => { const d = document.getElementById('ms-drawer'); return d.inert && d.getAttribute('aria-hidden') === 'true' && !d.hasAttribute('aria-modal') && !d.hasAttribute('role') && getComputedStyle(d).visibility === 'hidden'; })()"), 'Closed, the sidebar is hidden, inert and not a dialog (Bots notices wait for open dialogs)');
   ok(await js("getComputedStyle(document.getElementById('content')).transform === 'none'"), 'Closed, the page is not moved');
   // 2026-11-03 (David): Home's greeting starts where the other tabs' titles do.
-  const titleTop = () => js("(() => { const t = document.querySelector('.ms-menu-indent'); return t ? Math.round(t.getBoundingClientRect().top) : null; })()");
+  // Measured once the entrances have finished (Home's greeting rises 14px on arrival); endless loops (live faces) do not count.
+  const titleTop = async () => { await waitFor("document.getAnimations().every(a => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity)"); return titleTopNow(); };
+  const titleTopNow = () => js("(() => { const t = document.querySelector('.ms-menu-indent'); return t ? Math.round(t.getBoundingClientRect().top) : null; })()");
   const homeTop = await titleTop();
   await navigate('calendar'); await menuShown(); await besideTitle('Calendar');
   const calendarTop = await titleTop();

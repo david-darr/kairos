@@ -26,6 +26,8 @@
 [data-app-mode="bots"] .bots-hero-face .bots-kip { --kip-size: 104px; }
 /* A picture avatar (agentAvatar writes its pixel size inline) fills the box, whatever the box is: 104px, or 72px on a phone. */
 [data-app-mode="bots"] .bots-hero-face > .agent-avatar { width: 100% !important; height: 100% !important; }
+/* The drawn face too: createMascot writes its 104px inline, so it follows the box (72px on a phone, 44px in short landscape). */
+[data-app-mode="bots"] .bots-hero-face .bots-kip > kairos-mascot, [data-app-mode="bots"] .bots-hero-face .bots-kip > kairos-mascot > svg { width: 100% !important; height: 100% !important; }
 /* The front desk's step and what it watches sit under the name, in the hero. */
 [data-app-mode="bots"] .bots-fd-status { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 4px; }
 [data-app-mode="bots"] .bots-fd-status .fd-step { min-height: 0; max-width: none; text-align: left; font-size: 13px; color: var(--rd-ink-faint); }
@@ -287,4 +289,17 @@
   [data-app-mode="bots"] .bots-grow { min-height: 52px; }
   [data-app-mode="bots"] .bots-tog { min-width: 46px; }
   [data-app-mode="bots"] .bots-side-sheet { top: 0; right: 0; bottom: 0; width: 100vw; border-radius: 0; }
+}
+
+/* A short landscape phone (or a very short window): the hero folds into one slim row, so the chat and its composer
+   keep the height. Face 44, name 22, no meta line, the switch beside the name instead of under it. */
+@media (max-height: 520px) {
+  [data-app-mode="bots"] .bots-hero { flex-wrap: nowrap; gap: 12px; padding: 0 0 8px; }
+  [data-app-mode="bots"] .bots-hero-face, [data-app-mode="bots"] .bots-hero-face .bots-kip { --kip-size: 44px; width: 44px; height: 44px; }
+  [data-app-mode="bots"] .bots-hero-name { font-size: 22px; }
+  [data-app-mode="bots"] :is(.bots-hero-meta, .bots-fd-status) { display: none; }
+  [data-app-mode="bots"] .bots-hero-id { flex: 1 1 0; }
+  [data-app-mode="bots"] .bots-hero-switch { flex: none; margin-left: auto; }
+  [data-app-mode="bots"] .bots-hero-switch .rd-segmented { display: inline-flex; width: auto; }
+  .kairos-redesign[data-app-mode="bots"] .rd-segmented.bots-glass button { padding: 0 12px; }
 }

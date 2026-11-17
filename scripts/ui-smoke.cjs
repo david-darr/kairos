@@ -1235,6 +1235,8 @@ app.whenReady().then(async () => {
     // All tabs keeps its labels while the sidebar is a rail (David, 2026-10-28).
     await js("document.querySelector('#rd-all-tabs-btn').click()");
     await waitFor("!document.querySelector('#rd-all-tabs').hidden");
+    // Measure once the panel's grow and the tiles' arrival have settled (both start scaled down).
+    await waitFor("document.querySelector('#rd-all-tabs').classList.contains('is-on') && document.getAnimations().every(a => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity)");  // the live app marks loop forever; everything else has to finish
     assert.ok(await js("[...document.querySelectorAll('#rd-all-tabs .nav-item > span:not(.nav-badge)')].every(n => n.getBoundingClientRect().width > 20 && getComputedStyle(n).opacity === '1' && n.textContent.trim())"), 'All tabs shows every label in the collapsed sidebar');
     await capture("desktop-sidebar-collapsed-all-tabs");
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
