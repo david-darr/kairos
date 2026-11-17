@@ -355,19 +355,23 @@
 .kairos-redesign :is(.rd-model-picker, .ms-model-menu) [hidden] { display: none !important; }
 
 /* -- Desktop redesign (2026-10-28, canvas board Popups) ---------------------------------------------
-   The chat's popups and blocks with sharp edges and hairlines: the model menu (provider rows with
-   logos, effort as a segmented row), the + and permission menus, the permission and approval
-   dialog, the inline question, and code, table and file blocks. Markup unchanged. */
+   The chat's popups and blocks: the model menu (provider rows with logos, effort as a segmented row), the +
+   and permission menus, the permission and approval dialog, the inline question, and code, table and file
+   blocks, with hairlines. Markup unchanged. The sharp edges of this board are reversed (2026-11-17):
+   David reversed the sharp board on 2026-11-16 (rounded corners, the whole app), so these take the role radii
+   (--rd-r-tile 14, field 18, card 20, group 22, panel 28, pill) like every other surface. */
 @media (min-width: 769px) {
-  .kairos-redesign :is(.permission-dialog, .permission-args, .permission-args pre, .permission-target, .permission-choices .btn,
-    .question-card, .question-option, .question-free input, .question-item input[type=text], .question-actions .btn,
-    .chat-code-block, .chat-code-header button, .chat-table-wrap, .artifact-card, .artifact-icon,
-    .model-picker-menu, .model-picker-item, .model-effort-row, .model-effort-btn, #chat-model-search, .rd-model-search,
-    .overflow-menu, .overflow-menu-item, .documents-popover, .documents-menu-search, .documents-menu-row,
-    .artifact-toolbar .btn, .artifact-tab, .rd-conversation-menu, .rd-conversation-menu-item, .palette-panel, .palette-input-row, .palette-item) { border-radius: 0; }
+  .kairos-redesign :is(.palette-panel) { border-radius: var(--rd-r-panel); }
+  .kairos-redesign :is(.permission-dialog, .model-picker-menu, .overflow-menu, .documents-popover, .rd-conversation-menu) { border-radius: var(--rd-r-group); }
+  .kairos-redesign :is(.question-card, .chat-code-block, .chat-table-wrap, .artifact-card) { border-radius: var(--rd-r-card); }
+  .kairos-redesign :is(#chat-model-search, .rd-model-search, .question-free input, .question-item input[type=text], .documents-menu-search, .palette-input-row) { border-radius: var(--rd-r-field); }
+  .kairos-redesign :is(.permission-args, .permission-args pre, .permission-target, .question-option, .chat-code-header button, .model-picker-item,
+    .overflow-menu-item, .documents-menu-row, .artifact-icon, .artifact-tab, .rd-conversation-menu-item, .palette-item, .model-effort-btn) { border-radius: var(--rd-r-tile); }
+  .kairos-redesign :is(.permission-choices .btn, .question-actions .btn, .artifact-toolbar .btn) { border-radius: var(--rd-radius-pill); }
+  .kairos-redesign .chat-code-block, .kairos-redesign .chat-table-wrap { overflow: hidden; }
   .kairos-redesign .permission-dialog:not(.agent-inline-permission) { box-shadow: var(--rd-shadow); border: 1px solid var(--rd-line-strong); }
-  .kairos-redesign .permission-choices .btn.primary { background: var(--rd-primary-bg); color: var(--rd-primary-fg); border-color: transparent; }
-  .kairos-redesign .model-effort-row { display: flex; gap: 0; border: 1px solid var(--rd-line-strong); padding: 0; }
+  .kairos-redesign .permission-choices .btn.primary { background: var(--rd-gold-fill); color: var(--rd-on-gold); border-color: transparent; }
+  .kairos-redesign .model-effort-row { display: flex; gap: 0; border: 1px solid var(--rd-line-strong); border-radius: var(--rd-r-tile); overflow: hidden; padding: 0; }
   .kairos-redesign .model-effort-row .model-effort-label { padding: 0 8px; align-self: center; font-size: 11px; color: var(--rd-ink-dim); }
   .kairos-redesign .model-effort-btn { flex: 1; border: 0; border-left: 1px solid var(--rd-line); }
   .kairos-redesign .model-effort-btn.active { background: var(--rd-primary-bg); color: var(--rd-primary-fg); }

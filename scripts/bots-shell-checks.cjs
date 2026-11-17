@@ -8,6 +8,7 @@
 // the server for a file that may not exist.
 const assert = require('node:assert/strict');
 const { isolateBotsCheck } = require('./bots-check-support.cjs');
+const shell = require('./shell-support.cjs');
 
 module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState, liveChunk, liveFinish, liveRuns, base, overflow }) => {
   const call = (path, method, body) => js(`fetch(${JSON.stringify(path)}, { method: ${JSON.stringify(method)}, headers: { 'Content-Type': 'application/json' },
@@ -69,17 +70,17 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await js("localStorage.removeItem('kairos:app-mode'); localStorage.removeItem('kairos:bots-interface'); localStorage.removeItem('kairos:bots-last-bot'); true");
     await stubs();
 
-    // -- The switch ---------------------------------------------------------------------
-    assert.deepEqual(await js("[...document.querySelectorAll('#forge-mode-switch [data-mode]')].map(n => n.dataset.mode)"), ['kairos', 'forge', 'bots'], 'the switch has three modes, in order');
-    assert.equal(await js("!!document.querySelector('#forge-mode-switch [data-mode=bots] small')"), false, 'Bots carries no Preview badge (David, 2026-11-03)');
-    assert.equal(await js("!!document.querySelector('#forge-mode-switch [data-mode=kairos] small')"), false, 'Kairos carries no badge');
+    // -- The switch (2026-11-17: the logo is the app switcher; Bots is a mode entered from its pinned tile) -----
+    assert.deepEqual((await js(shell.menuApps)).map(r => r.mode), ['kairos', 'forge'], 'the logo menu lists Kairos and Forge; Bots is a tile, not in the menu');
+    assert.equal(await js("!!document.querySelector('#nav .rd-pin[data-tab=botsHome]')"), true, 'Bots is a pinned tile');
+    assert.equal(await js("!document.querySelector('#app-switcher small, .rd-mrow small + small, #nav .rd-pin[data-tab=botsHome] small')"), true, 'Bots carries no Preview badge (David, 2026-11-03)');
     assert.equal(await mode(), 'kairos');
-    await js("document.querySelector('#forge-mode-switch [data-mode=bots]').click()");
+    await js(shell.enterBots);
     await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home .bots-grid')");
     assert.equal(await view(), 'botsHome', 'Bots opens on its roster');
     assert.equal(await js("document.getElementById('titlebar-tab')?.textContent || 'Bots'"), 'Bots');
-    assert.equal(await js("document.querySelector('#forge-mode-switch [data-mode=bots]').getAttribute('aria-pressed')"), 'true');
-    assert.equal(await js("document.querySelector('#forge-mode-switch [data-mode=kairos]').getAttribute('aria-pressed')"), 'false');
+    assert.equal(await js("document.querySelector('#app-switcher .rd-brand-name').textContent"), 'KAIROS', 'in Bots the logo still shows KAIROS');
+    assert.deepEqual((await js(shell.menuApps)).filter(r => r.checked).map(r => r.mode), ['kairos'], 'and KAIROS is the checked row');
     assert.equal(await js("localStorage.getItem('kairos:app-mode')"), 'bots', 'the mode is remembered');
     assert.deepEqual(await js("[...document.querySelectorAll('#nav > .nav-item[data-tab]')].map(n => n.dataset.tab)"), ['botsHome'], 'Bots mode has its own nav item');
     assert.equal(await js("getComputedStyle(document.documentElement).getPropertyValue('--bots-ink').trim() !== '' && getComputedStyle(document.documentElement).fontFamily.includes('Geist')"), true, 'the Bots tokens and font are on');
@@ -253,11 +254,11 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await js("document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'agents', agentId: 'a1' } }))");
     await waitFor("document.documentElement.dataset.view === 'botsShell' && !!document.querySelector('.bots-shell[data-agent-id=a1]')");
     assert.equal(await mode(), 'bots', 'a notification-style link opens the bot in Bots');
-    assert.equal(await js("document.querySelector('#forge-mode-switch [data-mode=bots]').getAttribute('aria-pressed')"), 'true');
+    assert.equal(await js("document.querySelector('#app-switcher .rd-brand-name').textContent"), 'KAIROS', 'the logo shows KAIROS in Bots');
     assert.equal(await js("document.querySelector('#nav .nav-item[data-tab=agents], #rd-all-tabs .nav-item[data-tab=agents]') === null"), true, 'there is no Agents tab in any nav');
 
     // -- Mode survives a reload -----------------------------------------------------------------------
-    await js("document.querySelector('#forge-mode-switch [data-mode=bots]').click()");
+    await js(shell.switchMode('bots'));
     await waitFor("document.documentElement.dataset.view === 'botsHome'");
     await win.loadURL(base);
     await waitFor("!!document.querySelector('.bots-home .bots-grid')");
@@ -266,44 +267,48 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.equal(await view(), 'botsHome');
     await stubs();
 
-    // The collapsed rail steps Kairos, Bots, Forge.
+    // The collapsed rail: the logo is its mark alone, and its menu still switches apps (it replaced the rail's mode button).
     await js("document.querySelector('#sidebar-toggle').click()");
-    await delay(350);
-    assert.equal(await js("document.querySelector('.forge-mode-rail').getAttribute('aria-label')"), 'Switch to Forge', 'in Bots the rail goes to Forge next');
+    await delay(600);
+    assert.equal(await js("getComputedStyle(document.querySelector('#app-switcher .rd-brand-txt')).display"), 'none', 'the collapsed logo shows its mark only');
     assert.equal(await js("getComputedStyle(document.querySelector('.bots-rail-name')).display"), 'none', 'the collapsed rail shows faces only');
     await capture('desktop-bots-collapsed');
-    await js("document.querySelector('.forge-mode-rail').click()");
+    await js(shell.pickApp('forge'));
     await waitFor("document.documentElement.dataset.appMode === 'forge' && !!document.querySelector('.forge-home')");
-    assert.equal(await js("document.querySelector('.forge-mode-rail').getAttribute('aria-label')"), 'Switch to Kairos');
-    await js("document.querySelector('.forge-mode-rail').click()");
+    await js(shell.pickApp('kairos'));
     await waitFor("document.documentElement.dataset.appMode === 'kairos' && !!document.querySelector('.dashboard-content.is-filled')");
-    assert.equal(await js("document.querySelector('.forge-mode-rail').getAttribute('aria-label')"), 'Switch to Bots', 'in Kairos the rail goes to Bots next');
-    await js("document.querySelector('.forge-mode-rail').click()");
+    await js(shell.enterBots);
+    await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
+    await js(shell.pickApp('kairos'));
+    await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
+    await js(shell.enterBots);
     await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
     await js("document.querySelector('#sidebar-toggle').click()");
-    await delay(350);
+    await delay(600);
 
     // -- A member gets Bots but not Forge (Forge needs machine access) ------------------------------------------------
     demoState.isAdmin = false;
     await js("localStorage.setItem('kairos:app-mode', 'kairos'); true");
     await win.loadURL(base);
     await waitFor("!!document.querySelector('.dashboard-core')");
-    assert.deepEqual(await js("[...document.querySelectorAll('#forge-mode-switch .segmented-tab')].map(b => b.dataset.mode)"), ['kairos', 'bots'], 'a member sees Kairos and Bots, no Forge');
-    assert.equal(await js("document.querySelector('.forge-mode-rail').getAttribute('aria-label')"), 'Switch to Bots', 'the member rail steps Kairos to Bots (no Preview badge since 2026-11-03)');
+    assert.equal(await js("document.documentElement.dataset.appModes"), 'kairos bots', 'a member may use Kairos and Bots, no Forge');
+    assert.equal(await js("document.querySelector('#app-switcher').classList.contains('is-static') && !document.querySelector('#rd-all-tabs .nav-item[data-tab=app-forge]') && !!document.querySelector('#nav .rd-pin[data-tab=botsHome]')"), true, 'a member sees a plain logo (one app), no Forge tile, and the Bots tile');
     await navigate('forgeHome');
     assert.equal(await view(), 'home', 'a member cannot route to Forge');
     await navigate('forgeShell', { projectId: 'p1' });
     assert.equal(await view(), 'home');
-    await js("document.querySelector('#forge-mode-switch [data-mode=bots]').click()");
+    await js(shell.enterBots);
     await waitFor("document.documentElement.dataset.appMode === 'bots'");
-    assert.equal(await js("document.querySelector('.forge-mode-rail').getAttribute('aria-label')"), 'Switch to Kairos', 'in Bots the member rail goes back to Kairos');
+    assert.deepEqual((await js(shell.menuApps)).map(r => r.mode), ['kairos'], 'in Bots the member logo opens a menu with KAIROS, the way back to Kairos Home');
+    await js(shell.pickApp('kairos'));
+    await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
     await js("localStorage.setItem('kairos:app-mode', 'forge'); true");
     await win.loadURL(base);
     await waitFor("!!document.querySelector('.dashboard-core')");
     assert.equal(await mode(), 'kairos', 'a stored Forge mode does not apply without machine access');
     demoState.isAdmin = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('#forge-mode-switch')");
+    await waitFor("!!document.querySelector('#app-switcher')");
     await stubs();
 
     // -- Phone -------------------------------------------------------------------------------------------------------

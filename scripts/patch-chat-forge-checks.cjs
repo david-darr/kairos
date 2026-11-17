@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const shell = require('./shell-support.cjs');
 
 module.exports = async function checkChatForgePatch({ js, win, waitFor, capture, delay, navigate }) {
   const widthKey = await js("import('/static/js/chatPaneStack.js').then(m => m.paneStorageKey('kairos:chat-pane-width'))");
@@ -8,7 +9,7 @@ module.exports = async function checkChatForgePatch({ js, win, waitFor, capture,
   const closeDocuments = () => js("import('/static/js/chatContent.js').then(m => m.closeArtifact())");
   win.setContentSize(1440, 900);
   await navigate('home');
-  await js("document.querySelector('#forge-mode-switch [data-mode=forge]').click()");
+  await js(shell.pickApp('forge'));
   const pickBranch = async () => {
     await waitFor("!!document.querySelector('.forge-composer [aria-label=Agent]')");
     await js("{ const p = document.querySelector('.forge-composer [aria-label=Agent]').parentElement; p.value = 'm2'; p.dispatchEvent(new Event('change')); const w = document.querySelector('.forge-composer [aria-label=\"Where it runs\"]').parentElement; w.value = 'existing_branch'; w.dispatchEvent(new Event('change')); }");
@@ -54,7 +55,7 @@ module.exports = async function checkChatForgePatch({ js, win, waitFor, capture,
   } finally {
     await js("window.fetch = window.patchFetch; delete window.patchFetch; delete window.patchRailState; document.documentElement.classList.remove('sidebar-collapsed'); document.dispatchEvent(new Event('kairos:forge-projects'))");
   }
-  await js("document.querySelector('#forge-mode-switch [data-mode=kairos]').click()");
+  await js(shell.pickApp('kairos'));
   await waitFor("document.getElementById('view-content').dataset.view === 'home' && !document.documentElement.classList.contains('tab-transition')");
   await navigate('chat', { sessionId: 's1' }); await closeDocuments();
   await waitFor("!!document.querySelector('.chat-documents-toggle') && !!document.querySelector('.artifact-card')");

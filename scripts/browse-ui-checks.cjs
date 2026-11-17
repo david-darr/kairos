@@ -9,10 +9,11 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { BrowserWindow } = require('electron');
+const shell = require('./shell-support.cjs');
 
 module.exports = async function browseChecks({ js, base, output, fs }) {
   // The web client: no Browse.
-  assert.equal(await js("[...document.querySelectorAll('#forge-mode-switch [data-mode]')].some(b => b.dataset.mode === 'browse')"), false,
+  assert.equal((await js(shell.menuApps)).some(row => row.mode === 'browse'), false,
     'The web client offers no Browse mode');
 
   const win = new BrowserWindow({ width: 1440, height: 900, show: false, useContentSize: true,
@@ -39,22 +40,20 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
   const calls = (name) => run(`return window.__browseStub.calls().filter(c => c.name === ${JSON.stringify(name)});`);
   try {
     await win.loadURL(base);
-    // The desktop app: modes in the title bar, Browse set apart; no sidebar switch.
-    await until("document.querySelector('#titlebar-modes [data-mode=browse]')");
-    assert.deepEqual(await run("return [...document.querySelectorAll('#titlebar-modes [data-mode]')].map(b => b.dataset.mode);"), ['kairos', 'forge', 'bots', 'browse']);
-    assert.ok(await run("return !!document.querySelector('#titlebar-modes .titlebar-modes-divider + .titlebar-browse');"), 'Browse sits after a divider');
-    assert.equal(await run("return !!document.querySelector('#forge-mode-switch');"), false, 'no mode switch in the sidebar');
-    assert.equal(await run("return document.querySelectorAll('#titlebar-modes small').length;"), 0, 'no Preview badges in the title bar');
-    assert.equal(await run("return getComputedStyle(document.querySelector('#titlebar-tab')).display;"), 'none', 'no page name after the modes');
-    assert.equal(await run("return getComputedStyle(document.querySelector('#titlebar-modes')).webkitAppRegion;"), 'no-drag', 'the tabs are clickable, not a drag area');
+    // The desktop app (2026-11-17): the logo is the app switcher; its menu lists Kairos, Forge and Browse (Bots is a tile).
+    await until("document.querySelector('#app-switcher')");
+    assert.deepEqual((await run(`return ${shell.menuApps};`)).map(row => row.mode), ['kairos', 'forge', 'browse']);
+    assert.equal(await run("return !!document.querySelector('#forge-mode-switch, #titlebar-modes');"), false, 'no mode switch in the sidebar or the title bar');
+    assert.equal(await run("return document.querySelectorAll('.rd-mrow small + small, #app-switcher small + small').length;"), 0, 'no Preview badges');
     await shot('titlebar');
 
-    await run("document.querySelector('#titlebar-modes [data-mode=browse]').click();");
+    await run(`return ${shell.pickApp('browse')};`);
     await until("document.querySelector('.browse-side') && document.querySelector('.browse-tab')");
 
     // Layout: Browse's sidebar replaces the app's; one blank tab shows the new tab page.
     assert.equal(await run("return document.documentElement.dataset.appMode;"), 'browse');
-    assert.equal(await run("return document.querySelector('#titlebar-modes [data-mode=browse]').getAttribute('aria-pressed');"), 'true', 'the title bar stays and shows Browse');
+    assert.equal(await run("return document.querySelector('#titlebar-switcher .rd-brand-name').textContent;"), 'BROWSE', 'the title bar carries the switcher and shows Browse');
+    assert.equal(await run("return getComputedStyle(document.querySelector('#titlebar-switcher')).webkitAppRegion;"), 'no-drag', 'the switcher is clickable, not a drag area');
     assert.equal(await run("return getComputedStyle(document.querySelector('#sidebar')).display;"), 'none', 'the app sidebar steps aside');
     assert.equal((await calls('open'))[0].args[0], null, 'an empty Browse opens one blank tab');
     assert.equal(await run("return document.querySelectorAll('.browse-pin').length;"), 2, 'pinned sites grid');
@@ -420,14 +419,14 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     assert.ok(await run("return document.documentElement.hasAttribute('data-browse-chameleon');"));
     await shot('chameleon');
     // Leaving Browse gives Kairos its own appearance back; the look is kept for next time.
-    await until("document.querySelector('#titlebar-modes [data-mode=kairos]')");
-    await run("document.querySelector('#titlebar-modes [data-mode=kairos]').click();");
+    await until("document.querySelector('#app-switcher, #titlebar-switcher')");
+    await run(`return ${shell.pickApp('kairos')};`);
     await until("document.documentElement.dataset.appMode === 'kairos'");
     await until("getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim() === " + JSON.stringify(kairosSidebar));
     assert.equal(await run("return document.documentElement.hasAttribute('data-browse-chameleon');"), false);
     assert.equal(await run("return JSON.parse(localStorage.getItem('kairos:browse-look:v1')).color;"), '#3c2943', 'the look is saved');
-    await until("document.querySelector('#titlebar-modes [data-mode=browse]')");
-    await run("document.querySelector('#titlebar-modes [data-mode=browse]').click();");
+    await until("document.querySelector('#app-switcher, #titlebar-switcher')");
+    await run(`return ${shell.pickApp('browse')};`);
     await until("document.querySelector('.browse-look-btn')");
     await run("document.querySelector('.browse-look-btn').click();");
     await until("document.querySelector('.browse-look')");
@@ -435,14 +434,14 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     await until("getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim() === " + JSON.stringify(kairosSidebar));
 
     // Links (David, 2026-11-03): outside a Kairos chat a link opens a Browse tab and switches to Browse.
-    await until("document.querySelector('#titlebar-modes [data-mode=kairos]')");
-    await run("document.querySelector('#titlebar-modes [data-mode=kairos]').click();");
+    await until("document.querySelector('#app-switcher, #titlebar-switcher')");
+    await run(`return ${shell.pickApp('kairos')};`);
     await until("document.documentElement.dataset.appMode === 'kairos'");
     await run("window.__browseStub.emit('openRequest', 'https://docs.example.com/guide');");
     await until("document.documentElement.dataset.appMode === 'browse'");
     assert.deepEqual((await calls('open')).at(-1).args[0], 'https://docs.example.com/guide');
-    await until("document.querySelector('#titlebar-modes [data-mode=kairos]')");
-    await run("document.querySelector('#titlebar-modes [data-mode=kairos]').click();");
+    await until("document.querySelector('#app-switcher, #titlebar-switcher')");
+    await run(`return ${shell.pickApp('kairos')};`);
     await until("document.documentElement.dataset.appMode === 'kairos'");
     // In a Kairos chat it still opens the chat's side pane, not Browse.
     const opensBefore = (await calls('open')).length;
@@ -457,8 +456,8 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     await run("import('/static/js/browserPane.js').then(m => m.openOutside('https://auth.example.com/authorize'));");
     await until("window.__browseStub.calls().some(c => c.name === 'pane.openExternal' && c.args[0] === 'https://auth.example.com/authorize')");
     // Back into Browse for the last step.
-    await until("document.querySelector('#titlebar-modes [data-mode=browse]')");
-    await run("document.querySelector('#titlebar-modes [data-mode=browse]').click();");
+    await until("document.querySelector('#app-switcher, #titlebar-switcher')");
+    await run(`return ${shell.pickApp('browse')};`);
     await until("document.querySelector('.browse-side') && document.querySelector('[aria-label=\"Back to Kairos\"]')");
     // Back to Kairos.
     await run("document.querySelector('[aria-label=\"Back to Kairos\"]').click();");

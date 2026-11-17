@@ -10,6 +10,7 @@
 // until that lands app.js would treat an unknown tab as Kairos mode. Navigation requests (open a run, reconnect, Logs) are
 // caught on window in the capture phase, so the check reads where the app WOULD go without leaving the page.
 const assert = require('node:assert/strict');
+const shell = require('./shell-support.cjs');
 const { isolateBotsCheck } = require('./bots-check-support.cjs');
 
 module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, base, overflow }) => {
@@ -53,7 +54,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await js("localStorage.removeItem('kairos:bots-automations-view'); true");
 
     // Bots mode, then the page mounted into the view.
-    await js("document.querySelector('#forge-mode-switch [data-mode=bots]').click()");
+    await js(shell.enterBots);
     await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
     await js(`(() => {
       window.__autoNavs = [];

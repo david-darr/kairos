@@ -17,8 +17,8 @@ const settingsOpen = () => document.querySelector('.modal-backdrop:not(.hidden) 
 // a step whose target is not on screen is skipped, so the tour never points at nothing.
 export const STOPS = [
   { id: 'around', label: 'Getting around', tab: 'home', steps: [
-    { anchor: () => document.querySelector('#sidebar .segmented-tab')?.parentElement, admin: true, title: 'Three modes',
-      text: 'Kairos is for your day: chats, notes, calendar and more. Forge works on software projects. Bots are helpers that keep working for you.' },
+    { anchor: '#app-switcher', admin: true, title: 'Your apps',
+      text: 'The logo switches apps. Kairos is for your day: chats, notes, calendar and more. Forge works on software projects. Browse is the web, with your bots. Bots, the helpers that keep working for you, are on your pinned tabs.' },
     { anchor: '#rd-all-tabs-btn', title: 'Every tab', text: 'Your pinned tabs sit in the sidebar. Open the rest from All tabs, and pin the ones you use most.' },
     { anchor: '#rd-search', title: 'Search everything', text: 'Find chats, notes, documents and tabs from one place.' },
   ] },

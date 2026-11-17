@@ -315,6 +315,14 @@ export function renderAppearancePanel(content, _status, page) {
     el('h3', { class: 'rd-appearance-label', text: 'Liquid glass' }), papers, glassStrength.row, glassDither.row, desktopOptions,
     el('p', { class: 'meta', text: 'Glass is how much of the wallpaper shows through the window, sidebar, panes and prompt. Dither adds the grain. Desktop is how much of your real desktop shows through the wallpaper.' }),
   ]);
+  // Solid chrome (2026-11-17): every glass surface (sidebar, menus, popouts, pills, the composer) uses its solid
+  // colour and no backdrop blur, for slower graphics. One root attribute, one CSS block (appearance.css).
+  const solidChrome = toggle({ label: 'Solid chrome', onChange: on => { updateAppearance({ solidChrome: on }); sync(); } });
+  solidChrome.id = 'appearance-solid-chrome';
+  const chromeSection = el('div', { class: 'appearance-chrome-setting' }, [
+    el('h3', { class: 'rd-appearance-label', text: 'Chrome' }),
+    group({}, [row({ title: 'Solid chrome', description: 'No glass, for slower graphics. The sidebar, menus and popouts use plain solid colours.', control: solidChrome })]),
+  ]);
   const reset = el('button', { type: 'button', class: 'btn quiet', text: 'Reset appearance', onclick: async () => {
     try { await resetAppearance(); sync(); } catch { status.textContent = 'Appearance could not be reset. Try again.'; }
   } });
@@ -402,7 +410,7 @@ export function renderAppearancePanel(content, _status, page) {
     el('h3', { class: 'rd-appearance-label', text: 'Kip' }), mascotSection,
   ]);
   const styleRow = el('div', { class: 'appearance-style-row' }, [palette, chatStyleSection]);
-  root.append(previewFrame, modeSection, styleRow, glassOptions, artOptions, halftoneSection, effectSection, imageOptions, shaderOptions, characterSection, overlaySection, status);
+  root.append(previewFrame, modeSection, styleRow, glassOptions, artOptions, halftoneSection, effectSection, imageOptions, shaderOptions, characterSection, chromeSection, overlaySection, status);
   for (const list of [modes, effectGrid, chatStyles, halftoneSection.querySelector('.appearance-halftone-grid')]) staggerEntrance(list);
   content.replaceChildren(root);
   function sync() {
@@ -410,6 +418,7 @@ export function renderAppearancePanel(content, _status, page) {
     for (const [mode, button] of modeButtons) button.setAttribute('aria-pressed', String(mode === value.mode));
     for (const [style, button] of styleButtons) button.setAttribute('aria-pressed', String(style === value.chatStyle));
     for (const [style, button] of messageButtons) button.setAttribute('aria-pressed', String(style === value.chatMessages));
+    solidChrome.checked = value.solidChrome;
     glassOptions.hidden = value.mode !== 'glass';
     for (const [id, button] of paperButtons) button.setAttribute('aria-pressed', String(id === value.glassWallpaper));
     glassDesktop.checked = value.glassDesktop; glassWindow.row.hidden = !value.glassDesktop;

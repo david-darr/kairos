@@ -3,6 +3,7 @@
 // reconnect / copy / links / close, end-session discard to a read-only session).
 // Run: node scripts/run-electron-test.cjs ui-smoke --g10-only   (own mocked backend, demoState)
 const assert = require('node:assert/strict');
+const shell = require('./shell-support.cjs');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -46,9 +47,9 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, reads, demo
 
   // ---- Forge Home first load ---------------------------------------------------------------------
   await navigate('home');
-  await waitFor("!!document.querySelector('#forge-mode-switch [data-mode=forge]')");
+  await waitFor("!!document.querySelector('#app-switcher')");
   const enterAt = reads.length; const t0 = Date.now();
-  await js("document.querySelector('#forge-mode-switch [data-mode=forge]').click()");
+  await js(shell.pickApp('forge'));
   await waitFor("document.querySelectorAll('.forge-stats .forge-stat').length === 5 && document.querySelectorAll('.forge-widget-grid > section').length === 5");
   metrics.forgeHomeFirstContentMs = Date.now() - t0;
   await delay(1500);

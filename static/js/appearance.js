@@ -10,7 +10,9 @@ import { kipStyleOf, DEFAULT_KIP_STYLE } from './kipStyle.js';
 const DEFAULTS = Object.freeze({ mode: 'night', color: '#f3eadb', tint: .65,
   distortion: .35, swirl: .3, grainMixer: .2, grainOverlay: .12, motion: true, chatStyle: 'standard', halftone: true, backgroundEffect: 'dithered', effectOptions: null, animatedPiece: DEFAULT_ART_PIECE, kip: DEFAULT_KIP_STYLE, mascot: true,
   artLook: 'original', chatMessages: 'plain', glassWallpaper: 'lagoon', glassStrength: .6, glassDither: .35,
-  glassDesktop: true, glassWindow: .5, artBase: '#15171d', artAccent: '', artPanels: .6 });
+  glassDesktop: true, glassWindow: .5, artBase: '#15171d', artAccent: '', artPanels: .6,
+  // Solid chrome (2026-11-17): the sidebar, menus, popouts and pills use their solid colours, no glass, for slower graphics.
+  solidChrome: false });
 // Liquid glass (desktop redesign, 2026-10-28; canvas board Glass): a drifting
 // wallpaper behind a translucent window. Each wallpaper is a base (the theme
 // is derived from it like a Color base) and three light blooms.
@@ -84,6 +86,7 @@ function normalize(raw = {}) {
   if (['plain', 'cards'].includes(raw.chatMessages)) value.chatMessages = raw.chatMessages;
   if (Object.hasOwn(GLASS_WALLPAPERS, raw.glassWallpaper || '')) value.glassWallpaper = raw.glassWallpaper;
   if (typeof raw.glassDesktop === 'boolean') value.glassDesktop = raw.glassDesktop;
+  if (typeof raw.solidChrome === 'boolean') value.solidChrome = raw.solidChrome;
   for (const key of ['glassStrength', 'glassDither', 'glassWindow']) {
     if (typeof raw[key] === 'number' && Number.isFinite(raw[key])) value[key] = Math.max(0, Math.min(1, raw[key]));
   }
@@ -475,6 +478,7 @@ function apply() {
   root.dataset.mascot = settings.mascot ? 'on' : 'off';
   root.dataset.kip = settings.kip;
   root.dataset.chatMessages = settings.chatMessages;
+  root.dataset.solidChrome = settings.solidChrome ? 'on' : 'off';  // one switch for every glass surface (appearance.css)
   syncRedesign(root);
   syncGlass(root);
   syncArt(root);

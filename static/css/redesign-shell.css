@@ -24,22 +24,6 @@
 }
 .kairos-redesign #sidebar-toggle:hover { background: rgba(var(--ink-rgb), .06); color: var(--text); }
 
-/* Kairos / Forge switch: a soft track with a raised active segment. */
-.kairos-redesign #sidebar .forge-mode-switch {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px;
-  margin: 0; border: 0; border-radius: 12px; background: rgba(var(--ink-rgb), .06);
-}
-.kairos-redesign #sidebar .forge-mode-switch .segmented-tab {
-  min-height: 34px; padding: 3px 4px; border-radius: 9px; font-family: var(--rd-font-ui);
-  font-size: 13px; color: var(--text-dim);
-}
-.kairos-redesign #sidebar .forge-mode-switch .segmented-tab.active {
-  background: var(--bg-panel-solid); color: var(--text); font-weight: 500;
-  box-shadow: 0 1px 2px rgba(var(--shade-rgb), .12);
-}
-.kairos-redesign #sidebar .forge-mode-switch small { margin-top: -1px; line-height: 1; color: var(--text-dim); }
-.kairos-redesign #sidebar .forge-mode-switch .segmented-tab:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 1px; }
-
 /* Jump to: the Ctrl+K palette. */
 .kairos-redesign .rd-jump {
   display: flex; align-items: center; gap: 10px; width: 100%; height: 40px; padding: 0 12px; flex: none;
@@ -73,7 +57,7 @@
 .kairos-redesign .rd-needs-work:empty { display: none; }
 .kairos-redesign .rd-needs-count {
   flex: none; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; display: grid; place-items: center;
-  background: var(--rd-primary-bg); color: var(--rd-primary-fg); font-size: 11px; font-weight: 500;
+  background: var(--rd-gold-fill); color: var(--rd-on-gold); font-size: 11px; font-weight: 600;
 }
 
 /* Avatars: initials on a soft tint of the item's kind (an agent uses its own color). */
@@ -145,7 +129,7 @@
 .kairos-redesign #sidebar .nav-group-label:first-child { margin-top: 0; }
 .kairos-redesign .nav-badge {
   min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; line-height: 20px;
-  background: var(--rd-primary-bg); color: var(--rd-primary-fg); font-size: 11px; font-weight: 500;
+  background: var(--rd-gold-fill); color: var(--rd-on-gold); font-size: 11px; font-weight: 600;
 }
 
 /* -- Account row ---------------------------------------------------------------------- */
@@ -171,7 +155,6 @@
 @media (min-width: 769px) {
   .kairos-redesign.sidebar-collapsed #sidebar { padding-left: 6px; padding-right: 6px; gap: 12px; }
   .kairos-redesign.sidebar-collapsed #sidebar .sidebar-header { padding: 0; }
-  .kairos-redesign.sidebar-collapsed #sidebar .forge-mode-switch { display: flex; padding: 0; background: none; justify-content: center; }
   .kairos-redesign.sidebar-collapsed #sidebar .nav-item { gap: 0; justify-content: center; padding: 0; }
   .kairos-redesign.sidebar-collapsed #sidebar .nav-group-label { font-size: 0; height: 26px; padding: 0; margin: 12px 10px 0; border-top: 1px solid var(--rd-line); }
   .kairos-redesign.sidebar-collapsed #sidebar-footer { padding: 10px 0 0; }
@@ -212,37 +195,32 @@
 
 /* -- Phone polish: a 44px floor in the drawer ------------------------------------------------ */
 @media (max-width: 768px) {
-  .kairos-redesign #sidebar .forge-mode-switch .segmented-tab { min-height: 44px; }
   .kairos-redesign .sidebar-settings-btn { width: 44px; height: 44px; }
   .kairos-redesign .sidebar-user-card { min-height: 44px; }
   .kairos-redesign .rd-item-done { min-height: 44px; }
 }
-/* Phase 6: desktop board. Phone shell and Classic retain their own layout. */
-.rd-sidebar-brand, .rd-nav-heading { display: none; }
+/* The desktop sidebar's look (glass panel, logo switcher, capsule, pins, rail) is redesign-sidebar.css. What
+   stays here is what every mode's sidebar shares. */
 @media (min-width: 769px) {
-  .kairos-redesign:not(.sidebar-collapsed) { --sidebar-width: 248px; }
-  .kairos-redesign:not(.sidebar-collapsed) #sidebar { padding: 22px 16px 16px; gap: 14px; }
-  .kairos-redesign:not(.sidebar-collapsed) #sidebar .sidebar-header { height: 30px; padding: 0 6px; }
-  .kairos-redesign:not(.sidebar-collapsed) #sidebar #brand { display: flex; padding: 0; flex: 1; min-width: 0; }
-  .kairos-redesign:not(.sidebar-collapsed) #sidebar #brand .brand-wordmark { display: none; }
-  .kairos-redesign:not(.sidebar-collapsed) #sidebar .rd-sidebar-brand { display: flex; align-items: center; gap: 10px; color: var(--text); }
-  .kairos-redesign #sidebar .rd-sidebar-brand > span { font-size: 15px; letter-spacing: .32em; font-weight: 500; }
-  .kairos-redesign #sidebar .rd-kip-cut { fill: var(--sidebar-bg); }
-  .kairos-redesign #sidebar .rd-kip-point { fill: var(--point); }
-  .kairos-redesign[data-mascot='off'] #sidebar .rd-sidebar-brand svg { display: none; }
-  .kairos-redesign:not(.sidebar-collapsed) #sidebar-toggle { width: 26px; height: 30px; flex: none; }
-  .kairos-redesign #sidebar .forge-mode-switch { border-radius: 999px; background: var(--surface-2); }
-  .kairos-redesign #sidebar .forge-mode-switch .segmented-tab { height: 36px; border-radius: 999px; }
-  .kairos-redesign #sidebar .forge-mode-switch small { display: none; }
-  .kairos-redesign #sidebar .rd-jump { border-radius: 999px; background: var(--bg-panel-solid); }
-  .kairos-redesign #sidebar .nav-group-label { font-size: 10px; letter-spacing: .18em; padding: 8px 10px 4px; margin-top: 8px; }
-  .kairos-redesign:not(.sidebar-collapsed) #sidebar .rd-nav-heading { display: block; }
-  .kairos-redesign #sidebar .nav-item { height: 40px; min-height: 40px; padding: 0 12px; border-radius: 14px; margin: 2px 0; color: var(--text); }
-  .kairos-redesign #sidebar .nav-item.active { background: var(--bg-panel-solid); box-shadow: 0 1px 3px rgba(var(--shade-rgb), .1); }
-  .kairos-redesign:not(.sidebar-collapsed) #sidebar .nav-item > svg { display: none; }
-  .kairos-redesign #sidebar-footer { padding: 10px 6px 0; }
-  .kairos-redesign #sidebar .sidebar-user-card { padding: 0; }
-  .kairos-redesign #sidebar .sidebar-avatar { width: 34px; height: 34px; background: var(--text); color: var(--sidebar-bg); border: 0; font: italic 600 18px var(--rd-font-title); }
-  .kairos-redesign #sidebar .sidebar-settings-btn { border-radius: 999px; color: var(--text); }
+  .kairos-redesign #sidebar .nav-group-label { font-size: 11px; letter-spacing: .14em; padding: 14px 12px 6px; margin-top: 0; }
+  .kairos-redesign #sidebar .nav-item { height: 40px; min-height: 40px; padding: 0 12px; border-radius: var(--rd-radius-pill); margin: 0; color: var(--text-dim); }
+  .kairos-redesign #sidebar .nav-item.active { background: var(--rd-raised); box-shadow: none; color: var(--text); }
   .kairos-redesign #sidebar-footer .overflow-menu { transform-origin: bottom left; }
 }
+
+/* Tab change (2026-11-17, the mock's tab curve; app.js fadeSwitch): the old tab fades out and settles to .985 while
+   the new one fades in from .985, on the gentle curve in 240 ms. Only #view-content is captured; the rest of the
+   page stays put. Reduced motion: a plain, shorter fade with no scale. */
+:root.tab-fade #view-content { view-transition-name: kairos-tab; }
+:root.tab-fade::view-transition-old(root), :root.tab-fade::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+:root.tab-fade::view-transition-group(kairos-tab) { animation-duration: var(--rd-dur-gentle); animation-timing-function: var(--rd-gentle); }
+:root.tab-fade::view-transition-old(kairos-tab) { animation: rd-tab-out var(--rd-dur-gentle) var(--rd-gentle) both; mix-blend-mode: normal; }
+:root.tab-fade::view-transition-new(kairos-tab) { animation: rd-tab-in var(--rd-dur-gentle) var(--rd-gentle) both; mix-blend-mode: normal; }
+@keyframes rd-tab-out { to { opacity: 0; transform: scale(.985); } }
+@keyframes rd-tab-in { from { opacity: 0; transform: scale(.985); } }
+@media (prefers-reduced-motion: reduce) {
+  :root.tab-fade::view-transition-old(kairos-tab) { animation: rd-tab-fade-out 120ms linear both; }
+  :root.tab-fade::view-transition-new(kairos-tab) { animation: rd-tab-fade-in 120ms linear both; }
+}
+@keyframes rd-tab-fade-out { to { opacity: 0; } }
+@keyframes rd-tab-fade-in { from { opacity: 0; } }

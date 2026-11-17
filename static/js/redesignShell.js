@@ -180,7 +180,10 @@ function mount() {
   scrim.className = "rd-flyout-scrim"; scrim.hidden = true;
   scrim.addEventListener("click", () => closeFlyout(true));
 
-  nav.before(jump, row);
+  // The card sits at the foot, just above Search (the mock's needs-you card); Jump to stays above the nav,
+  // hidden on desktop where Search replaces it.
+  nav.before(jump);
+  (document.getElementById("rd-search-row") || document.getElementById("sidebar-footer") || nav).before(row);
   document.body.append(scrim, flyout);
   ui = { row, jump, flyout, scrim, body: flyout.querySelector(".rd-flyout-body") };
 }
