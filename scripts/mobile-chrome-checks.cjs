@@ -58,7 +58,10 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, overflow, 
     await visibleBelow('#model-picker-btn', 0, name + ' composer model pill is on screen');
     assert.equal(await js(`document.querySelector('.chat-input-bar').getBoundingClientRect().bottom <= innerHeight - ${bottom} + 1`), true, name + ' composer clears the home indicator inset');
     await js('document.activeElement.blur()');
-    assert.equal(await js("getComputedStyle(document.getElementById('chat-messages')).scrollbarWidth"), 'thin', 'Chat retains its scrollbar');
+    // 2026-11-17: 'auto' (was 'thin'): any other value turns the ::-webkit-scrollbar rules off in Chromium 121+,
+    // so the chat's own 4px scrollbar shows through those rules (interface.css). Hidden would be 'none'.
+    assert.equal(await js("getComputedStyle(document.getElementById('chat-messages')).scrollbarWidth"), 'auto', 'Chat retains its scrollbar');
+    assert.equal(await js("getComputedStyle(document.getElementById('chat-messages'), '::-webkit-scrollbar').display"), 'block', 'Chat scrollbar is drawn');
     await capture(name + '-chat-safe-area');
     await js("import('/static/js/chatFilesPane.js').then(m=>m.openChatFiles('s1'))");
     await waitFor("!!document.querySelector('.chat-files-panel .artifact-header')");
