@@ -779,6 +779,7 @@ class Brain:
     async def _message_events(self, response_iter):
         streamed_blocks = {}
         has_text = False
+        answered_by = None   # the model the CLI says answered (AssistantMessage.model), for pricing
         untrusted_tool_ids: dict[str, str] = {}
         open_tools: set[str] = set()
         pending_next = None
@@ -850,6 +851,7 @@ class Brain:
                             yield runs.tool_finished(tool_use_id, not getattr(block, "is_error", False),
                                                      getattr(block, "content", ""))
                 if isinstance(message, AssistantMessage) and not getattr(message, 'parent_tool_use_id', None):
+                    answered_by = getattr(message, "model", None) or answered_by
                     for block in message.content:
                         if isinstance(block, TextBlock):
                             if block.text in streamed_blocks.values():
@@ -867,7 +869,7 @@ class Brain:
                     self.cli_session_id = message.session_id or self.cli_session_id
                     if message.is_error:
                         raise RuntimeError("Claude Code reported an unsuccessful turn")
-                    usage = runs.usage_event(message.usage)
+                    usage = runs.usage_event(message.usage, answered_by)
                     if usage:
                         yield usage
                     yield runs.result(usage is not None, cli_session_id=self.cli_session_id)

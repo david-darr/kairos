@@ -90,6 +90,7 @@ def rows(start=None, end=None, bot_id=None, user=None):
     """user=None is trusted internal accounting only; routes always supply it."""
     start, end = bounds(start, end)
     seen = set()
+    overrides = settings()["prices_override"]
     with LOCK:
         paths = sorted(root().glob("????-??.jsonl"))
         # Hold the writer lock while streaming so no partial append is read.
@@ -112,6 +113,10 @@ def rows(start=None, end=None, bot_id=None, user=None):
                         continue
                     if user is not None and not visible(row, user):
                         continue
+                    if row.get("cost_usd") is None and row.get("cost_source") == "unknown" and row.get("model"):
+                        # A run recorded before its model had a price is priced from its tokens now (2026-11-17);
+                        # still unknown when its tokens or model price are.
+                        row.update(price(row["model"], row.get("tokens") or {}, None, overrides))
                     yield row
 
 

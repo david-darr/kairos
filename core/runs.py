@@ -326,9 +326,13 @@ def normalize_usage(raw) -> Optional[Usage]:
                  cache_write_tokens=write, output_tokens=output, reasoning_tokens=reasoning, total_tokens=whole)
 
 
-def usage_event(raw) -> Optional[RunEvent]:
+def usage_event(raw, model: Optional[str] = None) -> Optional[RunEvent]:
+    """A turn's usage; `model` is the model that answered when the provider says (the Claude CLI does on each reply),
+    so a run on a CLI's default model is still priced (2026-11-17)."""
     usage = normalize_usage(raw)
-    return RunEvent(EventKind.USAGE, {"usage": usage}) if usage is not None else None
+    if usage is None:
+        return None
+    return RunEvent(EventKind.USAGE, {"usage": usage, **({"model": model} if isinstance(model, str) and model else {})})
 
 
 def claude_quota(message) -> Optional[dict]:
@@ -378,6 +382,7 @@ class Tally:
     TIMELINE_LIMIT, the last one saying when more were left out."""
     parts: list = field(default_factory=list)
     usages: list = field(default_factory=list)
+    model: Optional[str] = None   # the model that answered, when the provider reports it
     tool_calls: int = 0
     finished: Optional[RunEvent] = None
     timeline: list = field(default_factory=list)
@@ -414,6 +419,8 @@ class Tally:
                 self.last_output_at = now
         elif item.kind is EventKind.USAGE:
             self.usages.append(item.data["usage"])
+            if item.data.get("model"):
+                self.model = item.data["model"]
             usage = item.data["usage"]
             # Numeric usage only. Never retain provider metadata or content.
             self.step("model_call", detail=json.dumps({
@@ -493,7 +500,7 @@ def record(context: RunContext, tally: Tally, outcome: str, stop: Optional[StopR
             "id": context.run_id, "parent_id": context.parent_run_id, "surface": context.surface,
             "session_id": context.session_id, "agent_id": context.agent_id, "task_id": context.task_id,
             "endpoint_id": context.actual_model.get("endpoint_id", context.endpoint_id),
-            "model": context.actual_model.get("model", context.model), "started_at": context.started_at,
+            "model": context.actual_model.get("model") or tally.model or context.model, "started_at": context.started_at,
             "ended_at": time.time(), "outcome": outcome,
             "stop_confirmed": None if stop is None else int(stop.confirmed),
             "tool_calls": tally.tool_calls, "total_tokens": usage.total_tokens if usage else None,

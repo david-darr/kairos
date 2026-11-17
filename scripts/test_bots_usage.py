@@ -43,6 +43,24 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(model_prices.price("unlisted", tokens, 0)["cost_source"], "reported")
         self.assertEqual(model_prices.price("gpt-4.1-2025-04-14", {"input": None})["cost_usd"], None)
 
+    def test_an_unpriced_row_is_priced_from_its_tokens_when_read(self):
+        # 2026-11-17: runs recorded before their model had a price kept the month's spend "unknown" for good.
+        bot_usage._observe(row("old", model="no-such-model"), [], SimpleNamespace())
+        stored = next(bot_usage.rows())
+        self.assertEqual((stored["cost_usd"], stored["cost_source"]), (None, "unknown"))
+        with patch.dict(model_prices.LIST_PRICES, {"no-such-model": dict(input=1.0, output=2.0)}):
+            priced = next(bot_usage.rows())
+        self.assertAlmostEqual(priced["cost_usd"], (1000 * 1.0 + 100 * 2.0) / 1_000_000)
+        self.assertEqual(priced["cost_source"], "estimated")
+        self.assertIsNone(next(bot_usage.rows())["cost_usd"], "still unknown without a price")
+
+    def test_a_model_the_provider_reports_reaches_the_record(self):
+        # The Claude CLI's default model was recorded as "", so its runs could never be priced (2026-11-17).
+        tally = runs.Tally()
+        tally.add(runs.usage_event({"input_tokens": 10, "output_tokens": 2}, "claude-sonnet-5-5"))
+        self.assertEqual(tally.model, "claude-sonnet-5-5")
+        self.assertIsNone(runs.usage_event({"input_tokens": 1, "output_tokens": 1}, "").data.get("model"))
+
     def test_tally_keeps_numeric_model_call_and_record_observes(self):
         tally = runs.Tally()
         tally.add(runs.usage_event({"prompt_tokens": 1000, "completion_tokens": 100}))
