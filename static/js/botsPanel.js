@@ -246,7 +246,7 @@ function computerPage(ctx) {
 export function mountBotPanel(host, { agentId, section = null, mode = null, onClose } = {}) {
   loadBotsCss(CSS); loadBotsCss(AVATAR_CSS);
   let advanced = mode ? mode === 'advanced' : isAdvanced();
-  const state = { agent: null, detail: null, overview: null, threads: null, open: null, stack: [], tab: 'details', drawnTab: 'details', tabDir: 0, accPlayed: '', search: '', cache: {}, signature: '', stale: false, gone: false, popover: false, kept: new Map() };
+  const state = { agent: null, detail: null, overview: null, threads: null, open: null, stack: [], tab: 'details', drawnTab: null, tabDir: 0, accPlayed: '', search: '', cache: {}, signature: '', stale: false, gone: false, popover: false, kept: new Map() };
   let destroyed = false, kip = null, pollTimer = 0, pendingFocus = null, initialSection = section, modules = null;
   const tracked = new Set(), keptHandles = new Set();
   let bucket = tracked;
@@ -406,7 +406,8 @@ export function mountBotPanel(host, { agentId, section = null, mode = null, onCl
     // 2026-11-17: the selected state is a thumb that slides on the snappy spring (it was a background swap). The bar is
     // rebuilt on every draw, so the thumb is first placed on the tab the last draw showed, then moved on the next frames.
     const index = TABS.findIndex(([id]) => id === state.tab);
-    const from = Math.max(0, TABS.findIndex(([id]) => id === state.drawnTab));
+    // The first draw (drawnTab null) places the thumb straight on the open tab; only a later change slides.
+    const from = state.drawnTab === null ? index : Math.max(0, TABS.findIndex(([id]) => id === state.drawnTab));
     const thumb = el('span', { class: 'bots-tab-thumb', 'aria-hidden': 'true' });
     thumb.style.setProperty('--bots-tab-selected', String(from));
     if (from !== index) requestAnimationFrame(() => requestAnimationFrame(() => thumb.style.setProperty('--bots-tab-selected', String(index))));

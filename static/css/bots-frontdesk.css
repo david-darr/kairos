@@ -61,6 +61,8 @@
 [data-app-mode="bots"] .fd-card-chips [aria-pressed="true"] { color:var(--bots-accent-text); border-color:var(--bots-accent); background:var(--bots-inset); }
 [data-app-mode="bots"] .fd-card-checkin { text-align:center; border:0; background:transparent; padding:8px; }
 [data-app-mode="bots"] .fd-card-suggestion { touch-action:pan-y; transform:translateX(var(--fd-drag,0px)) rotate(var(--fd-tilt,0deg)); transition:transform var(--bots-dur-tap) var(--bots-ease), background var(--bots-dur-tap) var(--bots-ease); }
+/* While it is dragged (data-swipe is set) the card follows the finger with no spring; the spring plays on release. */
+[data-app-mode="bots"] .fd-card-suggestion[data-swipe] { transition:background var(--bots-dur-tap) var(--bots-ease); }
 [data-app-mode="bots"] .fd-card-suggestion[data-swipe="start"] { background:color-mix(in srgb,var(--bots-success) 13%,var(--bots-card)); }
 [data-app-mode="bots"] .fd-card-suggestion[data-swipe="hide"] { background:var(--bots-raised); }
 [data-app-mode="bots"] .fd-card-suggestion[data-swipe]::after { content:"Hide"; position:absolute; top:8px; right:12px; padding:3px 8px; border-radius:var(--bots-radius-pill); background:var(--bots-card); color:var(--bots-ink); }

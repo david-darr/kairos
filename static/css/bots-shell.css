@@ -34,10 +34,13 @@
 /* The status dot: working pulses (not under reduced motion), needs you is the warm one. */
 [data-app-mode="bots"] .bots-status-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--bots-ink-tertiary); }
 [data-app-mode="bots"] .bots-status-dot[data-state="working"] { background: var(--bots-success); animation: bots-dot-pulse 1.4s ease-in-out infinite; }
-/* 2026-11-17: needs you pulses too: a ring that grows and fades every 1.5s (the shared .rd-pulse-dot idea, drawn as a
-   growing box-shadow so the dot needs no extra element). Off under reduced motion (bots.css kills every animation). */
-[data-app-mode="bots"] .bots-status-dot[data-state="needs_you"] { background: var(--bots-warning); animation: bots-needs-pulse 1.5s ease-out infinite; }
-@keyframes bots-needs-pulse { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--bots-warning) 55%, transparent); } to { box-shadow: 0 0 0 7px color-mix(in srgb, var(--bots-warning) 0%, transparent); } }
+/* 2026-11-17: needs you pulses too: a ring on ::after that scales and fades every 1.5s (the shared .rd-pulse-dot, on transform and
+   opacity so the compositor runs it; the rd-pulse keyframes are in redesign-parts.css). Off under reduced motion (bots.css kills every animation). */
+[data-app-mode="bots"] .bots-status-dot[data-state="needs_you"] { position: relative; background: var(--bots-warning); }
+[data-app-mode="bots"] :is(.bots-status-dot[data-state="needs_you"], .bots-pin-circle[data-state="needs_you"])::after {
+  content: ""; position: absolute; inset: 0; box-sizing: border-box; border-radius: 50%; pointer-events: none;
+  border: 1.5px solid var(--bots-warning); animation: rd-pulse 1.5s ease-out infinite;
+}
 [data-app-mode="bots"] .bots-status-dot[data-state="teammate"], [data-app-mode="bots"] .bots-status-dot[data-state="queued"] { background: var(--bots-accent); }
 [data-app-mode="bots"] .bots-status-dot[data-state="off"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--bots-ink-tertiary); }
 @keyframes bots-dot-pulse { 50% { opacity: .35; } }

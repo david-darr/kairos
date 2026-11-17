@@ -16,7 +16,7 @@
 [data-app-mode="bots"] .bots-panel-bar { display: flex; align-items: center; gap: 4px; min-height: 50px; padding: 8px 10px 0 14px; }
 [data-app-mode="bots"] .bots-spacer { flex: 1; }
 [data-app-mode="bots"] .bots-panel-bar .bots-icon-btn { width: 34px; height: 34px; }
-[data-app-mode="bots"] .bots-panel-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 14px 24px; }
+[data-app-mode="bots"] .bots-panel-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: clip; /* the tab slide (translateX 20px) must never show a scrollbar */ overscroll-behavior: contain; padding: 4px 14px 24px; }
 [data-app-mode="bots"] .bots-panel-body { padding: 18px 14px; }
 [data-app-mode="bots"] .bots-lazy:empty { min-height: 40px; }
 

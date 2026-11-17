@@ -85,7 +85,8 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await waitFor("!!document.querySelector('#cards-composer .bots-cards-panel.approval')");
     assert.equal(await text('#cards-composer .bots-cards-title'), 'Run a command');
     assert.deepEqual(await js("[...document.querySelectorAll('#cards-composer .bots-cards-actions button')].map(b => b.textContent)"),
-      ['Allow once', 'Always allow git status', 'Deny']);
+      ['Deny', 'Allow once', 'Always allow git status'], 'DOM order: Deny first, so Tab reaches Deny before Allow');
+    assert.equal(await js("(() => { const b = n => document.querySelector('#cards-composer [data-action=' + n + ']').getBoundingClientRect(); return b('deny').right <= b('allow-once').left + 1 && b('remember-always').right <= b('allow-once').left + 1; })()"), true, 'wide: Deny on the left, the gold Allow once on the right of the row');
     assert.equal(await text('#cards-composer .bots-cards-target code'), 'git status');
     assert.equal(await text('#cards-composer .bots-card-details dd'), 'git status');
     assert.deepEqual((await rows()).map(r => r.text), ['Waiting for you', 'Waiting for you', 'Waiting for you'], 'every card is a compact row in the transcript');
@@ -270,6 +271,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     assert.ok(metrics.over <= 2, `no sideways scroll on a phone: ${JSON.stringify(metrics)}`);
     assert.ok(metrics.min >= 44, `44px targets: ${JSON.stringify(metrics)}`);
     assert.equal(metrics.wide, true, 'the actions stack full width');
+    assert.equal(await js("(() => { const b = [...document.querySelectorAll('#cards-composer .bots-cards-actions .bots-btn')]; const tops = b.map(n => n.getBoundingClientRect().top); return b[tops.indexOf(Math.max(...tops))].dataset.action; })()"), 'deny', 'narrow: the stacked layout keeps Deny at the bottom, where it was');
     const transcript = await js("(() => { const h = document.getElementById('cards-transcript'); return h.scrollWidth - h.clientWidth; })()");
     assert.ok(transcript <= 2, 'the transcript slot does not scroll sideways either');
     await capture('bots-cards-phone');

@@ -56,6 +56,10 @@
 
 [data-app-mode="bots"] .bots-cards-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 [data-app-mode="bots"] .bots-cards-actions .bots-btn { min-height: 36px; }
+/* Approval on a wide card: Deny on the left, the gold Allow once on the right; "Always allow" choices sit to their left.
+   Only the look moves; the DOM (and so Tab) order is Deny, Allow once, the choices. The phone stack below undoes this. */
+[data-app-mode="bots"] .bots-cards-panel.approval .bots-cards-actions [data-action^="remember"] { order: -1; }
+[data-app-mode="bots"] .bots-cards-panel.approval .bots-cards-actions [data-action="allow-once"] { order: 1; }
 [data-app-mode="bots"] .bots-cards-actions .bots-btn[aria-disabled="true"] { opacity: .5; }
 
 /* -- Questions -------------------------------------------------------------------------------- */
@@ -120,6 +124,7 @@
 @media (max-width: 767px) {
   [data-app-mode="bots"] .bots-cards-panel { padding: 14px; }
   [data-app-mode="bots"] .bots-cards-actions { flex-direction: column-reverse; }
+  [data-app-mode="bots"] .bots-cards-panel.approval .bots-cards-actions .bots-btn { order: 0; }
   [data-app-mode="bots"] .bots-cards-actions .bots-btn { width: 100%; min-height: 44px; }
   [data-app-mode="bots"] .bots-change-card .bots-cards-actions { flex-direction: row; }
   [data-app-mode="bots"] .bots-change-card .bots-cards-actions .bots-btn { width: auto; flex: 1; min-height: 44px; }

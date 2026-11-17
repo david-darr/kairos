@@ -50,8 +50,7 @@
 [data-app-mode="bots"] .bots-pin-circle:hover { background: var(--bots-raised-hover); }
 [data-app-mode="bots"] .bots-pin-circle.active { border-color: var(--bots-ink); }
 [data-app-mode="bots"] .bots-pin-circle[data-state="needs_you"] { border-color: var(--bots-warning); }
-/* 2026-11-17: a pinned bot that needs you pulses its ring (the same ring as the rail's warm dot, bots-shell.css). */
-[data-app-mode="bots"] .bots-pin-circle[data-state="needs_you"] { animation: bots-needs-pulse 1.5s ease-out infinite; }
+/* 2026-11-17: a pinned bot that needs you pulses a ring too (the ::after in bots-shell.css, shared with the rail's warm dot). */
 [data-app-mode="bots"] .bots-pin-count {
   position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; display: inline-grid; place-items: center;
   font: 600 10px/1 var(--bots-font-sans); color: var(--bots-accent-ink); background: var(--bots-warning); border-radius: var(--bots-radius-pill);

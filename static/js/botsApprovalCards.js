@@ -234,14 +234,15 @@ export async function mount(host, ctx = {}) {
   // and flicker). arrivedAt remembers when each card's panel first arrived; a redraw inside the entrance continues
   // it from where it was instead of restarting.
   const arrivedAt = new Map();
-  const ARRIVE_MS = 600;
+  // The window is the entrance's own length (the bouncy spring token), read when a panel arrives; 600ms if it cannot be read.
+  const arriveMs = () => { const raw = getComputedStyle(root).getPropertyValue('--bots-dur-msg').trim(); const n = parseFloat(raw); return n > 0 ? (raw.endsWith('ms') ? n : n * 1000) + 50 : 600; };
   function markArrivals() {
     const now = Date.now();
     for (const panel of root.querySelectorAll('.bots-cards-panel[data-card-id]')) {
       const id = panel.dataset.cardId;
       if (!arrivedAt.has(id)) arrivedAt.set(id, now);
       const elapsed = now - arrivedAt.get(id);
-      if (elapsed >= ARRIVE_MS) continue;
+      if (elapsed >= arriveMs()) continue;
       panel.classList.add('is-arriving');
       if (elapsed > 0) panel.style.animationDelay = `-${elapsed}ms`;
       panel.addEventListener('animationend', event => { if (event.target !== panel) return; panel.classList.remove('is-arriving'); panel.style.animationDelay = ''; });
@@ -296,12 +297,13 @@ export async function mount(host, ctx = {}) {
 
   function approvalPanel(card) {
     const titleId = nextId('bots-card-title');
-    // 2026-11-17: the gold primary comes first and Deny last (it was first), as on the iPhone's needs-you card.
+    // DOM order stays Deny first (Tab reaches Deny before Allow, and the stacked phone layout is unchanged). On a wide card
+    // bots-cards.css shows Deny on the left and the gold Allow once on the right, like the iPhone's Reject | Allow (2026-11-17).
     const buttons = [
+      ['Deny', '', () => send(card, 'respond', approvalBody(card, 'deny')), { 'data-action': 'deny' }],
       ['Allow once', 'primary', () => send(card, 'respond', approvalBody(card, 'allow', 'once')), { 'data-action': 'allow-once' }],
       ...rememberChoices(card).map(choice => [choice.label, '', () => send(card, 'respond', approvalBody(card, 'allow', choice.remember)),
         { 'data-action': `remember-${choice.remember}` }]),
-      ['Deny', '', () => send(card, 'respond', approvalBody(card, 'deny')), { 'data-action': 'deny' }],
     ];
     return h('section', { class: 'bots-cards-panel rd-needs-card approval', role: 'group', 'aria-labelledby': titleId, 'data-card-id': card.id,
       'aria-busy': view.busy.has(card.id) ? 'true' : 'false' }, [

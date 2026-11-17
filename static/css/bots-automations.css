@@ -136,7 +136,8 @@
   [data-app-mode="bots"] .bots-auto-body[data-mode="calendar"]:has(.bots-auto-details:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
   [data-app-mode="bots"] .bots-auto-details[data-open="true"] {
     position: fixed; inset: 0; z-index: 45; border-radius: 0; border: 0; background: var(--bots-app);
-    animation: bots-sheet-in var(--bots-dur-sheet) var(--bots-ease-sheet);
+    /* full-bleed sheet: a spring would overshoot and show the page under its bottom edge, so a plain ease (2026-11-17) */
+    animation: bots-sheet-in var(--bots-dur-panel) var(--rd-gentle);
   }
   [data-app-mode="bots"] .bots-auto-row { flex-wrap: wrap; padding-right: 10px; }
   [data-app-mode="bots"] .bots-auto-row .bots-auto-status { margin-left: 50px; }
