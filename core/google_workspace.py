@@ -52,6 +52,9 @@ HOSTS = {
     "youtube_upload": "https://www.googleapis.com/upload/youtube/v3",
 }
 GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
+# Reading mail (core/email_read.py, 2026-11-16). Never part of SCOPES: an account gets it only when its user turns on
+# "Let Kairos read this inbox" in Library, as an incremental grant, and the user can turn reading off again here.
+GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar"
 # Content Studio's read-only YouTube analytics. Never part of SCOPES: an account gets them only when its user
 # asks for them (start_sign_in(extra_scopes=...)), as an incremental grant on top of the sign-in it already has.
@@ -289,7 +292,31 @@ def _public(item: dict, chosen: str | None) -> dict:
     return {"id": item["id"], "email": item.get("email"), "default": item["id"] == chosen,
             "error": item.get("error"),
             "can_send_email": GMAIL_SEND_SCOPE in (item.get("granted_scopes") or []),
-            "calendar_connected": CALENDAR_SCOPE in (item.get("granted_scopes") or [])}
+            "calendar_connected": CALENDAR_SCOPE in (item.get("granted_scopes") or []),
+            "can_read_email": can_read_email(item)}
+
+
+def can_read_email(item: dict) -> bool:
+    """Whether Kairos may read this account's mail: the read permission was granted and the person has not turned
+    reading off since."""
+    return GMAIL_READ_SCOPE in (item.get("granted_scopes") or []) and not item.get("email_read_off")
+
+
+def set_email_read(account: str, enabled: bool, user: str | None = None) -> dict:
+    """Turn reading on (only once the permission is granted; else the caller starts the sign-in) or off. Off is kept
+    locally; Google still holds the grant until the person removes it on their Google account page."""
+    with _lock:
+        ident = resolve_account(user, account)
+        data = _state()
+        item = data["accounts"][ident]
+        if enabled and GMAIL_READ_SCOPE not in (item.get("granted_scopes") or []):
+            raise GoogleError("Give Kairos permission to read this inbox first", 409)
+        if enabled:
+            item.pop("email_read_off", None)
+        else:
+            item["email_read_off"] = True
+        _save(data)
+    return status(user)
 
 
 def account_info(ident: str | None) -> dict | None:
@@ -414,12 +441,16 @@ def start_sign_in(redirect_uri: str, owner: str | None = None, add: bool = False
     `failed`, a plain callable (Google's error code), runs when Google sends the person back refused or cancelled, so the
     feature that asked can say so where the person looks next (Content Studio's setup: a Testing consent screen whose
     Test users list does not have the account)."""
-    if extra_scopes and not set(extra_scopes) <= set(YOUTUBE_SCOPES) | set(YOUTUBE_UPLOAD_SCOPES):
+    if extra_scopes and not set(extra_scopes) <= set(YOUTUBE_SCOPES) | set(YOUTUBE_UPLOAD_SCOPES) | {GMAIL_READ_SCOPE}:
         raise GoogleError("Unknown Google permission requested")
     if only_extra and (not extra_scopes or account_id is not None):
         raise GoogleError("A YouTube-only sign-in adds a new account and needs its YouTube permissions")
     if account_id is not None:
         account_id = resolve_account(owner, account_id)
+        record = (_state().get("accounts") or {}).get(account_id) or {}
+        if not only_extra and can_read_email(record) and GMAIL_READ_SCOPE not in extra_scopes:
+            # A Library reconnect asks again for reading too, so it does not quietly switch reading off.
+            extra_scopes = (*extra_scopes, GMAIL_READ_SCOPE)
     client_id = _state().get("client_id")
     if not client_id:
         raise GoogleError("Set a Google OAuth Desktop client ID first")
@@ -529,6 +560,8 @@ async def finish_sign_in(state: str, code: str | None, redirect_uri: str, error:
                            expires_at=time.time() + int(tokens.get("expires_in") or 3600), email=email,
                            granted_scopes=granted)
             account.pop("error", None)
+            if GMAIL_READ_SCOPE in (pending.get("extra_scopes") or []) and GMAIL_READ_SCOPE in granted:
+                account.pop("email_read_off", None)   # the person just turned reading on in Library
             # A YouTube grant (pending extra_scopes) never moves the Library or Calendar default.
             if not account.get("youtube_only") and not pending.get("extra_scopes") and (not pending["add"] or not _default(data)):
                 data["default_account"] = account["id"]
@@ -1236,3 +1269,107 @@ async def send_gmail(account: str, to: list[str], subject: str, body: str,
     raw = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
     result = await request("gmail", "POST", "/users/me/messages/send", body={"raw": raw}, account=ident)
     return {"id": result.get("id"), "thread_id": result.get("threadId"), "from": record.get("email")}
+
+
+# -- reading mail (core/email_read.py) ------------------------------------------------------------
+
+def _gmail_reader(user: str | None, account: str) -> str:
+    """The account id to read, refused unless this user may use it and has reading on."""
+    ident = resolve_account(user, account)
+    record = (_state().get("accounts") or {})[ident]
+    if not can_read_email(record):
+        raise GoogleError(f"Reading isn't turned on for {record.get('email') or 'this account'}. Turn it on in Library", 409)
+    return ident
+
+
+async def gmail_list(account: str, *, query: str = "", label: str | None = None, limit: int = 20,
+                     user: str | None = None) -> list[dict]:
+    """Message headers, newest first: id, thread id, from, to, subject, date, snippet. Never a body."""
+    ident = _gmail_reader(user, account)
+    params = {"maxResults": max(1, min(int(limit), 50))}
+    if query:
+        params["q"] = query
+    if label:
+        params["labelIds"] = label
+    listing = await request("gmail", "GET", "/users/me/messages", params=params, account=ident)
+    ids = [m["id"] for m in (listing.get("messages") or []) if isinstance(m, dict) and isinstance(m.get("id"), str)]
+    gate = asyncio.Semaphore(8)
+
+    async def one(message_id: str) -> dict | None:
+        async with gate:
+            try:
+                item = await request("gmail", "GET", f"/users/me/messages/{quote(message_id, safe='')}", account=ident,
+                                     params={"format": "metadata",
+                                             "metadataHeaders": ["From", "To", "Cc", "Subject", "Date", "Message-ID"]})
+            except GoogleError as problem:
+                if problem.status == 404:   # deleted between the listing and the fetch
+                    return None
+                raise
+        return _gmail_row(item)
+
+    rows = await asyncio.gather(*(one(i) for i in ids))
+    return [row for row in rows if row]
+
+
+async def gmail_read(account: str, message_id: str, *, thread: bool = False, user: str | None = None) -> list[dict]:
+    """One message, or every message in its thread, oldest first, with plain-text bodies."""
+    ident = _gmail_reader(user, account)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", message_id or ""):
+        raise GoogleError("Unknown message id", 404)
+    item = await request("gmail", "GET", f"/users/me/messages/{message_id}", params={"format": "full"}, account=ident)
+    if not thread:
+        return [_gmail_row(item, body=True)]
+    thread_id = item.get("threadId") or ""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", thread_id):
+        return [_gmail_row(item, body=True)]
+    whole = await request("gmail", "GET", f"/users/me/threads/{thread_id}", params={"format": "full"}, account=ident)
+    return [_gmail_row(m, body=True) for m in (whole.get("messages") or []) if isinstance(m, dict)]
+
+
+def _gmail_row(item: dict, body: bool = False) -> dict:
+    payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
+    headers = {str(h.get("name", "")).lower(): str(h.get("value", "")) for h in payload.get("headers") or []
+               if isinstance(h, dict)}
+    labels = [str(x) for x in item.get("labelIds") or []]
+    row = {"id": str(item.get("id") or ""), "thread_id": str(item.get("threadId") or ""),
+           "from": headers.get("from", "")[:500], "to": headers.get("to", "")[:1000], "cc": headers.get("cc", "")[:1000],
+           "subject": headers.get("subject", "")[:500], "date": headers.get("date", "")[:200],
+           "message_id": headers.get("message-id", "")[:500], "unread": "UNREAD" in labels,
+           "sent": "SENT" in labels, "snippet": str(item.get("snippet") or "")[:300]}
+    if body:
+        text, attachments = _gmail_text(payload)
+        row.update(body=text, attachments=attachments)
+    return row
+
+
+def _gmail_text(payload: dict) -> tuple[str, list[str]]:
+    """The message's plain text (HTML turned into text when there is no plain part) and its attachment names."""
+    plain, html, names = [], [], []
+
+    def walk(part: dict, depth: int = 0) -> None:
+        if depth > 12 or not isinstance(part, dict):
+            return
+        mime = str(part.get("mimeType") or "").lower()
+        filename = str(part.get("filename") or "")
+        data = ((part.get("body") or {}).get("data")) if isinstance(part.get("body"), dict) else None
+        if filename:
+            names.append(filename[:200])
+        elif data and mime == "text/plain":
+            plain.append(_b64_text(data))
+        elif data and mime == "text/html":
+            html.append(_b64_text(data))
+        for child in part.get("parts") or []:
+            walk(child, depth + 1)
+
+    walk(payload)
+    from core.email_read import html_to_text
+    text = "\n".join(plain) if plain else html_to_text("\n".join(html))
+    return text, names[:50]
+
+
+def _b64_text(data: str) -> str:
+    try:
+        raw = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
+    except (ValueError, TypeError):
+        return ""
+    return raw.decode("utf-8", errors="replace")

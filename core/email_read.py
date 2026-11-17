@@ -1,0 +1,237 @@
+"""Reading mail for chats, scheduled runs, routines and bots (Email Reader build spec, 2026-11-16).
+
+Two tools sit on top of this module (core/tool_registry.py): list_email and read_email. They reach only the mailboxes
+of the Kairos user the work belongs to, and only those whose owner turned on "Let Kairos read this inbox": a Google
+account in Library (the gmail.readonly grant, core/google_workspace.py) or an Email tab account (IMAP,
+services/email_service.py). Nothing is stored; no attachment is downloaded.
+
+Every field that came from a message is outside content: the caller gets it fenced (core/untrusted.py) and the turn
+is marked tainted, so a send later in the same turn always asks a person (send_email's force_prompt).
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import html as html_lib
+import json
+import re
+import threading
+import time
+from datetime import date, datetime, timedelta
+from typing import Optional
+
+from core import accounts
+from core.atomic_io import read_json, write_json_atomic
+
+LIST_MAX = 50
+BODY_CAP = 20_000        # characters per message
+CALL_CAP = 60_000        # characters of bodies per read_email call
+DAILY_LIMITS = {"list": 500, "read": 300}   # per Kairos account per day, so a looping bot can't burn a mail quota
+FOLDERS = ("inbox", "sent", "all")
+_usage_lock = threading.Lock()
+
+
+class ReadRefused(Exception):
+    """A plain-language refusal the tool shows as its answer."""
+
+
+# -- which mailboxes ------------------------------------------------------------------------------
+
+def readable_accounts(user: str) -> list[dict]:
+    """The mailboxes this Kairos user has turned reading on for: {email, via, id}."""
+    from core import google_workspace as google
+    from services.email_service import email_service
+
+    def mine(owner) -> bool:
+        # The user's own account; one from before ownership only for an admin (or the single local user), as the
+        # Email tab shows it. Never a member reading a shared or someone else's inbox.
+        return owner == user or (owner is None and _is_admin(user))
+
+    rows = []
+    try:
+        records = (google._state().get("accounts") or {})
+        for item in google.status(user)["accounts"]:
+            if item.get("can_read_email") and mine((records.get(item["id"]) or {}).get("owner")):
+                rows.append({"email": item["email"], "via": "Google", "id": item["id"]})
+    except Exception:   # noqa: BLE001 - no Google setup is simply no Google mailboxes
+        pass
+    seen = {r["email"].lower() for r in rows}
+    for item in email_service.list_accounts():
+        if mine(item.get("owner")) and item.get("read_enabled") and item["email"].lower() not in seen:
+            rows.append({"email": item["email"], "via": "Email tab", "id": item["id"]})
+    return rows
+
+
+def _is_admin(user: str) -> bool:
+    from core.auth import SINGLE_USER, auth_manager
+    return user == SINGLE_USER or bool(auth_manager.is_admin(user))
+
+
+def _pick(user: str, account: Optional[str], via: Optional[str] = None) -> dict:
+    rows = readable_accounts(user)
+    if via and not account:
+        rows = [r for r in rows if r["via"] == via] or rows
+    if not rows:
+        raise ReadRefused("No inbox has reading turned on. Turn on \"Let Kairos read this inbox\" for an account in "
+                          "Library (Google) or the Email tab.")
+    if not account:
+        return rows[0]
+    wanted = str(account).strip().lower()
+    match = next((r for r in rows if r["email"].lower() == wanted), None)
+    if match is None:
+        raise ReadRefused(f"{account} is not an inbox Kairos may read. Readable: " + ", ".join(r["email"] for r in rows))
+    return match
+
+
+# -- daily limits ---------------------------------------------------------------------------------
+
+def _usage_file() -> str:
+    return accounts.path("email_read_usage.json")
+
+
+def spend(kind: str) -> None:
+    """Count one call against today's limit for the current Kairos account, refusing past it."""
+    today = date.today().isoformat()
+    key = f"{accounts.effective_account()}:{kind}"
+    with _usage_lock:
+        path = _usage_file()
+        data = read_json(path, {})
+        if data.get("day") != today:
+            data = {"day": today}
+        used = int(data.get(key) or 0)
+        if used >= DAILY_LIMITS[kind]:
+            raise ReadRefused(f"Today's limit of {DAILY_LIMITS[kind]} email {'searches' if kind == 'list' else 'reads'} "
+                              "is used up. It resets tomorrow.")
+        data[key] = used + 1
+        write_json_atomic(path, data)
+
+
+# -- text helpers ---------------------------------------------------------------------------------
+
+_DROP = re.compile(r"<(script|style|head|title)\b[^>]*>.*?</\1\s*>", re.I | re.S)
+_BREAK = re.compile(r"<\s*(br|/p|/div|/li|/tr|/h[1-6]|p|div|li|tr|h[1-6])\b[^>]*>", re.I)
+_TAG = re.compile(r"<[^>]+>")
+
+
+def html_to_text(markup: str) -> str:
+    """Readable text from an HTML email body: no tags, scripts or styles, entities decoded, blank runs collapsed."""
+    if not markup:
+        return ""
+    text = _DROP.sub(" ", markup[:2_000_000])
+    text = _BREAK.sub("\n", text)
+    text = html_lib.unescape(_TAG.sub("", text))
+    lines = [" ".join(line.split()) for line in text.splitlines()]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def _ref_imap(row: dict) -> str:
+    box = base64.urlsafe_b64encode(row["mailbox"].encode("utf-8")).decode("ascii").rstrip("=")
+    return f"i.{box}.{row['uidvalidity']}.{row['uid']}"
+
+
+def _parse_imap_ref(ref: str) -> tuple[str, str, str]:
+    match = re.fullmatch(r"i\.([A-Za-z0-9_-]{1,400})\.(\d{1,20})\.(\d{1,20})", ref or "")
+    if not match:
+        raise ReadRefused("That message id is not one list_email gave for this inbox.")
+    box = base64.urlsafe_b64decode(match[1] + "=" * (-len(match[1]) % 4)).decode("utf-8", errors="strict")
+    return box, match[2], match[3]
+
+
+def _since(value) -> Optional[date]:
+    if not value:
+        return None
+    try:
+        return datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
+    except ValueError:
+        raise ReadRefused("since is a date like 2026-11-16.")
+
+
+# -- the two operations ---------------------------------------------------------------------------
+
+async def list_messages(user: str, *, account: Optional[str] = None, folder: str = "inbox", query: str = "",
+                        since=None, unread_only: bool = False, limit: int = 20) -> dict:
+    """Headers of matching messages, newest first. Returns {"account", "rows"}; rows carry a `ref` for read_email."""
+    if folder not in FOLDERS:
+        raise ReadRefused("folder is inbox, sent or all.")
+    if not isinstance(query, str) or len(query) > 300:
+        raise ReadRefused("query is text up to 300 characters.")
+    limit = max(1, min(int(limit or 20), LIST_MAX))
+    day = _since(since)
+    box = _pick(user, account)
+    spend("list")
+    if box["via"] == "Google":
+        from core import google_workspace as google
+        parts = [query.strip()] if query.strip() else []
+        if day:
+            parts.append("after:" + day.strftime("%Y/%m/%d"))
+        if unread_only:
+            parts.append("is:unread")
+        label = {"inbox": "INBOX", "sent": "SENT"}.get(folder)
+        try:
+            rows = await google.gmail_list(box["id"], query=" ".join(parts), label=label, limit=limit, user=user)
+        except google.GoogleError as problem:
+            raise ReadRefused(str(problem))
+        out = [{"ref": "g." + r["id"], **{k: r[k] for k in ("from", "to", "subject", "date", "unread", "snippet")},
+                "folder": "sent" if r.get("sent") else "inbox"} for r in rows]
+    else:
+        from services.email_service import email_service
+        folders = ("inbox", "sent") if folder == "all" else (folder,)
+        out = []
+        for name in folders:
+            try:
+                rows = await asyncio.to_thread(email_service.search_messages, box["id"], folder=name, text=query,
+                                               since=day, unseen_only=unread_only, limit=limit)
+            except (OSError, ValueError, KeyError) as problem:
+                raise ReadRefused(f"Could not read {box['email']}: {problem}")
+            out += [{"ref": _ref_imap(r), **{k: r[k] for k in ("from", "to", "subject", "date", "unread")},
+                     "folder": name} for r in rows]
+        out = out[:limit] if len(folders) == 1 else sorted(out, key=_when, reverse=True)[:limit]
+    return {"account": box["email"], "rows": out}
+
+
+def _when(row: dict) -> float:
+    from email.utils import parsedate_to_datetime
+    try:
+        return parsedate_to_datetime(row.get("date") or "").timestamp()
+    except (TypeError, ValueError, IndexError):
+        return 0.0
+
+
+async def read_message(user: str, ref: str, *, account: Optional[str] = None, thread: bool = False) -> dict:
+    """One message (or, on Gmail, its whole thread) with plain-text bodies capped per message and per call."""
+    if not isinstance(ref, str) or not ref:
+        raise ReadRefused("id is a message id from list_email.")
+    box = _pick(user, account, via="Google" if ref.startswith("g.") else "Email tab" if ref.startswith("i.") else None)
+    spend("read")
+    if box["via"] == "Google":
+        if not ref.startswith("g."):
+            raise ReadRefused("That message id is not one list_email gave for this inbox.")
+        from core import google_workspace as google
+        try:
+            rows = await google.gmail_read(box["id"], ref[2:], thread=thread, user=user)
+        except google.GoogleError as problem:
+            raise ReadRefused(str(problem))
+    else:
+        from services.email_service import email_service
+        mailbox, validity, uid = _parse_imap_ref(ref)
+        try:
+            rows = [await asyncio.to_thread(email_service.fetch_message, box["id"], mailbox, uid, validity)]
+        except (OSError, ValueError, KeyError) as problem:
+            raise ReadRefused(f"Could not read that message: {problem}")
+    budget, out = CALL_CAP, []
+    for row in rows[-20:]:
+        body = str(row.get("body") or "")
+        cut = min(BODY_CAP, max(budget, 0))
+        clipped = len(body) > cut
+        body = body[:cut]
+        budget -= len(body)
+        out.append({k: row.get(k, "") for k in ("from", "to", "cc", "subject", "date", "message_id")}
+                   | {"body": body + ("\n[cut: the rest of this message is longer than Kairos reads at once]" if clipped else ""),
+                      "attachments": list(row.get("attachments") or [])})
+    return {"account": box["email"], "messages": out}
+
+
+def fenced(payload: dict) -> str:
+    """The text a model sees: every field from the mailbox inside the untrusted fence."""
+    from core.untrusted import wrap_untrusted
+    return wrap_untrusted("email", json.dumps(payload, ensure_ascii=False, indent=1))

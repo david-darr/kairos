@@ -12,6 +12,7 @@ per the resolved harness principle — no agent email tool exists yet to need
 that gate.
 """
 import email
+import re
 import imaplib
 import smtplib
 import time
@@ -221,6 +222,101 @@ class EmailService:
         return {**fields, "records": wrap_untrusted("email message", json.dumps({**fields, "body": body}, ensure_ascii=False)),
                 "tainted": True}
 
+    def set_read_enabled(self, account_id: str, enabled: bool) -> dict:
+        """The Email tab's "Let Kairos read this inbox" switch (core/email_read.py). Off by default."""
+        account = self._accounts.get(account_id)
+        if account is None:
+            raise KeyError("Email account not found")
+        account["read_enabled"] = bool(enabled)
+        self._save()
+        return self._masked(account)
+
+    def search_messages(self, account_id: str, *, folder: str = "inbox", text: str = "", since: Optional[date] = None,
+                        unseen_only: bool = False, limit: int = 20) -> list[dict]:
+        """Headers of the newest matching messages in the inbox or the Sent folder, read-only, newest first. Each row
+        carries its mailbox and UIDVALIDITY, so fetch_message finds exactly this message again."""
+        account = self.get_account(account_id, decrypted=True)
+        if account is None:
+            raise KeyError("Email account not found")
+        criteria: list = []
+        if unseen_only:
+            criteria.append("UNSEEN")
+        if since is not None:
+            criteria += ["SINCE", since.strftime("%d-%b-%Y")]
+        rows = []
+        with imaplib.IMAP4_SSL(account["imap_host"], account["imap_port"], timeout=15) as imap:
+            imap.login(account["email"], decrypt(account["password_encrypted"]))
+            box = "INBOX" if folder == "inbox" else _sent_folder(imap)
+            status, _ = imap.select(_quoted(box), readonly=True)
+            if status != "OK":
+                raise ValueError(f"Could not open {'the inbox' if folder == 'inbox' else 'the Sent folder'}")
+            validity = _uidvalidity(imap)
+            text = " ".join(str(text or "").split())[:200]
+            if text and text.isascii():
+                status, data = imap.uid("search", None, *criteria, "TEXT", _quoted(text))
+            elif text:
+                imap.literal = text.encode("utf-8")
+                status, data = imap.uid("search", "CHARSET", "UTF-8", *criteria, "TEXT")
+            else:
+                status, data = imap.uid("search", None, *(criteria or ["ALL"]))
+            if status != "OK":
+                raise ValueError("The mail server refused the search")
+            for uid in reversed(data[0].split()[-max(1, min(int(limit), 50)):]):
+                status, parts = imap.uid("fetch", uid, "(FLAGS BODY.PEEK[HEADER])")
+                if status != "OK":
+                    continue
+                payload = next((p[1] for p in parts if isinstance(p, tuple) and isinstance(p[1], bytes)), None)
+                if payload is None:
+                    continue
+                flags = b" ".join(p[0] for p in parts if isinstance(p, tuple) and isinstance(p[0], bytes))
+                msg = email.message_from_bytes(payload)
+                rows.append({**_watch_header(msg, uid.decode(), validity), "folder": folder, "mailbox": box,
+                             "to": _decode_header(msg.get("To", ""))[:1000], "cc": _decode_header(msg.get("Cc", ""))[:1000],
+                             "unread": b"\\Seen" not in flags})
+        return rows
+
+    def fetch_message(self, account_id: str, mailbox: str, uid: str, uidvalidity: str) -> dict:
+        """One message's headers, plain-text body and attachment names, read-only (never marked seen). The caller
+        fences it as outside content (core/email_read.py)."""
+        if not str(uid).isdigit() or int(uid) < 1 or not str(uidvalidity).isdigit():
+            raise ValueError("Invalid message reference")
+        account = self.get_account(account_id, decrypted=True)
+        if account is None:
+            raise KeyError("Email account not found")
+        with imaplib.IMAP4_SSL(account["imap_host"], account["imap_port"], timeout=15) as imap:
+            imap.login(account["email"], decrypt(account["password_encrypted"]))
+            status, _ = imap.select(_quoted(mailbox), readonly=True)
+            if status != "OK":
+                raise ValueError("Could not open that mailbox")
+            if _uidvalidity(imap) != str(uidvalidity):
+                raise KeyError("This mailbox changed. List the mail again.")
+            status, data = imap.uid("fetch", str(uid), "(BODY.PEEK[]<0.524288>)")
+            payload = next((p[1] for p in (data or []) if isinstance(p, tuple) and isinstance(p[1], bytes)), None)
+            if status != "OK" or payload is None:
+                raise KeyError("Email not found")
+        msg = email.message_from_bytes(payload)
+        from core.email_read import html_to_text
+        plain, html, names = [], [], []
+        for part in msg.walk():
+            if part.is_multipart():
+                continue
+            filename = part.get_filename()
+            if filename or part.get_content_disposition() == "attachment":
+                names.append(_decode_header(filename or "attachment")[:200])
+                continue
+            kind = part.get_content_type()
+            if kind not in ("text/plain", "text/html"):
+                continue
+            raw = part.get_payload(decode=True) or b""
+            try:
+                text = raw.decode(part.get_content_charset() or "utf-8", errors="replace")
+            except LookupError:
+                text = raw.decode("utf-8", errors="replace")
+            (plain if kind == "text/plain" else html).append(text)
+        return {**_watch_header(msg, str(uid), str(uidvalidity)), "mailbox": mailbox,
+                "to": _decode_header(msg.get("To", ""))[:1000], "cc": _decode_header(msg.get("Cc", ""))[:1000],
+                "body": "\n".join(plain) if plain else html_to_text("\n".join(html)), "attachments": names[:50]}
+
     def send_message(self, account_id: str, to: str, subject: str, body: str,
                      in_reply_to: str | None = None, cc: str | None = None, before_send=None) -> None:
         """`before_send` runs just before the message goes (after connecting and signing in); it raises to drop it."""
@@ -254,6 +350,40 @@ class EmailService:
             smtp.sendmail(account["email"], recipients, msg.as_string())
         finally:
             smtp.quit()
+
+
+_SENT_NAMES = ("Sent", "Sent Items", "Sent Mail", "Sent Messages", "[Gmail]/Sent Mail", "INBOX.Sent", "INBOX/Sent")
+_LIST_LINE = re.compile(r'^\((?P<flags>[^)]*)\)\s+(?:"[^"]*"|NIL)\s+(?P<name>.+)$')
+
+
+def _sent_folder(imap) -> str:
+    """The account's Sent folder: the one the server flags as Sent, else the first common name it has."""
+    status, data = imap.list()
+    names = []
+    for line in (data or []) if status == "OK" else []:
+        if not isinstance(line, bytes):
+            continue
+        match = _LIST_LINE.match(line.decode("utf-8", errors="replace").strip())
+        if not match:
+            continue
+        name = match["name"].strip()
+        if len(name) >= 2 and name[0] == name[-1] == '"':
+            name = name[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+        if "\\sent" in match["flags"].lower():
+            return name
+        names.append(name)
+    for wanted in _SENT_NAMES:
+        found = next((n for n in names if n.lower() == wanted.lower()), None)
+        if found:
+            return found
+    raise ValueError("Could not find this account's Sent folder")
+
+
+def _quoted(value: str) -> str:
+    """An IMAP quoted string: backslashes and quotes escaped, line breaks and control characters refused."""
+    if any(ord(c) < 32 for c in value):
+        raise ValueError("Invalid characters")
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def _uidvalidity(imap) -> str:
@@ -293,7 +423,10 @@ def _decode_header(raw: str) -> str:
     decoded = ""
     for text, enc in parts:
         if isinstance(text, bytes):
-            decoded += text.decode(enc or "utf-8", errors="replace")
+            try:
+                decoded += text.decode(enc or "utf-8", errors="replace")
+            except LookupError:   # the charset name comes from the sender; never let it raise (or echo it)
+                decoded += text.decode("utf-8", errors="replace")
         else:
             decoded += text
     return decoded

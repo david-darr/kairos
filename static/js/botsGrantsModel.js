@@ -23,11 +23,16 @@ export function formFrom(access) {
     const grant = explicit ? (grants.connector_tools || {})[app.id] : null;
     const scope = app.scope || (explicit ? 'off' : 'write');
     const on = explicit ? !!grant && (scope === 'read' || scope === 'write') : scope !== 'off';
+    const optIn = optInNames(app);
+    const listed = grant && Array.isArray(grant.tools) ? grant.tools : null;
     apps[app.id] = {
       on: on && app.available !== false,
       scope: scope === 'off' ? 'write' : scope,
+      // `all` is only ever a stored "*": a stored list stays exactly that list. Opt-in tools (reading the inbox) are
+      // kept apart in `extra`; they are on only by name, never through "*".
       all: grant ? grant.tools === '*' : true,
-      tools: grant && Array.isArray(grant.tools) ? [...grant.tools] : [],
+      tools: listed ? listed.filter(n => !optIn.has(n)) : [],
+      extra: listed ? listed.filter(n => optIn.has(n)) : [],
       accounts: grant?.accounts ? [...grant.accounts] : [],
     };
   }
@@ -47,7 +52,11 @@ export function buildPayload(access, form) {
     const state = form.apps[app.id];
     if (!state || !state.on) { scopes[app.id] = 'off'; continue; }
     scopes[app.id] = state.scope;
-    tools[app.id] = { tools: state.all ? '*' : [...state.tools] };
+    const extra = state.extra || [];
+    // "*" cannot carry an opt-in tool, so "all" plus one becomes every ordinary tool the app has (unavailable ones too)
+    // by name, plus the opt-in names. Tools the app gains later then need a tick, which only ever narrows.
+    tools[app.id] = { tools: extra.length ? [...new Set([...(state.all ? everyRegularName(app) : state.tools), ...extra])].sort()
+      : (state.all ? '*' : [...state.tools]) };
     if (state.accounts.length) tools[app.id].accounts = [...state.accounts];
   }
   const scope = grants.tool_scope || { allow: [], deny: [] };
@@ -56,10 +65,21 @@ export function buildPayload(access, form) {
 }
 
 // Switch an app on or off, or move its scope or tool pick, without touching the others. Pure: returns a new form.
+// Opt-in tools stay off for a bot until ticked by name, even under "all tools" (services/bot_grants.py, catalog OPT_IN).
+export const optInNames = app => new Set((app.tools || []).filter(t => t.opt_in).map(t => t.name));
+export const regularNames = app => (app.tools || []).filter(t => !t.opt_in && t.available !== false).map(t => t.name);
+const everyRegularName = app => (app.tools || []).filter(t => !t.opt_in).map(t => t.name);
+
 export function withApp(form, appId, change) {
-  const current = form.apps[appId] || { on: false, scope: 'write', all: true, tools: [], accounts: [] };
+  const current = form.apps[appId] || { on: false, scope: 'write', all: true, tools: [], extra: [], accounts: [] };
   const next = { ...current, ...change };
   return { ...form, apps: { ...form.apps, [appId]: next } };
+}
+
+export function withOptIn(form, appId, toolName, on) {
+  const extra = new Set(form.apps[appId]?.extra || []);
+  if (on) extra.add(toolName); else extra.delete(toolName);
+  return withApp(form, appId, { extra: [...extra].sort() });
 }
 
 export function withTool(form, appId, toolName, on, allNames) {

@@ -285,6 +285,21 @@ async function refresh(list, focusTarget) {
       toast("Account removed", "success");
     }, { danger: true });
 
+    const readBtn = el("button", { class: "btn quiet", text: account.read_enabled ? "Stop reading this inbox" : "Let Kairos read this inbox",
+      title: account.read_enabled ? "Kairos chats, scheduled runs and the bots you allow can search and read this inbox with the email tools."
+        : "Lets Kairos chats, scheduled runs and the bots you allow search and read this inbox with the email tools (read-only).",
+      onclick: async () => {
+        readBtn.disabled = true;
+        try {
+          await api(`/api/email/accounts/${account.id}`, { method: "PATCH", body: JSON.stringify({ read_enabled: !account.read_enabled }) });
+          toast(account.read_enabled ? `Kairos no longer reads ${account.email}` : `Kairos can read ${account.email}`, "success");
+          await refresh(list, focusTarget);
+        } catch (e) {
+          toast(e.message || "Could not change reading", "error");
+          readBtn.disabled = false;
+        }
+      } });
+
     const card = el("div", { class: "glass bracket card has-row-actions email-account", "data-mobile-row": "" }, [
       el("div", { class: "card-row" }, [
         el("div", {}, [
@@ -292,7 +307,7 @@ async function refresh(list, focusTarget) {
           el("div", { class: "meta", text: `${account.imap_host} / ${account.smtp_host}` }),
           statusEl,
         ]),
-        el("div", { class: "card-row", style: "gap:6px;" }, [testBtn, el("div", { class: "row-actions" }, [delBtn])]),
+        el("div", { class: "card-row", style: "gap:6px;" }, [readBtn, testBtn, el("div", { class: "row-actions" }, [delBtn])]),
       ]),
     ]);
     list.appendChild(card);

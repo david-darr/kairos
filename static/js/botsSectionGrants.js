@@ -11,8 +11,10 @@ import { Card, SwitchRow, Segmented, Button, h, isAdvanced, onBotsInterface, loa
 import { icon } from './botsIcons.js';
 import {
   SCOPE_LABEL, appSummary, ceilingLines, createGrantSaver, effectLabel, formFrom, messageOf, switchState, withApp, withNative,
-  withTool,
+  withTool, withOptIn, regularNames,
 } from './botsGrantsModel.js';
+
+const OPT_IN_LABEL = { list_email: 'Search the inbox (list_email)', read_email: 'Read emails (read_email)' };
 
 export const GRANTS_CSS = '/static/css/bots-grants.css';
 
@@ -80,7 +82,7 @@ export function mount(host, ctx) {
   // -- drawing --------------------------------------------------------------------------------------------
   function appRows(app) {
     const state = form.apps[app.id];
-    const names = app.tools.filter(t => t.available !== false).map(t => t.name);
+    const names = regularNames(app);
     const gate = switchState(app);
     const rows = [SwitchRow({
       title: app.name, hint: gate.disabled ? gate.reason : appSummary(app), checked: !!state?.on && !gate.disabled, disabled: gate.disabled,
@@ -100,13 +102,23 @@ export function mount(host, ctx) {
           const set = new Set(state.accounts); if (on) set.add(account.id); else set.delete(account.id);
           change(withApp(form, app.id, { accounts: [...set] }));
         } }))]));
-      if (advancedNow(ctx) && app.tools.length) {
-        const toggle = Button({ label: open.has(app.id) ? 'Hide tools' : `Choose tools (${app.tools.length})`, iconName: 'chevron-down', onClick: () => {
+      // Opt-in tools (reading the inbox) always show their own switch: they never come with "all tools".
+      for (const tool of app.tools.filter(t => t.opt_in)) {
+        const blocked = switchState(tool, app.available);
+        const row = SwitchRow({ title: OPT_IN_LABEL[tool.name] || tool.name,
+          hint: blocked.disabled ? blocked.reason : 'Off until you turn it on. What it reads is treated as outside content, and a send after reading always asks you.',
+          checked: (state.extra || []).includes(tool.name) && !blocked.disabled, disabled: blocked.disabled,
+          onChange: on => change(withOptIn(form, app.id, tool.name, on)) });
+        row.dataset.tool = `${app.id}:${tool.name}`;
+        rows.push(row);
+      }
+      if (advancedNow(ctx) && app.tools.some(t => !t.opt_in)) {
+        const toggle = Button({ label: open.has(app.id) ? 'Hide tools' : `Choose tools (${app.tools.filter(t => !t.opt_in).length})`, iconName: 'chevron-down', onClick: () => {
           if (open.has(app.id)) open.delete(app.id); else open.add(app.id);
           draw();
         } });
         rows.push(h('div', { class: 'bots-row' }, [toggle]));
-        if (open.has(app.id)) for (const tool of app.tools) {
+        if (open.has(app.id)) for (const tool of app.tools.filter(t => !t.opt_in)) {
           const blocked = switchState(tool, app.available);
           const checked = state.all ? tool.available !== false : state.tools.includes(tool.name);
           const row = SwitchRow({ title: tool.name, hint: blocked.disabled ? blocked.reason : `${effectLabel(tool)}${tool.state === 'off' && checked ? `. ${tool.reason}` : ''}`,

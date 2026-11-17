@@ -145,6 +145,25 @@ async def start(body: SignInRequest | None = None, user: str = Depends(require_u
         raise HTTPException(problem.status, str(problem)) from problem
 
 
+class EmailReadRequest(BaseModel):
+    enabled: bool
+
+
+@router.post("/accounts/{account_id}/email-read")
+async def email_read(account_id: str, body: EmailReadRequest, user: str = Depends(require_user)) -> dict:
+    """Library's "Let Kairos read this inbox" switch. Turning it on for an account that has not granted reading yet
+    answers {"url": ...}: Google's page asking for read-only Gmail access, kept on top of what the account has."""
+    try:
+        ident = google.resolve_account(user, account_id)
+        info = google.account_info(ident) or {}
+        if body.enabled and google.GMAIL_READ_SCOPE not in info.get("granted_scopes", []):
+            return {"url": google.start_sign_in(local_api_base() + CALLBACK, user, add=True, account_id=ident,
+                                                extra_scopes=(google.GMAIL_READ_SCOPE,))}
+        return google.set_email_read(ident, body.enabled, user)
+    except google.GoogleError as problem:
+        raise HTTPException(problem.status, str(problem)) from problem
+
+
 @router.get("/oauth/callback", response_class=HTMLResponse)
 async def callback(state: str = "", code: str | None = None, error: str | None = None) -> HTMLResponse:
     # No Kairos session check here, deliberately: Google sends the user back

@@ -96,6 +96,20 @@ async def delete_account(account_id: str = Depends(owned_account), user: str = D
     return {"ok": True}
 
 
+class ReadSwitchRequest(BaseModel):
+    read_enabled: bool
+
+
+@router.patch("/accounts/{account_id}")
+async def update_account(body: ReadSwitchRequest, account_id: str = Depends(owned_account),
+                         user: str = Depends(require_user)) -> dict:
+    """The "Let Kairos read this inbox" switch (core/email_read.py). Reading reaches only the owner's own accounts."""
+    try:
+        return email_service.set_read_enabled(account_id, body.read_enabled)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="account not found")
+
+
 @router.post("/accounts/{account_id}/test")
 async def test_account(account_id: str = Depends(owned_account), user: str = Depends(require_user)) -> dict:
     try:

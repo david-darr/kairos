@@ -54,8 +54,13 @@ READ_NATIVE = frozenset({"Read", "Glob", "Grep", "LS", "WebFetch", "WebSearch", 
 # Kairos's own app tools, grouped as the apps a person connects. `read_actions` are the actions of a
 # multi-action tool that only look.
 NATIVE_APPS = {"google_drive": "google", "google_sheets": "google", "google_forms": "google",
-               "google_calendar": "google", "send_email": "email", "list_email_accounts": "email"}
+               "google_calendar": "google", "send_email": "email", "list_email_accounts": "email",
+               "list_email": "email", "read_email": "email"}
 APP_LABELS = {"google": "Google", "email": "Email"}
+# Tools that stay off for every bot until the person ticks them by name in Access, whatever the app's scope or a
+# saved "all tools" pick: a bot that could already send email does not quietly gain reading the inbox (Email Reader
+# build spec, decision 2, 2026-11-16).
+OPT_IN = frozenset({"list_email", "read_email"})
 from services import bot_highlevel, bot_x_research
 NATIVE_APPS.update({name: "highlevel" for name in bot_highlevel.TOOLS})
 NATIVE_APPS.update({name: "x" for name in bot_x_research.TOOLS})
@@ -315,7 +320,7 @@ def catalogue(owner: Optional[str], is_admin: bool, agent_surface: bool = True) 
         apps.append({"id": app_id, "name": label, "kind": "native", "available": bool(usable),
                      "reason": None if usable else "None of its tools can be used here.",
                      "tools": [{"name": t, "description": native[t]["description"], "effect": native[t]["effect"],
-                                "effect_source": "declared", "available": native[t]["available"],
+                                "effect_source": "declared", "available": native[t]["available"], "opt_in": t in OPT_IN,
                                 "reason": native[t]["reason"]} for t in tools if t in native],
                      "accounts": accounts(app_id, owner)})
     for row in rows:
