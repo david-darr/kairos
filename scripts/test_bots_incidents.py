@@ -69,14 +69,16 @@ class IncidentTests(TeamsCase):
     def test_a_stalled_turn_gets_the_same_automatic_retry_a_failed_one_does(self):
         bot, _ = self.team()
         sid = self.conversation(bot)
-        with patch.object(incidents, "retry_thread", new=AsyncMock(return_value={})) as retry, \
-                patch.object(incidents, "_dispatch", new=AsyncMock(return_value={"accepted": True})):
-            asyncio.run(incidents.report(bot["id"], sid, "stalled", "went quiet", event_id="s1"))
-            self.assertEqual(retry.await_count, 1)
-            self.assertTrue(retry.await_args.kwargs["automatic"])
+        with patch.object(incidents, "_dispatch", new=AsyncMock(return_value={"accepted": True})) as dispatch:
+            row = asyncio.run(incidents.report(bot["id"], sid, "stalled", "went quiet", event_id="s1"))
+            self.assertEqual(dispatch.await_count, 1, "the real retry line ran and sent the last message again")
+            self.assertTrue(dispatch.await_args.kwargs["retry"])
+            self.assertEqual(dispatch.await_args.args[2], "Check totals")
             other = self.conversation(bot)
             asyncio.run(incidents.report(bot["id"], other, "could-not-start", "no model", event_id="s2"))
-            self.assertEqual(retry.await_count, 1, "a turn that never began is not retried")
+            self.assertEqual(dispatch.await_count, 1, "a turn that never began is not retried")
+        with self.assertRaises(HTTPException):   # a person still cannot retry a stalled row by hand
+            asyncio.run(incidents.retry_thread(row["id"], user="local"))
 
     def test_retry_refuses_changed_busy_queued_and_last_retry(self):
         bot, _ = self.team()

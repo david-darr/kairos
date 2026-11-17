@@ -22,13 +22,38 @@ from services.task_service import task_service
 
 logger = logging.getLogger(__name__)
 
+EXPIRY_SECONDS = 24 * 3600   # an answer no run has used by then is dropped, and the thread says so
 QUESTION_CHARS = 1500
 CONTEXT_CHARS = 3500
 
 
 def _holds_answer(resume: Optional[dict]) -> bool:
-    """An answer the person gave that no run has finished with yet."""
-    return bool(resume and resume.get("answer") and not resume.get("failed"))
+    """An answer the person gave that no run has finished with yet, and that has not expired."""
+    return bool(resume and resume.get("answer") and not resume.get("failed")
+                and time.time() - (resume.get("answered_at") or 0) <= EXPIRY_SECONDS)
+
+
+def sweep(task: dict) -> None:
+    """Let go of an answer that nothing used within a day (its run was stopped, never started, or keeps failing), so
+    it cannot hold the routine's later questions back for good. The thread says what happened."""
+    from core import bot_routine_runner as runner
+    status = runner._status(task)
+    resume = status.get("resume")
+    if resume and resume.get("answer") and not _holds_answer(resume):
+        status.pop("resume", None)
+        task_service._save_tasks()
+        _say(task["id"], resume, "Not resumed: your answer was not used within a day, so it was dropped. "
+                                 "It will see it on its next run.")
+
+
+def orphaned(task: dict) -> bool:
+    """A held answer with no run on its way (the app restarted, or a run was lost): it needs starting again."""
+    from core import bot_routine_runner as runner
+    return _holds_answer(runner._status(task).get("resume"))
+
+
+def resumable(task: dict) -> bool:
+    return bool(task.get("enabled") or _finished_by_design(task))
 
 
 def remember(task: dict, run_id: Optional[str], session_id: Optional[str], destination: Optional[str], question: str,
@@ -142,6 +167,7 @@ def answered(item: dict, text: str) -> Optional[str]:
         return "it already has an answer to carry on with"
     resume["answer"] = (text or "").strip()[:4000]
     resume["answer_id"] = uuid.uuid4().hex
+    resume["answered_at"] = time.time()
     task_service._save_tasks()
     try:
         runner._spawn(task, "resume")
@@ -166,6 +192,22 @@ def refused(task: dict, reason: str) -> None:
     """The lane refused a resumed run at the door (the cap was reached between the check and the start)."""
     from core import bot_routine_runner as runner
     status = runner._status(task)
-    resume = status.pop("resume", None)
+    resume = status.get("resume")
+    if not _holds_answer(resume):
+        return
+    status.pop("resume", None)
     task_service._save_tasks()
     _say(task["id"], resume, f"Not resumed: {reason}. It will see your answer on its next run.")
+
+
+def cancelled(task: dict, resume: Optional[dict]) -> None:
+    """The person stopped the resumed run: its answer is spent, so a later question can resume."""
+    if resume is None:
+        return
+    from core import bot_routine_runner as runner
+    status = runner._status(task)
+    held = status.get("resume")
+    if held is not None and held.get("answer_id") == resume.get("answer_id"):
+        status.pop("resume", None)
+        task_service._save_tasks()
+        _say(task["id"], resume, "Not resumed: you stopped the run. It will see your answer on its next run.")

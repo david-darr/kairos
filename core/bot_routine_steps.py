@@ -80,7 +80,9 @@ class StepRunner:
         # an earlier step) carries the mark into every step, as a chat goal does through its session.
         if self.taint and hasattr(self.brain, "pending_reference_taint"):
             self.brain.pending_reference_taint = self.taint
-        self.work = asyncio.ensure_future(task_scheduler.complete(self.brain, self._prompt(run), self.task, "goal"))
+        used: dict = {}
+        self.work = asyncio.ensure_future(task_scheduler.complete(self.brain, self._prompt(run), self.task, "goal",
+                                                                  used=used))
         try:
             reply = await runner._guarded(self.work, self.task["id"], self.timeout)
         except asyncio.CancelledError:
@@ -96,13 +98,23 @@ class StepRunner:
                 # rate limit or a sign-in problem is never tried again inside the run.
                 run["retried"] = True
             return "failed", None
-        met = getattr(self.brain, "turn_taint", None)
-        if met is not None and getattr(met, "tainted", False):
-            self.taint = met.reason
+        self.taint = self._taint_after(used) or self.taint
         visible, envelope = goals.parse(reply or "")
         self.replies.append(visible or (envelope or {}).get("detail") or "")
         self.error = None
         return "done", reply or ""
+
+    def _taint_after(self, used: dict):
+        """What a finished step met from outside, from whatever the brain reports. Brain and ExternalBrain keep a
+        turn_taint; Codex's broker reports the sources of the turn it just ran (None when it cannot say). A brain that
+        reports neither is not trusted: once a step has used tools, the steps after it are treated as tainted."""
+        met = getattr(self.brain, "turn_taint", None)
+        if met is not None:
+            return met.reason if getattr(met, "tainted", False) else False
+        sources = getattr(self.brain, "last_turn_taint_sources", None)
+        if sources is not None:
+            return ", ".join(sources) or "outside content" if sources else False
+        return "tool results (the model could not say what they were)" if used.get("tool_calls") else False
 
     async def next_step(self, run: dict, instruction: str):
         run["turn"] += 1
@@ -151,6 +163,7 @@ async def run_steps(task: dict, config: dict, brain, first_prompt: str, owner: s
         error = stepper.error or RuntimeError(detail or "The routine failed.")
         try:
             error.stopped_at_step = len(stepper.replies) + 1   # which step it broke on, for the incident's words
+            error.worked = stepper.worked()                    # what the finished steps did, for the report
         except AttributeError:
             pass
         raise error

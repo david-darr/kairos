@@ -284,11 +284,20 @@ def _spawn(task: dict, source: str) -> None:
     async def go():
         slot = _StartSlot(_start_gate())
         try:
+            if source != "schedule":
+                # A retry, resume or event waits for the routine's current run to end. It holds no start slot while it
+                # waits: the slots are for runs that are starting, and two waiting answers must not stop every other
+                # routine in the app from starting.
+                async with task_scheduler._lock(task["id"]):
+                    pass
             if slot.gate.locked():
                 await asyncio.sleep(random.uniform(0, START_JITTER_SECONDS))
             await slot.take()
             _slot.set(slot)  # copied into the run's own task by start_run, so execute() can release it
-            await task_scheduler.start_run(task, source, wait=source != "schedule")
+            started = await task_scheduler.start_run(task, source, wait=source != "schedule")
+            if source == "resume" and started is False:
+                from core import bot_routine_resume
+                bot_routine_resume.refused(task, "the run could not start")
         except AdmissionDenied as exc:
             _count_skip(task, "admission")
             task_service._save_tasks()
@@ -298,6 +307,9 @@ def _spawn(task: dict, source: str) -> None:
                 bot_routine_resume.refused(task, str(exc))
         except Exception:
             logger.exception("routine %s could not start", task["id"])
+            if source == "resume":
+                from core import bot_routine_resume
+                bot_routine_resume.refused(task, "the app could not start the run")
         finally:
             slot.release()
             _inflight.discard(key)
@@ -459,6 +471,9 @@ async def tick(now: Optional[float] = None) -> None:
                 _dispatch_events(task, now)
                 continue
             _refresh_reset_times(task)
+            if (routine.get("status") or {}).get("resume"):
+                from core import bot_routine_resume
+                bot_routine_resume.sweep(task)
             _dispatch_retry(task, now)
             if task_service.is_due(task["id"]):
                 _dispatch_scheduled(task, now)
@@ -466,7 +481,22 @@ async def tick(now: Optional[float] = None) -> None:
             logger.exception("routine %s: the lane could not handle it", task.get("id"))
 
 
+def _requeue_answers() -> None:
+    """After a restart: an answer the person gave that no run had finished with starts its resumed run again, whether
+    or not that run ever became active. Anything older than a day is dropped, with a note in the thread."""
+    from core import bot_routine_resume
+    for task in list(task_service.list_tasks()):
+        if not bot_routines.is_routine(task) or not task.get("routine"):
+            continue
+        bot_routine_resume.sweep(task)
+        status = _status(task)
+        if bot_routine_resume.orphaned(task) and bot_routine_resume.resumable(task) and not status.get("retry"):
+            status["retry"] = {"at": _now(), "first_at": _now(), "count": 1, "cause": "restart", "resume": True}
+            task_service._save_tasks()
+
+
 def _startup_runs() -> None:
+    _requeue_answers()
     for task in list(task_service.list_tasks()):
         if not bot_routines.is_routine(task) or not task.get("enabled") or not task.get("routine"):
             continue
@@ -491,10 +521,9 @@ def recover(lost_tasks: list) -> int:
         if not bot_routines.is_routine(task) or not task.get("routine"):
             continue
         last = next(iter(task_service.list_runs(task["id"])), None) or {}
-        held = _status(task).get("resume") or {}
-        waiting = bool(held.get("answer")) and not held.get("failed")   # an answer a resumed run had not finished with
-        if (last.get("retry_count") or 0) >= 1 or last.get("trigger_type") == "event" or \
-                (last.get("trigger_type") == "resume" and not waiting):
+        from core import bot_routine_resume
+        waiting = bot_routine_resume.orphaned(task)   # an answer a resumed run had not finished with
+        if not waiting and ((last.get("retry_count") or 0) >= 1 or last.get("trigger_type") in ("event", "resume")):
             continue
         _status(task)["retry"] = {"at": now, "first_at": now, "count": 1, "cause": "restart", "resume": waiting}
         count += 1
@@ -795,6 +824,10 @@ async def execute(task: dict, source: str) -> None:
         await _finish_ok(task, config, run_id, reply, session_id, trigger, source, keep_thread=handoffs,
                          worked=outcome.get("worked") or "", steps=outcome.get("steps"), resume=resume)
         session_id = None
+    except asyncio.CancelledError:
+        from core import bot_routine_resume
+        bot_routine_resume.cancelled(task, resume)
+        raise
     except Exception as error:
         await _busy_phase()
         await _finish_failed(task, config, run_id, error, source, retry, session_id, resume)
@@ -863,6 +896,7 @@ async def _finish_failed(task: dict, config: dict, run_id: Optional[str], error:
     message = (str(error) or type(error).__name__)[:bot_routines.ERROR_BOUND]
     now = _now()
     fields: dict = {"retry_cause": cause}
+    pending = status.get("retry")   # a retry already waiting is not this run's
     first = True   # whether the owner has been told about this cause since a run last completed
     if klass == "owner":
         reset = None
@@ -891,24 +925,28 @@ async def _finish_failed(task: dict, config: dict, run_id: Optional[str], error:
     else:
         fields["attention"] = "failed"
     if resume is not None:
-        if status.get("retry"):
-            status["retry"]["resume"] = True   # the retry carries the answer
+        if status.get("retry") is not None and status.get("retry") is not pending:
+            status["retry"]["resume"] = True   # the retry this failure just scheduled carries the answer
         else:
             resume["failed"] = True            # nothing will retry it: the answer is spent, and the slot is free again
     task_service.update_active_run(tid, **fields)
     _note_outcome(task, False, now)
     final = fields.get("attention") is not None
     if final:
-        await _deliver_result(task, config, run_id, f'{task["name"]} could not finish: {message}', "failed",
-                              "retry" if source == "retry" else source)
+        worked = getattr(error, "worked", "")
+        text = f'{task["name"]} could not finish: {message}'
+        if worked:   # a stepped run that stopped part-way still reports what its finished steps did
+            text += "\n\nWhat it did before it stopped:\n" + worked
+        await _deliver_result(task, config, run_id, text, "failed", "retry" if source == "retry" else source)
     task_service.record_run(tid, output="", error=message)
     events.emit("task.failed", f'{task["name"]} failed: {message}', level="error", task_id=tid)
     logger.warning("routine '%s' (%s) failed (%s): %s", task["name"], tid, cause, message)
-    _report_incident(task, run_id, session_id, klass, cause, final, first, getattr(error, "stopped_at_step", None))
+    _report_incident(task, run_id, session_id, klass, cause, final, first, getattr(error, "stopped_at_step", None),
+                     capped=type(error).__name__ == "SpendCap")
 
 
 def _report_incident(task: dict, run_id: Optional[str], session_id: Optional[str], klass: str, cause: str,
-                     final: bool, first: bool = True, step: Optional[int] = None) -> None:
+                     final: bool, first: bool = True, step: Optional[int] = None, capped: bool = False) -> None:
     """Tell the incident feed (services/bot_incidents.py) about a run that did not finish. A run that failed for good
     (after its retry) is `routine.failed`; one that could not go on for a reason that is the owner's to fix (signed
     out, no credit, no model, a usage limit that parks it) is `bot.turn.could_not_start`, filed once per cause until a
@@ -921,9 +959,10 @@ def _report_incident(task: dict, run_id: Optional[str], session_id: Optional[str
             return
         why = {"signed_out": "It is signed out", "credits": "Its model account has no credit",
                "usage_limit": "A usage limit stopped it", "setup": "Its model is not set up"}.get(cause, "It could not run")
-        tail = mid or " so the run could not start."
-        events.emit("bot.turn.could_not_start", f'{task["name"]}: {why}{"." if mid else ""}{mid or tail}', level="warn",
+        events.emit("bot.turn.could_not_start", f'{task["name"]}: {why}{"." + mid if mid else ", so the run could not start."}',
+                    level="warn",
                     agent_id=task["agent_id"], session_id=session_id, task_id=task["id"], run_id=run_id)
     elif final:
-        events.emit("routine.failed", f'{task["name"]} failed after its retries.{mid}', level="error",
+        what = "stopped because its spending cap was reached." if capped else "failed after its retries."
+        events.emit("routine.failed", f'{task["name"]} {what}{mid}', level="error",
                     agent_id=task["agent_id"], session_id=session_id, task_id=task["id"], run_id=run_id)

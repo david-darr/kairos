@@ -106,7 +106,7 @@ def task_endpoint_id(task: dict) -> Optional[str]:
     return claude[0]["id"] if len(claude) == 1 else None
 
 
-async def complete(brain, prompt: str, task: dict, surface: str) -> str:
+async def complete(brain, prompt: str, task: dict, surface: str, used: Optional[dict] = None) -> str:
     """One task, card or goal run through the run contract (core/runs.py):
     the reply as run_turn gave it, and the run's usage - every provider call
     - counted on Home, which task runs never were before 2026-10-05. A run
@@ -133,6 +133,8 @@ async def complete(brain, prompt: str, task: dict, surface: str) -> str:
                 await asyncio.to_thread(token_usage.record_usage, endpoint_id, tally.usage)
             except Exception:
                 logger.exception("record_usage failed for endpoint %s", endpoint_id)
+    if used is not None:
+        used["tool_calls"] = outcome.tool_calls   # a stepped routine reads this to judge what its next step may trust
     return outcome.text
 
 

@@ -5,6 +5,7 @@ Run: .venv\\Scripts\\python.exe -B -X utf8 scripts\\test_bots_routine_work.py
 import asyncio
 import json
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -13,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bots_routine_test_support as support  # noqa: E402,F401
 from bots_routine_test_support import FakeBrain, RoutineCase  # noqa: E402
 
-from core import bot_routine_runner as runner, events, task_scheduler  # noqa: E402
+from core import bot_routine_runner as runner, events, runs, task_scheduler  # noqa: E402
 from core.turn_taint import TurnTaint  # noqa: E402
 from core.session_manager import session_manager  # noqa: E402
 from services import bot_incidents, bot_routines, bot_spend, bot_threads  # noqa: E402
@@ -522,6 +523,212 @@ class RepeatedOwnerFailures(RoutineCase):
         rows = [r for r in bot_incidents.listing("local", self.bot["id"]) if r["kind"] == "routine-failed"]
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["thread_id"], failed[0]["session_id"])
+
+
+class CodexLike(FakeBrain):
+    """Shaped like Codex and Antigravity: no turn_taint on the brain. `tools` are the steps (1-based) that use a tool;
+    `reports` maps a step to the taint sources the broker reports for it (absent: the brain says nothing)."""
+    starts: list = []
+    tools: set = set()
+    reports: dict = {}
+
+    def __init__(self):
+        self.pending_reference_taint = False
+
+    async def events(self, prompt, stream=True):
+        n = len(CodexLike.starts) + 1
+        CodexLike.starts.append(bool(self.pending_reference_taint))
+        self.pending_reference_taint = False
+        if n in CodexLike.tools:
+            yield runs.tool_started(f"c{n}", "web_fetch", {})
+            yield runs.tool_finished(f"c{n}", True, "a page")
+        if n in CodexLike.reports:
+            self.last_turn_taint_sources = CodexLike.reports[n]
+        async for item in FakeBrain.events(self, prompt, stream):
+            yield item
+
+
+class CodexTaint(RoutineCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        CodexLike.starts, CodexLike.tools, CodexLike.reports = [], set(), {}
+        brain = patch.object(task_scheduler, "_task_brain", lambda task: CodexLike())
+        brain.start()
+        self.addCleanup(brain.stop)
+
+    async def run_three(self, name):
+        FakeBrain.script = [step("One."), step("Two."), step("Three.", "completed")]
+        task = self.routine(name, {"kind": "interval", "every_minutes": 60})
+        self.make_due(task["id"])
+        await self.tick(task_id=task["id"])
+
+    async def test_a_brain_that_reports_nothing_is_distrusted_after_a_step_that_used_tools(self):
+        CodexLike.tools = {2}
+        await self.run_three("Unknown")
+        self.assertEqual(CodexLike.starts, [False, False, True])
+
+    async def test_a_brain_that_reports_nothing_and_used_no_tools_stays_clean(self):
+        await self.run_three("No tools")
+        self.assertEqual(CodexLike.starts, [False, False, False])
+
+    async def test_the_codex_broker_report_is_read_when_present(self):
+        CodexLike.tools = {2}
+        CodexLike.reports = {2: []}   # the broker says the tools returned nothing from outside
+        await self.run_three("Reported clean")
+        self.assertEqual(CodexLike.starts, [False, False, False])
+        CodexLike.starts, CodexLike.reports = [], {2: ["web page"]}
+        await self.run_three("Reported dirty")
+        self.assertEqual(CodexLike.starts, [False, False, True])
+
+
+class StuckResume(ResumeRaces):
+    """A held answer never blocks a routine for good."""
+
+    def state(self, task):
+        return task_service.get_task(task["id"])["routine"]["status"]
+
+    def notes(self, task_id_thread):
+        return [m["content"] for m in session_manager.get_session(task_id_thread)["messages"]]
+
+    async def test_stopping_the_resumed_run_spends_the_answer(self):
+        task, item = await self.ask("Stop me")
+        thread = bot_routines.run_view(self.runs_of(task["id"])[0])["execution_thread_id"]
+        FakeBrain.gate = asyncio.Event()
+        FakeBrain.script = ["Working."]
+        agent_service.answer_item(item["id"], "reply", "Blue.")
+        await self.until(lambda: FakeBrain.started == 2)
+        self.assertTrue(runner.cancel(task["id"], reason="user"))
+        await self.settle(task["id"])
+        self.assertNotIn("resume", self.state(task))
+        self.assertTrue(any("you stopped the run" in n for n in self.notes(thread)))
+
+    async def test_a_start_that_is_refused_spends_the_answer_and_says_so(self):
+        task, item = await self.ask("Refused")
+        thread = bot_routines.run_view(self.runs_of(task["id"])[0])["execution_thread_id"]
+        with patch.object(task_scheduler, "start_run", AsyncMock(return_value=False)):
+            agent_service.answer_item(item["id"], "reply", "Blue.")
+            await self.settle(task["id"])
+        self.assertNotIn("resume", self.state(task))
+        self.assertTrue(any("Not resumed" in n for n in self.notes(thread)))
+
+    async def test_a_start_that_raises_spends_the_answer(self):
+        task, item = await self.ask("Raises")
+        with patch.object(task_scheduler, "start_run", AsyncMock(side_effect=RuntimeError("boom"))):
+            agent_service.answer_item(item["id"], "reply", "Blue.")
+            await self.settle(task["id"])
+        self.assertNotIn("resume", self.state(task))
+
+    async def test_a_restart_before_the_resumed_run_began_starts_it_again(self):
+        task, item = await self.ask("Restarted")
+        with patch.object(runner, "_spawn", lambda t, s: None):   # the app went down before it could start
+            agent_service.answer_item(item["id"], "reply", "Blue.")
+        self.assertEqual(len(self.runs_of(task["id"])), 1)
+        runner._started_up.clear()   # a fresh process
+        FakeBrain.script = [step("Used blue.", "completed")]
+        await self.tick(task_id=task["id"])
+        self.assertIn("Blue.", FakeBrain.prompts[-1])
+        self.assertNotIn("resume", self.state(task))
+
+    async def test_an_answer_nothing_used_within_a_day_is_dropped_and_the_thread_says_so(self):
+        task, item = await self.ask("Expires")
+        thread = bot_routines.run_view(self.runs_of(task["id"])[0])["execution_thread_id"]
+        with patch.object(runner, "_spawn", lambda t, s: None):
+            agent_service.answer_item(item["id"], "reply", "Blue.")
+        self.state(task)["resume"]["answered_at"] -= 25 * 3600
+        await self.tick(task_id=task["id"])
+        self.assertNotIn("resume", self.state(task))
+        self.assertTrue(any("within a day" in n for n in self.notes(thread)))
+        # and a later question resumes again
+        FakeBrain.script = [step("Looked.\nNeeds input: which colour?", "needs-input", detail="Colour?")]
+        self.make_due(task["id"])
+        await self.tick(task_id=task["id"])
+        self.assertIn("resume", self.state(task))
+
+    async def test_a_final_failure_does_not_hand_its_answer_to_an_unrelated_retry(self):
+        task, item = await self.ask("Unrelated retry")
+        self.state(task)["retry"] = {"at": time.time() + 3600, "first_at": time.time(), "count": 1, "cause": "transient"}
+        FakeBrain.script = [RuntimeError("something odd")]
+        agent_service.answer_item(item["id"], "reply", "Blue.")
+        await self.settle(task["id"])
+        self.assertNotIn("resume", self.state(task)["retry"])
+        self.assertTrue(self.state(task)["resume"]["failed"])
+
+
+class Starvation(RoutineCase):
+    async def test_two_answers_waiting_on_their_routines_do_not_stop_another_routine_starting(self):
+        asked = []
+        for name in ("Wait one", "Wait two"):
+            FakeBrain.script = [step("Looked.\nNeeds input: which?", "needs-input")]
+            task = self.routine(name, {"kind": "interval", "every_minutes": 60})
+            self.make_due(task["id"])
+            await self.tick(task_id=task["id"])
+            asked.append((task, next(i for i in reports(self.bot["id"]) if (i.get("resume") or {}).get("task_id") == task["id"])))
+        other = self.routine("Unrelated", {"kind": "interval", "every_minutes": 60})
+        base = FakeBrain.started
+        FakeBrain.gate = asyncio.Event()
+        for task, _ in asked:
+            self.make_due(task["id"])
+        await runner.tick()
+        await self.until(lambda: FakeBrain.started == base + 2)   # both are mid-run, holding their locks
+        for task, item in asked:
+            agent_service.answer_item(item["id"], "reply", "Blue.")   # both resumes now wait for the locks
+        await asyncio.sleep(0.2)
+        self.make_due(other["id"])
+        await runner.tick()
+        await self.until(lambda: FakeBrain.started == base + 3, seconds=5)
+        FakeBrain.gate.set()
+        await self.settle()
+
+
+class Wording(RoutineCase):
+    async def test_a_spend_cap_stop_names_the_cap_and_a_start_failure_has_its_comma(self):
+        collected = []
+        events.subscribe(collected.append)
+        self.addCleanup(lambda: events._subscribers.remove(collected.append))
+        real = bot_spend.check
+
+        def capped(bot_id):
+            if FakeBrain.started >= 1:
+                raise bot_spend.SpendCap()
+            return real(bot_id)
+        FakeBrain.script = [step("One."), step("Two.", "completed")]
+        task = self.routine("Capped words", {"kind": "interval", "every_minutes": 60})
+        self.make_due(task["id"])
+        with patch.object(bot_spend, "check", capped):
+            await self.tick(task_id=task["id"])
+        said = [e["message"] for e in collected if e["type"] == "routine.failed"]
+        self.assertEqual(len(said), 1)
+        self.assertIn("spending cap", said[0])
+        self.assertNotIn("after its retries", said[0])
+        start = self.routine("Comma", {"kind": "interval", "every_minutes": 60})
+        self.make_due(start["id"])
+        FakeBrain.reset()
+        FakeBrain.script = [RuntimeError("Please sign in again to continue")]
+        await self.tick(task_id=start["id"])
+        self.assertIn("It is signed out, so the run could not start.",
+                      [e["message"] for e in collected if e["type"] == "bot.turn.could_not_start"][-1])
+
+    async def test_the_time_cap_report_says_what_the_finished_steps_did(self):
+        class SlowSecond(FakeBrain):
+            async def events(self, prompt, stream=True):
+                if FakeBrain.started >= 1:
+                    FakeBrain.started += 1
+                    await asyncio.Event().wait()
+                async for item in FakeBrain.events(self, prompt, stream):
+                    yield item
+        FakeBrain.script = [step("Found two leads and drafted both emails.")]
+        task = self.routine("Slow", {"kind": "interval", "every_minutes": 60})
+        self.make_due(task["id"])
+        with patch.object(task_scheduler, "_task_brain", lambda t: SlowSecond()), \
+                patch.object(runner, "WATCH_POLL_SECONDS", 0.05), \
+                patch.object(runner, "active_seconds", lambda state: 10 ** 6 if FakeBrain.started >= 2 else 0):
+            await self.tick(task_id=task["id"])
+        run = bot_routines.run_view(self.runs_of(task["id"])[0])
+        self.assertEqual(run["status"], "failed")
+        body = reports(self.bot["id"])[0]["body"]
+        self.assertIn("What it did before it stopped", body)
+        self.assertIn("Found two leads and drafted both emails.", body)
+        self.assertLess(len(body), 4001)
 
 
 if __name__ == "__main__":
