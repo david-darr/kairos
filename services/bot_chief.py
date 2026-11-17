@@ -111,7 +111,8 @@ def effective_level(bot_id, session_id=None):
 CHIEF_TOOLS = (
     "Your tools:",
     "- list_peers and coordinate_bots (mode work, consult or notify): hand clear work to a teammate, then end your turn. "
-    "assignment_status shows how earlier handoffs went.",
+    "assignment_status shows how earlier handoffs went: reviewing (you are checking the result), revising (sent back "
+    "with notes, up to 2 rounds) or escalated (the person decides); escalated and completed are final.",
     "- read_incidents, retry_thread(incident_id), close_thread(thread_id): a teammate's conversation failed, stalled or "
     "could not start. Retry it when the last message is safe to send again (at most twice an hour). Otherwise hand the "
     "work to another teammate, or tell the person plainly what they need to fix.",
