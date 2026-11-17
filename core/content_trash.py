@@ -135,9 +135,10 @@ def _rendered(project) -> bool:
     return not live
 
 
-def _render_uses(match) -> list[dict]:
-    """Every queued or running render (registered under the content lock, video_render.start) whose pinned revision
-    matches: the revision it renders, read from the video's history, whatever the latest revision says now."""
+def _render_uses(kind, item_id) -> list[dict]:
+    """Every queued or running render that needs the item: the dependency list the job recorded when it registered
+    under the content lock (video_render.dependencies), never the video's history or its latest revision. A job without
+    that list fails closed: it counts as using everything."""
     from core import video_render, video_store
     out = []
     try:
@@ -145,17 +146,23 @@ def _render_uses(match) -> list[dict]:
     except Exception:
         return out
     for job in jobs:
+        needs = job.get("uses")
+        if isinstance(needs, dict):
+            if kind == "style_pack":
+                hit = (needs.get("style_pack") or {}).get("id") == item_id
+            else:
+                hit = any(isinstance(e, dict) and e.get("character") == item_id for e in needs.get("cast") or [])
+            if not hit:
+                continue
         try:
-            current = video_store.get(job["video_id"])
-            pinned = read_json(str(video_store._folder(job["video_id"]) / "history" / f"{int(job['version'])}.json"), None)
-        except (LookupError, KeyError, TypeError, ValueError):
-            continue
-        pinned = pinned if isinstance(pinned, dict) and pinned.get("id") == current["id"] else current
-        if match(pinned):
-            state = str(job.get("status") or "queued").split(" ")[0]
-            out.append({"kind": "render", "id": job["id"],
-                        "label": f"a render of the video project \"{current.get('title') or current['id']}\" "
-                                 f"(revision {job['version']}, {state} now)"})
+            title = video_store.get(job["video_id"]).get("title")
+        except (LookupError, KeyError, TypeError):
+            title = None
+        state = str(job.get("status") or "queued").split(" ")[0]
+        what = f"\"{title or job.get('video_id')}\" (revision {job.get('version')}, {state} now)"
+        out.append({"kind": "render", "id": job["id"],
+                    "label": f"a render of the video project {what}" + ("" if isinstance(needs, dict)
+                                                                         else ", whose needs were not recorded")})
     return out
 
 
@@ -185,7 +192,7 @@ def style_pack_uses(pack_id) -> list[dict]:
     for project in _videos():
         if (project.get("style_pack") or {}).get("id") == meta["id"] and not _rendered(project):
             uses.append({"kind": "video", "id": project["id"], "label": _video_label(project)})
-    uses += _render_uses(lambda p: (p.get("style_pack") or {}).get("id") == meta["id"])
+    uses += _render_uses("style_pack", meta["id"])
     for v in meta["versions"]:
         if (v.get("sample") or {}).get("status") == "rendering":
             uses.append({"kind": "sample", "id": v["version"], "label": f"its own sample for version {v['version']}, rendering now"})
@@ -217,7 +224,7 @@ def character_uses(character_id) -> list[dict]:
     for project in _videos():
         if any(e.get("character") == meta["id"] for e in project.get("cast") or []) and not _rendered(project):
             uses.append({"kind": "video", "id": project["id"], "label": _video_label(project)})
-    uses += _render_uses(lambda p: any(isinstance(e, dict) and e.get("character") == meta["id"] for e in p.get("cast") or []))
+    uses += _render_uses("character", meta["id"])
     return uses
 
 

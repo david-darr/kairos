@@ -1110,9 +1110,20 @@ def save(video_id, project, expected_version=None):
         folder = _folder(video_id)
         write_json_atomic(str(folder / "history" / f"{p['version']}.json"), p)
         write_json_atomic(str(folder / "project.json"), p)
+        pinned = _pinned_versions(video_id)
         for path in sorted((folder / "history").glob("*.json"), key=lambda x: int(x.stem))[:-30]:
-            path.unlink()
+            if int(path.stem) not in pinned:      # a revision a queued or running render plays is kept until it ends
+                path.unlink()
         return p
+
+
+def _pinned_versions(video_id) -> set:
+    """The revisions of this video that a queued or running render plays (its player reads them from history)."""
+    try:
+        from core import video_render
+        return {int(j["version"]) for j in video_render.live_jobs() if j.get("video_id") == video_id}
+    except Exception:
+        return set()
 
 
 def history(video_id):

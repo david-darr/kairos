@@ -688,7 +688,7 @@ class Review(Accounts):
         job_id = "job" + project["id"]
         video_render._owners[job_id] = accounts.effective_account()
         video_render._jobs[job_id] = {"id": job_id, "video_id": project["id"], "aspect": "16:9", "status": "rendering 3/90",
-                                      "version": version or project["version"]}
+                                      "version": version or project["version"], "uses": video_render.dependencies(project)}
         self.addCleanup(video_render._jobs.pop, job_id, None)
         self.addCleanup(video_render._owners.pop, job_id, None)
         return job_id
@@ -734,6 +734,42 @@ class Review(Accounts):
         self.assertEqual([u["kind"] for u in caught.exception.uses], ["render"])
         video_render._jobs[job]["status"] = "failed: cancelled"
         trash.delete("character", c["id"], "david", "desktop")
+
+    def test_a_render_holds_what_it_recorded_even_after_its_revision_leaves_history(self):
+        # Fourth review (2026-11-16): the guard read the job's revision from history, which keeps 30 saves; with it pruned
+        # it fell back to the latest revision and let the delete through. The job's own recorded needs decide now.
+        from core import video_render
+        c = approved_character(unique("Long held"))
+        p = pack(unique("Long held style"), approve=True)
+        v = video(unique("Long held video"), cast=[c["id"]], style=p["id"])
+        job = self.queued(v)
+        video_render._jobs[job]["uses"] = video_render.dependencies(video_store.get(v["id"]))
+        self.assertEqual(video_render._jobs[job]["uses"], {"style_pack": {"id": p["id"], "version": 1},
+                                                           "cast": [{"character": c["id"], "version": 1}]})
+        base = {k: x for k, x in video_store.get(v["id"]).items() if k not in video_store.META}
+        base.pop("cast", None)
+        base["style_pack"] = None
+        for n in range(31):
+            video_store.save(v["id"], {**base, "title": f"Revision {n + 2}"})
+        self.assertEqual(video_store.get(v["id"])["version"], 32)
+        self.assertTrue((video_store._folder(v["id"]) / "history" / "1.json").is_file(), "the revision a render plays is kept")
+        self.assertFalse((video_store._folder(v["id"]) / "history" / "2.json").exists(), "others are still pruned")
+        for kind, item in (("character", c["id"]), ("style_pack", p["id"])):
+            with self.assertRaises(trash.InUse) as caught:
+                trash.delete(kind, item, "david", "desktop")
+            self.assertEqual([u["id"] for u in caught.exception.uses], [job])
+        # A job with no recorded needs fails closed: it holds everything while it runs.
+        other = approved_character(unique("Unrecorded"))
+        video_render._jobs[job].pop("uses")
+        with self.assertRaises(trash.InUse) as caught:
+            trash.delete("character", other["id"], "david", "desktop")
+        self.assertIn("whose needs were not recorded", str(caught.exception))
+        video_render._jobs[job]["status"] = "ready"
+        trash.delete("character", c["id"], "david", "desktop")
+        # Both registration paths record the needs, under the content lock.
+        source = (ROOT / "core" / "video_render.py").read_text(encoding="utf-8")
+        self.assertIn('"uses": dependencies(project)', source)
+        self.assertIn('_jobs[job["id"]]["uses"] = dependencies(project)', source)
 
 class Isolation(Accounts):
     def test_each_accounts_trash_holds_only_its_own(self):

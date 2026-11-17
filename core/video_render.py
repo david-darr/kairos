@@ -171,6 +171,16 @@ def status(job_id):
     return dict(_jobs[job_id])
 
 
+def dependencies(project) -> dict:
+    """What a render needs to stay in place until it finishes: its style pack {id, version} (None for a built-in) and
+    every library character it casts {character, version}. Stored on the job when it registers, so the delete guard
+    (core/content_trash.py) never has to read the revision back from history."""
+    pin = project.get("style_pack")
+    return {"style_pack": {"id": pin["id"], "version": pin["version"]} if isinstance(pin, dict) and pin.get("id") else None,
+            "cast": [{"character": e["character"], "version": e.get("version")} for e in project.get("cast") or []
+                     if isinstance(e, dict) and "design" not in e and isinstance(e.get("character"), str)]}
+
+
 def live_jobs():
     """The current account's render jobs still queued or running (not ready, paused or failed)."""
     me = accounts.effective_account()
@@ -254,9 +264,11 @@ def _start(video_id, aspect, sample_of):
     if in_parts:
         job = video_longform.start(project, aspect, _register, renderer)
         _jobs[job["id"]]["sample_of"] = sample_of
+        _jobs[job["id"]]["uses"] = dependencies(project)       # still under the content lock
         return status(job["id"])
     job_id = secrets.token_hex(8)
-    state = {"id": job_id, "video_id": video_id, "aspect": aspect, "version": project["version"], "status": "queued"}
+    state = {"id": job_id, "video_id": video_id, "aspect": aspect, "version": project["version"], "status": "queued",
+             "uses": dependencies(project)}
     return _register(job_id, state, _render(project, aspect, job_id))
 
 
