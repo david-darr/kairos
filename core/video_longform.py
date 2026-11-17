@@ -385,7 +385,7 @@ async def _run(project, aspect, state):
                 raise ValueError(" ".join(problems))
             if aspect not in project["aspects"]:
                 raise ValueError("aspect: the video no longer has this aspect.")
-        state["version"] = project["version"]
+        video_render.adopt(state, project)     # its needs and version change together, under the content lock
         spans, keys = spans_of(project), chapter_keys(project, aspect, state.get("renderer"))
         parts.mkdir(parents=True, exist_ok=True)
         for leftover in parts.glob("*.partial.mp4"):

@@ -149,7 +149,8 @@ def _render_uses(kind, item_id) -> list[dict]:
         needs = job.get("uses")
         if isinstance(needs, dict):
             if kind == "style_pack":
-                hit = (needs.get("style_pack") or {}).get("id") == item_id
+                packs = list(needs.get("style_packs") or []) + ([needs["style_pack"]] if isinstance(needs.get("style_pack"), dict) else [])
+                hit = any(isinstance(p, dict) and p.get("id") == item_id for p in packs)
             else:
                 hit = any(isinstance(e, dict) and e.get("character") == item_id for e in needs.get("cast") or [])
             if not hit:

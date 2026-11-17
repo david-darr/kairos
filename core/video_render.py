@@ -171,14 +171,33 @@ def status(job_id):
     return dict(_jobs[job_id])
 
 
-def dependencies(project) -> dict:
-    """What a render needs to stay in place until it finishes: its style pack {id, version} (None for a built-in) and
-    every library character it casts {character, version}. Stored on the job when it registers, so the delete guard
-    (core/content_trash.py) never has to read the revision back from history."""
+def dependencies(project, before=None) -> dict:
+    """What a render needs to stay in place until it finishes: its style packs [{id, version}] (none for a built-in) and
+    every library character it casts [{character, version}]. Stored on the job when it registers, so the delete guard
+    (core/content_trash.py) never has to read the revision back from history. With `before` (the job's list so far) the
+    result is the union: a running job's needs never shrink."""
     pin = project.get("style_pack")
-    return {"style_pack": {"id": pin["id"], "version": pin["version"]} if isinstance(pin, dict) and pin.get("id") else None,
-            "cast": [{"character": e["character"], "version": e.get("version")} for e in project.get("cast") or []
-                     if isinstance(e, dict) and "design" not in e and isinstance(e.get("character"), str)]}
+    packs = [{"id": pin["id"], "version": pin["version"]}] if isinstance(pin, dict) and pin.get("id") else []
+    cast = [{"character": e["character"], "version": e.get("version")} for e in project.get("cast") or []
+            if isinstance(e, dict) and "design" not in e and isinstance(e.get("character"), str)]
+    if isinstance(before, dict):
+        packs = list(before.get("style_packs") or []) + packs
+        cast = list(before.get("cast") or []) + cast
+    unique = lambda items: list({repr(sorted(i.items())): i for i in items}.values())    # noqa: E731
+    return {"style_packs": unique(packs), "cast": unique(cast)}
+
+
+def adopt(state, project) -> None:
+    """A job moving to a newer revision of its video after it registered (the narration pass saves one; a long render
+    re-reads it): under the account's content lock, that revision's characters and style must still be there, and its
+    needs join the job's list together with the version change, so a delete either sees them or the job is refused."""
+    from core import content_lock
+    with content_lock.held():
+        problems = cast_problems(project) + pack_problems(project, state.get("sample_of"))
+        if problems:
+            raise ValueError(" ".join(problems))
+        state["uses"] = dependencies(project, state.get("uses"))
+        state["version"] = project["version"]
 
 
 def live_jobs():
@@ -303,7 +322,7 @@ async def _render(project, aspect, job_id):
             project = await _thread_done(video_narration.prepare, project["id"])
             if project["aspects"] and aspect not in project["aspects"]:
                 raise ValueError("aspect: the video no longer has this aspect.")
-            state["version"] = project["version"]
+            adopt(state, project)          # its needs and version change together, under the content lock
         folder = video_store._folder(project["id"]) / "renders"
         wav = folder / "soundtrack.wav"
         voice = {}

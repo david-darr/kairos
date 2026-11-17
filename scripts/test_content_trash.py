@@ -744,7 +744,7 @@ class Review(Accounts):
         v = video(unique("Long held video"), cast=[c["id"]], style=p["id"])
         job = self.queued(v)
         video_render._jobs[job]["uses"] = video_render.dependencies(video_store.get(v["id"]))
-        self.assertEqual(video_render._jobs[job]["uses"], {"style_pack": {"id": p["id"], "version": 1},
+        self.assertEqual(video_render._jobs[job]["uses"], {"style_packs": [{"id": p["id"], "version": 1}],
                                                            "cast": [{"character": c["id"], "version": 1}]})
         base = {k: x for k, x in video_store.get(v["id"]).items() if k not in video_store.META}
         base.pop("cast", None)
@@ -770,6 +770,37 @@ class Review(Accounts):
         source = (ROOT / "core" / "video_render.py").read_text(encoding="utf-8")
         self.assertIn('"uses": dependencies(project)', source)
         self.assertIn('_jobs[job["id"]]["uses"] = dependencies(project)', source)
+
+    def test_a_revision_a_job_adopts_while_running_joins_its_needs(self):
+        # Fifth review (2026-11-16): the narration pass hands the render the latest revision; a style added after the
+        # render registered was not in its needs, so it could be deleted mid-render.
+        from core import video_render
+        p = pack(unique("Added mid render"), approve=True)
+        v = video(unique("Narrated later"))
+        job = self.queued(v)
+        state = video_render._jobs[job]
+        self.assertEqual(state["uses"], {"style_packs": [], "cast": []})
+        base = {k: x for k, x in video_store.get(v["id"]).items() if k not in video_store.META}
+        latest = video_store.save(v["id"], {**base, "style_pack": {"id": p["id"], "version": 1}})   # the person adds it
+        video_render.adopt(state, latest)                   # what the narration pass and a long render do
+        self.assertEqual((state["version"], state["uses"]["style_packs"]), (2, [{"id": p["id"], "version": 1}]))
+        video_store.save(v["id"], {**base, "style_pack": None, "title": "Taken out again"})
+        with self.assertRaises(trash.InUse) as caught:
+            trash.delete("style_pack", p["id"], "david", "desktop")
+        self.assertEqual([u["id"] for u in caught.exception.uses], [job], "the running job still holds it")
+        # A revision whose style was deleted before the job adopts it is refused, not rendered.
+        q = pack(unique("Gone before adopting"), approve=True)
+        newer = video_store.save(v["id"], {**base, "style_pack": {"id": q["id"], "version": 1}})
+        trash._move_to_trash("style_pack", q["id"], q["name"], "david", "desktop", time.time())
+        with self.assertRaises(ValueError):
+            video_render.adopt(state, newer)
+        self.assertEqual(state["version"], 2, "the job kept the revision it had")
+        # Every place a job changes revision goes through adopt; an export job records that it needs nothing itself.
+        for name, inside_adopt in (("video_render.py", 1), ("video_longform.py", 0)):
+            source = (ROOT / "core" / name).read_text(encoding="utf-8")
+            self.assertEqual(source.count('state["version"] = project["version"]'), inside_adopt, f"{name}: only adopt changes it")
+            self.assertIn("adopt(state, project)", source, name)
+        self.assertIn('"uses": {"style_packs": [], "cast": []}', (ROOT / "core" / "video_export.py").read_text(encoding="utf-8"))
 
 class Isolation(Accounts):
     def test_each_accounts_trash_holds_only_its_own(self):

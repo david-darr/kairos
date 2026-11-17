@@ -146,7 +146,9 @@ def start(video_id, aspect, fmt, start_s=None, end_s=None, register=None):
         start_s, end_s = a, b
     job_id = secrets.token_hex(8)
     state = {"id": job_id, "video_id": video_id, "aspect": aspect, "version": project["version"], "status": "queued",
-             "kind": "export", "format": fmt}
+             "kind": "export", "format": fmt,
+             # It encodes a finished master; a master it still needs is rendered as its own job, which holds what it uses.
+             "uses": {"style_packs": [], "cast": []}}
     return (register or video_render._register)(job_id, state, _run(video_id, aspect, fmt, start_s, end_s, job_id))
 
 
