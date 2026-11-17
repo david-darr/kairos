@@ -413,8 +413,17 @@ export async function render(container, tabId, options = {}) {
           { separator: true }] });
     } catch (problem) { toast(problem?.message || 'The menu could not open.', 'error'); }
   });
-  // Which conversation opens: the one asked for, the one left open last time, the main one, then the newest.
-  const pickThread = wanted => [wanted, lastThread(agent.id), mainId, threads[0]?.id].find(id => id && threads.some(item => item.id === id)) || '';
+  // Which conversation opens: the one asked for; else one with something in it: the one left open last time, the main
+  // one, then the bot's most recent work; an empty one only when none has messages. A bot's main "Chat with ..." is
+  // often empty while its routines and hand-offs fill other threads, and opening it showed a blank page (David,
+  // 2026-11-17: Editor, Script Writer, Evaluator, Publisher, Executor and Ada).
+  const pickThread = wanted => {
+    const known = id => id && threads.some(item => item.id === id);
+    const filled = id => known(id) && Number(threads.find(item => item.id === id).message_count) > 0;
+    const newestFilled = [...threads].sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0)).find(item => Number(item.message_count) > 0)?.id;
+    if (known(wanted)) return wanted;
+    return [lastThread(agent.id), mainId, newestFilled].find(filled) || [mainId, threads[0]?.id].find(known) || '';
+  };
   let knownBots = [];
   api('/api/agents').then(list => { knownBots = Array.isArray(list) ? list : []; }).catch(() => {});
   // Registered now, not at the end: leaving during the first read (a quick second click on the rail) must still dispose the Inbox poll, the

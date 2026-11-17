@@ -72,6 +72,9 @@
 [data-app-mode="bots"] .bots-msg-body > :last-child { margin-bottom: 0; }
 [data-app-mode="bots"] .bots-msg-body pre, [data-app-mode="bots"] .bots-raw { font-family: var(--bots-font-mono); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-x: auto; margin: 6px 0; }
 [data-app-mode="bots"] .bots-msg-body code { font-family: var(--bots-font-mono); font-size: .92em; }
+[data-app-mode="bots"] .bots-empty-thread { margin: auto; padding: 48px 20px; max-width: 420px; text-align: center; display: grid; gap: 6px; }
+[data-app-mode="bots"] .bots-empty-thread-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--bots-ink); }
+[data-app-mode="bots"] .bots-empty-thread-detail { margin: 0; font-size: 14px; color: var(--bots-ink-secondary); }
 [data-app-mode="bots"] .bots-msg-body.collapsed { max-height: 10rem; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, var(--bots-ink) 70%, transparent); mask-image: linear-gradient(to bottom, var(--bots-ink) 70%, transparent); }
 [data-app-mode="bots"] .bots-collapsible { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 [data-app-mode="bots"] .bots-msg-meta { display: flex; align-items: center; gap: 8px; min-height: 18px; font-size: var(--bots-text-hint); color: var(--bots-ink-tertiary); }

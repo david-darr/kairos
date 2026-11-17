@@ -381,7 +381,11 @@ export function mountTranscript(host, opts) {
     rows = buildRows(win.slice(), { readId, simple: opts.simple ? opts.simple() : true });
     nodes.forEach(destroyRow); nodes.clear();
     const frag = rows.map(row => { const node = rowNode(row); if (row.message) nodes.set(row.message.id, node); return node; });
-    log.replaceChildren(...frag, ...(live ? [live.node] : []));
+    // An empty conversation says so (2026-11-17: a bare pane read as broken).
+    const empty = !frag.length && !live ? [h('div', { class: 'bots-empty-thread', role: 'note' }, [
+      h('p', { class: 'bots-empty-thread-title', text: `Nothing in this conversation with ${opts.agent.name} yet.` }),
+      h('p', { class: 'bots-empty-thread-detail', text: 'Write below to start, or open another one from Chats.' })])] : [];
+    log.replaceChildren(...frag, ...empty, ...(live ? [live.node] : []));
     if (anchor) scroller.scrollTop = anchorAfterPrepend(before, scroller.scrollHeight);
     else if (keep) scroller.scrollTop = before.scrollTop;
     else if (follow.following()) scroller.scrollTop = scroller.scrollHeight;
