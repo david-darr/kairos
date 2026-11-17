@@ -287,7 +287,8 @@ def _start(video_id, aspect, sample_of):
         return status(job["id"])
     job_id = secrets.token_hex(8)
     state = {"id": job_id, "video_id": video_id, "aspect": aspect, "version": project["version"], "status": "queued",
-             "uses": dependencies(project)}
+             # sample_of rides on every job, so adopt() lets the sample's own draft pack through (review finding)
+             "uses": dependencies(project), "sample_of": sample_of}
     return _register(job_id, state, _render(project, aspect, job_id))
 
 

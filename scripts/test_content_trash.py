@@ -802,6 +802,26 @@ class Review(Accounts):
             self.assertIn("adopt(state, project)", source, name)
         self.assertIn('"uses": {"style_packs": [], "cast": []}', (ROOT / "core" / "video_export.py").read_text(encoding="utf-8"))
 
+    def test_a_style_sample_adopts_its_own_draft_pack(self):
+        # Sixth review (2026-11-16): normal jobs dropped sample_of, so adopt() refused the sample's own draft pack and
+        # narrated style samples could never finish (no pack could reach approval).
+        from core import video_render
+        p = pack(unique("Draft sample"))                      # not approved: only its own sample may render it
+        v = video(unique("Sample video"))
+        job = self.queued(v)
+        state = video_render._jobs[job]
+        state["sample_of"] = (p["id"], 1)                     # what start() now records on every job
+        base = {k: x for k, x in video_store.get(v["id"]).items() if k not in video_store.META}
+        latest = video_store.save(v["id"], {**base, "style_pack": {"id": p["id"], "version": 1}})
+        video_render.adopt(state, latest)                     # the narration pass
+        self.assertEqual(state["version"], latest["version"])
+        state["sample_of"] = None                             # any other render of an unapproved pack is still refused
+        newer = video_store.save(v["id"], {**base, "style_pack": {"id": p["id"], "version": 1}, "title": "again"})
+        with self.assertRaises(ValueError):
+            video_render.adopt(state, newer)
+        source = (ROOT / "core" / "video_render.py").read_text(encoding="utf-8")
+        self.assertIn('"uses": dependencies(project), "sample_of": sample_of}', source, "normal jobs keep sample_of")
+
 class Isolation(Accounts):
     def test_each_accounts_trash_holds_only_its_own(self):
         mine = cs.create(cs.starter("round", name=unique("Mine")))
