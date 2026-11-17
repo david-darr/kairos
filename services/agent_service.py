@@ -1303,7 +1303,7 @@ def identity_parts(agent: dict, memory: str, chat: bool = False, team: bool = Fa
                       "text": f"How to work: {standing}"})
     from services.content_studio.team import authoring_guidance
     if studio_guidance := authoring_guidance(agent.get("id")):
-        parts.append({"id": "studio_cast", "label": "Content Studio episode cast", "sep": "\n",
+        parts.append({"id": "studio_cast", "label": "Content Studio workflow", "sep": "\n",
                       "text": studio_guidance})
     if team:
         rules = ("On this team you have only the team's tools: you cannot save notes or contact the person "

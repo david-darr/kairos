@@ -510,7 +510,8 @@ def _previous_report(task_id: str) -> str:
 
 
 def compose_prompt(task: dict, config: dict, *, source: str, retry: Optional[dict] = None,
-                   findings: Optional[dict] = None, batch: Optional[dict] = None) -> tuple[str, bool]:
+                   findings: Optional[dict] = None, batch: Optional[dict] = None,
+                   team_continuation: bool = False) -> tuple[str, bool]:
     """(prompt, tainted). The owner's instructions stay a separate trusted
     block; everything from outside (a previous report, check findings,
     events) is fenced and marks the turn."""
@@ -539,8 +540,12 @@ def compose_prompt(task: dict, config: dict, *, source: str, retry: Optional[dic
     if config["access"] == "read-and-draft":
         parts.append("[Access: read and draft only. You may read and you may save drafts. You may not send, post, "
                      "change or delete anything outside drafts.]")
-    parts.append(f"[If nothing is new, reply with exactly {QUIET_REPLY}. If you need the person to decide something, "
-                 "make your last line start with Needs input:]")
+    if team_continuation:
+        parts.append(f"[If nothing is new, reply with exactly {QUIET_REPLY}. After sending an assignment, "
+                     "end your turn so Kairos can continue it when the result arrives. Report any deferred work.]")
+    else:
+        parts.append(f"[If nothing is new, reply with exactly {QUIET_REPLY}. If you need the person to decide something, "
+                     "make your last line start with Needs input:]")
     return "\n\n".join(parts), tainted
 
 
@@ -709,9 +714,14 @@ async def execute(task: dict, source: str) -> None:
             raise ValueError("its bot was deleted")
         session_id = _hidden_session(task, config, run_id)
         task_service.update_active_run(tid, execution_thread_id=session_id, model_ran=True)
-        prompt, tainted = compose_prompt(task, config, source=source, retry=retry, findings=findings, batch=batch)
-        brain = task_scheduler._task_brain(task)
+        from services.content_studio import team as studio_team
+        coordinator = bool(session_id and config["access"] == "normal" and studio_team.is_producer(task["agent_id"]))
+        prompt, tainted = compose_prompt(task, config, source=source, retry=retry, findings=findings, batch=batch,
+                                         team_continuation=coordinator and studio_team.without_prompts(task["agent_id"], True))
+        brain = (task_scheduler._task_brain(task, session_id=session_id) if coordinator
+                 else task_scheduler._task_brain(task))
         reply = ""
+        handoffs = False
         try:
             await brain.connect()
             if tainted and hasattr(brain, "pending_reference_taint"):
@@ -726,9 +736,12 @@ async def execute(task: dict, source: str) -> None:
                 work = asyncio.ensure_future(task_scheduler.complete(brain, full, task, "goal"))
                 reply = await _guarded(work, tid, config["timeout_minutes"])
         finally:
+            if coordinator:
+                from services.agent_handoff import close_batch
+                handoffs = close_batch(task["agent_id"], session_id=session_id)
             await brain.disconnect()
         await _busy_phase()  # never while being stopped: a cancel goes straight to the clean-up below
-        await _finish_ok(task, config, run_id, reply, session_id, trigger, source)
+        await _finish_ok(task, config, run_id, reply, session_id, trigger, source, keep_thread=handoffs)
         session_id = None
     except Exception as error:
         await _busy_phase()
@@ -752,7 +765,7 @@ async def execute(task: dict, source: str) -> None:
 
 
 async def _finish_ok(task: dict, config: dict, run_id: Optional[str], reply: str, session_id: Optional[str],
-                     trigger: str, source: str) -> None:
+                     trigger: str, source: str, *, keep_thread: bool = False) -> None:
     tid = task["id"]
     status = _status(task)
     recovered = int(status.get("failure_streak") or 0) > 0
@@ -764,7 +777,7 @@ async def _finish_ok(task: dict, config: dict, run_id: Optional[str], reply: str
     fields: dict = {"summary": " ".join((reply or "").split())[:280] or None}
     if quiet:
         fields["report_state"] = "quiet"
-        if session_id and not recovered:
+        if session_id and not recovered and not keep_thread:
             _drop_session(session_id)
             fields["execution_thread_id"] = None
     elif needs_input:

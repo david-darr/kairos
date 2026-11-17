@@ -23,9 +23,42 @@ STARTING_STRATEGIES = (("script_writer", "hook-first"), ("script_writer", "story
 
 EPISODE_CAST = (
     "Use the style captured from the channel when the topic is picked. Create with video_create content_post_id to apply "
-    "it. Illustrated Stories supplies the cast automatically: refer to lead, support and extra in scene beats and omit "
+    "it. Illustrated Stories and Crayon Explainers supply the cast automatically: refer to lead, support and extra in scene beats and omit "
     "project cast. In other character styles, use project casts with fresh designs when needed. Use approved library pins "
     "when the person requests recurring characters."
+)
+
+
+COMPACT_HANDOFF = (
+    "Start a fresh assignment thread for each stage. Pass channel_id and candidate IDs through topic selection. "
+    "After the pick, delegate with the post_id and one sentence about the task. Use content_studio_pipeline with compact=true "
+    "for the active queue, channel_id for one channel's candidates, or post_id for the saved brief. Record sources, script "
+    "and shot plan on the post. Reply with IDs, status and any blocker. Keep research transcripts and tool output out of handoffs."
+)
+RENDER_HANDOFF = (
+    "For a Short, use content_studio_save_shot_plan with video_id so Kairos measures and stores the "
+    "plan directly, then previews and calls video_render once. For a render that stays active, use video_render_status with "
+    "its job_id and wait_seconds=25. If it is still active, return the job ID for the next check. Use content_studio_submit_plan "
+    "for chaptered videos. With hands-off posting on, the Producer reviews and approves the measured plan."
+)
+PRODUCER_HANDOFF = (
+    "Use list_peers for the team roster and coordinate_bots to assign each stage to its bot. "
+    "In a scheduled or Run one cycle now thread, send the assignment there with reply=resume and end the turn. "
+    "Kairos resumes you in the same thread with the results so you can run the next stage."
+)
+
+RESEARCH_HANDOFF = (
+    "Use content_studio_research_topics with channel_id and public subject keywords. You do not need a web search "
+    "connector. If recent videos are off-topic or unhelpful, try source=reference and save a documented evergreen "
+    "candidate with its real source and evidence date. Label it evergreen. A single view count is an observation, "
+    "not growth. If both sources are unavailable, use unused saved candidates or defer that channel."
+)
+AUTONOMOUS_CYCLE = (
+    "Resolve routine production blockers within the team. Ask the assigned bot to fix a rejected or failed draft once, "
+    "then resume from the last saved step. If no safe next step is available, defer that item, continue other available work, "
+    "and include its ID and reason in the update. Do not ask the person to research, troubleshoot, or make routine creative decisions. "
+    "With hands-off posting on, the Producer reviews submitted long-video plans with content_studio_approve_plan and "
+    "approves ready posts with content_studio_approve_post. Use only a channel's existing posting connection."
 )
 
 
@@ -33,9 +66,21 @@ def authoring_guidance(bot_id):
     """Supply current Studio behavior to imported bots with older standing instructions."""
     from . import db_path, studio
 
-    if bot_id and Path(db_path()).is_file() and role_of(studio, bot_id) in ("script_writer", "editor", "evaluator"):
-        return "Current Content Studio workflow for episode casts (supersedes older default-cast instructions). " + EPISODE_CAST
-    return ""
+    role = role_of(studio, bot_id) if bot_id and Path(db_path()).is_file() else None
+    if not role:
+        return ""
+    cast = (" Current Content Studio workflow for episode casts (supersedes older default-cast instructions). " + EPISODE_CAST
+            if role in ("script_writer", "editor", "evaluator") else "")
+    render = " " + RENDER_HANDOFF if role == "editor" else ""
+    research = " " + RESEARCH_HANDOFF if role == "researcher" else ""   # its tool is the Researcher's alone
+    delegation = " " + PRODUCER_HANDOFF if role == "producer" else ""
+    return ("Current Content Studio workflow supersedes older handoff, research and routine escalation instructions. "
+            + COMPACT_HANDOFF + " " + AUTONOMOUS_CYCLE + cast + render + research + delegation)
+
+
+def is_producer(bot_id):
+    from . import db_path, studio
+    return bool(bot_id and Path(db_path()).is_file() and role_of(studio, bot_id) == "producer")
 
 
 def roles(store):
@@ -44,6 +89,18 @@ def roles(store):
 
 def role_of(store, bot_id):
     return roles(store).get(bot_id)
+
+
+DEFER_WITHOUT_PROMPT = "This unattended Content Studio run cannot wait for approval. Continue with permitted work and record any blocker."
+
+
+def without_prompts(bot_id, unattended):
+    from . import db_path, studio
+
+    if not bot_id or not unattended or not Path(db_path()).is_file():
+        return False
+    settings = studio.settings()
+    return bool(settings["hands_off"] and bot_id in settings["team_roles"])
 
 
 def bots_with(store, role):

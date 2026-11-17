@@ -73,17 +73,14 @@ def _deliver(task: dict, output: str) -> Optional[str]:
     return outbox.enqueue(key, channel_id, f"**{task['name']}**\n{output}", label=task["name"])
 
 
-def _task_brain(task: dict):
-    """The brain a task or card runs on: the model endpoint it names, or
-    Claude through the CLI when it names none (every task's behaviour before
-    endpoint_id existed). Detached from any chat, and never admin, same as
-    task runs always were. An agent's work runs on the agent's model, with
-    its tools and its inbox as the permission surface."""
+def _task_brain(task: dict, *, session_id: Optional[str] = None):
+    """Build a non-admin task brain, optionally attached to its own unattended thread.
+    Tasks without an endpoint use Claude through the CLI."""
     agent = agent_service.get(task.get("agent_id"))
     endpoint_id = agent["endpoint_id"] if agent else task.get("endpoint_id")
     if not endpoint_id:
         if agent:
-            return Brain(agent_id=agent["id"], integration_ids=agent.get("integration_ids"))
+            return Brain(session_id=session_id, agent_id=agent["id"], integration_ids=agent.get("integration_ids"))
         return Brain()
     from core import model_endpoints
     from services.chat_service import _build_brain
@@ -91,7 +88,7 @@ def _task_brain(task: dict):
     if endpoint is None:
         where = f"{agent['name']}'s page" if agent else "Tasks"
         raise ValueError(f"the model this runs on has been removed; pick another on {where}")
-    return _build_brain(endpoint, session_id=None, is_admin=False, agent_id=agent["id"] if agent else None)
+    return _build_brain(endpoint, session_id=session_id, is_admin=False, agent_id=agent["id"] if agent else None)
 
 
 def task_endpoint_id(task: dict) -> Optional[str]:
@@ -116,8 +113,8 @@ async def complete(brain, prompt: str, task: dict, surface: str) -> str:
     that was stopped or failed still counts what it used (2026-10-06)."""
     endpoint_id = task_endpoint_id(task)
     tally = runs.Tally()
-    context = runs.RunContext(surface, endpoint_id=endpoint_id, task_id=task.get("id"), agent_id=task.get("agent_id"),
-                              model=getattr(brain, "model", None))
+    context = runs.RunContext(surface, session_id=getattr(brain, "session_id", None), endpoint_id=endpoint_id,
+                              task_id=task.get("id"), agent_id=task.get("agent_id"), model=getattr(brain, "model", None))
     # The task's run record names this run, so its history opens the run's
     # timeline (roadmap phase 8).
     task_service.note_run(task.get("id"), context.run_id)
@@ -317,11 +314,16 @@ async def _run_card(card: dict) -> None:
         async with file_checkpoints.around_turn(f"card:{card['id']}", bot=bool(card.get("agent_id"))):
             output = await complete(brain, prompt, card, "card")
         task_service.finish_card(card["id"], output)
-        events.emit("card.review", f"{card['name']} is ready for review", task_id=card["id"])
-        if agent:
-            agent_service.notify_review(agent["id"], card)
-        from services.agent_handoff import finished
-        finished(card, output)
+        from services.agent_handoff import delegated_by_bot, finished
+        if delegated_by_bot(card):
+            # A teammate's work for another bot goes back to that bot, not to the person's review (autonomous
+            # Content team, 2026-11-17): the requesting bot reads the result in its thread and carries on.
+            finished(card, output)
+        else:
+            events.emit("card.review", f"{card['name']} is ready for review", task_id=card["id"])
+            if agent:
+                agent_service.notify_review(agent["id"], card)
+            finished(card, output)
         logger.info("card '%s' (%s) finished; waiting for review", card["name"], card["id"])
     except Exception as e:
         failed = task_service.fail_card(card["id"], str(e) or type(e).__name__)

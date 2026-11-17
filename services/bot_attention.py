@@ -193,6 +193,9 @@ def inbox(user):
             continue
         if card.get("status") not in ("review", "done") or (card.get("updated_at") or card.get("created_at") or 0) < cutoff:
             continue
+        from services.agent_handoff import delegated_by_bot
+        if delegated_by_bot(card):                # a teammate's result for another bot, not the person's to review
+            continue
         rows.append(_row(user, "review:" + card["id"], "review", card, agent,
                          actions=["approve", "reply", "open"], open=card.get("status") == "review", sessions=by_agent))
     for session in mine:

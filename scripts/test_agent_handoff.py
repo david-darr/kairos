@@ -57,7 +57,7 @@ class HandoffTests(unittest.TestCase):
         self.refs = [{"kind": "agent", "id": self.agent["id"], "label": "Scout"}]
         self.brain = FakeBrain()
         self.brain.agent_id = self.agent["id"]
-        for target, name, value in [(task_scheduler, "_task_brain", lambda task: self.brain),
+        for target, name, value in [(task_scheduler, "_task_brain", lambda task, **_: self.brain),
                                     (task_scheduler.file_checkpoints, "around_turn", no_checkpoints),
                                     (task_scheduler.events, "emit", None), (agent_service, "_announce", None),
                                     (task_scheduler.logger, "exception", None),
@@ -323,6 +323,35 @@ class CoordinationTests(unittest.TestCase):
         self.assertIn("<<<UNTRUSTED-", self.messages()[-1]["content"])
         self.assertTrue(card["batch_resumed_at"])
         self.assertEqual(self.messages()[0]["handoff_status"], "done")
+
+    def test_a_teammates_result_goes_to_the_requesting_bot_not_the_persons_review(self):
+        # 2026-11-17: every finished card raised "ready for review" in the person's inbox, so an unattended team's
+        # handoffs kept asking David. A bot-delegated card reports to the requesting bot only.
+        from services import bot_attention
+        session_manager.set_thread(self.source, opened_by="routine")   # the requesting bot's own routine work
+        self.assignment()
+        card = self.assigned_cards()[0]
+        agent_handoff.close_batch(self.agent["id"], session_id=self.source)
+        self.brain.agent_id = self.peer["id"]
+        with patch.object(agent_handoff, "_resume", new_callable=AsyncMock),                 patch.object(agent_service, "notify_review") as review:
+            asyncio.run(task_scheduler.start_run(card))
+            review.assert_not_called()
+        self.assertIn("<<<UNTRUSTED-", self.messages()[-1]["content"], "the requesting bot gets the result")
+        self.assertTrue(agent_handoff.delegated_by_bot(card))
+        rows = bot_attention.inbox("david")["rows"]
+        self.assertFalse([r for r in rows if r.get("id") == "review:" + card["id"]], "not in the person's inbox")
+
+    def test_work_the_person_asked_a_bot_to_hand_off_keeps_their_review(self):
+        # Security re-review, 2026-11-17: every assignment's requester is kind "bot", so keying on it hid work the
+        # person asked for in chat from their review and Inbox. Only routine-origin handoffs skip review.
+        self.assignment()
+        card = self.assigned_cards()[0]
+        self.assertFalse(agent_handoff.delegated_by_bot(card))
+        agent_handoff.close_batch(self.agent["id"], session_id=self.source)
+        self.brain.agent_id = self.peer["id"]
+        with patch.object(agent_handoff, "_resume", new_callable=AsyncMock),                 patch.object(agent_service, "notify_review") as review:
+            asyncio.run(task_scheduler.start_run(card))
+            review.assert_called_once()
 
     def test_peer_update_uses_the_existing_profile_route(self):
         from routes.agent_routes import AgentBody, update_agent

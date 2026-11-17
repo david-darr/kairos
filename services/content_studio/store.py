@@ -862,14 +862,20 @@ class Store:
         return approved
 
     def link_video(self, post_id, video_id):
-        """The Studio video a long post is made as (its plan goes to the person before it renders)."""
+        """Bind a draft to the Studio video the Editor is making."""
         post = self.get_post(post_id)
         if post["state"] != "drafted":
             raise conflict(f"a {post['state']} post's video cannot change")
         if not isinstance(video_id, str) or not re.fullmatch(r"[a-f0-9]{12}", video_id):
             raise StudioError("video_id is a Studio video's 12-character id")
-        self._update("posts", post_id, video_id=video_id)
-        return self.get_post(post_id)
+        self._write("UPDATE posts SET video_id = ? WHERE id = ? AND state = 'drafted'", (video_id, post_id))
+        linked = self.get_post(post_id)
+        if linked["video_id"] != video_id:
+            raise conflict("the draft changed while linking its Studio video")
+        return linked
+
+    def draft_for_video(self, video_id):
+        return self._row("SELECT * FROM posts WHERE video_id = ? AND state = 'drafted' ORDER BY id DESC LIMIT 1", (video_id,))
 
     def reject(self, post_id, reason="", now=None):
         now = time.time() if now is None else now

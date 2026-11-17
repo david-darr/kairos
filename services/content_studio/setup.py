@@ -115,13 +115,13 @@ def _cycle_prompt(channel):
             "render and draft the post (content_studio_record_render), then queue the post in the approval queue with "
             "content_studio_submit_post and tell me it is waiting (with hands-off posting on, approve it yourself with "
             "content_studio_approve_post instead; Kairos posts it). Do not publish anything yourself. Run "
-            "content_studio_watch and check spend against the cap.")
+            "content_studio_watch and check spend against the cap. " + team.COMPACT_HANDOFF + " " + team.AUTONOMOUS_CYCLE)
 
 
 async def run_cycle(store, user, channel_id):
     """Run one cycle now for one channel: the Producer's one-off routine (made the first time, paused, never due on its
-    own) gets this channel's instructions and runs once. It goes through the bots' routines and tools like the daily
-    cycle, so every post still lands in Approvals and waits for the person."""
+    own) gets this channel's instructions and runs once through the same delegation and approval flow as the daily
+    cycle."""
     from services import bot_routines
     from services.bot_routines import RoutineError
     channel = store.get_channel(channel_id)

@@ -132,8 +132,10 @@ def assign(requesting_id: str, target: str, work: str, session_id: str | None = 
             agent_service.make_agent_chat(session_id, source, attended=False)
             origin["coordination_thread_id"] = session_id
             task_service._save_tasks()
-    if (session_manager.get_session(session_id) or {}).get("agent_id") != requesting_id:
+    requesting_thread = session_manager.get_session(session_id) or {}
+    if requesting_thread.get("agent_id") != requesting_id:
         return "Assignment refused: the requesting thread does not belong to this bot."
+    from_routine = (requesting_thread.get("thread") or {}).get("opened_by") == "routine"
     # The work is output from another model, perhaps copied from the web.
     # Keep it inside an untrusted fence in the assignee's actual prompt.
     framed = bot_peers.provenance(source, work.strip(), kind="Delegated by")
@@ -151,7 +153,7 @@ def assign(requesting_id: str, target: str, work: str, session_id: str | None = 
         node = assignments.admit(admission_request, peer["id"], work.strip(),
             parent_id=(origin or {}).get("assignment_id"), mode=mode, reply=reply,
             destination="standing_thread" if thread == "standing" or mode == "notify" else "work_thread",
-            origin="room" if room_id else "routine" if origin else "person", title=title,
+            origin="room" if room_id else "routine" if origin or from_routine else "person", title=title,
             reason=reason, done_when=done_when, rework=rework, approved=approved,
             room_lane=bool(room_id and any(n["requester"].get("room_id") == room_id and
                            n["status"] not in assignments.TERMINAL for n in assignments.tree())))
@@ -255,6 +257,16 @@ def mark_waiting(card_id: str, note: str = "") -> None:
                 {"handoff_status": "needs_you", "note": note[:300]})
 
 
+def delegated_by_bot(card: dict) -> bool:
+    """A card another bot handed to this bot as part of its own routine or card work: its result goes back to the
+    requester, not to the person's review. Work the person asked a bot for in chat (origin "person") and a room's
+    work (not posted back) keep the person's review (security re-review, 2026-11-17)."""
+    if (requester(card) or {}).get("kind") != "bot" or not card.get("assignment_id"):
+        return False
+    from core import bot_assignments
+    return (bot_assignments.get(card["assignment_id"]) or {}).get("origin") == "routine"
+
+
 def route_for_card(card: dict) -> dict | None:
     """Where a delegated card's run asks the person (core/bot_policy.py routing_asks): the teammate's work thread,
     owned by the person who owns the delegating thread. None for a card nobody delegated."""
@@ -319,8 +331,8 @@ def question_resolved(item: dict) -> None:
         sync_card(card)
 
 
-def close_batch(agent_id: str, *, session_id: str | None = None, source_card_id: str | None = None) -> None:
-    """Called when the asking turn exits; later cards cannot join its batch."""
+def close_batch(agent_id: str, *, session_id: str | None = None, source_card_id: str | None = None) -> bool:
+    """Close any open batch for this turn and return whether one was closed."""
     now = time.time()
     changed = False
     for card in task_service.list_tasks():
@@ -334,6 +346,7 @@ def close_batch(agent_id: str, *, session_id: str | None = None, source_card_id:
     if changed:
         task_service._save_tasks()
         schedule_wake()
+    return changed
 
 
 def _groups() -> dict[str, list[dict]]:
@@ -452,9 +465,11 @@ async def _resume_default_model(req: dict, prompt: str, agent: dict) -> None:
     """A background bot can use default Claude without a configured chat model."""
     from core.task_scheduler import _task_brain, complete
     source_id = req.get("source_card_id")
-    brain = _task_brain({"id": source_id, "agent_id": agent["id"]})
     session_id = req["session_id"]
+    brain = _task_brain({"id": source_id, "agent_id": agent["id"]}, session_id=session_id)
     session_manager.append_message(session_id, "user", prompt)
+    from services.chat_service import _prime_with_history
+    prompt = _prime_with_history(session_id, True, {"kind": "claude_cli"}, prompt, brain)
     current = {"agent_id": agent["id"], "card_id": source_id, "task_id": None,
                "raised": [], "active": True}
     token = agent_service._current.set(current)

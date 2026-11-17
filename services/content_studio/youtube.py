@@ -610,7 +610,7 @@ async def _metrics(ident, owner_id, items, now):
 def _count(value):
     try:
         return max(0, int(round(float(value))))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -782,3 +782,60 @@ async def trending(region="US", category_id=None, count=20, now=None):
                      "source": f"https://www.youtube.com/watch?v={item['id']}", "read_on": read_on})
     return {"region": region, "category_id": category_id, "read_on": read_on,
             "source": f"YouTube Data API most-popular chart, {region}, read {read_on}", "videos": rows}
+
+
+TOPIC_SEARCHES_PER_DAY = 25   # about 2,500 of YouTube's default 10,000 daily quota units; publishing keeps the rest
+
+
+def _search_count_path():
+    import os
+    return os.path.join(accounts.account_dir(), "content_studio", "topic_searches.json")
+
+
+def _take_topic_search(now):
+    """Count one search against today's share. The quota belongs to the Google project every channel shares, so the
+    share is per account and UTC day, and it is saved so a restart does not reset it (security re-review, 2026-11-17)."""
+    day = datetime.fromtimestamp(now, timezone.utc).date().isoformat()
+    path = _search_count_path()
+    try:
+        saved = read_json(path, {})
+    except Exception:
+        saved = {}
+    used = saved.get(day) if isinstance(saved, dict) and isinstance(saved.get(day), int) else 0
+    if used >= TOPIC_SEARCHES_PER_DAY:
+        return False
+    write_json_atomic(path, {day: used + 1})   # only today's count is kept
+    return True
+
+
+async def topic_search(channel_id, query, now):
+    """Look for recent videos in one niche and read their observed counts in a batch."""
+    ident = connected_links("analytics").get(channel_id)
+    if not ident:
+        return []
+    if not _take_topic_search(now):
+        return []   # today's share of the quota is used; topic research falls back to reference search
+    after = datetime.fromtimestamp(now - 30 * DAY, timezone.utc).isoformat(timespec="seconds")
+    data = await _call(ident, "youtube", "/search", {
+        "part": "id", "type": "video", "order": "viewCount", "q": query, "maxResults": 8,
+        "publishedAfter": after, "safeSearch": "moderate",
+    })
+    items = data.get("items") if isinstance(data, dict) and isinstance(data.get("items"), list) else []
+    ids = [row["id"].get("videoId") for row in items if isinstance(row, dict) and isinstance(row.get("id"), dict)]
+    ids = [key for key in ids if isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9_-]{11}", key)]
+    if not ids:
+        return []
+    data = await _call(ident, "youtube", "/videos", {"part": "snippet,statistics", "id": ",".join(ids)})
+    out = []
+    for row in (data.get("items") if isinstance(data, dict) and isinstance(data.get("items"), list) else []):
+        if not isinstance(row, dict):
+            continue
+        key = row.get("id", "")
+        snippet = row.get("snippet") if isinstance(row.get("snippet"), dict) else {}
+        stats = row.get("statistics") if isinstance(row.get("statistics"), dict) else {}
+        published = snippet.get("publishedAt")
+        if key in ids and isinstance(snippet.get("title"), str) and snippet["title"]:
+            out.append({"title": snippet["title"][:200], "source": f"https://www.youtube.com/watch?v={key}",
+                        "kind": "recent_youtube", "published_at": published[:40] if isinstance(published, str) else None,
+                        "views": _count(stats["viewCount"]) if "viewCount" in stats else None, "evidence_date": now})
+    return out

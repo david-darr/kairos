@@ -10,7 +10,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bots_routine_test_support as support  # noqa: E402,F401
@@ -206,6 +206,67 @@ class RunsThroughTheScheduler(RoutineCase):
         roles = [m["role"] for m in session["messages"]]
         self.assertEqual(roles, ["user", "assistant"])
         self.assertIn('[Scheduled routine "Brief" - do this now:]', session["messages"][0]["content"])
+
+    async def test_content_producer_delegates_from_a_routine_and_resumes_in_its_thread(self):
+        from core import bot_assignments, runs
+        from core.codex_app_turn import Broker
+        from core.tool_search import CALL
+        from services import agent_handoff, bot_departments, chat_service
+        from services.content_studio import setup, studio
+
+        producer = self.bot["id"]
+        researcher = self.make_bot("Studio Researcher")["id"]
+        department = bot_departments.create("Routine Content Team", [producer, researcher], "local")
+        self.addCleanup(bot_departments.delete, department["id"], "local")
+        settings = studio.settings()
+        self.addCleanup(studio.update_settings, hands_off=settings["hands_off"], team_roles=settings["team_roles"])
+        studio.update_settings(hands_off=True, team_roles={producer: "producer", researcher: "researcher"})
+
+        class ProducerBrain(FakeBrain):
+            is_admin = False
+            read_only = False
+            model = "test"
+            integration_ids = []
+            agent_id = producer
+
+            def __init__(self, session_id):
+                self.session_id = session_id
+
+            async def events(self, prompt, stream=True):
+                reply = await Broker(self).call(CALL, {
+                    "name": "coordinate_bots", "arguments": {
+                        "bot_ids": [researcher], "message": "Find a sourced topic", "reply": "resume",
+                    },
+                })
+                if not reply.startswith("Assigned to Studio Researcher"):
+                    raise AssertionError(reply)
+                yield runs.text("NO_UPDATE")
+                yield runs.result(True)
+
+        niche = studio.create_niche("Routine test")
+        channel = studio.create_channel(niche["id"], "youtube", "@routinetest")
+        with patch.object(agent_handoff, "schedule_wake"), patch.object(
+                task_scheduler, "_task_brain", lambda task, *, session_id=None: ProducerBrain(session_id)):
+            started = await setup.run_cycle(studio, "local", channel["id"])
+            self.assertTrue(started["started"])
+            await self.settle(task_id=started["routine_id"])
+            execution = self.runs_of(started["routine_id"])[0]
+            thread_id = execution["execution_thread_id"]
+            self.assertTrue(thread_id)
+            self.assertEqual(session_manager.get_session(thread_id)["agent_id"], producer)
+            card, = [item for item in task_service.list_tasks() if item.get("agent_id") == researcher]
+            self.assertEqual(card["requester"]["session_id"], thread_id)
+            self.assertTrue(card.get("batch_closed_at"))
+            self.assertEqual(bot_assignments.get(card["assignment_id"])["origin"], "routine")
+            task_service.finish_card(card["id"], "Saved candidate 42.")
+            agent_handoff.finished(card, "Saved candidate 42.")
+            with patch.object(chat_service, "send_message", new_callable=AsyncMock) as send:
+                await agent_handoff.wake_batches()
+                send.assert_awaited_once()
+                self.assertEqual(send.call_args.args[0], thread_id)
+                self.assertIn("Saved candidate 42.", send.call_args.args[1])
+                self.assertFalse(send.call_args.kwargs["is_admin"])
+                self.assertTrue(card.get("batch_resumed_at"))
 
     async def test_the_run_knows_it_is_unattended_and_its_owner_comes_from_the_task(self):
         task = self.routine("Context", access="read-and-draft")

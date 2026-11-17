@@ -1066,6 +1066,31 @@ class YouTubeContentSetup(YouTubeAnalytics):
 
 
 class Helpers(unittest.TestCase):
+    def test_topic_search_keeps_to_its_daily_share_and_skips_malformed_rows(self):
+        # Security review, 2026-11-17: an unbounded search loop could spend the channel's whole YouTube quota.
+        calls = []
+
+        async def fake_call(_ident, _service, path, params):
+            calls.append(path)
+            if path == "/search":
+                return {"items": [{"id": {"videoId": "dQw4w9WgXcQ"}}, {"id": "not-a-dict"}, "junk", {"id": {"videoId": 7}}]}
+            return {"items": [{"id": "dQw4w9WgXcQ", "snippet": {"title": "Kept"}, "statistics": {"viewCount": "12"}},
+                              {"id": "dQw4w9WgXcQ", "snippet": "junk"}, None]}
+        now = 1_800_000_000
+        tmp = tempfile.mkdtemp()
+        with patch.object(youtube, "connected_links", return_value={"chan": "ident", "other": "ident"}),                 patch.object(youtube, "_call", side_effect=fake_call),                 patch.object(youtube, "_search_count_path", return_value=os.path.join(tmp, "searches.json")):
+            first = asyncio.run(youtube.topic_search("chan", "space", now))
+            self.assertEqual([row["title"] for row in first], ["Kept"])
+            self.assertEqual(first[0]["views"], 12)
+            for _ in range(youtube.TOPIC_SEARCHES_PER_DAY - 1):
+                asyncio.run(youtube.topic_search("chan", "space", now))
+            searched = calls.count("/search")
+            self.assertEqual(asyncio.run(youtube.topic_search("chan", "space", now)), [])
+            self.assertEqual(asyncio.run(youtube.topic_search("other", "space", now)), [], "channels share one quota")
+            self.assertEqual(calls.count("/search"), searched, "past the daily share, no call is made")
+            asyncio.run(youtube.topic_search("chan", "space", now + 86_400))
+            self.assertEqual(calls.count("/search"), searched + 1, "a new UTC day starts a new share")
+
     def test_video_ids(self):
         v = youtube.video_id
         for url in ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://m.youtube.com/watch?feature=x&v=dQw4w9WgXcQ",
