@@ -132,11 +132,14 @@ export async function render(container) {
   // move or reflow can never replay it.
   function arrive(node, index) {
     node.classList.add("rd-arrive"); node.style.setProperty("--i", String(index));
-    node.addEventListener("animationend", (event) => {
+    const settle = (event) => {
       if (event.target !== node) return;
       node.classList.remove("rd-arrive"); node.style.removeProperty("--i");
-    });
+    };
+    node.addEventListener("animationend", settle); node.addEventListener("animationcancel", settle);
   }
+  // A node that leaves the list mid-entrance is marked arrived, so it never replays later.
+  function settleNode(node) { node.classList.remove("rd-arrive"); node.style.removeProperty("--i"); }
   // Put `nodes` in order inside `parent` touching only what is out of place, so focused or
   // mid-animation nodes are never pulled out and put back.
   function placeInOrder(parent, nodes) {
@@ -150,13 +153,19 @@ export async function render(container) {
   function snapshotFocus(host) {
     const node = document.activeElement;
     if (!node || !host.contains(node)) return null;
-    return { tag: node.tagName, text: (node.textContent || "").trim(), label: node.getAttribute("aria-label"), cls: node.className };
+    const snap = { tag: node.tagName, text: (node.textContent || "").trim(), label: node.getAttribute("aria-label"), cls: node.className };
+    // Repeated buttons ("Open source" on each evidence card) are told apart by their place among equals.
+    snap.nth = sameAs(host, snap).indexOf(node);
+    return snap;
+  }
+  function sameAs(host, snap) {
+    return [...host.querySelectorAll(snap.tag)].filter((n) => n.getAttribute("aria-label") === snap.label
+      && (n.textContent || "").trim() === snap.text && n.className === snap.cls);
   }
   function restoreFocus(host, snap) {
     if (!snap) return;
-    const nodes = [...host.querySelectorAll(snap.tag)];
-    const same = (n) => n.getAttribute("aria-label") === snap.label && (n.textContent || "").trim() === snap.text;
-    (nodes.find((n) => same(n) && n.className === snap.cls) || nodes.find(same))?.focus({ preventScroll: true });
+    const found = sameAs(host, snap);
+    found[Math.min(Math.max(snap.nth, 0), found.length - 1)]?.focus({ preventScroll: true });
   }
 
   function statCounts() {
@@ -178,7 +187,12 @@ export async function render(container) {
     if (selected?.id) selected = data.tasks.find((t) => t.id === selected.id) || null;
     if (!poll) editing = false;
     const changed = previousTasks !== JSON.stringify([data.tasks, data.sources, data.runs, data.scanning]);
-    if (!poll || (changed && !editing && !content.contains(document.activeElement) && !content.querySelector('.crm-chat'))) draw();
+    // In Follow-ups the in-place sync keeps focus, so a poll always syncs the card and the filters
+    // (a typed-in field, `editing`, and an open chat are the only things it waits for). Elsewhere a
+    // redraw still waits until focus is outside the content. A task deleted elsewhere closes its card.
+    const inTasks = mode === "tasks" && !!ui, chatOpen = !!content.querySelector('.crm-chat');
+    const cardGone = inTasks && !selected && ui.detail.isConnected;
+    if (!poll || (changed && (cardGone || (!editing && !chatOpen && (inTasks || !content.contains(document.activeElement)))))) draw();
     else {
       scanButton.textContent = data.scanning ? "Scanning…" : "Scan now";
       scanButton.disabled = data.scanning || !data.settings.endpoint_id || !data.sources.some((s) => s.enabled);
@@ -186,6 +200,7 @@ export async function render(container) {
       scanButton.setAttribute("aria-busy", String(data.scanning));
       if (changed) {
         refreshList();
+        if (inTasks) syncFilters();
         if (selected?.id) refreshDetailStatus(selected);
         const counts = statCounts();
         content.querySelectorAll('.crm-stat strong').forEach((node, index) => { node.textContent = String(counts[index]); });
@@ -206,6 +221,7 @@ export async function render(container) {
 
   function draw() {
     syncTabs();
+    if (!data) return;   // a section tab clicked before the first load, or after a failed one
     scanButton.hidden = !data.can_connect;
     scanButton.textContent = data.scanning ? "Scanning…" : "Scan now";
     scanButton.setAttribute("aria-busy", String(data.scanning));
@@ -355,6 +371,7 @@ export async function render(container) {
       finally { row.busy = false; row.check.removeAttribute("aria-busy"); }
     });
     row.check.addEventListener("animationend", () => row.check.classList.remove("pop"));
+    row.check.addEventListener("animationcancel", () => row.check.classList.remove("pop"));
     return row;
   }
   function updateRow(row, task, isSelected) {
@@ -363,10 +380,12 @@ export async function render(container) {
     row.node.classList.toggle("closed", isClosed); row.node.classList.toggle("selected", isSelected);
     row.main.classList.toggle("selected", isSelected);
     // The check pops only when a tick is ticked now, never when a done row first appears.
-    if (done && !row.check.classList.contains("on") && row.built) row.check.classList.add("pop");
+    if (done && !row.check.classList.contains("on") && row.node.isConnected) row.check.classList.add("pop");
     row.check.classList.toggle("on", done);
     row.check.setAttribute("aria-label", isClosed ? `Reopen ${task.title}` : `Mark ${task.title} complete`);
-    const sig = JSON.stringify([task.title, task.contact, task.project, task.due_date, task.status, task.priority, !!task.proposal]);
+    // The signature includes the clock-dependent labels, so "Due soon" becomes "Overdue" on its own.
+    const sig = JSON.stringify([task.title, task.contact, task.project, task.due_date, task.status, task.priority, !!task.proposal,
+      statusOf(task)[0], !!overdue(task), dueShort(task.due_date)]);
     if (sig !== row.sig) {
       row.sig = sig;
       row.title.textContent = task.title;
@@ -376,7 +395,6 @@ export async function render(container) {
       row.status.replaceChildren(pill(task), ...(task.priority === "urgent" || task.priority === "high"
         ? [el("span", { class: "crm-flag " + task.priority, title: cap(task.priority) + " priority", text: cap(task.priority) })] : []));
     }
-    row.built = true;
   }
 
   function syncList() {
@@ -386,7 +404,12 @@ export async function render(container) {
     // Keyboard focus stays where it was, even when its row leaves (a ticked row in "All open").
     const active = document.activeElement;
     const focused = [...ui.rows.entries()].find(([, row]) => row.node.contains(active));
-    const focusIndex = focused ? items.findIndex((t) => t.id === focused[0]) : -1;
+    // Where focus goes if its row leaves: the next row that stays, else the one before, by the old order.
+    const idByNode = new Map([...ui.rows.entries()].map(([id, row]) => [row.node, id]));
+    const oldIds = [...ui.list.children].map((n) => idByNode.get(n)).filter(Boolean);
+    const stays = new Set(items.map((t) => t.id));
+    const from = focused ? oldIds.indexOf(focused[0]) : -1;
+    const heir = focused ? (oldIds.slice(from + 1).find((id) => stays.has(id)) ?? oldIds.slice(0, from).reverse().find((id) => stays.has(id))) : null;
     const focusKind = focused && focused[1].check === active ? "check" : "main";
     const nodes = [];
     if (contactFilter) {
@@ -415,9 +438,11 @@ export async function render(container) {
     }
     const live = new Set(data.tasks.map((t) => t.id));
     for (const id of [...ui.rows.keys()]) if (!live.has(id)) { ui.rows.delete(id); ui.seen.delete(id); }
+    const shown = new Set(nodes);
+    for (const row of ui.rows.values()) if (!shown.has(row.node)) { settleNode(row.node); row.check.classList.remove("pop"); }
     placeInOrder(ui.list, nodes);
     if (focused && !ui.list.contains(document.activeElement)) {
-      const target = ui.rows.get(items[Math.min(Math.max(focusIndex, 0), items.length - 1)]?.id);
+      const target = heir != null ? ui.rows.get(heir) : null;
       (target ? target[focusKind] : ui.search).focus({ preventScroll: true });
     }
   }
@@ -434,6 +459,8 @@ export async function render(container) {
     const sig = JSON.stringify([selected, editMode, agents.length, data.can_connect]);
     const isNewCard = shownDetailKey !== want || !ui.detail.isConnected;
     if (!isNewCard && sig === ui.detailSig) return;
+    // Only the field being typed in is left alone; the rest catches up on the next change.
+    if (!isNewCard && ui.detail.contains(document.activeElement) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
     const scroll = ui.detail.scrollTop, focus = isNewCard ? null : snapshotFocus(ui.detail);
     if (!ui.detail.isConnected) { ui.layout.append(ui.detail); ui.layout.classList.remove("crm-layout-single"); }
     closeChat(); closeChat = () => {}; refreshDetailStatus = () => {};
@@ -869,7 +896,7 @@ export async function render(container) {
           await api(BASE + "/sources", { method: "POST", body: JSON.stringify({ kind, connection_id, folder: kind === "email" ? folder.value : "INBOX",
             conversations: scope.value.split(",").map((v) => v.trim()).filter(Boolean) }) });
           await load(); toast("Source added", "success");
-        }, "primary"), el("p", { class: "meta", text: "Connect accounts through Email or Settings > Channels, or add a document to Library, then select it here." })]));
+        }), el("p", { class: "meta", text: "Connect accounts through Email or Settings > Channels, or add a document to Library, then select it here." })]));
     } else content.append(el("p", { class: "meta", text: "An administrator manages shared connection access. You can still create and manage your own follow-ups." }));
     for (const source of data.sources) {
       content.append(el("div", { class: "glass card crm-source" }, [el("div", {}, [el("strong", { text: source.label }),
@@ -890,7 +917,9 @@ export async function render(container) {
         r.error && el("p", { class: "crm-review", text: r.error })]))]));
   }
 
+  // Labels that depend on the time of day (Due soon, Overdue, Today) refresh once a minute.
+  const clock = setInterval(() => { if (!disposed && data && mode === "tasks" && ui) syncTasks(); }, 60000);
   try { await load(); }
   catch (error) { content.replaceChildren(el("p", { class: "crm-review", text: "Could not load CRM: " + error.message }), button("Retry", load)); }
-  return () => { disposed = true; clearTimeout(pollTimer); closeSource?.(); closeChat(); };
+  return () => { disposed = true; clearTimeout(pollTimer); clearInterval(clock); closeSource?.(); closeChat(); };
 }
