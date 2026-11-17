@@ -574,7 +574,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
         const rows = [];
         for (const n of cards) { const r = n.getBoundingClientRect(); let row = rows.find(x => Math.abs(x[0].top - r.top) <= 2); if (!row) rows.push(row = []); row.push(Object.assign(r, { col: n.classList.contains('hm-col') })); }
         // The two columns share a top but may differ in height; every other row shares both edges.
-        const packed = rows.every(row => Math.abs(Math.min(...row.map(r => r.left)) - bounds.left) <= 2 && Math.abs(Math.max(...row.map(r => r.right)) - bounds.right) <= 2 && (row.some(r => r.col) || row.every(r => Math.abs(r.bottom - row[0].bottom) <= 2)));
+        const packed = rows.some(row => Math.abs(Math.max(...row.map(r => r.right)) - bounds.right) <= 2) && rows.every(row => Math.abs(Math.min(...row.map(r => r.left)) - bounds.left) <= 2 && (row.some(r => r.col) || row.every(r => Math.abs(r.bottom - row[0].bottom) <= 2)));
         const tall = [...document.querySelectorAll('.dashboard-row')].filter(n => n.getBoundingClientRect().height > 90).length;
         return { count: cards.length, wide, packed: label === 'phone' ? true : packed, tall, chats: document.querySelectorAll('[data-home-section=chats] .dashboard-row').length, doc: document.documentElement.scrollWidth <= innerWidth + 1 };
       })()`.replace('label', JSON.stringify(label)));

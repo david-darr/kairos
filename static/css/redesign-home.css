@@ -98,6 +98,18 @@
 @container (max-width: 759px) {
   .kairos-redesign .hm-home .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
 }
+/* Two columns and room: the side column runs down the right past the hero and This week, which stack under the
+   main column, so no empty band opens under the main column. The last row takes the spare height. */
+@container (min-width: 760px) {
+  .kairos-redesign .hm-home .dashboard-grid:not(.hm-no-side, .hm-no-main) { grid-template-rows: auto auto 1fr; }
+  .kairos-redesign .hm-home .dashboard-grid:not(.hm-no-side, .hm-no-main) > .hm-col-main { grid-column: 1; grid-row: 1; }
+  .kairos-redesign .hm-home .dashboard-grid:not(.hm-no-side, .hm-no-main) > .hm-col-side { grid-column: 2; grid-row: 1 / span 3; }
+  .kairos-redesign .hm-home .dashboard-grid:not(.hm-no-side, .hm-no-main) > .dashboard-hero { grid-column: 1; grid-row: 2; }
+  .kairos-redesign .hm-home .dashboard-grid:not(.hm-no-side, .hm-no-main) > .hm-week { grid-column: 1; grid-row: 3; }
+  .kairos-redesign .hm-home .dashboard-grid:not(.hm-no-side, .hm-no-main):not(:has(> .hm-week)) > .dashboard-hero { grid-row: 2 / span 2; }
+  /* This week runs wide here: short cells, not squares as wide as the page. */
+  .kairos-redesign .hm-home .hm-week .rd-dot { aspect-ratio: auto; height: 24px; }
+}
 /* Three columns when Home itself is 1500px wide: Needs you and Conversations side by side in the main column. */
 @container (min-width: 1500px) {
   .kairos-redesign .hm-home .hm-col-main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row dense; gap: 22px; align-items: start; }

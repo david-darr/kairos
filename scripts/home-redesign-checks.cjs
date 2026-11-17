@@ -51,7 +51,7 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
         if (!row) rows.push(row = []);
         row.push({top:r.top, bottom:r.bottom, left:r.left, right:r.right, col:node.classList.contains('hm-col'), width:r.width});
       }
-      const filled = rows.every(row => Math.abs(Math.min(...row.map(r=>r.left)) - bounds.left) <= 2 && Math.abs(Math.max(...row.map(r=>r.right)) - bounds.right) <= 2);
+      const filled = rows.every(row => Math.abs(Math.min(...row.map(r=>r.left)) - bounds.left) <= 2) && rows.some(row => Math.abs(Math.max(...row.map(r=>r.right)) - bounds.right) <= 2);
       const equal = rows.every(row => row.some(r => r.col) || row.every(r=>Math.abs(r.top-row[0].top)<=2 && Math.abs(r.bottom-row[0].bottom)<=2));
       const sideNode = grid.querySelector('.hm-col-side'), mainNode = grid.querySelector('.hm-col-main');
       const two = sideNode.getClientRects().length > 0 && mainNode.getClientRects().length > 0;
@@ -230,6 +230,24 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
           const lefts = [left('[data-home-section=needs]'), left('[data-home-section=chats]'), left('.hm-col-side')];
           return { lefts, columns: new Set(lefts.filter(v => v !== null)).size };
         })()`);
+        // The title sits at the same height as Calendar's at every desktop width (compared unscrolled), and the hero
+        // starts right under the taller of Needs you and Conversations (no empty band).
+        const titleTop = sel => js(`(() => { document.getElementById('view-content').scrollTop = 0; const n = document.querySelector(${JSON.stringify(sel)}); return Math.round(n.getBoundingClientRect().top); })()`);
+        const titleCheck = async w => {
+          const home = await titleTop('.hm-heading h1');
+          await navigate('calendar');
+          await waitFor("document.getElementById('view-content').dataset.view === 'calendar' && !!document.querySelector('#view-content h2')");
+          const cal = await titleTop('#view-content h2');
+          await navigate('home');
+          await waitFor("document.querySelectorAll('[data-home-section=needs] .hm-needrow').length === 3");
+          await delay(600); await settle();
+          assert.ok(Math.abs(home - cal) <= 6, `Home title top (${home}) matches Calendar (${cal}) at ${w}`);
+          return home;
+        };
+        const heroGap = () => js(`(() => {
+          const bottom = Math.max(...['needs', 'chats'].map(id => document.querySelector('[data-home-section=' + id + ']').getBoundingClientRect().bottom));
+          return Math.round(document.querySelector('.dashboard-grid > .dashboard-hero').getBoundingClientRect().top - bottom);
+        })()`);
         const sized = async (w, h) => { win.setContentSize(w, h); await delay(700); await settle(); };
         // Side padding: Home and Calendar read the same shared value, and Home has no centred cap.
         win.setContentSize(1920, 1080);
@@ -248,6 +266,9 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
         assert.equal(layoutShape.columns, 3, 'Three columns at 1920 (Needs you, Conversations, the side column): ' + JSON.stringify(layoutShape));
         assert.ok(layoutShape.lefts[0] < layoutShape.lefts[1] && layoutShape.lefts[1] < layoutShape.lefts[2], 'Needs you, then Conversations, then the side column, left to right');
         assert.ok(await js(`(() => { const a = document.querySelector('[data-home-section=needs] .dashboard-section-header').getBoundingClientRect(), b = document.querySelector('[data-home-section=chats] .dashboard-section-header').getBoundingClientRect(); return Math.abs(a.top - b.top) <= 2; })()`), 'Needs you and Conversations start on the same line');
+        assert.ok((await heroGap()) <= 40, 'The hero starts right under Needs you and Conversations at 1920, gap ' + await heroGap());
+        const top1920 = await titleCheck('1920');
+        await js("document.querySelector('.hm-heading')?.scrollIntoView({block:'start'})");
         await capture('desktop-home-1920');
         await navigate('calendar');
         await waitFor("document.getElementById('view-content').dataset.view === 'calendar'");
@@ -256,6 +277,8 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
         await waitFor("document.querySelectorAll('[data-home-section=needs] .hm-needrow').length === 3");
         // Two columns at 1440, one on a phone; a needs row is about 64px.
         await sized(1440, 900);
+        assert.equal(await titleCheck('1440'), top1920, 'Home title top is the same at 1440 and 1920');
+        assert.ok((await heroGap()) <= 40, 'The hero starts right under Needs you and Conversations at 1440, gap ' + await heroGap());
         layoutShape = await shape();
         assert.equal(layoutShape.columns, 2, 'Two columns at 1440: ' + JSON.stringify(layoutShape));
         assert.equal(layoutShape.lefts[0], layoutShape.lefts[1], 'Needs you sits above Conversations at 1440');
