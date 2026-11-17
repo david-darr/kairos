@@ -192,7 +192,10 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
     const c = getComputedStyle(document.querySelector('#sidebar')), root = getComputedStyle(document.documentElement);
     const l = s => s.match(/[0-9.]+/g).slice(0,3).map(Number).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
     // The glass colour is the derived sidebar shade; contrast is measured against it, for the text, the dim and the faint ink.
-    const bg = l(root.getPropertyValue('--sidebar-bg')), ratio = s => { const x = l(s); return (Math.max(bg,x)+.05)/(Math.min(bg,x)+.05); };
+    // The Color sidebar shows 62% of its shade over the base, so measure against that composite.
+    const P = t => t.match(/[0-9.]+/g).slice(0,3).map(Number), sb = P(root.getPropertyValue('--sidebar-bg')), base = P(root.getPropertyValue('--bg'));
+    const shown = sb.map((v, i) => .62 * v + .38 * base[i]);
+    const bg = l('rgb(' + shown.join(',') + ')'), ratio = s => { const x = l(s); return (Math.max(bg,x)+.05)/(Math.min(bg,x)+.05); };
     const dim = document.querySelector('#sidebar .rd-primary .nav-item'), faint = document.querySelector('#sidebar .nav-group-label');
     return Math.min(ratio(c.color), ratio(getComputedStyle(dim).color), ratio(getComputedStyle(faint).color));
   })()`);

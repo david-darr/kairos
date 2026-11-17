@@ -2570,4 +2570,3 @@ button.dashboard-row:hover { background: var(--surface-2); }
   .dashboard-wide { grid-column: auto; }
   .dashboard-stat { flex: 1 1 40%; }
 }
-.titlebar-browse.active { box-shadow: none; border-color: var(--accent); }

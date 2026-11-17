@@ -412,7 +412,7 @@ async function buildSidebar() {
   const shownApp = appMode === 'bots' ? 'kairos' : appMode;
   // With one app (Kairos only) the logo is plain, except in Bots, where it is the way back to Kairos Home.
   const menu = apps.length > 1 || appMode === 'bots';
-  const switcher = createSwitcher({ modes: apps, current: shownApp, pick: mode => switchMode(mode).then(() => { const back = () => { if (!document.activeElement || document.activeElement === document.body) document.getElementById('app-switcher')?.focus({ preventScroll: true }); }; back(); setTimeout(back, 300); }), menu });
+  const switcher = createSwitcher({ modes: apps, current: shownApp, pick: mode => switchMode(mode).then(() => { const back = () => { if (!document.activeElement || document.activeElement === document.body) document.querySelector('#titlebar-switcher, #app-switcher')?.focus({ preventScroll: true }); }; back(); setTimeout(back, 300); }), menu });
   brand.replaceChildren(switcher);
   // Browse draws its own sidebar and hides this one, so its title bar carries the same switcher.
   const titlebar = document.documentElement.classList.contains('electron-shell') && document.getElementById('titlebar');

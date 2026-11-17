@@ -288,17 +288,38 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   assert.ok(Math.abs(fly[0] - fly[1]) <= 16 && fly[2] >= 200, `the flyout hangs up from the card: ${fly}`);
   await press('Escape'); await delay(200);
   // Sidebar text in Color and Liquid glass looks reads at 4.5:1 on the sidebar, and the sidebar is glass.
-  const contrast = () => js(`(() => { const root = getComputedStyle(document.documentElement), L = s => s.match(/[0-9.]+/g).slice(0,3).map(Number).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
-    const bg = L(root.getPropertyValue('--sidebar-bg')), r = n => { const x = L(getComputedStyle(n).color); return (Math.max(bg,x)+.05)/(Math.min(bg,x)+.05); };
+  // The Color sidebar shows 62% of its shade over the base colour, so contrast is measured against that composite (sampled the same way).
+  const contrast = (look) => js(`(() => { const root = getComputedStyle(document.documentElement), P = s => s.match(/[0-9.]+/g).slice(0,3).map(Number), L = a => a.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((t,v,i)=>t+v*[.2126,.7152,.0722][i],0);
+    const sb = P(root.getPropertyValue('--sidebar-bg')), base = P(root.getPropertyValue('--bg')), shown = ${look.mode === 'color'} ? sb.map((v, i) => .62 * v + .38 * base[i]) : sb, bg = L(shown);
+    const r = n => { const x = L(P(getComputedStyle(n).color)); return (Math.max(bg,x)+.05)/(Math.min(bg,x)+.05); };
     return [r(document.querySelector('#sidebar .rd-primary .nav-item')), r(document.querySelector('#sidebar .nav-group-label')), r(document.querySelector('#sidebar .rd-chat-row')), getComputedStyle(document.getElementById('sidebar')).backdropFilter.includes('blur')]; })()`);
-  for (const look of [{ mode: 'color', color: '#a08070' }, { mode: 'color', color: '#6fa0a0' }, { mode: 'color', color: '#909090' }, { mode: 'glass' }]) {
-    await js(`import('/static/js/appearance.js').then(m => m.updateAppearance(${JSON.stringify(look)}))`); await delay(500);
-    const c = await contrast();
-    assert.ok(c[0] >= 4.5 && c[1] >= 4.5 && c[2] >= 4.5 && c[3], `${JSON.stringify(look)}: sidebar ink ${c.slice(0, 3).map(n => n.toFixed(2))} on a glass sidebar`);
+  for (const look of [{ mode: 'color', color: '#a08070' }, { mode: 'color', color: '#7f8fa0' }, { mode: 'color', color: '#c08060' }, { mode: 'color', color: '#6fa0a0' }, { mode: 'color', color: '#909090' }, { mode: 'glass' }]) {
+    await js(`import('/static/js/appearance.js').then(m => m.updateAppearance(${JSON.stringify(look)}))`); await delay(600);
+    const c = await contrast(look);
+    assert.ok(c[0] >= 4.5 && c[1] >= 4.5 && c[2] >= 4.5 && c[3], `${JSON.stringify(look)}: sidebar ink ${c.slice(0, 3).map(n => n.toFixed(2))} on the sidebar as shown`);
     if (look.color === '#a08070') await capture('shell-color-sidebar');
   }
+  // Liquid glass and Animated keep their own sidebar rules: the strength slider still moves the sidebar's alpha.
+  const sideAlpha = () => js("+(getComputedStyle(document.getElementById('sidebar')).backgroundColor.match(/[0-9.]+/g)[3] ?? 1)");
+  await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'glass', glassStrength: 0 }))"); await delay(400);
+  const weak = await sideAlpha();
+  await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ glassStrength: 1 }))"); await delay(400);
+  assert.ok(weak > await sideAlpha() + .2, 'Liquid glass strength still changes the sidebar');
   // Solid chrome in Liquid glass: every translucent panel is opaque.
   await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'glass', solidChrome: true }))"); await delay(500);
+  // Solid chrome in Animated at the most see-through panel setting: still opaque.
+  await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'animated', artPanels: 1, solidChrome: true }))"); await delay(700);
+  assert.equal(await js("(() => { const m = getComputedStyle(document.querySelector('#sidebar')).backgroundColor.match(/[0-9.]+/g); const f = getComputedStyle(document.querySelector('.chat-input-bar, #rd-needs')).backgroundColor.match(/[0-9.]+/g); return (m[3] ?? 1) == 1 && (f[3] ?? 1) == 1; })()"), true, 'Animated with the most see-through panels: Solid chrome is opaque');
+  await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'glass', artPanels: .6 }))"); await delay(400);
+  // The pin cap drops pins whose tab is gone before a newly added one.
+  // layout.js is plain logic; run it here with the few browser globals it touches.
+  Object.assign(globalThis, { document: { dispatchEvent() {} }, CustomEvent: class {}, localStorage: { getItem: () => null, setItem() {} } });
+  const layout = await import(require('node:url').pathToFileURL(require('node:path').join(__dirname, '..', 'static', 'js', 'layout.js')).href);
+  layout.initLayout('cap-check'); layout.setKnownTabs([...Array(17)].map((_, i) => ({ id: 'k' + i, label: 'k', svg: '' })));
+  const l = layout.getLayout(); l.pinned = ['gone1', 'gone2', ...[...Array(17)].map((_, i) => 'k' + i), 'fresh']; layout.saveLayout(l);
+  const cap = layout.getLayout().pinned;
+  delete globalThis.document; delete globalThis.CustomEvent; delete globalThis.localStorage;
+  assert.ok(cap.length === 18 && cap.includes('fresh') && !cap.includes('gone1') && !cap.includes('gone2'), 'over the cap, tabs that are gone go first, never the new pin: ' + cap);
   await js(shell.pickApp('forge')); await waitFor("document.documentElement.dataset.appMode === 'forge' && !!document.querySelector('.forge-home')"); await delay(400);
   const opaque = await js(`(() => { const a = n => { const m = getComputedStyle(n).backgroundColor.match(/[0-9.]+/g); return m.length > 3 ? +m[3] : 1; };
     return ['#sidebar', '.forge-composer', '#rd-needs'].map(q => document.querySelector(q)).filter(Boolean).map(a); })()`);

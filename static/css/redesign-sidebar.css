@@ -94,10 +94,12 @@
     transition: width var(--rd-dur-spring-snappy) var(--rd-spring-snappy), padding var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
   }
   /* appearance.css gives every look but Parchment a solid --sidebar-bg on #sidebar at (1,3,0). The sidebar is glass in
-     every look (David, 2026-11-16): Night and Parchment use the glass tint; any other look keeps its own "slightly
-     darker shade" (--sidebar-bg) as the glass colour, 62 % over the blur. */
+     every look that sits on a flat colour (David, 2026-11-16): Night and Parchment use the glass tint; a Color look keeps its
+     own "slightly darker shade" (--sidebar-bg) as the glass colour, 62 % over the blur (its text tokens are worked out
+     against that, appearance.js). Image, Flow, Animated and Liquid glass keep appearance.css's own sidebar rules, so the
+     glass-strength and "Show art through panels" settings still apply. */
   :root.kairos-redesign[data-appearance='night'] #sidebar { background: var(--rd-glass-tint-strong); }
-  :root.kairos-redesign[data-appearance]:not([data-appearance='night'], [data-appearance='default']) #sidebar {
+  :root.kairos-redesign[data-appearance='color'] #sidebar {
     background: color-mix(in srgb, var(--sidebar-bg) 62%, transparent); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
   }
   /* Inside the sidebar the text tokens are the sidebar's own (appearance.css works them out against the darker sidebar to

@@ -54,7 +54,16 @@ function normalize(raw = {}) {
   value.hiddenTabs = ids(raw.hiddenTabs).filter((tab) => tab !== ALWAYS_SHOWN);
   // Home is a fixed row above the strip, so it is never pinned. A layout saved
   // before pins existed gets the default strip.
-  if (Array.isArray(raw.pinned)) value.pinned = ids(raw.pinned).filter((tab) => tab !== ALWAYS_SHOWN).slice(0, 18);
+  if (Array.isArray(raw.pinned)) {
+    let list = ids(raw.pinned).filter((tab) => tab !== ALWAYS_SHOWN);
+    // Over the cap, pins that are kept but cannot be shown (a tab no longer installed) go first, never a newly added one.
+    if (list.length > 18 && known.length) {
+      const here = new Set([...known.map((t) => t.id), "botsHome"]);
+      let over = list.length - 18;
+      list = list.filter((id) => !(over > 0 && !here.has(id) && over--));
+    }
+    value.pinned = list.slice(0, 18);
+  }
   const homeIds = HOME_SECTIONS.map((s) => s.id);
   const order = ids(raw.home, Infinity).filter((id) => homeIds.includes(id) || tabCardId(id));
   value.home = [...order, ...homeIds.filter((id) => !order.includes(id))];
