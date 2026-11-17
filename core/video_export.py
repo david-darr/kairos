@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 from core import ffmpeg_tools, video_store
+from core.atomic_io import read_json
 
 FORMATS = ("mp4", "webm", "mov", "gif")
 GIF_CAP_MB = 15
@@ -153,6 +154,9 @@ def start(video_id, aspect, fmt, start_s=None, end_s=None, register=None):
 
 
 def _ready_master(video_id, aspect, version):
+    """The finished MP4 of this revision and aspect: a render job of this run, else the render recorded on disk for the
+    revision (video_store.mark_rendered), so an export after a restart transcodes it and needs nothing else (its
+    characters and style may be gone by then). None when no render of this revision exists: then it renders first."""
     from core import video_render
     for job in reversed(video_render.jobs_for(video_id)):
         if (job.get("kind") != "export" and job["aspect"] == aspect and job.get("version") == version and job["status"] == "ready"
@@ -160,6 +164,14 @@ def _ready_master(video_id, aspect, version):
             path = video_store._folder(video_id) / "renders" / job["file"]
             if path.is_file():
                 return path, job
+    renders = video_store._folder(video_id) / "renders"
+    stamp = read_json(str(renders / "rendered.json"), None)
+    files = (stamp.get("versions") or {}).get(str(version)) if isinstance(stamp, dict) and isinstance(stamp.get("versions"), dict) else None
+    slug = aspect.replace(":", "-") + "-v"
+    for name in reversed(files if isinstance(files, list) else []):
+        if (isinstance(name, str) and name.startswith(slug) and name.endswith(".mp4") and not name.endswith(".partial.mp4")
+                and "/" not in name and "\\" not in name and (renders / name).is_file()):
+            return renders / name, {"file": name, "notes": [], "version": version, "aspect": aspect}
     return None, None
 
 

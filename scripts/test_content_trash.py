@@ -822,6 +822,21 @@ class Review(Accounts):
         source = (ROOT / "core" / "video_render.py").read_text(encoding="utf-8")
         self.assertIn('"uses": dependencies(project), "sample_of": sample_of}', source, "normal jobs keep sample_of")
 
+    def test_an_export_after_a_restart_uses_the_render_recorded_on_disk(self):
+        # Seventh review (2026-11-16): export found its master only among this run's jobs, so after a restart it rendered
+        # again and failed once the character was deleted, though the MP4 of that revision was kept.
+        from core import video_export, video_render
+        c = approved_character(unique("Exported"))
+        v = video(unique("Exported video"), cast=[c["id"]], rendered=True)
+        self.assertEqual(video_render.jobs_for(v["id"]), [], "no job of this run: as after a restart")
+        trash.delete("character", c["id"], "david", "desktop")
+        master, job = video_export._ready_master(v["id"], "16:9", v["version"])
+        self.assertEqual((master.name, job["file"]), ("16-9-v1.mp4", "16-9-v1.mp4"))
+        self.assertEqual(video_export._ready_master(v["id"], "9:16", v["version"]), (None, None), "another aspect")
+        self.assertEqual(video_export._ready_master(v["id"], "16:9", v["version"] + 1), (None, None), "another revision")
+        (video_store._folder(v["id"]) / "renders" / "16-9-v1.mp4").unlink()
+        self.assertEqual(video_export._ready_master(v["id"], "16:9", v["version"]), (None, None), "the file is gone")
+
 class Isolation(Accounts):
     def test_each_accounts_trash_holds_only_its_own(self):
         mine = cs.create(cs.starter("round", name=unique("Mine")))
