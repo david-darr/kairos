@@ -37,6 +37,53 @@ export function luminance(color) {
 }
 const BLACK = [0, 0, 0], WHITE = [255, 255, 255];
 
+// -- the five newer shapes (kairos-ios Mascot.swift shapePath), 2026-11-17 -------------
+// Signed distance to each shape in the mascot's 140 drawing space: negative inside, the bite NOT
+// removed. mascot.js uses it for the pixel and halftone finishes and draws the same geometry as SVG
+// paths (SHAPES there), so the grid sampler and the picture agree. The sprite grids below sample the
+// same shapes at the round body's scale. Round, squircle and tall keep their own older formulas.
+export const NEW_SHAPES = ['dome', 'wide', 'hex', 'scallop', 'ghost'];
+const HEX_CORNERS = [[70, 28], [111.6, 52], [111.6, 100], [70, 124], [28.4, 100], [28.4, 52]];
+const HEX_ROUND = 10;
+// The rounded hexagon is the hexagon pulled in by the corner radius, then grown back by it.
+const HEX_INNER = (() => {
+  const cx = 70, cy = 76, apothem = 111.6 - 70 - HEX_ROUND, radius = apothem / Math.cos(Math.PI / 6);
+  return HEX_CORNERS.map((_, k) => { const a = (-90 + k * 60) * Math.PI / 180; return [cx + radius * Math.cos(a), cy + radius * Math.sin(a)]; });
+})();
+function polygonDistance(points, x, y) {
+  let nearest = Infinity, inside = true;
+  for (let i = 0; i < points.length; i++) {
+    const [ax, ay] = points[i], [bx, by] = points[(i + 1) % points.length], ex = bx - ax, ey = by - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (ex * ex + ey * ey)));
+    nearest = Math.min(nearest, Math.hypot(x - ax - ex * t, y - ay - ey * t));
+    if (ex * (y - ay) - ey * (x - ax) < 0) inside = false;  // clockwise on screen: inside is on the right of every edge
+  }
+  return inside ? -nearest : nearest;
+}
+const SCALLOP_BUMPS = Array.from({ length: 8 }, (_, k) => { const a = (22.5 + 45 * k) * Math.PI / 180; return [70 + 32 * Math.cos(a), 76 + 32 * Math.sin(a)]; });
+// The ghost's hem: three quads from y110 down to a control at y128, so the edge dips to y119 mid-scallop.
+const ghostHem = x => { const t = (((112 - x) / 28) % 1 + 1) % 1; return 110 + 36 * t * (1 - t); };
+export function shapeDistance(shape, x, y) {
+  if (shape === 'dome') {
+    const circle = Math.hypot(x - 70, y - 74) - 42;
+    let base = Math.max(28 - x, x - 112, 74 - y, y - 120);
+    if (y > 106 && (x < 42 || x > 98)) base = Math.hypot(x - (x < 42 ? 42 : 98), y - 106) - 14;
+    return Math.min(circle, base);
+  }
+  if (shape === 'wide') {
+    const qx = Math.abs(x - 70) - 16, qy = Math.abs(y - 82);  // a 108 by 76 pill: the ends are r38 circles
+    return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - 38;
+  }
+  if (shape === 'hex') return polygonDistance(HEX_INNER, x, y) - HEX_ROUND;
+  if (shape === 'scallop') return Math.min(Math.hypot(x - 70, y - 76) - 34, ...SCALLOP_BUMPS.map(([bx, by]) => Math.hypot(x - bx, y - by) - 15));
+  if (shape === 'ghost') {
+    const circle = Math.hypot(x - 70, y - 74) - 42;
+    return Math.min(circle, Math.max(28 - x, x - 112, 74 - y, y - ghostHem(Math.max(28, Math.min(112, x)))));
+  }
+  return null;
+}
+
+const SPRITE_SCALE = 44 / 8.1;  // the round body is r44 in 140 space and r8.1 in the 24 grid
 function bodySet(shape, n = KIP_GRID) {
   const s = n / KIP_GRID, set = new Set();
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
@@ -44,6 +91,7 @@ function bodySet(shape, n = KIP_GRID) {
     let inside;
     if (shape === 'squircle') inside = dx ** 4 + dy ** 4 <= 7.5 ** 4;
     else if (shape === 'tall') inside = (dx / 6.4) ** 2 + (dy / 8.4) ** 2 <= 1;
+    else if (NEW_SHAPES.includes(shape)) inside = shapeDistance(shape, 70 + dx * SPRITE_SCALE, 76 + dy * SPRITE_SCALE) <= 0;
     else inside = dx * dx + dy * dy <= 8.1 * 8.1;
     const nx = (x + .5) / s - 18, ny = (y + .5) / s - 5;
     if (nx * nx + ny * ny <= 3.5 * 3.5) inside = false;  // the bite
@@ -180,7 +228,8 @@ export function kipMiniFrame(state, frame, spec = {}, pal) {
   const B = new Set();
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const dx = x + .5 - 5.6, dy = y + .5 - 6.3;
-    let inside = spec.shape === 'squircle' ? dx ** 4 + dy ** 4 <= 4.1 ** 4 : spec.shape === 'tall' ? (dx / 3.5) ** 2 + (dy / 4.5) ** 2 <= 1 : dx * dx + dy * dy <= 4.5 * 4.5;
+    let inside = spec.shape === 'squircle' ? dx ** 4 + dy ** 4 <= 4.1 ** 4 : spec.shape === 'tall' ? (dx / 3.5) ** 2 + (dy / 4.5) ** 2 <= 1
+      : NEW_SHAPES.includes(spec.shape) ? shapeDistance(spec.shape, 70 + dx * 44 / 4.5, 76 + dy * 44 / 4.5) <= 0 : dx * dx + dy * dy <= 4.5 * 4.5;
     if ((x + .5 - 9.2) ** 2 + (y + .5 - 2.4) ** 2 <= 2.1 * 2.1) inside = false;
     if (inside) B.add(x + ',' + y);
   }

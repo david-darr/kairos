@@ -23,7 +23,7 @@
 // is an --m-* token from mascot.css. A static image cannot see the page's CSS,
 // so mascotUrl resolves the tokens through a probe and caches per theme.
 import { BAYER4 } from './dither.js';
-import { kipFrame, kipSvg, kipStripSvg, KIP_LOOPS, KIP_STILL, hexOf, rgbOf } from './kip.js';
+import { kipFrame, kipSvg, kipStripSvg, KIP_LOOPS, KIP_STILL, hexOf, rgbOf, shapeDistance, NEW_SHAPES } from './kip.js';
 
 export const MASCOT_STATES = ['idle', 'thinking', 'listening', 'speaking', 'success', 'needs', 'error', 'sleeping'];
 // Two poses that are not bot statuses, for the desktop notch (Kairos Notch
@@ -32,7 +32,12 @@ export const MASCOT_STATES = ['idle', 'thinking', 'listening', 'speaking', 'succ
 export const MASCOT_POSES = [...MASCOT_STATES, 'open', 'carry'];
 export const STATE_WORDS = { idle: 'idle', thinking: 'thinking', listening: 'listening', speaking: 'speaking',
   success: 'done', needs: 'needs you', error: 'error', sleeping: 'sleeping', open: 'ready for files', carry: 'carrying files' };
-export const AJAR_SHAPES = ['round', 'squircle', 'tall'];
+// 2026-11-17: the five iPhone shapes (kairos-ios Mascot.swift) join the original three. The original
+// three stay first and LEGACY_SEED_SHAPES stays fixed: an old avatar's shape is picked by seed over
+// those three only, so no stored bot changes shape (services/agent_service.py LEGACY_SEED_SHAPES).
+export const LEGACY_SEED_SHAPES = ['round', 'squircle', 'tall'];
+export const AJAR_SHAPES = [...LEGACY_SEED_SHAPES, ...NEW_SHAPES];
+export const AJAR_SHAPE_NAMES = { round: 'Round', squircle: 'Squircle', tall: 'Tall', dome: 'Dome', wide: 'Wide', hex: 'Hex', scallop: 'Scallop', ghost: 'Ghost' };
 export const AJAR_ACCESSORIES = ['none', 'laurel', 'spectacles', 'quill', 'rays', 'scarf'];
 export const AJAR_FINISHES = ['flat', 'halftone', 'pixel'];
 // The six agent pastels (services/agent_service.py COLORS). Each key names its
@@ -75,6 +80,8 @@ export function nearestAjarColor(value) {
   return AJAR_COLORS[best];
 }
 
+// The old v1 forms 'scallop' and 'hexagon' are deliberately NOT mapped to the new Scallop and Hex
+// (David, 2026-11-16): they keep their seed-based shape, so those bots look as before.
 const LEGACY_SHAPES = { round: 'round', squircle: 'squircle', pill: 'tall', bean: 'tall' };
 export function isAjarSpec(spec) { return !!spec && typeof spec === 'object' && spec.version === 3 && spec.character === 'ajar'; }
 
@@ -85,7 +92,7 @@ export function toAjarSpec(raw, { id, color } = {}) {
   const seed = hashId(id);
   if (isAjarSpec(raw)) {
     return { version: 3, character: 'ajar',
-      shape: AJAR_SHAPES.includes(raw.shape) ? raw.shape : AJAR_SHAPES[seed % 3],
+      shape: AJAR_SHAPES.includes(raw.shape) ? raw.shape : LEGACY_SEED_SHAPES[seed % 3],
       color: raw.color === 'ink' ? 'ink' : AJAR_COLORS.includes(String(raw.color).toUpperCase()) ? String(raw.color).toUpperCase() : nearestAjarColor(raw.color) || nearestAjarColor(color) || AJAR_COLORS[seed % 6],
       acc: AJAR_ACCESSORIES.includes(raw.acc) ? raw.acc : 'none',
       finish: AJAR_FINISHES.includes(raw.finish) ? raw.finish : 'flat' };
@@ -93,7 +100,7 @@ export function toAjarSpec(raw, { id, color } = {}) {
   const legacy = raw && typeof raw === 'object' ? raw : {};
   const accessories = [legacy.accessory, ...(Array.isArray(legacy.accessories) ? legacy.accessories : [])];
   return { version: 3, character: 'ajar',
-    shape: LEGACY_SHAPES[legacy.form] || AJAR_SHAPES[seed % 3],
+    shape: LEGACY_SHAPES[legacy.form] || LEGACY_SEED_SHAPES[seed % 3],
     color: nearestAjarColor(legacy.color) || nearestAjarColor(color) || AJAR_COLORS[seed % 6],
     acc: accessories.includes('glasses') ? 'spectacles' : 'none', finish: 'flat' };
 }
@@ -224,12 +231,34 @@ export const POSE_CSS = `
 .ajar[data-finish=pixel] .aj-tilt{transform:none}
 `.replace(/\n/g, '');
 
+// One path per shape (never several stacked elements) so a translucent halftone body does not double
+// up where parts overlap. Every sub-shape runs clockwise, so the default fill rule unions them.
+const fixed = n => n.toFixed(1);
+const circlePath = (cx, cy, r) => `M${fixed(cx - r)} ${fixed(cy)}a${r} ${r} 0 1 1 ${2 * r} 0a${r} ${r} 0 1 1 ${-2 * r} 0Z`;
+// Mascot.swift's hex: the six corners, each rounded with an arcTo of radius 10.
+function roundedPolygon(corners, radius) {
+  let path = '';
+  corners.forEach((corner, k) => {
+    const before = corners[(k + corners.length - 1) % corners.length], after = corners[(k + 1) % corners.length];
+    const unit = to => { const dx = to[0] - corner[0], dy = to[1] - corner[1], len = Math.hypot(dx, dy); return [dx / len, dy / len]; };
+    const [ux, uy] = unit(before), [vx, vy] = unit(after);
+    const reach = radius / Math.tan(Math.acos(ux * vx + uy * vy) / 2);
+    const start = [corner[0] + ux * reach, corner[1] + uy * reach], end = [corner[0] + vx * reach, corner[1] + vy * reach];
+    path += `${k ? 'L' : 'M'}${start[0].toFixed(2)} ${start[1].toFixed(2)}A${radius} ${radius} 0 0 1 ${end[0].toFixed(2)} ${end[1].toFixed(2)}`;
+  });
+  return path + 'Z';
+}
 const SHAPES = {
   round: '<circle cx="70" cy="76" r="44"/>',
   squircle: '<rect x="27" y="33" width="86" height="86" rx="30"/>',
   tall: '<rect x="33" y="28" width="74" height="96" rx="37"/>',
+  dome: `<path d="${circlePath(70, 74, 42)}M28 74H112V106A14 14 0 0 1 98 120H42A14 14 0 0 1 28 106Z"/>`,
+  wide: '<rect x="16" y="44" width="108" height="76" rx="38"/>',
+  hex: `<path d="${roundedPolygon([[70, 28], [111.6, 52], [111.6, 100], [70, 124], [28.4, 100], [28.4, 52]], 10)}"/>`,
+  scallop: `<path d="${circlePath(70, 76, 34)}${Array.from({ length: 8 }, (_, k) => { const a = (22.5 + 45 * k) * Math.PI / 180; return circlePath(70 + 32 * Math.cos(a), 76 + 32 * Math.sin(a), 15); }).join('')}"/>`,
+  ghost: `<path d="${circlePath(70, 74, 42)}M28 74H112V110Q98 128 84 110Q70 128 56 110Q42 128 28 110Z"/>`,
 };
-const fixed = n => n.toFixed(1);
+export const SHAPE_PATHS = SHAPES;
 function accessoryMarkup(acc) {
   if (acc === 'laurel') {
     const leaves = [];
@@ -255,13 +284,16 @@ let uid = 0;
 // The SVG for a spec in a state. `clipId` must be unique in a document;
 // `style` carries the --m-body/--m-eye variables (or, for a static image,
 // every token resolved). `tone` is a halftone body image (data URL).
-export function ajarMarkup(rawSpec, { state = 'idle', clipId = 'ajc' + (++uid), style = '', standalone = false, tone = '', grid = PIXEL_GRID } = {}) {
+// `frame: 'iphone'` crops the 140 box to the iPhone's own framing, a 108 box sitting 10 below
+// centre (Mascot.swift scales size/108 and offsets -10), which centres the body in a tile.
+export const IPHONE_FRAME = '16 26 108 108';
+export function ajarMarkup(rawSpec, { state = 'idle', clipId = 'ajc' + (++uid), style = '', standalone = false, tone = '', grid = PIXEL_GRID, frame = '' } = {}) {
   const spec = normalizeMascot(rawSpec?.color === 'ink' ? { ...KAIROS_SPEC, ...rawSpec } : rawSpec);
   const pose = MASCOT_POSES.includes(state) ? state : 'idle';
   const acc = accessoryMarkup(spec.acc);
   const halftone = spec.finish === 'halftone' && tone, pixel = spec.finish === 'pixel';
   const head = standalone ? ` xmlns="http://www.w3.org/2000/svg" width="140" height="140"` : '';
-  return `<svg class="ajar"${head} viewBox="0 0 140 140" data-state="${pose}" data-shape="${spec.shape}" data-acc="${spec.acc}" data-finish="${halftone ? 'halftone' : pixel ? 'pixel' : 'flat'}" style="${style}" aria-hidden="true" focusable="false">`
+  return `<svg class="ajar"${head} viewBox="${frame === 'iphone' ? IPHONE_FRAME : '0 0 140 140'}" data-state="${pose}" data-shape="${spec.shape}" data-acc="${spec.acc}" data-finish="${halftone ? 'halftone' : pixel ? 'pixel' : 'flat'}" style="${style}" aria-hidden="true" focusable="false">`
     + (standalone ? `<style>${POSE_CSS}</style>` : '')
     + `<defs><clipPath id="${clipId}"><path class="aj-bite" clip-rule="evenodd" d="M-10 -10H150V150H-10Z M80 36a20 20 0 1 0 40 0a20 20 0 1 0 -40 0Z"/></clipPath></defs>`
     + '<ellipse class="aj-shadow" cx="70" cy="129" rx="36" ry="5"/>'
@@ -290,12 +322,12 @@ export function liveStyle(spec) { return `--m-body:${bodyVar(spec)};--m-eye:${ey
 
 const urls = new Map();
 function remember(map, key, value) { if (map.size >= 512) map.delete(map.keys().next().value); map.set(key, value); return value; }
-export function mascotUrl(rawSpec, pose = 'idle') {
+export function mascotUrl(rawSpec, pose = 'idle', frame = '') {
   const spec = normalizeMascot(rawSpec?.color === 'ink' ? { ...KAIROS_SPEC, ...rawSpec } : rawSpec);
   const finish = (spec.color === 'ink' ? kipFinish() : spec.finish) === 'pixel' ? 'pixel' : 'flat';
-  const key = `${themeVersion}|${pose}|${spec.shape}|${spec.color}|${spec.acc}|${finish}`;
+  const key = `${themeVersion}|${pose}|${spec.shape}|${spec.color}|${spec.acc}|${finish}|${frame}`;
   if (urls.has(key)) return urls.get(key);
-  const svg = ajarMarkup({ ...spec, finish }, { state: pose, clipId: 'ajc', style: resolvedStyle(spec), standalone: true });
+  const svg = ajarMarkup({ ...spec, finish }, { state: pose, clipId: 'ajc', style: resolvedStyle(spec), standalone: true, frame });
   return remember(urls, key, `data:image/svg+xml,${encodeURIComponent(svg)}`);
 }
 const pngs = new Map();
@@ -379,10 +411,11 @@ export function pixelBody(shape, n = PIXEL_GRID) {
 // Ajar's body as halftone dots, the same 4 by 4 ordered dither as dither.js,
 // drawn once into a fixed canvas per size and theme. Only the Home hero uses
 // it (David, 2026-10-22: the halftone style is the Home hero's).
-function insideBody(shape, x, y) {
+export function insideBody(shape, x, y) {
   let d;
   if (shape === 'squircle') { const u = Math.max(0, Math.abs(x - 70) - 13), v = Math.max(0, Math.abs(y - 76) - 13); d = Math.hypot(u, v) - 30; }
   else if (shape === 'tall') { const v = Math.max(0, Math.abs(y - 76) - 11); d = Math.hypot(x - 70, v) - 37; }
+  else if (NEW_SHAPES.includes(shape)) d = shapeDistance(shape, x, y);
   else d = Math.hypot(x - 70, y - 76) - 44;
   return Math.max(d, 20 - Math.hypot(x - 100, y - 36));  // signed distance, bite removed
 }
@@ -490,7 +523,7 @@ function followPointer(node, enabled) {
 // Node (scripts/test_mascot.cjs) loads this module without a DOM.
 const ElementBase = typeof HTMLElement === 'undefined' ? class {} : HTMLElement;
 export class KairosMascot extends ElementBase {
-  static get observedAttributes() { return ['state', 'size', 'bot', 'spec', 'label', 'decorative', 'finish', 'follow-pointer']; }
+  static get observedAttributes() { return ['state', 'size', 'bot', 'spec', 'label', 'decorative', 'finish', 'follow-pointer', 'frame']; }
   constructor() { super(); this._agent = null; this._timer = 0; this._clip = 'ajc-live-' + (++uid); this._drawn = ''; }
   set agent(value) { this._agent = value || null; if (value) rememberBot(value); this._render(); }
   get agent() { return this._agent; }
@@ -536,11 +569,12 @@ export class KairosMascot extends ElementBase {
     // Halftone dots need room; a small Kip draws flat instead.
     if (spec.finish === 'halftone' && px < HALFTONE_MIN) spec = { ...spec, finish: 'flat' };
     const tone = spec.finish === 'halftone' && hasDom && this.isConnected ? halftoneBody(spec, px) : '';
-    const grid = pixelGrid(px), signature = JSON.stringify([spec, tone && tone.length, size, grid]);
+    const frame = this.getAttribute('frame') === 'iphone' ? 'iphone' : '';
+    const grid = pixelGrid(px), signature = JSON.stringify([spec, tone && tone.length, size, grid, frame]);
     if (signature === this._drawn) { this._sync(); return; }
     const swap = this._finish && this._finish !== spec.finish && !reducedMotion();
     this._drawn = signature; this._finish = spec.finish;
-    this.innerHTML = ajarMarkup(spec, { state: this.state, clipId: this._clip, style: liveStyle(spec), tone, grid });
+    this.innerHTML = ajarMarkup(spec, { state: this.state, clipId: this._clip, style: liveStyle(spec), tone, grid, frame });
     if (swap) { this.classList.add('kip-swap'); clearTimeout(this._swapTimer); this._swapTimer = setTimeout(() => this.classList.remove('kip-swap'), 320); }
     this._sync();
   }
@@ -572,12 +606,13 @@ if (hasDom && typeof customElements !== 'undefined' && !customElements.get('kair
 
 // A live mascot node. label is the accessible name; pass decorative when a
 // text status sits beside it (most places).
-export function createMascot({ state = 'idle', size, spec, agent, label, decorative = true, finish, followPointer = false } = {}) {
+export function createMascot({ state = 'idle', size, spec, agent, label, decorative = true, finish, followPointer = false, frame } = {}) {
   const node = document.createElement('kairos-mascot');
   if (size) node.setAttribute('size', String(size));
   if (spec) node.setAttribute('spec', JSON.stringify(spec));
   if (label) node.setAttribute('label', label);
   if (finish) node.setAttribute('finish', finish);
+  if (frame) node.setAttribute('frame', frame);
   if (followPointer) node.setAttribute('follow-pointer', '');
   if (decorative) node.setAttribute('decorative', '');
   node.setAttribute('state', state);

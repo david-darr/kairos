@@ -11,7 +11,7 @@
 // Create succeeds; Escape on a typed draft asks before throwing it away, and on a phone the
 // Advanced dialog fills the screen (same rules as the older creation dialog).
 import { api, el, toast, confirmDialog, openPanelDialog, customSelect, clearSharedReads } from './api.js';
-import { avatarPicker, agentAvatar } from './agentAvatar.js';
+import { lookPicker } from './botsLookPicker.js';
 import { agentModelPicker } from './agentModelPicker.js';
 import { Card, SwitchRow, Segmented, Button, IconButton, loadBotsCss, isAdvanced } from './botsUi.js';
 import { icon } from './botsIcons.js';
@@ -87,19 +87,6 @@ function colorSwatches(ctx) {
   group.sync = () => buttons.forEach(b => { const on = M.colorOf(ctx.draft.avatar) === '#' + b.dataset.color; b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; });
   ctx.syncs.push(group.sync); group.sync();
   return group;
-}
-
-// The compact Kip look for the Simple dialog: a face, six colours and a shuffle.
-function simpleLook(ctx) {
-  const face = el('span', { class: 'bots-look-face' });
-  const paint = () => face.replaceChildren(agentAvatar({ avatar: ctx.draft.avatar }, 88));
-  const shuffle = Button({ label: 'Shuffle', iconName: 'refresh-cw', onClick: () => {
-    const pick = list => list[Math.floor(Math.random() * list.length)];
-    ctx.draft.avatar = M.look(pick(M.COLOR_KEYS), pick(M.SHAPES), pick(M.ACCESSORIES)); ctx.touch(); ctx.syncs.forEach(s => s());
-    if (!reduced()) face.animate([{ transform: 'scale(.9)', opacity: .7 }, { transform: 'none', opacity: 1 }], { duration: 200, easing: 'ease-out' });
-  } });
-  ctx.syncs.push(paint); paint();
-  return el('div', { class: 'bots-look' }, [face, el('div', { class: 'bots-look-side' }, [rowMain('Look', 'Every bot is a Kip. Pick its colour.'), colorSwatches(ctx), shuffle])]);
 }
 
 // -- the dialog ---------------------------------------------------------------------------------
@@ -227,15 +214,24 @@ async function openBotDialog({ advanced, ready = null, preset = null, mode = 'cr
 
 // -- Simple -----------------------------------------------------------------------------------
 
+// The Simple dialog is the mock's "Make a bot" board: the live preview with the name and job under
+// it on the left; the name and job fields and the look controls on the right. Every look pick lands
+// in the draft as the spec the backend validates (M.look keeps colour, shape and accessory to its lists).
 function buildSimple(ctx) {
+  const picker = lookPicker(ctx.draft.avatar, spec => { ctx.draft.avatar = M.look(spec.color, spec.shape, spec.acc); ctx.touch(); }, { caption: true });
+  const caption = () => picker.setCaption(squashText(ctx.draft.name), String(ctx.draft.role || '').trim());
+  ctx.syncs.push(() => { picker.set(ctx.draft.avatar); caption(); });
+  const fields = Card({ children: [textField(ctx, { title: 'Name', key: 'name', maxLength: M.LIMITS.name, placeholder: 'e.g. Juniper', autofocus: true }),
+    textField(ctx, { title: 'Job', hint: 'What is this bot for?', key: 'role', maxLength: M.LIMITS.role })] });
   const root = el('div', { class: 'bots-create-simple' }, [
-    Card({ children: [textField(ctx, { title: 'Name', key: 'name', maxLength: M.LIMITS.name, placeholder: 'e.g. Juniper', autofocus: true }),
-      textField(ctx, { title: 'Job', hint: 'What is this bot for?', key: 'role', maxLength: M.LIMITS.role })] }),
-    Card({ children: [simpleLook(ctx)] }),
-    el('p', { class: 'bots-hint', text: 'It starts with your saved defaults, and you can change anything later in its settings.' }),
+    picker.preview,
+    el('div', { class: 'bots-create-simple-form' }, [fields, picker.controls,
+      el('p', { class: 'bots-hint', text: 'It starts with your saved defaults, and you can change anything later in its settings.' })]),
   ]);
+  root.addEventListener('input', caption);
   return { root };
 }
+const squashText = text => String(text ?? '').split(/\s+/).filter(Boolean).join(' ');
 
 // -- Advanced ---------------------------------------------------------------------------------
 
@@ -283,12 +279,10 @@ function buildAdvanced(ctx, { defaultsMode, openGallery }) {
   identity.push(Card({ children: rows }));
   if (defaultsMode) identity.push(Card({ label: 'Colour', children: [el('div', { class: 'bots-row' }, [colorSwatches(ctx)])] }));
   else {
-    const holder = el('div', { class: 'bots-picker-host' });
-    const mount = () => {
-      const picker = avatarPicker(draft.avatar, spec => { draft.avatar = M.look(spec.color, spec.shape, spec.acc); ctx.touch(); });
-      holder.replaceChildren(picker.root);
-    };
-    ctx.syncs.push(mount);
+    // Built once, so a pick keeps its focus; a starting role or carried draft is laid in with set().
+    const picker = lookPicker(draft.avatar, spec => { draft.avatar = M.look(spec.color, spec.shape, spec.acc); ctx.touch(); }, { size: 168 });
+    const holder = el('div', { class: 'bots-picker-host' }, [picker.root]);
+    ctx.syncs.push(() => picker.set(draft.avatar));
     identity.push(Card({ label: 'Look', children: [holder] }));
   }
   built.sections.identity = section('identity', 'Identity', defaultsMode ? 'Every new bot starts with these.' : 'Start with a role, then change every word to make it yours.', identity);

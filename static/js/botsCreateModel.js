@@ -14,7 +14,8 @@ export const LIMITS = Object.freeze({
 export const SEED_SECTIONS = Object.freeze(['About this work', 'Preferences', 'Corrections', 'Notes']);
 // The six Kip body pastels (keys without the hash, as botsUi.BOT_COLOR_KEYS).
 export const COLOR_KEYS = Object.freeze(['d9b260', 'b9d2e3', 'e8c39e', 'd99a92', 'b5c7a5', 'cdbfd9']);
-export const SHAPES = Object.freeze(['round', 'squircle', 'tall']);
+// 2026-11-17: the original three, then the iPhone's five (services/agent_service.py AJAR_SHAPES, mascot.js).
+export const SHAPES = Object.freeze(['round', 'squircle', 'tall', 'dome', 'wide', 'hex', 'scallop', 'ghost']);
 export const ACCESSORIES = Object.freeze(['none', 'laurel', 'spectacles', 'quill', 'rays', 'scarf']);
 
 // The fields saved defaults may carry (services/bot_record.py DEFAULT_FIELDS, minus the

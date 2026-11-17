@@ -89,7 +89,13 @@ AVATAR_CATALOGUE = {"form": AVATAR_FORMS, "finish": AVATAR_FINISHES,
 # Spec version 3: Ajar. The body is one of the six agent pastels (COLORS),
 # never Kairos's own ink; the gold point, the bite and the eyes are not
 # customisable, so they are not in the spec. static/js/mascot.js mirrors this.
-AJAR_SHAPES = ("round", "squircle", "tall")
+# 2026-11-17: the five iPhone shapes (kairos-ios Mascot.swift) join the original three.
+# The ORIGINAL three stay first and LEGACY_SEED_SHAPES stays fixed: an old avatar's
+# shape is picked by seed over those three, never over the grown list, so no stored
+# bot changes shape. The old v1 forms "scallop" and "hexagon" (AVATAR_FORMS) are NOT
+# mapped to the new Scallop and Hex (David, 2026-11-16): they keep their seed shape.
+LEGACY_SEED_SHAPES = ("round", "squircle", "tall")
+AJAR_SHAPES = LEGACY_SEED_SHAPES + ("dome", "wide", "hex", "scallop", "ghost")
 AJAR_ACCESSORIES = ("none", "laurel", "spectacles", "quill", "rays", "scarf")
 AJAR_FINISHES = ("flat", "halftone")
 AJAR_COLORS = tuple(color.upper() for color in COLORS)
@@ -144,7 +150,7 @@ def ajar_from_legacy(avatar: Optional[dict], agent_id: str = "", color: Optional
     extra = legacy.get("accessories") if isinstance(legacy.get("accessories"), list) else []
     accessories = [legacy.get("accessory"), *extra]
     return {"version": 3, "character": "ajar",
-            "shape": _LEGACY_SHAPES.get(legacy.get("form"), AJAR_SHAPES[seed % 3]),
+            "shape": _LEGACY_SHAPES.get(legacy.get("form"), LEGACY_SEED_SHAPES[seed % 3]),
             "color": nearest_ajar_color(legacy.get("color")) or nearest_ajar_color(color) or AJAR_COLORS[seed % 6],
             "acc": "spectacles" if "glasses" in accessories else "none", "finish": "flat"}
 

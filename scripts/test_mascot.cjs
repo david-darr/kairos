@@ -84,6 +84,39 @@ const check = async (name, fn) => { await fn(); passed.push(name); };
     assert.ok(svg.includes('aria-hidden="true"'));
     assert.deepEqual(M.STATE_WORDS.needs, 'needs you');
   });
+  await check('the eight shapes: the original three first, every shape x pose x finish draws, and the sprites follow', () => {
+    assert.deepEqual(M.AJAR_SHAPES, ['round', 'squircle', 'tall', 'dome', 'wide', 'hex', 'scallop', 'ghost']);
+    assert.deepEqual(M.LEGACY_SEED_SHAPES, ['round', 'squircle', 'tall']);
+    for (const shape of M.AJAR_SHAPES) {
+      assert.ok(M.AJAR_SHAPE_NAMES[shape] && M.SHAPE_PATHS[shape], shape + ' has a name and a path');
+      for (const finish of ['flat', 'pixel']) for (const pose of M.MASCOT_POSES) {
+        const svg = M.ajarMarkup({ ...bot, shape, finish }, { state: pose, clipId: 'c', style: M.liveStyle(bot) });
+        assert.ok(svg.includes(`data-shape="${shape}"`) && svg.includes(`data-state="${pose}"`) && !COLOR.test(svg), `${shape} ${finish} ${pose}`);
+        if (finish === 'flat') assert.ok(svg.includes(M.SHAPE_PATHS[shape]), shape + ' draws its path');
+      }
+      const halftone = M.ajarMarkup({ ...bot, shape, finish: 'halftone' }, { state: 'idle', clipId: 'c', tone: 'data:image/png;base64,AA==' });
+      assert.ok(halftone.includes('data-finish="halftone"') && halftone.includes(M.SHAPE_PATHS[shape]), shape + ' halftone');
+      assert.ok(M.insideBody(shape, 70, 76) < 0 && M.insideBody(shape, 100, 36) > 0 && M.insideBody(shape, 5, 5) > 0, shape + ' sampler: centre in, bite out, corner out');
+      const pal = { body: '#3a2a20', eye: '#fbf6ee', gold: '#b8893b', goldHi: '#d9b260', goldText: '#83601f', rose: '#d99a92', danger: '#a8432f', inkDim: '#6b5646', inkFaint: '#7a6553', stage: '#fbf6ee', inkFixed: '#3a2a20' };
+      for (const [grid, frame] of [[24, K.kipFrame('idle', 0, { shape, acc: 'none' }, pal)], [12, K.kipMiniFrame('idle', 0, { shape, acc: 'none' }, pal)]]) {
+        assert.ok(frame.size > 20, shape + ' sprite ' + grid + ' draws');
+        for (const key of frame.keys()) { const [x, y] = key.split(',').map(Number); assert.ok(x >= 0 && y >= 0 && x < grid && y < grid, shape + ' stays in the ' + grid + ' grid'); }
+      }
+    }
+    assert.equal(new Set(M.AJAR_SHAPES.map(shape => M.ajarMarkup({ ...bot, shape }, { clipId: 'c' }))).size, 8, 'eight different pictures');
+    assert.match(M.SHAPE_PATHS.hex, /A10 10 0 0 1/, 'the hex rounds its corners with radius 10');
+    assert.equal((M.SHAPE_PATHS.scallop.match(/a15 15/g) || []).length, 16, 'the scallop adds eight r15 circles');
+  });
+  await check('no stored bot changes shape: the seed stays over the original three, and old forms are not mapped to the new shapes', () => {
+    for (let n = 0; n < 40; n++) {
+      const id = 'agent-' + n, seed = M.hashId(id);
+      const seeded = ['round', 'squircle', 'tall'][seed % 3];  // a literal, so editing the code's constant cannot move the test
+      assert.equal(M.toAjarSpec(null, { id }).shape, seeded, id);
+      for (const form of ['scallop', 'hexagon', 'cloud']) assert.equal(M.toAjarSpec({ form }, { id }).shape, seeded, form + ' keeps its seed shape');
+      assert.equal(M.toAjarSpec({ ...bot, shape: 'bogus' }, { id }).shape, seeded, 'an unknown shape falls back to the seed');
+    }
+    for (const shape of M.AJAR_SHAPES) assert.equal(M.toAjarSpec({ ...bot, shape }).shape, shape, shape + ' is kept');
+  });
   await check('v3 specs normalise and hostile values never reach the markup', () => {
     assert.deepEqual(M.toAjarSpec(bot), bot);
     const hostile = M.toAjarSpec({ ...bot, shape: '"><script>', color: '#D99A92"/><x', acc: 'onload=1' }, { id: 'x' });
@@ -142,7 +175,7 @@ print(json.dumps(out))`;
       assert.ok(svg.includes('data-finish="pixel"'), 'the finish is on the svg');
       assert.ok(!svg.includes('clip-path') && !svg.includes('<image'), 'no clipped shape, no raster');
       const [body, light] = cellsOf(svg);
-      assert.ok(body.length > 8, shape + ' ' + grid + ' draws rows of cells');
+      assert.ok(body.length > (shape === 'wide' ? 7 : 8), shape + ' ' + grid + ' draws rows of cells');
       for (const [x, y, w, h] of [...body, ...light]) {
         assert.ok(Math.abs(x / size - Math.round(x / size)) < 1e-9 && Math.abs(y / size - Math.round(y / size)) < 1e-9 && Math.abs(w / size - Math.round(w / size)) < 1e-9 && Math.abs(h - size) < 1e-9, 'every run sits on the grid');
         assert.ok(x >= 0 && y >= 0 && x + w <= 140 && y + h <= 140, 'inside the face');
