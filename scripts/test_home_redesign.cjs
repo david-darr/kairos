@@ -176,7 +176,21 @@ for (const selector of ['.hm-phone-customize', '.hm-customize']) {
   assert.equal(document.activeElement, done, 'Customize focuses Done when opened');
   done.onclick();
   assert.equal(document.activeElement, opener, `Customize restores focus to ${selector} after an unfocused click`);
-  assert.equal(document.body.querySelector('.hm-sheet-root'), null, 'Customize removes the sheet on Done');
+  // 2026-11-17: Done now plays the sheet's 200ms exit; the root leaves (inert) and is removed after it.
+  const leaving = document.body.querySelector('.hm-sheet-root');
+  assert.ok(leaving.classList.contains('is-leaving') && leaving.attributes.has('inert'), 'Customize plays its exit on Done');
+  leaving.remove();
+}
+// 2026-11-17: a "needs you" row that appears later arrives (.rd-arrive); rows already there keep their node.
+{
+  const row = (key) => ({ key, title: 'Row ' + key, detail: 'detail', action: 'Review', go() {} });
+  const body = () => grid.querySelector('[data-home-section=needs]').children[1];
+  listener({ need: [row('a')], work: [] });
+  const first = body().children[0];
+  listener({ need: [row('a'), row('b')], work: [] });
+  assert.equal(body().children[0], first, 'An existing needs-you row is kept, so it never replays');
+  assert.ok(body().children[1].classList.contains('rd-arrive'), 'A row that appears later arrives');
+  assert.equal(body().children[1].properties.get('--i'), '0', 'Arrivals are staggered from the first new row');
 }
 ui.dispose(); assert.equal(listener, null, 'Activity subscription is disposed');
 console.log('PASS: Home gates, week matrix, live transitions, refresh motion, custom order and cleanup.');

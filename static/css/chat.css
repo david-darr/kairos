@@ -559,8 +559,17 @@
    dots grow from nothing until they merge, while a solid edge sweeps down
    from the top, like a print developing (chatContent.js formBlocks). A mask
    reads only alpha, so its colour is just currentColor. */
-.msg-enter { animation: msg-enter 260ms cubic-bezier(.22, 1, .36, 1) both; }
-@keyframes msg-enter { from { opacity: 0; transform: translateY(8px); } }
+/* 2026-11-17: a live message grows in from 0.85 at its own corner (yours bottom-right, the
+   reply's bottom-left) on the bouncy spring, as the iPhone's bubbles do; it used to rise 8px.
+   History still appears at once (views/chat.js entering() is only called for live turns). */
+.msg-enter { animation: msg-enter var(--rd-dur-spring-bouncy, 260ms) var(--rd-spring-bouncy, cubic-bezier(.22, 1, .36, 1)) both; transform-origin: 50% 100%; }
+.msg.user.msg-enter { transform-origin: 100% 100%; }
+.msg.assistant.msg-enter { transform-origin: 0 100%; }
+@keyframes msg-enter { from { opacity: 0; transform: scale(.85); } }
+/* The terminal style is plain full-width lines, so it keeps the small rise. */
+:root[data-chat-style='terminal'] .msg-enter { animation: msg-rise 260ms cubic-bezier(.22, 1, .36, 1) both; transform-origin: 50% 50%; }
+@keyframes msg-rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes msg-fade { from { opacity: 0; } }
 @property --form-dot { syntax: '<length>'; inherits: false; initial-value: 3px; }
 @property --form-edge { syntax: '<percentage>'; inherits: false; initial-value: 130%; }
 .is-forming {
@@ -578,7 +587,11 @@
   65% { --form-dot: 1.5px; --form-edge: 45%; transform: none; }
   100% { --form-dot: 3px; --form-edge: 130%; transform: none; }
 }
-@media (prefers-reduced-motion: reduce) { .msg-enter, .is-forming { animation: none; -webkit-mask-image: none; mask-image: none; } }
+/* Reduced motion: a live message only fades; the halftone forming is skipped. */
+@media (prefers-reduced-motion: reduce) {
+  .msg-enter, :root[data-chat-style='terminal'] .msg-enter { animation: msg-fade var(--rd-dur-fade, 200ms) ease-out both; }
+  .is-forming { animation: none; -webkit-mask-image: none; mask-image: none; }
+}
 
 /* -- stopped turn (David's ask 2026-09-15, voice work's foundation) ------ */
 /* Deliberately not styled like a failure: stopping is a normal outcome, and
@@ -593,7 +606,7 @@
 /* The ring tracks real mic level, so a muted or dead device is visibly
    different from one that is actually hearing you. */
 .chat-mic-btn.recording::after {
-  content: ''; position: absolute; inset: -2px; border-radius: 8px;
+  content: ''; position: absolute; inset: -2px; border-radius: inherit;
   border: 1.5px solid var(--danger);
   opacity: calc(.35 + var(--mic-level, 0) * .65);
   transform: scale(calc(1 + var(--mic-level, 0) * .12));

@@ -146,12 +146,44 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     const agent = item.agent || data().agents?.find(a => a.id === item.agentId);
     const face = !needsYou ? el('span', { class: 'hm-working-dot', 'aria-hidden': 'true' })
       : agent ? agentAvatar(agent, 40, 'needs') : createMascot({ state: 'needs', size: 40, decorative: true });
+    // 2026-11-17: the first button in a row is the gold primary, any later one is secondary. A row
+    // has one button today (Answer or Review); Review used to be secondary, which left a "needs you"
+    // row without a gold action.
+    const actions = needsYou ? [item.action === 'Reply' ? 'Answer' : item.action] : [];
     return el('div', { class: 'hm-live-row' }, [face,
       el('button', { type: 'button', class: 'hm-live-copy', onclick: item.go }, [
         el('span', { class: 'hm-live-title', text: item.title }), el('span', { class: 'hm-live-detail', text: item.detail }),
-      ]), ...(needsYou ? [pill({ text: item.action === 'Reply' ? 'Answer' : item.action,
-        kind: item.action === 'Review' ? 'secondary' : 'primary', onClick: item.go })] : []),
+      ]), ...actions.map((text, i) => pill({ text, kind: i === 0 ? 'primary' : 'secondary', onClick: item.go })),
     ]);
+  }
+  // Rows are kept between updates: a row whose content is unchanged stays the same node, so nothing
+  // replays; a row that is new since the card was first drawn arrives (.rd-arrive, staggered), then
+  // drops the class so moving it later cannot replay the entrance. The first draw never animates,
+  // the card's own entrance (.rd-stagger) covers it.
+  const liveRows = { need: new Map(), work: new Map() };
+  const liveDrawn = { need: false, work: false };
+  function syncLive(kind, body, items, needsYou) {
+    const previous = liveRows[kind], next = new Map();
+    let arrivals = 0;
+    const nodes = items.map(item => {
+      const signature = JSON.stringify([item.title, item.detail, item.action, item.agentId || item.agent?.id || '', needsYou]);
+      const base = item.key ?? item.id ?? `${item.agentId || ''}|${item.title}`;
+      let key = String(base), n = 1;
+      while (next.has(key)) key = `${base}#${n++}`;
+      const kept = previous.get(key);
+      if (kept && kept.signature === signature) { next.set(key, kept); return kept.node; }
+      const node = activityRow(item, needsYou);
+      if (liveDrawn[kind] && !kept) {
+        node.classList.add('rd-arrive'); node.style.setProperty('--i', String(arrivals++));
+        const settle = () => node.classList.remove('rd-arrive');
+        node.addEventListener('animationend', settle, { once: true });
+        setTimeout(settle, 1200);
+      }
+      next.set(key, { signature, node });
+      return node;
+    });
+    liveRows[kind] = next; liveDrawn[kind] = true;
+    if (body.children.length !== nodes.length || nodes.some((node, i) => body.children[i] !== node)) body.replaceChildren(...nodes);
   }
   function drawGreeting() {
     const name = data().auth?.username;
@@ -159,8 +191,8 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     heading.querySelector('h1').textContent = greeting + (name && name !== 'local' ? ', ' + name : '');
   }
   function drawActivity() {
-    needs.body.replaceChildren(...activity.need.map(item => activityRow(item, true)));
-    working.body.replaceChildren(...activity.work.map(item => activityRow(item, false)));
+    syncLive('need', needs.body, activity.need, true);
+    syncLive('work', working.body, activity.work, false);
   }
   function statsNodes(value) {
     return [['chats', 'chats'], ['agent_runs', 'agent runs'], ['notes_done', 'notes done']]
@@ -276,7 +308,7 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
   function deactivate() {
     if (!active) return;
     clearTimeout(entranceTimer); grid.classList.remove('rd-stagger');
-    active = false; closeSheet(false); heading.remove(); content.querySelector('.hm-phone-customize')?.remove(); content.querySelector('.hm-phone-kip')?.remove(); stopPhoneKip?.(); stopPhoneKip = null; customizeButton?.remove(); customizeButton = null;
+    active = false; closeSheet(false, true); heading.remove(); content.querySelector('.hm-phone-customize')?.remove(); content.querySelector('.hm-phone-kip')?.remove(); stopPhoneKip?.(); stopPhoneKip = null; customizeButton?.remove(); customizeButton = null;
     bannerAnchor.after(banner); heroAnchor.after(hero); heroMascot?.removeAttribute('follow-pointer'); content.classList.remove('hm-home');
     grid.classList.remove('hm-custom-order');
     for (const panel of [hero, ...Object.values(parts)]) panel.style.removeProperty('--rd-span');
@@ -365,11 +397,18 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     drawSheet();
     done.focus();
   }
-  function closeSheet(restore) {
+  // 2026-11-17: closing plays the sheet's exit (scrim fades, sheet slides out, 200ms, see
+  // redesign-home.css .is-leaving) and removes the root after it. `immediate` skips the exit for
+  // leaving Home. The root is inert while it leaves, so a late click cannot reach it.
+  function closeSheet(restore, immediate = false) {
     if (!sheet) return;
     const { root, returnTo } = sheet;
     sheet = null;
-    root.remove();
+    if (immediate) root.remove();
+    else {
+      root.classList.add('is-leaving'); root.setAttribute('inert', '');
+      setTimeout(() => root.remove(), 220);
+    }
     if (restore && returnTo?.isConnected) returnTo.focus();
   }
 
