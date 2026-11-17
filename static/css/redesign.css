@@ -45,7 +45,10 @@
   --rd-gold-hi: var(--k-gold-hi);
   --rd-gold-deep: var(--k-gold-deep);
   --rd-on-gold: var(--k-on-gold);
-  --rd-gold-fill: linear-gradient(180deg, var(--rd-gold-hi), var(--rd-gold-deep));
+  /* Parchment's fill ends on the brand gold, not gold-deep: dark text on #9C7430 is 4.2:1, under AA
+     (review 2026-11-17). Night ends on its own gold-deep (6.6:1). Both ends are tested. */
+  --rd-gold-fill: linear-gradient(180deg, var(--rd-gold-hi), var(--rd-gold-end));
+  --rd-gold-end: var(--k-gold);
   --rd-working: var(--k-working);
   --rd-glow: var(--k-glow);
   /* Glass chrome: sidebar, menus, popouts, pills, composer. Content cards stay solid. */
@@ -66,6 +69,7 @@
 .kairos-redesign[data-appearance="night"] {
   --rd-gold-hi: var(--k-night-gold-hi);
   --rd-gold-deep: var(--k-night-gold-deep);
+  --rd-gold-end: var(--k-night-gold-deep);
   --rd-working: var(--k-night-working);
   --rd-glow: var(--k-night-glow);
 }
