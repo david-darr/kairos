@@ -176,7 +176,7 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
         { id: 'item:i2', kind: 'report', bot: 'a1', subject: 'New postings', body: 'Two new remote roles match: Backend Engineer at Acme, Platform Engineer at Initech.', at: at - 3600, status: 'open', actions: ['reply', 'open'] }],
         feed: [], events: {}, runs: {}, prefs: {}, failNext: null, responses: [] };
       try {
-        await js("localStorage.removeItem('kairos.notNow.v1'); true");
+        await js("Object.keys(localStorage).filter(k => k.startsWith('kairos.notNow.v1')).forEach(k => localStorage.removeItem(k)); true");
         win.setContentSize(1440, 1000);
         await reload();
         const card = detail => `[...document.querySelectorAll('[data-home-section=needs] .hm-needcard')].find(n => n.textContent.includes(${JSON.stringify(detail)}))`;
@@ -197,13 +197,13 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
         assert.ok(pillBefore >= 1, 'the sidebar pill counts the waiting question');
         await js(`${card('press')}.querySelector('.rd-needs-actions button:first-child').click()`);
         await waitFor(`!(${card('press')})`, 6000);
-        assert.ok((await js("localStorage.getItem('kairos.notNow.v1') || ''")).includes('inbox:i1'), 'Not now is kept in storage');
+        assert.ok((await js("Object.entries(localStorage).filter(([k]) => k.startsWith('kairos.notNow.v1')).map(([, v]) => v).join('')")).includes('inbox:i1'), 'Not now is kept in storage');
         await reload();
         await delay(1200);
         assert.ok(await js(`!(${card('press')})`), 'Not now survives a reload');
         assert.equal(await pill(), pillBefore - 1, 'and the sidebar pill honours it');
       } finally {
-        await js("localStorage.removeItem('kairos.notNow.v1'); true");
+        await js("Object.keys(localStorage).filter(k => k.startsWith('kairos.notNow.v1')).forEach(k => localStorage.removeItem(k)); true");
         demoState.botsLive = priorLive; demoState.botsAttention = priorAttention; delete demoState.agentInboxGone;
         if (!priorAttention) delete demoState.botsAttention;
         if (priorLive === undefined) delete demoState.botsLive;

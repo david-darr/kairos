@@ -278,7 +278,24 @@ const posts = ctx => ctx.calls.filter(c => c[0] === 'POST');
     assert.ok(text(root).includes('The other report'));
     assert.deepEqual(posts(ctx).map(c => c[1]), ['/api/bot-attention/inbox/item%3Ar2/done']);
     root.find(n => n.attrs['data-action'] === 'back').click();
-    assert.ok(root.find(n => n.attrs['data-value'] === 'news' && n.attrs['aria-checked'] === 'true') || text(root).includes('News'), 'back lands on the tab it lives in');
+    assert.deepEqual(root.filter(n => n.has('bots-attn-row')).map(n => n.attrs['data-id']), ['item:r1'], 'back lands on News: the other report is listed, not the Needs you question');
+  });
+
+  await named('a report that changed under the reader is not filed: the 409 reloads it and the newer text is filed', async () => {
+    const root = new Node('div');
+    const ctx = makeCtx([report('item:r1', { body: 'Run one', revision: 'rev-1' })], { agentId: 'a1', sourceId: 'item:r1' });
+    const realPost = ctx.post;
+    ctx.post = async (url, body) => {
+      if (url.endsWith('/done') && body.expected_revision === 'rev-1') {
+        ctx.calls.push(['POST', url, body]);
+        ctx.state.rows = [report('item:r1', { body: 'Run two', revision: 'rev-2', runs: 2 })];   // the routine ran again
+        throw new Error('409: That report changed while you were reading it. Reload to see the newer one.');
+      }
+      return realPost(url, body);
+    };
+    await Inbox.mount(root, ctx);
+    assert.deepEqual(posts(ctx).map(c => c[2].expected_revision), ['rev-1', 'rev-2'], 'it filed only the revision it had shown');
+    assert.ok(text(root).includes('Run two') && !text(root).includes('Run one'), 'and the person is reading the newer text');
   });
 
   await named('a named item that is gone says so instead of opening something else', async () => {

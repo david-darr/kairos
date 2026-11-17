@@ -19,6 +19,17 @@ const check = (name, fn) => { fn(); passed.push(name); };
   const M = await load('js/botsAttentionHost.js');
   const row = (id, bucket, extra = {}) => ({ id, bucket, subject: `Subject ${id}`, snippet: '', sender: { id: 'a1', name: 'Scout' }, read: false, actions: [], ...extra });
 
+  {
+    const N = await load('js/botNotifications.js');
+    const items = N.feedItemsOf({ rows: [{ id: 'n1', agent_id: 'a1', kind: 'done', title: 'Hourly', inbox_id: 'item:r1', at: 1 }, { id: 'n2', agent_id: 'a1', kind: 'done', title: 'Reply ready', at: 1 }] });
+    assert.equal(items[0].inboxId, 'item:r1'); assert.equal(items[1].inboxId, undefined, 'a finished reply has no report to open');
+    const [plan] = N.plan([items[0]], { prefs: { enabled: true, completions: true }, names: { a1: 'Scout' } });
+    assert.equal(plan.inboxId, 'item:r1', 'the planned notification keeps the report it is about');
+    assert.deepEqual(M.clickNavigation(plan), { tab: 'botsShell', agentId: 'a1', attention: 'inbox', sourceId: 'item:r1' });
+    assert.equal(M.clickNavigation({ agentId: 'a1', target: { tab: 'botsShell', agentId: 'a1', sessionId: 's' } }), null, 'anything else keeps its own target');
+    passed.push('a report notification click opens the report through jarvis:navigate');
+  }
+
   check('rows are counted by bucket and filtered by bucket', () => {
     const rows = [row('1', 'needs-you'), row('2', 'news'), row('3', 'needs-you'), row('4', 'done')];
     assert.deepEqual(M.bucketCounts(rows), { 'needs-you': 2, news: 1, done: 1 });

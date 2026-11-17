@@ -255,15 +255,54 @@ class ReportsAreNews(AttentionCase):
         self.assertEqual(len({a["id"], b["id"], c["id"], d["id"]}), 4)
         self.assertEqual(len(agent_service.inbox(self.bot["id"])), 4)
 
-    def test_an_opened_report_is_never_merged_into(self):
+    def test_a_read_report_still_merges_and_goes_unread_again_but_a_filed_one_does_not(self):
         first = agent_service.add_item(self.bot["id"], "report", "Daily check", "Run one", routine_id="t1")
-        web.post(f"{BASE}/inbox/item:{first['id']}/read")      # read without filing: still never overwritten under the reader
+        web.post(f"{BASE}/inbox/item:{first['id']}/read")       # the person visited the bot's thread: read, not filed
         second = agent_service.add_item(self.bot["id"], "report", "Daily check", "Run two", routine_id="t1")
-        self.assertNotEqual(second["id"], first["id"])
-        self.assertEqual(first["body"], "Run one")
-        web.post(f"{BASE}/inbox/item:{second['id']}/done")      # filed: the source is closed, so the next run starts fresh
+        self.assertIs(second, first, "read is not filed: the new run still updates the one row")
+        self.assertEqual((first["body"], first["run_count"]), ("Run two", 2))
+        self.assertFalse(self.row("item:" + first["id"])["read"], "and it is unread again")
+        web.post(f"{BASE}/inbox/item:{first['id']}/done")        # filed: the source is closed, so the next run starts fresh
         third = agent_service.add_item(self.bot["id"], "report", "Daily check", "Run three", routine_id="t1")
-        self.assertNotIn(third["id"], (first["id"], second["id"]))
+        self.assertNotEqual(third["id"], first["id"])
+
+    def test_the_feed_row_follows_a_merge(self):
+        first = agent_service.add_item(self.bot["id"], "report", "Daily check", "Run one", routine_id="t1")
+        feed = lambda: [r for r in bot_attention.notifications("david")["rows"] if r["inbox_id"] == "item:" + first["id"]]
+        self.assertEqual([r["body"] for r in feed()], ["Run one"])
+        store.update_notification("david", feed()[0]["id"], read=True)
+        agent_service.add_item(self.bot["id"], "report", "Daily check (2)", "Run two", routine_id="t1")
+        row = feed()[0]
+        self.assertEqual((row["title"], row["body"], row["read"]), ("Daily check (2)", "Run two", False))
+        self.assertEqual(len(feed()), 1)
+
+    def test_a_stale_revision_is_not_filed(self):
+        first = agent_service.add_item(self.bot["id"], "report", "Daily check", "Run one", routine_id="t1")
+        ident = "item:" + first["id"]
+        seen = self.row(ident)["revision"]
+        agent_service.add_item(self.bot["id"], "report", "Daily check", "Run two", routine_id="t1")   # the routine ran again
+        refused = web.post(f"{BASE}/inbox/{ident}/done", json={"expected_revision": seen})
+        self.assertEqual(refused.status_code, 409)
+        self.assertEqual(agent_service.get_item(first["id"])["status"], "open", "nothing was closed")
+        self.assertFalse(self.row(ident)["done"])
+        ok = web.post(f"{BASE}/inbox/{ident}/done", json={"expected_revision": self.row(ident)["revision"]})
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(agent_service.get_item(first["id"])["status"], "dismissed")
+
+    def test_a_merge_waits_for_the_filing_it_races(self):
+        import threading
+        first = agent_service.add_item(self.bot["id"], "report", "Daily check", "Run one", routine_id="t1")
+        done = threading.Event()
+        out = {}
+        with bot_attention._RESPOND_LOCK:                         # a person is filing right now
+            worker = threading.Thread(target=lambda: (out.setdefault("item", agent_service.add_item(
+                self.bot["id"], "report", "Daily check", "Run two", routine_id="t1")), done.set()))
+            worker.start()
+            self.assertFalse(done.wait(0.4), "the run waits instead of writing onto a row being closed")
+            bot_attention.file_done("david", "item:" + first["id"])
+        worker.join(5)
+        self.assertNotEqual(out["item"]["id"], first["id"], "it saw the row closed and began a new report")
+        self.assertEqual(first["body"], "Run one", "the closed report kept what the person filed")
 
     def test_a_routines_second_post_updates_the_report_and_announces_once(self):
         from core import bot_routine_runner
@@ -276,6 +315,20 @@ class ReportsAreNews(AttentionCase):
         notify.assert_called_once()
         self.assertEqual(notify.call_args.kwargs, {"skip_channel": "chan1"},
                          "the routine's own delivery to that channel carries the full result")
+
+    def test_a_failed_or_needs_input_run_never_merges_and_always_announces(self):
+        from core import bot_routine_runner
+        task = {"id": "t9", "name": "Hourly check", "agent_id": self.bot["id"], "deliver_to_channel": "chan1"}
+        with patch.object(agent_service, "notify") as notify:
+            bot_routine_runner._post(task, {}, "run1", "A finding", "report", "schedule")
+            bot_routine_runner._post(task, {}, "run2", "Hourly check could not finish: boom", "failed", "schedule")
+            bot_routine_runner._post(task, {}, "run3", "I need a decision", "needs_you", "schedule")
+        items = sorted(agent_service.inbox(self.bot["id"]), key=lambda i: i["created_at"])
+        self.assertEqual([i["body"] for i in items], ["A finding", "Hourly check could not finish: boom", "I need a decision"])
+        self.assertEqual(items[0]["body"], "A finding", "the finding was not overwritten by the failure")
+        self.assertEqual(notify.call_count, 3, "every one of them is announced")
+        self.assertEqual([c.kwargs["skip_channel"] for c in notify.call_args_list], ["chan1", None, "chan1"],
+                         "a failure keeps the bot's channel message: the routine's own delivery never sends it")
 
     def test_the_bots_channel_is_not_sent_what_the_routines_channel_already_got(self):
         self.bot["deliver_to_channel"] = "chan1"

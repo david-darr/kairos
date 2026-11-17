@@ -609,11 +609,16 @@ def _post(task: dict, config: dict, run_id: Optional[str], text: str, state: str
             return thread
     agent = agent_service.get(task["agent_id"])
     if agent is not None and state != "recovered":
-        item = agent_service.add_item(agent["id"], "report", task["name"], text[:POST_BOUND], routine_id=task["id"])
+        # Only a plain report merges into the routine's unopened one. A failure or a "needs your input" always gets its
+        # own row and its own announcement, so it never overwrites a finding and is never silent.
+        item = agent_service.add_item(agent["id"], "report", task["name"], text[:POST_BOUND],
+                                      routine_id=task["id"] if state == "report" else None)
         if item.get("run_count", 1) == 1:   # a later run of the same routine updates its open report quietly
             # The routine's own channel delivery (task_scheduler._deliver, below) already sends the full result
             # there: the bot's channel message must not repeat it on the same channel.
-            agent_service.notify(item, skip_channel=task.get("deliver_to_channel"))
+            # Skipped only when that delivery will really send: a successful, non-quiet run (_finish_ok). A failure
+            # is never delivered to the task's channel by _deliver, so it keeps the bot's channel message.
+            agent_service.notify(item, skip_channel=task.get("deliver_to_channel") if state in ("report", "needs_you") else None)
     return None
 
 

@@ -123,6 +123,12 @@ export function openTarget(target) {
   return true;
 }
 
+// Where a clicked desktop notification goes. A report's notification opens that report: through jarvis:navigate (the
+// app's own path, which mounts this host if Bots mode was left), never through a drawer that may be disposed.
+export function clickNavigation(note) {
+  return note?.inboxId && note.agentId ? { tab: 'botsShell', agentId: note.agentId, attention: 'inbox', sourceId: note.inboxId } : null;
+}
+
 // Answers for a question card: {question text: answer}. Each question takes a
 // chosen option (or several for multi-select) or a typed answer. Returns
 // {answers} when every question has one, else {error}.
@@ -243,7 +249,7 @@ export function mountAttentionHost({ parent = hasDom ? document.body : null, pol
             face = await mascotPng(avatarSpec(agent || { id: note.agentId }), note.kind === 'needs_you' ? 'needs' : 'success', 64);
           } catch { /* A notification without its face is still a notification. */ }
           const shown = new Notification(note.title, { body: note.body, tag: `kairos-bot-${note.agentId}`, ...(face ? { icon: face } : {}) });
-          shown.onclick = () => { window.focus?.(); (note.inboxId && open('inbox', { agentId: note.agentId, sourceId: note.inboxId })) || openTarget(note.target) || openTarget({ tab: 'botsShell', agentId: note.agentId }); shown.close(); };
+          shown.onclick = () => { window.focus?.(); const detail = clickNavigation(note); if (detail) document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail })); else openTarget(note.target) || openTarget({ tab: 'botsShell', agentId: note.agentId }); shown.close(); };
         },
       });
     }

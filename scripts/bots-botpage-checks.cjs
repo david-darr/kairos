@@ -62,6 +62,9 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     await js("window.__zoom = { seen: false }; new MutationObserver(list => { for (const m of list) for (const n of m.addedNodes) if (n.dataset && 'faceZoom' in n.dataset) window.__zoom.seen = true; }).observe(document.body, { childList: true }); true");
     await click('.bots-bot-card[data-agent-id=a1]');
     await waitFor("!!document.querySelector('.bots-shell[data-agent-id=a1] .bots-composer-input')");
+    // The flight starts on the next animation frame after the threads load; in a long hidden-window run that frame can come after the
+    // composer is in place (2026-11-17: it failed only inside --bots-only), so wait for it rather than expect it at once.
+    await waitFor("window.__zoom.seen", 2500).catch(() => {});
     assert.equal(await js("window.__zoom.seen"), true, 'a copy of the card face flew to the hero');
     await waitFor("!document.querySelector('[data-face-zoom]')", 3000);
     assert.equal(await js("getComputedStyle(document.querySelector('.bots-hero-face')).visibility"), 'visible', 'the real face is back when the flight ends');

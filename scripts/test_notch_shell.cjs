@@ -207,11 +207,20 @@ console.log('PASS: quiet layout under two working agents, agent chips from two, 
   assert.equal(S.isSnoozed({ ...report, action: 'Reply' }), false, 'a later request on the same key shows');
   S.forget('inbox:r1'); S.reloadForTest();
   assert.equal(S.isSnoozed(report), false, 'forgotten items stay forgotten');
-  assert.equal(store['kairos.notNow.v1'], undefined, 'an empty set leaves no key behind');
+  assert.equal(store[S.storageKey()], undefined, 'an empty set leaves no key behind');
   S.snooze(report);
-  const old = JSON.parse(store[S.KEY]); old['inbox:old'] = { sig: 'x', at: Date.now() - 40 * 86400000 };
-  store[S.KEY] = JSON.stringify(old); S.reloadForTest();
+  const old = JSON.parse(store[S.storageKey()]); old['inbox:old'] = { sig: 'x', at: Date.now() - 40 * 86400000 };
+  store[S.storageKey()] = JSON.stringify(old); S.reloadForTest();
   assert.deepEqual(S.snoozedIds(), ['inbox:r1'], 'month-old set-asides are dropped');
+  // Another account on the same browser never reads these ids, and its own start empty.
+  S.initNeedsSnooze('alex'); S.snooze(report);
+  assert.ok(S.storageKey().endsWith(':alex') && store[S.storageKey()], 'kept under the accounts own key');
+  S.initNeedsSnooze('sam');
+  assert.equal(S.isSnoozed(report), false, 'another account starts with nothing set aside');
+  assert.ok(!(store[S.storageKey()] || '').includes('r1'), 'and its key holds none of the first accounts ids');
+  S.initNeedsSnooze('alex');
+  assert.equal(S.isSnoozed(report), true, 'the first account still has its own');
+  S.initNeedsSnooze('local'); S.snooze(report);
   global.localStorage = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); }, removeItem() { throw new Error('blocked'); } };
   S.reloadForTest();
   S.snooze(report);

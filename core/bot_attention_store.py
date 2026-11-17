@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from typing import Optional
 
 from core import accounts
+from core.logs import scrub_credentials
 
 DB_FILE: Optional[str] = None  # a test can point it at its own file
 _LOCK = threading.RLock()
@@ -140,10 +141,26 @@ def inbox_preferences(owner):
                 db.execute("SELECT * FROM inbox_state WHERE owner=?", (owner,))}
 
 
-def seen_by_anyone(ident):
-    """Whether any account has read or filed this inbox row (a routine's report is merged only while none has)."""
+def filed_by_anyone(ident):
+    """Whether any account filed this inbox row done (a routine's report is merged into until one has)."""
     with database() as db:
-        return db.execute("SELECT 1 FROM inbox_state WHERE id=? AND (read=1 OR done=1)", (ident,)).fetchone() is not None
+        return db.execute("SELECT 1 FROM inbox_state WHERE id=? AND done=1", (ident,)).fetchone() is not None
+
+
+def report_updated(ident, *, title, body, at):
+    """A routine's report was merged into: it is unread again for everyone, and its retained feed row carries the
+    newest title, text and time (receipts are insert-once, so it would keep run 1's)."""
+    with database() as db:
+        db.execute("UPDATE inbox_state SET read=0 WHERE id=? AND done=0", (ident,))
+        for owner in [r["owner"] for r in db.execute("SELECT owner FROM receipts WHERE source=?", (ident,)).fetchall()]:
+            nid = stable_id(owner, ident)
+            row = db.execute("SELECT data FROM notifications WHERE owner=? AND id=?", (owner, nid)).fetchone()
+            if not row:
+                continue
+            data = json.loads(row["data"])
+            data.update(title=scrub_credentials(title)[:200], body=scrub_credentials(" ".join(body.split()))[:240], at=at)
+            db.execute("UPDATE notifications SET data=?, at=?, read=0 WHERE owner=? AND id=?",
+                       (json.dumps(data, ensure_ascii=False), at, owner, nid))
 
 
 def set_inbox(owner, ident, *, read=None, done=None):

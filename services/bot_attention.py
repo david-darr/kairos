@@ -237,13 +237,17 @@ def inbox_row(user, ident):
     return row
 
 
-def file_done(user, ident):
+def file_done(user, ident, expected_revision=None):
     """The person filed this row done. Done is a personal choice and never answers a question or approves a review.
     A report has nothing to answer, so filing it also closes its source item: otherwise the source stays open for
-    ever and rebuild() republishes it to the feed (2026-11-17). The person's own Done mark stays either way."""
+    ever and rebuild() republishes it to the feed (2026-11-17). The person's own Done mark stays either way.
+    expected_revision: what the person read. A report that changed since (its routine ran again) is not filed:
+    409, so the reader sees the newer text first."""
     from services.agent_service import agent_service
     with _RESPOND_LOCK:
         row = inbox_row(user, ident)
+        if row["kind"] == "report" and expected_revision is not None and row["revision"] != expected_revision:
+            raise HTTPException(409, "That report changed while you were reading it. Reload to see the newer one.")
         if row["kind"] == "report" and row["status"] == "open":
             try:
                 agent_service.resolve(row["source_id"].split(":", 1)[1], "dismissed")

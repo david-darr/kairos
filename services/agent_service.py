@@ -917,17 +917,24 @@ class AgentService:
         return item
 
     def _merge_report(self, agent_id: str, routine_id: str, title: str, body: str) -> Optional[dict]:
-        """The routine's open report nobody has opened, brought up to date; None when there is no such report."""
+        """The routine's open report nobody has filed, brought up to date; None when there is no such report.
+        Taken under the inbox lock that filing a report holds, and re-checked inside it, so a run never lands its
+        text on a row the person has just closed. Reading a report does not stop the merge: it goes unread again."""
         from core import bot_attention_store
-        for item in self._inbox:
-            if (item["kind"] == "report" and item["status"] == "open" and item["agent_id"] == agent_id
-                    and item.get("routine_id") == routine_id):
-                if bot_attention_store.seen_by_anyone("item:" + item["id"]):
-                    continue        # read or filed by someone: this run's report is news again
-                item.update(title=title[:200], body=body, created_at=time.time(),
-                            run_count=int(item.get("run_count") or 1) + 1)
-                self._save_inbox()
-                return item
+        from services import bot_attention
+        with bot_attention._RESPOND_LOCK:
+            for item in self._inbox:
+                if (item["kind"] == "report" and item["status"] == "open" and item["agent_id"] == agent_id
+                        and item.get("routine_id") == routine_id):
+                    ident = "item:" + item["id"]
+                    if bot_attention_store.filed_by_anyone(ident):
+                        continue
+                    now = time.time()
+                    item.update(title=title[:200], body=body, created_at=now,
+                                run_count=int(item.get("run_count") or 1) + 1)
+                    self._save_inbox()
+                    bot_attention_store.report_updated(ident, title=item["title"], body=body, at=now)
+                    return item
         return None
 
     def resolve(self, item_id: str, status: str, answer: Optional[str] = None) -> dict:

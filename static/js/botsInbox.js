@@ -99,11 +99,23 @@ export async function mount(root, ctx) {
     // A report has nothing to answer: opening it reads it and files it done, so it leaves Home, the sidebar pill
     // and the bot's counts (the server closes its source item too). Everything else is only marked read.
     if (row.kind === 'report' && row.status === 'open') {
-      try {
-        await ctx.post(`${BASE}/inbox/${encodeURIComponent(row.id)}/done`);
-        Object.assign(row, { read: true, done: true, status: 'resolved', bucket: 'done', actions: [] });
-        document.dispatchEvent?.(new CustomEvent('jarvis:agents-changed'));   // Home and the sidebar read it again now
-      } catch (error) { view.error = errorText(error); draw(); }
+      // It carries the revision the person is reading: a report that changed since (its routine ran again) is
+      // refused with 409, so it is reloaded and shown first, then filed on the second try.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await ctx.post(`${BASE}/inbox/${encodeURIComponent(row.id)}/done`, { expected_revision: row.revision });
+          Object.assign(row, { read: true, done: true, status: 'resolved', bucket: 'done', actions: [] });
+          document.dispatchEvent?.(new CustomEvent('jarvis:agents-changed'));   // Home and the sidebar read it again now
+          break;
+        } catch (error) {
+          if (attempt === 0 && /^409/.test(String(error?.message))) {
+            await load();
+            const fresh = view.rows.find(r => r.id === row.id);
+            if (fresh && fresh.status === 'open') { row = fresh; draw(); continue; }
+          }
+          view.error = errorText(error); draw(); break;
+        }
+      }
     } else if (!row.read) {
       row.read = true;
       try { await ctx.post(`${BASE}/inbox/${encodeURIComponent(row.id)}/read`); } catch { row.read = false; }

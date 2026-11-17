@@ -12,6 +12,7 @@ import { setPaneUser } from './chatPaneStack.js';
 import { closeBrowser, openBrowser, openInBrowse } from "./browserPane.js";
 import { initAppearance } from "./appearance.js";
 import { initLayout, setKnownTabs, sidebarLayout, pinnedTabs } from "./layout.js";
+import { initNeedsSnooze } from "./needsSnooze.js";
 import { renderDesktopNav, clearDesktopNav, mountSearchRow } from "./sidebarNav.js";
 import { registration as notificationRegistration } from './mobileNotifications.js';
 import { mountMobileChrome } from './mobileChrome.js';
@@ -355,7 +356,7 @@ const botInboxWatcher = watchBotInbox({
 // it is imported lazily, so a tree without it keeps the older inbox poll below.
 let attentionHost = null;
 async function mountAttention() {
-  if (attentionHost) return;
+  if (attentionHost) { await attentionHost; return; }
   attentionHost = import('./botsAttentionHost.js').then(module => { module.mountAttentionHost({ notify: true }); return true; }).catch(() => false);
   await attentionHost;
 }
@@ -637,6 +638,7 @@ async function boot() {
   await initAppearance(identity.username);
   setPaneUser(identity.username);
   initLayout(identity.username);
+  initNeedsSnooze(identity.username);
   overlay.classList.add("hidden");
 
   // An account that cannot read the install's settings still gets its app: an admin's failure is real and surfaces.
