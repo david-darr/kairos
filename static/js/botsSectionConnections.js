@@ -1,6 +1,7 @@
-// Connected apps and MCP servers (Phase 2, unit U5). Phase 1 and Settings mount it as the "Connected apps" page.
+// Connections: apps and MCP servers (Phase 2, unit U5). Settings mounts it as the one "Connections" page (2026-11-17: it
+// replaced both "Connected apps" and "Integrations"; ctx.legacy brings in the chat and calendar half, settingsIntegrations.js).
 // mount(host, ctx) -> {destroy, refresh, flush}; safe to destroy while requests are pending. ctx: agentId (optional),
-// state.agent, advanced, flush(), refresh(), go(section).
+// state.agent, advanced, flush(), refresh(), go(section), legacy (true to include integrations), close() (closes Settings).
 //
 // What it shows: the apps a bot can be given (MCP servers and their sign-ins, Google accounts, mailboxes, HighLevel, X
 // research, Whop) with search, categories, account aliases, reconnect and disconnect and which bots use each; the
@@ -10,11 +11,13 @@
 import { api, el, confirmDialog, toast } from './api.js';
 import { Card, Segmented, SwitchRow, Button, PageHeader, loadBotsCss } from './botsUi.js';
 import { icon } from './botsIcons.js';
+import { segmented } from './kairosParts.js';
+import { openOutside } from './browserPane.js';
 import { readMcpPaste } from './botsMcpPaste.js';
 import {
   STATE_LABEL, accountLabel, aliasNeeded, appAction, appSections, diagnostic, draftFromPaste, draftFromServer, draftToBody, emptyDraft,
-  filterApps, importKey, importSummary, limitedLabel, messageOf, probeAction, probeText, probeTone, selectable, serverBadges,
-  serverHealth, stateTone, usedByLabel, validateDraft,
+  FILTERS, filterApps, importKey, importSummary, limitedLabel, messageOf, probeAction, probeText, probeTone, selectable, serverBadges,
+  NAME_RE, serverConnected, serverHealth, stateTone, usedByLabel, validateDraft,
 } from './botsConnectionsModel.js';
 
 export const CONNECTIONS_CSS = '/static/css/bots-connections.css';
@@ -57,24 +60,65 @@ export function mount(host, ctx = {}) {
   let editor = null;            // { draft, found, error, pasted, saving }
   let imported = { scan: null, scanning: false, error: '', picks: new Set(), outcome: null };
   let waiting = null, pollTimer = 0;
+  let appsError = '';           // set when the apps could not be read but the chat and calendar half still shows
+  // The chat and calendar half of the page, when Settings asks for it. Loaded on demand so the standalone page does not pay for it.
+  let integ = null, integLoaded = false;
+  let legacyError = '', legacyTries = 0, legacyLoading = null;
+  // Animate only on arrival: a row rises once, and only when its record is NEW since the last read. A filter or a search that
+  // reveals a row that was already there, and any redraw, never replays an entrance.
+  let knownKeys = null;
+  const fresh = new Set();
+  let arrivalIndex = 0, justOpened = '';
+  function noteKeys() {
+    const keys = new Set([...inventory.apps.map(a => `app:${a.id}`), ...servers.map(s => `server:${s.id}`), ...(integ ? integ.keys() : [])]);
+    if (knownKeys) for (const key of keys) if (!knownKeys.has(key)) fresh.add(key);
+    knownKeys = keys;
+  }
+  function arrive(node, key) {
+    if (fresh.delete(key)) { node.classList.add('rd-arrive'); node.style.setProperty('--i', String(Math.min(arrivalIndex++, 6))); }
+    return node;
+  }
+  // The chat and calendar half is a separate module. A failed import is not kept: the next load (Retry) imports it again, with a
+  // changed address the second time on, because a browser may remember a failed module address.
+  function ensureLegacy() {
+    if (!ctx.legacy || integ) return Promise.resolve();
+    legacyLoading ||= import(legacyTries++ ? `./settingsIntegrations.js?retry=${legacyTries}` : './settingsIntegrations.js').then(module => {
+      if (destroyed) return;
+      legacyError = '';
+      integ = module.createIntegrations({ arrive, closeSettings: ctx.close, onRedraw: () => draw(),
+        beforeForm: () => { editor = null; },
+        // A change through the integrations routes can add, change or remove a tool server, so both halves are read again.
+        onChange: async (options) => { integLoaded = false; await load(true, !!options?.background); } });
+    }).catch(() => { legacyError = 'The calendar, contact and API service part of this page could not be loaded.'; }).finally(() => { legacyLoading = null; });
+    return legacyLoading;
+  }
 
   const stop = () => { clearTimeout(pollTimer); pollTimer = 0; waiting = null; };
 
   // -- data -----------------------------------------------------------------------------------------------------------
-  async function load(quiet = false) {
+  async function load(quiet = false, background = false) {
     const mine = ++generation;
-    loading = !inventory.apps.length && !quiet; loadError = '';
+    loading = !inventory.apps.length && !quiet; loadError = ''; appsError = '';
     if (loading) draw();
     try {
-      const [apps, mcp] = await Promise.all([api('/api/bots/connections', { toast: false }), api('/api/bots/mcp', { toast: false })]);
+      await ensureLegacy();
+      // The chat and calendar half reads once, and again only when it changes itself or the page is refreshed; a bots action
+      // (quiet) does not re-read it. It never rejects: it keeps its own error for the page to show.
+      const legacy = integ && (!quiet || !integLoaded) ? integ.load().then(() => { integLoaded = true; }) : null;
+      let apps, mcp;
+      try { [apps, mcp] = await Promise.all([api('/api/bots/connections', { toast: false }), api('/api/bots/mcp', { toast: false })]); }
+      finally { await legacy; }
       if (destroyed || mine !== generation) return;
       inventory = apps; servers = mcp.servers || []; limit = mcp.limit || 20;
+      noteKeys();
     } catch (error) {
       if (destroyed || mine !== generation) return;
-      loadError = messageOf(error);
+      // With the chat and calendar half present, a failure to read the apps must not hide it (the old Integrations page did
+      // not depend on the apps' requests): say so above it and keep going.
+      if (integ) appsError = messageOf(error); else loadError = messageOf(error);
     }
     loading = false;
-    draw();
+    draw(background);
   }
 
   async function run(label, call, { done = '' } = {}) {
@@ -96,14 +140,14 @@ export function mount(host, ctx = {}) {
   }
 
   // After a sign-in link opens, look for the account for up to five minutes.
-  function watchFor(service) {
+  function watchFor(service, url = '') {
     stop();
-    waiting = { service, until: Date.now() + 5 * 60 * 1000 };
+    waiting = { service, url, until: Date.now() + 5 * 60 * 1000 };
     const tick = async () => {
-      if (destroyed || !waiting || Date.now() > waiting.until) { stop(); if (!destroyed) draw(); return; }
-      await load(true);
+      if (destroyed || !waiting || Date.now() > waiting.until) { stop(); if (!destroyed) draw(true); return; }
+      await load(true, true);
       const found = inventory.apps.find(a => a.id === service || a.integration_id === service);
-      if (found && ['connected', 'added'].includes(found.state)) { stop(); notice = `${found.label} is connected.`; draw(); return; }
+      if (found && ['connected', 'added'].includes(found.state)) { stop(); notice = `${found.label} is connected.`; draw(true); return; }
       pollTimer = setTimeout(tick, 3000);
     };
     pollTimer = setTimeout(tick, 3000);
@@ -117,9 +161,11 @@ export function mount(host, ctx = {}) {
       const result = await api(`/api/bots/connections/${encodeURIComponent(app.id)}/authorize`, { method: 'POST', toast: false, body: JSON.stringify(body) });
       pendingAlias.delete(app.id);
       if (result.url) {
-        openLink(result.url);
+        // The provider sends the browser back to Kairos's own address, so the sign-in happens in the system browser (openOutside), as
+        // the old chat-side row did; the app's own windows refuse that redirect.
+        openOutside(result.url);
         notice = `Finish signing in to ${app.label} in the window that opened.`;
-        watchFor(result.integration_id || app.id);
+        watchFor(result.integration_id || app.id, result.url);
       } else if (result.signed_in) notice = `Already signed in to ${app.label}.`;
       else notice = result.note || `${app.label} was added.`;
       await load(true);
@@ -172,7 +218,7 @@ export function mount(host, ctx = {}) {
     const id = app.id;
     return run('sign-in', async () => {
       const result = await api(`/api/bots/mcp/${encodeURIComponent(id)}/sign-in`, { method: 'POST', toast: false });
-      if (result.url) { openLink(result.url); notice = `Finish signing in to ${app.label || 'the server'} in the window that opened.`; watchFor(id); }
+      if (result.url) { openOutside(result.url); notice = `Finish signing in to ${app.label || 'the server'} in the window that opened.`; watchFor(id, result.url); }
       else notice = 'Already signed in.';
       await load(true);
     });
@@ -183,7 +229,7 @@ export function mount(host, ctx = {}) {
     await load(true);
   });
   async function removeServer(server) {
-    if (!await confirmDialog({ title: `Remove ${server.name}?`, message: 'Bots lose its tools. Its saved keys are deleted.', confirmLabel: 'Remove' })) return;
+    if (!await confirmDialog({ title: `Remove ${server.name}?`, message: 'Bots and chats both lose this tool server, and its saved keys are deleted.', confirmLabel: 'Remove' })) return;
     await run('remove', async () => {
       await api(`/api/bots/mcp/${encodeURIComponent(server.id)}`, { method: 'DELETE', toast: false });
       probes.delete(server.id);
@@ -233,24 +279,27 @@ export function mount(host, ctx = {}) {
   function appRow(app) {
     const isOpen = openApps.has(app.id);
     const action = appAction(app);
-    const row = el('div', { class: 'bots-conn-item', 'data-app': app.id, 'data-state': app.state }, [
+    const toggleOpen = () => { if (isOpen) openApps.delete(app.id); else { openApps.add(app.id); justOpened = app.id; } draw(); justOpened = ''; };
+    const row = arrive(el('div', { class: 'bots-conn-item', 'data-app': app.id, 'data-state': app.state }, [
       el('div', { class: 'bots-row bots-conn-row' }, [
         el('span', { class: 'bots-conn-mark', 'aria-hidden': 'true', text: initials(app.label) }),
-        el('button', { type: 'button', class: 'bots-conn-main', 'aria-expanded': isOpen ? 'true' : 'false', onclick: () => { isOpen ? openApps.delete(app.id) : openApps.add(app.id); draw(); } }, [
+        el('button', { type: 'button', class: 'bots-conn-main', 'aria-expanded': isOpen ? 'true' : 'false', onclick: toggleOpen }, [
           el('span', { class: 'bots-row-title', text: app.label }),
           el('span', { class: 'bots-row-hint', text: app.reason && ['unavailable', 'failed', 'expired'].includes(app.state) ? app.reason : app.description }),
         ]),
         chip(STATE_LABEL[app.state] || app.state, stateTone(app.state)),
         action.kind !== 'none' ? Button({ label: action.label, variant: app.state === 'available' ? '' : 'primary', disabled: !!busy, onClick: () => primary(app) }) : null,
+        // The chevron repeats the row's own button for the mouse; the keyboard and screen readers use the named button.
+        el('button', { type: 'button', class: `bots-conn-chev${justOpened === app.id ? ' is-turning' : ''}`, tabindex: '-1', 'aria-hidden': 'true', 'data-open': isOpen ? 'true' : 'false', onclick: toggleOpen }, [icon('chevron-down', { size: 16 })]),
       ]),
-    ]);
+    ]), `app:${app.id}`);
     row.querySelector('.bots-conn-row button.bots-btn')?.setAttribute('data-act', 'primary');
     if (isOpen) row.append(appDetail(app));
     return row;
   }
 
   function appDetail(app) {
-    const box = el('div', { class: 'bots-conn-detail' });
+    const box = el('div', { class: `bots-conn-detail${justOpened === app.id ? ' is-entering' : ''}` });
     box.append(el('div', { class: 'bots-row-hint', text: usedByLabel(app) }));
     const limited = limitedLabel(app); if (limited) box.append(el('div', { class: 'bots-row-hint', text: limited }));
     if (app.docs) box.append(el('a', { class: 'bots-row-hint', href: app.docs, target: '_blank', rel: 'noopener', text: 'About this app' }));
@@ -281,7 +330,7 @@ export function mount(host, ctx = {}) {
   // -- drawing: servers -------------------------------------------------------------------------------------------------
   function serverRow(server) {
     const health = serverHealth(server), probe = probes.get(server.id);
-    const item = el('div', { class: 'bots-conn-item', 'data-server': server.name }, [
+    const item = arrive(el('div', { class: 'bots-conn-item', 'data-server': server.name }, [
       el('div', { class: 'bots-row bots-conn-row' }, [
         el('span', { class: 'bots-conn-mark', 'aria-hidden': 'true', text: initials(server.name) }),
         el('span', { class: 'bots-conn-main static' }, [
@@ -295,21 +344,33 @@ export function mount(host, ctx = {}) {
       el('div', { class: 'bots-row bots-conn-row' }, [el('div', { class: 'bots-conn-actions' }, [
         Button({ label: 'Test', iconName: 'refresh-cw', disabled: !!busy, onClick: () => testServer(server.id) }),
         server.auth === 'oauth' ? (server.signed_in ? Button({ label: 'Sign out', disabled: !!busy, onClick: () => signOut(server) }) : Button({ label: 'Sign in', disabled: !!busy, onClick: () => signIn({ id: server.id, label: server.name }) })) : null,
-        Button({ label: 'Edit', iconName: 'pencil', disabled: !!busy, onClick: () => { editor = { draft: draftFromServer(server), found: '', error: '', pasted: '' }; draw(); scrollEditor(); } }),
+        Button({ label: 'Edit', iconName: 'pencil', disabled: !!busy, onClick: () => editServer(server) }),
         Button({ label: 'Remove', variant: 'danger', iconName: 'trash-2', disabled: !!busy, onClick: () => removeServer(server) }),
       ])]),
-    ]);
+    ]), `server:${server.id}`);
     const labels = ['test', server.auth === 'oauth' ? (server.signed_in ? 'sign-out' : 'sign-in') : null, 'edit', 'remove'].filter(Boolean);
     item.querySelectorAll('.bots-conn-actions .bots-btn').forEach((b, i) => b.setAttribute('data-act', labels[i]));
     if (probe) item.append(probeStrip(server, probe));
     return item;
   }
 
+  // A server the bots editor can store is edited there. One it cannot (a name with capitals from the catalog, GitHub or REA, a plain
+  // http:// address on another machine, a token sent to a local command, a sign-in server with no client block) is edited in the
+  // older form, which stores it through /api/integrations as before and keeps its sign-in. A member has only the bots editor.
+  const SAFE_URL = /^(https:\/\/[^\s/]+|http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$))/i;
+  const editorCanStore = server => NAME_RE.test(server.name || '')
+    && (server.mcp_type === 'stdio' ? !server.has_api_key : SAFE_URL.test(server.url || ''))
+    && (server.auth !== 'oauth' || !!server.oauth_client);
+  function editServer(server) {
+    if (integ && !editorCanStore(server)) { editor = null; integ.editServer(server); return; }
+    integ?.closeForm(); editor = { draft: draftFromServer(server), found: '', error: '', pasted: '' }; draw(); scrollEditor();
+  }
+
   function probeStrip(server, probe) {
     if (probe.state === 'testing') return el('div', { class: 'bots-conn-probe', 'data-server': server.name, role: 'status', text: 'Testing...' });
     const text = probeText(probe), next = probeAction(probe);
     const strip = el('div', { class: `bots-conn-probe ${probeTone(probe)}`, 'data-server': server.name, role: 'status' }, [el('span', { text })]);
-    if (next) strip.append(Button({ label: next, disabled: !!busy, onClick: () => next === 'Sign in' ? signIn({ id: server.id, label: server.name }) : next === 'Fix keys' ? (editor = { draft: draftFromServer(server), found: '', error: '', pasted: '' }, draw(), scrollEditor()) : testServer(server.id) }));
+    if (next) strip.append(Button({ label: next, disabled: !!busy, onClick: () => next === 'Sign in' ? signIn({ id: server.id, label: server.name }) : next === 'Fix keys' ? editServer(server) : testServer(server.id) }));
     strip.append(Button({ label: 'Copy details', iconName: 'copy', onClick: async () => { try { await navigator.clipboard.writeText(diagnostic(server, probe)); toast('Copied. It holds no keys.', 'success'); } catch { toast('Could not copy.', 'error'); } } }));
     return strip;
   }
@@ -323,6 +384,7 @@ export function mount(host, ctx = {}) {
       const name = textInput(row.name, { 'aria-label': `${label} name`, placeholder: kind === 'header' ? 'Header name' : 'Variable name', readonly: !!row.saved });
       name.addEventListener('input', () => { row.name = name.value; });
       const value = secretInput({ 'aria-label': `${row.name || label} value`, placeholder: row.saved ? 'Saved. Type to replace.' : 'Value' });
+      if (row.value) value.value = row.value;   // what was typed or pasted stays in its masked box across a redraw
       value.addEventListener('input', () => { row.value = value.value; });
       group.append(el('div', { class: 'bots-conn-pair', 'data-kind': kind }, [name, value, Button({ label: 'Remove', iconName: 'x', onClick: () => { rows.splice(index, 1); draw(); } })]));
     });
@@ -373,6 +435,7 @@ export function mount(host, ctx = {}) {
         idInput.addEventListener('input', () => { oauth.client_id = idInput.value; });
         parts.push(field('Client id', idInput));
         const secret = secretInput({ 'data-field': 'client_secret', placeholder: oauth.hasSecret ? 'Saved. Type to replace.' : 'Client secret (optional)' });
+        if (oauth.client_secret) secret.value = oauth.client_secret;
         secret.addEventListener('input', () => { oauth.client_secret = secret.value; });
         parts.push(field('Client secret', secret));
         const scopes = textInput(oauth.scopes, { 'data-field': 'scopes' }); scopes.addEventListener('input', () => { oauth.scopes = scopes.value; });
@@ -424,50 +487,155 @@ export function mount(host, ctx = {}) {
   }
 
   // -- the page ------------------------------------------------------------------------------------------------------------
-  function draw() {
+  const openEditor = () => { integ?.closeForm(); editor = { draft: emptyDraft(), found: '', error: '', pasted: '' }; draw(); scrollEditor(); };
+
+  // The Add menu: every kind the old Integrations page offered, plus the paste-a-link editor for bot tool servers. It is the app's
+  // own .overflow-menu under its button (the same one the old Add integration used), not the Bots body-level menu, because
+  // Settings does not put the Bots tokens on <body>.
+  let addButton = null, addMenu = null;
+  const closeAdd = () => { if (addMenu && !addMenu.classList.contains('hidden')) { addMenu.classList.add('hidden'); addButton?.setAttribute('aria-expanded', 'false'); } };
+  const onDocClick = event => { if (!event.target.closest?.('.bots-conn-addwrap')) closeAdd(); };
+  const onDocKey = event => { if (event.key === 'Escape' && addMenu && !addMenu.classList.contains('hidden')) { event.stopPropagation(); closeAdd(); addButton?.focus(); } };
+  document.addEventListener('click', onDocClick);
+  document.addEventListener('keydown', onDocKey, true);
+  const limitReason = () => `Kairos keeps up to ${limit} tool servers (${servers.length} now). Remove one first.`;
+  // Why a tool server cannot be added right now, or '' when it can.
+  const limitBlock = () => servers.length >= limit ? limitReason() : '';
+  const serverAddBlock = () => appsError ? 'Tool servers could not be read, so none can be added right now.' : servers.length >= limit ? limitReason() : '';
+  function buildAdd() {
+    const button = Button({ label: 'Add', iconName: 'plus', variant: 'primary' });
+    button.classList.add('bots-conn-add'); button.setAttribute('data-act', 'add');
+    addButton = button;
+    const serverBlock = serverAddBlock();
+    if (!integ) {
+      // A member: Add opens the one tool server editor, and is off (with the reason) when it cannot.
+      button.disabled = !!serverBlock;
+      if (serverBlock) button.title = serverBlock;
+      button.addEventListener('click', () => { if (!busy && !serverBlock) openEditor(); });
+      addMenu = null;
+      return button;
+    }
+    const entries = [
+      { heading: 'Tool servers' },
+      { label: 'Tool server (paste a link or command)', iconName: 'wrench', disabled: !!busy || !!serverBlock, reason: serverBlock, onSelect: openEditor },
+      ...integ.advancedItems().map(item => ({ ...item, disabled: !!busy || !!limitBlock(), reason: limitBlock(), })),
+      { heading: 'Calendars, contacts and services' },
+      ...integ.addItems(),
+    ];
+    const menu = el('div', { class: 'overflow-menu below hidden bots-conn-menu', role: 'menu' });
+    addMenu = menu;
+    for (const entry of entries) {
+      // A heading inside a menu is not an item: role=presentation keeps it out of the menu's items for assistive technology.
+      if (entry.heading) menu.append(el('div', { class: 'overflow-menu-heading', role: 'presentation', text: entry.heading }));
+      else {
+        const item = el('button', { type: 'button', role: 'menuitem', class: 'overflow-menu-item', disabled: !!entry.disabled,
+          onclick: () => { closeAdd(); entry.onSelect(); } }, [icon(entry.iconName, { size: 16 }), entry.label]);
+        if (entry.reason) { item.title = entry.reason; item.append(el('span', { class: 'bots-conn-menu-reason', text: entry.reason })); }
+        menu.append(item);
+      }
+    }
+    button.setAttribute('aria-haspopup', 'menu'); button.setAttribute('aria-expanded', 'false');
+    button.addEventListener('click', event => {
+      event.stopPropagation();
+      const opening = menu.classList.contains('hidden');
+      menu.classList.toggle('hidden', !opening);
+      button.setAttribute('aria-expanded', String(opening));
+      // It opens leftward from the button; in a narrow window that would run off the page's left edge, so it opens rightward instead.
+      if (opening) { menu.style.left = ''; menu.style.right = ''; if (menu.getBoundingClientRect().left < root.getBoundingClientRect().left) { menu.style.left = '0'; menu.style.right = 'auto'; } }
+      if (opening) menu.querySelector('.overflow-menu-item:not([disabled])')?.focus();
+    });
+    menu.addEventListener('keydown', event => {
+      const items = [...menu.querySelectorAll('.overflow-menu-item:not([disabled])')];
+      const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+      if (!step || !items.length) return;
+      event.preventDefault();
+      items[(items.indexOf(document.activeElement) + step + items.length) % items.length].focus();
+    });
+    return el('div', { class: 'bots-conn-addwrap' }, [button, menu]);
+  }
+
+  // What is under the toolbar: app cards, the bot MCP servers, the chat and calendar cards, the import. Redrawn alone when the
+  // search or the filter changes, so typing keeps its place.
+  function bodyNodes() {
+    const q = view.query.trim().toLowerCase();
+    const nodes = [];
+    const shown = filterApps(inventory.apps, { query: view.query, category: view.category, view: view.mode });
+    nodes.push(...appSections(shown, inventory.categories).map(s => Card({ label: s.label, children: s.apps.map(appRow) })));
+    // While the apps and servers could not be read, say nothing about them: "none yet" would be false.
+    const showServers = appsError ? [] : servers.filter(server => (!q || `${server.name} ${server.url || ''}`.toLowerCase().includes(q))
+      && (view.mode === 'connected' ? serverConnected(server) : view.mode === 'not_connected' ? !serverConnected(server) : true));
+    const wantServers = ['all', 'mcp'].includes(view.mode) || showServers.length;
+    if (!appsError && wantServers && (showServers.length || (!q && !servers.length))) {
+      const children = showServers.length ? showServers.map(serverRow) : [el('div', { class: 'bots-conn-empty' }, [icon('wrench', { size: 18 }), el('div', {}, [
+        el('div', { class: 'bots-row-title', text: 'No tool servers yet' }), el('div', { class: 'bots-row-hint', text: 'Add one, or connect an app above.' })])])];
+      if (!editor && ['all', 'mcp'].includes(view.mode) && !q) {
+        const add = Button({ label: 'Add a tool server', iconName: 'plus', disabled: !!busy || servers.length >= limit, onClick: openEditor });
+        if (servers.length >= limit) add.title = limitReason();
+        add.setAttribute('data-act', 'add-server');
+        children.push(el('div', { class: 'bots-conn-addrow' }, [add]));
+      }
+      nodes.push(Card({ label: `Tool servers (${servers.length} of ${limit})`, children }));
+    }
+    if (integ) nodes.push(...integ.cards({ query: view.query, mode: view.mode, hideMcp: !appsError }));
+    if (!appsError && ['all', 'mcp'].includes(view.mode) && !q) nodes.push(importCard());
+    if (!nodes.length && !appsError) nodes.push(Card({ children: [el('div', { class: 'bots-conn-empty' }, [icon('plug', { size: 18 }), el('div', {}, [
+      el('div', { class: 'bots-row-title', text: integ ? 'No connections match' : inventory.apps.length ? 'No apps match' : 'No apps yet' }), el('div', { class: 'bots-row-hint', text: 'Try another search or filter.' })])])] }));
+    return nodes;
+  }
+
+  // A redraw from the background (the sign-in watch, the end of a sign-in) must not replace a box someone is typing in: it waits
+  // until focus leaves the page's boxes, then draws. Draws the person asked for (a click, a filter) never wait.
+  let drawPending = false;
+  const typingNow = () => { const a = document.activeElement; return !!a && root.contains(a) && !!a.matches?.('input:not([type=checkbox]):not([type=radio]), textarea'); };
+  root.addEventListener('focusout', () => { setTimeout(() => { if (drawPending && !destroyed && !typingNow()) { drawPending = false; draw(); } }, 0); });
+  function draw(background = false) {
     if (destroyed) return;
-    if (loading) { root.replaceChildren(statusBox('Loading your apps…')); return; }
+    if (background && typingNow()) { drawPending = true; return; }
+    drawPending = false;
+    if (loading) { root.replaceChildren(statusBox('Loading your connections…')); return; }
     if (loadError) { root.replaceChildren(statusBox(loadError, 'error'), Button({ label: 'Retry', iconName: 'refresh-cw', onClick: () => load() })); return; }
-    const parts = ctx.embedded ? [] : [PageHeader({ title: 'Connected apps', intro: 'The apps and tool servers your bots can use. Each bot is given only the ones you choose in its Access settings.' })];
+    arrivalIndex = 0;
+    const parts = ctx.embedded ? [] : [PageHeader({ title: 'Connections', intro: 'The apps and tool servers your bots, chats and calendars can use. Each bot is given only the ones you choose in its Access settings.' })];
+    if (appsError) { const warn = statusBox(`Apps and bot tool servers could not be read: ${appsError}`, 'error'); warn.append(Button({ label: 'Retry', iconName: 'refresh-cw', onClick: () => load() })); parts.push(warn); }
+    if (ctx.legacy && !integ && legacyError) { const warn = statusBox(legacyError, 'warn'); warn.append(Button({ label: 'Retry', iconName: 'refresh-cw', onClick: () => load() })); parts.push(warn); }
     if (notice) parts.push(statusBox(notice, 'good'));
     if (formError && !editor) parts.push(statusBox(formError, 'error'));
-    if (waiting) parts.push(statusBox('Waiting for you to finish signing in...'));
+    if (waiting) {
+      const line = statusBox('Waiting for you to finish signing in...');
+      // The link stays in case no window appeared.
+      if (waiting.url) line.append(' ', el('a', { class: 'mcp-signin-link', href: waiting.url, rel: 'noopener', text: 'Open the sign-in page', onclick: event => { event.preventDefault(); openOutside(waiting.url); } }));
+      parts.push(line);
+    }
     if (inventory.bots_without_apps?.length) {
       const note = statusBox(`${inventory.bots_without_apps.length} bot${inventory.bots_without_apps.length === 1 ? ' has' : 's have'} no apps. Allow them in their Access settings.`, 'warn');
       if (ctx.go) note.append(Button({ label: 'Open Access', onClick: () => ctx.go('access') }));
       parts.push(note);
     }
-    const search = el('input', { type: 'search', class: 'bots-conn-search', placeholder: 'Search apps', 'aria-label': 'Search apps' });
+    const search = el('input', { type: 'search', class: 'bots-conn-search', placeholder: 'Search connections', 'aria-label': 'Search connections' });
     search.value = view.query;
-    const sectionsHost = el('div', { class: 'bots-conn-sections' });
-    const drawSections = () => {
-      const shown = filterApps(inventory.apps, { query: view.query, category: view.category, view: view.mode });
-      const sections = appSections(shown, inventory.categories);
-      sectionsHost.replaceChildren(...(sections.length ? sections.map(s => Card({ label: s.label, children: s.apps.map(appRow) })) : [Card({ children: [el('div', { class: 'bots-conn-empty' }, [icon('plug', { size: 18 }), el('div', {}, [
-        el('div', { class: 'bots-row-title', text: inventory.apps.length ? 'No apps match' : 'No apps yet' }), el('div', { class: 'bots-row-hint', text: 'Try another search or category.' })])])] })]));
-    };
-    search.addEventListener('input', () => { view.query = search.value; drawSections(); });
-    const modeBar = Segmented({ label: 'Show', value: view.mode, options: [{ value: 'all', label: 'All' }, { value: 'connected', label: 'Connected' }, { value: 'mcp', label: 'MCP' }], onChange: v => { view.mode = v; drawSections(); } });
+    const bodyHost = el('div', { class: 'bots-conn-sections' });
+    const drawBody = () => bodyHost.replaceChildren(...bodyNodes());
+    search.addEventListener('input', () => { view.query = search.value; drawBody(); });
+    const addControl = buildAdd();
+    // The shared glass switch (kairosParts.js): its thumb slides on the snappy spring.
+    const modeBar = segmented({ label: 'Show', value: view.mode, options: FILTERS.map(([value, text]) => ({ value, text })), onChange: v => { view.mode = v; drawBody(); } });
     const chips = el('div', { class: 'bots-conn-chips', role: 'group', 'aria-label': 'Filter by category' }, [...new Set(inventory.apps.map(a => a.category))].map(category => el('button', {
       type: 'button', class: 'bots-conn-chip', 'aria-pressed': view.category === category ? 'true' : 'false', text: category,
       onclick: () => { view.category = view.category === category ? '' : category; draw(); } })));
-    parts.push(el('div', { class: 'bots-conn-toolbar' }, [search, modeBar, chips]));
-    drawSections();
-    parts.push(sectionsHost);
-    parts.push(Card({ label: `MCP servers (${servers.length} of ${limit})`, children: servers.length ? servers.map(serverRow) : [el('div', { class: 'bots-conn-empty' }, [icon('wrench', { size: 18 }), el('div', {}, [
-      el('div', { class: 'bots-row-title', text: 'No MCP servers yet' }), el('div', { class: 'bots-row-hint', text: 'Add one below, or connect an app above.' })])])] }));
+    parts.push(el('div', { class: 'bots-conn-toolbar' }, [el('div', { class: 'bots-conn-searchrow' }, [el('label', { class: 'bots-conn-searchbox' }, [icon('search', { size: 16 }), search]), addControl]), el('div', { class: 'bots-conn-filterrow' }, [modeBar, chips])]));
+    // An open form sits right under the toolbar, where the Add button put it.
     if (editor) parts.push(editorCard());
-    else parts.push(el('div', { class: 'bots-conn-buttons' }, [Button({ label: 'Add an MCP server', iconName: 'plus', disabled: !!busy || servers.length >= limit, onClick: () => { editor = { draft: emptyDraft(), found: '', error: '', pasted: '' }; draw(); scrollEditor(); } })]));
-    if (!editor) parts[parts.length - 1].querySelector('.bots-btn').setAttribute('data-act', 'add-server');
-    parts.push(importCard());
+    else if (integ?.formCard()) parts.push(integ.formCard());
+    drawBody();
+    parts.push(bodyHost);
     root.replaceChildren(...parts);
     if (busy) root.setAttribute('aria-busy', 'true'); else root.removeAttribute('aria-busy');
   }
 
   load();
   return {
-    destroy() { destroyed = true; generation++; stop(); root.remove(); },
-    refresh: () => load(true),
+    destroy() { destroyed = true; generation++; stop(); integ?.destroy(); document.removeEventListener('click', onDocClick); document.removeEventListener('keydown', onDocKey, true); root.remove(); },
+    refresh: () => { integLoaded = false; return load(true); },
     flush: () => Promise.resolve(true),
   };
 }

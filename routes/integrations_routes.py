@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from core import contacts_store, dav_client, integrations, mcp_client, mcp_oauth, rea_integration, sync_engine
+from core.auth import auth_manager
 from core.middleware import local_api_base, require_admin, require_user
 from services.calendar_service import calendar_service
 
@@ -31,6 +32,10 @@ class CreateMcpServerRequest(BaseModel):
     url: Optional[str] = None
     api_key: Optional[str] = None
     auth: Optional[str] = None  # "oauth": used once signed in
+    # Editing a server through this route (Settings > Connections, for servers the bots editor cannot store): replace_id names the
+    # record, keep_api_key keeps its saved token when none is sent.
+    replace_id: Optional[str] = None
+    keep_api_key: bool = False
 
 
 @router.get("")
@@ -77,14 +82,17 @@ async def add_rea(user: str = Depends(require_admin)) -> dict:
 
 @router.post("/mcp-server")
 async def create_mcp_server(body: CreateMcpServerRequest, user: str = Depends(require_user)) -> dict:
-    return await add_mcp_server(body)
+    # Editing a saved server through this route is for admins (a member edits through the bots editor, which has its own rules).
+    if body.replace_id and not auth_manager.is_admin(user):
+        raise HTTPException(status_code=403, detail="admin privileges required")
+    return await add_mcp_server(body, replace_id=body.replace_id)
 
 
 async def add_mcp_server(body: CreateMcpServerRequest, *, replace_id=None) -> dict:
     """Shared add/check gate, including community updates preserving tool pins."""
     try:
         item = integrations.create_mcp_server(body.name, body.mcp_type, body.command, body.args, body.url,
-                                              body.api_key, body.auth, replace_id=replace_id)
+                                              body.api_key, body.auth, replace_id=replace_id, keep_api_key=body.keep_api_key)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     # Checked at once (roadmap phase 6): the answer says whether it works,

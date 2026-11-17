@@ -1,0 +1,1 @@
+{ "slug": "sample_own", "name": "Own style sample", "version": "1.0.0", "description": "Opts out of the shared look.", "api": 1, "hooks": [], "style": "own" }

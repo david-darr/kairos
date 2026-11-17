@@ -26,11 +26,16 @@ module.exports = async function settingsPatchChecks({ js, win, waitFor, delay, c
   const button = await js(`(() => { const b=document.querySelector('.model-setup-start'), row=b.closest('.set-row'), r=b.getBoundingClientRect();
     return { width:r.width, parent:row.clientWidth, inside:!!b.closest('.set-row-control'), height:r.height }; })()`);
   assert.ok(button.inside && button.width < button.parent && button.height < 80, 'model setup is a natural-size padded action');
-  await open('integrations'); await waitFor("!!document.querySelector('.mcp-catalog')");
+  await open('connections'); await waitFor("!!document.querySelector('.mcp-catalog')");
   await js("document.querySelector('.mcp-catalog').open=true"); await delay(250);
-  assert.ok(await js("getComputedStyle(document.querySelector('.mcp-catalog > summary')).borderRadius === '0px'"), 'Catalog summary uses Settings row styling');
+  assert.ok(await js("getComputedStyle(document.querySelector('.mcp-catalog > summary')).borderRadius === '0px'"), 'Catalog summary is a plain row: no pill corners (0px radius) from the shared disclosure style');
   assert.ok(await js("[...document.querySelectorAll('.mcp-catalog-row')].every(r => r.scrollWidth <= r.clientWidth + 2)"), 'MCP actions fit narrow Settings rows');
-  assert.ok(await js("(() => { const a=document.querySelector('.set-header-text').getBoundingClientRect(), b=document.querySelector('.set-header-actions').getBoundingClientRect(); return b.top >= a.bottom; })()"), 'compact header stacks actions below description');
+  // The Add button moved from the header into the page's toolbar (2026-11-17): it must stay inside the Settings panel, not just the screen.
+  // In this small window the description pushes the toolbar below the fold, so scroll to it first: it must then sit inside the page's scroller.
+  await js("document.querySelector('.bots-conn-add').scrollIntoView({ block: 'center', behavior: 'instant' })"); await delay(150);
+  const rects = await js(`(() => { const r = n => { const x = n.getBoundingClientRect(); return { l: Math.round(x.left), t: Math.round(x.top), r: Math.round(x.right), b: Math.round(x.bottom) }; };
+    return { add: r(document.querySelector('.bots-conn-add')), panel: r(document.querySelector('.settings-window')), scroller: r(document.querySelector('#settings-content')) }; })()`);
+  assert.ok(rects.add.r - rects.add.l > 40 && rects.add.l >= rects.panel.l && rects.add.r <= rects.panel.r && rects.add.l >= rects.scroller.l && rects.add.r <= rects.scroller.r && rects.add.t >= rects.scroller.t && rects.add.b <= rects.scroller.b, 'the Add button fits inside the Settings panel in a compact window ' + JSON.stringify(rects));
   await js("document.querySelector('.mcp-catalog').scrollIntoView({block:'start',behavior:'instant'})");
   if (capture) await capture('settings-patch-compact');
   await close(); await delay(250); win.setContentSize(1440, 900);

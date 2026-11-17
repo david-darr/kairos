@@ -75,7 +75,14 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   const admin = await navIds();
   assert.ok(admin.includes('images'), 'admins can reach Image generation');
   assert.deepEqual(await js("[...document.querySelector('.settings-nav-item[data-section=images]').parentElement.querySelectorAll('.settings-nav-item')].map(n => n.dataset.section)"),
-    ['integrations', 'images', 'channels', 'remote'], 'Image generation follows Integrations under Connections');
+    ['connections', 'images', 'channels', 'remote'], 'Image generation follows Connections under Connections');
+  // Integrations and Connected apps are one page now; their old ids still open it (deep links, the Tool Store, the tour).
+  assert.ok(!admin.includes('integrations') && !admin.includes('bot-apps'), 'the two old pages are not in the nav any more');
+  for (const old of ['integrations', 'bot-apps']) {
+    await open(old);
+    await waitFor("document.querySelector('.set-page')?.dataset.page === 'connections' && !!document.querySelector('.set-page .bots-conn[data-section=connections]')");
+    assert.equal(await js("document.querySelector('.settings-nav-item.active')?.dataset.section"), 'connections', old + ' lands on Connections');
+  }
   assert.deepEqual(admin.slice().sort(), sections.map(s => s.id).sort(), 'an admin reaches every section exactly once');
   assert.deepEqual(await js("[...document.querySelectorAll('.settings-nav-group')].map(n => n.textContent)"),
     ['General', 'Models', 'Connections', 'Agents', 'Bots', 'Your data', 'Access', 'Advanced'], 'final grouping');
@@ -218,7 +225,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   // Switching between panels with Settings already open.
   await open('appearance'); await waitFor("!!document.querySelector('.settings-nav-item')");
   const switchTimes = [], switchRequests = [];
-  for (const id of ['add-models', 'integrations', 'channels', 'vault', 'permissions', 'hooks', 'logs', 'appearance']) {
+  for (const id of ['add-models', 'connections', 'channels', 'vault', 'permissions', 'hooks', 'logs', 'appearance']) {
     const before = reads.length, startedAt = Date.now();
     await js(`document.querySelector('.settings-nav-item[data-section="${id}"]').click()`);
     await waitFor(`document.querySelector('.set-page')?.dataset.page === ${JSON.stringify(id)} && document.querySelector('.set-body')?.children.length > 0`, 15000);

@@ -612,14 +612,16 @@ def list_manifests() -> list[dict]:
                 continue
             view_url = f"{USER_VIEWS_URL}/{slug}.js" if user else None
             style_url = None
+            style_mode = "shared"
         else:
             meta = entry["_metadata"]
             manifest = dict(id=slug, label=meta["name"], icon_svg=meta.get("icon_svg", ""))
             view_url = f"{tab_folders.FILES_URL}/{slug}/view.js" if "view.js" in entry["files"] else None
             style_url = f"{tab_folders.FILES_URL}/{slug}/view.css" if "view.css" in entry["files"] else None
+            style_mode = meta.get("style", "shared")
         manifests.append(dict(id=manifest.get("id", slug), label=manifest.get("label", slug),
             icon_svg=manifest.get("icon_svg", ""), view_url=view_url, style_url=style_url,
-            user_tab=user, format=entry["format"]))
+            style=style_mode, user_tab=user, format=entry["format"]))
     return manifests
 
 

@@ -103,6 +103,8 @@ const modules = {};
 // Their manifest supplies the module and optional stylesheet URLs.
 const customViewUrls = {};
 const customStyleUrls = {};
+// A tab whose tab.json says "style": "own" opts out of the shared tab look (2026-11-17); its view root says so.
+const customStyleModes = {};
 const customStyles = new Map();
 
 async function loadModule(tabId) {
@@ -259,7 +261,10 @@ async function performSwitch(tabId, options = {}) {
   nextView.className = "view active";
   nextView.dataset.view = tabId;
   // Installed views share a host-level design contract regardless of their ID.
-  if (customViewUrls[tabId]) nextView.dataset.customTab = 'true';
+  if (customViewUrls[tabId]) {
+    nextView.dataset.customTab = 'true';
+    if (customStyleModes[tabId]) nextView.dataset.tabStyle = customStyleModes[tabId];
+  }
   view.replaceWith(nextView);
   view = nextView;
   nextView.innerHTML = `<div class="empty-state" role="status">Loading...</div>`;
@@ -439,13 +444,14 @@ async function buildSidebar() {
   // Cleared before rebuilding — buildSidebar() now also runs whenever
   // Approved and enabled tabs supply their own sidebar manifests.
   const customTabs = await api("/api/system/custom-tabs").catch(() => []);
-  for (const id of Object.keys(customViewUrls)) { delete customViewUrls[id]; delete customStyleUrls[id]; }
+  for (const id of Object.keys(customViewUrls)) { delete customViewUrls[id]; delete customStyleUrls[id]; delete customStyleModes[id]; }
   nav.innerHTML = "";
   const items = new Map(NAV.map((item) => [item.id, { id: item.id, label: item.label, svg: ICONS[item.icon] || "" }]));
   for (const item of customTabs) {
     if (items.has(item.id)) continue;
     if (item.view_url) customViewUrls[item.id] = item.view_url;
     if (item.style_url) customStyleUrls[item.id] = item.style_url;
+    if (item.style === 'own') customStyleModes[item.id] = 'own';
     items.set(item.id, { id: item.id, label: item.label, svg: item.icon_svg || ICONS.library });
   }
   // Bots is a mode of Kairos, entered from its tile (pinned by default) and from All tabs (2026-11-17), so on a

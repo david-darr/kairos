@@ -111,9 +111,14 @@ def metadata(folder: str) -> dict:
     for key in ("icon_svg", "blurb", "detail", "reads"):
         if key in value and not isinstance(value[key], str):
             raise ValueError(f"{key} must be a string")
-    # Unknown keys are deliberately inert, so later APIs can extend the file.
-    return {key: value[key] for key in ("slug", "name", "version", "description", "api", "hooks",
+    # "style": "own" opts the tab out of the shared tab look (static/css/redesign-workspaces.css, layer kairos-tab-base). Anything
+    # else is ignored like any unknown key (an installed tab that already carried some other "style" keeps working, as default).
+    meta = {key: value[key] for key in ("slug", "name", "version", "description", "api", "hooks",
                                       "icon_svg", "blurb", "detail", "reads") if key in value}
+    if value.get("style") == "own":
+        meta["style"] = "own"
+    # Unknown keys are deliberately inert, so later APIs can extend the file.
+    return meta
 
 
 def _stat_signature(root: str) -> tuple:

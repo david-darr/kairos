@@ -3,7 +3,6 @@ import { ICONS } from "../icons.js";
 import { appearanceName } from '../appearance.js';
 import { api, el, customSelect, toast, confirmDialog, modelMark } from "../api.js";
 import { openModelSetup } from "../modelSetup.js";
-import { openOutside } from "../browserPane.js";
 import { shortcutGroups, readQuickEntry } from '../shortcuts.js';
 import { suppressBrowser, releaseBrowser } from "../browserPane.js";
 import { renderSpeechPanel } from "./speechPanel.js";
@@ -15,7 +14,6 @@ import { runSummary, surfaceLabel, toggleRunTimeline } from "../runTimeline.js";
 import { speedLine, statsTitle } from "../modelStats.js";
 import { renderHooksPanel } from "./settingsHooks.js";
 import { pageHeader, group, row, field, toggle, pill, note, empty, badge, hueFor, staggerEntrance } from "../settingsKit.js";
-import { addReaIntegration } from "../reaSetup.js";
 import { renderNotificationsPanel } from './settingsNotifications.js';
 import { iphonePairing } from "../iphonePairing.js";
 import { setSettingsOpen } from "../settingsOpen.js";
@@ -64,7 +62,7 @@ const I = (body) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 const NAV_ICONS = {
   "add-models": I('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 9v6M9 12h6"/>'),
   "added-models": I('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>'),
-  integrations: I('<path d="M9 2v5M15 2v5M12 17v5"/><path d="M6 7h12v4a6 6 0 01-6 6 6 6 0 01-6-6V7z"/>'),
+  connections: I('<path d="M9 2v5M15 2v5M12 17v5"/><path d="M6 7h12v4a6 6 0 01-6 6 6 6 0 01-6-6V7z"/>'),
   images: I('<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1"/><path d="M3 17l6-6 4 4 3-3 5 5"/>'),
   channels: I('<path d="M4 5h16v11H9l-5 4V5z"/><path d="M8 10h8M8 13h5"/>'),
   remote: I('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/>'),
@@ -85,7 +83,6 @@ const NAV_ICONS = {
   runs: I('<circle cx="5" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><path d="M5 8v8"/><path d="M10 6h10M10 12h10M10 18h10"/>'),
   "sandbox-changes": I('<path d="M8 6l-5 6 5 6M16 6l5 6-5 6"/>'),
   "computer-use": I('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 20v2M16 20v2M8 10h8M8 14h5"/>'),
-  "bot-apps": I('<path d="M12 22v-5"/><path d="M9 8V2M15 8V2"/><path d="M18 8v5a4 4 0 01-4 4h-4a4 4 0 01-4-4V8z"/>'),
   "bot-keys": I('<circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L21 2M16 7l3 3M14 9l2 2"/>'),
   "bot-about-you": I('<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>'),
   "bot-skill-library": I('<path d="M4 5a2 2 0 012-2h12v16H6a2 2 0 00-2 2V5z"/><path d="M8 7h6"/>'),
@@ -103,7 +100,7 @@ const NAV_ICONS = {
 
 // Every page is either "My account" (saved in your own account; a member sees it) or "This Kairos" (shared by
 // everyone on this computer; admins only). A page needing this computer's shell and files also needs machine access.
-const THIS_KAIROS = new Set(["integrations", "images", "channels", "remote", "forge", "computer-use", "agent-tools", "permissions",
+const THIS_KAIROS = new Set(["images", "channels", "remote", "forge", "computer-use", "agent-tools", "permissions",
   "hooks", "users", "system", "logs", "runs", "sandbox-changes", "file-checkpoints"]);
 const NEEDS_MACHINE = new Set(["bot-computers"]);
 export const sectionScope = (section) => (section.admin || THIS_KAIROS.has(section.id) ? "kairos" : "mine");
@@ -121,16 +118,17 @@ const SECTION_GROUPS = [
   },
   {
     id: "connections", label: "Connections", sections: [
-      { id: "integrations", label: "Integrations", render: renderIntegrationsPanel,
-        description: "Tool servers, calendars, contacts and API services Kairos can use.",
-        keywords: ["calendar", "email", "mcp", "connector", "tools", "caldav", "ical", "calendar feed", "google", "api service"] },
+      // One page for what used to be "Integrations" and "Connected apps" (2026-11-17). The old ids still open it (SECTION_ALIASES).
+      // Everyone gets the apps and bot tool servers; admins also get the chat and calendar half (API services, calendars,
+      // contacts, tool servers for chats, the catalog), which was an admin-only page.
+      { id: "connections", label: "Connections", render: renderConnectionsPanel,
+        description: "The apps, calendars, contacts and tool servers your bots and chats can use. Add one from the Add menu, or paste a link, a setup command or a config block. Admins also manage their calendars, contacts and API services here.",
+        keywords: ["calendar", "email", "mcp", "connector", "tools", "caldav", "ical", "calendar feed", "google", "api service", "integrations", "integration", "connected apps",
+          "bots", "apps", "server", "account", "alias", "tool server", "paste", "import", "highlevel", "x research", "whop", "sign in", "github", "token", "contacts", "carddav", "catalog"] },
       { id: "images", label: "Image generation", admin: true,
         render: async (body) => (await import("../imageConnection.js")).renderImageConnection(body),
         description: "Make pictures for designs with your own OpenAI, xAI or compatible image key.",
         keywords: ["image", "picture", "openai", "dall-e", "gpt-image", "xai", "grok", "photo", "generation", "avatar"] },
-      { id: "bot-apps", label: "Connected apps", render: (body) => renderBotResource(body, () => import("../botsSectionConnections.js")),
-        description: "The apps and MCP tool servers your bots can use, with their sign-ins, accounts and tests. Add a server by pasting a link, a setup command or a config block.",
-        keywords: ["bots", "apps", "mcp", "server", "google", "account", "alias", "connector", "tool server", "paste", "import", "highlevel", "x research", "whop", "sign in"] },
       { id: "bot-keys", label: "Keys", render: (body) => renderBotResource(body, () => import("../botsSectionKeys.js")),
         description: "API keys for the services your bots use. Keys are saved encrypted and never shown again. Also the helper model and quiet-time settings.",
         keywords: ["api key", "keys", "token", "secret", "test key", "helper model", "tidy", "memory", "voice", "computers", "servers"] },
@@ -327,9 +325,15 @@ export async function render(container) {
   await openSettingsWindow();
 }
 
+// Pages that were merged into another keep opening it (deep links from the Tool Store and the Kip front desk, the tour, a saved
+// link): "Integrations" and "Connected apps" became "Connections" on 2026-11-17.
+const SECTION_ALIASES = { integrations: "connections", "bot-apps": "connections" };
+const resolveSection = (id) => SECTION_ALIASES[id] || id;
+
 export async function openSettingsWindow(section) {
   const version = ++openVersion;
   mobile = null;
+  section = resolveSection(section);
   // Settings opened with no page asked for starts on Appearance (David, 2026-10-28).
   activeSectionId = SECTION_GROUPS.some(group => group.sections.some(item => item.id === section)) ? section : "appearance";
   if (pillEl) { pillEl.remove(); pillEl = null; }
@@ -621,9 +625,9 @@ function visibleSections() {
   return [
     ['general', 'General', ['appearance', 'layout', 'notifications', 'speech', 'shortcuts', 'phone', 'reach-me']],
     ['models', 'Models', ['added-models', 'add-models']],
-    ['connections', 'Connections', ['integrations', 'images', 'channels', 'remote']],
+    ['connections', 'Connections', ['connections', 'images', 'channels', 'remote']],
     ['agents', 'Agents', ['agent-tools', 'permissions', 'hooks', 'computer-use']],
-    ['bots', 'Bots', ['bots', 'bot-voice', 'bot-apps', 'bot-keys', 'bot-logins', 'bot-about-you', 'bot-skill-library', 'bot-computers', 'bot-templates', 'bot-usage', 'bot-housekeeping']],
+    ['bots', 'Bots', ['bots', 'bot-voice', 'bot-keys', 'bot-logins', 'bot-about-you', 'bot-skill-library', 'bot-computers', 'bot-templates', 'bot-usage', 'bot-housekeeping']],
     ['your-data', 'Your data', ['vault', 'file-checkpoints', 'sandbox-changes', 'system']],
     ['access', 'Access', ['account', 'users']],
     ['advanced', 'Advanced', ['forge', 'runs', 'logs']],
@@ -703,6 +707,7 @@ function buildNav() {
 // a sub-page with its own title and a way back.
 async function selectSection(id) {
   dropBotResource();
+  id = resolveSection(id);
   const groups = visibleSections();
   const reachable = groups.flatMap((group) => group.sections);
   const section = reachable.find((s) => s.id === id) || reachable[0];
@@ -743,7 +748,7 @@ function dropBotResource() {
   botResource = null;
   try { handle?.destroy(); } catch { /* a page that is already gone */ }
 }
-async function renderBotResource(body, load, exportName = "mount") {
+async function renderBotResource(body, load, exportName = "mount", extra = {}) {
   const mine = renderVersion;
   const host = el("div", { class: "bots-settings-host", "data-app-mode": "bots" });
   body.replaceChildren(host);
@@ -751,12 +756,12 @@ async function renderBotResource(body, load, exportName = "mount") {
   try { module = await load(); }
   catch { if (mine === renderVersion) host.replaceChildren(el('p', { role: 'status', text: 'This settings page could not load. Choose it again to retry.' })); return; }
   if (mine !== renderVersion) return;  // another page was chosen while this one loaded
-  const pages = { keys: "bot-keys", apps: "bot-apps", logins: "bot-logins" };
+  const pages = { keys: "bot-keys", apps: "connections", logins: "bot-logins" };
   // Phase 6 pages mount asynchronously and clean up when their signal aborts; earlier ones return {destroy}.
   const control = new AbortController();
   const mounted = module[exportName](host, {
     agentId: "", state: { agent: null }, advanced: () => true, embedded: true, flush: async () => true, refresh() {},
-    go: (name) => { if (pages[name]) selectSection(pages[name]); }, close: closeSettingsWindow, signal: control.signal,
+    go: (name) => { if (pages[name]) selectSection(pages[name]); }, close: closeSettingsWindow, signal: control.signal, ...extra,
   });
   botResource = {
     destroy() {
@@ -1019,367 +1024,13 @@ async function renderAddedModelsPanel(body, status, page) {
   if (!endpoints.length) body.prepend(note(["Nothing added yet. ", el("button", { type: "button", class: "btn quiet", text: "Add a model", onclick: () => selectSection("add-models") })]));
 }
 
-// -- Integrations (David's ask, 2026-08-31, after Odysseus's "Add
-// Integration" menu). CalDAV/CardDAV are a real one-way read sync
-// (core/dav_client.py); Email reuses the Email tab's own account management
-// rather than duplicating it. -----------------------------------------------
-const INTEGRATION_KIND_LABELS = {
-  api_service: "API service",
-  mcp_server: "MCP tool server",
-  caldav_calendar: "CalDAV calendar",
-  carddav_contacts: "Contacts (CardDAV)",
-  ical_feed: "iCal feed",
-};
-
-// Generic per-kind glyphs: brand logos would mean faking icons for services
-// we don't actually connect to, or fetching them.
-const CONNECTOR_ICONS = {
-  api_service: I('<path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/>'),
-  mcp_server: I('<path d="M9 2v6M15 2v6M12 17v5"/><path d="M6 8h12a2 2 0 012 2v2a6 6 0 01-6 6h-4a6 6 0 01-6-6v-2a2 2 0 012-2z"/>'),
-  caldav_calendar: I('<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>'),
-  ical_feed: I('<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M8 15h.01M12 15h.01M16 15h.01"/>'),
-  carddav_contacts: I('<path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/>'),
-};
-
-function connectorIsConnected(item) {
-  if (item.kind === "api_service") return item.has_api_key || !!item.base_url;
-  if (item.kind === "mcp_server") return item.auth === "oauth" ? item.signed_in : true; // sign-in servers count once signed in
-  return item.last_synced_count != null; // dav/ical: connected once it has synced at least once
-}
-
-let connectorsFilter = "all";
-let connectorsQuery = "";
-
-async function renderIntegrationsPanel(body, status, page) {
-  const items = await api("/api/integrations");
-  const rerender = () => renderIntegrationsPanel(body, status, page);
-  const formHost = el("div", { class: "integration-form-host" });
-
-  const addBtn = el("button", { class: "btn primary", text: "Add integration" });
-  const menu = el("div", { class: "overflow-menu below hidden", style: "min-width:200px;right:0;left:auto;" });
-  const menuItem = (text, onclick) => el("button", { type: "button", class: "overflow-menu-item", text,
-    onclick: () => { menu.classList.add("hidden"); onclick(); } });
-  menu.append(
-    menuItem("API service", () => renderApiServiceForm(formHost, rerender)),
-    menuItem("CalDAV calendar", () => renderDavForm(formHost, rerender, "caldav_calendar")),
-    menuItem("iCal feed", () => renderIcalForm(formHost, rerender)),
-    menuItem("Contacts (CardDAV)", () => renderDavForm(formHost, rerender, "carddav_contacts")),
-    menuItem("Email (IMAP/SMTP)", () => {
-      // Email has full account management as its own tab; jump there.
-      closeSettingsWindow();
-      document.querySelector('.nav-item[data-tab="email"]')?.click();
-    }),
-    menuItem("MCP tool server", () => renderMcpServerForm(formHost, rerender)),
-  );
-  addBtn.addEventListener("click", (e) => { e.stopPropagation(); menu.classList.toggle("hidden"); });
-  document.addEventListener("click", () => menu.classList.add("hidden"));
-  page.actions([el("div", { style: "position:relative;" }, [addBtn, menu])]);
-
-  const parts = [formHost];
-
-  // Popular: only GitHub. Its remote MCP server's automatic sign-in fails
-  // (no dynamic client registration, confirmed live), but GitHub documents a
-  // personal-access-token fallback that works with the bearer-token field.
-  // Services with no such fallback are not offered as fake "Connect" buttons.
-  const githubAdded = items.some((i) => i.kind === "mcp_server" && i.url === "https://api.githubcopilot.com/mcp/");
-  if (!githubAdded) {
-    const pat = el("input", { type: "password", placeholder: "GitHub personal access token", autocomplete: "off" });
-    pat.hidden = true;
-    const err = el("div", { class: "set-error" });
-    const connect = el("button", { class: "btn", text: "Connect" });
-    connect.addEventListener("click", async () => {
-      if (pat.hidden) { pat.hidden = false; pat.focus(); connect.textContent = "Save"; return; }
-      if (!pat.value.trim()) { err.textContent = "A token is required."; return; }
-      try {
-        await api("/api/integrations/mcp-server", { method: "POST",
-          body: JSON.stringify({ name: "GitHub", mcp_type: "http", url: "https://api.githubcopilot.com/mcp/", api_key: pat.value.trim() }) });
-        await rerender();
-      } catch (e) { err.textContent = errorText(e); }
-    });
-    const icon = el("span", { class: "set-icon" }); icon.innerHTML = CONNECTOR_ICONS.mcp_server;
-    parts.push(group({ title: "Popular" }, [row({ icon, title: "GitHub",
-      description: "GitHub's remote MCP server. Needs a personal access token: GitHub Settings, Developer settings, Personal access tokens.",
-      control: [pat, connect], below: err })]));
-  }
-
-  // Search plus All / Connected / Not connected, after Claude's Connectors.
-  const search = el("input", { class: "connectors-search", type: "search", placeholder: "Search integrations", value: connectorsQuery });
-  const tabs = el("div", { class: "segmented-tabs" });
-  for (const [id, label] of [["all", "All"], ["connected", "Connected"], ["not_connected", "Not connected"]]) {
-    tabs.append(el("button", { type: "button", class: "segmented-tab" + (connectorsFilter === id ? " active" : ""), text: label,
-      onclick: () => { connectorsFilter = id; rerender(); } }));
-  }
-  search.addEventListener("input", () => { connectorsQuery = search.value; rerender(); });
-
-  const filtered = items.filter((item) => {
-    if (connectorsQuery && !item.name.toLowerCase().includes(connectorsQuery.toLowerCase())) return false;
-    const connected = connectorIsConnected(item);
-    if (connectorsFilter === "connected" && !connected) return false;
-    if (connectorsFilter === "not_connected" && connected) return false;
-    return true;
-  });
-
-  const rows = filtered.map((item) => {
-    const connected = connectorIsConnected(item);
-    const icon = el("span", { class: "set-icon" }); icon.innerHTML = CONNECTOR_ICONS[item.kind] || "";
-    const actions = [];
-    if (item.kind === "mcp_server" && item.auth === "oauth") {
-      const host = el("span", { class: "set-row-control" });
-      host.append(el("button", { class: "btn", text: item.signed_in ? "Sign in again" : "Sign in",
-        onclick: () => signInToMcp(item.id, item.name, rerender, host) }));
-      if (item.signed_in) {
-        host.append(el("button", { class: "btn", text: "Sign out", onclick: async () => {
-          await api(`/api/integrations/${item.id}/oauth`, { method: "DELETE" });
-          toast(`Signed out of ${item.name}`, "success");
-          await rerender();
-        } }));
-      }
-      actions.push(host);
-    }
-    if (["caldav_calendar", "carddav_contacts", "ical_feed"].includes(item.kind)) {
-      const sync = el("button", { class: "btn", text: "Sync now" });
-      sync.addEventListener("click", async () => {
-        sync.textContent = "Syncing…";
-        try {
-          await api(`/api/integrations/${item.id}/sync`, { method: "POST" });
-          toast(`${item.name} synced`, "success");
-        } catch (e) { toast(errorText(e), "error"); }
-        await rerender();
-      });
-      actions.push(sync);
-    }
-    actions.push(el("button", { class: "btn quiet danger", text: "Remove", onclick: async () => {
-      const ok = await confirmDialog({
-        title: "Remove this integration?",
-        message: `"${item.name}" will be disconnected and its stored credentials deleted.`,
-        confirmLabel: "Remove integration",
-      });
-      if (!ok) return;
-      await api(`/api/integrations/${item.id}`, { method: "DELETE" });
-      toast("Integration removed", "success");
-      await rerender();
-    } }));
-    return row({ icon, title: item.name, description: INTEGRATION_KIND_LABELS[item.kind],
-      control: [connected ? pill(item.auth === "oauth" ? "Signed in" : "Connected", "ok")
-        : pill(item.auth === "oauth" ? "Needs sign-in" : "Not connected", "muted"), ...actions],
-      cls: "integration-row", attrs: { "data-integration": item.name } });
-  });
-  parts.push(group({ title: "Your integrations", cls: "integrations-list" }, [
-    el("div", { class: "set-toolbar set-group-toolbar" }, [search, tabs]),
-    ...(items.length === 0 ? [empty("No integrations yet. Add one, or pick a server from the catalog below.")]
-      : filtered.length === 0 ? [empty("No integrations match.")] : rows),
-  ]));
-
-  const contacts = items.length ? await api("/api/integrations/contacts") : [];
-  if (contacts.length) {
-    parts.push(group({ title: "Synced contacts", description: "There is no Contacts tab yet, so they are listed here." },
-      contacts.map((c) => row({ title: c.name, description: [c.email, c.phone].filter(Boolean).join(" · ") }))));
-  }
-  parts.push(await mcpCatalogSection(rerender));
-  if (!page.current) return;
-  body.replaceChildren(...parts);
-}
-
-// OAuth sign-in to an MCP server (core/mcp_oauth.py). The provider's page
-// opens in a browser, the provider sends that browser back to this backend,
-// and this polls until the sign-in lands, fails, or times out. The link stays
-// in the row in case no window appeared.
-async function signInToMcp(itemId, name, rerender, host) {
-  let started;
-  try {
-    started = await api(`/api/integrations/${itemId}/oauth/start`, { method: "POST" });
-  } catch (problem) { toast(errorText(problem), "error"); return; }
-  if (started.signed_in) {
-    toast(`Already signed in to ${name}`, "success");
-    await rerender();
-    return;
-  }
-  // The provider sends the browser back to Kairos's own address, so this
-  // sign-in happens in the system browser (browserPane.js openOutside).
-  openOutside(started.url);
-  host.replaceChildren(el("span", { class: "meta", text: "Waiting for sign-in…" }),
-    el("a", { class: "meta mcp-signin-link", href: started.url, rel: "noopener", text: "Open the sign-in page", onclick: (event) => { event.preventDefault(); openOutside(started.url); } }));
-  const deadline = Date.now() + 5 * 60 * 1000;
-  while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    if (!host.isConnected) return; // the page was left or redrawn
-    let state;
-    try { state = await api(`/api/integrations/${itemId}/oauth`); } catch { continue; }
-    if (state.signed_in) { toast(`Signed in to ${name}`, "success"); break; }
-    if (!state.pending) { toast(state.error ? `Sign-in failed: ${state.error}` : "Sign-in did not finish", "error"); break; }
-  }
-  await rerender();
-}
-
-// The MCP catalog (Hermes track 2026-09-23): known servers from
-// core/mcp_catalog.json. Those needing no sign-in add in one step; the rest
-// are added as sign-in servers and go straight to signing in.
-async function mcpCatalogSection(rerender) {
-  const catalog = await api("/api/integrations/catalog");
-  const details = el("details", { class: "disclosure-panel mcp-catalog" });
-  const search = el("input", { type: "search", class: "mcp-catalog-search", placeholder: "Search servers" });
-  const list = el("div", { class: "mcp-catalog-list" });
-  const draw = () => {
-    const q = search.value.trim().toLowerCase();
-    const shown = catalog
-      .filter((s) => !q || `${s.name} ${s.description}`.toLowerCase().includes(q))
-      .sort((a, b) => (a.auth === "none" ? 0 : 1) - (b.auth === "none" ? 0 : 1) || a.name.localeCompare(b.name));
-    list.replaceChildren(...shown.map((server) => {
-      let action;
-      if (server.added) action = pill("Added", "ok");
-      else if (server.id === "rea") {
-        action = el("button", { class: "btn", text: "Add", onclick: async (event) => {
-          const button = event.currentTarget;
-          button.disabled = true;
-          try {
-            const item = await addReaIntegration();
-            if (item) { toast("REA added", "success"); await rerender(); }
-            else button.disabled = false;
-          } catch (problem) { toast(errorText(problem), "error"); button.disabled = false; }
-        } });
-      }
-      else if (server.auth === "none") {
-        action = el("button", { class: "btn", text: "Add", onclick: async (event) => {
-          const button = event.currentTarget;
-          button.disabled = true;
-          try {
-            await api("/api/integrations/mcp-server", { method: "POST",
-              body: JSON.stringify({ name: server.name, mcp_type: "http", url: server.url }) });
-            toast(`${server.name} added`, "success");
-            await rerender();
-          } catch (problem) { toast(problem.message, "error"); button.disabled = false; }
-        } });
-      } else {
-        action = el("span", { class: "set-row-control" });
-        action.append(el("button", { class: "btn", text: "Add and sign in", onclick: async (event) => {
-          const button = event.currentTarget;
-          button.disabled = true;
-          let item;
-          try {
-            item = await api("/api/integrations/mcp-server", { method: "POST",
-              body: JSON.stringify({ name: server.name, mcp_type: "http", url: server.url, auth: "oauth" }) });
-          } catch (problem) { toast(problem.message, "error"); button.disabled = false; return; }
-          await signInToMcp(item.id, server.name, rerender, action);
-        } }));
-      }
-      return row({ title: server.name, control: action, cls: "mcp-catalog-row", attrs: { "data-server": server.id },
-        description: [server.description, server.docs ? el("a", { class: "set-link", href: server.docs, target: "_blank", rel: "noopener", text: " Documentation" }) : null] });
-    }));
-    if (!shown.length) list.append(empty("No server matches."));
-  };
-  search.addEventListener("input", draw);
-  details.append(
-    el("summary", { text: `Browse the MCP catalog (${catalog.length} servers)` }),
-    note("Added tool servers are available in chats: Claude directly, and local and API models through Kairos. Codex can use REA through Kairos's bridge. Select REA in each chat or Forge session. Tool calls follow the chat's permission mode. Sign-in, when needed, happens in a browser on this computer."),
-    el("div", { class: "set-toolbar" }, [search]), list,
-  );
-  draw();
-  return group({ title: "Catalog" }, [details]);
-}
-
-function integrationForm(host, { title, description, fields, submit, label = "Add" }) {
-  const err = el("div", { class: "set-error" });
-  const save = el("button", { class: "btn primary", text: label });
-  const cancel = el("button", { class: "btn quiet", text: "Cancel", onclick: () => host.replaceChildren() });
-  save.addEventListener("click", async () => {
-    err.textContent = "";
-    const problem = fields.check?.();
-    if (problem) { err.textContent = problem; return; }
-    save.disabled = true;
-    const before = save.textContent;
-    if (label.includes("Sync")) save.textContent = "Syncing…";
-    try { await submit(); }
-    catch (e) { err.textContent = errorText(e); save.disabled = false; save.textContent = before; }
-  });
-  host.replaceChildren(group({ title, description, cls: "integration-form" },
-    [...fields.rows, el("div", { class: "set-row-actions" }, [err, cancel, save])]));
-  host.querySelector("input")?.focus();
-}
-
-function renderDavForm(host, rerender, kind) {
-  const isCal = kind === "caldav_calendar";
-  const name = el("input", { placeholder: "Name" });
-  const url = el("input", { placeholder: isCal ? "Calendar collection URL" : "Address book collection URL" });
-  const user = el("input", { placeholder: "Username", autocomplete: "off" });
-  const pass = el("input", { type: "password", placeholder: "Password", autocomplete: "off" });
-  integrationForm(host, {
-    title: isCal ? "Add a CalDAV calendar" : "Add contacts (CardDAV)",
-    description: "One-way read sync into Kairos, nothing written back. Use a specific calendar or address-book collection URL, not the server root.",
-    label: "Add and sync",
-    fields: { rows: [field("Name", name), field("URL", url), field("Username", user), field("Password", pass)],
-      check: () => (!name.value.trim() || !url.value.trim() || !user.value.trim() || !pass.value) ? "All fields are required." : null },
-    submit: async () => {
-      await api(`/api/integrations/${isCal ? "caldav" : "carddav"}`, { method: "POST",
-        body: JSON.stringify({ name: name.value.trim(), url: url.value.trim(), username: user.value.trim(), password: pass.value }) });
-      await rerender();
-    },
-  });
-}
-
-function renderIcalForm(host, rerender) {
-  const name = el("input", { placeholder: "Name" });
-  const url = el("input", { placeholder: "https://… or webcal://… .ics feed URL" });
-  const user = el("input", { placeholder: "Only if the feed needs it", autocomplete: "off" });
-  const pass = el("input", { type: "password", placeholder: "Optional", autocomplete: "off" });
-  integrationForm(host, {
-    title: "Add an iCal feed",
-    description: "A single .ics subscription URL, such as Google Calendar's secret iCal address or an Apple share link. One-way read sync.",
-    label: "Add and sync",
-    fields: { rows: [field("Name", name), field("Feed URL", url), field("Username", user), field("Password", pass)],
-      check: () => (!name.value.trim() || !url.value.trim()) ? "Name and URL are required." : null },
-    submit: async () => {
-      await api("/api/integrations/ical", { method: "POST", body: JSON.stringify({
-        name: name.value.trim(), url: url.value.trim(), username: user.value.trim() || null, password: pass.value || null }) });
-      await rerender();
-    },
-  });
-}
-
-function renderApiServiceForm(host, rerender) {
-  const name = el("input", { placeholder: "Name" });
-  const url = el("input", { placeholder: "Base URL" });
-  const key = el("input", { type: "password", placeholder: "Optional", autocomplete: "off" });
-  integrationForm(host, {
-    title: "Add an API service",
-    fields: { rows: [field("Name", name), field("Base URL", url), field("API key", key)],
-      check: () => (!name.value.trim() || !url.value.trim()) ? "Name and URL are required." : null },
-    submit: async () => {
-      await api("/api/integrations/api-service", { method: "POST",
-        body: JSON.stringify({ name: name.value.trim(), base_url: url.value.trim(), api_key: key.value.trim() || null }) });
-      await rerender();
-    },
-  });
-}
-
-function renderMcpServerForm(host, rerender) {
-  const name = el("input", { placeholder: "Name" });
-  const type = customSelect({}, [el("option", { value: "stdio", text: "Local command (stdio)" }), el("option", { value: "http", text: "Remote URL (http)" })]);
-  const cmd = el("input", { placeholder: "npx @scope/server" });
-  const url = el("input", { placeholder: "https://example.com/mcp" });
-  const key = el("input", { type: "password", placeholder: "Optional", autocomplete: "off" });
-  const cmdRow = field("Command", cmd);
-  const urlRow = field("URL", url);
-  urlRow.hidden = true;
-  type.addEventListener("change", () => { cmdRow.hidden = type.value !== "stdio"; urlRow.hidden = type.value === "stdio"; });
-  integrationForm(host, {
-    title: "Add an MCP tool server",
-    description: "A registered server widens what the models can really do. Open chats pick up a change on their next message.",
-    fields: { rows: [field("Name", name), field("Type", type), cmdRow, urlRow, field("Auth token", key)],
-      check: () => {
-        if (!name.value.trim()) return "Name is required.";
-        if (type.value === "stdio" && !cmd.value.trim()) return "A command is required for a local server.";
-        if (type.value !== "stdio" && !url.value.trim()) return "A URL is required for a remote server.";
-        return null;
-      } },
-    submit: async () => {
-      const isStdio = type.value === "stdio";
-      const parts = cmd.value.trim().split(/\s+/);
-      await api("/api/integrations/mcp-server", { method: "POST", body: JSON.stringify({
-        name: name.value.trim(), mcp_type: type.value, command: isStdio ? parts[0] : null, args: isStdio ? parts.slice(1) : null,
-        url: isStdio ? null : url.value.trim(), api_key: key.value.trim() || null }) });
-      await rerender();
-    },
-  });
+// -- Connections (2026-11-17) ----------------------------------------------------------------------------
+// One page for what used to be "Integrations" (David's ask 2026-08-31, after Odysseus's "Add Integration" menu: CalDAV and CardDAV
+// are a real one-way read sync, core/dav_client.py; Email reuses the Email tab's account management) and "Connected apps". The page
+// itself is botsSectionConnections.js; its chat and calendar half is settingsIntegrations.js, for admins only (the old Integrations
+// page was admin-only). Every request either old page made is still made, by the same calls.
+function renderConnectionsPanel(body, status) {
+  return renderBotResource(body, () => import("../botsSectionConnections.js"), "mount", { legacy: !!status?.is_admin });
 }
 
 // -- Forge --------------------------------------------------------------

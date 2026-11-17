@@ -108,9 +108,9 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await js("[...document.querySelectorAll('#conn-scratch .bots-conn-chip[aria-pressed]')].find(n => n.textContent === 'Finance').click()");
     await waitFor("document.querySelectorAll('#conn-scratch [data-app]').length >= 1 && [...document.querySelectorAll('#conn-scratch [data-app]')].every(n => ['whop', 'catalog:stripe'].includes(n.dataset.app))");
     await js("[...document.querySelectorAll('#conn-scratch .bots-conn-chip[aria-pressed]')].find(n => n.textContent === 'Finance').click()");
-    await js("[...document.querySelectorAll('#conn-scratch .bots-segmented [role=radio]')].find(n => n.textContent === 'Connected').click()");
+    await js("[...document.querySelectorAll('#conn-scratch .bots-conn-filterrow [role=radio]')].find(n => n.textContent === 'Connected').click()");
     await waitFor("[...document.querySelectorAll('#conn-scratch [data-app]')].every(n => n.dataset.state !== 'available')");
-    await js("[...document.querySelectorAll('#conn-scratch .bots-segmented [role=radio]')].find(n => n.textContent === 'All').click()");
+    await js("[...document.querySelectorAll('#conn-scratch .bots-conn-filterrow [role=radio]')].find(n => n.textContent === 'All').click()");
 
     // Two accounts and no aliases: the page asks for them; an alias is unique; a clash is explained.
     await click('[data-app=google] .bots-conn-main');
@@ -407,8 +407,9 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await js(`(() => { const s = window.__cn; s.handle?.destroy(); s.host.remove(); window.open = s.openRef; if (s.clipRef) Object.defineProperty(navigator, 'clipboard', s.clipRef); else delete navigator.clipboard;
       document.documentElement.dataset.appMode = window.__connPrevMode || ''; window.__cn = null; return true; })()`);
     mounted = false;
-    for (const [section, root] of [['bot-apps', 'connections'], ['bot-keys', 'keys'], ['bot-logins', 'logins']]) {
-      await js(`import('/static/js/views/settings.js').then(m => m.openSettingsWindow(${JSON.stringify(section)}))`);
+    // "Connected apps" is now the Connections page: its old id still opens it.
+    for (const [open, section, root] of [['bot-apps', 'connections', 'connections'], ['connections', 'connections', 'connections'], ['bot-keys', 'bot-keys', 'keys'], ['bot-logins', 'bot-logins', 'logins']]) {
+      await js(`import('/static/js/views/settings.js').then(m => m.openSettingsWindow(${JSON.stringify(open)}))`);
       await waitFor(`!!document.querySelector('.settings-nav-item[data-section="${section}"].active') && !!document.querySelector('.set-page[data-page="${section}"] .bots-settings-host[data-app-mode=bots] .bots-conn[data-section=${root}]')`);
       assert.ok(await js(`getComputedStyle(document.querySelector('.set-page[data-page="${section}"] .bots-settings-host')).getPropertyValue('--bots-ink').trim().length > 0`), `${section} has its own Bots tokens`);
       assert.ok(!await has(`.set-page[data-page="${section}"] .bots-page-title`), 'the Settings page frame supplies the title, so the page does not repeat it');
