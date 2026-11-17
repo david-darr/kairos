@@ -1,5 +1,5 @@
 /* The Make a bot look picker (botsLookPicker.js, unit 3b, 2026-11-17): the mock's "Make a bot" board.
-   Loaded by the picker itself through loadBotsCss. Tokens only (--bots-*, --rd-*), no raw colours. */
+   Linked in index.html with the other Bots sheets, so it never shows unstyled. Tokens only (--bots-*, --rd-*), no raw colours. */
 
 [data-app-mode="bots"] .blp-root { display: grid; gap: 14px; }
 [data-app-mode="bots"] .blp-preview {
@@ -29,6 +29,8 @@
   box-shadow: 0 0 0 3px var(--bots-panel); --rd-press: .88;
   transition: box-shadow var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
 }
+/* Hover keeps a soft wash: a faint ring on a swatch that is not chosen. */
+[data-app-mode="bots"] .blp-swatch:not([aria-checked="true"]):hover { box-shadow: 0 0 0 3px var(--bots-panel), 0 0 0 5px var(--rd-line-strong); }
 [data-app-mode="bots"] .blp-swatch[aria-checked="true"] { box-shadow: 0 0 0 3px var(--bots-panel), 0 0 0 5px var(--rd-gold); }
 [data-app-mode="bots"] .blp-swatch:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 5px; }
 

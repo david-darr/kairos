@@ -8,16 +8,13 @@
 // `controls` (Colour, Shape, Accessory); `root` holds both, stacked, for narrow places. The spec it
 // reports is the one the backend validates: { version: 3, character: 'ajar', shape, color, acc, finish }.
 import { el } from './api.js';
-import { loadBotsCss } from './botsUi.js';
 import { AJAR_COLORS, AJAR_COLOR_NAMES, AJAR_SHAPES, AJAR_SHAPE_NAMES, AJAR_ACCESSORIES, AJAR_ACCESSORY_NAMES,
   toAjarSpec, mascotUrl, createMascot } from './mascot.js';
 import { NEW_SHAPES } from './kip.js';
 
-const CSS = '/static/css/bots-look-picker.css';
 const choose = values => values[Math.floor(Math.random() * values.length)];
 
 export function lookPicker(initial, onChange = () => {}, { size = 210, caption = false } = {}) {
-  loadBotsCss(CSS);
   let spec = toAjarSpec(initial), dirty = false;
 
   // The preview ------------------------------------------------------------------------------------
@@ -83,7 +80,8 @@ export function lookPicker(initial, onChange = () => {}, { size = 210, caption =
       const on = button.dataset.value === spec[key];
       button.setAttribute('aria-checked', String(on)); button.tabIndex = on ? 0 : -1;
       const image = button.querySelector('img');
-      if (image) image.src = mascotUrl(key === 'shape' ? { ...spec, shape: button.dataset.value, acc: 'none' } : { ...spec, acc: button.dataset.value }, 'idle', 'iphone');
+      // Shapes use the iPhone framing; accessories use the whole 140 box so Rays and Quill are not cut at the tile edge.
+      if (image) image.src = key === 'shape' ? mascotUrl({ ...spec, shape: button.dataset.value, acc: 'none' }, 'idle', 'iphone') : mascotUrl({ ...spec, acc: button.dataset.value });
     }
   }
   // Static pictures carry the colours of the theme they were drawn in: redraw them when it changes.
@@ -95,7 +93,7 @@ export function lookPicker(initial, onChange = () => {}, { size = 210, caption =
     getSpec: () => ({ ...spec }), isDirty: () => dirty, markSaved() { dirty = false; },
     // The name and job shown under the face (the dialogs keep them live).
     setCaption(text, line) { name.textContent = text || 'Name your bot'; name.classList.toggle('is-empty', !text); job.textContent = line || ''; },
-    // A newer record arrived: take it unless the person is mid-pick (as agentAvatar's avatarPicker).
+    // A newer record arrived: take it unless the person is mid-pick (the same rule the old picker had).
     setSpec(next) {
       const clean = toAjarSpec(next);
       if (dirty || root.contains(document.activeElement) || JSON.stringify(spec) === JSON.stringify(clean)) return;

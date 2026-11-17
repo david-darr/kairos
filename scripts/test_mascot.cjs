@@ -110,9 +110,10 @@ const check = async (name, fn) => { await fn(); passed.push(name); };
   await check('no stored bot changes shape: the seed stays over the original three, and old forms are not mapped to the new shapes', () => {
     for (let n = 0; n < 40; n++) {
       const id = 'agent-' + n, seed = M.hashId(id);
-      assert.equal(M.toAjarSpec(null, { id }).shape, M.LEGACY_SEED_SHAPES[seed % 3], id);
-      for (const form of ['scallop', 'hexagon', 'cloud']) assert.equal(M.toAjarSpec({ form }, { id }).shape, M.LEGACY_SEED_SHAPES[seed % 3], form + ' keeps its seed shape');
-      assert.equal(M.toAjarSpec({ ...bot, shape: 'bogus' }, { id }).shape, M.LEGACY_SEED_SHAPES[seed % 3], 'an unknown shape falls back to the seed');
+      const seeded = ['round', 'squircle', 'tall'][seed % 3];  // a literal, so editing the code's constant cannot move the test
+      assert.equal(M.toAjarSpec(null, { id }).shape, seeded, id);
+      for (const form of ['scallop', 'hexagon', 'cloud']) assert.equal(M.toAjarSpec({ form }, { id }).shape, seeded, form + ' keeps its seed shape');
+      assert.equal(M.toAjarSpec({ ...bot, shape: 'bogus' }, { id }).shape, seeded, 'an unknown shape falls back to the seed');
     }
     for (const shape of M.AJAR_SHAPES) assert.equal(M.toAjarSpec({ ...bot, shape }).shape, shape, shape + ' is kept');
   });
@@ -174,7 +175,7 @@ print(json.dumps(out))`;
       assert.ok(svg.includes('data-finish="pixel"'), 'the finish is on the svg');
       assert.ok(!svg.includes('clip-path') && !svg.includes('<image'), 'no clipped shape, no raster');
       const [body, light] = cellsOf(svg);
-      assert.ok(body.length > 5, shape + ' ' + grid + ' draws rows of cells');
+      assert.ok(body.length > (shape === 'wide' ? 7 : 8), shape + ' ' + grid + ' draws rows of cells');
       for (const [x, y, w, h] of [...body, ...light]) {
         assert.ok(Math.abs(x / size - Math.round(x / size)) < 1e-9 && Math.abs(y / size - Math.round(y / size)) < 1e-9 && Math.abs(w / size - Math.round(w / size)) < 1e-9 && Math.abs(h - size) < 1e-9, 'every run sits on the grid');
         assert.ok(x >= 0 && y >= 0 && x + w <= 140 && y + h <= 140, 'inside the face');
