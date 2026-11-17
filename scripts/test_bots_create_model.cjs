@@ -24,6 +24,18 @@ const check = async (name, fn) => { await fn(); passed.push(name); };
     assert.equal(M.draftFromDefaults({ color: '#123456' }).avatar.color, '#D9B260', 'an unknown colour is ignored');
   });
 
+  await check('the draft knows all eight shapes, the same list the mascot and the backend use, and saves exactly the spec the backend validates', async () => {
+    const A = await import(pathToFileURL(path.join(__dirname, '..', 'static', 'js', 'mascot.js')).href);
+    assert.deepEqual([...M.SHAPES], A.AJAR_SHAPES);
+    assert.deepEqual([...M.ACCESSORIES], A.AJAR_ACCESSORIES);
+    for (const shape of M.SHAPES) {
+      const spec = M.look('d99a92', shape, 'scarf');
+      assert.deepEqual(spec, { version: 3, character: 'ajar', shape, color: '#D99A92', acc: 'scarf', finish: 'flat' });
+      assert.deepEqual(M.buildPayload(M.emptyDraft({ name: 'Wren', avatar: spec }), { advanced: false }).profile.avatar, spec);
+    }
+    assert.equal(M.look('d99a92', 'blob').shape, 'round', 'an unknown shape falls back to round');
+  });
+
   await check('validation names the first problem for each rule', () => {
     const ok = M.emptyDraft({ name: 'Wren' });
     assert.deepEqual(M.validateDraft(ok), []);

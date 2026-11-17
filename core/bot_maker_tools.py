@@ -48,7 +48,10 @@ UPDATE_WINDOW = 24 * 3600
 # The six Kip body colours (static/js/botsCreateModel.js COLOR_KEYS), by the names the Bots tab shows.
 COLORS = {"gold": "#D9B260", "powder": "#B9D2E3", "sand": "#E8C39E", "rose": "#D99A92", "sage": "#B5C7A5",
           "lilac": "#CDBFD9"}
-SHAPES = ("round", "squircle", "tall")
+# 2026-11-17: the five iPhone shapes join the original three. The name-seeded default
+# stays over the original three so an unnamed bot's shape never changes.
+_SEED_SHAPES = ("round", "squircle", "tall")
+SHAPES = _SEED_SHAPES + ("dome", "wide", "hex", "scallop", "ghost")
 ACCESSORIES = ("none", "laurel", "spectacles", "quill", "rays", "scarf")
 _LOCK = threading.Lock()
 
@@ -194,7 +197,7 @@ def _look(args: dict, name: str, current: Optional[dict] = None) -> Optional[dic
     if current is not None and not any(args.get(key) is not None for key in ("color", "shape", "accessory")):
         return None
     seed = sum(ord(c) for c in name)
-    base = current or {"color": list(COLORS.values())[seed % 6], "shape": SHAPES[seed % 3], "acc": "none"}
+    base = current or {"color": list(COLORS.values())[seed % 6], "shape": _SEED_SHAPES[seed % 3], "acc": "none"}
     color = args.get("color")
     if color is not None and str(color).lower() not in COLORS:
         raise Refused(f"color is one of {', '.join(COLORS)}.")

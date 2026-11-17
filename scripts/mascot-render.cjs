@@ -16,7 +16,7 @@ const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>
 table{border-collapse:collapse} td,th{padding:6px 10px;text-align:center;vertical-align:middle;border-bottom:1px solid var(--hairline-soft)} th{font-weight:500;color:var(--text-dim)}
 .panel{background:var(--bg-panel-solid);border:1px solid var(--hairline-soft);border-radius:16px;padding:12px;display:inline-block;margin:0 12px 12px 0;vertical-align:top}
 .kip{image-rendering:pixelated;width:48px;height:48px}.row{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap}.row figure{margin:0;text-align:center}</style></head>
-<body><h2 id="title">Ajar</h2><div class="panel"><table id="grid"></table></div><div class="panel"><div class="row" id="bots"></div></div><div class="panel"><div class="row" id="kips"></div></div>
+<body><h2 id="title">Ajar</h2><div class="panel"><table id="grid"></table></div><div class="panel"><div class="row" id="bots"></div></div><div class="panel"><div class="row" id="kips"></div></div><div class="panel"><div class="row" id="shapes"></div></div>
 <script type="module">
 import * as M from '/static/js/mascot.js';
 import { initAppearance, updateAppearance } from '/static/js/appearance.js';
@@ -45,6 +45,13 @@ for (const state of ['idle', 'thinking', 'needs', 'success', 'error', 'sleeping'
   const fig = document.createElement('figure'); const img = document.createElement('img'); img.className = 'kip'; img.alt = '';
   img.src = M.kipUrl({ version: 3, character: 'ajar', shape, color, acc, finish: 'flat' }, state); fig.append(img);
   const cap = document.createElement('figcaption'); cap.textContent = state; fig.append(cap); document.getElementById('kips').append(fig);
+}
+// Every shape in every finish and a few poses: the sheet that shows the eight bodies side by side.
+for (const finish of ['flat', 'halftone', 'pixel']) for (const state of ['idle', 'needs', 'sleeping']) for (const shape of M.AJAR_SHAPES) {
+  const spec = { version: 3, character: 'ajar', shape, color: M.AJAR_COLORS[M.AJAR_SHAPES.indexOf(shape) % 6], acc: shape === 'wide' ? 'spectacles' : shape === 'ghost' ? 'scarf' : 'none', finish };
+  const fig = document.createElement('figure'); fig.className = 'shape-fig'; fig.dataset.shape = shape; fig.dataset.finish = finish; fig.dataset.pose = state;
+  fig.append(M.createMascot({ spec, size: 96, state, finish }));
+  const cap = document.createElement('figcaption'); cap.textContent = shape + ' ' + finish + ' ' + state; fig.append(cap); document.getElementById('shapes').append(fig);
 }
 window.ready = true;
 </script></body></html>`;
@@ -101,6 +108,28 @@ app.whenReady().then(async () => {
       assert.deepEqual(bad, []);
       assert.equal(await js("document.querySelectorAll('kairos-mascot[size=\"16\"] svg[data-finish=pixel] image, kairos-mascot svg[data-finish=pixel] .aj-tone').length"), 0, 'no raster in the pixel style');
       assert.equal(await js("(() => { const draw = size => { const n = window.M.createMascot({ state: 'idle', size }); document.body.append(n); const finish = n.querySelector('svg').dataset.finish; n.remove(); return finish; }; return draw(16) + ' ' + draw(96); })()"), 'flat halftone', 'the default halftone style draws flat below 44px');
+    });
+    await check('every shape draws in every finish and pose, and its SVG path is the geometry the pixel sampler uses', async () => {
+      const bad = await js(`window.M.AJAR_SHAPES.flatMap(shape => ['flat', 'halftone', 'pixel'].flatMap(finish => ['idle', 'needs', 'sleeping'].map(state => {
+        const node = document.querySelector('.shape-fig[data-shape=' + shape + '][data-finish=' + finish + '][data-pose=' + state + '] svg.ajar');
+        const box = node?.querySelector('.aj-body')?.getBoundingClientRect();
+        return node && node.dataset.shape === shape && node.dataset.finish === finish && box.width > 40 ? null : shape + ' ' + finish + ' ' + state; }))).filter(Boolean)`);
+      assert.deepEqual(bad, []);
+      const off = await js(`(() => { const out = [];
+        for (const shape of window.M.AJAR_SHAPES) {
+          const svg = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg">' + window.M.SHAPE_PATHS[shape] + '</svg>', 'image/svg+xml').documentElement;
+          const holder = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); holder.setAttribute('viewBox', '0 0 140 140'); holder.innerHTML = svg.innerHTML; document.body.append(holder);
+          const el = holder.firstElementChild; let wrong = 0;
+          for (let y = 0; y < 140; y += 1.5) for (let x = 0; x < 140; x += 1.5) {
+            if (Math.hypot(x - 100, y - 36) < 24) continue;  // the bite
+            const d = window.M.insideBody(shape, x, y);
+            if (Math.abs(d) < 1.6) continue;  // within the edge: rounding only
+            const point = new DOMPoint(x, y);
+            if (el.isPointInFill(point) !== (d < 0)) wrong++;
+          }
+          holder.remove(); if (wrong) out.push(shape + ' ' + wrong);
+        } return out; })()`);
+      assert.deepEqual(off, [], 'the sampler and the SVG shape agree');
     });
     await check('static images load for every state', async () => {
       assert.equal(await js("[...document.querySelectorAll('#grid img')].filter(i => i.naturalWidth > 0).length"), 8);

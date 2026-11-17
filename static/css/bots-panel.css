@@ -51,7 +51,6 @@
   max-height: 60vh; overflow: auto; background: var(--bots-menu); border: 1px solid var(--bots-hairline);
   border-radius: var(--bots-radius-card); box-shadow: var(--bots-shadow-float); animation: bots-pop-in var(--bots-dur-pop) var(--bots-ease);
 }
-[data-app-mode="bots"] .bots-popover .agent-avatar-picker { padding: 0; border: 0; box-shadow: none; background: transparent; }
 
 /* Advanced header and search */
 [data-app-mode="bots"] .bots-adv-title { display: flex; align-items: center; gap: 10px; min-width: 0; }

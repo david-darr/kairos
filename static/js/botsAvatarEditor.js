@@ -270,13 +270,14 @@ export function mountAvatarEditor(host, { agent, draft = false, ctx } = {}) {
   function kipDetails() {
     if (!kipHolder) {
       kipHolder = el('details', { class: 'bots-avatar-kip' }, [el('summary', { text: 'Kip look' })]);
-      mod().then(({ avatarPicker }) => {
+      // 2026-11-17: the Make a bot look picker (botsLookPicker.js), the same eight shapes and live preview as creation.
+      import('./botsLookPicker.js').then(({ lookPicker }) => {
         if (destroyed) return;
-        const picker = avatarPicker(state.agent.avatar || { id: state.agent.id, color: state.agent.color }, spec => {
+        const picker = lookPicker(state.agent.avatar || { id: state.agent.id, color: state.agent.color }, spec => {
           state.agent.avatar = spec;
           if (draft) host.dispatchEvent(new CustomEvent('bots-avatar-draft', { bubbles: true, detail: { avatar: spec } }));
           else ctx.update({ avatar: spec });
-        });
+        }, { size: 150 });
         kipHolder.append(picker.root);
       });
     }
