@@ -30,7 +30,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   const logo = await js(`(() => { const b = document.getElementById('app-switcher'), m = b.querySelector('.rd-brand-mk').getBoundingClientRect();
     return { tag: b.tagName, popup: b.getAttribute('aria-haspopup'), open: b.getAttribute('aria-expanded'), mk: [Math.round(m.width), Math.round(m.height)],
       mark: Math.round(b.querySelector('.rd-brand-mk .k-mark-kip').getBoundingClientRect().width), name: b.querySelector('.rd-brand-name').textContent, sub: b.querySelector('.rd-brand-sub').textContent,
-      chevron: !!b.querySelector('.rd-brand-chev'), strip: !!document.querySelector('#forge-mode-switch, #titlebar-modes, .forge-mode-rail') }; })()`);
+      chevron: !!b.querySelector('.rd-brand-chev'), strip: !!document.querySelector('#forge-mode-switch, #titlebar-modes, .forge-mode-rail, .rd-forge-tag svg') }; })()`);
   assert.deepEqual(logo, { tag: 'BUTTON', popup: 'menu', open: 'false', mk: [54, 54], mark: 46, name: 'KAIROS', sub: 'Your chats and bots', chevron: true, strip: false },
     'the logo is a button: a 54 px box with a 46 px mark, the name, its purpose and a chevron; the segmented switch is gone');
   assert.equal(await js("document.querySelector('#app-switcher .k-mark-kip kairos-mascot')?.getAttribute('finish')"), 'flat', 'Kip comes from mascot.js (flat in the logo)');
@@ -259,6 +259,55 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   await waitFor("document.documentElement.dataset.solidChrome === 'off'");
   assert.equal(await js("import('/static/js/appearance.js').then(m => m.getAppearance().solidChrome === false && true)"), true, 'off by default');
   await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))"); await delay(300);
+
+  // -- Fix pass (2026-11-17) ------------------------------------------------------------------------------------------------
+  // Settings > Layout keeps a pin it cannot render: edited from Forge, Bots stays pinned.
+  await js(shell.pickApp('forge')); await waitFor("document.documentElement.dataset.appMode === 'forge' && !!document.querySelector('.forge-home')");
+  await js("document.querySelector('.sidebar-settings-btn').click()");
+  await waitFor("!!document.querySelector('.settings-nav-item[data-section=layout]')");
+  await js("document.querySelector('.settings-nav-item[data-section=layout]').click()");
+  await waitFor("!!document.querySelector('#layout-pins [data-id=notes] .layout-unpin')");
+  assert.equal(await js("!document.querySelector('#layout-pins [data-id=botsHome]')"), true, 'Bots is not listed in Forge');
+  await js("document.querySelector('#layout-pins [data-id=notes] .layout-unpin').click()");
+  assert.equal(await js("import('/static/js/layout.js').then(m => m.getLayout().pinned.join())"), 'botsHome,library,calendar,email,tasks', 'the unseen Bots pin keeps its place');
+  await press('Escape'); await delay(300);
+  await js("import('/static/js/layout.js').then(m => m.resetSidebarLayout())");
+  await js(shell.pickApp('kairos')); await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
+  // Edit mode ends when the sidebar collapses.
+  await js("document.querySelector('.rd-pins-edit').click()"); await waitFor("document.querySelector('.rd-pins').classList.contains('is-editing')");
+  await js("document.getElementById('sidebar-toggle').click()"); await waitFor("!document.querySelector('.rd-pins').classList.contains('is-editing') && !document.querySelector('.rd-pin-x')");
+  await js("document.getElementById('sidebar-toggle').click()"); await delay(700);
+  // The history popout closes when the app changes.
+  await js("document.querySelector('.rd-history-trigger').click()"); await waitFor("!!document.querySelector('#rd-history.is-on')");
+  await js(shell.pickApp('forge')); await waitFor("!document.getElementById('rd-history')");
+  await js(shell.pickApp('kairos')); await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
+  await waitFor("document.activeElement?.id === 'app-switcher'");   // focus returns to the logo after picking an app
+  // The Updates flyout opens upward from the card, with most of the window.
+  await js("document.getElementById('rd-needs').click()"); await waitFor("!document.getElementById('rd-flyout').hidden");
+  const fly = await js("(() => { const r = document.getElementById('rd-flyout').getBoundingClientRect(), c = document.getElementById('rd-needs').getBoundingClientRect(); return [Math.round(r.bottom), Math.round(c.bottom), Math.round(r.height)]; })()");
+  assert.ok(Math.abs(fly[0] - fly[1]) <= 16 && fly[2] >= 200, `the flyout hangs up from the card: ${fly}`);
+  await press('Escape'); await delay(200);
+  // Sidebar text in Color and Liquid glass looks reads at 4.5:1 on the sidebar, and the sidebar is glass.
+  const contrast = () => js(`(() => { const root = getComputedStyle(document.documentElement), L = s => s.match(/[0-9.]+/g).slice(0,3).map(Number).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
+    const bg = L(root.getPropertyValue('--sidebar-bg')), r = n => { const x = L(getComputedStyle(n).color); return (Math.max(bg,x)+.05)/(Math.min(bg,x)+.05); };
+    return [r(document.querySelector('#sidebar .rd-primary .nav-item')), r(document.querySelector('#sidebar .nav-group-label')), r(document.querySelector('#sidebar .rd-chat-row')), getComputedStyle(document.getElementById('sidebar')).backdropFilter.includes('blur')]; })()`);
+  for (const look of [{ mode: 'color', color: '#a08070' }, { mode: 'color', color: '#6fa0a0' }, { mode: 'color', color: '#909090' }, { mode: 'glass' }]) {
+    await js(`import('/static/js/appearance.js').then(m => m.updateAppearance(${JSON.stringify(look)}))`); await delay(500);
+    const c = await contrast();
+    assert.ok(c[0] >= 4.5 && c[1] >= 4.5 && c[2] >= 4.5 && c[3], `${JSON.stringify(look)}: sidebar ink ${c.slice(0, 3).map(n => n.toFixed(2))} on a glass sidebar`);
+    if (look.color === '#a08070') await capture('shell-color-sidebar');
+  }
+  // Solid chrome in Liquid glass: every translucent panel is opaque.
+  await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'glass', solidChrome: true }))"); await delay(500);
+  await js(shell.pickApp('forge')); await waitFor("document.documentElement.dataset.appMode === 'forge' && !!document.querySelector('.forge-home')"); await delay(400);
+  const opaque = await js(`(() => { const a = n => { const m = getComputedStyle(n).backgroundColor.match(/[0-9.]+/g); return m.length > 3 ? +m[3] : 1; };
+    return ['#sidebar', '.forge-composer', '#rd-needs'].map(q => document.querySelector(q)).filter(Boolean).map(a); })()`);
+  assert.ok(opaque.length >= 2 && opaque.every(x => x === 1), `Solid chrome in Liquid glass: opaque panels ${opaque}`);
+  await js("document.getElementById('app-switcher').click()"); await waitFor("!!document.querySelector('.rd-modepop.is-on')");
+  assert.equal(await js("(getComputedStyle(document.querySelector('.rd-modepop')).backgroundColor.match(/[0-9.]+/g)[3] ?? '1')"), '1', 'the menu is opaque');
+  await capture('shell-solid-glass'); await press('Escape');
+  await js(shell.pickApp('kairos')); await waitFor("document.documentElement.dataset.appMode === 'kairos'");
+  await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'night', solidChrome: false }))"); await delay(400);
 
   // -- Parchment: the same boards on the light look -----------------------------------------------------------------------------------------------------
   await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'default' }))"); await delay(600);

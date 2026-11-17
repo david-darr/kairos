@@ -229,3 +229,8 @@
 :root[data-solid-chrome="on"] *, :root[data-solid-chrome="on"] *::before, :root[data-solid-chrome="on"] *::after {
   -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
 }
+/* Surfaces that paint their own translucent colour (the Liquid glass and Animated looks, the Updates flyout, the Forge composer,
+   the Tool Store header, Browse's side panel, the Settings window) get their solid colour too: no wallpaper shows through. */
+:root[data-solid-chrome="on"] :is(.rd-flyout, .rd-history, .rd-all-tabs, .rd-modepop, .rd-needs, .forge-composer.chat-input-bar, .forge-transcript-composer, .forge-hero-composer,
+  .tool-store-top, .browse-side, .settings-window, .settings-nav, .chat-input-bar, .toast, .palette-panel, .overflow-menu, .model-picker-menu) { background: var(--bg-panel-solid) !important; }
+:root[data-solid-chrome="on"] #sidebar, :root[data-solid-chrome="on"] .titlebar { background: var(--sidebar-bg) !important; }

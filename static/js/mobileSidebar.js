@@ -37,7 +37,7 @@ const GLYPHS = {
   write: glyph('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>'),
 };
 const mode = () => document.documentElement.dataset.appMode || 'kairos';
-// Forge and Bots are admin-only; the apps this person may use are listed on the page's root by app.js
+// Forge needs machine access (Bots is for every account); the apps this person may use are listed on the page's root by app.js
 // (data-app-modes), since the logo's app switcher builds its menu only when it opens (2026-11-17).
 const hasMode = id => (document.documentElement.dataset.appModes || '').split(' ').includes(id);
 const ROWS = [

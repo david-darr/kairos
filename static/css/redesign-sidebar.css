@@ -9,6 +9,68 @@
    spring, menus grow on the bouncy spring, popouts slide in on the sheet spring, rows arrive 25 to 35 ms apart,
    labels fade in 160 ms. Every movement has a reduced-motion rule at the end. */
 
+/* The logo button, the app switcher menu and the title bar's compact switcher are not desktop-width-only: Electron's
+   title bar shows the switcher in Browse at any window width. */
+.kairos-redesign .rd-brandbtn {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; margin: 0; padding: 6px 6px 6px 6px; box-sizing: border-box;
+  border: 0; border-radius: 18px; background: transparent; color: var(--rd-ink); font: inherit; text-align: left; cursor: pointer;
+  --rd-press: .97;
+}
+.kairos-redesign .rd-brandbtn:hover { background: var(--rd-wash); }
+.kairos-redesign .rd-brandbtn.is-static { cursor: default; }
+.kairos-redesign .rd-brandbtn.is-static:hover { background: transparent; }
+/* The mark sits in a rounded box with a soft glow behind it (the mock's .mk). */
+.kairos-redesign :is(.rd-brand-mk, .rd-mrow-mk) {
+  display: grid; place-items: center; flex: none; overflow: visible; position: relative; z-index: 1;
+  background: radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--rd-glow) 70%, transparent), transparent 70%), var(--rd-raised);
+  border: 1px solid var(--rd-line-strong);
+  box-shadow: inset 0 1px 0 rgba(var(--ink-rgb), .07), 0 6px 14px -8px rgba(var(--shade-rgb), .45);
+}
+.kairos-redesign .rd-brand-mk { width: 54px; height: 54px; border-radius: 17px; }
+.kairos-redesign .rd-brandbtn .rd-brand-txt { display: flex; flex-direction: column; min-width: 0; }
+.kairos-redesign .rd-brandbtn .rd-brand-name { font-weight: 600; letter-spacing: .3em; font-size: 16px; white-space: nowrap; }
+.kairos-redesign .rd-brandbtn .rd-brand-sub { margin-top: 1px; font-size: 11px; font-weight: 400; letter-spacing: 0; color: var(--rd-ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kairos-redesign .rd-brandbtn .rd-brand-chev { margin-left: auto; flex: none; width: 13px; height: 13px; color: var(--rd-ink-faint); transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
+.kairos-redesign .rd-brandbtn[aria-expanded="true"] .rd-brand-chev { transform: rotate(180deg); }
+.kairos-redesign .rd-brandbtn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+
+/* -- The app switcher menu: glass, grows from the logo ---------------------------------------------- */
+.rd-modepop {
+  position: fixed; z-index: 10200; width: 330px; max-width: calc(100vw - 16px); box-sizing: border-box; padding: 8px;
+  border-radius: 24px; border: 1px solid var(--rd-line);
+  background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+  box-shadow: var(--rd-elev-panel); color: var(--rd-ink); font-family: var(--rd-font-ui);
+  opacity: 0; transform: scale(.94) translateY(-6px); pointer-events: none;
+  transition: opacity 180ms var(--rd-gentle), transform var(--rd-dur-spring-bouncy) var(--rd-spring-bouncy);
+}
+.rd-modepop.is-on { opacity: 1; transform: none; pointer-events: auto; }
+.rd-mrow {
+  position: relative; overflow: hidden; display: flex; align-items: center; gap: 13px; width: 100%; box-sizing: border-box; padding: 12px;
+  border: 0; border-radius: 17px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; --rd-press: .98;
+}
+.rd-mrow + .rd-mrow { margin-top: 2px; }
+.rd-mrow:hover { background: var(--rd-wash); }
+.rd-mrow.is-current { background: color-mix(in srgb, var(--rd-ink) 7%, transparent); }
+.rd-mrow:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
+.rd-mrow-mk { width: 50px; height: 50px; border-radius: 16px; }
+.rd-mrow-txt { display: flex; flex-direction: column; min-width: 0; position: relative; z-index: 1; }
+.rd-mrow-txt b { font-weight: 600; letter-spacing: .24em; font-size: 14px; }
+.rd-mrow-txt small { margin-top: 2px; font-size: 13px; color: var(--rd-ink-dim); }
+.rd-mrow-check { margin-left: auto; flex: none; position: relative; z-index: 1; color: var(--rd-ink); opacity: 0; transform: scale(.6); transition: opacity 160ms, transform var(--rd-dur-spring-bouncy) var(--rd-spring-bouncy); }
+.rd-mrow.is-current .rd-mrow-check { opacity: 1; transform: none; }
+/* A faint watermark of the app's mark in its row. */
+.rd-mrow-wmark { position: absolute; right: -14px; top: 50%; width: 104px; height: 104px; transform: translateY(-50%) rotate(-12deg); opacity: .07; color: var(--rd-ink); pointer-events: none; }
+.rd-modepop.is-on .rd-mrow { animation: rd-tile-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay: calc(var(--i) * 35ms); }
+@keyframes rd-tile-in { from { opacity: 0; transform: translateY(10px) scale(.92); } }
+
+/* The title bar's own switcher (Browse hides the sidebar, so the logo lives here): a compact form, no purpose line. */
+.titlebar-switcher { -webkit-app-region: no-drag; }
+.kairos-redesign .rd-brandbtn.is-compact { width: auto; padding: 2px 8px 2px 4px; border-radius: 12px; gap: 8px; --rd-press: .97; }
+.kairos-redesign .rd-brandbtn.is-compact .rd-brand-mk { width: 28px; height: 28px; border-radius: 9px; box-shadow: none; }
+.kairos-redesign .rd-brandbtn.is-compact .rd-brand-name { font-size: 12px; letter-spacing: .24em; }
+.kairos-redesign .rd-brandbtn.is-compact .rd-brand-sub { display: none; }
+
+
 @media (min-width: 769px) {
   /* One place for how wide the sidebar is, so popouts beside it follow it on the same spring. On :root, so a page
      that loads only this file (the chat check's fixture) still places the popout. */
@@ -31,9 +93,17 @@
     font-family: var(--rd-font-ui);
     transition: width var(--rd-dur-spring-snappy) var(--rd-spring-snappy), padding var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
   }
-  /* appearance.css gives every look but Parchment a solid --sidebar-bg on #sidebar at (1,3,0). Night's is glass like
-     Parchment's (the iPhone look); a Color theme keeps its own "slightly darker shade" for the sidebar (Settings > Appearance). */
+  /* appearance.css gives every look but Parchment a solid --sidebar-bg on #sidebar at (1,3,0). The sidebar is glass in
+     every look (David, 2026-11-16): Night and Parchment use the glass tint; any other look keeps its own "slightly
+     darker shade" (--sidebar-bg) as the glass colour, 62 % over the blur. */
   :root.kairos-redesign[data-appearance='night'] #sidebar { background: var(--rd-glass-tint-strong); }
+  :root.kairos-redesign[data-appearance]:not([data-appearance='night'], [data-appearance='default']) #sidebar {
+    background: color-mix(in srgb, var(--sidebar-bg) 62%, transparent); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+  }
+  /* Inside the sidebar the text tokens are the sidebar's own (appearance.css works them out against the darker sidebar to
+     reach 4.5:1), so the ink tokens follow them here instead of the page's. */
+  .kairos-redesign #sidebar { --rd-ink: var(--text); --rd-ink-dim: var(--text-dim); --rd-ink-faint: var(--text-faint); --rd-focus: var(--accent);
+    --rd-wash: color-mix(in srgb, var(--rd-ink) 5%, transparent); --rd-raised: light-dark(var(--rd-surface-solid), color-mix(in srgb, var(--rd-ink) 11%, transparent)); }
   /* A browser tab has no title bar above the panel, so it gets its own top margin. */
   .kairos-redesign:not(.electron-shell) #sidebar { margin-top: var(--rd-side-gap); }
   .kairos-redesign.sidebar-collapsed #sidebar { padding: 14px 8px; }
@@ -44,28 +114,6 @@
   /* -- The logo is the app switcher button ------------------------------------------------------------ */
   .kairos-redesign #sidebar .sidebar-header { height: auto; min-height: 0; margin: 0 0 12px; padding: 0; justify-content: flex-start; }
   .kairos-redesign :is(#brand, :root.electron-shell #brand) { display: flex; flex: 1; min-width: 0; padding: 0; overflow: visible; letter-spacing: normal; font-size: inherit; font-weight: inherit; }
-  .kairos-redesign .rd-brandbtn {
-    display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; margin: 0; padding: 6px 6px 6px 6px; box-sizing: border-box;
-    border: 0; border-radius: 18px; background: transparent; color: var(--rd-ink); font: inherit; text-align: left; cursor: pointer;
-    --rd-press: .97;
-  }
-  .kairos-redesign .rd-brandbtn:hover { background: var(--rd-wash); }
-  .kairos-redesign .rd-brandbtn.is-static { cursor: default; }
-  .kairos-redesign .rd-brandbtn.is-static:hover { background: transparent; }
-  /* The mark sits in a rounded box with a soft glow behind it (the mock's .mk). */
-  .kairos-redesign :is(.rd-brand-mk, .rd-mrow-mk) {
-    display: grid; place-items: center; flex: none; overflow: visible; position: relative; z-index: 1;
-    background: radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--rd-glow) 70%, transparent), transparent 70%), var(--rd-raised);
-    border: 1px solid var(--rd-line-strong);
-    box-shadow: inset 0 1px 0 rgba(var(--ink-rgb), .07), 0 6px 14px -8px rgba(var(--shade-rgb), .45);
-  }
-  .kairos-redesign .rd-brand-mk { width: 54px; height: 54px; border-radius: 17px; }
-  .kairos-redesign .rd-brandbtn .rd-brand-txt { display: flex; flex-direction: column; min-width: 0; }
-  .kairos-redesign .rd-brandbtn .rd-brand-name { font-weight: 600; letter-spacing: .3em; font-size: 16px; white-space: nowrap; }
-  .kairos-redesign .rd-brandbtn .rd-brand-sub { margin-top: 1px; font-size: 11px; font-weight: 400; letter-spacing: 0; color: var(--rd-ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .kairos-redesign .rd-brandbtn .rd-brand-chev { margin-left: auto; flex: none; width: 13px; height: 13px; color: var(--rd-ink-faint); transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
-  .kairos-redesign .rd-brandbtn[aria-expanded="true"] .rd-brand-chev { transform: rotate(180deg); }
-  .kairos-redesign .rd-brandbtn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
   /* Rail: the logo shows its mark only, in a 46 px box (style.css hides #brand in the rail; the mark stays). */
   .kairos-redesign.sidebar-collapsed #brand { flex: 1; opacity: 1; }
   .kairos-redesign.sidebar-collapsed .sidebar-header { justify-content: center; }
@@ -74,42 +122,6 @@
   .kairos-redesign.sidebar-collapsed .rd-brand-mk { width: 46px; height: 46px; border-radius: 15px; }
   .kairos-redesign.sidebar-collapsed .rd-brand-mk > :is(.k-mark-svg) { transform: scale(.74); }
   .kairos-redesign #brand .instance-badge { margin-top: 2px; align-self: flex-start; }
-
-  /* -- The app switcher menu: glass, grows from the logo ---------------------------------------------- */
-  .rd-modepop {
-    position: fixed; z-index: 10200; width: 330px; max-width: calc(100vw - 16px); box-sizing: border-box; padding: 8px;
-    border-radius: 24px; border: 1px solid var(--rd-line);
-    background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
-    box-shadow: var(--rd-elev-panel); color: var(--rd-ink); font-family: var(--rd-font-ui);
-    opacity: 0; transform: scale(.94) translateY(-6px); pointer-events: none;
-    transition: opacity 180ms var(--rd-gentle), transform var(--rd-dur-spring-bouncy) var(--rd-spring-bouncy);
-  }
-  .rd-modepop.is-on { opacity: 1; transform: none; pointer-events: auto; }
-  .rd-mrow {
-    position: relative; overflow: hidden; display: flex; align-items: center; gap: 13px; width: 100%; box-sizing: border-box; padding: 12px;
-    border: 0; border-radius: 17px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; --rd-press: .98;
-  }
-  .rd-mrow + .rd-mrow { margin-top: 2px; }
-  .rd-mrow:hover { background: var(--rd-wash); }
-  .rd-mrow.is-current { background: color-mix(in srgb, var(--rd-ink) 7%, transparent); }
-  .rd-mrow:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
-  .rd-mrow-mk { width: 50px; height: 50px; border-radius: 16px; }
-  .rd-mrow-txt { display: flex; flex-direction: column; min-width: 0; position: relative; z-index: 1; }
-  .rd-mrow-txt b { font-weight: 600; letter-spacing: .24em; font-size: 14px; }
-  .rd-mrow-txt small { margin-top: 2px; font-size: 13px; color: var(--rd-ink-dim); }
-  .rd-mrow-check { margin-left: auto; flex: none; position: relative; z-index: 1; color: var(--rd-ink); opacity: 0; transform: scale(.6); transition: opacity 160ms, transform var(--rd-dur-spring-bouncy) var(--rd-spring-bouncy); }
-  .rd-mrow.is-current .rd-mrow-check { opacity: 1; transform: none; }
-  /* A faint watermark of the app's mark in its row. */
-  .rd-mrow-wmark { position: absolute; right: -14px; top: 50%; width: 104px; height: 104px; transform: translateY(-50%) rotate(-12deg); opacity: .07; color: var(--rd-ink); pointer-events: none; }
-  .rd-modepop.is-on .rd-mrow { animation: rd-tile-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay: calc(var(--i) * 35ms); }
-  @keyframes rd-tile-in { from { opacity: 0; transform: translateY(10px) scale(.92); } }
-
-  /* The title bar's own switcher (Browse hides the sidebar, so the logo lives here): a compact form, no purpose line. */
-  .titlebar-switcher { -webkit-app-region: no-drag; }
-  .kairos-redesign .rd-brandbtn.is-compact { width: auto; padding: 2px 8px 2px 4px; border-radius: 12px; gap: 8px; --rd-press: .97; }
-  .kairos-redesign .rd-brandbtn.is-compact .rd-brand-mk { width: 28px; height: 28px; border-radius: 9px; box-shadow: none; }
-  .kairos-redesign .rd-brandbtn.is-compact .rd-brand-name { font-size: 12px; letter-spacing: .24em; }
-  .kairos-redesign .rd-brandbtn.is-compact .rd-brand-sub { display: none; }
 
   /* -- Home, New chat, Chat history: one selection capsule that slides on the snappy spring ---------- */
   .rd-primary { position: relative; display: flex; flex-direction: column; gap: 2px; flex: none; }
@@ -153,9 +165,14 @@
   }
   /* Edit mode: tiles wiggle, a minus unpins (the iPhone home-screen idiom). */
   .rd-pin-x {
-    position: absolute; top: -5px; left: -5px; z-index: 2; display: grid; place-items: center; width: 16px; height: 16px; padding: 0;
-    border: 0; border-radius: 50%; background: var(--rd-ink-faint); color: var(--rd-ground); cursor: pointer;
+    position: absolute; top: -9px; left: -9px; z-index: 2; display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
+    border: 0; border-radius: 50%; background: transparent; color: var(--rd-ground); cursor: pointer;
   }
+  /* The disc stays 16 px; the button around it is the 24 px target. */
+  .rd-pin-x::before { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--rd-ink-faint); }
+  .rd-pin-x > svg { position: relative; }
+  /* The Bots resize handle sits at the sidebar's edge; the panel clips, so it moves inside by its own half. */
+  .kairos-redesign[data-app-mode="bots"] #sidebar .bots-rail-resize { right: 0; }
   .rd-pins.is-editing .rd-pin-cell { animation: rd-jiggle .28s ease-in-out infinite alternate; }
   .rd-pins.is-editing .rd-pin-cell:nth-child(2n) { animation-delay: -.14s; }
   .rd-pins.is-editing .rd-pin-cell.is-dragging { animation: none; opacity: .5; }
@@ -332,13 +349,12 @@
 }
 
 /* Forge chats are marked wherever chats are listed: a small tag in the working blue (the mock's .ftag), no
-   anvil, no edge. It was a gold tag with the anvil on 2026-10-28; David's round-2 mock replaced it. */
+   anvil, no edge. It was a gold tag with the anvil on 2026-10-28; David's round-2 mock replaced it (the anvil is gone from the markup too). */
 .rd-forge-tag {
   display: inline-flex; align-items: center; flex: none; padding: 1px 6px; border: 0; border-radius: 6px;
   background: color-mix(in srgb, var(--rd-working) 16%, transparent); color: var(--rd-working);
   font: 500 10.5px/1.5 var(--rd-font-ui);
 }
-.rd-forge-tag svg { display: none; }
 .rd-history-name-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .rd-history-name-line .rd-history-name { min-width: 0; }
 .kairos-redesign .dashboard-row.is-forge .rd-forge-tag { margin-left: 6px; margin-right: auto; }

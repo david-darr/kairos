@@ -80,7 +80,7 @@ export function createSwitcher({ modes, current, pick, compact = false, menu = m
     const onKey = event => {
       const at = items.indexOf(document.activeElement);
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); }
-      else if (event.key === 'Tab') close(false);
+      else if (event.key === 'Tab') close(true);   // focus goes to the logo, so Tab carries on from there, not from the end of the page
       else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
         event.preventDefault(); event.stopPropagation();
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;

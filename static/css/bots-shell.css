@@ -52,7 +52,7 @@
 
 /* The Bots home button above the rail keeps the working sidebar look; only the count is ours. */
 [data-app-mode="bots"] #sidebar nav#nav > .nav-item { flex: none; }
-/* Outweighs redesign-shell.css, which hides nav icons in the expanded sidebar. */
+/* Shows the nav icon in the Bots sidebar, whatever the shared sidebar rules say. */
 .kairos-redesign[data-app-mode="bots"] #sidebar nav#nav > .nav-item > svg, .kairos-redesign[data-app-mode="bots"] #sidebar .bots-rail .nav-item > svg.bots-icon { display: block; width: 17px; height: 17px; flex: none; }
 
 /* The collapsed 56 px rail: faces only. */

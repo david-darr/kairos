@@ -13,6 +13,7 @@ import { getLayout, setPinned } from './layout.js';
 import { appMark, APPS } from './appMarks.js';
 
 let cleanup = () => {};
+let focusEditNext = false;   // after a minus unpins a tile, the rebuild puts focus on Done
 let editingPins = false;   // Edit mode survives the sidebar's rebuilds (a layout change rebuilds it)
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -58,11 +59,8 @@ function actionButton(icon, label, cls, onClick) {
 // A chat that belongs to Forge (the list's is_forge, or a session's forge record) carries a Forge
 // mark wherever chats are listed, and opens in Forge (David, 2026-10-28).
 export const isForgeChat = session => !!(session?.is_forge || session?.forge);
-export const FORGE_MARK = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h11l-2 4H6z"/><path d="M15 9h3a2 2 0 0 1 0 4h-1"/><path d="M9 13v5M7 18h6"/></svg>';
 export function forgeTag() {
-  const tag = el('span', { class: 'rd-forge-tag', title: 'A Forge chat' }, [el('span', { text: 'Forge' })]);
-  tag.insertAdjacentHTML('afterbegin', FORGE_MARK);
-  return tag;
+  return el('span', { class: 'rd-forge-tag', title: 'A Forge chat' }, [el('span', { text: 'Forge' })]);
 }
 
 const sameDay = (seconds, now = new Date()) => {
@@ -89,7 +87,8 @@ const MINUS = '<svg viewBox="0 0 24 24" width="10" height="10" fill="none" strok
 export function renderDesktopNav({ nav, items, groups, pinned, apps = [], openApp = () => {}, switchTab, openSearch, openHistory, editPins }) {
   // A rebuild (layout change, resize across the desktop width) keeps keyboard focus on the same tab.
   const focusedTab = document.activeElement?.closest?.('#sidebar .nav-item[data-tab]')?.dataset.tab;
-  const focusedEdit = document.activeElement?.classList?.contains('rd-pins-edit');
+  const focusedEdit = document.activeElement?.classList?.contains('rd-pins-edit') || focusEditNext;
+  focusEditNext = false;
   cleanup();
   const sidebar = document.getElementById('sidebar');
   const go = id => () => switchTab(id);
@@ -168,7 +167,7 @@ export function renderDesktopNav({ nav, items, groups, pinned, apps = [], openAp
       if (editingPins) {
         // Edit mode: a - unpins, the tile can be dragged to a new place, Alt+Arrow moves it from the keyboard.
         const label = items.get(id).label;
-        const minus = el('button', { type: 'button', class: 'rd-pin-x', 'aria-label': `Unpin ${label}`, onclick: () => setPinned(getLayout().pinned.filter(p => p !== id)) });
+        const minus = el('button', { type: 'button', class: 'rd-pin-x', 'aria-label': `Unpin ${label}`, onclick: () => { focusEditNext = true; setPinned(getLayout().pinned.filter(p => p !== id)); } });
         minus.innerHTML = MINUS;
         cell.append(minus);
         cell.draggable = true;
@@ -193,6 +192,9 @@ export function renderDesktopNav({ nav, items, groups, pinned, apps = [], openAp
     }));
   };
   edit.addEventListener('click', () => { editingPins = !editingPins; drawPins(); });
+  // The rail hides Edit and Done, so collapsing leaves edit mode instead of leaving the pins stuck wiggling.
+  const watchRail = new MutationObserver(() => { if (editingPins && document.documentElement.classList.contains('sidebar-collapsed')) { editingPins = false; drawPins(); } });
+  watchRail.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   drawPins();
 
   const activeList = el('div', { class: 'rd-chat-list', role: 'list' });
@@ -291,7 +293,7 @@ export function renderDesktopNav({ nav, items, groups, pinned, apps = [], openAp
 
   cleanup = () => {
     disposed = true; clearTimeout(timer); clearTimeout(hideTimer); unsubscribe();
-    watchPrimary.disconnect(); watchPage.disconnect();
+    watchPrimary.disconnect(); watchPage.disconnect(); watchRail.disconnect();
     document.removeEventListener('kairos:chat-session', onChats); document.removeEventListener('kairos:chat-session', syncFresh);
     document.removeEventListener('kairos:chat-history', onHistory);
     document.removeEventListener('click', outside); document.removeEventListener('keydown', onKey);

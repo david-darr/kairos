@@ -204,9 +204,11 @@ function switchTabNow(tabId, options) {
 // new tab is captured once it has drawn, or after 220 ms at most, so a slow tab never freezes the screen: it
 // fades in as "Loading" and fills as it arrives. Changing to the same tab (a chat opening another chat) is
 // not a tab change and does not fade.
+let fadeRun = 0;
 function fadeSwitch(tabId, options) {
   const root = document.documentElement;
   root.classList.add("tab-fade");
+  const run = ++fadeRun;   // a quick second change skips the first transition; only the latest may end the fade
   return new Promise((resolve) => {
     let transition;
     try {
@@ -217,7 +219,7 @@ function fadeSwitch(tabId, options) {
       });
     } catch (_) { root.classList.remove("tab-fade"); performSwitch(tabId, options).then(resolve, resolve); return; }
     transition.ready.catch(() => {});
-    transition.finished.finally(() => root.classList.remove("tab-fade"));
+    transition.finished.finally(() => { if (run === fadeRun) root.classList.remove("tab-fade"); });
   });
 }
 
@@ -390,8 +392,6 @@ async function buildSidebar() {
   forgeAccess = !!(identity?.machine_access || identity?.is_admin);
   if (!modeAllowed(appMode)) rememberMode('kairos');
   if (appMode === 'bots') mountAttention(); else unmountAttention();
-  document.getElementById('forge-mode-switch')?.remove();
-  document.getElementById('titlebar-modes')?.remove();
   document.getElementById('titlebar-switcher')?.remove();
   // The apps this person may use, on the root for the phone drawer (mobileSidebar.js), which has no logo menu.
   const modes = allowedModes();
@@ -412,7 +412,7 @@ async function buildSidebar() {
   const shownApp = appMode === 'bots' ? 'kairos' : appMode;
   // With one app (Kairos only) the logo is plain, except in Bots, where it is the way back to Kairos Home.
   const menu = apps.length > 1 || appMode === 'bots';
-  const switcher = createSwitcher({ modes: apps, current: shownApp, pick: mode => switchMode(mode), menu });
+  const switcher = createSwitcher({ modes: apps, current: shownApp, pick: mode => switchMode(mode).then(() => { const back = () => { if (!document.activeElement || document.activeElement === document.body) document.getElementById('app-switcher')?.focus({ preventScroll: true }); }; back(); setTimeout(back, 300); }), menu });
   brand.replaceChildren(switcher);
   // Browse draws its own sidebar and hides this one, so its title bar carries the same switcher.
   const titlebar = document.documentElement.classList.contains('electron-shell') && document.getElementById('titlebar');

@@ -51,7 +51,8 @@ function iconButton(name, label, onClick, { disabled = false, className = "" } =
 }
 
 const bridge = () => (window.jarvis && window.jarvis.browse) || null;
-const OVERLAYS = '.modal-backdrop:not(.hidden), .palette-backdrop:not(.hidden)';
+// The app switcher's menu (2026-11-17) drops from the title bar over the page, so it counts too.
+const OVERLAYS = '.modal-backdrop:not(.hidden), .palette-backdrop:not(.hidden), .rd-modepop.is-on';
 const SETTING_NAMES = { camera: "Camera", microphone: "Microphone", "camera+microphone": "Camera and microphone",
   location: "Location", notifications: "Notifications", clipboard: "Read the clipboard", screen: "Screen sharing" };
 // What a site asks for, as the prompt says it: "meet.google.com wants to use your microphone".

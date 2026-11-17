@@ -44,6 +44,10 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     await until("document.querySelector('#app-switcher')");
     assert.deepEqual((await run(`return ${shell.menuApps};`)).map(row => row.mode), ['kairos', 'forge', 'browse']);
     assert.equal(await run("return !!document.querySelector('#forge-mode-switch, #titlebar-modes');"), false, 'no mode switch in the sidebar or the title bar');
+    // The title bar names the open page beside the logo (it used to hide the name beside the mode tabs).
+    await until("document.querySelector('#titlebar-tab').textContent.length > 0");
+    assert.notEqual(await run("return getComputedStyle(document.querySelector('#titlebar-tab')).display;"), 'none', 'the title bar shows the page name');
+    assert.equal(await run("return document.querySelector('#titlebar-tab').textContent.length > 0;"), true);
     assert.equal(await run("return document.querySelectorAll('.rd-mrow small + small, #app-switcher small + small').length;"), 0, 'no Preview badges');
     await shot('titlebar');
 
@@ -54,6 +58,14 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     assert.equal(await run("return document.documentElement.dataset.appMode;"), 'browse');
     assert.equal(await run("return document.querySelector('#titlebar-switcher .rd-brand-name').textContent;"), 'BROWSE', 'the title bar carries the switcher and shows Browse');
     assert.equal(await run("return getComputedStyle(document.querySelector('#titlebar-switcher')).webkitAppRegion;"), 'no-drag', 'the switcher is clickable, not a drag area');
+    // The menu drops over the page, so the native view steps aside while it is open (OVERLAYS in views/browse.js).
+    await run("document.querySelector('#titlebar-switcher').click();");
+    await until("document.querySelector('.rd-modepop.is-on')");
+    await until("window.__browseStub.calls().filter(c => c.name === 'setVisible').at(-1)?.args[0] === false");
+    await new Promise(r => setTimeout(r, 900));   // the menu grows on the bouncy spring
+    await shot('menu-open');
+    await run("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));");
+    await until("!document.querySelector('.rd-modepop.is-on')");
     assert.equal(await run("return getComputedStyle(document.querySelector('#sidebar')).display;"), 'none', 'the app sidebar steps aside');
     assert.equal((await calls('open'))[0].args[0], null, 'an empty Browse opens one blank tab');
     assert.equal(await run("return document.querySelectorAll('.browse-pin').length;"), 2, 'pinned sites grid');
@@ -436,7 +448,7 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     // Links (David, 2026-11-03): outside a Kairos chat a link opens a Browse tab and switches to Browse.
     await until("document.querySelector('#app-switcher, #titlebar-switcher')");
     await run(`return ${shell.pickApp('kairos')};`);
-    await until("document.documentElement.dataset.appMode === 'kairos'");
+    await until("document.documentElement.dataset.appMode === 'kairos' && document.getElementById('view-content')?.dataset.view === 'home'");   // Kairos Home has landed, so the link's own switch is the last word
     await run("window.__browseStub.emit('openRequest', 'https://docs.example.com/guide');");
     await until("document.documentElement.dataset.appMode === 'browse'");
     assert.deepEqual((await calls('open')).at(-1).args[0], 'https://docs.example.com/guide');

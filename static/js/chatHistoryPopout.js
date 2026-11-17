@@ -223,6 +223,9 @@ export async function openChatHistory({ switchTab, opener = document.activeEleme
   // Phones keep their own history drawer: the popout closes at phone width.
   const desktop = matchMedia('(min-width: 769px)');
   const onWidth = () => { if (!desktop.matches) close(false); };
+  // A change of app (Browse hides the sidebar, Bots resizes it) closes the popout, which is placed beside the sidebar.
+  const modeWatch = new MutationObserver(() => close(false));
+  modeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-app-mode'] });
   desktop.addEventListener('change', onWidth);
   // The popout docks beside the sidebar and the page moves over for it (redesign-sidebar.css).
   document.documentElement.classList.add('rd-history-docked');
@@ -237,7 +240,7 @@ export async function openChatHistory({ switchTab, opener = document.activeEleme
     document.removeEventListener('pointerdown', outside, true);
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('kairos:chat-session', onSession);
-    desktop.removeEventListener('change', onWidth);
+    desktop.removeEventListener('change', onWidth); modeWatch.disconnect();
     document.documentElement.classList.remove('rd-history-docked');
     document.dispatchEvent(new CustomEvent('kairos:chat-history', { detail: { open: false } }));
     if (restore && opener?.isConnected) opener.focus({ preventScroll: true });

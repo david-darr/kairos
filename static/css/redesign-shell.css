@@ -212,6 +212,7 @@
    the new one fades in from .985, on the gentle curve in 240 ms. Only #view-content is captured; the rest of the
    page stays put. Reduced motion: a plain, shorter fade with no scale. */
 :root.tab-fade #view-content { view-transition-name: kairos-tab; }
+:root.tab-fade::view-transition { pointer-events: none; }
 :root.tab-fade::view-transition-old(root), :root.tab-fade::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 :root.tab-fade::view-transition-group(kairos-tab) { animation-duration: var(--rd-dur-gentle); animation-timing-function: var(--rd-gentle); }
 :root.tab-fade::view-transition-old(kairos-tab) { animation: rd-tab-out var(--rd-dur-gentle) var(--rd-gentle) both; mix-blend-mode: normal; }

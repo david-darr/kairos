@@ -45,6 +45,9 @@
 .k-mark-svg.is-live .k-mark-gaze { animation: k-mark-scan 4.2s ease-in-out infinite; }
 @keyframes k-mark-scan { 0%, 12% { transform: translateX(0); } 25%, 42% { transform: translateX(-5px); } 58%, 78% { transform: translateX(5px); } 92%, 100% { transform: translateX(0); } }
 
+/* A watermark is a still: Kip's own idle movement stops on it too. */
+kairos-mascot[data-still], kairos-mascot[data-still] * { animation: none !important; transition: none !important; }
+
 @media (prefers-reduced-motion: reduce) {
   .k-mark-svg :is(.k-mark-body, .k-mark-eye, .k-mark-flame, .k-mark-spark, .k-mark-mer, .k-mark-gaze) { animation: none !important; }
   /* Sparks are a movement; at rest they are not drawn. The meridians rest at their drawn widths. */

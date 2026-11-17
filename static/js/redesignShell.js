@@ -242,15 +242,17 @@ function place() {
   flyout.classList.toggle("rd-flyout-sheet", sheet);
   ui.scrim.hidden = !sheet;
   if (sheet) {
-    flyout.style.left = flyout.style.top = flyout.style.maxHeight = "";
+    flyout.style.left = flyout.style.top = flyout.style.bottom = flyout.style.maxHeight = "";
     return;
   }
   const side = document.getElementById("sidebar").getBoundingClientRect();
   const rect = row.getBoundingClientRect();
-  const top = Math.max(8, Math.min(rect.top, innerHeight - 160));
+  // The card sits at the foot of the sidebar, so the list opens upward from the card's bottom edge, with most of the window.
+  const bottom = Math.max(8, innerHeight - rect.bottom);
   flyout.style.left = `${Math.round(side.right + 8)}px`;
-  flyout.style.top = `${Math.round(top)}px`;
-  flyout.style.maxHeight = `${Math.round(innerHeight - top - 12)}px`;
+  flyout.style.top = "auto";
+  flyout.style.bottom = `${Math.round(bottom)}px`;
+  flyout.style.maxHeight = `${Math.round(innerHeight - bottom - 12)}px`;
 }
 
 function openFlyout() {
