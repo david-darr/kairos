@@ -75,7 +75,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     // -- Preview badge follows appModes (it leaves with the phase's final pass) -----------------------------------------
     const badge = await js("import('/static/js/appModes.js').then(m => m.MODE_BADGES.bots || '')");
     // The tile shows a badge only when appModes has one (none since 2026-11-03), as its aria-label and its text say.
-    assert.equal(await js("(() => { const t = document.querySelector('#nav .rd-pin[data-tab=botsHome]'); return [...t.childNodes].filter(n => n.nodeType === 1 && n.tagName === 'SMALL').map(n => n.textContent).join('') + (t.getAttribute('aria-label').startsWith('Bots') ? '' : 'wrong label'); })()"), badge, 'the Bots tile shows exactly what appModes says');
+    assert.equal(await js("(() => { const t = document.querySelector('#rd-primary .rd-bots-row'); return [...t.childNodes].filter(n => n.nodeType === 1 && n.tagName === 'SMALL').map(n => n.textContent).join('') + (t.getAttribute('aria-label').startsWith('Bots') ? '' : 'wrong label'); })()"), badge, 'the Bots row shows exactly what appModes says');
     assert.equal(await js("document.querySelector('#rd-all-tabs .nav-item[data-tab=botsHome] span')?.textContent"), 'Bots' + badge, 'and so does its All tabs tile');
 
     // -- Legacy links, desktop ----------------------------------------------------------------------------------------------------

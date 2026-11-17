@@ -653,8 +653,10 @@ function syncTitleBar() {
     const [r, g, b] = getComputedStyle(probe).color.match(/\d+/g).map(Number);
     return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
   };
-  // The title bar's own colour: the controls sit inside it (style.css .titlebar).
-  const colors = [hex('--sidebar-bg'), hex('--text-dim')];
+  // The title bar's own colour: the controls sit inside it (style.css .titlebar). In Night and Color the bar is clear over the
+  // page's background (redesign-sidebar.css), so the controls take the page's ground colour.
+  const clear = document.documentElement.classList.contains('kairos-redesign') && ['night', 'color'].includes(settings.mode);
+  const colors = [hex(clear ? '--bg' : '--sidebar-bg'), hex('--text-dim')];
   probe.remove();
   window.jarvis.setTitleBar(...colors);
 }

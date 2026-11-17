@@ -104,7 +104,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   const rows = await js(`(() => { const p = document.getElementById('rd-primary'), cap = p.querySelector('.rd-nav-cap'), s = getComputedStyle(cap);
     return { labels: [...p.querySelectorAll('.nav-item')].map(n => n.getAttribute('aria-label')), caps: p.querySelectorAll('.rd-nav-cap').length, y: cap.style.transform, home: p.querySelector('.nav-item').offsetTop,
       props: s.transitionProperty, duration: s.transitionDuration, radius: s.borderTopLeftRadius }; })()`);
-  assert.deepEqual(rows.labels, ['Home', 'New chat', 'Chat history']);
+  assert.deepEqual(rows.labels.map(label => label.replace(/, \d+ waiting on you$/, '')), ['Home', 'Bots', 'New chat', 'Chat history'], 'Bots has its own row beside Home, New chat and Chat history');
   assert.equal(rows.caps, 1, 'one capsule'); assert.equal(rows.y, `translateY(${rows.home}px)`, 'under Home while Home is open');
   assert.ok(rows.props.includes('transform') && rows.duration.includes('0.41s'), 'the capsule slides on snappy (410 ms)'); assert.equal(rows.radius, '999px');
   await js("document.querySelector('.rd-new-chat').click()");
@@ -116,28 +116,135 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   assert.equal(await js("document.querySelector('.rd-nav-cap').style.opacity"), '0', 'no capsule on a tab that has no row');
   await navigate('home'); await delay(500);
 
+  // -- The Bots row: its own button with its own mark, the needs-you count, the rail and a tooltip --------------------------
+  const botsRow = await js(`(() => { const row = document.querySelector('#rd-primary .rd-bots-row'), mark = row.querySelector('.k-mark-bots'), r = mark.getBoundingClientRect(), others = [...document.querySelectorAll('#rd-primary .nav-item')];
+    return { tab: row.dataset.tab, labelText: row.querySelector('span').textContent, mark: [Math.round(r.width), Math.round(r.height)], kip: !!row.querySelector('.k-mark-kip'), agents: !!row.querySelector('svg:not(.k-mark-bots)'),
+      heads: mark.querySelectorAll('rect').length, balls: mark.querySelectorAll('.k-mark-ball').length, order: others.map(n => n.dataset.tab || n.getAttribute('aria-label').replace(/, .*/, '')),
+      badge: row.querySelector('.nav-badge')?.textContent || '', label: row.getAttribute('aria-label'), height: Math.round(row.getBoundingClientRect().height),
+      sameHeight: others.every(n => Math.abs(n.getBoundingClientRect().height - row.getBoundingClientRect().height) < 1) }; })()`);
+  assert.equal(botsRow.tab, 'botsHome'); assert.equal(botsRow.labelText, 'Bots');
+  assert.ok(botsRow.mark[0] >= 20 && botsRow.mark[0] === botsRow.mark[1], 'its mark is a square about the size of a row icon: ' + botsRow.mark);
+  assert.ok(!botsRow.kip && !botsRow.agents && botsRow.heads >= 4 && botsRow.balls === 2, 'a mark of its own (two bot heads with antenna balls), not Kip\'s face or the agents icon');
+  assert.deepEqual(botsRow.order, ['home', 'botsHome', 'New chat', 'Chat history'], 'under Home, above New chat');
+  assert.ok(botsRow.sameHeight, 'it is as tall as its neighbours');
+  assert.match(botsRow.badge, /^\d+$/, 'the needs-you count shows on the row: ' + botsRow.badge);
+  assert.equal(botsRow.label, `Bots, ${botsRow.badge} waiting on you`, 'and is in its name');
+  assert.equal(await js("document.querySelectorAll('#nav .rd-pin[data-tab=botsHome]').length"), 0, 'listed once: not also a pin');
+  // The mark at row size and at All tabs size.
+  const sizes = await js(`(async () => { const m = await import('/static/js/appMarks.js'), host = document.createElement('div'); document.body.append(host);
+    const a = m.appMark('bots', 18, { live: false }), b = m.appMark('bots', 34), c = m.appMark('bots', 50); host.append(a, b, c); await new Promise(r => setTimeout(r, 120));
+    const out = { frame: b.getAttribute('viewBox'), sizes: [a, b, c].map(n => Math.round(n.getBoundingClientRect().width)), ping: getComputedStyle(b.querySelector('.k-mark-ball')).animationName, still: getComputedStyle(a.querySelector('.k-mark-ball')).animationName,
+      gold: getComputedStyle(b.querySelectorAll('linearGradient')[0].querySelector('stop')).stopColor, mint: getComputedStyle(b.querySelectorAll('linearGradient')[1].querySelector('stop')).stopColor, none: !!document.querySelector('#rd-all-tabs [data-tab=botsHome] .k-mark-bots') };
+    host.remove(); return out; })()`);
+  assert.deepEqual(sizes.sizes, [18, 34, 50], 'the mark scales'); assert.equal(sizes.frame, '16 26 108 108', 'in the same framing as the other marks');
+  assert.equal(sizes.ping, 'k-mark-ping', 'a live mark pulses its antenna balls'); assert.equal(sizes.still, 'none', 'a still one does not');
+  assert.notEqual(sizes.gold, sizes.mint, 'a gold head in front of a mint one');
+  // The rail: the row is an icon with its count and a tooltip.
+  await js("document.getElementById('sidebar-toggle').click()");
+  await waitFor("Math.abs(document.getElementById('sidebar').getBoundingClientRect().width - 64) <= 1");
+  await delay(600);
+  const railRow = await js(`(() => { const row = document.querySelector('#rd-primary .rd-bots-row'), r = row.getBoundingClientRect(), mark = row.querySelector('.k-mark-bots').getBoundingClientRect(), side = document.getElementById('sidebar').getBoundingClientRect(), badge = row.querySelector('.nav-badge');
+    const b = badge.getBoundingClientRect();
+    return { markMid: (mark.left + mark.right) / 2, sideMid: (side.left + side.right) / 2, rowW: r.width, centred: Math.abs((mark.left + mark.right) / 2 - (side.left + side.right) / 2) <= 2, shown: r.width > 30, badgeShown: getComputedStyle(badge).opacity === '1' && b.width > 8, badgeInside: b.right <= r.right + 1 && b.top >= r.top - 1, text: badge.textContent }; })()`);
+  assert.ok(railRow.centred && railRow.shown, 'in the rail the Bots icon is centred ' + JSON.stringify(railRow));
+  assert.ok(railRow.badgeShown && railRow.badgeInside && /^\d+$/.test(railRow.text), 'and keeps its count: ' + JSON.stringify(railRow));
+  await js("document.querySelector('#rd-primary .rd-bots-row').focus()");
+  await waitFor("document.querySelector('.sidebar-tooltip.show')");
+  assert.match(await js("document.querySelector('.sidebar-tooltip').textContent"), /^Bots, \d+ waiting on you$/, 'a tooltip names it, with the count');
+  await capture('shell-bots-row-rail-night');
+  await js("document.querySelector('#rd-primary .rd-bots-row').click()");
+  await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
+  assert.equal(await js("document.getElementById('view-content').dataset.view"), 'botsHome', 'from the rail the row opens Bots home');
+  await js(shell.pickApp('kairos'));
+  await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
+  await delay(400);
+  await js("document.getElementById('sidebar-toggle').click()");
+  await waitFor("Math.abs(document.getElementById('sidebar').getBoundingClientRect().width - 232) <= 1");
+  await delay(600);
+  await capture('shell-bots-row-night');
+  await js("document.querySelector('#rd-primary .rd-bots-row').click()");
+  await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
+  assert.equal(await js("document.getElementById('view-content').dataset.view"), 'botsHome', 'the row opens Bots home, the same place the pin did');
+  await js(shell.pickApp('kairos'));
+  await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
+  await delay(500);
+
+  // -- The frame: equal gaps around the panel, and the page background behind it --------------------------------------------------------
+  // The panel floats the same distance from the window's left, bottom and top. In the desktop app a 36 px title bar sits above the
+  // page, so the panel reaches up into the bar's strip (measured from the top of the window, not from the bar).
+  const gaps = async () => js(`(() => { const r = document.getElementById('sidebar').getBoundingClientRect(); return { top: Math.round(r.top * 10) / 10, bottom: Math.round((innerHeight - r.bottom) * 10) / 10, left: Math.round(r.left * 10) / 10 }; })()`);
+  for (const [name, w, h] of [['1440x900', 1440, 900], ['1920x1080', 1920, 1080], ['1180x800', 1180, 800]]) {
+    win.setContentSize(w, h); await delay(500);
+    const tab = await gaps();
+    assert.deepEqual([tab.top, tab.bottom, tab.left], [12, 12, 12], `${name}, browser tab: the panel is 12px from the top, bottom and left edge: ${JSON.stringify(tab)}`);
+    await js("document.documentElement.classList.add('electron-shell')"); await delay(300);
+    const bar = await gaps();
+    const barRect = await js("(() => { const b = document.getElementById('titlebar').getBoundingClientRect(); const s = document.getElementById('sidebar').getBoundingClientRect(); return { h: b.height, left: Math.round(b.left), sideRight: Math.round(s.right), bg: getComputedStyle(document.getElementById('titlebar')).backgroundColor }; })()");
+    assert.equal(barRect.h, 36, 'the desktop title bar is 36px');
+    assert.equal(bar.top, bar.bottom, `${name}, desktop app: the panel's gap to the window top (${bar.top}) equals its gap to the window bottom (${bar.bottom})`);
+    assert.deepEqual([bar.top, bar.bottom, bar.left], [12, 12, 12], `${name}: all three gaps are 12px`);
+    assert.ok(barRect.left >= barRect.sideRight, 'the title bar (its drag area) starts where the panel ends, so the panel stays clickable');
+    assert.equal(barRect.bg, 'rgba(0, 0, 0, 0)', 'and is clear over the page background in Night');
+    // The panel's own top is clickable: nothing sits over the logo.
+    assert.equal(await js("(() => { const r = document.getElementById('app-switcher').getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + 8)?.closest('#app-switcher') !== null; })()"), true, 'the logo is not under the title bar');
+    // The rail too.
+    await js("document.getElementById('sidebar-toggle').click()"); await delay(700);
+    const rail2 = await gaps();
+    assert.deepEqual([rail2.top, rail2.bottom], [12, 12], `${name}, rail: equal top and bottom gaps`);
+    await js("document.getElementById('sidebar-toggle').click()"); await delay(700);
+    await js("document.documentElement.classList.remove('electron-shell')"); await delay(200);
+  }
+  win.setContentSize(1440, 900); await delay(500);
+  // The background: the page's texture (the halftone scene) runs behind the panel and its gutter, not only behind the main area.
+  await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'night', halftone: true }))");
+  await navigate('home'); await delay(700);
+  const ground = await js(`(() => { const host = document.querySelector('.kairos-redesign-backdrop'), r = host.getBoundingClientRect(), s = getComputedStyle(host), side = document.getElementById('sidebar').getBoundingClientRect(), view = document.getElementById('view-content').getBoundingClientRect();
+    return { position: s.position, display: s.display, rect: [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)], viewport: [0, 0, innerWidth, innerHeight], gutterIn: r.left <= 0 && r.left + r.width >= side.left && r.top <= 0 && r.bottom >= side.bottom + 12,
+      canvas: !!host.querySelector('canvas'), bodyBg: getComputedStyle(document.body).backgroundColor, appBg: getComputedStyle(document.getElementById('app')).backgroundColor, contentBg: getComputedStyle(document.getElementById('content')).backgroundColor,
+      sideZ: getComputedStyle(document.getElementById('sidebar')).zIndex, gutterHit: document.elementsFromPoint(6, innerHeight / 2).map(n => n.id || n.className).join('|') }; })()`);
+  assert.equal(ground.position, 'fixed'); assert.notEqual(ground.display, 'none');
+  assert.deepEqual(ground.rect, ground.viewport, 'the background scene covers the whole window, gutters and title bar band included: ' + JSON.stringify(ground));
+  assert.ok(ground.gutterIn && ground.canvas, 'it reaches behind the panel\'s left, top and bottom gutters and is drawn');
+  assert.ok(ground.appBg === 'rgba(0, 0, 0, 0)' && ground.contentBg === 'rgba(0, 0, 0, 0)', 'nothing flat paints over it between the panel and the window edge: ' + ground.appBg + ' ' + ground.contentBg);
+  assert.ok(Number(ground.sideZ) > 0, 'the panel stays above it');
+  // The same ground behind the panel as behind the page: the pixel at the left gutter and one in the main area share the page's own colour family.
+  const sample = await js(`(() => { const host = document.querySelector('.kairos-redesign-backdrop'); const cs = [...host.querySelectorAll('canvas')]; return cs.length; })()`);
+  assert.ok(sample >= 1, 'the scene is a canvas');
+  await capture('shell-frame-night');
+  await js("document.documentElement.classList.add('electron-shell')"); await delay(300);
+  await capture('shell-frame-titlebar-night');
+  await js("document.documentElement.classList.remove('electron-shell')"); await delay(200);
+
   // -- Pinned: the grid, Edit mode, drag order, keyboard focus kept across a rebuild ---------------------------------------
-  assert.equal(await js("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab).join()"), 'botsHome,notes,library,calendar,email,tasks', 'Bots leads the pinned grid');
+  assert.equal(await js("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab).join()"), 'notes,library,calendar,email,tasks', 'Bots is no longer a default pin (it has its own row)');
   assert.equal(await js("getComputedStyle(document.querySelector('.rd-pin-grid')).gridTemplateColumns.split(' ').length"), 6, 'six across');
-  assert.equal(await js("!!document.querySelector('#nav .rd-pin[data-tab=botsHome] .nav-badge')"), true, 'the Bots tile carries the needs-you count');
+  assert.equal(await js("!!document.querySelector('#rd-primary .rd-bots-row .nav-badge')"), true, 'the Bots row carries the needs-you count');
   await js("document.querySelector('#nav .rd-pin[data-tab=library]').focus()");
   await js("document.dispatchEvent(new CustomEvent('kairos:layout'))");
   await waitFor("document.activeElement?.dataset?.tab === 'library' && document.activeElement.isConnected");
   await js("document.querySelector('.rd-pins-edit').click()");
   await waitFor("document.querySelector('.rd-pins').classList.contains('is-editing')");
   assert.equal(await js("getComputedStyle(document.querySelector('.rd-pin-cell')).animationName"), 'rd-jiggle', 'edit mode: tiles wiggle');
-  assert.equal(await js("document.querySelectorAll('.rd-pin-x').length"), 6, 'with a minus on each');
-  assert.equal(await js("document.querySelector('.rd-pin-x').getAttribute('aria-label')"), 'Unpin Bots');
+  assert.equal(await js("document.querySelectorAll('.rd-pin-x').length"), 5, 'with a minus on each');
+  assert.equal(await js("document.querySelector('.rd-pin-x').getAttribute('aria-label')"), 'Unpin Notes');
   await capture('shell-edit-night');
   await js("document.querySelector('.rd-pin-cell[data-pin=notes] .rd-pin').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true, cancelable: true }))");
-  await waitFor("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab).join() === 'botsHome,library,notes,calendar,email,tasks'");
+  await waitFor("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab).join() === 'library,notes,calendar,email,tasks'");
   await js("document.querySelector('.rd-pin-cell[data-pin=email] .rd-pin-x').click()");
   await waitFor("![...document.querySelectorAll('#nav .rd-pin')].some(n => n.dataset.tab === 'email')");
   assert.equal(await js("document.querySelector('.rd-pins').classList.contains('is-editing')"), true, 'edit mode survives the rebuild');
   await js("document.querySelector('.rd-pins-edit').click()");
   await waitFor("!document.querySelector('.rd-pins').classList.contains('is-editing') && !document.querySelector('.rd-pin-x')");
   await js("import('/static/js/layout.js').then(m => m.resetSidebarLayout())");
-  await waitFor("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab).join() === 'botsHome,notes,library,calendar,email,tasks'");
+  await waitFor("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab).join() === 'notes,library,calendar,email,tasks'");
+  // A layout saved before the Bots row still pins Bots: the pin stays saved and works from Settings > Layout, but the sidebar draws Bots once.
+  await js("import('/static/js/layout.js').then(m => m.setPinned(['botsHome', ...m.getLayout().pinned]))");
+  await waitFor("document.querySelectorAll('#rd-primary .rd-bots-row').length === 1");
+  assert.equal(await js("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab).join()"), 'notes,library,calendar,email,tasks', 'an older layout that pins Bots does not list it twice');
+  assert.equal(await js("import('/static/js/layout.js').then(m => m.getLayout().pinned[0])"), 'botsHome', 'but the pin is kept');
+  await js("import('/static/js/layout.js').then(m => m.resetSidebarLayout())");
+  await waitFor("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab).join() === 'notes,library,calendar,email,tasks'");
+  await waitFor("!!document.getElementById('rd-all-tabs-btn') && !!document.querySelector('.rd-chats-today .rd-chat-row')");  // the rebuild above reloads the chats and the footer
   const feet = await js(`(() => { const r = n => document.querySelector(n)?.getBoundingClientRect();
     return { chats: !!document.querySelector('.rd-chats-today .rd-chat-row'), forge: !!document.querySelector('.rd-chat-row.is-forge .rd-forge-tag'), tag: getComputedStyle(document.querySelector('.rd-forge-tag')).borderTopLeftRadius,
       searchBeside: r('#rd-search').right <= r('#sidebar-toggle').left + 1 && Math.abs(r('#rd-search').top - r('#sidebar-toggle').top) < 4, allTabs: !!document.getElementById('rd-all-tabs-btn'),
@@ -190,7 +297,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   // -- The 64 px rail ---------------------------------------------------------------------------------------------------------------------
   const rail = await js(`(() => { const side = document.getElementById('sidebar').getBoundingClientRect(), logo = document.getElementById('app-switcher'), mk = logo.querySelector('.rd-brand-mk').getBoundingClientRect();
     return { width: Math.round(side.width), logoText: getComputedStyle(logo.querySelector('.rd-brand-txt')).display, mk: [Math.round(mk.width), Math.round(mk.height)], mkLeft: Math.round(mk.left - side.left), pins: getComputedStyle(document.querySelector('.rd-pin-grid')).gridTemplateColumns.split(' ').length,
-      labels: [...document.querySelectorAll('#rd-primary .nav-item > span')].every(s => getComputedStyle(s).opacity === '0' || s.getBoundingClientRect().width === 0), chats: getComputedStyle(document.querySelector('.rd-chats-today')).display,
+      labels: [...document.querySelectorAll('#rd-primary .nav-item > span:not(.nav-badge)')].every(s => getComputedStyle(s).opacity === '0' || s.getBoundingClientRect().width === 0), chats: getComputedStyle(document.querySelector('.rd-chats-today')).display,
       order: [...document.querySelectorAll('#rd-search-row > *')].map(n => n.id) }; })()`);
   assert.equal(rail.width, 64); assert.equal(rail.logoText, 'none', 'the logo shows its mark only'); assert.deepEqual(rail.mk, [46, 46]); assert.ok(rail.pins === 1 && rail.labels && rail.chats === 'none', 'pins stack in one column, labels fade out, chats hide');
   assert.equal(await js("document.getElementById('app-switcher').getAttribute('aria-label')"), 'Switch app, now Kairos', 'the logo is still the switcher');
@@ -261,14 +368,16 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))"); await delay(300);
 
   // -- Fix pass (2026-11-17) ------------------------------------------------------------------------------------------------
-  // Settings > Layout keeps a pin it cannot render: edited from Forge, Bots stays pinned.
+  // Settings > Layout keeps a pin it cannot render: edited from Forge, a saved Bots pin stays pinned.
+  await js("import('/static/js/layout.js').then(m => m.setPinned(['botsHome', ...m.getLayout().pinned]))");
+  await waitFor("document.querySelectorAll('#rd-primary .rd-bots-row').length === 1 && document.querySelectorAll('#nav .rd-pin').length === 5"); await delay(600);  // the rebuild the pin causes settles before the app changes
   await js(shell.pickApp('forge')); await waitFor("document.documentElement.dataset.appMode === 'forge' && !!document.querySelector('.forge-home')");
   await js("document.querySelector('.sidebar-settings-btn').click()");
   await waitFor("!!document.querySelector('.settings-nav-item[data-section=layout]')");
   await js("document.querySelector('.settings-nav-item[data-section=layout]').click()");
   await waitFor("!!document.querySelector('#layout-pins [data-id=notes] .layout-unpin')");
   assert.equal(await js("!document.querySelector('#layout-pins [data-id=botsHome]')"), true, 'Bots is not listed in Forge');
-  await js("document.querySelector('#layout-pins [data-id=notes] .layout-unpin').click()");
+  await waitFor("(() => { const b = document.querySelector('#layout-pins [data-id=notes] .layout-unpin'); if (!b) return false; b.click(); return true; })()");  // the list may redraw once more after the seeded pin
   assert.equal(await js("import('/static/js/layout.js').then(m => m.getLayout().pinned.join())"), 'botsHome,library,calendar,email,tasks', 'the unseen Bots pin keeps its place');
   await press('Escape'); await delay(300);
   await js("import('/static/js/layout.js').then(m => m.resetSidebarLayout())");

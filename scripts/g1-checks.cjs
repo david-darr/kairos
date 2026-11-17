@@ -91,7 +91,6 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
     const presets = { Parchment: '#f3eadb', Linen: '#e9e4da', Stone: '#a7aca5', Clay: '#533c32', Plum: '#3c2943', Ocean: '#233447', Forest: '#23302e', Graphite: '#202127', Espresso: '#18130f' };
     await homeReady();
     const tokensBefore = await js("import('/static/js/mascot.js').then(m => ({ version: m.mascotThemeVersion(), stage: m.mascotTokens()['--m-stage'], body: m.mascotTokens()['--m-ink-body'] }))");
-    const heroBefore = await js("document.querySelector('.dashboard-mascot kairos-mascot').innerHTML");
     const seen = {};
     for (const [name, color] of Object.entries(presets)) {
       await appearance({ mode: 'color', color });
@@ -119,8 +118,6 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
     assert.ok(contrast(rgbOf(seen.Graphite.mascot.body), rgbOf(await js("getComputedStyle(document.documentElement).getPropertyValue('--bg')"))) >= 3, "Kip's ink body is visible on a dark base (graphics 3:1)");
     await appearance({ mode: 'color', color: presets.Parchment });
     assert.ok(contrast(rgbOf(await js("import('/static/js/mascot.js').then(m => m.mascotTokens()['--m-ink-body'])")), rgbOf(presets.Parchment.replace(/^#/, '').match(/../g).map(h => parseInt(h, 16)).join(','))) >= 3, "Kip's ink body is visible on a light base (graphics 3:1)");
-    const heroAfter = await js("document.querySelector('.dashboard-mascot kairos-mascot')?.innerHTML");
-    assert.notEqual(heroAfter, heroBefore, 'the hero Kip redraws after a theme change');
     // Reload keeps the choice.
     await appearance({ mode: 'color', color: presets.Plum });
     await win.loadURL(base); await waitFor("!!document.querySelector('.dashboard-core')");
@@ -157,9 +154,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
     for (const style of ['flat', 'halftone', 'pixel']) {
       await appearance({ kip: style });
       await delay(450);
-      // Home hero.
-      const hero = (await finishes('.dashboard-mascot kairos-mascot'))[0];
-      assert.equal(hero.finish, expected(style, hero.px), `Home hero Kip is ${style}`);
+      // Home draws no Kip (its hero card is gone, 2026-11-17); the sidebar's logo mark is Kip, drawn flat whatever the style.
+      assert.equal(await js("document.querySelectorAll('.dashboard-mascot').length"), 0, 'Home has no hero Kip');
       // The notch builds Kairos's Kip from KAIROS_SPEC; any size follows the root style.
       const notch = await js(`import('/static/js/mascot.js').then(async m => {
         const face = m.createMascot({ state: 'idle', size: 56, spec: m.KAIROS_SPEC }); face.id = 'g1-notch'; document.body.append(face);
@@ -173,7 +169,6 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
     await appearance({ kip: 'hidden' });
     await delay(200);
     assert.equal(await js("document.documentElement.dataset.mascot"), 'off');
-    assert.equal((await finishes('.dashboard-mascot kairos-mascot'))[0].shown, false, 'hidden hides Home Kip');
     // Empty states and the agents' own faces.
     await appearance({ kip: 'pixel' });
     demoState.empty = true;
@@ -269,25 +264,30 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
     await restore();
   });
 
-  // Home hero Kip follows the running chats (empty fixtures so nothing else needs the person).
+  // Home follows the running chats: Working now lists them, and Needs you beats working in the tiles (empty fixtures so
+  // nothing else needs the person).
   await section('chat', async () => {
     demoState.empty = true;
     await homeReady();
-    const hero = () => js("document.querySelector('.dashboard-mascot kairos-mascot')?.getAttribute('state')");
-    assert.equal(await hero(), 'idle', 'nothing running: Home Kip is idle');
+    const working = () => js("document.querySelectorAll('[data-home-section=working] .hm-live-row').length");
+    // The sidebar's own poll (30 s) feeds Working now: ask it to read the empty roster now.
+    await js("document.dispatchEvent(new CustomEvent('jarvis:agents-changed')); true");
+    await waitFor("document.querySelectorAll('[data-home-section=working] .hm-live-row').length === 0");
+    assert.equal(await working(), 0, 'nothing running: Working now is empty');
     demoState.liveHoldIds = ['g1-run'];
     await js("fetch('/api/chat/live', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_id: 'g1-run', message: 'Work' }) })");
-    await waitFor("document.querySelector('.dashboard-mascot kairos-mascot')?.getAttribute('state') === 'thinking'");
+    await waitFor("document.querySelectorAll('[data-home-section=working] .hm-live-row').length === 1");
     await js("fetch('/api/chat/live/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_id: 'g1-run' }) })");
-    await waitFor("document.querySelector('.dashboard-mascot kairos-mascot')?.getAttribute('state') === 'idle'");
-    // Needs you beats working.
+    await waitFor("document.querySelectorAll('[data-home-section=working] .hm-live-row').length === 0");
+    // Needs you: the tile counts what waits.
     demoState.empty = false; delete demoState.liveHoldIds;
     await homeReady();
-    assert.equal(await hero(), 'needs', 'with a person to answer, Home Kip needs you');
+    await js("document.dispatchEvent(new CustomEvent('jarvis:agents-changed')); true");
+    await waitFor("Number(document.querySelector('[data-tile=needs] .hm-tile-num')?.textContent) >= 1");
     demoState.liveHoldIds = ['g1-run2'];
     await js("fetch('/api/chat/live', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_id: 'g1-run2', message: 'Work' }) })");
     await delay(700);
-    assert.equal(await hero(), 'needs', 'a running chat does not outrank needs you');
+    assert.ok(Number(await js("document.querySelector('[data-tile=needs] .hm-tile-num').textContent")) >= 1, 'a running chat does not take the person off the needs-you count');
     await js("fetch('/api/chat/live/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_id: 'g1-run2' }) })");
     await restore();
   });
@@ -298,10 +298,13 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
   await section('stress', async () => {
     await appearance({ mascot: true, kip: 'pixel' });
     await homeReady();
+    // Home no longer carries a Kip, so the check brings its own (a labelled one, so its state is also written down).
+    await js(`import('/static/js/mascot.js').then(m => { const k = m.createMascot({ state: 'idle', size: 64, decorative: false }); k.id = 'g1-kip'; k.style.cssText = 'position:fixed;left:20px;top:80px;z-index:9999'; document.body.append(k); return true; })`);
+    await delay(300);
     // Animation alone: cycle every state and style for 3 seconds; nothing is sent.
     const w0 = writes.length, r0 = reads.length;
     await js(`(async () => {
-      const k = document.querySelector('.dashboard-mascot kairos-mascot');
+      const k = document.querySelector('#g1-kip');
       for (const s of ['thinking', 'listening', 'speaking', 'success', 'needs', 'error', 'sleeping', 'idle']) { k.setAttribute('state', s); await new Promise(r => setTimeout(r, 300)); }
     })()`);
     const modelCalls = reads.slice(r0).filter(r => /chat|complet|stream|agents\/.*run/.test(r.path));
@@ -311,7 +314,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     const distinct = await js(`(async () => {
       await new Promise(r => setTimeout(r, 300));
-      const k = document.querySelector('.dashboard-mascot kairos-mascot'), out = {};
+      const k = document.querySelector('#g1-kip'), out = {};
       for (const s of ['idle', 'thinking', 'listening', 'speaking', 'success', 'needs', 'error', 'sleeping']) {
         k.setAttribute('state', s); await new Promise(r => setTimeout(r, 80));
         out[s] = { svg: k.querySelector('svg.ajar')?.outerHTML.length, name: k.getAttribute('aria-label') || k.closest('[aria-label]')?.getAttribute('aria-label'),
@@ -321,7 +324,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
     })()`);
     for (const [state, info] of Object.entries(distinct)) assert.equal(info.running, 0, `${state}: nothing runs under reduced motion`);
     assert.ok(new Set(Object.values(distinct).map(i => i.svg)).size >= 4, 'reduced motion still draws distinct poses, not one frozen face');
-    assert.match(await js("document.querySelector('.dashboard-mascot').getAttribute('aria-label')"), /^Kip, /, 'the state is also written down for assistive tech');
+    assert.match(await js("document.querySelector('#g1-kip').getAttribute('aria-label')"), /^Kip, /, 'the state is also written down for assistive tech');
+    await js("document.querySelector('#g1-kip').remove(); true");
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] });
     // Many instances: stable layout, every svg drawn, no overflow.
     const layout = await js(`(async () => {
@@ -350,12 +354,14 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
   // A02-6: sharp assets at high DPI
   // =====================================================================
   await section('stress', async () => {
+    // Home's picture rides in the week card on a phone (its hero card is gone), so it is measured there.
     await appearance({ mascot: true, kip: 'halftone', halftone: true });
+    win.setContentSize(390, 844); await delay(400);
     await homeReady();
-    const measure = async () => { await js("document.querySelector('.dashboard-hero')?.scrollIntoView({block:'center'})"); await waitFor("(document.querySelector('.dashboard-core canvas')?.width || 0) > 100"); await delay(400); return measureNow(); };
-    const measureNow = () => js(`(() => { const c = document.querySelector('.dashboard-core canvas'), r = c.getBoundingClientRect(); return { w: c.width, h: c.height, cssW: r.width, cssH: r.height, dpr: devicePixelRatio, mascot: document.querySelector('.dashboard-mascot kairos-mascot')?.innerHTML.length }; })()`);
+    const measure = async () => { await js("document.querySelector('.hm-week')?.scrollIntoView({block:'center'})"); await waitFor("(document.querySelector('.dashboard-core canvas')?.width || 0) > 100"); await delay(400); return measureNow(); };
+    const measureNow = () => js(`(() => { const c = document.querySelector('.dashboard-core canvas'), r = c.getBoundingClientRect(); return { w: c.width, h: c.height, cssW: r.width, cssH: r.height, dpr: devicePixelRatio }; })()`);
     const one = await measure();
-    await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
+    await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: false });
     await win.loadURL(base);
     await homeReady();
     const two = await measure();
@@ -367,27 +373,19 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
   });
 
   // =====================================================================
-  // A03-1/5: hero actions, slogans, click-throughs
+  // A03-1/5: the greeting, New chat and click-throughs (the hero card is gone)
   // =====================================================================
   await section('home', async () => {
     await appearance({ mascot: true, kip: 'halftone', halftone: true });
     await js("import('/static/js/layout.js').then(m => m.resetHomeLayout())");
     await homeReady();
-    const hero = await js(`(() => { const h = document.querySelector('.dashboard-hero'); return { eyebrow: h.querySelector('.eyebrow').textContent, title: h.querySelector('h1').textContent, text: h.querySelector('.dashboard-intro p').textContent,
-      buttons: [...h.querySelectorAll('.dashboard-actions button')].map(b => b.textContent) }; })()`);
-    assert.equal(hero.eyebrow, 'Kairos, the opportune moment');
-    assert.equal(hero.title, 'Not more time. The right time.');
-    assert.equal(hero.text, 'Your conversations, notes and next steps, ready for the moment you need them.');
-    assert.deepEqual(hero.buttons, ['Start a conversation', 'Explore your vault ↗']);
-    await js("document.querySelector('.dashboard-actions .btn.primary').click()");
+    assert.equal(await js("document.querySelectorAll('.dashboard-hero, .dashboard-intro').length"), 0, 'the hero card is gone');
+    assert.ok(!(await js("document.querySelector('.dashboard-content').textContent")).includes('The right time'), 'its slogan is gone');
+    await js("document.querySelector('.hm-new-chat').click()");
     await waitFor("document.getElementById('view-content').dataset.view === 'chat'");
     await waitFor("!!document.querySelector('#chat-input')");
-    assert.ok(await js("document.querySelector('#chat-main')?.classList.contains('is-empty')"), 'it is a new, empty conversation');
+    assert.ok(await js("document.querySelector('#chat-main')?.classList.contains('is-empty')"), 'New chat opens a new, empty conversation');
     await homeReady();
-    await js("[...document.querySelectorAll('.dashboard-actions button')].find(b => b.textContent.startsWith('Explore your vault')).click()");
-    await waitFor("document.getElementById('view-content').dataset.view === 'library'");
-    await waitFor("!!document.querySelector('[data-library-section=vault]')");
-    assert.equal(await js("[...document.querySelectorAll('[data-library-section=vault]')].map(n => n.getAttribute('aria-checked') || n.getAttribute('aria-pressed')).find(v => v === 'true') || null"), 'true', 'Explore your vault lands in the Vault section of Library');
     // Phone: the heading greets by the clock and New chat opens a chat.
     win.setContentSize(390, 844); await delay(500);
     await homeReady();
@@ -510,7 +508,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
     await js(`window.__g1Stub = { '/api/home/week': ${JSON.stringify(next)} }`);
     await refreshHome();
     const stats = await js("[...document.querySelectorAll('.hm-week-stats > div')].map(d => d.textContent)");
-    assert.deepEqual(stats, ['5chats', '1agent runs', '7notes done'], 'the week lists completed notes when reported');
+    assert.deepEqual(stats, ['5chats', '1runs', '7notes done'], 'the week lists completed notes when reported');
     assert.equal(await js("document.querySelector('.hm-busiest').textContent"), 'Busiest: Monday');
     assert.equal(await js("document.querySelectorAll('.hm-week .rd-dot-a').length"), 5, 'the chart paints the five chats of that half day');
     assert.equal(await js("document.querySelectorAll('.hm-week .rd-dot-b').length"), 1, 'and the one agent run above them');
@@ -534,7 +532,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
     await waitFor("!!document.querySelector('[data-home-section=store] .dashboard-row') && !!document.querySelector('[data-home-section=agents] .dashboard-row')");
     const targets = [['chats row', '[data-home-section=chats] .dashboard-row'], ['Systems chip', '[data-home-section=system] .dashboard-system-chip'],
       ['Tool Store row', '[data-home-section=store] .dashboard-row'], ['agent row', '[data-home-section=agents] .dashboard-row'],
-      ['hero action', '.dashboard-actions .btn.primary'], ['Customize', '.hm-customize']];
+      ['Customize', '.hm-customize']];
     const lost = [];
     for (const [name, selector] of targets) {
       const label = await js(`(() => { const n = document.querySelector(${JSON.stringify(selector)}); if (!n) return null; n.focus(); return n.textContent.trim().replace(/[0-9]+[smhd] ago$/, '') + '|' + n.className; })()`);
@@ -569,19 +567,17 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
       win.setContentSize(width, width === 1440 ? 1000 : 844); await delay(900);
       const report = await js(`(() => {
         const grid = document.querySelector('.dashboard-grid'), bounds = grid.getBoundingClientRect();
-        const cards = [...grid.children].filter(n => n.getClientRects().length);
+        const cards = [...grid.querySelectorAll('[data-home-section], .hm-week')].filter(n => n.getClientRects().length);
         const wide = cards.filter(n => n.scrollWidth > n.clientWidth + 2).map(n => n.dataset.homeSection || n.className);
-        const rows = [];
-        for (const n of cards) { const r = n.getBoundingClientRect(); let row = rows.find(x => Math.abs(x[0].top - r.top) <= 2); if (!row) rows.push(row = []); row.push(Object.assign(r, { col: n.classList.contains('hm-col') })); }
-        // The two columns share a top but may differ in height; every other row shares both edges.
-        const packed = rows.some(row => Math.abs(Math.max(...row.map(r => r.right)) - bounds.right) <= 2) && rows.every(row => Math.abs(Math.min(...row.map(r => r.left)) - bounds.left) <= 2 && (row.some(r => r.col) || row.every(r => Math.abs(r.bottom - row[0].bottom) <= 2)));
+        // The cards fill the board edge to edge (equal columns on a desktop, one on a phone).
+        const packed = Math.abs(Math.min(...cards.map(n => n.getBoundingClientRect().left)) - bounds.left) <= 2 && Math.abs(Math.max(...cards.map(n => n.getBoundingClientRect().right)) - bounds.right) <= 2;
         const tall = [...document.querySelectorAll('.dashboard-row')].filter(n => n.getBoundingClientRect().height > 90).length;
         return { count: cards.length, wide, packed: label === 'phone' ? true : packed, tall, chats: document.querySelectorAll('[data-home-section=chats] .dashboard-row').length, doc: document.documentElement.scrollWidth <= innerWidth + 1 };
       })()`.replace('label', JSON.stringify(label)));
       soft(report.wide.length === 0, `BUG? ${label}: cards overflow sideways with long unbroken text: ${report.wide.join(', ')}`);
-      soft(report.packed, `${label}: rows stay packed to the grid edges`);
+      soft(report.packed, `${label}: the cards stay packed to the board edges`);
       soft(report.tall === 0, `${label}: long text is clipped to a bounded row height (${report.tall} tall rows)`);
-      soft(report.chats <= 4, `${label}: recent chats stays at four rows (${report.chats})`);
+      soft(report.chats <= 6, `${label}: recent chats stays at six rows (${report.chats})`);
       soft(report.doc, `${label}: the page does not scroll sideways`);
       const settled = await js(`new Promise(r => { const g = document.querySelector('.dashboard-grid'); const a = g.getBoundingClientRect().height; setTimeout(() => r(Math.abs(g.getBoundingClientRect().height - a) < 1), 700); })`);
       soft(settled, `${label}: Home layout does not keep changing`);

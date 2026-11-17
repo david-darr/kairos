@@ -236,8 +236,7 @@ const server = http.createServer(async (req, res) => {
       if (botsRead?._status) res.statusCode = botsRead._status;
       const g4Read = botsRead === undefined && demoState.g4Live ? g4Backend.read(url.pathname) : undefined;
       // The attention host (app.js) polls these on every page; the plain demo answers them empty. The Bots backend answers them for real.
-      const attentionIdle = botsRead === undefined && url.pathname === '/api/bot-attention/inbox' ? { rows: [], counts: { 'needs-you': 0, news: 0, done: 0 }, count: 0 }
-        : botsRead === undefined && url.pathname === '/api/bot-attention/notifications' ? { rows: [], unread: 0 }
+      const attentionIdle = botsRead === undefined && url.pathname === '/api/bot-attention/notifications' ? { rows: [], unread: 0 }
         // The Bots sidebar's Inbox count (2026-11-02).
         : botsRead === undefined && url.pathname === '/api/bot-attention/needs-you' ? { rows: [] }
         // The sidebar's one poll (routes/bot_pulse_routes.py, 2026-11-10): no versions here, so the rail reads each list whole.
@@ -740,8 +739,8 @@ app.whenReady().then(async () => {
     await js("document.querySelector('.layout-item[data-id=\"tab:crm:follow-ups\"]').scrollIntoView({block:'center'})");
     await capture('desktop-layout-tab-cards');
     // Reuse the real arrows to move the list to the top of Home's order.
-    await js("for (let i=0;i<12;i++) document.querySelector('.layout-item[data-id=\"tab:crm:open-count\"] .layout-move').click()");
-    await js("for (let i=0;i<12;i++) document.querySelector('.layout-item[data-id=\"tab:crm:follow-ups\"] .layout-move').click()");
+    await js("for (let i=0;i<14;i++) document.querySelector('.layout-item[data-id=\"tab:crm:open-count\"] .layout-move').click()");
+    await js("for (let i=0;i<14;i++) document.querySelector('.layout-item[data-id=\"tab:crm:follow-ups\"] .layout-move').click()");
     await js("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
     await navigate('home');
     await waitFor("document.querySelectorAll('.dashboard-grid [data-home-section^=\"tab:\"]').length === 2 && !!document.querySelector('[data-home-section=\"tab:crm:follow-ups\"] .tone-danger')");
@@ -2558,7 +2557,7 @@ app.whenReady().then(async () => {
     // tab, and Home's order, apply live and survive a reload; resets restore.
     // Desktop redesign: the groups and order show in All tabs (#rd-all-tabs); #nav is the pinned strip.
     const navOrder = () => js("[...document.querySelectorAll('#rd-all-tabs .nav-item[data-tab]')].map(n => n.dataset.tab)");
-    assert.deepEqual(await js("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab)"), ['botsHome', 'notes', 'library', 'calendar', 'email', 'tasks'], 'The default pinned strip: Bots leads (2026-11-17)');
+    assert.deepEqual(await js("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab)"), ['notes', 'library', 'calendar', 'email', 'tasks'], 'The default pinned strip (Bots has its own row, 2026-11-17)');
     assert.deepEqual(await js("[...document.querySelectorAll('#rd-primary .nav-item')].map(n => n.getAttribute('aria-label'))"), ['Home', 'New chat', 'Chat history'], 'Start rows: Home, New chat, Chat history');
     assert.ok(await js("(() => { const row = document.querySelector('#sidebar > #rd-search-row'); const s = row?.querySelector('#rd-search'); const f = document.querySelector('#sidebar-footer'); return !!s && row.nextElementSibling === f && s.getAttribute('aria-label') === 'Search' && row.contains(document.querySelector('#sidebar-toggle')) && row.getBoundingClientRect().bottom <= f.getBoundingClientRect().top + 1; })()"), 'Search, with the collapse button beside it, sits just above the line over All tabs');
     assert.ok(await js("[...document.querySelectorAll('#sidebar kbd')].every(k => !k.getClientRects().length) && getComputedStyle(document.querySelector('#rd-jump')).display === 'none' && !/Ctrl|⌘/.test(document.querySelector('#sidebar').innerText)"), 'No shortcut text shows in the desktop sidebar');
@@ -2591,12 +2590,12 @@ app.whenReady().then(async () => {
     await js("[...document.querySelectorAll('.set-section .btn')].filter(b => /^Reset (sidebar|Home)$/.test(b.textContent)).forEach(b => b.click())");
     await waitFor("[...document.querySelectorAll('#rd-all-tabs .nav-item[data-tab]')].slice(0, 3).map(n => n.dataset.tab).join() === 'home,chat,notes' && !!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]')");
     assert.ok(await js("!!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]')"), "Reset shows hidden tabs again");
-    assert.deepEqual(await js("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab)"), ['botsHome', 'notes', 'library', 'calendar', 'email', 'tasks'], 'Reset sidebar restores the default pins');
+    assert.deepEqual(await js("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab)"), ['notes', 'library', 'calendar', 'email', 'tasks'], 'Reset sidebar restores the default pins');
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
     // The strip's Edit is edit mode (tiles wiggle, a minus unpins); its Add or arrange link opens Settings > Layout.
     // All tabs opens beside the sidebar and closes on Escape.
     await js("document.querySelector('.rd-pins-edit').click()");
-    await waitFor("document.querySelector('.rd-pins').classList.contains('is-editing') && document.querySelectorAll('.rd-pin-x').length === 6");
+    await waitFor("document.querySelector('.rd-pins').classList.contains('is-editing') && document.querySelectorAll('.rd-pin-x').length === 5");
     await js("document.querySelector('.rd-pins-more').click()");
     await waitFor("!!document.querySelector('#layout-pins')");
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");

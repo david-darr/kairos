@@ -21,6 +21,7 @@ export const HOME_SECTIONS = [
   { id: "system", label: "Systems" },
   { id: "needs", label: "Needs you" },
   { id: "working", label: "Working now" },
+  { id: "botfeed", label: "Bots activity" },
 ];
 // Home is never hidden: it's the way back from anywhere.
 export const ALWAYS_SHOWN = "home";
@@ -31,9 +32,10 @@ const DEFAULT_GROUPS = {
   intelligence: ["tool-store", "cookbook"],
 };
 // The desktop sidebar's pinned strip (desktop redesign, 2026-10-28): tab
-// icons under Search, chosen in Settings > Layout or the strip's Edit. Bots leads (2026-11-17, the redesign
-// mock): Bots is a mode of Kairos, entered from its pinned tile (app.js adds the tab to the desktop sidebar).
-export const DEFAULT_PINS = ["botsHome", "notes", "library", "calendar", "email", "tasks"];
+// icons under Search, chosen in Settings > Layout or the strip's Edit. Bots is a mode of Kairos with its own row
+// under Home (2026-11-17, David: Bots gets its own button), so it is no longer a default pin; a layout that
+// already pins it keeps the pin saved, and the sidebar draws the row only (app.js adds the tab to the desktop sidebar).
+export const DEFAULT_PINS = ["notes", "library", "calendar", "email", "tasks"];
 const defaults = () => ({
   groups: structuredClone(DEFAULT_GROUPS), hiddenTabs: [], pinned: DEFAULT_PINS.slice(),
   home: HOME_SECTIONS.map((s) => s.id), hiddenHome: ["needs", "working"],

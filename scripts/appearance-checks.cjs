@@ -245,7 +245,9 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   await setHalftoneSlot('home', '#2f6cc2');
   assert.ok(await js(`${halftoneCardSel('home')}.querySelector('img').src.startsWith('blob:')`), 'Home thumbnail shows the custom picture');
   await waitFor("document.querySelector('.dashboard-core')?.dataset.halftoneSrc?.startsWith('blob:')");
-  await js("document.querySelector('.dashboard-hero')?.scrollIntoView({block:'center'})");
+  // Home's picture rides in the week card on a phone (its hero card is gone, 2026-11-17).
+  win.setContentSize(390, 844); await delay(500);
+  await js("document.querySelector('.hm-week')?.scrollIntoView({block:'center'})");
   const customBanner = await waitForBannerChange('');
   // Clicking the thumbnail moves the focus point (default centre) and the banner redraws from it.
   assert.deepEqual(await js("import('/static/js/appearance.js').then(m => m.halftoneFocus('home'))"), { x: .5, y: .5 });
@@ -259,6 +261,7 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   await waitFor(`${halftoneResetSel('home')}.hidden`);
   assert.ok(await js("!document.querySelector('.dashboard-core').dataset.halftoneSrc.startsWith('blob:')"), 'Reset restores the default picture');
   await waitForBannerChange(focusedBanner);
+  win.setContentSize(1440, 900); await delay(300);
   // Wrong type and over-size pictures are refused; the saved picture is untouched.
   await setHalftoneSlot('home', '#2f6cc2');
   assert.match(await js("import('/static/js/appearance.js').then(m=>m.setHalftoneImage('home', new File(['<svg/>'],'bad.svg',{type:'image/svg+xml'}))).then(()=>'',e=>e.message)"), /PNG/);

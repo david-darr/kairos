@@ -27,6 +27,7 @@ class Node {
   }
   addEventListener(type, fn) { (this.listeners ||= new Map()).set(type, fn); }
   focus() { document.activeElement = this; }
+  get childElementCount() { return this.children.length; }
   get isConnected() { return this === document.body || !!this.parentElement?.isConnected; }
   setAttribute(k, v) { this.attributes.set(k, v); }
   removeAttribute(k) { this.attributes.delete(k); }
@@ -39,17 +40,17 @@ const reduced = { matches: false, addEventListener() {}, removeEventListener() {
 const document = new EventTarget();
 document.documentElement = { classList: { contains: () => on } };
 document.createComment = () => el('comment');
-const order = ['needs', 'working', 'models', 'chats', 'schedule', 'system', 'stats', 'projects', 'agents', 'activity', 'store'];
-let layout = { home: order, hiddenHome: order.slice(5) };
+const order = ['needs', 'botfeed', 'working', 'models', 'chats', 'schedule', 'system', 'stats', 'projects', 'agents', 'activity', 'store'];
+let layout = { home: order, hiddenHome: order.slice(6) };
 const data = {};
 const content = el('div'), banner = el('div', { class: 'dashboard-core' }), mascot = el('kairos-mascot'), header = el('header', { class: 'dashboard-header' }), next = el('span', { class: 'dashboard-next' }), hero = el('section', { class: 'dashboard-hero' }, [banner, header, mascot, next]), grid = el('div');
 document.body = el('body'); document.body.append(content);
 content.append(hero, grid);
 const parts = {};
-for (const id of order.filter(id => !['needs', 'working'].includes(id))) parts[id] = el('section', { 'data-home-section': id }, [el('div', { class: 'dashboard-section-header' }, [el('h2'), el('button', { textContent: 'arrow' })])]);
+for (const id of order.filter(id => !['needs', 'working', 'botfeed'].includes(id))) parts[id] = el('section', { 'data-home-section': id }, [el('div', { class: 'dashboard-section-header' }, [el('h2'), el('button', { textContent: 'arrow' })])]);
 const stored = new Map();
 const context = {
-  document, el, console, CustomEvent, setTimeout, clearTimeout, requestAnimationFrame: cb => setTimeout(cb, 0), Date, Set, Map, WeakSet, Number, JSON, matchMedia: query => (/max-width/.test(query) ? phone : reduced),
+  document, el, console, CustomEvent, setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame: cb => setTimeout(cb, 0), Date, Set, Map, WeakSet, Number, JSON, matchMedia: query => (/max-width/.test(query) ? phone : reduced),
   localStorage: { getItem: k => stored.get(k), setItem: (k, v) => stored.set(k, v), removeItem: k => stored.delete(k) },
   HOME_SECTIONS: order.map(id => ({ id })), getLayout: () => structuredClone(layout), saveLayout: x => { layout = x; },
   homeLayout: () => ({ order: layout.home, hidden: layout.hiddenHome }), resetHomeLayout() {},
@@ -83,15 +84,16 @@ let ui;
 const arrange = () => ui.arrange(layout.home, layout.hiddenHome);
 ui = context.mount({ content, hero, grid, parts, data: () => data, rearrange: arrange });
 arrange();
-// 2026-11-17: Home is two columns (main, side) with the hero, This week and Systems under them.
+// 2026-11-17: Home is two columns (main, side; This week sits in the side column) and the Systems strip. There is no hero card.
 const inGrid = node => { for (let n = node; n; n = n.parentElement) if (n === grid) return true; return false; };
 const colMain = () => grid.children[0], colSide = () => grid.children[1];
-assert.equal(hero.parentElement, grid, 'Desktop has its hero');
-assert.deepEqual(grid.children.map(n => n === hero ? 'hero' : n === parts.system ? 'system' : n.classList.contains('hm-col-main') ? 'main' : n.classList.contains('hm-col-side') ? 'side' : '?'),
-  ['main', 'side', 'hero', 'system'], 'Desktop grid: the two columns, the hero, then the Systems strip');
+assert.equal(hero.parentElement, null, 'Desktop has no hero card');
+assert.deepEqual(grid.children.map(n => n === parts.system ? 'system' : n.classList.contains('hm-col-main') ? 'main' : n.classList.contains('hm-col-side') ? 'side' : '?'),
+  ['main', 'side', 'system'], 'Desktop grid: the two columns, then the Systems strip');
 assert.equal(header.parentElement, null); assert.equal(next.parentElement, null, 'No Classic status or next line inside redesigned hero');
-assert.ok(mascot.attributes.has('follow-pointer'), 'Only the active Home hero opts into pointer tracking');
-assert.equal(banner.parentElement, hero, 'Original banner stays in the hero');
+assert.ok(!mascot.attributes.has('follow-pointer'), 'No hero, so no pointer tracking');
+assert.ok(banner.parentElement && banner.parentElement !== hero && banner.parentElement.hidden === true, 'The halftone banner is parked out of sight, still connected for its painter');
+assert.equal(content.children[2]?.classList.contains('hm-tiles'), true, 'The stat tiles sit under the title row and the chips');
 assert.equal(parts.system.parentElement, grid, 'Systems is always present, even if hidden in saved layout');
 assert.equal(grid.querySelector('usage'), null, 'No usage placeholder');
 assert.ok(!inGrid(parts.chats), 'No recent-chats placeholder');
@@ -105,8 +107,8 @@ data.quotas.models.unshift({ id: 'x1', name: 'Codex', kind: 'codex_cli', provide
 ui.update('quotas');
 assert.deepEqual(grid.querySelector('usage').models.map(m => m.id), ['x1', 'g1', 'l1'], 'Signed-out and quota-less subscriptions are items, in the order the route gives');
 listener({ need: [{ title: 'Question', detail: 'Please choose', action: 'Reply', go() {}, agent: { id: 'a' } }], work: [] });
-assert.equal(hero.parentElement, grid, 'Live need preserves the same hero');
-assert.equal(grid.querySelector('.hm-needrow').children[0].children[0].children[1].text, 'Needs you · Kairos', 'A need names who it is from');
+assert.equal(hero.parentElement, null, 'Live need still draws no hero');
+assert.equal(grid.querySelector('.hm-needrow').children[0].children[0].children[1].text, 'Kairos', 'A need names who it is from (the card header already says Needs you)');
 assert.deepEqual(grid.querySelector('.hm-need-actions').children.map(b => b.kind), ['primary', 'soft'], 'Needs row: the action first in tab order, then Not now (drawn left of it)');
 { // One card, at most three rows; a report also offers Mark done after the two buttons.
   const rowsOf = () => grid.querySelector('[data-home-section=needs]').querySelector('.dashboard-section-body').children;
@@ -137,7 +139,7 @@ assert.equal(week.querySelector('.hm-week-stats').children.length, 3, 'Available
 data.week.unavailable = ['notes_done']; ui.update('week');
 grid.classList.remove('rd-stagger'); ui.update('week');
 { // Entrances play once per node, on arrival: a refresh adds the class to nothing that was already shown.
-  const shown = () => [hero, grid.querySelector('.hm-week'), ...colMain().children, ...colSide().children].filter(Boolean);
+  const shown = () => [grid.querySelector('.hm-week'), ...colMain().children, ...colSide().children].filter(Boolean);
   shown().forEach(n => n.classList.remove('rd-arrive'));
   ui.update('week');
   assert.deepEqual(shown().filter(n => n.classList.contains('rd-arrive')), [], 'A data refresh never replays an entrance');
@@ -148,8 +150,8 @@ parts.schedule.append(el('button', { class: 'dashboard-row' })); ui.update('even
 assert.ok(colSide().children.includes(parts.schedule), 'Only filtered upcoming calendar rows appear, in the side column');
 // 2026-11-17: the chips under the title, the bot faces, and the icon and working dot on Conversations.
 {
-  const chipsBox = content.querySelector('.hm-chips');
-  assert.equal(chipsBox.hidden, true, 'No reading, no event and no CRM task: no chips');
+  const chipsBox = content.querySelector('.hm-chips'), tilesBox = () => content.querySelector('.hm-tiles');
+  assert.equal(chipsBox.hidden, true, 'No reading and no CRM task: no chips');
   data.quotas.models.unshift({ id: 'c1', name: 'Claude Code', kind: 'claude_cli', provider: 'claude', status: 'connected',
     quota: { provider: 'claude', status: 'ok', updated_at: Date.now() / 1000, windows: [{ name: '5-hour', used_percent: 22, resets_at: 0 }, { name: 'Weekly', used_percent: 64, resets_at: 0 }] } });
   ui.update('quotas');
@@ -158,20 +160,20 @@ assert.ok(colSide().children.includes(parts.schedule), 'Only filtered upcoming c
   assert.deepEqual(chipsBox.children[0].children.map(n => n.text), [undefined, 'Claude', '64%'], 'The chip shows the window closest to its limit');
   data.events = [{ title: 'Report due', start: '2999-01-05', all_day: true }, { title: 'Old', start: '2000-01-01', all_day: true, completed: true }];
   ui.update('events');
-  assert.equal(chipsBox.children.length, 2);
-  assert.match(chipsBox.children[1].children[1].text, /Report due$/, 'The next calendar item');
+  assert.equal(chipsBox.children.length, 1, 'The next event is a stat tile now, not a chip');
+  assert.equal(tilesBox().children.find(t => t.dataset.tile === 'event').children[1].text, 'Next event');
   // Counted from the CRM card's own total (every open task due today), not from its five list rows.
   const overdueRows = Array.from({ length: 5 }, () => ({ badge: 'Overdue' }));
   data.tabCards = { cards: [{ slug: 'crm', kind: 'list', tab_name: 'CRM', rows: overdueRows }, { slug: 'crm', kind: 'stat', tab_name: 'CRM', value: 9, due_today: 7 }] };
   ui.update('tabCards');
-  assert.equal(chipsBox.children[2].children[1].text, '7 due today · CRM', 'Even with five overdue rows, the count of tasks due today shows');
+  assert.equal(chipsBox.children[1].children[1].text, '7 due today · CRM', 'Even with five overdue rows, the count of tasks due today shows');
   // Any tab can report items due today; Home names no tab (test_tab_boundaries.py). One chip per tab.
   data.tabCards = { cards: [{ slug: 'crm', kind: 'stat', tab_name: 'CRM', value: 9, due_today: 7 }, { slug: 'school', kind: 'stat', tab_name: 'School', value: 3, due_today: 2 }] };
   ui.update('tabCards');
-  assert.deepEqual([chipsBox.children[2].children[1].text, chipsBox.children[3].children[1].text], ['7 due today · CRM', '2 due today · School'], 'Each tab with items due today gets its own chip');
+  assert.deepEqual([chipsBox.children[1].children[1].text, chipsBox.children[2].children[1].text], ['7 due today · CRM', '2 due today · School'], 'Each tab with items due today gets its own chip');
   data.tabCards = { cards: [{ slug: 'crm', kind: 'stat', tab_name: 'CRM', value: 9, due_today: 0 }] };
   ui.update('tabCards');
-  assert.equal(chipsBox.children.length, 2, 'No CRM task due today: no CRM chip');
+  assert.equal(chipsBox.children.length, 1, 'No CRM task due today: no CRM chip');
   data.events = null; data.tabCards = null; data.quotas.models.shift(); ui.update('events'); ui.update('tabCards'); ui.update('quotas');
   assert.equal(chipsBox.hidden, true, 'Chips hide again when their data goes');
 
@@ -225,24 +227,24 @@ assert.equal(hero.parentElement, null, 'Failed week data never adds a phone hero
 data.week = { start: '2026-10-19', end: '2026-10-25', slots: Array.from({ length: 14 }, () => ({ chats: 0, agent_runs: 0 })), totals: { chats: 0, agent_runs: 0 }, unavailable: ['notes_done'] }; ui.update('week');
 assert.equal(banner.parentElement, week, 'Recovered phone week restores the same banner');
 phone.matches = false; arrange();
-assert.equal(banner.parentElement, hero, 'Desktop returns the banner to the hero');
+assert.ok(banner.parentElement !== week && banner.parentElement.hidden === true, 'Desktop parks the banner out of sight again');
 assert.equal(week.querySelector('.dashboard-core'), null, 'Desktop week is plain');
-assert.ok(mascot.attributes.has('follow-pointer'), 'Desktop re-enables following eyes');
+assert.ok(!mascot.attributes.has('follow-pointer'), 'Desktop has no hero Kip to follow the pointer');
 layout.home = ['chats', ...order.filter(id => id !== 'chats')]; arrange();
 assert.ok(grid.classList.contains('hm-custom-order'), 'A custom arrangement retains packing');
 assert.equal(colMain().children[0], parts.chats, 'A moved card leads its column');
 listener({ need: [], work: [] });
-assert.equal(hero.parentElement, grid, 'All clear preserves the original hero');
+assert.equal(hero.parentElement, null, 'All clear draws no hero either');
 assert.ok(grid.querySelector('.hm-week'), 'All clear preserves This week');
 assert.equal(grid.querySelector('[data-home-section=needs]'), null);
 assert.ok(colMain().children.includes(parts.chats), 'All clear preserves recent chats with items');
 assert.ok(colSide().children.includes(parts.schedule), 'All clear preserves calendar with items');
 assert.ok(grid.querySelector('usage'), 'All clear preserves usage with items');
-layout = { home: order, hiddenHome: order.slice(5) }; stored.set('kairos:redesign-home-auto', context.snapshot(layout)); arrange();
+layout = { home: order, hiddenHome: order.slice(6) }; stored.set('kairos:redesign-home-auto', context.snapshot(layout)); arrange();
 assert.ok(colMain().children.includes(parts.chats) && colSide().children[0] === parts.schedule, 'The automatic default: Conversations in the main column, Coming up leads the side column');
 stored.clear(); arrange();
 assert.ok(colSide().children[0] !== parts.schedule, 'A saved order is shown as saved (no re-sorting)');
-layout.hiddenHome = [...order.slice(5)];
+layout.hiddenHome = [...order.slice(6)];
 assert.equal(grid.children.at(-1), parts.system, 'Systems is the strip at the very bottom');
 assert.ok(grid.querySelector('usage'));
 layout.hiddenHome.push('models'); arrange();
@@ -354,11 +356,11 @@ for (const selector of ['.hm-phone-customize', '.hm-customize']) {
   data.agents = [{ id: 'g', name: 'Old' }];
   listener({ need: [{ ...row('c'), agentId: 'g' }], work: [] });
   const withName = body().children[0];
-  assert.equal(withName.children[0].children[0].children[1].text, 'Needs you · Old');
+  assert.equal(withName.children[0].children[0].children[1].text, 'Old');
   data.agents = [{ id: 'g', name: 'New' }];
   listener({ need: [{ ...row('c'), agentId: 'g' }], work: [] });
   assert.notEqual(body().children[0], withName, 'A card redraws when its bot is renamed');
-  assert.equal(body().children[0].children[0].children[0].children[1].text, 'Needs you · New');
+  assert.equal(body().children[0].children[0].children[0].children[1].text, 'New');
 }
 // 2026-11-17: Not now sets one Needs you card aside (it folds away on the real fold path, then stays off Home
 // until the page reloads); Mark done runs the item's own done once, after the fold. Focus moves on.
@@ -458,6 +460,54 @@ console.log('PASS: Home gates, week matrix, live transitions, refresh motion, cu
   assert.equal(JSON.parse(saved.get('jarvis:appearance:v1:alex')).motion, false, 'The choice persists on the correct account');
   await state.init('other');
   assert.equal(state.current().motion, true, 'The pending patch is consumed and cannot cross accounts');
-  console.log('PASS: Motion selection survives startup and stays scoped to its account.');
+  
+// 2026-11-17 (round 2): the stat tiles draw only from sources that answered, and Bots activity lists the latest results.
+{
+  const tiles = () => content.querySelector('.hm-tiles');
+  const ids = () => tiles().children.map(t => t.dataset.tile);
+  const value = id => tiles().children.find(t => t.dataset.tile === id).children[0].text;
+  phone.matches = false; arrange();
+  data.events = null; data.agents = null; data.glance = undefined; delete data.botFeed;
+  listener({ need: [], work: [] });
+  ui.update('events');
+  assert.deepEqual(ids(), ['needs'], 'With no other source answering, only the needs-you tile (its data is local) shows');
+  data.agents = [{ id: 'a1', name: 'Scout', status: 'working', runs_today: 3 }, { id: 'a2', name: 'Ledger', status: 'idle', runs_today: 1 }, { id: 'a3', name: 'Gone', hidden: true, status: 'working', runs_today: 9 }];
+  ui.update('agents');
+  assert.deepEqual(ids(), ['needs', 'working']);
+  assert.equal(value('working'), '1', 'Working counts visible bots only');
+  assert.equal(tiles().children[1].children[2].text, '4 runs today', 'and sums their runs today');
+  data.glance = { notes_week: 2, due_today: 0, overdue: 3, docs_week: 1 }; ui.update('glance');
+  assert.deepEqual(ids(), ['needs', 'working', 'due', 'added'], 'The glance read adds due today and new this week, no mail without a mail source');
+  assert.equal(tiles().children[2].children[2].text, '3 overdue');
+  assert.equal(value('added'), '3', 'Notes and documents are summed');
+  data.glance.mail_flagged = 5; ui.update('glance');
+  assert.deepEqual(ids(), ['needs', 'working', 'due', 'mail', 'added']);
+  data.glance = { ...data.glance, due_today: 'x' }; ui.update('glance');
+  assert.ok(!ids().includes('due'), 'A value that is not a number draws no tile');
+  data.glance = null; ui.update('glance');
+  assert.deepEqual(ids(), ['needs', 'working'], 'A failed glance read draws no glance tiles');
+  data.events = [{ title: 'Standup', start: new Date(Date.now() + 90 * 60000).toISOString() }]; ui.update('events');
+  assert.equal(value('event'), '1h 30m', 'The next event counts down');
+  let went = null;
+  document.addEventListener('jarvis:navigate', e => { went = e.detail.tab; });
+  tiles().children.find(t => t.dataset.tile === 'event').onclick();
+  assert.equal(went, 'calendar', 'A tile opens its tab');
+  // Bots activity: reports and finished work, newest first, four at most, each opening its report.
+  const feed = () => grid.querySelector('[data-home-section=botfeed]');
+  const rows = n => Array.from({ length: n }, (_, i) => ({ id: 'item:r' + i, kind: i % 2 ? 'review' : 'report', sender: { id: 'a1', name: 'Scout' }, subject: 'Result ' + i, at: 100 + i, status: 'resolved' }));
+  data.botFeed = { rows: [...rows(6), { id: 'item:q', kind: 'question', sender: { id: 'a1', name: 'Scout' }, subject: 'Q', at: 999, status: 'open' }] };
+  ui.update('botFeed'); arrange();
+  const body = () => feed().querySelector('.dashboard-section-body');
+  assert.equal(body().children.length, 4, 'Four results at most, and questions are not results');
+  assert.deepEqual(body().children.map(r => r.dataset.sourceId), ['item:r5', 'item:r4', 'item:r3', 'item:r2'], 'Newest first');
+  let opened2 = null;
+  document.addEventListener('jarvis:navigate', e => { opened2 = JSON.parse(JSON.stringify(e.detail)); });
+  body().children[0].onclick();
+  assert.deepEqual(opened2, { tab: 'botsShell', agentId: 'a1', attention: 'inbox', sourceId: 'item:r5' }, 'A result opens its report');
+  data.botFeed = { rows: [] }; ui.update('botFeed'); arrange();
+  assert.equal(grid.querySelector('[data-home-section=botfeed]'), null, 'No results, no card');
+  delete data.botFeed; data.agents = []; data.glance = undefined; data.events = null; ui.update('agents'); ui.update('events');
+}
+console.log('PASS: Motion selection survives startup and stays scoped to its account.');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 

@@ -31,6 +31,12 @@ async def home_tab_cards(user: str = Depends(require_user)) -> dict:
     return {"cards": await tab_hooks.home_cards(user)}
 
 
+@custom_views_router.get("/api/home/glance")
+async def home_glance(user: str = Depends(require_user)) -> dict:
+    from services.home_glance import home_glance as summarize
+    return summarize(user)
+
+
 @custom_views_router.get("/api/home/week")
 async def home_week(week: str | None = Query(None), user: str = Depends(require_user)) -> dict:
     from services.home_week import home_week as summarize_week

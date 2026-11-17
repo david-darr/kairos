@@ -1,6 +1,6 @@
 // Drivers for the round-2 shell (2026-11-17), shared by the checks that used to click the Kairos | Forge | Bots
 // switch. The logo is the app switcher (static/js/appSwitcher.js): it opens a menu of Kairos, Forge and Browse.
-// Bots is a mode of Kairos entered from its pinned tile or All tabs, never from the menu.
+// Bots is a mode of Kairos entered from its own row under Home or All tabs, never from the menu.
 module.exports = {
   // Opens the logo's menu (the sidebar's, or the title bar's in Browse) and picks an app: kairos | forge | browse.
   pickApp: mode => `(async () => {
@@ -10,8 +10,9 @@ module.exports = {
     document.querySelector('.rd-modepop.is-on .rd-mrow[data-mode="${mode}"]').click();
     return true;
   })()`,
-  // Enters Bots from its pinned tile (or All tabs when it is not pinned), as a person does.
-  enterBots: "(document.querySelector('#nav .rd-pin[data-tab=botsHome]') || document.querySelector('#rd-all-tabs .nav-item[data-tab=botsHome]')).click()",
+  // Enters Bots from its own row under Home (or a pinned tile, or All tabs), as a person does.
+  enterBots: "(document.querySelector('#rd-primary .rd-bots-row') || document.querySelector('#nav .rd-pin[data-tab=botsHome]') || document.querySelector('#rd-all-tabs .nav-item[data-tab=botsHome]')).click()",
+
   // Bots (and any app) from anywhere, through app.js, for checks that are not about the switch.
   switchMode: mode => `import('/static/js/app.js').then(m => m.switchMode(${JSON.stringify(mode)}))`,
   // The apps the open menu lists, in order (the menu is built when it opens).

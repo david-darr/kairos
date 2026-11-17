@@ -1063,6 +1063,21 @@
         totals: { chats: slots.reduce((n, slot) => n + slot.chats, 0), agent_runs: slots.reduce((n, slot) => n + slot.agent_runs, 0), notes_done: 0 },
         busiest: state.empty ? null : 'Thu', unavailable: ['notes_done'] };
     }
+    // Home's stat tiles (services/home_glance.py). state.glance replaces the whole answer (a source that is missing draws no tile).
+    if (route === '/api/home/glance') return state.glance !== undefined ? state.glance : state.empty ? { notes_week: 0, due_today: 0, overdue: 0, docs_week: 0 }
+      : { notes_week: 4, due_today: 3, overdue: 1, docs_week: 2, mail_flagged: 2 };
+    // The Bots inbox read the Home Bots activity card draws from (the same rows as bots' attention inbox; reports and results).
+    if (route === '/api/bot-attention/inbox') {
+      const gone = state.agentInboxGone || [];
+      const rows = state.empty || state.homeClear ? [] : [
+        ...agentInbox.filter(item => item.kind === 'report' && !gone.includes(item.id)).map(item => ({ id: 'item:' + item.id, kind: 'report', sender: { id: item.agent_id, name: agentsFixture.find(a => a.id === item.agent_id).name },
+          subject: item.title, snippet: item.body, at: item.created_at, status: 'open', read: false, done: false, bucket: 'news', actions: ['reply', 'open'] })),
+        { id: 'review:c9', kind: 'review', sender: { id: 'a2', name: 'Archivist' }, subject: 'Inbox notes sorted into three folders', snippet: '', at: now - 7200, status: 'resolved', read: true, done: true, bucket: 'done', actions: [] },
+        { id: 'item:i0', kind: 'report', sender: { id: 'a1', name: 'Scout' }, subject: 'Weekly summary of applications', snippet: '', at: now - 90000, status: 'resolved', read: true, done: true, bucket: 'done', actions: [] },
+        { id: 'item:i-1', kind: 'report', sender: { id: 'a2', name: 'Archivist' }, subject: 'Duplicate notes merged', snippet: '', at: now - 180000, status: 'resolved', read: true, done: true, bucket: 'done', actions: [] },
+      ];
+      return { rows, counts: { 'needs-you': 0, news: rows.filter(r => r.bucket === 'news').length, done: rows.filter(r => r.bucket === 'done').length }, count: 0, unread_reports: rows.filter(r => r.bucket === 'news').length };
+    }
     if (route === '/api/home/tab-cards') return { cards: tabs.some(t => t.slug === 'crm' && t.status === 'on') ? [
       { id: 'tab:crm:follow-ups', slug: 'crm', tab_name: 'CRM', tab_icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="8" cy="7" r="4"/><path d="M2 21v-2a6 6 0 0 1 12 0v2M20 8v6m-3-3h6"/></svg>',
         title: 'Follow-ups', kind: 'list', empty_text: 'No open follow-ups.', rows: list([
