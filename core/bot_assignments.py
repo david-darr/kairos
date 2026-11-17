@@ -303,6 +303,12 @@ def consume_wake(root_id):
     return True
 
 
+def refund_wake(root_id):
+    """A turn that was refused before it started gives its wake back."""
+    with _db() as db:
+        db.execute("UPDATE budgets SET wakes=MAX(wakes-1,0) WHERE root_id=?", (root_id,))
+
+
 def continuation(aid, marker=None, error=None, *, now=None):
     node = get(aid)
     stale = node["stale_continuations"] + 1 if not marker or marker == node.get("progress_marker") else 0

@@ -438,7 +438,9 @@ async def wake_batches(now: float | None = None) -> None:
             _waking.discard(batch_id)
 
 
-async def _resume(req: dict, prompt: str, review: bool = False) -> None:
+async def _resume(req: dict, prompt: str, review: bool = False) -> str:
+    """Run the requesting bot's continuation and return the reply THIS turn produced (never the thread's last message:
+    a sibling's result may be posted into the same thread meanwhile)."""
     from core import bot_policy
     from services import chat_service
     # Coordinated continuation is unattended and uses the same admission
@@ -453,10 +455,18 @@ async def _resume(req: dict, prompt: str, review: bool = False) -> None:
     with agent_service.run(req["agent_id"], count_slot=not review), bot_policy.routing_asks(f"chat:{session_id}", route), \
             bot_policy.routing_asks(f"agent:{req['agent_id']}", route):
         async with chat_service.session_operation(session_id):
-            await _resume_claimed(req, prompt)
+            if not review:
+                return await _resume_claimed(req, prompt)
+            # Tag the thread while the review turn runs: a failed review turn is not a stuck conversation for the
+            # incident desk to retry (services/bot_incidents.py _assigned reads this flag); review_pending decides.
+            session_manager.set_thread(session_id, review_turn=time.time())
+            try:
+                return await _resume_claimed(req, prompt, review=True)
+            finally:
+                session_manager.update_thread(session_id, lambda thread: thread.pop("review_turn", None))
 
 
-async def _resume_claimed(req: dict, prompt: str) -> None:
+async def _resume_claimed(req: dict, prompt: str, review: bool = False) -> str:
     from services import chat_service
     from services.agent_service import identity_block
     session_id = req["session_id"]
@@ -465,12 +475,11 @@ async def _resume_claimed(req: dict, prompt: str) -> None:
     if not agent or session.get("agent_id") != agent["id"]:
         raise ValueError("The requesting bot's thread is unavailable")
     origin = task_service.get_task(req.get("source_card_id")) if req.get("source_card_id") else None
-    if origin:
+    if origin and not review:
         prompt = (f"Continue your original work, {origin['name']}. Its saved objective is context:\n" +
                   wrap_untrusted("original card text", origin["prompt"]) + "\n\n" + prompt)
     if not session.get("model_endpoint_id"):
-        await _resume_default_model(req, prompt, agent)
-        return
+        return await _resume_default_model(req, prompt, agent)
     old_prompt = session.get("agent_prompt")
     core_prompt = identity_block(agent, agent_service.read_memory(agent["id"]))
     changed = old_prompt != core_prompt
@@ -480,7 +489,7 @@ async def _resume_claimed(req: dict, prompt: str) -> None:
         session_manager.set_claude_session(session_id, None)
         session_manager.set_codex_thread_id(session_id, None)
     try:
-        await chat_service.send_message(session_id, prompt, is_admin=False, claimed=True)
+        return await chat_service.send_message(session_id, prompt, is_admin=False, claimed=True)
     finally:
         if changed:
             await chat_service.close_session_brain(session_id)
@@ -489,7 +498,7 @@ async def _resume_claimed(req: dict, prompt: str) -> None:
             session_manager.set_codex_thread_id(session_id, None)
 
 
-async def _resume_default_model(req: dict, prompt: str, agent: dict) -> None:
+async def _resume_default_model(req: dict, prompt: str, agent: dict) -> str:
     """A background bot can use default Claude without a configured chat model."""
     from core.task_scheduler import _task_brain, complete
     source_id = req.get("source_card_id")
@@ -514,6 +523,7 @@ async def _resume_default_model(req: dict, prompt: str, agent: dict) -> None:
                                     {"id": source_id, "agent_id": agent["id"]}, "agent")
         session_manager.append_message(session_id, "assistant", output,
                                        extra={"agent_id": agent["id"], "agent_name": agent["name"]})
+        return output
     finally:
         current["active"] = False
         agent_service._current.reset(token)
@@ -535,13 +545,26 @@ def schedule_question(item: dict) -> None:
         pass  # the durable inbox is scanned on the next scheduler pass
 
 
+MAX_QUESTION_ROUNDS = 3
+
+
+def _question_rounds(card_id: str) -> int:
+    """How many of this card's questions the delegator has already been woken to answer."""
+    return sum(1 for item in agent_service.inbox(status=None)
+               if item["kind"] == "question" and item.get("card_id") == card_id and item.get("bot_delivered_at"))
+
+
 async def wake_questions() -> None:
     for item in agent_service.inbox(status=None):
         if item["kind"] != "question" or item["status"] != "open" or item.get("bot_delivered_at"):
             continue
         card = task_service.get_task(item.get("card_id")) if item.get("card_id") else None
         req = requester(card) if card else None
-        if not req or req.get("kind") != "bot" or item["id"] in _question_waking:
+        if not req or req.get("kind") != "bot" or item["id"] in _question_waking or item.get("escalated_item_id"):
+            continue
+        if _question_rounds(card["id"]) >= MAX_QUESTION_ROUNDS:
+            # A teammate that keeps asking on one card is not getting unstuck by the delegator: the person decides.
+            answer_question(req["agent_id"], item["id"], escalate=True)
             continue
         if not agent_service.can_run(req["agent_id"])[0]:
             continue
@@ -602,7 +625,8 @@ def _sync_assignment(card):
     elif card["status"] in ("review", "done") and _needs_review(node):
         if node["status"] != "reviewing":
             result = next((c["text"] for c in reversed(card.get("comments") or []) if c["kind"] == "result"), "")
-            assignments.update(aid, status="reviewing", result=result[:12000],
+            review = dict(node.get("review") or {}, queued_at=time.time(), retry_at=0, failures=0)
+            assignments.update(aid, status="reviewing", result=result[:12000], review=review,
                                evidence=assignments.evidence(card.get("run_id")))
     elif card["status"] in ("review", "done", "blocked"):
         result = next((c["text"] for c in reversed(card.get("comments") or []) if c["kind"] in ("result", "error")), "")
@@ -646,19 +670,33 @@ def review_prompt(node: dict, card: dict) -> str:
             + "ESCALATE hands it to the person. Never accept something that fails Done when.")
 
 
+_VERDICT = re.compile(r"REVIEW:\s*(ACCEPT|REVISE|ESCALATE)", re.I)
+
+
 def parse_verdict(reply: str) -> tuple[str, str] | None:
-    """(verdict, notes) from the delegator's reply, or None when it gave no decision line."""
-    match = re.search(r"^[ \t>*_`#-]*REVIEW\s*:\s*(ACCEPT|REVISE|ESCALATE)\b[ \t*_`]*\n?(.*)", reply or "",
-                      re.I | re.M | re.S)
-    return (match.group(1).upper(), match.group(2).strip()[:2000]) if match else None
+    """(verdict, notes) from the delegator's own reply, or None. Only the FIRST non-empty line counts, and it must be
+    the decision and nothing else: a verdict quoted further down (a teammate's echo, a fenced result) is text."""
+    lines = (reply or "").strip().splitlines()
+    if not lines:
+        return None
+    match = _VERDICT.fullmatch(lines[0].strip().strip("*_`").strip())
+    return (match.group(1).upper(), "\n".join(lines[1:]).strip()[:2000]) if match else None
 
 
-def apply_verdict(aid: str, verdict: str, notes: str = "") -> str:
-    """Accept the result, send it back with notes (at most MAX_REVISIONS times), or escalate to the person."""
+def _token(node: dict) -> tuple:
+    review = node.get("review") or {}
+    return review.get("rounds") or 0, review.get("queued_at")
+
+
+def apply_verdict(aid: str, verdict: str, notes: str = "", token: tuple | None = None) -> str:
+    """Accept the result, send it back with notes (at most MAX_REVISIONS times), or escalate to the person.
+    token: the (round, queued_at) the review was started for; a verdict for an older result is dropped."""
     from core import bot_assignments as assignments
     node = assignments.get(aid)
     if not node or node["status"] != "reviewing":
         return "not reviewing"
+    if token is not None and _token(node) != tuple(token):
+        return "stale"
     card = task_service.get_task(node.get("card_id"))
     if card is None:
         return "no card"
@@ -688,32 +726,40 @@ def apply_verdict(aid: str, verdict: str, notes: str = "") -> str:
             session_manager.set_untrusted_context(card["work_session_id"], "revision notes from another bot")
         task_service.set_card_status(card["id"], "ready")
         return "revising"
-    escalate(aid, notes)
-    return "escalated"
+    return "escalated" if escalate(aid, notes) else "escalation pending"
 
 
-def escalate(aid: str, notes: str = "") -> None:
-    """The delegator and its teammate could not settle it: the person reads both and decides."""
+def escalate(aid: str, notes: str = "") -> bool:
+    """The delegator and its teammate could not settle it: tell the person, who reads both and decides. The assignment
+    only ends as escalated once the person has been told; if the Inbox item cannot be saved it stays "reviewing" and
+    the next pass tries again. The item is a report (information, not a question): answering it resumes nothing, the
+    person acts on the card in the board's Review column."""
     from core import bot_assignments as assignments
     node = assignments.get(aid)
     if not node or node["status"] in assignments.TERMINAL:
-        return
+        return True
     review = dict(node.get("review") or {})
     review.update(state="escalated", notes=(review.get("notes") or []) + ([notes] if notes else []))
+    card = task_service.get_task(node.get("card_id"))
     title = f"Review needed: {(node.get('title') or node['brief'].splitlines()[0])[:80]}"
-    body = (f"{(agent_service.get(node['assignee_bot_id']) or {}).get('name', 'A teammate')}'s result did not settle "
-            f"after {review.get('rounds', 0)} revision round(s).\nDone when: {node.get('done_when') or '(none given)'}\n"
-            f"Result: {(node.get('result') or '')[:1500]}\nReview notes: {' | '.join(review.get('notes') or [])[:1000]}")
+    teammate = (agent_service.get(node["assignee_bot_id"]) or {}).get("name", "A teammate")
+    body = (f"{teammate}'s result did not settle after {review.get('rounds', 0)} revision round(s), so it is yours to "
+            "decide. Open the card on the work board (Review) to accept it or send it back.\n"
+            f"Brief: {node['brief'][:600]}\nDone when: {node.get('done_when') or '(none given)'}\n"
+            + wrap_untrusted("teammate result", (node.get("result") or "")[:1500]) + "\n"
+            + wrap_untrusted("review notes", " | ".join(review.get("notes") or [])[:1000]))
     try:
-        item = agent_service.add_item(node["requester"]["bot_id"], "question", title, body)
+        item = agent_service.add_item(node["requester"]["bot_id"], "report", title, body)
+        item.update(assignment_id=aid, card_ref=node.get("card_id"))
+        agent_service._save_inbox()
         agent_service.notify(item)
     except Exception:
         logging.getLogger(__name__).exception("could not raise the review escalation %s", aid)
+        return False
     assignments.update(aid, review=review, status="escalated", outcome="needs_input")
-    card = task_service.get_task(node.get("card_id"))
     if card:
         sync_card(card)
-    schedule_wake()
+    return True
 
 
 def schedule_review() -> None:
@@ -723,60 +769,92 @@ def schedule_review() -> None:
         pass  # the scheduler's next pass also scans durable assignments
 
 
+_review_busy = False
+REVIEW_RETRY_SECONDS = 60
+
+
 async def review_pending() -> None:
-    """One review turn per result waiting for its delegator. It uses the delegator's own thread, tools and approval
-    level (the same resume as a settled batch) and counts as a wake in the assignment budget, not as a daily run."""
-    from core import bot_assignments as assignments
-    for node in assignments.tree(status="reviewing"):
-        if node["id"] in _reviewing:
-            continue
-        card = task_service.get_task(node.get("card_id"))
-        if card is None:
-            continue
-        _reviewing.add(node["id"])
-        try:
-            await _review_one(node, card)
-        except Exception:
-            logging.getLogger(__name__).exception("could not review assignment %s", node["id"])
-            _review_failed(node["id"], "the review turn did not run")
-        finally:
-            _reviewing.discard(node["id"])
+    """The delegator's review turns, one at a time and from one pass only (a second pass returns at once; the running
+    one picks up anything queued meanwhile). Each turn uses the delegator's own thread, tools and approval level (the
+    same resume as a settled batch) and counts as a wake in the assignment budget, not as a daily run."""
+    global _review_busy
+    if _review_busy:
+        return
+    _review_busy = True
+    tried: set[str] = set()
+    try:
+        from core import bot_assignments as assignments
+        while True:
+            now = time.time()
+            node = next((n for n in assignments.tree(status="reviewing") if n["id"] not in tried and n["id"] not in _reviewing
+                         and (n.get("review") or {}).get("retry_at", 0) <= now), None)
+            if node is None:
+                return
+            tried.add(node["id"])
+            _reviewing.add(node["id"])
+            try:
+                await _review_one(node["id"])
+            except Exception:
+                logging.getLogger(__name__).exception("could not review assignment %s", node["id"])
+                _review_failed(node["id"], "the review turn did not run")
+            finally:
+                _reviewing.discard(node["id"])
+    finally:
+        _review_busy = False
 
 
-def _review_failed(aid: str, why: str) -> None:
+def _review_failed(aid: str, why: str, *, backoff: bool = False) -> None:
+    """A review that did not produce a decision. backoff: the start was refused (bot off, spend cap): wait and try again
+    without counting a failure; it escalates only through the 30 minute window (_stuck_reviews)."""
     from core import bot_assignments as assignments
     node = assignments.get(aid)
     if not node or node["status"] != "reviewing":
         return
     review = dict(node.get("review") or {})
+    if backoff:
+        review["retry_at"] = time.time() + REVIEW_RETRY_SECONDS
+        assignments.update(aid, review=review)
+        return
     review["failures"] = int(review.get("failures") or 0) + 1
     assignments.update(aid, review=review)
     if review["failures"] > MAX_REVIEW_FAILURES:
         escalate(aid, f"The review could not be completed: {why}.")
 
 
-async def _review_one(node: dict, card: dict) -> None:
+async def _review_one(aid: str) -> None:
     from core import bot_assignments as assignments
+    # The snapshot a pass saw may be old: look again, and review exactly this result in this round.
+    node = assignments.get(aid)
+    if not node or node["status"] != "reviewing":
+        return
+    card = task_service.get_task(node.get("card_id"))
+    if card is None:
+        return
+    token = _token(node)
     req = node["requester"]
     if not assignments.consume_wake(node["root_id"]):
-        escalate(node["id"], "The assignment tree used up its turn budget.")
+        escalate(aid, "The assignment tree used up its turn budget.")
         return
-    session_id = req["session_id"]
-    before = len((session_manager.get_session(session_id) or {}).get("messages", []))
-    await _resume(dict(req), review_prompt(node, card), review=True)
-    reply = next((m.get("content") or "" for m in reversed((session_manager.get_session(session_id) or {}).get("messages", [])[before:])
-                  if m.get("role") == "assistant"), "")
+    from services.agent_service import AdmissionDenied
+    try:
+        reply = await _resume(dict(req), review_prompt(node, card), review=True)
+    except AdmissionDenied as denied:
+        assignments.refund_wake(node["root_id"])
+        _review_failed(aid, str(denied), backoff=True)
+        return
     decision = parse_verdict(reply if isinstance(reply, str) else "")
     if decision is None:
-        _review_failed(node["id"], "no decision line in the reply")
+        _review_failed(aid, "no decision line in the reply")
         return
-    apply_verdict(node["id"], *decision)
+    apply_verdict(aid, *decision, token=token)
 
 
 def _stuck_reviews(now: float) -> None:
+    """A review not decided 30 minutes after it was queued ends with the person, whatever is in flight (a turn waiting
+    behind the person's own chat in that thread, say). If the Inbox cannot take it, it stays queued and retries."""
     from core import bot_assignments as assignments
     for node in assignments.tree(status="reviewing"):
-        if now - node["updated_at"] > REVIEW_STALL_SECONDS and node["id"] not in _reviewing:
+        if now - ((node.get("review") or {}).get("queued_at") or node["updated_at"]) > REVIEW_STALL_SECONDS:
             escalate(node["id"], "Nobody reviewed it in 30 minutes.")
 
 

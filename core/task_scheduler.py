@@ -438,7 +438,7 @@ def _card_startable(card: dict, account: str) -> bool:
 def agent_may_run(task: dict) -> bool:
     """A board selection hint, not enforcement: run() reserves the slot
     when this work actually starts (Agents 2.0, 2026-10-13)."""
-    return not task.get("agent_id") or agent_service.can_run(task["agent_id"])[0]
+    return not task.get("agent_id") or agent_service.can_run(task["agent_id"], task.get("id"))[0]
 
 
 async def _run_goal(task: dict, agent: dict) -> None:
@@ -683,8 +683,9 @@ async def _tick_account(loop, account_id: str) -> None:
             has_due = False
         if has_due:
             _lanes[(account_id, "schedule")] = loop.create_task(_run_due())
-    # One card per pass (see dispatch_cards). The first pass also does the board's upkeep; more passes run beside it
-    # while other bots have cards waiting, up to CARD_CONCURRENCY cards at once for the account.
+    # One card per pass (see dispatch_cards). Every pass also starts the board's upkeep (answers, batch wakes, reviews:
+    # each guards against running twice); a second and third pass start only while other bots have cards waiting, up
+    # to CARD_CONCURRENCY cards at once for the account.
     started = 0
     if _lane_free("card", account_id):
         _lanes[(account_id, "card")] = loop.create_task(dispatch_cards())

@@ -1021,23 +1021,14 @@ class AgentService:
             # the install, and the bot list asks this twice a bot (100-bot scale test, 2026-11-10). A record with
             # no outcome reads as succeeded or failed there, so it is never queued or running here either.
             history = task_service.run_records()
-            # A card another bot delegated counts once a day however many times it runs: its revision rounds after
-            # the delegator's review, and its resume after an answer, are the same piece of work.
-            delegated = {t["id"] for t in work if (t.get("requester") or {}).get("kind") == "bot"}
-            counted_once: set = set()
-            completed = 0
-            for r in history:
-                if (r["task_id"] in owned
-                        # Missed receipts did no work and must not spend
-                        # tomorrow's cap on startup (phase 2-i, 2026-10-13).
-                        and not r.get("missed_reason")
-                        and not (r["task_id"] == claimed_work_id and r.get("outcome") in ("queued", "running"))
-                        and (r.get("admitted_at") or r.get("started_at") or r["ran_at"]) >= midnight):
-                    if r["task_id"] in delegated:
-                        if r["task_id"] in counted_once:
-                            continue
-                        counted_once.add(r["task_id"])
-                    completed += 1
+            # A revision run (the delegator sent a delegated card back with notes) is part of the card's first run:
+            # it takes no slot of its own. Retries, Blocked -> Ready and re-runs after an answer count like any run.
+            completed = sum(1 for r in history if r["task_id"] in owned
+                            # Missed receipts did no work and must not spend
+                            # tomorrow's cap on startup (phase 2-i, 2026-10-13).
+                            and not r.get("missed_reason") and not r.get("revision")
+                            and not (r["task_id"] == claimed_work_id and r.get("outcome") in ("queued", "running"))
+                            and (r.get("admitted_at") or r.get("started_at") or r["ran_at"]) >= midnight)
             # Durable starts bridge a restart until lost-work recovery runs.
             # This matters for cards still waiting for their lease to expire:
             # dropping the process-local hold must not open an extra slot.
@@ -1064,24 +1055,26 @@ class AgentService:
             resumed = {t["requester"]["run_id"] for t in task_service.list_tasks()
                        if (t.get("requester") or {}).get("agent_id") == agent_id
                        and (t.get("batch_resumed_at") or 0) >= midnight}
-            # Questions on one delegated card count once for it, however many the teammate asks.
-            questions = len({item["card_id"] for item in self._inbox if (item.get("bot_delivered_at") or 0) >= midnight
-                             and (card := task_service.get_task(item.get("card_id")))
-                             and (card.get("requester") or {}).get("agent_id") == agent_id})
+            questions = sum(1 for item in self._inbox if (item.get("bot_delivered_at") or 0) >= midnight
+                            and (card := task_service.get_task(item.get("card_id")))
+                            and (card.get("requester") or {}).get("agent_id") == agent_id)
             return completed + len(unfinished) + reserved + len(resumed) + questions
 
-    def can_run(self, agent_id: str) -> tuple[bool, str]:
-        """Informative only; run() makes this decision while reserving a slot."""
-        return self._can_run(agent_id)
+    def can_run(self, agent_id: str, work_id: Optional[str] = None) -> tuple[bool, str]:
+        """Informative only; run() makes this decision while reserving a slot. work_id: the card about to start, so a
+        revision of an already counted delegated card is seen as free, as run() will see it."""
+        return self._can_run(agent_id, work_id)
 
     def _counted_delegated_card(self, agent_id: str, work_id: Optional[str]) -> bool:
-        """A delegated card that already has a run today: running it again (a revision, a resume) takes no new slot."""
+        """A delegated card waiting for a revision run, whose first run is already counted today: no new slot."""
         from services.task_service import task_service
         card = task_service.get_task(work_id) if work_id else None
-        if not card or card.get("agent_id") != agent_id or (card.get("requester") or {}).get("kind") != "bot":
+        if (not card or card.get("agent_id") != agent_id or (card.get("requester") or {}).get("kind") != "bot"
+                or not card.get("revision")):
             return False
         midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         return any(r["task_id"] == work_id and not r.get("missed_reason") and r.get("outcome") not in ("queued", "running")
+                   and not r.get("revision")
                    and (r.get("admitted_at") or r.get("started_at") or r["ran_at"]) >= midnight
                    for r in task_service.run_records())
 

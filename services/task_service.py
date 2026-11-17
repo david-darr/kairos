@@ -480,6 +480,9 @@ class TaskService:
             return None
         card["status"] = "running"
         card["attempts"] += 1
+        if card.get("revision"):
+            # Marks this run's record as a revision: it takes no daily run slot (agent_service._runs_today).
+            card["run_extra"] = {**(card.get("run_extra") or {}), "revision": card["revision"]}
         card["claimed_until"] = now + CARD_LEASE_SECONDS
         card["run_started_at"] = now
         if source is not None:
