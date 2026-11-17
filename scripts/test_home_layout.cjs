@@ -4,25 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 (async () => {
-  const vm = require('node:vm');
-  const homeSource = fs.readFileSync(path.join(__dirname, '../static/js/redesignHome.js'), 'utf8');
-  const packSource = homeSource.slice(homeSource.indexOf('export function packRows'), homeSource.indexOf('// The week/hero')).replace('export ', '');
-  const context = {}; vm.createContext(context); vm.runInContext(packSource + ';this.pack = packRows', context);
-  const packed = items => JSON.parse(JSON.stringify(context.pack(items)));
-  for (let mask = 0; mask < 32; mask++) {
-    const items = [{ id: 'hero', span: 8, group: 'hero' }, { id: 'week', span: 4, group: 'hero' },
-      ...['needs', 'working', 'chats', 'schedule', 'models'].flatMap((id, i) => mask & (1 << i) ? [{ id, span: i === 0 ? 8 : 4, group: i < 2 ? 'live' : 'recent' }] : []),
-      { id: 'system', span: 12, group: 'system' }];
-    const rows = packed(items);
-    for (const row of rows) assert.equal(row.reduce((n, c) => n + c.span, 0), 12, 'Every missing-section combination fills its row');
-    assert.deepEqual(rows.flat().map(c => c.id), items.map(c => c.id));
-  }
-  assert.deepEqual(packed([{ span: 4 }, { span: 4 }])[0].map(c => c.span), [6, 6]);
-  assert.deepEqual(packed([{ span: 4 }])[0].map(c => c.span), [12]);
-  assert.deepEqual(packed([{ span: 8 }, { span: 4 }, { span: 8 }, { span: 8 }]).map(row => row.map(c => c.span)), [[8, 4], [12], [12]], 'Custom orders have no gaps');
-  const phoneRows = packed([{ id: 'week', span: 4, group: 'hero' }, { id: 'system', span: 12, group: 'system' }]);
-  assert.deepEqual(phoneRows.flat().map(c => c.id), ['week', 'system'], 'Phone fixed cards contain week and Systems, with no hero');
-  assert.equal(phoneRows[0][0].span, 12, 'A week without the desktop hero fills its row');
+  // 2026-11-17: Home's 12-column row packer (packRows) is gone; Home is two columns (test_home_redesign.cjs).
   const saved = new Map();
   global.localStorage = { getItem: key => saved.get(key) || null, setItem: (key, value) => saved.set(key, value) };
   global.document = new EventTarget();

@@ -7,30 +7,36 @@ import { KIP_STYLE_NAMES } from "./kipStyle.js";
 import { ICONS } from "./icons.js";
 import { subscribeActivity } from "./redesignShell.js";
 import { dotMatrix, pill, usageCard } from "./kairosParts.js";
+import * as chatStream from "./chatStream.js";
+import { modelGroups, toneOf, pctText, usedCopy } from "./quotaReadings.js";
 import { openNotifications } from './mobileActions.js';
 import { getLayout, saveLayout, homeLayout, knownHomeCards, HOME_SECTIONS } from "./layout.js";
 
 const navigate = (tab, options = {}) => document.dispatchEvent(new CustomEvent("jarvis:navigate", { detail: { tab, ...options } }));
 const isTab = (id) => id.startsWith("tab:");
 
-// Natural column span and Customize-sheet wording per built-in card.
+// Customize-sheet wording per built-in card.
 const META = {
-  needs: { label: "Needs you", sub: "Replies, approvals and failures", span: 8 },
-  working: { label: "Working now", sub: "Live chats and agent runs", span: 4 },
-  chats: { label: "Recent chats", sub: "Your latest conversations", span: 4 },
-  schedule: { label: "Coming up", sub: "Events from the next seven days", span: 4 },
-  models: { label: "Model usage", sub: "Providers, usage limits and tokens", span: 4 },
-  system: { label: "Systems", sub: "Vault, scheduler, Discord, computer use", span: 12 },
-  stats: { label: "At a glance", sub: "Counts for chats, notes, automations", span: 12 },
-  projects: { label: "Projects", sub: "Project shelf with document counts", span: 4 },
-  agents: { label: "Bots", sub: "Who is working and who needs you", span: 4 },
-  activity: { label: "Activity", sub: "Recent events", span: 8 },
-  store: { label: "Tool Store", sub: "Installed items and updates", span: 4 },
+  needs: { label: "Needs you", sub: "Replies, approvals and failures" },
+  working: { label: "Working now", sub: "Live chats and agent runs" },
+  chats: { label: "Conversations", sub: "Your latest chats" },
+  schedule: { label: "Coming up", sub: "Events from the next seven days" },
+  models: { label: "Model usage", sub: "Providers, usage limits and tokens" },
+  system: { label: "Systems", sub: "Vault, scheduler, Discord, computer use" },
+  stats: { label: "At a glance", sub: "Counts for chats, notes, automations" },
+  projects: { label: "Projects", sub: "Project shelf with document counts" },
+  agents: { label: "Bots", sub: "Who is working and who needs you" },
+  activity: { label: "Activity", sub: "Recent events" },
+  store: { label: "Tool Store", sub: "Installed items and updates" },
 };
-const TAB_SPAN = 4;
-const spanOf = (id) => (META[id] ? META[id].span : TAB_SPAN);
 
-// Phone order; desktop places the three small cards in their preferred row.
+// 2026-11-17: Home is the mock's two columns, a main column and a 340px side column. Each built-in card
+// has a fixed column; Customize shows, hides and reorders them within their column as before. Tab cards
+// join the main column; Systems is the slim strip at the very bottom. When nobody has arranged the side
+// column it follows the mock (Coming up, Working now, then the rest).
+const SIDE_CARDS = ['schedule', 'working', 'models', 'agents', 'store'];
+
+// Phone order (the phone is one column); desktop uses the two columns above.
 const DEFAULT_ORDER = ["needs", "working", "models", "chats", "schedule", "system", "stats", "projects", "agents", "activity", "store"];
 const DEFAULT_SHOWN = 6;
 const AUTO_KEY = "kairos:redesign-home-auto";
@@ -72,31 +78,19 @@ function ensureArrangement() {
   if (untouched(layout) || automatic) applyDefault({ remember: true });
 }
 
-// Optional row groups keep the default rows intact when sections are missing.
-// Within a partial row distribute spare columns evenly, preserving proportions.
-export function packRows(items) {
-  const rows = [];
-  let row = [], sum = 0;
-  const flush = () => {
-    if (!row.length) return;
-    let spare = 12 - sum;
-    row.forEach((cell, i) => { const extra = Math.floor(spare / (row.length - i)); cell.span += extra; spare -= extra; });
-    rows.push(row); row = []; sum = 0;
-  };
-  for (const item of items) {
-    if (sum + item.span > 12 || (row.length && item.group !== row[0].group)) flush();
-    row.push({ ...item }); sum += item.span;
-    if (sum === 12) flush();
-  }
-  flush();
-  return rows;
-}
+// "Needs you" cards the person set aside with Not now. They stay off Home until the page reloads; the
+// sidebar's updates list and the Bots Inbox still show them.
+const snoozed = new Set();
+const needKey = item => String(item.key ?? item.id ?? item.title);
+const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const eventDate = value => new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? value + 'T00:00:00' : value);
+// A quota ring: a 16px circle drawn once per chip (its colours come from CSS, by tone).
+const ringSvg = fraction => `<svg class="hm-ring" viewBox="0 0 20 20" aria-hidden="true"><circle class="hm-ring-track" cx="10" cy="10" r="7.5"/><circle class="hm-ring-fill" cx="10" cy="10" r="7.5" stroke-dasharray="${(Math.min(1, Math.max(0, fraction)) * 47.1).toFixed(1)} 47.1" transform="rotate(-90 10 10)"/></svg>`;
 
 // The week/hero are fixed; live sections use the saved Customize arrangement.
 export function mountRedesignHome({ container, content, hero, grid, parts, data, rearrange, launchSurface = false }) {
-  let disposed = false, active = false, sheet = null, customizeButton = null, stopPhoneKip = null;
+  let disposed = false, active = false, sheet = null, customizeButton = null, stopPhoneKip = null, stopChats = null;
   let activity = { need: [], work: [] };
-  let entranceTimer = 0, entered = false;
   const phone = matchMedia('(max-width: 768px)');
   const heroAnchor = document.createComment('Home hero');
   hero.before(heroAnchor);
@@ -105,20 +99,27 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
   const bannerAnchor = document.createComment('Home banner');
   banner?.before(bannerAnchor);
   const hiddenChrome = ['.dashboard-header', '.dashboard-next'].map(selector => hero.querySelector(selector)).filter(Boolean);
+  // The page header: the greeting is the title; Customize and a gold New chat on the right (the mock's Home).
   const heading = el('header', { class: 'hm-heading' });
   // Keep the painter connected while the first week request is pending;
   // backgroundEffects disposes owners removed from the document.
   const bannerParking = el('div', { hidden: true });
   const hour = new Date().getHours();
-  heading.append(el('div', {}, [el('p', { text: new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }) }),
-    el('h1', { text: `Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}` })]));
-  const controls = el('div', { class: 'hm-heading-actions' }, [pill({ text: 'New chat', onClick: () => navigate('chat') })]);
+  heading.append(el('h1', { class: 'hm-title', text: `Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}` }));
+  const newChat = el('button', { type: 'button', class: 'rd-pill rd-pill-primary hm-new-chat', onclick: () => navigate('chat') });
+  newChat.innerHTML = `<span class="hm-new-chat-icon" aria-hidden="true">${ICONS.plus}</span><span>New chat</span>`;
+  const controls = el('div', { class: 'hm-heading-actions' }, [newChat]);
   const notificationsButton = el('button', { type: 'button', class: 'hm-phone-notifications', 'aria-label': 'Notifications', onclick: () => openNotifications(notificationsButton) });
   notificationsButton.innerHTML = ICONS.bell;
   const settingsButton = el('button', { type: 'button', class: 'hm-phone-settings', 'aria-label': 'Settings', onclick: () => navigate('settings') });
   settingsButton.innerHTML = ICONS.settings;
   controls.append(settingsButton, notificationsButton);
   heading.append(controls, bannerParking);
+  // The usage chips and the bot faces sit under the title; both draw only from real data and hide without it.
+  const chips = el('div', { class: 'hm-chips', hidden: true });
+  const botrow = el('nav', { class: 'hm-botrow', 'aria-label': 'Bots', hidden: true });
+  const colMain = el('div', { class: 'hm-col hm-col-main' });
+  const colSide = el('div', { class: 'hm-col hm-col-side' });
   const week = el('section', { class: 'dashboard-section hm-week', 'aria-label': 'This week' });
   const makeSection = (title, id, link, go) => {
     const body = el('div', { class: 'dashboard-section-body' });
@@ -128,7 +129,12 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     ]);
     return { panel, body };
   };
-  const needs = makeSection('Needs you', 'needs', 'See all', () => navigate('botsHome'));
+  // Needs you has no card of its own: everything that waits is its own raised card (rd-needs-card). The
+  // section is that stack, a heading for screen readers, and a link to everything in Bots.
+  const needsBody = el('div', { class: 'dashboard-section-body' });
+  const needs = { body: needsBody, panel: el('section', { class: 'dashboard-section', 'data-home-section': 'needs' }, [
+    el('h2', { class: 'hm-sr', text: 'Needs you' }), needsBody,
+    el('button', { type: 'button', class: 'btn quiet hm-needs-all', text: 'See all', onclick: () => navigate('botsHome') })]) };
   const working = makeSection('Working now', 'working', 'All tasks', () => navigate('tasks'));
   const models = makeSection('Model usage', 'models', 'Models', () => navigate('settings', { section: 'added-models' }));
   let glance = null;
@@ -142,45 +148,82 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     }
     return parts[id];
   };
-  function activityRow(item, needsYou) {
+  const visibleNeeds = () => activity.need.filter(item => !snoozed.has(needKey(item)));
+
+  // The entrance, on arrival only (the mock's .arrive: 45ms steps, 14px rise, the sheet spring, capped at 12):
+  // a node gets it the first time it is shown, then drops the class so moving it later cannot replay it.
+  const arrived = new WeakSet();
+  function arrive(node, index) {
+    if (!node || arrived.has(node)) return;
+    arrived.add(node);
+    node.classList.add('rd-arrive'); node.style.setProperty('--i', String(index));
+    const settle = () => node.classList.remove('rd-arrive');
+    // animationend bubbles: only the node's own rise (or its reduced-motion fade) ends the entrance.
+    node.addEventListener('animationend', e => { if (e.target === node && (e.animationName === 'rd-rise' || e.animationName === 'rd-opacity')) settle(); });
+    setTimeout(settle, 1400);
+  }
+  // A card folds away on the snappy spring (its height, fade and margins), then `after` runs.
+  function fold(node, after) {
+    if (reducedMotion()) { after(); return; }
+    node.style.height = node.offsetHeight + 'px';
+    void node.offsetHeight;
+    node.classList.add('is-folding'); node.style.height = '0px';
+    setTimeout(after, 420);
+  }
+  function needCard(item) {
     const agent = item.agent || data().agents?.find(a => a.id === item.agentId);
-    const face = !needsYou ? el('span', { class: 'hm-working-dot', 'aria-hidden': 'true' })
-      : agent ? agentAvatar(agent, 40, 'needs') : createMascot({ state: 'needs', size: 40, decorative: true });
-    // 2026-11-17: the first button in a row is the gold primary, any later one is secondary. A row
-    // has one button today (Answer or Review); Review used to be secondary, which left a "needs you"
-    // row without a gold action.
-    const actions = needsYou ? [item.action === 'Reply' ? 'Answer' : item.action] : [];
-    return el('div', { class: 'hm-live-row' }, [face,
+    const who = agent?.name || ({ chat: 'Chat', alert: 'Kairos', review: 'Trigger' })[item.kind] || 'Kairos';
+    // 2026-11-17: the mock's Needs you card, Not now | gold. Answer and Review open the same place they always
+    // did; nothing is answered or approved from Home.
+    const open = item.action === 'Reply' ? 'Answer' : item.action;
+    const card = el('div', { class: 'rd-needs-card hm-live-row hm-needcard' });
+    const settle = after => fold(card, () => { after(); drawActivity(); rearrange(); });
+    const label = el('div', { class: 'rd-needs-label' }, [el('span', { class: 'rd-pulse-dot is-needs', 'aria-hidden': 'true' }), el('span', { text: `Needs you · ${who}` })]);
+    if (item.done) label.append(el('button', { type: 'button', class: 'hm-need-done', text: 'Mark done', 'aria-label': `Mark done: ${item.title}`, onclick: () => settle(() => item.done()) }));
+    card.append(label,
       el('button', { type: 'button', class: 'hm-live-copy', onclick: item.go }, [
         el('span', { class: 'hm-live-title', text: item.title }), el('span', { class: 'hm-live-detail', text: item.detail }),
-      ]), ...actions.map((text, i) => pill({ text, kind: i === 0 ? 'primary' : 'secondary', onClick: item.go })),
+      ]),
+      el('div', { class: 'rd-needs-actions' }, [
+        pill({ text: 'Not now', kind: 'soft', onClick: () => settle(() => snoozed.add(needKey(item))) }),
+        pill({ text: open, kind: 'primary', onClick: item.go }),
+      ]));
+    return card;
+  }
+  // Working now: one block per running chat or bot: a pulsing dot, who it is, what it is doing.
+  function workRow(item) {
+    const agent = item.agent || data().agents?.find(a => a.id === item.agentId);
+    const who = agent?.name || (item.kind === 'chat' ? 'Chat' : 'Kairos');
+    const bot = item.kind === 'agent';
+    return el('button', { type: 'button', class: 'hm-live-row hm-workrow rd-press rd-press-row', onclick: item.go }, [
+      el('span', { class: 'hm-work-lab' }, [el('span', { class: 'rd-pulse-dot is-working', 'aria-hidden': 'true' }), el('span', { text: who })]),
+      el('span', { class: 'hm-live-title', text: bot ? item.detail : item.title }),
+      ...(bot ? [] : [el('span', { class: 'hm-live-detail', text: item.detail })]),
     ]);
   }
   // Rows are kept between updates: a row whose content is unchanged stays the same node, so nothing
   // replays; a row that is new since the card was first drawn arrives (.rd-arrive, staggered), then
   // drops the class so moving it later cannot replay the entrance. The first draw never animates,
-  // the card's own entrance (.rd-stagger) covers it.
+  // the card's own entrance covers it.
   const liveRows = { need: new Map(), work: new Map() };
   const liveDrawn = { need: false, work: false };
   function syncLive(kind, body, items, needsYou) {
     const previous = liveRows[kind], next = new Map();
     let arrivals = 0;
     const nodes = items.map(item => {
-      const face = needsYou ? (item.agent || data().agents?.find(a => a.id === item.agentId) || null) : null;
-      // Everything the row draws: its text and action, and the bot's look (colour, avatar) for the face.
-      const signature = JSON.stringify([item.title, item.detail, item.action, item.agentId || item.agent?.id || '', needsYou,
-        face && [face.id, face.name, face.color, face.avatar, face.avatar_spec, face.kind]]);
+      const agent = item.agent || data().agents?.find(a => a.id === item.agentId) || null;
+      // Everything the row draws: its text and action, and who it is about.
+      const signature = JSON.stringify([item.title, item.detail, item.action, !!item.done, item.kind, item.agentId || item.agent?.id || '', needsYou, agent?.name || '']);
       const base = item.key ?? item.id ?? `${item.agentId || ''}|${item.title}`;
       let key = String(base), n = 1;
       while (next.has(key)) key = `${base}#${n++}`;
       const kept = previous.get(key);
       if (kept && kept.signature === signature) { next.set(key, kept); return kept.node; }
-      const node = activityRow(item, needsYou);
+      const node = needsYou ? needCard(item) : workRow(item);
       if (liveDrawn[kind] && !kept) {
         node.classList.add('rd-arrive'); node.style.setProperty('--i', String(arrivals++));
         const settle = () => node.classList.remove('rd-arrive');
-        // animationend bubbles: only the row's own rise ends the entrance, not a child's animation.
-        node.addEventListener('animationend', e => { if (e.target === node && e.animationName === 'rd-rise') settle(); });
+        node.addEventListener('animationend', e => { if (e.target === node && (e.animationName === 'rd-rise' || e.animationName === 'rd-opacity')) settle(); });
         setTimeout(settle, 1200);
       }
       next.set(key, { signature, node });
@@ -195,9 +238,98 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     heading.querySelector('h1').textContent = greeting + (name && name !== 'local' ? ', ' + name : '');
   }
   function drawActivity() {
-    syncLive('need', needs.body, activity.need, true);
+    syncLive('need', needs.body, visibleNeeds(), true);
     syncLive('work', working.body, activity.work, false);
   }
+
+  // -- Usage chips: real quota readings, the next calendar item, CRM tasks due today ------------------
+  function chip(children, { title, label, go }) {
+    return el('button', { type: 'button', class: 'hm-chip rd-press', ...(title ? { title } : {}), ...(label ? { 'aria-label': label } : {}), onclick: go }, children);
+  }
+  function drawChips() {
+    const nodes = [];
+    // One chip per subscription with a reading: its window closest to the limit, as a ring and a percent.
+    for (const group of modelGroups(data().quotas?.models || [])) {
+      const windows = group.snap?.windows || [];
+      if (group.status === 'needs_sign_in' || !windows.length) continue;
+      const head = windows.reduce((a, b) => (b.used > a.used ? b : a));
+      const percent = pctText(head.used);
+      const ring = el('span', { class: 'hm-chip-ring tone-' + toneOf(head.used) });
+      ring.innerHTML = ringSvg(head.used);
+      nodes.push(chip([ring, el('span', { text: group.name }), el('span', { class: 'hm-chip-faint', text: `${percent}%` })], {
+        title: windows.map(usedCopy).join('\n'), label: `${group.name} usage, ${percent}% used`,
+        go: () => navigate('settings', { section: 'added-models' }),
+      }));
+    }
+    // The next calendar item (the filter Coming up uses).
+    const start = new Date(); start.setHours(0, 0, 0, 0);
+    const upcoming = (Array.isArray(data().events) ? data().events : []).filter(e => !e.completed && eventDate(e.end || e.start) >= (e.all_day ? start : new Date()))
+      .sort((a, b) => eventDate(a.start) - eventDate(b.start))[0];
+    if (upcoming) {
+      const date = eventDate(upcoming.start), sameDay = date.toDateString() === new Date().toDateString();
+      const when = sameDay ? (upcoming.all_day ? 'Today' : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) : date.toLocaleDateString([], { weekday: 'short' });
+      const icon = el('span', { class: 'hm-chip-icon', 'aria-hidden': 'true' }); icon.innerHTML = ICONS.calendar;
+      nodes.push(chip([icon, el('span', { class: 'hm-chip-text', text: `${when} · ${upcoming.title}` })], { title: `${date.toLocaleString()} · ${upcoming.title}`, go: () => navigate('calendar') }));
+    }
+    // CRM tasks due today, only when the CRM tab is installed and reports some. Its Home card lists the five
+    // most urgent tasks, so a full list of due ones reads "5+".
+    const crm = (Array.isArray(data().tabCards?.cards) ? data().tabCards.cards : []).find(card => card.slug === 'crm' && card.kind === 'list');
+    const due = crm?.rows?.filter(row => row.badge === 'Today').length || 0;
+    if (due) {
+      const more = crm.rows.length >= 5 && crm.rows.every(row => ['Today', 'Overdue'].includes(row.badge)) ? '+' : '';
+      const icon = el('span', { class: 'hm-chip-icon', 'aria-hidden': 'true' }); icon.innerHTML = crm.tab_icon || ICONS.tasks;
+      nodes.push(chip([icon, el('span', { class: 'hm-chip-text', text: `${due}${more} ${crm.tab_name || 'CRM'} ${due === 1 && !more ? 'task' : 'tasks'} today` })], { go: () => navigate('crm') }));
+    }
+    chips.replaceChildren(...nodes);
+    chips.hidden = !nodes.length;
+  }
+
+  // -- Bot faces: live Kip first, then the bots that need you or are working, then the rest -------------
+  let botSignature = '';
+  function drawBots() {
+    const STATUS_RANK = ['needs_you', 'working', 'idle', 'capped', 'off'];
+    const agents = (Array.isArray(data().agents) ? data().agents : []).filter(agent => agent && !agent.hidden);
+    const rank = agent => (agent.builtin === 'front_desk' ? -1 : STATUS_RANK.indexOf(agent.status) < 0 ? 9 : STATUS_RANK.indexOf(agent.status));
+    const shown = [...agents].sort((a, b) => rank(a) - rank(b)).slice(0, 5);
+    const signature = JSON.stringify(shown.map(a => [a.id, a.name, a.status, a.color, a.avatar, a.avatar_spec, a.avatar_image, a.builtin]));
+    if (signature === botSignature) return;
+    botSignature = signature;
+    botrow.hidden = !shown.length;
+    const dotFor = agent => agent.status === 'needs_you' ? 'is-needs' : agent.status === 'working' ? 'is-working' : agent.status === 'off' ? '' : 'is-online';
+    const faces = shown.map(agent => {
+      const state = agent.status === 'needs_you' ? 'needs' : agent.status === 'working' ? 'thinking' : 'idle';
+      // The front desk is Kip himself, live. The other bots are their static cached faces: a roster of live
+      // faces was the 2026-10-14 flake (agentAvatar.js).
+      const face = agent.builtin === 'front_desk' ? createMascot({ state, size: 70, decorative: true }) : agentAvatar(agent, 70, state === 'needs' ? 'needs' : 'idle');
+      const wrap = el('span', { class: 'hm-facewrap' }, [face, el('span', { class: 'rd-pulse-dot hm-bot-dot ' + dotFor(agent), 'aria-hidden': 'true' })]);
+      // Opens the bot's page. (Its face zoom, botsFaceZoom.js, is not on this branch yet, so nothing is recorded.)
+      return el('button', { type: 'button', class: 'hm-bot rd-press', 'data-agent-id': agent.id, 'aria-label': agent.name, onclick: () => navigate('botsShell', { agentId: agent.id }) },
+        [wrap, el('span', { class: 'hm-bot-name', text: agent.name })]);
+    });
+    const more = el('span', { class: 'hm-bot-all-face', 'aria-hidden': 'true' }); more.innerHTML = ICONS.more;
+    botrow.replaceChildren(...faces, el('button', { type: 'button', class: 'hm-bot hm-bot-all rd-press', onclick: () => navigate('botsHome') }, [more, el('span', { class: 'hm-bot-name', text: 'All bots' })]));
+  }
+
+  // -- Conversations: the rows views/home.js draws get the mock's round icon and a working dot ----------
+  function decorateChats() {
+    const rows = parts.chats.querySelectorAll?.('.dashboard-section-body > .dashboard-row');
+    if (!rows) return;
+    const sessions = [...(data().sessions || [])].sort((a, b) => b.updated_at - a.updated_at).slice(0, 4);
+    const running = new Set((chatStream.listInFlight?.() || []).filter(e => e.status === 'processing').map(e => e.sessionId));
+    rows.forEach((row, i) => {
+      if (!row.querySelector('.hm-row-ico')) {
+        const icon = el('span', { class: 'hm-row-ico', 'aria-hidden': 'true' });
+        icon.innerHTML = ICONS.chats; row.prepend(icon);
+      }
+      // The rows are drawn in this same order; the title guards against the two drifting apart.
+      const session = sessions[i], title = row.querySelector('.dashboard-row-title')?.textContent;
+      const live = session && running.has(session.id) && (session.title || 'Untitled conversation') === title;
+      const dot = row.querySelector('.hm-row-dot');
+      if (live && !dot) row.append(el('span', { class: 'rd-pulse-dot is-working hm-row-dot', role: 'img', 'aria-label': 'Working' }));
+      else if (!live && dot) dot.remove();
+    });
+  }
+
   function statsNodes(value) {
     return [['chats', 'chats'], ['agent_runs', 'agent runs'], ['notes_done', 'notes done']]
       .filter(([key]) => !value.unavailable?.includes(key) && Number.isFinite(value.totals?.[key]))
@@ -236,7 +368,7 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     models.body.replaceChildren(...(list.length ? [usageCard({ models: list })] : []));
   }
   function hasItems(id) {
-    if (id === 'needs') return activity.need.length > 0;
+    if (id === 'needs') return visibleNeeds().length > 0;
     if (id === 'working') return activity.work.length > 0;
     if (id === 'models') return !models.panel.hidden;
     if (id === 'chats') return !!data().sessions?.length;
@@ -248,17 +380,15 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
   }
   function place(host, nodes) {
     if (host.children.length !== nodes.length || nodes.some((node, i) => host.children[i] !== node)) host.replaceChildren(...nodes);
-    if (!entered) {
-      entered = true; grid.classList.add('rd-stagger');
-      // The longest entrance: 11 steps of 45ms plus the 640ms sheet spring (redesign-motion.css).
-      entranceTimer = setTimeout(() => grid.classList.remove('rd-stagger'), 1300);
-    }
   }
+  // Within a column, cards keep the saved order. Unless someone has moved them, the side column follows the
+  // mock's order.
+  const inDefaultOrder = ids => ids.every((id, i) => !i || DEFAULT_ORDER.indexOf(ids[i - 1]) < DEFAULT_ORDER.indexOf(id));
   function arrange(order, hidden) {
     if (launchSurface) return false;
     if (!active) {
       active = true; ensureArrangement(); ({ order, hidden } = homeLayout());
-      content.classList.add('hm-home'); content.prepend(heading);
+      content.classList.add('hm-home'); content.prepend(heading); heading.after(chips);
       hiddenChrome.forEach(node => node.remove());
       customizeButton = el('button', { type: 'button', class: 'hm-customize', 'aria-label': 'Customize Home', 'aria-haspopup': 'dialog', onclick: openSheet }, [el('span', { text: 'Customize' })]);
       const customizeIcon = el('span', { class: 'hm-customize-icon', 'aria-hidden': 'true' });
@@ -267,9 +397,11 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
         const link = parts[id].querySelector('.dashboard-section-header button');
         link.textContent = label;
       }
-      const calendarTitle = parts.schedule.querySelector('h2');
-      calendarTitle.textContent = 'Coming up';
-      controls.prepend(customizeButton); drawGreeting(); drawActivity(); drawWeek(); drawUsage();
+      parts.schedule.querySelector('h2').textContent = 'Coming up';
+      parts.chats.querySelector('h2').textContent = 'Conversations';
+      controls.prepend(customizeButton); drawGreeting(); drawActivity(); drawWeek(); drawUsage(); drawChips(); drawBots(); decorateChats();
+      // A running chat shows its dot in Conversations.
+      stopChats = chatStream.subscribeAll?.(() => decorateChats()) || null;
       // Customize remains available without taking a third root-header slot.
       const phoneCustomize = el('button', { type: 'button', class: 'hm-phone-customize', text: 'Customize Home', onclick: openSheet });
       // Phone Home draws no Kip, so its style switch sits beside Customize.
@@ -285,12 +417,6 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     if (!cards.includes('system')) cards.push('system');
     const defaultOrder = cards.every((id, i) => DEFAULT_ORDER.indexOf(id) >= 0 && (!i || DEFAULT_ORDER.indexOf(cards[i - 1]) < DEFAULT_ORDER.indexOf(id)));
     grid.classList.toggle('hm-custom-order', !defaultOrder);
-    let ordered = cards;
-    if (defaultOrder && !phone.matches) {
-      // Only reorder the recent-card slots. Keep every enabled saved section.
-      const recent = ['chats', 'schedule', 'models'].filter(id => cards.includes(id));
-      ordered = cards.map(id => ['chats', 'schedule', 'models'].includes(id) ? recent.shift() : id);
-    }
     // Reuse the one mounted Home painter across breakpoints and refreshes.
     // The detached desktop hero has no phone slogan or pointer listener.
     if (phone.matches) {
@@ -300,23 +426,44 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     } else {
       bannerAnchor.after(banner); heroMascot?.setAttribute('follow-pointer', '');
     }
-    const fixed = [...(!phone.matches ? [hero] : []), ...(!week.hidden ? [week] : [])];
-    const nodes = [...fixed, ...ordered.map(cardFor)].filter(Boolean);
-    const groupOf = id => ['needs', 'working'].includes(id) ? 'live' : ['chats', 'schedule', 'models'].includes(id) ? 'recent' : id;
-    const packed = packRows(nodes.map((node, i) => ({ id: i, span: node === hero ? 8 : node === week ? 4 : spanOf(node.dataset.homeSection),
-      group: i < fixed.length ? 'hero' : node === parts.system ? 'system' : defaultOrder ? groupOf(node.dataset.homeSection) : 'custom' })));
-    for (const row of packed) for (const cell of row) nodes[cell.id].style.setProperty('--rd-span', cell.span);
-    place(grid, nodes);
+    let sequence;
+    if (phone.matches) {
+      // One column, as before: the week, then the cards in the saved order. The bot faces scroll sideways
+      // between the title and the first card.
+      if (botrow.parentElement !== content) grid.before(botrow);
+      const nodes = [...(!week.hidden ? [week] : []), ...cards.map(cardFor)].filter(Boolean);
+      place(grid, nodes);
+      grid.classList.remove('hm-no-side', 'hm-no-main');
+      sequence = nodes;
+    } else {
+      const column = side => cards.filter(id => id !== 'system' && SIDE_CARDS.includes(id) === side);
+      let sideIds = column(true);
+      if (inDefaultOrder(sideIds)) sideIds = SIDE_CARDS.filter(id => sideIds.includes(id));
+      const mainNodes = column(false).map(cardFor).filter(Boolean), sideNodes = sideIds.map(cardFor).filter(Boolean);
+      const lower = [hero, ...(!week.hidden ? [week] : []), parts.system];
+      place(colMain, [...(!botrow.hidden ? [botrow] : []), ...mainNodes]);
+      place(colSide, sideNodes);
+      place(grid, [colMain, colSide, ...lower]);
+      grid.classList.toggle('hm-no-side', !sideNodes.length);
+      grid.classList.toggle('hm-no-main', !mainNodes.length && botrow.hidden);
+      const depth = Math.max(mainNodes.length + (botrow.hidden ? 0 : 1), sideNodes.length);
+      sequence = [...mainNodes, ...sideNodes, ...lower];
+      // Columns arrive side by side, then the lower band (the mock staggers the two columns together).
+      mainNodes.forEach((node, i) => arrive(node, 3 + i + (botrow.hidden ? 0 : 1)));
+      sideNodes.forEach((node, i) => arrive(node, 3 + i));
+      lower.forEach((node, i) => arrive(node, 3 + depth + i));
+    }
+    arrive(heading, 0); if (!chips.hidden) arrive(chips, 1); if (!botrow.hidden) arrive(botrow, 2);
+    if (phone.matches) sequence.forEach((node, i) => arrive(node, 3 + i));
     return true;
   }
   function deactivate() {
     if (!active) return;
-    clearTimeout(entranceTimer); grid.classList.remove('rd-stagger');
-    active = false; closeSheet(false, true); heading.remove(); content.querySelector('.hm-phone-customize')?.remove(); content.querySelector('.hm-phone-kip')?.remove(); stopPhoneKip?.(); stopPhoneKip = null; customizeButton?.remove(); customizeButton = null;
+    active = false; closeSheet(false, true); heading.remove(); chips.remove(); botrow.remove(); stopChats?.(); stopChats = null;
+    content.querySelector('.hm-phone-customize')?.remove(); content.querySelector('.hm-phone-kip')?.remove(); stopPhoneKip?.(); stopPhoneKip = null; customizeButton?.remove(); customizeButton = null;
     bannerAnchor.after(banner); heroAnchor.after(hero); heroMascot?.removeAttribute('follow-pointer'); content.classList.remove('hm-home');
-    grid.classList.remove('hm-custom-order');
-    for (const panel of [hero, ...Object.values(parts)]) panel.style.removeProperty('--rd-span');
-    for (const node of [week, needs.panel, working.panel, models.panel]) node.remove();
+    grid.classList.remove('hm-custom-order', 'hm-no-side', 'hm-no-main');
+    for (const node of [week, needs.panel, working.panel, models.panel, colMain, colSide]) node.remove();
   }
   // -- Customize sheet -----------------------------------------------------------
   const tabCard = (id) => knownHomeCards().find((c) => c.id === id);
@@ -378,7 +525,7 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     const list = el("div", { class: "hm-sheet-list" });
     const panel = el("aside", { class: "hm-sheet", role: "dialog", "aria-modal": "true", "aria-label": "Customize Home" }, [
       el("div", { class: "hm-sheet-top" }, [el("h2", { text: "Customize Home" }), done]),
-      el("p", { class: "hm-sheet-intro", text: "Switch cards on or off and move them up or down. Your choices are saved on this device." }),
+      el("p", { class: "hm-sheet-intro", text: "Switch cards on or off and move them up or down within their column. Your choices are saved on this device." }),
       list,
       el("div", { class: "hm-sheet-foot" }, [
         el("button", { type: "button", class: "hm-btn hm-btn-secondary", text: "Reset to default", onclick: () => applyDefault() }),
@@ -431,8 +578,10 @@ export function mountRedesignHome({ container, content, hero, grid, parts, data,
     if (!active || disposed) return;
     if (key === 'auth') drawGreeting();
     if (key === 'week') drawWeek();
-    if (key === 'quotas') drawUsage();
-    if (key === 'agents') drawActivity();
+    if (key === 'quotas') { drawUsage(); drawChips(); }
+    if (key === 'events' || key === 'tabCards') drawChips();
+    if (key === 'agents') { drawActivity(); drawBots(); }
+    if (key === 'sessions') decorateChats();
     rearrange();
   }, dispose() {
     disposed = true; stopActivity(); deactivate(); heroAnchor.remove(); bannerAnchor.remove();

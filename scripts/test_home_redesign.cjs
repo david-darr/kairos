@@ -47,7 +47,7 @@ const parts = {};
 for (const id of order.filter(id => !['needs', 'working'].includes(id))) parts[id] = el('section', { 'data-home-section': id }, [el('div', { class: 'dashboard-section-header' }, [el('h2'), el('button', { textContent: 'arrow' })])]);
 const stored = new Map();
 const context = {
-  document, el, console, setTimeout, clearTimeout, requestAnimationFrame: cb => setTimeout(cb, 0), Date, Set, Map, WeakSet, Number, JSON, matchMedia: () => phone,
+  document, el, console, CustomEvent, setTimeout, clearTimeout, requestAnimationFrame: cb => setTimeout(cb, 0), Date, Set, Map, WeakSet, Number, JSON, matchMedia: () => phone,
   localStorage: { getItem: k => stored.get(k), setItem: (k, v) => stored.set(k, v), removeItem: k => stored.delete(k) },
   HOME_SECTIONS: order.map(id => ({ id })), getLayout: () => structuredClone(layout), saveLayout: x => { layout = x; },
   homeLayout: () => ({ order: layout.home, hidden: layout.hiddenHome }), resetHomeLayout() {},
@@ -55,15 +55,19 @@ const context = {
   subscribeActivity: cb => { listener = cb; cb({ need: [], work: [] }); return () => { listener = null; }; },
   createMascot: () => el('kip'), agentAvatar: () => el('bot-kip'),
   getAppearance: () => ({ kip: 'halftone' }), openKipMenu() {}, showKip() {}, KIP_STYLE_NAMES: { halftone: 'Halftone' },
-  ICONS: { calendar: '', settings: '' },
-  pill: x => el('button', { textContent: x.text }),
+  ICONS: { calendar: '', settings: '', plus: '', bell: '', more: '', chats: '', tasks: '' },
+  chatStream: { listInFlight: () => [], subscribeAll: () => () => {} },
+  pill: x => el('button', { textContent: x.text, kind: x.kind, onclick: x.onClick }),
   dotMatrix: x => el('matrix', { cells: x.cells }),
   usageCard: x => el('usage', { models: x.models }),
 };
 let source = fs.readFileSync('static/js/redesignHome.js', 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/export function /g, 'function ');
 // Expose internal arrangement operations for contract checks using the real code.
 source = source.replace('return { arrange, update(key)', 'return { arrange, swap, sheetRows, update(key)');
-vm.createContext(context); vm.runInContext(source + '\nthis.mount = mountRedesignHome; this.ensure = ensureArrangement; this.legacySnapshot = legacySnapshot;', context);
+vm.createContext(context);
+// Home's usage chips read quotas through quotaReadings.js (no imports of its own), run here as the real code.
+vm.runInContext(fs.readFileSync('static/js/quotaReadings.js', 'utf8').replace(/^export /gm, ''), context);
+vm.runInContext(source + '\nthis.mount = mountRedesignHome; this.ensure = ensureArrangement; this.legacySnapshot = legacySnapshot;', context);
 const initialLayout = structuredClone(layout);
 layout = { home: ['tab:crm:follow-ups', ...order], hiddenHome: [] };
 stored.set('kairos:redesign-home-auto', context.legacySnapshot(layout));
@@ -74,13 +78,18 @@ let ui;
 const arrange = () => ui.arrange(layout.home, layout.hiddenHome);
 ui = context.mount({ content, hero, grid, parts, data: () => data, rearrange: arrange });
 arrange();
+// 2026-11-17: Home is two columns (main, side) with the hero, This week and Systems under them.
+const inGrid = node => { for (let n = node; n; n = n.parentElement) if (n === grid) return true; return false; };
+const colMain = () => grid.children[0], colSide = () => grid.children[1];
 assert.equal(hero.parentElement, grid, 'Desktop has its hero');
+assert.deepEqual(grid.children.map(n => n === hero ? 'hero' : n === parts.system ? 'system' : n.classList.contains('hm-col-main') ? 'main' : n.classList.contains('hm-col-side') ? 'side' : '?'),
+  ['main', 'side', 'hero', 'system'], 'Desktop grid: the two columns, the hero, then the Systems strip');
 assert.equal(header.parentElement, null); assert.equal(next.parentElement, null, 'No Classic status or next line inside redesigned hero');
 assert.ok(mascot.attributes.has('follow-pointer'), 'Only the active Home hero opts into pointer tracking');
 assert.equal(banner.parentElement, hero, 'Original banner stays in the hero');
 assert.equal(parts.system.parentElement, grid, 'Systems is always present, even if hidden in saved layout');
 assert.equal(grid.querySelector('usage'), null, 'No usage placeholder');
-assert.equal(parts.chats.parentElement, null, 'No recent-chats placeholder');
+assert.ok(!inGrid(parts.chats), 'No recent-chats placeholder');
 data.quotas = { providers: [], models: [] }; ui.update('quotas');
 assert.equal(grid.querySelector('usage'), null, 'No connected model, no usage card');
 data.quotas.models.push({ id: 'l1', name: 'qwen3', kind: 'local', status: 'connected', quota: null, recorded: { today_tokens: 0, week_tokens: 0, total_tokens: 0 } });
@@ -92,7 +101,8 @@ ui.update('quotas');
 assert.deepEqual(grid.querySelector('usage').models.map(m => m.id), ['x1', 'g1', 'l1'], 'Signed-out and quota-less subscriptions are items, in the order the route gives');
 listener({ need: [{ title: 'Question', detail: 'Please choose', action: 'Reply', go() {}, agent: { id: 'a' } }], work: [] });
 assert.equal(hero.parentElement, grid, 'Live need preserves the same hero');
-assert.ok(grid.querySelector('bot-kip'), 'Bot rows use the bot face');
+assert.equal(grid.querySelector('.hm-needcard').children[0].children[1].text, 'Needs you · Kairos', 'A need names who it is from');
+assert.deepEqual(grid.querySelector('.rd-needs-actions').children.map(b => b.kind), ['soft', 'primary'], 'Needs you card: Not now, then the gold primary');
 assert.equal(grid.querySelector('.hm-week'), null, 'A failed week read is hidden');
 data.week = { start: '2026-10-19', end: '2026-10-25', totals: { chats: 3, agent_runs: 2, notes_done: 0 }, unavailable: ['notes_done'], busiest: 'Mon', slots: Array.from({ length: 14 }, (_, i) => ({ chats: i ? 0 : 3, agent_runs: i ? 0 : 2 })) };
 ui.update('week');
@@ -112,11 +122,72 @@ data.week.unavailable = []; ui.update('week');
 assert.equal(week.querySelector('.hm-week-stats').children.length, 3, 'Available notes done appear, including a real zero');
 data.week.unavailable = ['notes_done']; ui.update('week');
 grid.classList.remove('rd-stagger'); ui.update('week');
-assert.ok(!grid.classList.contains('rd-stagger'), 'Data refresh never replays section entrance');
+{ // Entrances play once per node, on arrival: a refresh adds the class to nothing that was already shown.
+  const shown = () => [hero, grid.querySelector('.hm-week'), ...colMain().children, ...colSide().children].filter(Boolean);
+  shown().forEach(n => n.classList.remove('rd-arrive'));
+  ui.update('week');
+  assert.deepEqual(shown().filter(n => n.classList.contains('rd-arrive')), [], 'A data refresh never replays an entrance');
+}
 data.sessions = [{ id: 'chat' }]; ui.update('sessions');
-assert.ok(parts.chats.parentElement, 'Recent chats appear with data');
+assert.ok(inGrid(parts.chats) && colMain().children.includes(parts.chats), 'Recent chats appear with data, in the main column');
 parts.schedule.append(el('button', { class: 'dashboard-row' })); ui.update('events');
-assert.ok(parts.schedule.parentElement, 'Only filtered upcoming calendar rows appear');
+assert.ok(colSide().children.includes(parts.schedule), 'Only filtered upcoming calendar rows appear, in the side column');
+// 2026-11-17: the chips under the title, the bot faces, and the icon and working dot on Conversations.
+{
+  const chipsBox = content.querySelector('.hm-chips');
+  assert.equal(chipsBox.hidden, true, 'No reading, no event and no CRM task: no chips');
+  data.quotas.models.unshift({ id: 'c1', name: 'Claude Code', kind: 'claude_cli', provider: 'claude', status: 'connected',
+    quota: { provider: 'claude', status: 'ok', updated_at: Date.now() / 1000, windows: [{ name: '5-hour', used_percent: 22, resets_at: 0 }, { name: 'Weekly', used_percent: 64, resets_at: 0 }] } });
+  ui.update('quotas');
+  assert.equal(chipsBox.hidden, false);
+  assert.equal(chipsBox.children.length, 1, 'One chip per subscription that has a reading (signed-out and quota-less ones are left out)');
+  assert.deepEqual(chipsBox.children[0].children.map(n => n.text), [undefined, 'Claude', '64%'], 'The chip shows the window closest to its limit');
+  data.events = [{ title: 'Report due', start: '2999-01-05', all_day: true }, { title: 'Old', start: '2000-01-01', all_day: true, completed: true }];
+  ui.update('events');
+  assert.equal(chipsBox.children.length, 2);
+  assert.match(chipsBox.children[1].children[1].text, /Report due$/, 'The next calendar item');
+  data.tabCards = { cards: [{ slug: 'crm', kind: 'list', tab_name: 'CRM', rows: [{ badge: 'Today' }, { badge: 'Today' }, { badge: 'Overdue' }] }] };
+  ui.update('tabCards');
+  assert.equal(chipsBox.children[2].children[1].text, '2 CRM tasks today');
+  data.tabCards = { cards: [{ slug: 'crm', kind: 'list', tab_name: 'CRM', rows: [{ badge: 'Overdue' }] }] };
+  ui.update('tabCards');
+  assert.equal(chipsBox.children.length, 2, 'No CRM task due today: no CRM chip');
+  data.events = null; data.tabCards = null; data.quotas.models.shift(); ui.update('events'); ui.update('tabCards'); ui.update('quotas');
+  assert.equal(chipsBox.hidden, true, 'Chips hide again when their data goes');
+
+  assert.ok(!colMain().children.some(n => n.classList.contains('hm-botrow')), 'No bots data: no bot faces');
+  const botBox = () => colMain().children.find(n => n.classList.contains('hm-botrow'));
+  let botNode;
+  let opened = null;
+  document.addEventListener('jarvis:navigate', e => { opened = JSON.parse(JSON.stringify(e.detail)); });
+  data.agents = [{ id: 'a3', name: 'Ledger', status: 'idle' }, { id: 'k', name: 'Kip', builtin: 'front_desk', status: 'idle' }, { id: 'a2', name: 'Scout', status: 'needs_you' }];
+  ui.update('agents');
+  botNode = botBox();
+  assert.equal(botNode.hidden, false);
+  assert.equal(colMain().children[0], botNode, 'On desktop the bot faces lead the main column');
+  assert.deepEqual(botBox().children.map(b => b.children[1].text), ['Kip', 'Scout', 'Ledger', 'All bots'], 'Kip first, then who needs you, then the rest, then All bots');
+  botBox().children[1].onclick();
+  assert.deepEqual(opened, { tab: 'botsShell', agentId: 'a2' }, 'A face opens that bot’s page');
+  botBox().children[3].onclick();
+  assert.equal(opened.tab, 'botsHome', 'All bots opens the bots list');
+  data.agents = []; ui.update('agents');
+  assert.equal(botNode.hidden, true);
+  assert.ok(!botBox(), 'and the row leaves the column');
+
+  // Conversations: each row gets a round icon, and a chat that is running gets a working dot.
+  const chatRow = title => el('button', { class: 'dashboard-row' }, [el('span', { class: 'dashboard-row-title', textContent: title })]);
+  const rows = [chatRow('Live one'), chatRow('Quiet one')];
+  parts.chats.querySelectorAll = () => rows;
+  data.sessions = [{ id: 's-live', title: 'Live one', updated_at: 20 }, { id: 's-quiet', title: 'Quiet one', updated_at: 10 }];
+  context.chatStream.listInFlight = () => [{ sessionId: 's-live', status: 'processing' }];
+  ui.update('sessions');
+  assert.ok(rows.every(r => r.querySelector('.hm-row-ico')), 'Each conversation has its icon');
+  assert.ok(rows[0].querySelector('.hm-row-dot') && !rows[1].querySelector('.hm-row-dot'), 'Only the running chat has the working dot');
+  context.chatStream.listInFlight = () => [];
+  ui.update('sessions');
+  assert.ok(!rows[0].querySelector('.hm-row-dot'), 'The dot goes when the chat stops');
+  data.sessions = [{ id: 'chat' }]; delete parts.chats.querySelectorAll;
+}
 phone.matches = true; arrange();
 assert.equal(hero.parentElement, null, 'Phone has no hero or slogan');
 assert.ok(!mascot.attributes.has('follow-pointer'), 'Phone disables following eyes');
@@ -136,28 +207,29 @@ assert.equal(week.querySelector('.dashboard-core'), null, 'Desktop week is plain
 assert.ok(mascot.attributes.has('follow-pointer'), 'Desktop re-enables following eyes');
 layout.home = ['chats', ...order.filter(id => id !== 'chats')]; arrange();
 assert.ok(grid.classList.contains('hm-custom-order'), 'A custom arrangement retains packing');
-assert.equal(grid.children[2], parts.chats);
+assert.equal(colMain().children[0], parts.chats, 'A moved card leads its column');
 listener({ need: [], work: [] });
 assert.equal(hero.parentElement, grid, 'All clear preserves the original hero');
 assert.ok(grid.querySelector('.hm-week'), 'All clear preserves This week');
 assert.equal(grid.querySelector('[data-home-section=needs]'), null);
-assert.equal(parts.chats.parentElement, grid, 'All clear preserves recent chats with items');
-assert.equal(parts.schedule.parentElement, grid, 'All clear preserves calendar with items');
+assert.ok(colMain().children.includes(parts.chats), 'All clear preserves recent chats with items');
+assert.ok(colSide().children.includes(parts.schedule), 'All clear preserves calendar with items');
 assert.ok(grid.querySelector('usage'), 'All clear preserves usage with items');
 layout.home = order; arrange();
-assert.equal(parts.chats.properties.get('--rd-span'), 4);
-assert.equal(parts.system.properties.get('--rd-span'), 12);
+assert.ok(colMain().children.includes(parts.chats) && colSide().children[0] === parts.schedule, 'Default arrangement: Conversations in the main column, Coming up leads the side column');
+assert.equal(grid.children.at(-1), parts.system, 'Systems is the strip at the very bottom');
+assert.ok(grid.querySelector('usage'));
 layout.hiddenHome.push('models'); arrange();
-assert.equal(parts.chats.properties.get('--rd-span'), 6);
-assert.equal(parts.schedule.properties.get('--rd-span'), 6);
+assert.equal(grid.querySelector('usage'), null, 'Customize can hide usage');
+assert.ok(!grid.classList.contains('hm-no-side'), 'Coming up still fills the side column');
 const savedLayout = structuredClone(layout);
 layout = { home: order, hiddenHome: [] }; arrange();
 assert.ok(grid.querySelector('[data-home-section=stats]'), 'Desktop retains enabled summary in default relative order');
-assert.equal(parts.projects.parentElement, grid, 'Desktop retains enabled legacy Projects section');
+assert.ok(colMain().children.includes(parts.projects), 'Desktop retains enabled legacy Projects section');
 layout = { home: ['tab:crm:follow-ups', 'needs', 'tab:crm:open-count', ...order.filter(id => id !== 'needs')], hiddenHome: [] };
 for (const id of ['tab:crm:follow-ups', 'tab:crm:open-count']) parts[id] = el('section', { 'data-home-section': id });
 listener({ need: [{ title: 'Question', action: 'Reply', go() {} }], work: [] });
-assert.deepEqual(grid.children.filter(n => n.dataset.homeSection).slice(0, 3).map(n => n.dataset.homeSection),
+assert.deepEqual(colMain().children.filter(n => n.dataset.homeSection).slice(0, 3).map(n => n.dataset.homeSection),
   ['tab:crm:follow-ups', 'needs', 'tab:crm:open-count'], 'Saved tab cards remain interleaved with built-ins');
 assert.deepEqual(Array.from(ui.sheetRows().main).slice(0, 3), layout.home.slice(0, 3), 'Customize lists visible cards in mixed saved order');
 ui.swap('tab:crm:follow-ups', 1);
@@ -209,16 +281,40 @@ for (const selector of ['.hm-phone-customize', '.hm-customize']) {
   assert.equal(body().children[0], first, 'An existing needs-you row is kept, so it never replays');
   assert.ok(body().children[1].classList.contains('rd-arrive'), 'A row that appears later arrives');
   assert.equal(body().children[1].properties.get('--i'), '0', 'Arrivals are staggered from the first new row');
-  // A changed bot look (same id and text) redraws the row's face; a child's animationend does not end the entrance.
+  // A renamed bot (same id and text) redraws its card; a child's animationend does not end the entrance.
   const second = body().children[1];
   second.listeners?.get('animationend')?.({ target: el('span'), animationName: 'kip-swap' });
   assert.ok(second.classList.contains('rd-arrive'), "A child's animation does not end the row's entrance");
-  data.agents = [{ id: 'g', color: 'red' }];
+  data.agents = [{ id: 'g', name: 'Old' }];
   listener({ need: [{ ...row('c'), agentId: 'g' }], work: [] });
-  const withFace = body().children[0];
-  data.agents = [{ id: 'g', color: 'blue' }];
+  const withName = body().children[0];
+  assert.equal(withName.children[0].children[1].text, 'Needs you · Old');
+  data.agents = [{ id: 'g', name: 'New' }];
   listener({ need: [{ ...row('c'), agentId: 'g' }], work: [] });
-  assert.notEqual(body().children[0], withFace, 'A row redraws when its bot changes colour');
+  assert.notEqual(body().children[0], withName, 'A card redraws when its bot is renamed');
+  assert.equal(body().children[0].children[0].children[1].text, 'Needs you · New');
+}
+// 2026-11-17: Not now sets a Needs you card aside (it folds away, then stays off Home until the page reloads);
+// Mark done runs the item's own done after the fold. Open (the gold button) goes where the row always went.
+{
+  const body = () => grid.querySelector('[data-home-section=needs]')?.children[1];
+  let went = 0, done = 0;
+  const item = { key: 'later', title: 'Later one', detail: 'detail', action: 'Review', go() { went++; }, done() { done++; } };
+  listener({ need: [item], work: [] });
+  const card = body().children[0], [notNow, open] = card.children[2].children;
+  assert.deepEqual([notNow.textContent, open.textContent], ['Not now', 'Review']);
+  open.onclick(); assert.equal(went, 1, 'The gold button opens the item');
+  card.children[0].children[2].onclick();
+  assert.equal(done, 1, 'Mark done runs the item’s own done');
+  notNow.onclick();
+  assert.equal(grid.querySelector('[data-home-section=needs]'), null, 'Not now takes the only card away, and the section with it');
+  listener({ need: [item], work: [] });
+  assert.equal(grid.querySelector('[data-home-section=needs]'), null, 'A card set aside stays off Home when the activity refreshes');
+  listener({ need: [{ ...item, key: 'other' }], work: [] });
+  assert.ok(grid.querySelector('[data-home-section=needs]'), 'Another need still shows');
+  listener({ need: [], work: [{ key: 'w', kind: 'agent', agent: { id: 'a2', name: 'Scout' }, title: 'Scout is working', detail: 'Reading prices', go() {} }] });
+  const block = grid.querySelector('[data-home-section=working]').children[1].children[0];
+  assert.deepEqual(block.children.map(n => n.text ?? n.children[1]?.text), ['Scout', 'Reading prices'], 'Working now: who, then what it is doing');
 }
 // Leaving Home with the sheet open removes it at once (no exit to wait for).
 {

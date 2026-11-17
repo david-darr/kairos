@@ -28,11 +28,17 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
     await win.loadURL(base);
     await navigate('home');
     await waitFor("!!document.querySelector('.hm-home .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip')");
-    await waitFor("!!document.querySelector('.dashboard-core')?.classList.contains('is-dithered') && !!document.querySelector('.dashboard-core canvas')");
+    // The hero sits under the two columns, and its halftone paints (an in-view effect) once it is on screen:
+    // keep scrolling it into view while waiting (the cards above it are still filling in).
+    await waitFor("(document.querySelector('.dashboard-hero')?.scrollIntoView({block:'center'}), !!document.querySelector('.dashboard-core')?.classList.contains('is-dithered') && !!document.querySelector('.dashboard-core canvas'))");
     await delay(900); // Initial stagger has finished before comparing edges.
     await settle(); // ...and is verified, not assumed.
+    await js("document.querySelector('.hm-heading')?.scrollIntoView({block:'start'})"); // back to the top for the pictures
   };
-  const sections = () => js("[...document.querySelectorAll('.dashboard-grid > [data-home-section]')].map(n => n.dataset.homeSection)");
+  const sections = () => js("[...document.querySelectorAll('.dashboard-grid [data-home-section]')].map(n => n.dataset.homeSection)");
+  // 2026-11-17: Home is two columns (main, then a 340px side column), then the hero and This week side by
+  // side, then Systems. Every row still fills the grid edge to edge; rows of cards share top and bottom edges,
+  // the two columns share a top and may differ in height.
   const congruent = async () => {
     await settle();
     const result = await js(`(() => {
@@ -43,13 +49,17 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
         const r = node.getBoundingClientRect();
         let row = rows.find(row => Math.abs(row[0].top - r.top) <= 2);
         if (!row) rows.push(row = []);
-        row.push({top:r.top, bottom:r.bottom, left:r.left, right:r.right});
+        row.push({top:r.top, bottom:r.bottom, left:r.left, right:r.right, col:node.classList.contains('hm-col'), width:r.width});
       }
-      return rows.every(row => Math.abs(Math.min(...row.map(r=>r.left)) - bounds.left) <= 2 &&
-        Math.abs(Math.max(...row.map(r=>r.right)) - bounds.right) <= 2 &&
-        row.every(r=>Math.abs(r.top-row[0].top)<=2 && Math.abs(r.bottom-row[0].bottom)<=2));
+      const filled = rows.every(row => Math.abs(Math.min(...row.map(r=>r.left)) - bounds.left) <= 2 && Math.abs(Math.max(...row.map(r=>r.right)) - bounds.right) <= 2);
+      const equal = rows.every(row => row.some(r => r.col) || row.every(r=>Math.abs(r.top-row[0].top)<=2 && Math.abs(r.bottom-row[0].bottom)<=2));
+      const sideNode = grid.querySelector('.hm-col-side'), mainNode = grid.querySelector('.hm-col-main');
+      const two = sideNode.getClientRects().length > 0 && mainNode.getClientRects().length > 0;
+      return { filled, equal, side: two ? sideNode.getBoundingClientRect().width : 340 };
     })()`);
-    assert.ok(result, 'Every desktop row fills the grid and shares top/bottom edges within 2px');
+    assert.ok(result.filled, 'Every desktop row fills the grid edge to edge');
+    assert.ok(result.equal, 'Rows of cards share top/bottom edges within 2px');
+    assert.ok(Math.abs(result.side - 340) <= 2, 'The side column is 340px wide, got ' + result.side);
   };
   const hero = async phone => {
     if (phone) {

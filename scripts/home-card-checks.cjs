@@ -11,7 +11,7 @@ module.exports = async ({js, win, waitFor, capture, navigate, demoState, delay})
   await waitFor(usageReady + " && !!document.querySelector('[data-home-section=chats] .dashboard-row')");
   assert.equal(await js("document.querySelector('.rd-usage-provider[data-model=m3]').querySelector('[role=meter]')"), null, 'Local recorded usage is not a provider quota');
   await waitFor("!!document.querySelector('[data-home-section=needs] .hm-live-row') && !!document.querySelector('[data-home-section=working] .hm-live-row')");
-  assert.deepEqual(await js("[...document.querySelectorAll('.dashboard-grid > [data-home-section]')].map(n=>n.dataset.homeSection)"), ['needs','working','chats','schedule','models','system'], 'Default Home shows populated sections in desktop order');
+  assert.deepEqual(await js("[...document.querySelectorAll('.dashboard-grid [data-home-section]')].map(n=>n.dataset.homeSection)"), ['needs','chats','schedule','working','models','system'], 'Default Home shows populated sections: main column (Needs you, Conversations), side column (Coming up, Working now, Model usage), then Systems');
   assert.ok(await js("!!document.querySelector('.hm-customize')"), 'Customize is offered');
   // Show every card (a moved card counts as an arrangement of your own, so the default is not re-applied).
   await js("import('/static/js/layout.js').then(m=>{const l=m.getLayout(); l.home=['activity',...m.HOME_SECTIONS.map(s=>s.id).filter(id=>id!=='activity')]; l.hiddenHome=[]; m.saveLayout(l);})");
