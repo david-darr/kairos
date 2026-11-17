@@ -20,28 +20,29 @@
 [data-app-mode="bots"] .bots-panel-body { padding: 18px 14px; }
 [data-app-mode="bots"] .bots-lazy:empty { min-height: 40px; }
 
-/* Simple hero */
-[data-app-mode="bots"] .bots-hero { position: relative; display: grid; justify-items: center; gap: 4px; padding: 6px 16px 14px; text-align: center; }
-[data-app-mode="bots"] .bots-hero-face { position: relative; display: grid; place-items: center; width: 80px; height: 80px; }
-[data-app-mode="bots"] .bots-hero-face .bots-kip { --kip-size: 80px; }
-[data-app-mode="bots"] .bots-hero-edit {
+/* Simple hero: the settings panel's own. Scoped to the panel (2026-11-17): unscoped, it restyled the bot page's hero
+   (views/botsShell.js) whenever this stylesheet had loaded, as Kip's front desk loads it. */
+[data-app-mode="bots"] .bots-panel .bots-hero { position: relative; display: grid; justify-items: center; gap: 4px; padding: 6px 16px 14px; text-align: center; }
+[data-app-mode="bots"] .bots-panel .bots-hero-face { position: relative; display: grid; place-items: center; width: 80px; height: 80px; }
+[data-app-mode="bots"] .bots-panel .bots-hero-face .bots-kip { --kip-size: 80px; }
+[data-app-mode="bots"] .bots-panel .bots-hero-edit {
   position: absolute; right: -4px; bottom: -2px; display: grid; place-items: center; width: 26px; height: 26px; padding: 0;
   color: var(--bots-ink-secondary); background: var(--bots-card); border: 1px solid var(--bots-hairline); border-radius: 50%; cursor: pointer;
   opacity: 0; transition: opacity var(--bots-dur-tap) var(--bots-ease);
 }
-[data-app-mode="bots"] .bots-hero-face:hover .bots-hero-edit, [data-app-mode="bots"] .bots-hero-edit:focus-visible { opacity: 1; }
-@media (pointer: coarse) { [data-app-mode="bots"] .bots-hero-edit { opacity: 1; } }
-[data-app-mode="bots"] .bots-hero-name, [data-app-mode="bots"] .bots-hero-job {
+[data-app-mode="bots"] .bots-panel .bots-hero-face:hover .bots-hero-edit, [data-app-mode="bots"] .bots-panel .bots-hero-edit:focus-visible { opacity: 1; }
+@media (pointer: coarse) { [data-app-mode="bots"] .bots-panel .bots-hero-edit { opacity: 1; } }
+[data-app-mode="bots"] .bots-panel .bots-hero-name, [data-app-mode="bots"] .bots-panel .bots-hero-job {
   width: 100%; box-sizing: border-box; text-align: center; color: var(--bots-ink); background: transparent;
   border: 1px solid transparent; border-radius: 8px; font-family: var(--bots-font-sans);
   transition: background var(--bots-dur-tap) var(--bots-ease), border-color var(--bots-dur-tap) var(--bots-ease);
 }
-[data-app-mode="bots"] .bots-hero-name { padding: 2px 8px; font-size: 18px; font-weight: 600; line-height: 1.3; }
-[data-app-mode="bots"] .bots-hero-job { padding: 2px 8px; font-size: var(--bots-text-hint-lg); color: var(--bots-ink-secondary); }
-[data-app-mode="bots"] :is(.bots-hero-name, .bots-hero-job):hover { background: var(--bots-raised-hover); }
-[data-app-mode="bots"] :is(.bots-hero-name, .bots-hero-job):focus { background: var(--bots-control); border-color: var(--bots-control-line); outline: none; }
-[data-app-mode="bots"] :is(.bots-hero-name, .bots-hero-job):focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 1px; }
-[data-app-mode="bots"] .bots-hero-status { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; font-size: var(--bots-text-hint); color: var(--bots-ink-secondary); }
+[data-app-mode="bots"] .bots-panel .bots-hero-name { padding: 2px 8px; font-size: 18px; font-weight: 600; line-height: 1.3; }
+[data-app-mode="bots"] .bots-panel .bots-hero-job { padding: 2px 8px; font-size: var(--bots-text-hint-lg); color: var(--bots-ink-secondary); }
+[data-app-mode="bots"] .bots-panel :is(.bots-hero-name, .bots-hero-job):hover { background: var(--bots-raised-hover); }
+[data-app-mode="bots"] .bots-panel :is(.bots-hero-name, .bots-hero-job):focus { background: var(--bots-control); border-color: var(--bots-control-line); outline: none; }
+[data-app-mode="bots"] .bots-panel :is(.bots-hero-name, .bots-hero-job):focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 1px; }
+[data-app-mode="bots"] .bots-panel .bots-hero-status { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; font-size: var(--bots-text-hint); color: var(--bots-ink-secondary); }
 [data-app-mode="bots"] .bots-dot { flex: none; width: 8px; height: 8px; background: var(--bots-ink-tertiary); border-radius: 50%; }
 [data-app-mode="bots"] .bots-dot.working { background: var(--bots-accent); }
 [data-app-mode="bots"] .bots-dot.needs_you { background: var(--bots-warning); }

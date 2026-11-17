@@ -99,14 +99,14 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     const first = await waitWrite(start, `/api/bot-cards/${approval.id}/respond`, 'POST');
     assert.deepEqual(body(first), { action: 'allow', remember: 'once', reviewed_revision: 1 });
     await waitFor("!!document.querySelector('#cards-composer .bots-cards-panel.connector, #cards-composer .bots-cards-panel.question')");
-    await rowSays(approval.id, 'Allowed once');
-    assert.equal(await rowText(approval.id), 'Allowed once');
+    // An allowed approval leaves the chat (David, 2026-11-17); the settled text still says what happened (unit-tested).
+    await waitFor(`!document.querySelector('#cards-transcript .bots-card-row[data-card-id=${q(approval.id)}]')`);
     assert.equal(demoState.botsCards.settled[approval.id], 1, 'one settlement');
     assert.deepEqual(await js('window.__settled'), [approval.id], 'the page is told once');
     // Reload: a fresh mount shows the same settled row, and a second answer is refused.
     await mountBoth();
-    await waitFor(`document.querySelector('#cards-transcript .bots-card-row[data-card-id=${q(approval.id)}]')?.dataset.status === 'allowed'`);
-    assert.equal(await rowText(approval.id), 'Allowed once');
+    await waitFor("!!document.querySelector('#cards-transcript')");
+    await waitFor(`!document.querySelector('#cards-transcript .bots-card-row[data-card-id=${q(approval.id)}]')`);
     const again = await call(`/api/bot-cards/${approval.id}/respond`, 'POST', { action: 'allow', remember: 'once' });
     assert.equal(again.status, 409);
     assert.equal(again.body.card.status, 'allowed');
@@ -196,8 +196,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     start = writes.length;
     await click('#cards-composer [data-action="remember-always"]');
     assert.equal(body(await waitWrite(start, `/api/bot-cards/${third.id}/respond`, 'POST')).remember, 'always');
-    await waitFor(`document.querySelector('#cards-transcript .bots-card-row[data-card-id=${q(third.id)}]')?.dataset.status === 'allowed'`);
-    assert.equal(await rowText(third.id), 'Always allowed: npm test');
+    await waitFor(`!document.querySelector('#cards-transcript .bots-card-row[data-card-id=${q(third.id)}]')`);
     const stale = await open({ kind: 'approval', title: 'Send a message', details: { target: 'mail', lines: [] } });
     await refresh();
     await waitFor(`!!document.querySelector('#cards-composer .bots-cards-panel[data-card-id=${q(stale.id)}]')`);

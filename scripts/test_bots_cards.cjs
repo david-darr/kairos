@@ -83,6 +83,14 @@ const approval = (extra = {}) => ({ id: 'c1', kind: 'approval', status: 'pending
     assert.deepEqual(C.LIMITS, { questions: 6, options: 12, label: 120, description: 400, custom: 2000 });
   });
 
+  await check('an allowed approval leaves the chat; waiting, denied and answered cards stay', () => {
+    assert.equal(C.shownInChat(approval({ status: 'allowed', outcome: { scope: 'once' } })), false);
+    assert.equal(C.shownInChat(approval({ status: 'allowed', outcome: { scope: 'forever' } })), false);
+    assert.equal(C.shownInChat(approval()), true);
+    assert.equal(C.shownInChat(approval({ status: 'denied' })), true);
+    assert.equal(C.shownInChat(approval({ status: 'unavailable', outcome: null })), true);
+    assert.equal(C.shownInChat({ kind: 'question', status: 'answered', outcome: { answers: {} } }), true);
+  });
   await check('settled rows say what happened, and an action that did not run says so', () => {
     assert.equal(C.settledText(approval({ status: 'allowed', outcome: { scope: 'once' } })), 'Allowed once');
     assert.equal(C.settledText(approval({ status: 'allowed', outcome: { scope: 'session' } })), 'Allowed for this chat');

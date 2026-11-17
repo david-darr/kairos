@@ -41,6 +41,10 @@ export function settledText(card) {
 
 export function isWaiting(card) { return card.status === 'pending' || card.status === 'settling'; }
 
+// Whether a card keeps its row in the chat. An approval the person allowed leaves it (David, 2026-11-17: the "Allowed once"
+// rows piled up in every bot chat); waiting cards, answered questions and anything that did not go through stay.
+export function shownInChat(card) { return isWaiting(card) || !(card.kind === 'approval' && card.status === 'allowed'); }
+
 // Oldest first; the pending cards, in the same order.
 export function splitCards(cards) {
   const sorted = [...(cards || [])].sort((a, b) => a.created_at - b.created_at);
@@ -425,7 +429,7 @@ export async function mount(host, ctx = {}) {
       if (pending[0]) nodes.push(panelFor(pending[0]));
       if (pending.length > 1) nodes.push(h('p', { class: 'bots-cards-more', text: `${pending.length - 1} more waiting after this one.` }));
     } else {
-      for (const card of [...settled, ...pending]) nodes.push(cardRow(card));
+      for (const card of [...settled, ...pending].filter(shownInChat)) nodes.push(cardRow(card));
     }
     root.replaceChildren(...nodes);
     markArrivals();
