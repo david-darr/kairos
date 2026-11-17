@@ -35,26 +35,37 @@ app.dependency_overrides[require_admin] = lambda: "david"
 web = TestClient(app)
 
 
+METHOD = ("How you work: first understand the goal and what done looks like. For work with several steps, make a "
+          "short plan and follow it. Use your tools to find out and to do the work, and read what they return. If a "
+          "step fails, work out why and try another way before you stop. Before you finish, check the result "
+          "against what was asked. Then say plainly how it ended: done (what changed, and where), blocked (what "
+          "you need, and from whom), or needs input (one specific question). If your instructions give an exact "
+          "reply for a case, such as nothing new, use that reply exactly.")
+
+
 def _original_identity_block(agent: dict, memory: str, chat: bool = False, team: bool = False,
                              session_id: Optional[str] = None) -> str:
-    """identity_block exactly as it stood before the F8 split (git 7fcec3c,
-    services/agent_service.py:1104-1147). The golden test compares to this."""
+    """identity_block as it stands since the working-prompt rewrite (2026-11-17): the F8 split's golden, with the
+    "How you work" method and the approval-level rule (a default bot works at Full) written out as literal text.
+    The golden test compares to this."""
     lines = [f"[You are {agent['name']}, one of the person's Kairos agents."
              + (" The person is talking with you directly in this chat." if chat else "")
              + (" Here you are working as part of a team." if team else "")]
     if agent.get("role"):
         lines.append(f"Your role: {agent['role']}")
+    if not team:
+        lines.append(METHOD)
     standing = agent.get("soul") or agent.get("instructions")
     if standing:
         lines.append(f"How to work: {standing}")
     if team:
-        lines.append("On this team you have only the team's tools: you cannot save notes or contact the person "
-                     "directly. Your reviewer's notes are kept for you, and report_blocker is how you ask for "
-                     "something only the person can give.]")
+        lines.append("In this Swarm company you work only with the company's tools. Use report_blocker to ask for "
+                     "something only the person can give. Your reviewer's notes are kept for you.]")
     else:
         lines.append("Use agent_remember to keep anything you will need on later runs; use agent_ask when you "
-                     "need a decision from the person. You run without asking permission for each action, so "
-                     "take care with anything that sends, deletes or spends: when in doubt, ask first.]")
+                     "need a decision from the person. You work at the Full level. Authorized actions go ahead "
+                     "without asking, so take care with anything that sends, deletes or spends, and report what "
+                     "you did.]")
     block = "\n".join(lines)
     today = datetime.now().date()
     memory = "".join(line for line in memory.splitlines(keepends=True)
@@ -584,7 +595,7 @@ class OverviewAndPromptTests(BotTestCase):
         bot = self.make("Scout", role="Watches postings", soul="Be brief.")
         agent_service.remember(bot["id"], "Preferences", "remote roles only")
         view = web.get(f"/api/agents/{bot['id']}/system-prompt").json()
-        self.assertEqual([s["id"] for s in view["sections"]], ["identity", "role", "soul", "rules", "notes"])
+        self.assertEqual([s["id"] for s in view["sections"]], ["identity", "role", "method", "soul", "rules", "notes"])
         self.assertEqual(sum(s["bytes"] for s in view["sections"]), view["total_bytes"])
         live = identity_block(agent_service.get(bot["id"]), agent_service.read_memory(bot["id"]), chat=True)
         self.assertEqual(view["total_bytes"], len(live.encode("utf-8")))
@@ -654,10 +665,14 @@ class IdentityBlockGoldenTests(BotTestCase):
         self.assertEqual(session_manager.get_session(session["id"])["agent_prompt"], expected)
         self.assertTrue(session_manager.get_session(session["id"])["thread"]["main"])
 
-    def test_a_run_prompt_is_unchanged(self):
+    def test_a_run_prompt_starts_with_the_identity_block(self):
         bot = self.make("Scout", role="Job", soul="Soul.")
+        agent_service.remember(bot["id"], "Preferences", "remote roles only")
         prompt = agent_service.run_prompt(bot, "do the thing")
-        self.assertTrue(prompt.startswith(_original_identity_block(bot, agent_service.read_memory(bot["id"]))))
+        self.assertTrue(prompt.startswith(_original_identity_block(bot, "")))
+        # The notes arrive once, as the notebook a chat reads, not twice.
+        self.assertEqual(prompt.count("remote roles only"), 1)
+        self.assertNotIn("<agent_notes>", prompt)
 
 
 if __name__ == "__main__":

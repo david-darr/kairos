@@ -118,13 +118,20 @@ async def complete(brain, prompt: str, task: dict, surface: str) -> str:
     # The task's run record names this run, so its history opens the run's
     # timeline (roadmap phase 8).
     task_service.note_run(task.get("id"), context.run_id)
+    scope = getattr(prompt, "scope", None)   # a bot's run prompt (agent_service.run_prompt) carries its scope
+    outside = _prepare_taint(brain, prompt) if scope else False
+    status, outcome = "failed", None
     try:
         outcome = await runs.complete(brain, prompt, context, tally=tally)
+        status = "done"
         try:
             from core import tab_hooks
             await tab_hooks.emit_task_run(task, context.run_id, prompt, outcome.text)
         except Exception:
             logger.exception("Passive tab background receipt failed")
+    except asyncio.CancelledError:
+        status = "stopped"
+        raise
     finally:
         if endpoint_id and tally.usage is not None:
             try:
@@ -133,7 +140,39 @@ async def complete(brain, prompt: str, task: dict, surface: str) -> str:
                 await asyncio.to_thread(token_usage.record_usage, endpoint_id, tally.usage)
             except Exception:
                 logger.exception("record_usage failed for endpoint %s", endpoint_id)
+        if scope:
+            await asyncio.to_thread(_finish_bot_turn, brain, prompt, task, surface, context, tally, status, outcome,
+                                    outside)
     return outcome.text
+
+
+def _prepare_taint(brain, prompt) -> bool:
+    """A bot's run reads its resources the way a chat turn does, so the turn carries the same taint (skills and
+    imported text are data). Returns whether the caller had already marked outside content on the run."""
+    already = bool(getattr(brain, "pending_reference_taint", False))
+    if prompt.taint and not already and hasattr(brain, "pending_reference_taint"):
+        brain.pending_reference_taint = prompt.taint
+    return already
+
+
+def _finish_bot_turn(brain, prompt, task: dict, surface: str, context, tally, status: str, outcome,
+                     outside: bool) -> None:
+    """The notebook's part after a bot's unattended run, however it ended (memory capture, skill counter;
+    services/bot_turn_context.py background_done). Never raises into the run."""
+    try:
+        from services import bot_turn_context
+        marks = getattr(getattr(brain, "turn_taint", None), "sources", None) or []
+        # The run's own resources (skills) taint every turn; only content from outside counts here.
+        outside = outside or any(source not in prompt.taint_sources for source in marks)
+        authored = surface in ("goal", "card")
+        if surface == "card":
+            from services.agent_handoff import delegated_by_bot
+            authored = not delegated_by_bot(task)
+        bot_turn_context.background_done(prompt.scope, run_id=context.run_id, status=status, work=prompt.work,
+                                         reply=outcome.text if outcome is not None else "",
+                                         tool_calls=tally.tool_calls, owner_authored=authored, tainted=outside)
+    except Exception:
+        logger.exception("the notebook's bookkeeping after run %s failed", context.run_id)
 
 
 # -- starting and stopping runs ---------------------------------------------------

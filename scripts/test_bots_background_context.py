@@ -1,0 +1,361 @@
+"""Bots, phase B: an unattended run reads what a chat reads, and a bot's prompt says how to do the job.
+
+B1: routines, cards and goals (everything that ends in agent_service.run_prompt) carry the notebook, About you, skills
+and saved logins a chat carries, under the same settings, and finish the way a chat turn does: direct notebook edits are
+journaled, memory capture is handed owner-written untainted work, and the skill-review counter counts tool steps.
+B2: the identity block teaches the working method and names the bot's real approval level; the Swarm-era sentence
+("cannot save notes or contact the person") is gone from a solo bot's prompt.
+
+Runs through the real scheduler path with a fake model against a throwaway data folder.
+Run: .venv\\Scripts\\python.exe -B -X utf8 scripts\\test_bots_background_context.py
+"""
+import json
+import sys
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bots_routine_test_support as support  # noqa: E402,F401  (sets the data folder first)
+from bots_routine_test_support import FakeBrain, RoutineCase  # noqa: E402
+
+from core import runs, task_scheduler  # noqa: E402
+from core.session_manager import session_manager  # noqa: E402
+from services import (bot_memory_capture as capture, bot_memory_upkeep as upkeep, bot_side_jobs,  # noqa: E402
+                      bot_skill_review, bot_skills, bot_turn_context as ctx)
+from services.agent_service import agent_service, identity_block, identity_parts  # noqa: E402
+from services.task_service import task_service  # noqa: E402
+
+SKILL = "---\nname: release-notes\ndescription: Writes the weekly release notes\n---\n\n# release-notes\n\nStep one.\n"
+OWNER_WORK = "Always keep the weekly summary to five plain sentences, and send it every Friday morning."
+
+
+class ToolBrain(FakeBrain):
+    """Finishes three tool steps, then replies. `pending_reference_taint` and `turn_taint` are what a real brain has."""
+    pending_reference_taint = False
+
+    def __init__(self, marks=()):
+        self.turn_taint = types.SimpleNamespace(sources=list(marks))
+
+    async def events(self, prompt, stream=True):
+        FakeBrain.prompts.append(prompt)
+        for number in range(3):
+            yield runs.tool_started(f"t{number}", "Read", {"n": number})
+            yield runs.tool_finished(f"t{number}", True, "ok")
+        yield runs.text("Done. I wrote the summary.")
+        yield runs.result(True)
+
+
+class Case(RoutineCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.bid = self.bot["id"]
+        agent_service.remember(self.bid, "Preferences", "remote roles only")
+        value = bot_skills.install(self.bid, "release-notes", SKILL)
+        bot_skills.set_enabled(self.bid, "release-notes", True, expected_revision=value["storage_revision"],
+                               reviewed_sha256=value["sha256"])
+        agent_service._agents[self.bid]["memory_upkeep"] = True
+        self.addCleanup(capture.forget_bot, self.bid)
+        self.addCleanup(lambda: bot_skill_review.write_json(
+            bot_skills.state_path(self.bid, "review-state.json"), {"threads": {}}))
+
+    def brain(self, **kw):
+        patcher = patch.object(task_scheduler, "_task_brain", lambda task, **extra: ToolBrain(**kw))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def card(self, prompt=OWNER_WORK, **extra):
+        return task_service.create_task("Weekly summary", prompt, "card", status="ready", agent_id=self.bid, **extra)
+
+    async def run_card(self, **extra):
+        card = self.card(**extra)
+        await task_scheduler.dispatch_cards()
+        return card
+
+    def pending(self):
+        return capture.pending(self.bid)
+
+
+class BackgroundRunsReadWhatAChatReads(Case):
+    def assertResources(self, prompt):
+        self.assertIn(ctx.BACKGROUND_OPEN, prompt)
+        self.assertIn("Your notebook index", prompt)
+        self.assertIn("remote roles only", prompt)
+        self.assertIn("reviewed skill index", prompt)
+        self.assertIn("release-notes", prompt)
+        self.assertNotIn(ctx.CONTEXT_OPEN, prompt, "no person's message follows a background run")
+
+    async def test_a_routine_run_carries_the_notebook_and_skills(self):
+        task = self.routine("Watch")
+        self.make_due(task["id"])
+        await self.tick(task_id=task["id"])
+        prompt = FakeBrain.prompts[0]
+        self.assertResources(prompt)
+        self.assertLess(prompt.index("remote roles only"), prompt.index("Do the Watch."), "the work follows the resources")
+
+    async def test_a_card_run_carries_the_notebook_and_skills(self):
+        await self.run_card()
+        self.assertResources(FakeBrain.prompts[0])
+
+    async def test_a_goal_run_carries_the_notebook_and_skills(self):
+        goal = task_service.create_task("Daily sweep", "check the boards", "interval", interval_seconds=3600,
+                                        agent_id=self.bid)
+        await task_scheduler._run_task(task_service.get_task(goal["id"]))
+        self.assertResources(FakeBrain.prompts[0])
+
+    async def test_a_resumed_handoff_run_carries_them_too(self):
+        prompt = agent_service.run_prompt(agent_service.get(self.bid), "the teammate answered")
+        self.assertResources(prompt)
+        self.assertTrue(prompt.endswith("the teammate answered"))
+
+    async def test_the_notes_are_read_once_and_only_when_memory_is_on(self):
+        prompt = agent_service.run_prompt(agent_service.get(self.bid), "work")
+        self.assertEqual(prompt.count("remote roles only"), 1)
+        self.assertNotIn("<agent_notes>", prompt)
+        agent_service._agents[self.bid]["memory_enabled"] = False
+        off = agent_service.run_prompt(agent_service.get(self.bid), "work")
+        self.assertNotIn("remote roles only", off, "what a chat leaves out for this bot, a run leaves out")
+        self.assertIn("release-notes", off, "skills do not depend on the notebook switch")
+
+    async def test_a_run_keeps_to_the_budget_a_chat_keeps_to(self):
+        agent_service.write_memory(self.bid, "\n".join(f"- line {n} of the notebook" for n in range(400)) + "\n")
+        prompt = agent_service.run_prompt(agent_service.get(self.bid), "work")
+        self.assertIn("line 100 of the notebook", prompt)
+        self.assertNotIn("line 250 of the notebook", prompt)
+        self.assertIn("Showing the first", prompt)
+
+    async def test_no_recall_and_no_other_thread_statements(self):
+        scope = {"bot_id": self.bid, "owner": "local", "session_id": None}
+        with patch.object(agent_service, "recent_work", return_value="- elsewhere: a statement") as recent:
+            prepared = ctx.prepare(scope, "anything", kind="background")
+        recent.assert_not_called()
+        self.assertNotIn("a statement", prepared.context)
+
+    async def test_the_run_is_tainted_by_its_skills_as_a_chat_is(self):
+        brain = ToolBrain()
+        prompt = agent_service.run_prompt(agent_service.get(self.bid), "work")
+        self.assertEqual(prompt.taint, "bot skills")
+        await task_scheduler.complete(brain, prompt, {"id": "t1", "agent_id": self.bid}, "goal")
+        self.assertEqual(brain.pending_reference_taint, "bot skills")
+
+    async def test_an_outside_mark_the_caller_set_is_kept(self):
+        brain = ToolBrain()
+        brain.pending_reference_taint = "routine outside content"
+        prompt = agent_service.run_prompt(agent_service.get(self.bid), "work")
+        await task_scheduler.complete(brain, prompt, {"id": "t1", "agent_id": self.bid}, "goal")
+        self.assertEqual(brain.pending_reference_taint, "routine outside content")
+
+
+class BackgroundRunsFinishLikeAChatTurn(Case):
+    async def test_capture_is_handed_an_owner_written_untainted_card(self):
+        self.brain()
+        await self.run_card()
+        keys = [k for k in self.pending() if k.startswith(capture.RUN_PREFIX)]
+        self.assertEqual(len(keys), 1)
+        turn = self.pending()[keys[0]]["turns"][0]
+        self.assertIn("five plain sentences", turn["text"]["user"])
+        self.assertEqual(turn["text"]["reply"], "Done. I wrote the summary.")
+
+    async def test_capture_files_what_the_owner_said_and_marks_its_source(self):
+        self.brain()
+        await self.run_card()
+        reply = json.dumps({"items": [{"text": "Weekly summary is five plain sentences", "kind": "preference",
+                                       "evidence": "keep the weekly summary to five plain sentences",
+                                       "confidence": 0.9, "until": None, "about_user": False, "topic": None,
+                                       "aliases": []}]})
+
+        async def generate(bot_id, prompt, job):
+            return types.SimpleNamespace(text=reply, run_id="side-1")
+
+        with patch.object(bot_side_jobs, "generate", generate):
+            report = await capture.run_bot(self.bid, force=True)
+        self.assertEqual(report["saved"], 1, report)
+        notes = agent_service.read_memory(self.bid)
+        self.assertIn("Weekly summary is five plain sentences", notes)
+        self.assertIn("from a background run", notes)
+        self.assertEqual([k for k in self.pending() if k.startswith(capture.RUN_PREFIX)], [])
+
+    async def test_a_word_the_owner_never_said_is_still_refused(self):
+        self.brain()
+        await self.run_card()
+        reply = json.dumps({"items": [{"text": "Prefers a loud tone", "kind": "preference",
+                                       "evidence": "the person likes a loud tone", "confidence": 0.9, "until": None,
+                                       "about_user": False, "topic": None, "aliases": []}]})
+
+        async def generate(bot_id, prompt, job):
+            return types.SimpleNamespace(text=reply, run_id="side-1")
+
+        with patch.object(bot_side_jobs, "generate", generate):
+            report = await capture.run_bot(self.bid, force=True)
+        self.assertEqual(report["saved"], 0)
+        self.assertNotIn("loud tone", agent_service.read_memory(self.bid))
+
+    async def test_outside_content_never_reaches_capture(self):
+        for label, brain, extra in (("web page seen during the run", {"marks": ["web page"]}, {}),
+                                    ("a card that carries another conversation", {}, {"context": "pasted email text"})):
+            with self.subTest(label):
+                self.brain(**brain)
+                if extra:
+                    patcher = patch.object(ToolBrain, "pending_reference_taint", "context from another conversation")
+                    patcher.start()
+                    self.addCleanup(patcher.stop)
+                await self.run_card(**extra)
+                self.assertEqual(self.pending(), {}, label)
+
+    async def test_a_card_another_bot_handed_over_is_not_the_owners_words(self):
+        self.brain()
+        with patch("services.agent_handoff.delegated_by_bot", lambda card: True):
+            await self.run_card()
+        self.assertEqual(self.pending(), {})
+
+    async def test_nothing_is_noted_when_upkeep_or_memory_is_off_or_the_run_fails(self):
+        self.brain()
+        agent_service._agents[self.bid]["memory_upkeep"] = False
+        await self.run_card()
+        self.assertEqual(self.pending(), {}, "upkeep off")
+        agent_service._agents[self.bid]["memory_upkeep"] = True
+        agent_service._agents[self.bid]["memory_enabled"] = False
+        await self.run_card()
+        self.assertEqual(self.pending(), {}, "memory off")
+        agent_service._agents[self.bid]["memory_enabled"] = True
+        FakeBrain.script = [RuntimeError("model fell over")]
+        patch.object(task_scheduler, "_task_brain", lambda task, **kw: FakeBrain()).start()
+        self.addCleanup(patch.stopall)
+        await self.run_card()
+        self.assertEqual(self.pending(), {}, "a failed run is not noted")
+
+    async def test_a_routine_that_read_outside_findings_is_not_noted(self):
+        self.brain()
+        task = self.routine("Watch", continuity=True)
+        self.make_due(task["id"])
+        await self.tick(task_id=task["id"])
+        self.make_due(task["id"])
+        await self.tick(task_id=task["id"])  # the second run carries the fenced previous report
+        self.assertEqual(len(FakeBrain.prompts), 2)
+        self.assertIn("the previous report from this routine", FakeBrain.prompts[1])
+        runs_noted = [k for k in self.pending() if k.startswith(capture.RUN_PREFIX)]
+        self.assertLessEqual(len(runs_noted), 1, "only the first, untainted run can have been noted")
+
+    async def test_the_skill_counter_counts_a_runs_tool_steps_and_keeps_its_text(self):
+        self.brain()
+        await self.run_card()
+        row = bot_skill_review._state(self.bid)["threads"][ctx.BACKGROUND_THREAD]
+        self.assertEqual(row["count"], 3)
+        self.assertIn("five plain sentences", row["transcript"])
+        self.assertIn("assistant: Done. I wrote the summary.", row["transcript"])
+        await self.run_card()
+        self.assertEqual(bot_skill_review._state(self.bid)["threads"][ctx.BACKGROUND_THREAD]["count"], 6)
+
+    async def test_the_skill_counter_ignores_a_run_with_no_tools(self):
+        await self.run_card()   # the plain fake model uses no tools
+        self.assertNotIn(ctx.BACKGROUND_THREAD, bot_skill_review._state(self.bid)["threads"])
+
+    async def test_a_due_background_review_reads_the_kept_text(self):
+        self.brain()
+        bot_skill_review.set_settings(self.bid, steps=3)
+        await self.run_card()
+        self.assertIn(ctx.BACKGROUND_THREAD, bot_skill_review.due_threads({"bot_id": self.bid}))
+        seen = []
+
+        def generate_sync(loop, bot_id, prompt, job):
+            seen.append(prompt)
+            return '{"proposals": []}'
+
+        with patch.object(bot_side_jobs, "generate_sync", generate_sync):
+            await upkeep._review_job(self.bid, ctx.BACKGROUND_THREAD)
+        self.assertEqual(len(seen), 1)
+        self.assertIn("five plain sentences", seen[0])
+        self.assertEqual(bot_skill_review.saved_transcript({"bot_id": self.bid}, ctx.BACKGROUND_THREAD), "",
+                         "a finished review clears the kept text")
+
+    async def test_direct_notebook_edits_are_journaled_after_a_run(self):
+        calls = []
+
+        class Port(ctx.NotebookPort):
+            def begin_turn(self, bot_id, thread_id=None):
+                calls.append(("begin", bot_id))
+
+            def end_turn(self, bot_id, thread_id=None, run_id=None, status="done"):
+                calls.append(("end", bot_id, status))
+
+            def read(self, bot_id, path):
+                return None
+
+            def topics(self, bot_id):
+                return []
+
+        ctx.set_notebook(Port())
+        self.addCleanup(ctx.set_notebook, None)
+        self.brain()
+        await self.run_card()
+        self.assertEqual(calls, [("begin", self.bid), ("end", self.bid, "done")])
+
+
+class ThePromptSaysHowToWorkAndWhatMayBeDone(Case):
+    def block(self, mode, **options):
+        agent_service._agents[self.bid]["approval_mode"] = mode
+        return identity_block(agent_service.get(self.bid), "", **options)
+
+    async def test_the_method_is_in_the_identity_block_after_the_role(self):
+        agent_service._agents[self.bid]["role"] = "Watches job postings"
+        parts = [p["id"] for p in identity_parts(agent_service.get(self.bid), "")]
+        self.assertEqual(parts[:3], ["identity", "role", "method"])
+        text = self.block("full")
+        for phrase in ("understand the goal", "short plan", "check the result against what was asked",
+                       "done (what changed, and where)", "blocked (what you need, and from whom)",
+                       "needs input (one specific question)", "try another way before you stop"):
+            self.assertIn(phrase, text)
+        self.assertNotIn("—", text, "no em-dashes")
+
+    async def test_the_tool_rule_matches_the_approval_level(self):
+        rules = {mode: self.block(mode) for mode in ("ask", "edits", "auto", "full", "custom")}
+        self.assertEqual(len(set(rules.values())), 5, "every level reads differently")
+        self.assertIn("Ask level", rules["ask"])
+        self.assertIn("wait for the person's approval", rules["ask"])
+        self.assertIn("Edits level", rules["edits"])
+        self.assertIn("Running commands", rules["edits"])
+        self.assertIn("Auto level", rules["auto"])
+        self.assertIn("Full level", rules["full"])
+        self.assertIn("go ahead without asking", rules["full"])
+        self.assertIn("Custom level", rules["custom"])
+        for mode, text in rules.items():
+            self.assertNotIn("You run without asking permission for each action", text, mode)
+            self.assertNotIn("when in doubt, ask first", text, mode)
+
+    async def test_a_conversation_that_narrows_the_level_changes_the_sentence(self):
+        agent_service._agents[self.bid]["approval_mode"] = "full"
+        session = session_manager.create_session("Narrow")
+        self.addCleanup(session_manager.delete_session, session["id"])
+        session_manager.set_agent(session["id"], self.bid, "frozen")
+        session_manager.set_thread(session["id"], approval_mode="ask")
+        narrowed = identity_block(agent_service.get(self.bid), "", chat=True, session_id=session["id"])
+        self.assertIn("Ask level", narrowed)
+        self.assertIn("Full level", identity_block(agent_service.get(self.bid), "", chat=True))
+
+    async def test_a_background_run_names_the_level_the_gate_will_apply(self):
+        agent_service._agents[self.bid]["approval_mode"] = "ask"
+        self.assertIn("Ask level", agent_service.run_prompt(agent_service.get(self.bid), "work"))
+
+    async def test_the_swarm_sentence_is_gone_from_a_solo_bot(self):
+        for options in ({}, {"chat": True}):
+            text = self.block("full", **options)
+            self.assertNotIn("cannot save notes or contact the person", text)
+            self.assertNotIn("On this team you have only the team's tools", text)
+
+    async def test_a_swarm_teammate_is_told_only_what_is_true_for_it(self):
+        text = identity_block(agent_service.get(self.bid), "", team=True)
+        self.assertNotIn("cannot save notes or contact the person", text)
+        self.assertIn("Swarm company", text)
+        self.assertIn("report_blocker", text)
+        self.assertNotIn("How you work:", text, "its own tools set how its step ends")
+
+    async def test_content_studio_guidance_still_follows_the_standing_instructions(self):
+        with patch("services.content_studio.team.authoring_guidance", return_value="Studio workflow text."):
+            parts = [p["id"] for p in identity_parts(agent_service.get(self.bid), "")]
+        self.assertEqual(parts[-2:], ["studio_cast", "rules"])
+        self.assertLess(parts.index("method"), parts.index("studio_cast"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -847,7 +847,8 @@ class RunTests(AgentTestCase):
         prompt = FakeBrain.prompts[0]
         for part in ("You are Scout", "Watches job postings", "Be brief.", "remote roles only", "do Find postings"):
             self.assertIn(part, prompt)
-        self.assertIn("<agent_notes>", prompt, "notes are fenced as data")
+        self.assertIn("your own notebook", prompt, "notes are fenced as data")
+        self.assertNotIn("<agent_notes>", prompt, "the notes are read once, as the notebook, not twice")
 
     def test_a_turned_off_agent_neither_runs_cards_nor_goals(self):
         card = self.card()
@@ -1305,8 +1306,9 @@ class TopicAndRecallTests(AgentTestCase):
                 self.assertIn("hiring: Hiring process", prompt)
                 self.assertIn("other thread statement", prompt)
             else:
-                self.assertNotIn("hiring: Hiring process", prompt, kind)
                 self.assertNotIn("other thread statement", prompt, kind)
+                # An unattended run reads the topic list as part of its notebook, as a chat does (kind "background").
+                self.assertEqual("hiring: Hiring process" in prompt, kind in ("scheduled", "webhook"), kind)
 
     def test_linked_teammate_can_open_a_named_topic_without_automatic_recall(self):
         from core.swarm.tools import ToolService

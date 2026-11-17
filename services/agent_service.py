@@ -20,6 +20,7 @@ What this module owns:
   runs quiet unless they found something (Hermes cron's convention).
 """
 import copy
+import logging
 import os
 import re
 import shutil
@@ -35,6 +36,8 @@ from typing import Iterator, Optional
 from core.atomic_io import read_json, write_json_atomic
 from core.constants import DATA_DIR
 from services import bot_memory, bot_memory_entries, bot_memory_store, bot_record
+
+logger = logging.getLogger(__name__)
 
 # Overrides a test can point at its own files; otherwise each account has its own bots (Multi-Account
 # group 4): agents.json and agents/ in the account folder.
@@ -1062,14 +1065,32 @@ class AgentService:
             return False, f"{agent['name']} reached its {agent['daily_run_cap']} runs for today"
         return True, ""
 
-    def run_prompt(self, agent: dict, work: str, goal: Optional[dict] = None) -> str:
+    def run_prompt(self, agent: dict, work: str, goal: Optional[dict] = None,
+                   owner: Optional[str] = None) -> "BackgroundPrompt":
         """What one agent run is asked. Built fresh every run (a run is a new
-        conversation, so this never disturbs a cached chat prompt)."""
+        conversation, so this never disturbs a cached chat prompt). The bot
+        gets the same resources a chat turn gets (notebook, About you,
+        skills, logins; services/bot_turn_context.py, kind "background"),
+        and the returned text carries the run's scope so task_scheduler.complete
+        can finish the turn the way a chat does (memory capture, skill counter)."""
+        from core import task_scope
+        from core.auth import SINGLE_USER, owner_or_default
+        from services import bot_turn_context
         replies = [i for i in self.inbox(agent["id"], status=None) if i.get("answer")][:REPLIES_IN_PROMPT]
-        parts = [identity_block(agent, self.read_memory(agent["id"]))]
+        owner = owner or task_scope.current_owner(agent["id"]) or owner_or_default(None) or SINGLE_USER
+        scope = {"bot_id": agent["id"], "owner": owner, "session_id": None}
+        try:
+            prepared = bot_turn_context.prepare(scope, work, kind="background")
+        except Exception:
+            logger.exception("the resource context of a background run of %s could not be built", agent["id"])
+            prepared = bot_turn_context.Prepared()
+        # The notes are resource context now, read the way a chat reads them and left out when memory is off.
+        parts = [identity_block(agent, "")]
         if replies:
             parts.append("[What the person told you recently, newest first:]\n" + "\n".join(
                 f"- On \"{i['title']}\": {i['answer']}" for i in replies))
+        if prepared.context:
+            parts.append(prepared.context)
         if goal is not None:
             quiet = goal.get("report_when", "notable") != "always"
             parts.append(f"[This is your standing goal \"{goal['name']}\", checked on its schedule.]\n{work}")
@@ -1078,7 +1099,10 @@ class AgentService:
                             if quiet else "Always report what you found, even if it is little.]"))
         else:
             parts.append(work)
-        return "\n\n".join(parts)
+        prompt = BackgroundPrompt("\n\n".join(parts))
+        prompt.scope, prompt.work = scope, work
+        prompt.taint, prompt.taint_sources = prepared.taint, list(prepared.taint_sources)
+        return prompt
 
     def notify(self, item: dict, skip_channel: Optional[str] = None) -> None:
         """A new inbox item: the activity feed always, the agent's channel
@@ -1320,6 +1344,54 @@ class AgentService:
         return "\n".join(lines)
 
 
+class BackgroundPrompt(str):
+    """A background run's prompt, plus what finishing the run needs: its trusted scope (bot, owner), the bare work
+    it was given, and the taint its own resources carry (task_scheduler.complete reads these)."""
+    scope: Optional[dict] = None
+    work: str = ""
+    taint: str = ""
+    taint_sources: list = []
+
+
+WORKING_METHOD = (
+    "How you work: first understand the goal and what done looks like. For work with several steps, make a short "
+    "plan and follow it. Use your tools to find out and to do the work, and read what they return. If a step "
+    "fails, work out why and try another way before you stop. Before you finish, check the result against what "
+    "was asked. Then say plainly how it ended: done (what changed, and where), blocked (what you need, and from "
+    "whom), or needs input (one specific question). If your instructions give an exact reply for a case, such "
+    "as nothing new, use that reply exactly.")
+
+_APPROVAL_RULES = {
+    "ask": "You work at the Ask level. Reading goes ahead. Changes and commands wait for the person's approval, so "
+           "say what you want to do and why, and do not work around a refusal.",
+    "edits": "You work at the Edits level. Edits to your own folders go ahead. Running commands and any change "
+             "outside your folders wait for the person's approval, and a refusal stands.",
+    "auto": "You work at the Auto level. A reviewer lets safe steps go ahead, and anything it doubts waits for the "
+            "person's approval. Take care with anything that sends, deletes or spends.",
+    "full": "You work at the Full level. Authorized actions go ahead without asking, so take care with anything "
+            "that sends, deletes or spends, and report what you did.",
+    "custom": "You work at the Custom level. Only the exact commands the person approved go ahead, and everything "
+              "else waits for their approval.",
+}
+
+
+def approval_rule(agent: dict, session_id: Optional[str] = None) -> str:
+    """The sentence that tells a bot how much it may do without asking: the approval level in force for this
+    bot and conversation (core/bot_policy.py effective_policy), so the prompt says what the gate will do."""
+    mode = None
+    try:
+        from core import bot_policy
+        policy = bot_policy.effective_policy(agent["id"], session_id)
+        if policy.source != "missing":
+            mode = policy.mode
+    except Exception:
+        logger.exception("could not read the approval level of %s", agent.get("id"))
+    if mode is None:  # a bot that is not on the roster (a draft or a test fixture): its own record, as stored
+        stored = agent.get("approval_mode")
+        mode = stored if stored in _APPROVAL_RULES else "full"
+    return _APPROVAL_RULES[mode]
+
+
 def code_for(agent: Optional[dict], ident: str) -> str:
     initial = next((c for c in ((agent or {}).get("name") or "") if c.isalnum()), "A").upper()
     return f"[{initial if initial.isascii() else 'A'}-{ident[:6]}]"
@@ -1337,6 +1409,8 @@ def identity_parts(agent: dict, memory: str, chat: bool = False, team: bool = Fa
     parts = [{"id": "identity", "label": "Who it is", "sep": "", "text": first}]
     if agent.get("role"):
         parts.append({"id": "role", "label": "Its job", "sep": "\n", "text": f"Your role: {agent['role']}"})
+    if not team:
+        parts.append({"id": "method", "label": "How it works", "sep": "\n", "text": WORKING_METHOD})
     # Soul takes this one standing-instruction slot; old agents still see
     # their original instructions (Agents 2.0 unit 4-0, 2026-10-13).
     standing = agent.get("soul") or agent.get("instructions")
@@ -1348,13 +1422,11 @@ def identity_parts(agent: dict, memory: str, chat: bool = False, team: bool = Fa
         parts.append({"id": "studio_cast", "label": "Content Studio workflow", "sep": "\n",
                       "text": studio_guidance})
     if team:
-        rules = ("On this team you have only the team's tools: you cannot save notes or contact the person "
-                 "directly. Your reviewer's notes are kept for you, and report_blocker is how you ask for "
-                 "something only the person can give.]")
+        rules = ("In this Swarm company you work only with the company's tools. Use report_blocker to ask for "
+                 "something only the person can give. Your reviewer's notes are kept for you.]")
     else:
         rules = ("Use agent_remember to keep anything you will need on later runs; use agent_ask when you "
-                 "need a decision from the person. You run without asking permission for each action, so "
-                 "take care with anything that sends, deletes or spends: when in doubt, ask first.]")
+                 "need a decision from the person. " + approval_rule(agent, session_id) + "]")
     parts.append({"id": "rules", "label": "Tool rules", "sep": "\n", "text": rules})
     # Expiry affects every prompt surface, never the hand-edited file
     # itself; malformed expiry stays permanent (Agents 2.0, 2026-10-13).
