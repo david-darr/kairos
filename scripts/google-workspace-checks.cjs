@@ -67,7 +67,9 @@ module.exports = async ({ js: rendererJs, waitFor, capture, navigate, overflow, 
     assert.ok(accountButtons.includes('Add another Google account') && accountButtons.includes('Disconnect'), label + ' account actions: ' + accountButtons);
     assert.ok(!accountButtons.includes('Reconnect to send email'), label + ' sending account needs no reconnect');
   }
-  assert.ok(await js("document.querySelector('.google-account-line').textContent.includes('Can send email')"));
+  // The line reads "Email: can read, write, send" since the Read/Write/Send switches (2026-11-16).
+  const emailLine = await js("document.querySelector('.google-account-line .meta').textContent");
+  assert.match(emailLine, /^Email: can .*\bsend\b/, label + ' sending account says it can send: ' + emailLine);
   const chooseAccount = async (id, email) => {
     if (phone) {
       if (!await js("!!document.querySelector('.drive-account-sheet')")) await js("document.querySelector('.drive-account-copy').click()");

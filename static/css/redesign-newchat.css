@@ -237,5 +237,11 @@
 }
 @keyframes nc-fade-in { from { opacity: 0; } }
 
-/* -- The phone: one column, below the launch composer ---------------------------- */
+/* -- The phone: one column, scrolling above the pinned launch composer (2026-11-18, David) -- */
 .kairos-redesign .ms-launch .nc-cards { width: 100%; margin-top: 20px; padding-bottom: 24px; }
+@media (max-width: 768px) {
+  .kairos-redesign[data-view=mobileLaunch] .ms-shell:not(.ms-live-chat) .ms-launch:has(.nc-cards:not([hidden])) { overflow-y: auto; overscroll-behavior: contain; }
+  .kairos-redesign[data-view=mobileLaunch] .ms-shell:not(.ms-live-chat) .ms-launch .nc-cards { order: 1; flex-shrink: 0; }
+  .kairos-redesign[data-view=mobileLaunch] .ms-shell:not(.ms-live-chat) .ms-launch:has(.nc-cards:not([hidden])) .ms-launch-bottom { order: 2; position: sticky; bottom: 0; z-index: 2; flex-shrink: 0; }
+  .kairos-redesign[data-view=mobileLaunch] .ms-shell:not(.ms-live-chat) .ms-launch:has(.nc-cards:not([hidden])) .ms-intro { flex-shrink: 0; }
+}

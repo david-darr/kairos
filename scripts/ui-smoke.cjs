@@ -129,7 +129,11 @@ const server = http.createServer(async (req, res) => {
     const file = req.method === 'GET' && media(url);
     if (file) { res.setHeader('Content-Type', file.type); res.end(file.base64 ? Buffer.from(file.base64, 'base64') : file.body); return; }
     res.setHeader("Content-Type", "application/json");
-    if (unavailable && url.pathname === "/api/system/status") { res.writeHead(503); res.end('{"detail":"Unavailable"}'); return; }
+    // Home's Model usage card reads /api/models/quotas (2026-11-17), so "unavailable" fails it too.
+    if (unavailable && (url.pathname === "/api/system/status" || url.pathname === "/api/models/quotas")) { res.writeHead(503); res.end('{"detail":"Unavailable"}'); return; }
+    // Settings > Connections (2026-11-17) reads the Bots half too. Outside the Bots lanes that half is down, as the full run means
+    // it to be (settings-integrations-checks.cjs, shared = false): answer as a backend that is down, not as a missing fixture.
+    if (!demoState.botsLive && req.method === 'GET' && ['/api/bots/connections', '/api/bots/mcp'].includes(url.pathname)) { res.writeHead(503); res.end('{"detail":"Unavailable"}'); return; }
     if (demoState.homeCardsUnavailable && url.pathname === '/api/home/tab-cards') { res.writeHead(503); res.end('{"detail":"Unavailable"}'); return; }
     if (req.method !== "GET") {
       let body = ""; for await (const chunk of req) body += chunk;
@@ -1502,7 +1506,8 @@ app.whenReady().then(async () => {
           await navigate('agents');
           await waitFor("document.getElementById('view-content').dataset.view === 'botsHome' && document.querySelectorAll('.bots-bot-card[data-agent-id]').length >= 2");
           assert.ok(await js("['a1', 'a2'].every(id => !!document.querySelector('.bots-bot-card[data-agent-id=' + id + '] .agent-dot-avatar'))"), label + ' roster faces use the face component');
-          assert.ok(await js("!!document.querySelector('.bots-home-actions .bots-btn.primary') && !!document.querySelector('.bots-new-card')"), label + ' creation entry points are on the roster');
+          // Bots round 2 (2026-11-17) dropped the header's New bot button: the Make a bot card and Ready-made bots create.
+          assert.ok(await js("!!document.querySelector('.bots-new-card') && [...document.querySelectorAll('.bots-home-actions .bots-btn')].some(b => b.textContent.includes('Ready-made bots'))"), label + ' creation entry points are on the roster');
           await js("import('/static/js/botsAttentionHost.js').then(m => { (m.attentionHost() || m.mountAttentionHost({ pollMs: 600000 })); return m.openAttention('inbox', {}); })");
           await waitFor("!!document.querySelector('.bots-attn:not([hidden]) .bots-attn-row[data-id=\"item:i1\"]')");
           assert.ok(await js("document.querySelector('.bots-attn').textContent.includes('Which area should I focus on?')"), label + ' a question is waiting for an answer');
@@ -2278,7 +2283,8 @@ app.whenReady().then(async () => {
     assert.deepEqual(await overflow(), [], "terminal style overflow");
     await capture("desktop-conversation-terminal");
     await js("import('/static/js/appearance.js').then((m) => m.updateAppearance({ chatStyle: 'standard' }))");
-    assert.notEqual(await js("getComputedStyle(document.querySelector('#chat-messages .msg.user .msg-body')).backgroundColor"), 'rgba(0, 0, 0, 0)', "Standard style keeps the bubble");
+    // The user's bubble is the gold gradient since 2026-11-17, so it is a background image, not a colour.
+    assert.ok(await js("(() => { const s = getComputedStyle(document.querySelector('#chat-messages .msg.user .msg-body')); return s.backgroundImage !== 'none' || s.backgroundColor !== 'rgba(0, 0, 0, 0)'; })()"), "Standard style keeps the bubble");
     // -- Side-by-side chats (2026-09-25): open, drag and drop, swap, close.
     const mainId = await js("document.querySelector('.session-item.active')?.dataset.sessionId");
     const sideId = () => js("document.querySelector('.side-chat')?.dataset.sessionId || null");
@@ -2506,7 +2512,8 @@ app.whenReady().then(async () => {
     // Desktop redesign: the groups and order show in All tabs (#rd-all-tabs); #nav is the pinned strip.
     const navOrder = () => js("[...document.querySelectorAll('#rd-all-tabs .nav-item[data-tab]')].map(n => n.dataset.tab)");
     assert.deepEqual(await js("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab)"), ['notes', 'library', 'calendar', 'email', 'tasks'], 'The default pinned strip (Bots has its own row, 2026-11-17)');
-    assert.deepEqual(await js("[...document.querySelectorAll('#rd-primary .nav-item')].map(n => n.getAttribute('aria-label'))"), ['Home', 'Chats'], 'Start rows: Home, then Chats (a member without Bots; New chat left the group, 2026-11-17)');
+    // Home, Chats, then Bots for this admin (its label carries the waiting count); New chat left the group on 2026-11-17.
+    assert.deepEqual(await js("[...document.querySelectorAll('#rd-primary .nav-item')].map(n => n.getAttribute('aria-label').replace(/,.*$/, ''))"), ['Home', 'Chats', 'Bots'], 'Start rows: Home, Chats, Bots');
     assert.ok(await js("(() => { const row = document.querySelector('#sidebar > #rd-search-row'); const s = row?.querySelector('#rd-search'); const f = document.querySelector('#sidebar-footer'); return !!s && row.nextElementSibling === f && s.getAttribute('aria-label') === 'Search' && row.contains(document.querySelector('#sidebar-toggle')) && row.getBoundingClientRect().bottom <= f.getBoundingClientRect().top + 1; })()"), 'Search, with the collapse button beside it, sits just above the line over All tabs');
     assert.ok(await js("[...document.querySelectorAll('#sidebar kbd')].every(k => !k.getClientRects().length) && getComputedStyle(document.querySelector('#rd-jump')).display === 'none' && !/Ctrl|⌘/.test(document.querySelector('#sidebar').innerText)"), 'No shortcut text shows in the desktop sidebar');
     assert.deepEqual((await navOrder()).slice(0, 3), ["home", "chat", "notes"], "Chats follows Home (Agents is the Bots mode now)");
@@ -2610,7 +2617,7 @@ app.whenReady().then(async () => {
     // Desktop redesign: + / model pill / permission pill on the left, the square send on the right.
     assert.deepEqual(await js("[...document.querySelector('.chat-input-left').children].filter(n => n.getClientRects().length).slice(0, 3).map(n => n.matches('.overflow-wrapper:has(#overflow-plus-btn)') ? 'plus' : n.matches('.chat-header-model') ? 'model' : n.matches('.chat-permission-wrap') ? 'permission' : n.className)"), ['plus', 'model', 'permission'], 'The prompt reads + / model / permissions');
     assert.ok(await js("Math.abs(document.querySelector('.chat-header-model').getBoundingClientRect().height - document.querySelector('#chat-permission-pill').getBoundingClientRect().height) <= 2"), 'Model and permission pills are level');
-    assert.ok(await js("(() => { const r = document.querySelector('#chat-send').getBoundingClientRect(); const radius = parseFloat(getComputedStyle(document.querySelector('#chat-send')).borderTopLeftRadius); return Math.abs(r.width - r.height) <= 1 && radius > 0 && radius <= r.width / 3; })()"), 'Send is a rounded square (the reference prompt card)');
+    assert.ok(await js("(() => { const r = document.querySelector('#chat-send').getBoundingClientRect(); const radius = parseFloat(getComputedStyle(document.querySelector('#chat-send')).borderTopLeftRadius); return Math.abs(r.width - r.height) <= 1 && radius >= r.width / 2 - 0.5; })()"), 'Send is a round button (since 2026-11-17; it was a rounded square)');
     assert.equal(await js("document.querySelector('#chat-input').placeholder"), 'Ask, build, or describe a change…', 'The prompt text');
     assert.equal(await js("getComputedStyle(document.querySelector('#chat-mic')).display"), 'none', 'No mic on the desktop prompt; Dictate is in the + menu');
     assert.equal(await js("getComputedStyle(document.querySelector('#model-picker-label')).whiteSpace"), 'nowrap', 'Model label is one line');
@@ -2692,7 +2699,9 @@ app.whenReady().then(async () => {
     win.setContentSize(1440, 900);
     await js("document.documentElement.classList.add('electron-shell')");
     await navigate("chat");
-    assert.ok(await js("(() => { const b = document.getElementById('titlebar').getBoundingClientRect(); return b.top === 0 && b.height === 36 && b.width === innerWidth; })()"), "Title bar spans the window");
+    // Since round 2 (2026-11-17) the bar starts where the sidebar panel ends, so the panel can reach up into its strip.
+    const titleBox = await js("(() => { const b = document.getElementById('titlebar').getBoundingClientRect(), s = document.getElementById('sidebar').getBoundingClientRect(); return { top: b.top, height: b.height, left: Math.round(b.left), right: Math.round(b.right), w: innerWidth, side: Math.round(s.right) }; })()");
+    assert.ok(titleBox.top === 0 && titleBox.height === 36 && titleBox.right === titleBox.w && titleBox.left > 0 && Math.abs(titleBox.left - titleBox.side) <= 16, "Title bar runs from the sidebar to the window's edge " + JSON.stringify(titleBox));
     assert.equal(await js("document.getElementById('titlebar-tab').textContent"), "Chats", "Title bar names the tab");
     assert.ok(await js("!!document.querySelector('#titlebar-brand .brand-wordmark')"), "Title bar carries the wordmark");
     assert.ok(await js("document.getElementById('app').getBoundingClientRect().top === 36"), "The app starts below the bar");
@@ -2866,7 +2875,7 @@ app.whenReady().then(async () => {
       const inDemo = (code) => js("(() => { const d = document.getElementById('demo-frame').contentDocument; return " + code + "; })()");
       const waitDemo = async (code, what) => {
         for (let i = 0; i < 200; i++) { try { if (await inDemo(code)) return; } catch (_) { /* the frame is between pages */ } await delay(100); }
-        const seen = await js("(() => { const f = document.getElementById('demo-frame'); const d = f.contentDocument; return JSON.stringify({ src: f.src, url: d && d.location.href, ready: d && d.readyState, nav: d && d.querySelectorAll('.nav-item').length, body: d && d.body && d.body.innerHTML.slice(0, 200) }); })()").catch((e) => String(e));
+        const seen = await js("(() => { const f = document.getElementById('demo-frame'); const d = f.contentDocument; return JSON.stringify({ src: f.src, url: d && d.location.href, ready: d && d.readyState, nav: d && d.querySelectorAll('.nav-item').length, w: innerWidth, view: d && d.getElementById('view-content')?.dataset.view, empty: d && d.querySelector('#view-content .empty-state[role=status]')?.textContent, body: d && d.body && d.body.innerHTML.slice(0, 200) }); })()").catch((e) => String(e));
         throw new Error("Demo timed out: " + what + " " + seen);
       };
       await js("document.getElementById('demo').scrollIntoView({block:'center',behavior:'instant'})");
@@ -2877,8 +2886,8 @@ app.whenReady().then(async () => {
       // Bots is its own app mode, not a Kairos nav item, so the demo walk has no Agents entry (rebuilt demo, 2026-10-29).
       for (const tab of ["chat", "notes", "library", "calendar", "email", "tasks", "tool-store", "cookbook", "school", "home"]) {
         await inDemo("d.querySelector('.nav-item[data-tab=" + tab + "]').click()");
-        // On a phone the Chat tab is the mobile launch page, owned by Chats.
-        const shown = label === "mobile" && tab === "chat" ? "mobileLaunch" : tab;
+        // On a phone the Chat tab is the mobile launch page, owned by Chats, and so is Home (it is New chat; app.js).
+        const shown = label === "mobile" && (tab === "chat" || tab === "home") ? "mobileLaunch" : tab;
         await waitDemo("d.getElementById('view-content')?.dataset.view === '" + shown + "' && !d.querySelector('#view-content .empty-state[role=status]')", tab + " opens in the demo");
         assert.ok(await inDemo("!d.getElementById('view-content').textContent.includes(\"couldn't load\")"), label + " demo " + tab + " renders");
       }

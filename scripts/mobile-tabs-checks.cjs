@@ -45,22 +45,25 @@ async function run(ctx) {
   const menuShown = async () => { await frames(); await waitFor("!document.querySelector('.ms-menu-btn').hidden && !!document.querySelector('.ms-menu-btn').getClientRects().length"); };
   const menuGone = async () => { await frames(); await waitFor("document.querySelector('.ms-menu-btn').hidden"); };
   const noAvatar = () => js("!document.getElementById('mobile-menu-btn') && !document.querySelector('.ms-avatar, .menu-stroke, .ms-tabbar')");
-  const checkChrome = async (tab, current = 'more', menu = true) => {
+  const checkChrome = async (tab, current = 'more', menu = true, frosted = true) => {
     ok(await noAvatar(), tab + ' has no avatar, hamburger or tab bar');
     if (menu) await menuShown(); else await menuGone();
     eq(await navCurrent(), current, tab + ' marks ' + current + ' in the sidebar');
     ok(await js("document.getElementById('view-content').getBoundingClientRect().left === 0"), tab + ' page keeps the full width');
-    const frost = await js("(() => { const n = document.querySelector('.ms-global-frost'); const i = n.querySelector('i'); const s = getComputedStyle(i); return { top: n.getBoundingClientRect().top, bg: s.backgroundColor, blur: parseFloat((s.backdropFilter.match(/blur[(]([0-9.]+)px/) || [])[1]), mask: s.maskImage.includes('linear-gradient'), shown: getComputedStyle(n).visibility !== 'hidden' }; })()");
-    ok(frost.top === 0 && frost.shown && frost.mask && frost.blur <= 8 && /rgba\(0, 0, 0, 0\)|transparent/.test(frost.bg), tab + ' frost starts at y=0 as a light, masked, untinted blur: ' + JSON.stringify(frost));
-    // 2026-10-21 (David, on device): the frost covers only the status bar area (safe area + a short fade), and the older tinted strip is gone.
-    const band = await js("(() => { const n = document.querySelector('.ms-global-frost'); const probe = document.createElement('div'); probe.style.cssText = 'position:fixed;top:0;height:var(--mobile-safe-top, env(safe-area-inset-top, 0px))'; document.body.append(probe); const safe = probe.getBoundingClientRect().height; probe.remove(); return { height: n.getBoundingClientRect().height, safe, blur: parseFloat((getComputedStyle(n.querySelector('i')).backdropFilter.match(/blur[(]([0-9.]+)px/) || [])[1]), strip: getComputedStyle(document.documentElement, '::after').display }; })()");
-    ok(band.height <= band.safe + 0.5 && band.blur <= 1 && band.strip === 'none', tab + ' frost ends at the bottom of the status bar area, light, with no tinted strip: ' + JSON.stringify(band));
+    // Home on a phone is the Chats launch page (2026-11-17), which hides the global frost and draws its own (mobile-shell checks).
+    if (frosted) {
+      const frost = await js("(() => { const n = document.querySelector('.ms-global-frost'); const i = n.querySelector('i'); const s = getComputedStyle(i); return { top: n.getBoundingClientRect().top, bg: s.backgroundColor, blur: parseFloat((s.backdropFilter.match(/blur[(]([0-9.]+)px/) || [])[1]), mask: s.maskImage.includes('linear-gradient'), shown: getComputedStyle(n).visibility !== 'hidden' }; })()");
+      ok(frost.top === 0 && frost.shown && frost.mask && frost.blur <= 8 && /rgba\(0, 0, 0, 0\)|transparent/.test(frost.bg), tab + ' frost starts at y=0 as a light, masked, untinted blur: ' + JSON.stringify(frost));
+      // 2026-10-21 (David, on device): the frost covers only the status bar area (safe area + a short fade), and the older tinted strip is gone.
+      const band = await js("(() => { const n = document.querySelector('.ms-global-frost'); const probe = document.createElement('div'); probe.style.cssText = 'position:fixed;top:0;height:var(--mobile-safe-top, env(safe-area-inset-top, 0px))'; document.body.append(probe); const safe = probe.getBoundingClientRect().height; probe.remove(); return { height: n.getBoundingClientRect().height, safe, blur: parseFloat((getComputedStyle(n.querySelector('i')).backdropFilter.match(/blur[(]([0-9.]+)px/) || [])[1]), strip: getComputedStyle(document.documentElement, '::after').display }; })()");
+      ok(band.height <= band.safe + 0.5 && band.blur <= 1 && band.strip === 'none', tab + ' frost ends at the bottom of the status bar area, light, with no tinted strip: ' + JSON.stringify(band));
+    }
     // The menu button covers nothing in the page header.
     if (menu) ok(await js("(() => { const a = document.querySelector('.ms-menu-btn').getBoundingClientRect(); return [...document.querySelectorAll('#view-content > header, #view-content .view-header, #view-content .settings-titlebar, #view-content .bots-home')].flatMap(h => [...h.querySelectorAll('h1, h2, h3, button, input')]).filter(n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden').every(n => { const r = n.getBoundingClientRect(); return r.right <= a.left || r.left >= a.right || r.bottom <= a.top || r.top >= a.bottom; }); })()"), tab + ' header controls sit clear of the menu button');
   };
   // Agents became the Bots mode (2026-10-29): its roster is the sidebar's Bots row.
   for (const [tab, current] of [['home', 'home'], ['tool-store', 'more'], ['school', 'more'], ['botsHome', 'bots']]) {
-    await navigate(tab); await delay(500); await checkChrome(tab, current);
+    await navigate(tab); await delay(500); await checkChrome(tab, current, true, tab !== 'home');
   }
   await navigate('home'); await waitFor("document.documentElement.dataset.appMode === 'kairos'");
   const centeredComposer = async (selector, expanded = false) => {
@@ -689,14 +692,9 @@ async function run(ctx) {
       const tops = [...v.querySelectorAll('*')].filter(n => n.getClientRects().length && !title?.contains(n) && !n.closest('.settings-titlebar, .ms-header, .ms-background, .hm-heading') && !headerButtons.some(b => b.contains(n)) && getComputedStyle(n).position !== 'fixed' && getComputedStyle(n).visibility !== 'hidden' && n.getBoundingClientRect().height > 0 && (!n.children.length || n.matches('button, input, textarea, select, img, canvas, .tool-store-top, .dashboard-hero')))
         .map(n => ({ t: n.getBoundingClientRect().top, n: (n.className || n.tagName) + ' ' + n.textContent.trim().slice(0, 16) }));
       const first = tops.sort((a, b) => a.t - b.t)[0];
-      const greeting = document.querySelector('#view-content .hm-heading');
-      return { row, greeting: greeting && box(greeting), title: title && box(forgeTitle ? title.parentElement : title), indent: !forgeTitle && !!title?.classList.contains('ms-menu-indent'), text: title && title.textContent.trim(), first, width: innerWidth, buttons, align: style?.textAlign, italic: style?.fontStyle, family: style?.fontFamily };
+      return { row, title: title && box(forgeTitle ? title.parentElement : title), indent: !forgeTitle && !!title?.classList.contains('ms-menu-indent'), text: title && title.textContent.trim(), first, width: innerWidth, buttons, align: style?.textAlign, italic: style?.fontStyle, family: style?.fontFamily };
     })()`);
-    // Home's independently redesigned hero has no shell title; keep checking
-    // its first-content clearance without treating a section heading as one.
-    if (!label.endsWith(': home')) ok(r.title && r.text, `${label}: the page title is present`);
-    // 2026-11-03 (David): Home's greeting starts in the top row, where the other tabs' titles sit.
-    else ok(r.greeting && r.greeting.t >= r.row.t - 1 && r.greeting.t <= r.row.t + 16, `${label}: the greeting starts on the top row: ${JSON.stringify({ greeting: r.greeting, row: r.row })}`);
+    ok(r.title && r.text, `${label}: the page title is present`);
     if (r.title) {
       ok(Math.abs((r.title.t + r.title.b) / 2 - (r.row.t + r.row.b) / 2) <= 1 && Math.abs(r.title.l - (r.row.l + (r.indent ? 52 : 0))) <= 1 && r.title.r <= r.row.r + 1 && r.align === 'left' && r.italic === 'italic' && /serif/i.test(r.family),
         `${label}: the serif italic title leads the top row on the left (beside the menu button on a top-level page): ${JSON.stringify(r)}`);
@@ -766,8 +764,9 @@ async function run(ctx) {
     await shot('fold-' + w + 'x' + screen + (nudge ? '-iphone-' : '-other-') + 'forge-changes');
     await js("document.querySelector('dialog.ms-sheet[open] .ms-sheet-header button').click()"); await waitFor("!document.querySelector('dialog.ms-sheet[open]')");
     if (!nudge) continue;
-    // Titles and first content on every tab, Settings and one of its pages included.
-    for (const tab of ['home', 'notes', 'library', 'calendar', 'email', 'tasks', 'cookbook', 'school', 'tool-store', 'forgeHome']) {
+    // Titles and first content on every tab, Settings and one of its pages included. Home is the launch page on a phone
+    // (2026-11-17: no greeting, no hero), and its header is checked above by chat-header-checks.
+    for (const tab of ['notes', 'library', 'calendar', 'email', 'tasks', 'cookbook', 'school', 'tool-store', 'forgeHome']) {
       await navigate(tab); await delay(500); await titleRow(`${name}: ${tab}`, top + nudge + (['notes', 'library', 'calendar', 'email', 'tasks', 'cookbook', 'school', 'tool-store', 'forgeHome'].includes(tab) ? 18 : 6));
       ok(await noAvatar(), `${name}: ${tab} has no avatar`);
       if (tab === 'forgeHome') {

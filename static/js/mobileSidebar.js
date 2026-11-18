@@ -45,7 +45,11 @@ const ROWS = [
   { id: 'chats', label: 'Chats', open: () => {
     // Already on the chat workspace: Chats shows the list of chats.
     if (mode() === 'kairos' && document.querySelector('.ms-live-chat')) go('chat', { mobilePage: 1 });
-    else if (mode() === 'kairos' && document.documentElement.dataset.view === 'mobileLaunch' && document.getElementById('ms-tab-1')?.isConnected) document.getElementById('ms-tab-1').click();
+    else if (mode() === 'kairos' && document.documentElement.dataset.view === 'mobileLaunch' && document.getElementById('ms-tab-1')?.isConnected) {
+      // Home is this same launch page on a phone: switching in place from Home must mark Chats, not Home.
+      document.documentElement.removeAttribute('data-home');
+      document.getElementById('ms-tab-1').click();
+    }
     else go('chat', { mobilePage: chatPage() });
   } },
   { id: 'forge', label: 'Forge', admin: true, open: () => go('forgeHome') },

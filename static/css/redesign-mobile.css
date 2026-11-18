@@ -25,7 +25,8 @@
   .kairos-redesign #chat-progress-host,
   .kairos-redesign #rd-needs { display: none !important; }
   .kairos-redesign #view-content.ms-home { padding: 0; overflow-x: hidden; }
-  .kairos-redesign .ms-home .dashboard-content { width: 100%; max-width: none; gap: 0; flex: 1; min-height: 0; }
+  /* A column, so the shell inside fills the screen and no taller (this came from the old Home sheet, removed 2026-11-17). */
+  .kairos-redesign .ms-home .dashboard-content { display: flex; flex-direction: column; width: 100%; max-width: none; gap: 0; flex: 1; min-height: 0; }
   .kairos-redesign .ms-home .dashboard-content > :not(.ms-shell) { display: none; }
   .kairos-redesign .ms-home .dashboard-hero { min-height: 0; padding: 16px; }
   .kairos-redesign .ms-shell {

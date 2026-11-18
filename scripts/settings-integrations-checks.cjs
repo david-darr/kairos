@@ -19,7 +19,11 @@ async function seedSharedServers({ js, demoState }) {
 }
 
 async function run({ js, waitFor, capture, overflow, label = 'desktop', shared = false }) {
-  await js("import('/static/js/views/settings.js').then(m => m.openSettingsWindow('connections'))");
+  // Run alone, it opens Settings itself. Inside the full ui-smoke, Connections is already open (on the phone, as the full-screen page):
+  // opening the desktop window over it would leave the phone page's top bar orphaned for every check after this one.
+  if (!await js("!!document.querySelector('.set-page[data-page=connections]')")) {
+    await js("import('/static/js/views/settings.js').then(m => m.openSettingsWindow('connections'))");
+  }
   await waitFor("!!document.querySelector('.mcp-catalog')");
   await waitFor(shared ? "!!document.querySelector('[data-server=Notion]')" : "!!document.querySelector('[data-integration=Notion]')");
   await js("document.querySelector('.mcp-catalog').open = true");
