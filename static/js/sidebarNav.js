@@ -1,15 +1,17 @@
 // The desktop sidebar (desktop redesign, 2026-10-28; round 2, 2026-11-17: the mock's Personal sidebar, as a
-// glass panel). Expanded: Home, Bots, New chat and Chat history in one group with ONE selection capsule that slides
+// glass panel). Expanded: Home, Chats and Bots in one group with ONE selection capsule that slides
 // between rows on the snappy spring, the pinned grid with Edit (edit mode: tiles wiggle, a - unpins, a tile can
 // be dragged to reorder), then the running and today's chats. The footer holds Search with the collapse button
 // beside it, then All tabs, which lists every shown tab by its Settings > Layout group and, last, the apps
 // (Forge and Browse, with their marks). Collapsed, the same items are a 64 px icon rail (redesign-sidebar.css).
-// Bots has its own row in that group (2026-11-17). Phones keep their own drawer; Forge, Bots and Browse keep their own nav and get only the Search row. Every tab
+// Bots has its own row in that group (2026-11-17). New chat left the group and Chat history became Chats, above Bots (David,
+// 2026-11-17): Home is the New chat screen now, so it starts a fresh chat itself. Any other tab can join that group
+// under Bots (layout.js `top`): right-click a tab, or drag a pin up in Edit. Phones keep their own drawer; Forge, Bots and Browse keep their own nav and get only the Search row. Every tab
 // button stays a `.nav-item[data-tab]`, so app.js marks the open tab the same way as before.
 import { api, el, toast } from './api.js';
 import { ICONS } from './icons.js';
 import * as chatStream from './chatStream.js';
-import { getLayout, setPinned } from './layout.js';
+import { getLayout, setPinned, setTop, FIXED_TOP, MAX_TOP } from './layout.js';
 import { appMark, APPS } from './appMarks.js';
 
 let cleanup = () => {};
@@ -86,7 +88,7 @@ const MINUS = '<svg viewBox="0 0 24 24" width="10" height="10" fill="none" strok
  * @param {() => void} o.openHistory
  * @param {() => void} o.editPins        opens Settings > Layout
  */
-export function renderDesktopNav({ nav, items, groups, pinned, apps = [], openApp = () => {}, switchTab, openSearch, openHistory, editPins }) {
+export function renderDesktopNav({ nav, items, groups, pinned, top = [], apps = [], openApp = () => {}, switchTab, openSearch, openHistory, editPins }) {
   // A rebuild (layout change, resize across the desktop width) keeps keyboard focus on the same tab.
   const focusedTab = document.activeElement?.closest?.('#sidebar .nav-item[data-tab]')?.dataset.tab;
   const focusedEdit = document.activeElement?.classList?.contains('rd-pins-edit') || focusEditNext;
@@ -94,39 +96,56 @@ export function renderDesktopNav({ nav, items, groups, pinned, apps = [], openAp
   cleanup();
   const sidebar = document.getElementById('sidebar');
   const go = id => () => switchTab(id);
-  const newChat = () => {
-    // On Chats already, start fresh the way its own New chat does.
-    const own = document.querySelector('#chat-sessions .chat-new-btn');
-    if (own && document.documentElement.dataset.view === 'chat') own.click(); else switchTab('chat');
-  };
   const home = items.get('home');
-  const history = actionButton(ICONS.chats, 'Chat history', 'rd-history-trigger', openHistory);
+  const history = actionButton(ICONS.chats, 'Chats', 'rd-history-trigger', openHistory);
   history.setAttribute('aria-haspopup', 'dialog'); history.setAttribute('aria-expanded', 'false');
   const cap = el('span', { class: 'rd-nav-cap', 'aria-hidden': 'true' });
-  const fresh = actionButton(ICONS.plus, 'New chat', 'rd-new-chat', newChat);
   const bots = items.get('botsHome');
   // Bots is a mode of Kairos, so its row opens Bots home like any tab and carries the needs-you count (app.js).
-  const primary = el('div', { id: 'rd-primary', class: 'rd-primary', role: 'group', 'aria-label': 'Main actions' }, [cap, tabButton(home, go('home')), ...(bots ? [tabButton(bots, go('botsHome'), 'rd-bots-row')] : []), fresh, history]);
+  // Any other tab can join them under Bots (layout.js `top`). Each sits in a cell, so Edit mode can give it a minus.
+  top = top.filter(id => items.has(id));
+  const topCells = top.map(id => {
+    const row = tabButton(items.get(id), event => { if (editingPins) { event.preventDefault(); return; } switchTab(id); }, 'rd-top-row');
+    return el('div', { class: 'rd-top-cell', 'data-top': id }, [row]);
+  });
+  const primary = el('div', { id: 'rd-primary', class: 'rd-primary', role: 'group', 'aria-label': 'Main actions' }, [cap, tabButton(home, go('home')), history, ...(bots ? [tabButton(bots, go('botsHome'), 'rd-bots-row')] : []), ...topCells]);
+  // Right-click any tab (a top row, a pin, an All tabs tile) to move it to the top or back, or pin or unpin it.
+  const tabMenu = (id, anchor) => {
+    if (FIXED_TOP.includes(id) || !items.has(id)) return;
+    const saved = getLayout(), up = saved.top.includes(id), pin = saved.pinned.includes(id);
+    import('./botsUi.js').then(({ openMenu }) => openMenu(anchor, [
+      up ? { label: 'Remove from top', iconName: 'pin', onSelect: () => setTop(saved.top.filter(t => t !== id)) }
+        : { label: 'Move to top', iconName: 'pin', disabled: saved.top.length >= MAX_TOP, meta: saved.top.length >= MAX_TOP ? `Up to ${MAX_TOP}` : '',
+          onSelect: () => setTop([...saved.top, id]) },
+      pin ? { label: 'Unpin', onSelect: () => setPinned(saved.pinned.filter(p => p !== id)) }
+        : { label: 'Pin', onSelect: () => setPinned([...saved.pinned, id]) },
+    ]));
+  };
+  const withMenu = (node, id) => { node.addEventListener('contextmenu', event => { if (!FIXED_TOP.includes(id)) { event.preventDefault(); tabMenu(id, node); } }); return node; };
+  topCells.forEach(cell => withMenu(cell.firstChild, cell.dataset.top));
   document.getElementById('rd-primary')?.remove();
   const removeSearchRow = mountSearchRow(openSearch);
   // Before the Updates row (redesignShell.js), which sits just above #nav.
   (document.getElementById('rd-jump') || nav).before(primary);
 
-  // The one selection capsule: it sits under Home while Home is open and under New chat on a fresh chat, and
-  // slides between them on the snappy spring. No capsule when neither is the open screen.
+  // The one selection capsule: it sits under Home while Home is open, which includes a fresh chat (Home is the New chat
+  // screen since 2026-11-17), or under a tab added to the top while that tab is open, and slides between them on the
+  // snappy spring. No capsule on any other screen; Chats opens a popout.
   let capReady = false;
   const placeCap = () => {
-    const target = primary.querySelector('.nav-item.active[data-tab="home"]') || primary.querySelector('.rd-new-chat.is-selected');
+    const target = primary.querySelector('.nav-item[data-tab].active') || primary.querySelector('.nav-item[data-tab="home"].is-selected');
     if (!target) { cap.style.opacity = '0'; return; }
+    const box = target.closest('.rd-top-cell') || target;
     cap.style.height = `${target.offsetHeight}px`;
-    cap.style.transform = `translateY(${target.offsetTop}px)`;
+    cap.style.transform = `translateY(${box.offsetTop}px)`;
     cap.style.opacity = '1';
     if (!capReady) requestAnimationFrame(() => { capReady = true; cap.classList.add('is-ready'); });
   };
   const syncFresh = () => {
-    const chatOpen = document.documentElement.dataset.view === 'chat' && !document.querySelector('#chat-messages')?.dataset.sessionId;
-    fresh.classList.toggle('is-selected', chatOpen);
-    if (chatOpen) fresh.setAttribute('aria-current', 'page'); else fresh.removeAttribute('aria-current');
+    // A fresh chat is Home's screen: its row is selected there too.
+    const homeRow = primary.querySelector('.nav-item[data-tab="home"]');
+    const fresh = document.documentElement.dataset.view === 'chat' && !document.querySelector('#chat-messages')?.dataset.sessionId;
+    homeRow?.classList.toggle('is-selected', fresh);
     placeCap();
   };
   const watchPrimary = new MutationObserver(placeCap);
@@ -163,10 +182,25 @@ export function renderDesktopNav({ nav, items, groups, pinned, apps = [], openAp
     edit.textContent = editingPins ? 'Done' : 'Edit';
     edit.setAttribute('aria-pressed', String(editingPins)); edit.setAttribute('aria-label', editingPins ? 'Done editing pinned tabs' : 'Edit pinned tabs');
     more.hidden = !editingPins;
-    // Bots has its own row above, so a layout that still pins it keeps the pin saved but draws it once.
-    grid.replaceChildren(...pinned.filter(id => id !== 'botsHome').map(id => {
+    // Edit mode on the top's added rows: a minus sends one back down (its pin, if any, shows again), drag reorders,
+    // and a pin dragged up onto the group joins it.
+    primary.classList.toggle('is-editing', editingPins);
+    for (const cell of topCells) {
+      cell.querySelector('.rd-pin-x')?.remove();
+      cell.draggable = editingPins;
+      if (!editingPins) continue;
+      const id = cell.dataset.top, label = items.get(id).label;
+      const minus = el('button', { type: 'button', class: 'rd-pin-x rd-top-x', 'aria-label': `Remove ${label} from the top`,
+        onclick: () => { focusEditNext = true; setTop(getLayout().top.filter(t => t !== id)); } });
+      minus.innerHTML = MINUS;
+      cell.append(minus);
+    }
+    // Bots has its own row above, so a layout that still pins it keeps the pin saved but draws it once; a tab
+    // moved to the top is drawn there only.
+    grid.replaceChildren(...pinned.filter(id => id !== 'botsHome' && !top.includes(id)).map(id => {
       const open = go(id);
-      const tile = tabButton(items.get(id), event => { if (editingPins) { event.preventDefault(); toast('Drag to reorder, or tap the minus to unpin'); return; } open(); }, 'rd-pin');
+      const tile = tabButton(items.get(id), event => { if (editingPins) { event.preventDefault(); toast('Drag to reorder or up to the top, or tap the minus to unpin'); return; } open(); }, 'rd-pin');
+      withMenu(tile, id);
       const cell = el('div', { class: 'rd-pin-cell', 'data-pin': id });
       cell.append(tile);
       if (editingPins) {
@@ -176,8 +210,7 @@ export function renderDesktopNav({ nav, items, groups, pinned, apps = [], openAp
         minus.innerHTML = MINUS;
         cell.append(minus);
         cell.draggable = true;
-        tile.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight');
-        tile.setAttribute('aria-description', 'Drag to reorder, or Alt and the arrow keys');
+        tile.setAttribute('aria-description', 'Drag to reorder or up to the top, or Alt and the arrow keys (Alt+Up moves it to the top)');
         cell.addEventListener('dragstart', event => { event.dataTransfer.setData('text/x-kairos-pin', id); event.dataTransfer.effectAllowed = 'move'; cell.classList.add('is-dragging'); });
         cell.addEventListener('dragend', () => cell.classList.remove('is-dragging'));
         cell.addEventListener('dragover', event => { if (event.dataTransfer.types.includes('text/x-kairos-pin')) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } });
@@ -188,14 +221,44 @@ export function renderDesktopNav({ nav, items, groups, pinned, apps = [], openAp
           const list = pinned.filter(p => p !== from); list.splice(list.indexOf(id) + (pinned.indexOf(from) < pinned.indexOf(id) ? 1 : 0), 0, from);
           savePins(list);
         });
+        tile.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp');
         tile.addEventListener('keydown', event => {
-          if (!event.altKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+          if (!event.altKey) return;
+          if (event.key === 'ArrowUp') { event.preventDefault(); addTop(id); return; }
+          if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
           event.preventDefault(); move(id, event.key === 'ArrowLeft' ? -1 : 1);
         });
       }
       return cell;
     }));
   };
+  const addTop = id => {
+    const saved = getLayout().top;
+    if (saved.includes(id)) return;
+    if (saved.length >= MAX_TOP) { toast(`The top holds up to ${MAX_TOP} added tabs`); return; }
+    setTop([...saved, id]);
+  };
+  // Drops on the top group: a pin joins it; one of its own rows moves to where it was dropped.
+  primary.addEventListener('dragover', event => {
+    if (!editingPins || !['text/x-kairos-pin', 'text/x-kairos-top'].some(t => event.dataTransfer.types.includes(t))) return;
+    event.preventDefault(); event.dataTransfer.dropEffect = 'move'; primary.classList.add('is-drop-target');
+  });
+  primary.addEventListener('dragleave', event => { if (!primary.contains(event.relatedTarget)) primary.classList.remove('is-drop-target'); });
+  primary.addEventListener('drop', event => {
+    primary.classList.remove('is-drop-target');
+    const pin = event.dataTransfer.getData('text/x-kairos-pin'), own = event.dataTransfer.getData('text/x-kairos-top');
+    if (pin) { event.preventDefault(); addTop(pin); return; }
+    if (!own) return;
+    event.preventDefault();
+    const over = event.target.closest?.('.rd-top-cell')?.dataset.top;
+    const list = getLayout().top.filter(t => t !== own);
+    list.splice(over && over !== own ? list.indexOf(over) + (top.indexOf(own) < top.indexOf(over) ? 1 : 0) : list.length, 0, own);
+    setTop(list);
+  });
+  for (const cell of topCells) {
+    cell.addEventListener('dragstart', event => { event.dataTransfer.setData('text/x-kairos-top', cell.dataset.top); event.dataTransfer.effectAllowed = 'move'; cell.classList.add('is-dragging'); });
+    cell.addEventListener('dragend', () => cell.classList.remove('is-dragging'));
+  }
   edit.addEventListener('click', () => { editingPins = !editingPins; drawPins(); });
   // The rail hides Edit and Done, so collapsing leaves edit mode instead of leaving the pins stuck wiggling.
   const watchRail = new MutationObserver(() => { if (editingPins && document.documentElement.classList.contains('sidebar-collapsed')) { editingPins = false; drawPins(); } });
@@ -257,7 +320,7 @@ export function renderDesktopNav({ nav, items, groups, pinned, apps = [], openAp
   for (const group of groups) {
     if (!group.ids.length) continue;
     allPanel.append(el('span', { class: 'nav-group-label', text: group.label || 'Kairos' }),
-      el('div', { class: 'rd-all-tabs-grid' }, group.ids.map(id => tile(items.get(id), () => { closeAll(); switchTab(id); }))));
+      el('div', { class: 'rd-all-tabs-grid' }, group.ids.map(id => withMenu(tile(items.get(id), () => { closeAll(); switchTab(id); }), id))));
   }
   if (apps.length) {
     allPanel.append(el('span', { class: 'nav-group-label', text: 'Apps' }),

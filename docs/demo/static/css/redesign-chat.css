@@ -104,85 +104,85 @@
 .kairos-redesign .btn.artifact-thumbnail:focus-visible { outline-offset: -2px; }
 
 /* Round two. These surfaces sit above the existing figure/sky backdrop. */
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) :is(.rd-chat-panel-title, .rd-chat-recent, .rd-chat-working h2) {
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) :is(.rd-chat-panel-title, .rd-chat-recent, .rd-chat-working h2) {
   font-family: var(--rd-font-title); font-style: italic; font-weight: 500; color: var(--rd-ink); line-height: 1.1;
 }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .rd-chat-panel-title { font-size: 30px; margin: 4px 0 16px; }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) :is(.rd-chat-recent, .rd-chat-working h2) { font-size: 26px; margin: 16px 0 12px; }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .rd-chat-search {
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .rd-chat-panel-title { font-size: 30px; margin: 4px 0 16px; }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) :is(.rd-chat-recent, .rd-chat-working h2) { font-size: 26px; margin: 16px 0 12px; }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .rd-chat-search {
   width: 100%; min-height: 48px; padding-inline: 18px; border-radius: var(--rd-radius-pill); background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong);
 }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) #sessions-list { padding: 2px 12px; border: 1px solid var(--rd-line); border-radius: var(--rd-radius-card); background: var(--rd-surface-solid); }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) #sessions-list .session-item {
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) #sessions-list { padding: 2px 12px; border: 1px solid var(--rd-line); border-radius: var(--rd-radius-card); background: var(--rd-surface-solid); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) #sessions-list .session-item {
   display: flex; align-items: center; gap: 12px; width: 100%; min-height: 70px; margin: 0; padding: 12px 0;
   border: 0; border-bottom: 1px solid var(--rd-line); border-radius: 0; background: transparent; color: var(--rd-ink); text-align: left;
 }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) #sessions-list .session-item[hidden] { display: none; }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) #sessions-list .session-item:last-child { border-bottom: 0; }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) #sessions-list .session-item:is(:hover, .active) { background: var(--rd-surface-2); }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .rd-chat-initial {
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) #sessions-list .session-item[hidden] { display: none; }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) #sessions-list .session-item:last-child { border-bottom: 0; }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) #sessions-list .session-item:is(:hover, .active) { background: var(--rd-surface-2); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .rd-chat-initial {
   flex: 0 0 44px; width: 44px; height: 44px; display: grid; place-items: center; border-radius: var(--rd-radius-field);
   background: var(--rd-surface-2); color: var(--rd-ink); font: italic 600 22px var(--rd-font-title);
 }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .rd-chat-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 14px var(--rd-font-ui); }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .rd-chat-row-age { flex: none; color: var(--rd-ink-dim); font-size: 12px; }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .rd-chat-working-row { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 4px; }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .rd-chat-working-row button {
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .rd-chat-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 14px var(--rd-font-ui); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .rd-chat-row-age { flex: none; color: var(--rd-ink-dim); font-size: 12px; }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .rd-chat-working-row { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 4px; }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .rd-chat-working-row button {
   display: flex; flex: 0 0 64px; flex-direction: column; align-items: center; gap: 6px; min-height: 44px; width: 64px; padding: 4px;
   border: 0; background: transparent; color: var(--rd-ink-dim); font: 12px var(--rd-font-ui); cursor: pointer;
 }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .rd-chat-working-row button span { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .rd-chat-working-row button:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; border-radius: var(--rd-radius-field); }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .rd-chat-working-row kairos-mascot { border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: var(--rd-surface-solid); padding: 6px; }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .rd-chat-idle[hidden] { display: none; }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .rd-chat-working-row button span { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .rd-chat-working-row button:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; border-radius: var(--rd-radius-field); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .rd-chat-working-row kairos-mascot { border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: var(--rd-surface-solid); padding: 6px; }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .rd-chat-idle[hidden] { display: none; }
 .rd-chat-idle-layout { display: contents; }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .rd-chat-idle { flex: 0 0 auto; margin: auto auto 0; padding: 24px; }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .rd-chat-idle h2 { font-size: 32px; margin-top: 14px; margin-bottom: 8px; }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) #chat-main.is-empty .chat-composer-dock { margin-block: 18px auto; }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]):not([data-chat-style=terminal]) .chat-input-bar {
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .rd-chat-idle { flex: 0 0 auto; margin: auto auto 0; padding: 24px; }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .rd-chat-idle h2 { font-size: 32px; margin-top: 14px; margin-bottom: 8px; }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) #chat-main.is-empty .chat-composer-dock { margin-block: 18px auto; }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) .chat-input-bar {
   border-color: var(--rd-line-strong); border-radius: var(--rd-radius-card); background: var(--rd-surface-solid); box-shadow: var(--rd-shadow);
 }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]):not([data-chat-style=terminal]) #chat-input { background: transparent; border: 0; border-radius: 0; box-shadow: none; color: var(--rd-ink); }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]):not([data-chat-style=terminal]) #overflow-plus-btn { background: var(--rd-surface-2); color: var(--rd-ink); border-color: var(--rd-line); }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]):not([data-chat-style=terminal]) .chat-header-model { background: var(--rd-surface-2); border-color: var(--rd-line); border-radius: var(--rd-radius-pill); }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]):not([data-chat-style=terminal]) #chat-messages .msg.user .msg-body {
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) #chat-input { background: transparent; border: 0; border-radius: 0; box-shadow: none; color: var(--rd-ink); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) #overflow-plus-btn { background: var(--rd-surface-2); color: var(--rd-ink); border-color: var(--rd-line); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) .chat-header-model { background: var(--rd-surface-2); border-color: var(--rd-line); border-radius: var(--rd-radius-pill); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) #chat-messages .msg.user .msg-body {
   background: var(--rd-primary-bg); color: var(--rd-primary-fg); border-color: var(--rd-primary-bg); border-radius: 22px 22px 6px 22px; padding: 13px 16px;
 }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]):not([data-chat-style=terminal]) #chat-messages .msg.user .msg-body :is(a, code) { color: inherit; }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]):not([data-chat-style=terminal]) #chat-messages .chat-prose { font: 15px/1.65 var(--rd-font-ui); }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]):not([data-chat-style=terminal]) .chat-activity { border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: var(--rd-surface); color: var(--rd-ink-dim); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) #chat-messages .msg.user .msg-body :is(a, code) { color: inherit; }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) #chat-messages .chat-prose { font: 15px/1.65 var(--rd-font-ui); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) .chat-activity { border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: var(--rd-surface); color: var(--rd-ink-dim); }
 /* A pill radius on the tall open card bends it into a circle; open, it is a card. */
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]):not([data-chat-style=terminal]) .chat-activity[open] { border-radius: var(--rd-radius-card); }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) :is(.bg-tasks-pill, .bg-tasks-panel, .bg-task-row, .question-card) { background: var(--rd-surface-solid); border-color: var(--rd-line-strong); box-shadow: var(--rd-shadow); }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .bg-tasks-pill { margin: 0 auto 8px; border-radius: var(--rd-radius-pill); }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) :is(.bg-tasks-panel, .question-card) { border-radius: var(--rd-radius-card); }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) :is(.bg-task-row, .question-option) { border-radius: 18px; border-color: var(--rd-line); }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) :is(.bg-tasks-heading, .question-head h2) { font: italic 500 26px/1.15 var(--rd-font-title); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) .chat-activity[open] { border-radius: var(--rd-radius-card); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) :is(.bg-tasks-pill, .bg-tasks-panel, .bg-task-row, .question-card) { background: var(--rd-surface-solid); border-color: var(--rd-line-strong); box-shadow: var(--rd-shadow); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .bg-tasks-pill { margin: 0 auto 8px; border-radius: var(--rd-radius-pill); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) :is(.bg-tasks-panel, .question-card) { border-radius: var(--rd-radius-card); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) :is(.bg-task-row, .question-option) { border-radius: 18px; border-color: var(--rd-line); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) :is(.bg-tasks-heading, .question-head h2) { font: italic 500 26px/1.15 var(--rd-font-title); }
 /* The existing document pane owns its geometry, focus and scroll restoration. */
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-panel { background: var(--rd-surface-solid); border-color: var(--rd-line); box-shadow: var(--rd-shadow); }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) :is(.artifact-header, .artifact-toolbar, .artifact-pane-top) { border-color: var(--rd-line); }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-header h2 { font: italic 500 24px/1.15 var(--rd-font-title); color: var(--rd-ink); }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-tabs { gap: 6px; padding: 10px 12px; }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-tab { border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: var(--rd-surface-2); overflow: hidden; }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-tab.active { background: var(--rd-primary-bg); box-shadow: none; }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-tab.active :is(.artifact-tab-label, .artifact-tab-close) { color: var(--rd-primary-fg); }
-.kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-preview { background: var(--rd-surface-2); color: var(--rd-ink); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-panel { background: var(--rd-surface-solid); border-color: var(--rd-line); box-shadow: var(--rd-shadow); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) :is(.artifact-header, .artifact-toolbar, .artifact-pane-top) { border-color: var(--rd-line); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-header h2 { font: italic 500 24px/1.15 var(--rd-font-title); color: var(--rd-ink); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-tabs { gap: 6px; padding: 10px 12px; }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-tab { border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: var(--rd-surface-2); overflow: hidden; }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-tab.active { background: var(--rd-primary-bg); box-shadow: none; }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-tab.active :is(.artifact-tab-label, .artifact-tab-close) { color: var(--rd-primary-fg); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-preview { background: var(--rd-surface-2); color: var(--rd-ink); }
 @media (min-width: 769px) {
   /* Only the composer contributes height to the centered desktop layout. */
-  .kairos-redesign[data-view=chat] #chat-main.is-empty .rd-chat-idle-layout {
+  .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-main.is-empty .rd-chat-idle-layout {
     display: block; position: relative; z-index: 4; width: 100%; margin-block: auto;
   }
-  .kairos-redesign[data-view=chat] #chat-main.is-empty .rd-chat-idle {
+  .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-main.is-empty .rd-chat-idle {
     position: absolute; bottom: calc(100% + 18px); left: 0; width: 100%; margin: 0; box-sizing: border-box;
   }
-  .kairos-redesign[data-view=chat] #chat-main.is-empty .chat-composer-dock { margin-block: 0; }
-  .kairos-redesign[data-view=chat] #chat-sessions { position: relative; }
-  .kairos-redesign[data-view=chat] .rd-chat-panel-title { padding-right: 54px; }
-  .kairos-redesign[data-view=chat] #chat-sessions > .chat-new-btn {
+  .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-main.is-empty .chat-composer-dock { margin-block: 0; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-sessions { position: relative; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .rd-chat-panel-title { padding-right: 54px; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-sessions > .chat-new-btn {
     position: absolute; top: 12px; right: 12px; min-width: 46px; width: 46px; height: 46px; padding: 0; gap: 0;
     border-radius: var(--rd-radius-pill); font-size: 0; background: var(--rd-surface-solid); border-color: var(--rd-line-strong);
   }
-  .kairos-redesign[data-view=chat] #chat-sessions > .chat-new-btn svg { width: 20px; height: 20px; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-sessions > .chat-new-btn svg { width: 20px; height: 20px; }
 }
 @media (max-width: 768px) {
   .kairos-redesign[data-view=mobileLaunch] .rd-chats-header { padding-inline: 20px; padding-bottom: 16px; }
@@ -231,112 +231,112 @@
   .kairos-redesign[data-view=mobileLaunch] .ms-history-main small { grid-column: 2; grid-row: 2; }
   .kairos-redesign[data-view=mobileLaunch] .ms-history-age { grid-column: 3; grid-row: 1; font-size: 12px; }
   /* Phone composers retain the shared resting pill and expand on focus. */
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-chat-heading strong { font: italic 500 24px/1.1 var(--rd-font-title); }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-panel { border-radius: 32px 32px 0 0; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .chat-question-host .question-card { border-radius: 32px 32px 0 0; padding: 16px; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-chat-heading strong { font: italic 500 24px/1.1 var(--rd-font-title); }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-panel { border-radius: 32px 32px 0 0; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .chat-question-host .question-card { border-radius: 32px 32px 0 0; padding: 16px; }
 }
 /* Desktop conversation history. The controller retains row and project actions. */
 @media (min-width: 769px) {
-  .kairos-redesign[data-view="chat"] #chat-sessions {
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) #chat-sessions {
     position: relative; display: flex; flex-direction: column; gap: 12px; box-sizing: border-box;
     width: 320px; padding: 20px 14px 16px; overflow: hidden;
     background: color-mix(in srgb, var(--rd-surface-2) 55%, var(--rd-surface-solid));
     border-right: 1px solid var(--rd-line); border-radius: 0;
   }
-  .kairos-redesign[data-view="chat"] .chat-history-collapsed #chat-sessions {
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-history-collapsed #chat-sessions {
     width: 0; padding-inline: 0; border-right-width: 0;
   }
-  .kairos-redesign[data-view="chat"] #chat-sessions > * { min-width: 0; }
-  .kairos-redesign[data-view="chat"] .rd-conversations-header { display: flex; align-items: center; gap: 8px; flex: none; padding-inline: 4px; }
-  .kairos-redesign[data-view="chat"] .rd-conversations-header h2 { flex: 1; min-width: 0; margin: 0; font: italic 600 28px/1 var(--rd-font-title); color: var(--rd-ink); }
-  .kairos-redesign[data-view="chat"] .rd-conversations-header :is(.chat-new-btn, .rd-conversations-close) {
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) #chat-sessions > * { min-width: 0; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversations-header { display: flex; align-items: center; gap: 8px; flex: none; padding-inline: 4px; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversations-header h2 { flex: 1; min-width: 0; margin: 0; font: italic 600 28px/1 var(--rd-font-title); color: var(--rd-ink); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversations-header :is(.chat-new-btn, .rd-conversations-close) {
     position: static; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 38px;
     width: 38px; min-width: 38px; height: 38px; min-height: 38px; margin: 0; padding: 0; gap: 0;
     border: 1px solid var(--rd-line-strong); border-radius: var(--rd-radius-pill);
     background: var(--rd-surface-solid); color: var(--rd-ink); cursor: pointer; font-size: 24px;
   }
-  .kairos-redesign[data-view="chat"] .rd-conversations-header .chat-new-btn { font-size: 0; }
-  .kairos-redesign[data-view="chat"] .rd-conversations-header .chat-new-btn svg { width: 16px; height: 16px; }
-  .kairos-redesign[data-view="chat"] .rd-conversations-search { display: flex; align-items: center; gap: 8px; flex: none; height: 40px; padding: 0 12px; border-radius: var(--rd-radius-pill); background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong); }
-  .kairos-redesign[data-view="chat"] .rd-conversations-search .rd-chat-search { flex: 1; min-width: 0; width: 0; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--rd-ink); font: 13px var(--rd-font-ui); }
-  .kairos-redesign[data-view="chat"] .rd-conversations-search kbd { flex: none; padding: 2px 6px; border: 1px solid var(--rd-line); border-radius: 6px; color: var(--rd-ink-dim); font: 10px var(--rd-font-ui); }
-  .kairos-redesign[data-view="chat"] .rd-conversations-filters { display: flex; flex: none; gap: 2px; overflow-x: auto; padding: 3px; border-radius: var(--rd-radius-pill); background: var(--rd-surface-2); }
-  .kairos-redesign[data-view="chat"] .rd-conversations-filters button { flex: 1 0 auto; min-height: 30px; padding: 0 10px; border: 0; border-radius: var(--rd-radius-pill); background: transparent; color: var(--rd-ink-dim); font: 12px var(--rd-font-ui); cursor: pointer; }
-  .kairos-redesign[data-view="chat"] .rd-conversations-filters button[aria-pressed="true"] { background: var(--rd-surface-solid); color: var(--rd-ink); box-shadow: var(--rd-shadow); }
-  .kairos-redesign[data-view="chat"] #chat-sessions .project-picker-wrap { order: 3; flex: none; min-height: 28px; margin: 0; padding: 0; border: 0; font-size: 12px; }
-  .kairos-redesign[data-view="chat"] #chat-sessions .project-picker-wrap .overflow-menu.below { top: auto; bottom: calc(100% + 6px); left: 0; right: 0; min-width: 0; max-height: min(360px, 50vh); overflow-y: auto; }
-  .kairos-redesign[data-view="chat"] #chat-sessions #project-picker-btn { font-size: 12px; min-height: 28px; }
-  .kairos-redesign[data-view="chat"] #sessions-list { flex: 1; min-height: 0; overflow-y: auto; padding: 2px; border: 0; border-radius: 0; background: transparent; }
-  .kairos-redesign[data-view="chat"] .rd-conversations-group { margin: 0; padding: 10px 10px 4px; font: 500 10px var(--rd-font-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--rd-ink-dim); }
-  .kairos-redesign[data-view="chat"] #sessions-list .session-item {
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversations-header .chat-new-btn { font-size: 0; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversations-header .chat-new-btn svg { width: 16px; height: 16px; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversations-search { display: flex; align-items: center; gap: 8px; flex: none; height: 40px; padding: 0 12px; border-radius: var(--rd-radius-pill); background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversations-search .rd-chat-search { flex: 1; min-width: 0; width: 0; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--rd-ink); font: 13px var(--rd-font-ui); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversations-search kbd { flex: none; padding: 2px 6px; border: 1px solid var(--rd-line); border-radius: 6px; color: var(--rd-ink-dim); font: 10px var(--rd-font-ui); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversations-filters { display: flex; flex: none; gap: 2px; overflow-x: auto; padding: 3px; border-radius: var(--rd-radius-pill); background: var(--rd-surface-2); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversations-filters button { flex: 1 0 auto; min-height: 30px; padding: 0 10px; border: 0; border-radius: var(--rd-radius-pill); background: transparent; color: var(--rd-ink-dim); font: 12px var(--rd-font-ui); cursor: pointer; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversations-filters button[aria-pressed="true"] { background: var(--rd-surface-solid); color: var(--rd-ink); box-shadow: var(--rd-shadow); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) #chat-sessions .project-picker-wrap { order: 3; flex: none; min-height: 28px; margin: 0; padding: 0; border: 0; font-size: 12px; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) #chat-sessions .project-picker-wrap .overflow-menu.below { top: auto; bottom: calc(100% + 6px); left: 0; right: 0; min-width: 0; max-height: min(360px, 50vh); overflow-y: auto; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) #chat-sessions #project-picker-btn { font-size: 12px; min-height: 28px; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) #sessions-list { flex: 1; min-height: 0; overflow-y: auto; padding: 2px; border: 0; border-radius: 0; background: transparent; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversations-group { margin: 0; padding: 10px 10px 4px; font: 500 10px var(--rd-font-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--rd-ink-dim); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) #sessions-list .session-item {
     position: relative; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; margin: 2px 0; padding: 9px 10px;
     border: 1px solid transparent; border-radius: 14px; background: transparent; color: var(--rd-ink); text-align: left;
   }
-  .kairos-redesign[data-view="chat"] #sessions-list .session-item:hover { background: var(--rd-surface); }
-  .kairos-redesign[data-view="chat"] #sessions-list .session-item:last-child { border-bottom: 1px solid transparent; }
-  .kairos-redesign[data-view="chat"] #sessions-list .session-item.active { background: var(--rd-surface-solid); border-color: var(--rd-line-strong); box-shadow: var(--rd-shadow); }
-  .kairos-redesign[data-view="chat"] .rd-conversation-state { display: grid; place-items: center; flex: 0 0 8px; width: 8px; height: 8px; border-radius: var(--rd-radius-pill); background: var(--rd-line-strong); }
-  .kairos-redesign[data-view="chat"] .rd-conversation-state.is-finished { background: var(--success); }
-  .kairos-redesign[data-view="chat"] .session-item.active .rd-conversation-state { background: var(--rd-ink); }
-  .kairos-redesign[data-view="chat"] .rd-conversation-state:has(kairos-mascot) { flex-basis: 28px; width: 28px; height: 28px; background: transparent; }
-  .kairos-redesign[data-view="chat"] .rd-conversation-copy { flex: 1; min-width: 0; }
-  .kairos-redesign[data-view="chat"] .rd-chat-row-title { display: block; font: 500 14px var(--rd-font-ui); }
-  .kairos-redesign[data-view="chat"] .rd-conversation-detail { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 2px; color: var(--rd-ink-dim); font: 12px var(--rd-font-ui); }
-  .kairos-redesign[data-view="chat"] .rd-conversation-detail > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .kairos-redesign[data-view="chat"] .rd-conversation-tag { flex: none; padding: 1px 7px; border: 1px solid var(--rd-line-strong); border-radius: var(--rd-radius-pill); font-size: 10px; }
-  .kairos-redesign[data-view="chat"] .rd-chat-row-age { align-self: flex-start; margin-top: 2px; font: 11px var(--rd-font-ui); color: var(--rd-ink-dim); }
-  .kairos-redesign[data-view="chat"] .rd-conversation-actions { position: absolute; right: 6px; bottom: 2px; display: grid; place-items: center; width: 26px; height: 22px; border-radius: var(--rd-radius-pill); opacity: 0; background: var(--rd-surface-solid); color: var(--rd-ink); }
-  .kairos-redesign[data-view="chat"] .session-item:is(:hover, :focus-within) .rd-conversation-actions { opacity: 1; }
-  .kairos-redesign[data-view="chat"] .rd-conversations-footer { order: 4; flex: none; padding: 8px 6px 0; border-top: 1px solid var(--rd-line); font: 12px var(--rd-font-ui); color: var(--rd-ink-dim); }
-  .kairos-redesign[data-view="chat"] #chat-sessions :is(button, [role="button"]):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) #sessions-list .session-item:hover { background: var(--rd-surface); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) #sessions-list .session-item:last-child { border-bottom: 1px solid transparent; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) #sessions-list .session-item.active { background: var(--rd-surface-solid); border-color: var(--rd-line-strong); box-shadow: var(--rd-shadow); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversation-state { display: grid; place-items: center; flex: 0 0 8px; width: 8px; height: 8px; border-radius: var(--rd-radius-pill); background: var(--rd-line-strong); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversation-state.is-finished { background: var(--success); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .session-item.active .rd-conversation-state { background: var(--rd-ink); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversation-state:has(kairos-mascot) { flex-basis: 28px; width: 28px; height: 28px; background: transparent; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversation-copy { flex: 1; min-width: 0; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-chat-row-title { display: block; font: 500 14px var(--rd-font-ui); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversation-detail { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 2px; color: var(--rd-ink-dim); font: 12px var(--rd-font-ui); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversation-detail > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversation-tag { flex: none; padding: 1px 7px; border: 1px solid var(--rd-line-strong); border-radius: var(--rd-radius-pill); font-size: 10px; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-chat-row-age { align-self: flex-start; margin-top: 2px; font: 11px var(--rd-font-ui); color: var(--rd-ink-dim); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversation-actions { position: absolute; right: 6px; bottom: 2px; display: grid; place-items: center; width: 26px; height: 22px; border-radius: var(--rd-radius-pill); opacity: 0; background: var(--rd-surface-solid); color: var(--rd-ink); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .session-item:is(:hover, :focus-within) .rd-conversation-actions { opacity: 1; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-conversations-footer { order: 4; flex: none; padding: 8px 6px 0; border-top: 1px solid var(--rd-line); font: 12px var(--rd-font-ui); color: var(--rd-ink-dim); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) #chat-sessions :is(button, [role="button"]):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
 }
 
 /* Shared desktop pane area. Phone sheets and the classic skin keep their layout. */
 @media (min-width: 1101px) {
-  .kairos-redesign[data-view="chat"] .chat-pane-toolbar { display: flex; flex: none; gap: 2px; padding: 3px; border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: var(--rd-surface-solid); }
-  .kairos-redesign[data-view="chat"] .chat-pane-icon { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; min-width: 30px; min-height: 30px; padding: 0; border: 0; border-radius: var(--rd-radius-pill); background: transparent; color: var(--rd-ink); font: 18px var(--rd-font-ui); cursor: pointer; }
-  .kairos-redesign[data-view="chat"] .chat-pane-icon[hidden] { display: none; }
-  .kairos-redesign[data-view="chat"] .chat-pane-icon:is(:hover, [aria-pressed="true"]) { background: var(--rd-surface-2); }
-  .kairos-redesign[data-view="chat"] .chat-pane-icon:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
-  .kairos-redesign[data-view="chat"] .chat-pane-icon svg { width: 16px; height: 16px; }
-  .kairos-redesign[data-view="chat"] .chat-pane-icon.has-running::after { content: ''; position: absolute; top: 2px; right: 2px; width: 6px; height: 6px; border-radius: var(--rd-radius-pill); background: var(--rd-focus); }
-  .kairos-redesign[data-view="chat"] .chat-new-window { display: inline-flex; border: 1px solid var(--rd-line); background: var(--rd-surface-solid); }
-  .kairos-redesign[data-view="chat"] .chat-window-menu-item:not([hidden]) { display: flex; }
-  .kairos-redesign[data-view="chat"] .chat-mobile-header .chat-phone-tools { display: block; }
-  .kairos-redesign[data-view="chat"] .chat-mobile-header { flex-wrap: wrap; gap: 6px; }
-  .kairos-redesign[data-view="chat"] .chat-mobile-header .rd-chat-title { flex-basis: 60px; }
-  .kairos-redesign[data-view="chat"] .chat-mobile-header > :is(.chat-documents-toggle, .chat-files-toggle) { display: none; }
-  .kairos-redesign[data-view="chat"] .chat-layout > .chat-pane-stack { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 0; padding: 16px 16px 16px 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; animation: none; overflow: hidden; }
-  .kairos-redesign[data-view="chat"] .chat-stacked-pane { display: flex; flex-direction: column; position: relative; min-height: 0; min-width: 0; overflow: hidden; border: 1px solid var(--rd-line); border-radius: 20px; background: var(--rd-surface-solid); box-shadow: var(--rd-shadow); animation: chat-side-enter var(--rd-dur-push) var(--rd-ease); transform: none; }
-  .kairos-redesign[data-view="chat"] .chat-stacked-pane[hidden] { display: none; }
-  .kairos-redesign[data-view="chat"] :is(.chat-side-pane-header, .chat-stacked-pane > .artifact-header) { display: flex; align-items: center; flex: 0 0 44px; height: 44px; min-height: 44px; gap: 6px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--rd-line); }
-  .kairos-redesign[data-view="chat"] .chat-pane-heading { display: flex; align-items: baseline; gap: 6px; flex: 1; min-width: 0; overflow: hidden; font: 500 13px var(--rd-font-ui); }
-  .kairos-redesign[data-view="chat"] .chat-pane-heading strong { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .kairos-redesign[data-view="chat"] .chat-pane-heading small { color: var(--rd-ink-dim); font: 11px var(--rd-font-ui); white-space: nowrap; }
-  .kairos-redesign[data-view="chat"] .chat-design-canvas { flex: 1; display: flex; min-height: 0; min-width: 0; overflow: hidden; }
-  .kairos-redesign[data-view="chat"] .chat-design-canvas > .design-canvas { flex: 1; min-height: 0; }
-  .kairos-redesign[data-view="chat"] .chat-design-pane > .design-model-host { flex: none; padding: 2px 10px; border-bottom: 1px solid var(--rd-line); }
-  .kairos-redesign[data-view="chat"] .chat-background-pane > .bg-tasks-panel { position: static; flex: 1; min-height: 0; max-height: none; padding: 12px; border: 0; border-radius: 0; box-shadow: none; background: transparent; overflow: auto; }
-  .kairos-redesign[data-view="chat"] .bg-task-group { margin: 4px; color: var(--rd-ink-dim); font: 500 10px var(--rd-font-ui); text-transform: uppercase; letter-spacing: .16em; }
-  .kairos-redesign[data-view="chat"] .chat-background-pane .bg-task-row { border-color: var(--rd-line); border-radius: 14px; background: var(--rd-surface-solid); color: var(--rd-ink); }
-  .kairos-redesign[data-view="chat"] .chat-pane-resizer::after { inset: 50% auto auto 50%; width: 4px; height: 40px; transform: translate(-50%, -50%); border-radius: var(--rd-radius-pill); background: var(--rd-line-strong); }
-  .kairos-redesign[data-view="chat"] .chat-pane-stack-resizer { position: relative; flex: 0 0 10px; cursor: row-resize; touch-action: none; }
-  .kairos-redesign[data-view="chat"] .chat-pane-stack-resizer::after { content: ''; position: absolute; left: 50%; top: 3px; width: 40px; height: 4px; transform: translateX(-50%); border-radius: var(--rd-radius-pill); background: var(--rd-line-strong); }
-  .kairos-redesign[data-view="chat"] .chat-pane-stack-resizer:focus-visible { outline: 2px solid var(--rd-focus); }
-  .kairos-redesign[data-view="chat"] .stack-dragging iframe { pointer-events: none; }
-  .kairos-redesign[data-view="chat"] .stack-dragging { user-select: none; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-toolbar { display: flex; flex: none; gap: 2px; padding: 3px; border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: var(--rd-surface-solid); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-icon { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; min-width: 30px; min-height: 30px; padding: 0; border: 0; border-radius: var(--rd-radius-pill); background: transparent; color: var(--rd-ink); font: 18px var(--rd-font-ui); cursor: pointer; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-icon[hidden] { display: none; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-icon:is(:hover, [aria-pressed="true"]) { background: var(--rd-surface-2); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-icon:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-icon svg { width: 16px; height: 16px; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-icon.has-running::after { content: ''; position: absolute; top: 2px; right: 2px; width: 6px; height: 6px; border-radius: var(--rd-radius-pill); background: var(--rd-focus); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-new-window { display: inline-flex; border: 1px solid var(--rd-line); background: var(--rd-surface-solid); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-window-menu-item:not([hidden]) { display: flex; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-mobile-header .chat-phone-tools { display: block; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-mobile-header { flex-wrap: wrap; gap: 6px; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-mobile-header .rd-chat-title { flex-basis: 60px; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-mobile-header > :is(.chat-documents-toggle, .chat-files-toggle) { display: none; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-layout > .chat-pane-stack { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 0; padding: 16px 16px 16px 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; animation: none; overflow: hidden; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-stacked-pane { display: flex; flex-direction: column; position: relative; min-height: 0; min-width: 0; overflow: hidden; border: 1px solid var(--rd-line); border-radius: 20px; background: var(--rd-surface-solid); box-shadow: var(--rd-shadow); animation: chat-side-enter var(--rd-dur-push) var(--rd-ease); transform: none; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-stacked-pane[hidden] { display: none; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) :is(.chat-side-pane-header, .chat-stacked-pane > .artifact-header) { display: flex; align-items: center; flex: 0 0 44px; height: 44px; min-height: 44px; gap: 6px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--rd-line); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-heading { display: flex; align-items: baseline; gap: 6px; flex: 1; min-width: 0; overflow: hidden; font: 500 13px var(--rd-font-ui); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-heading strong { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-heading small { color: var(--rd-ink-dim); font: 11px var(--rd-font-ui); white-space: nowrap; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-design-canvas { flex: 1; display: flex; min-height: 0; min-width: 0; overflow: hidden; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-design-canvas > .design-canvas { flex: 1; min-height: 0; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-design-pane > .design-model-host { flex: none; padding: 2px 10px; border-bottom: 1px solid var(--rd-line); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-background-pane > .bg-tasks-panel { position: static; flex: 1; min-height: 0; max-height: none; padding: 12px; border: 0; border-radius: 0; box-shadow: none; background: transparent; overflow: auto; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .bg-task-group { margin: 4px; color: var(--rd-ink-dim); font: 500 10px var(--rd-font-ui); text-transform: uppercase; letter-spacing: .16em; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-background-pane .bg-task-row { border-color: var(--rd-line); border-radius: 14px; background: var(--rd-surface-solid); color: var(--rd-ink); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-resizer::after { inset: 50% auto auto 50%; width: 4px; height: 40px; transform: translate(-50%, -50%); border-radius: var(--rd-radius-pill); background: var(--rd-line-strong); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-stack-resizer { position: relative; flex: 0 0 10px; cursor: row-resize; touch-action: none; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-stack-resizer::after { content: ''; position: absolute; left: 50%; top: 3px; width: 40px; height: 4px; transform: translateX(-50%); border-radius: var(--rd-radius-pill); background: var(--rd-line-strong); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-stack-resizer:focus-visible { outline: 2px solid var(--rd-focus); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .stack-dragging iframe { pointer-events: none; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .stack-dragging { user-select: none; }
 }
 @keyframes chat-side-enter { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: none; } }
 @media (min-width: 1101px) and (prefers-reduced-motion: reduce) {
-  .kairos-redesign[data-view="chat"] .chat-stacked-pane { animation: chat-side-fade var(--rd-dur-fade) var(--rd-ease); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-stacked-pane { animation: chat-side-fade var(--rd-dur-fade) var(--rd-ease); }
 }
 @keyframes chat-side-fade { from { opacity: 0; } to { opacity: 1; } }
 @media (min-width: 1101px) {
-  .kairos-redesign[data-view="chat"] .chat-stacked-pane .artifact-header { display: flex; align-items: center; flex: 0 0 44px; min-height: 44px; height: 44px; gap: 6px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--rd-line); }
-  .kairos-redesign[data-view="chat"] .chat-stacked-pane .artifact-header h2 { font: 500 14px var(--rd-font-ui); }
-  .kairos-redesign[data-view="chat"] .chat-stacked-pane .artifact-header :is(.artifact-maximize, [aria-label^="Close"]) { display: inline-grid; place-items: center; width: 30px; min-width: 30px; height: 30px; min-height: 30px; padding: 0; border: 0; border-radius: var(--rd-radius-pill); background: transparent; }
-  .kairos-redesign[data-view="chat"] .chat-stacked-pane .artifact-maximize { font-size: 0; }
-  .kairos-redesign[data-view="chat"] .chat-stacked-pane .artifact-maximize::before { content: '\26f6'; font: 18px var(--rd-font-ui); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-stacked-pane .artifact-header { display: flex; align-items: center; flex: 0 0 44px; min-height: 44px; height: 44px; gap: 6px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--rd-line); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-stacked-pane .artifact-header h2 { font: 500 14px var(--rd-font-ui); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-stacked-pane .artifact-header :is(.artifact-maximize, [aria-label^="Close"]) { display: inline-grid; place-items: center; width: 30px; min-width: 30px; height: 30px; min-height: 30px; padding: 0; border: 0; border-radius: var(--rd-radius-pill); background: transparent; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-stacked-pane .artifact-maximize { font-size: 0; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-stacked-pane .artifact-maximize::before { content: '\26f6'; font: 18px var(--rd-font-ui); }
 }
 @media (max-width: 768px) {
   .chat-pane-stack > .chat-stacked-pane > .artifact-header { min-height: 62px; padding: 12px 16px 12px 62px; }
@@ -381,47 +381,47 @@
   .kairos-redesign[data-view=mobileLaunch] .ms-shell .ms-history-row:is(:hover, :focus-within) .ms-row-more { opacity: 1; }
   .kairos-redesign[data-view=mobileLaunch] .ms-shell .ms-actions-open .ms-history-main { transform: translateX(-136px); }
 
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .chat-mobile-header { flex-wrap: nowrap; gap: 12px; padding: calc(8px + var(--mobile-safe-top, env(safe-area-inset-top, 0px))) 20px 14px; background: color-mix(in srgb, var(--rd-ground) 92%, transparent); }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-chat-heading small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-chat-heading { text-align: center; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-chat-heading strong { font: italic 600 24px/1.1 var(--rd-font-title); }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation :is(.ms-chat-back, .chat-phone-tools > button) { display: grid; place-items: center; width: 46px; min-width: 46px; height: 46px; border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: var(--rd-surface-solid); }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-chat-capsule { border: 0; background: transparent; box-shadow: none; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-chat-capsule::before { display: none; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-chat-capsule > :is(.chat-files-toggle, .context-pill) { display: none; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation #chat-messages { padding: 18px 20px; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]):not([data-chat-style=terminal]) .ms-conversation .msg.user { max-width: 78%; margin-left: auto; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]):not([data-chat-style=terminal]) .ms-conversation .chat-prose { font: 15px/1.55 var(--rd-font-ui); }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .chat-author { position: relative; padding-left: 44px; min-height: 34px; margin-bottom: 10px; font: 12px var(--rd-font-ui); color: var(--rd-ink-dim); }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]):not([data-mascot=off]) .ms-conversation .rd-chat-author-kip { display: inline-flex; position: absolute; left: 0; top: 0; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]):not([data-mascot=off]) .ms-conversation .chat-author-mark { display: none; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .rd-chat-author-time { display: inline; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]):not([data-chat-style=terminal]) .ms-conversation .msg.assistant > :not(.chat-author) { margin-left: 44px; max-width: calc(100% - 44px); min-width: 0; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .chat-mobile-header { flex-wrap: nowrap; gap: 12px; padding: calc(8px + var(--mobile-safe-top, env(safe-area-inset-top, 0px))) 20px 14px; background: color-mix(in srgb, var(--rd-ground) 92%, transparent); }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-chat-heading small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-chat-heading { text-align: center; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-chat-heading strong { font: italic 600 24px/1.1 var(--rd-font-title); }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation :is(.ms-chat-back, .chat-phone-tools > button) { display: grid; place-items: center; width: 46px; min-width: 46px; height: 46px; border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: var(--rd-surface-solid); }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-chat-capsule { border: 0; background: transparent; box-shadow: none; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-chat-capsule::before { display: none; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-chat-capsule > :is(.chat-files-toggle, .context-pill) { display: none; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation #chat-messages { padding: 18px 20px; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) .ms-conversation .msg.user { max-width: 78%; margin-left: auto; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) .ms-conversation .chat-prose { font: 15px/1.55 var(--rd-font-ui); }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .chat-author { position: relative; padding-left: 44px; min-height: 34px; margin-bottom: 10px; font: 12px var(--rd-font-ui); color: var(--rd-ink-dim); }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-mascot=off]) .ms-conversation .rd-chat-author-kip { display: inline-flex; position: absolute; left: 0; top: 0; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-mascot=off]) .ms-conversation .chat-author-mark { display: none; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .rd-chat-author-time { display: inline; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) .ms-conversation .msg.assistant > :not(.chat-author) { margin-left: 44px; max-width: calc(100% - 44px); min-width: 0; }
   /* Files, cards and code fit the message column; long names ellipsize instead of pushing the page sideways. */
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .msg { min-width: 0; max-width: 100%; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .msg :is(.msg-body, .chat-prose, .msg-attachments, .chat-reference-chips) { min-width: 0; max-width: 100%; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .msg :is(.artifact-card, .chat-code-block, .chat-table-wrap, .msg-generated-image, .chat-prose img) { box-sizing: border-box; min-width: 0; max-width: 100%; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .msg .msg-generated-file { box-sizing: border-box; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .msg .chat-prose pre { max-width: 100%; box-sizing: border-box; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .msg .artifact-info { flex: 1 1 auto; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .msg :is(.artifact-icon, .artifact-arrow) { flex-shrink: 0; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .chat-composer-dock { padding-inline: 20px; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .msg { min-width: 0; max-width: 100%; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .msg :is(.msg-body, .chat-prose, .msg-attachments, .chat-reference-chips) { min-width: 0; max-width: 100%; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .msg :is(.artifact-card, .chat-code-block, .chat-table-wrap, .msg-generated-image, .chat-prose img) { box-sizing: border-box; min-width: 0; max-width: 100%; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .msg .msg-generated-file { box-sizing: border-box; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .msg .chat-prose pre { max-width: 100%; box-sizing: border-box; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .msg .artifact-info { flex: 1 1 auto; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .msg :is(.artifact-icon, .artifact-arrow) { flex-shrink: 0; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .chat-composer-dock { padding-inline: 20px; }
 
   /* Idle is a two-row card; an open conversation keeps one compact row.
      The original controls, textarea and menus remain mounted. */
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .chat-input-bar.ms-composer { display: grid; grid-template-columns: 44px minmax(0, 1fr) minmax(64px, 100px) 44px; align-items: center; gap: 0 6px; margin: 0; padding: 8px; border-radius: 30px; background: var(--rd-surface-solid); }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-composer :is(.chat-input-top, .chat-input-bottom, .chat-input-left, .chat-input-right) { display: contents; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-composer .ms-composer-context { display: none; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-composer #chat-input { grid-column: 2; grid-row: 1; min-height: 44px; padding: 10px 0; font: 15px/24px var(--rd-font-ui); }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-composer .overflow-wrapper:has(#overflow-plus-btn) { position: relative; inset: auto; transform: none; grid-column: 1; grid-row: 1; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-composer .chat-header-model { display: flex; align-items: center; align-self: center; height: 44px; grid-column: 3; grid-row: 1; width: 100%; max-width: 100%; margin: 0; border: 0; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-composer .model-picker-btn { width: 100%; max-width: 100%; padding-inline: 8px; font: 13px var(--rd-font-ui); }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-composer #chat-send { display: grid; place-items: center; transform: none; grid-column: 4; grid-row: 1; width: 44px; height: 44px; padding: 0; border-radius: var(--rd-radius-pill); background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-composer #chat-mic { display: none; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .rd-chat-dictation-action:not([hidden]) { display: flex; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-composer :is(.attach-strip, .chat-reference-chips, .voice-row) { grid-column: 1 / -1; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-composer #workspace-pill-slot { display: none; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-composer.ms-dictating .chat-input-bottom { display: none; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .chat-input-bar.ms-composer { display: grid; grid-template-columns: 44px minmax(0, 1fr) minmax(64px, 100px) 44px; align-items: center; gap: 0 6px; margin: 0; padding: 8px; border-radius: 30px; background: var(--rd-surface-solid); }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-composer :is(.chat-input-top, .chat-input-bottom, .chat-input-left, .chat-input-right) { display: contents; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-composer .ms-composer-context { display: none; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-composer #chat-input { grid-column: 2; grid-row: 1; min-height: 44px; padding: 10px 0; font: 15px/24px var(--rd-font-ui); }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-composer .overflow-wrapper:has(#overflow-plus-btn) { position: relative; inset: auto; transform: none; grid-column: 1; grid-row: 1; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-composer .chat-header-model { display: flex; align-items: center; align-self: center; height: 44px; grid-column: 3; grid-row: 1; width: 100%; max-width: 100%; margin: 0; border: 0; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-composer .model-picker-btn { width: 100%; max-width: 100%; padding-inline: 8px; font: 13px var(--rd-font-ui); }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-composer #chat-send { display: grid; place-items: center; transform: none; grid-column: 4; grid-row: 1; width: 44px; height: 44px; padding: 0; border-radius: var(--rd-radius-pill); background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-composer #chat-mic { display: none; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .rd-chat-dictation-action:not([hidden]) { display: flex; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-composer :is(.attach-strip, .chat-reference-chips, .voice-row) { grid-column: 1 / -1; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-composer #workspace-pill-slot { display: none; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-composer.ms-dictating .chat-input-bottom { display: none; }
   .kairos-redesign[data-view=mobileLaunch] .ms-shell:not(.ms-live-chat) .ms-launch-chat .ms-composer { grid-template-columns: 44px minmax(0, 1fr) auto 44px; gap: 10px 8px; padding: 14px; border-radius: 28px; }
   .kairos-redesign[data-view=mobileLaunch] .ms-shell:not(.ms-live-chat) .ms-launch-chat .ms-composer #chat-input { grid-column: 1 / -1; grid-row: 1; padding-inline: 4px; font-size: 16px; }
   .kairos-redesign[data-view=mobileLaunch] .ms-shell:not(.ms-live-chat) .ms-launch-chat .ms-composer .overflow-wrapper:has(#overflow-plus-btn) { grid-column: 1; grid-row: 2; }
@@ -432,19 +432,19 @@
   .kairos-redesign[data-view=mobileLaunch] .ms-shell:not(.ms-live-chat) .ms-launch-chat .ms-composer-expanded #chat-send { display: grid; }
   .kairos-redesign[data-view=mobileLaunch] .ms-shell:not(.ms-live-chat) .ms-launch-chat .ms-composer-expanded #chat-mic { display: none; }
 
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-viewer { top: max(48px, var(--mobile-safe-top, env(safe-area-inset-top, 0px))); padding: 24px 0 0; border-radius: 32px 32px 0 0; animation: rd-sheet var(--rd-dur-sheet) var(--rd-spring); }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-viewer::before { content: ''; position: absolute; top: 12px; left: calc(50% - 21px); width: 42px; height: 5px; border-radius: var(--rd-radius-pill); background: var(--rd-line-strong); }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-viewer .artifact-pane-top { padding: 0; border: 0; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-viewer .artifact-tabs { padding: 0 16px 12px; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-viewer .artifact-header { padding: 12px 16px; gap: 10px; border: 0; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-viewer .artifact-header h2 { font: italic 600 24px/1.1 var(--rd-font-title); }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-viewer .artifact-header-controls .btn { width: 44px; height: 44px; padding: 0; border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: var(--rd-surface-2); }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-viewer .artifact-preview { margin: 14px 16px 0; padding: 16px; border-radius: 18px; background: var(--rd-surface-2); }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-viewer .artifact-toolbar { padding: 0 16px 12px; gap: 6px; border: 0; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-viewer .artifact-toolbar .btn { border-radius: var(--rd-radius-pill); font: 13px var(--rd-font-ui); }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-viewer .artifact-comment-box { margin: 12px 16px 30px; padding: 8px; border: 1px solid var(--rd-line); border-radius: 30px; background: var(--rd-ground); }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-viewer { top: max(48px, var(--mobile-safe-top, env(safe-area-inset-top, 0px))); padding: 24px 0 0; border-radius: 32px 32px 0 0; animation: rd-sheet var(--rd-dur-sheet) var(--rd-spring); }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-viewer::before { content: ''; position: absolute; top: 12px; left: calc(50% - 21px); width: 42px; height: 5px; border-radius: var(--rd-radius-pill); background: var(--rd-line-strong); }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-viewer .artifact-pane-top { padding: 0; border: 0; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-viewer .artifact-tabs { padding: 0 16px 12px; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-viewer .artifact-header { padding: 12px 16px; gap: 10px; border: 0; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-viewer .artifact-header h2 { font: italic 600 24px/1.1 var(--rd-font-title); }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-viewer .artifact-header-controls .btn { width: 44px; height: 44px; padding: 0; border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: var(--rd-surface-2); }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-viewer .artifact-preview { margin: 14px 16px 0; padding: 16px; border-radius: 18px; background: var(--rd-surface-2); }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-viewer .artifact-toolbar { padding: 0 16px 12px; gap: 6px; border: 0; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-viewer .artifact-toolbar .btn { border-radius: var(--rd-radius-pill); font: 13px var(--rd-font-ui); }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-viewer .artifact-comment-box { margin: 12px 16px 30px; padding: 8px; border: 1px solid var(--rd-line); border-radius: 30px; background: var(--rd-ground); }
   @media (prefers-reduced-motion: reduce) {
-    .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .artifact-viewer { animation: rd-opacity var(--rd-dur-fade) var(--rd-ease); }
+    .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .artifact-viewer { animation: rd-opacity var(--rd-dur-fade) var(--rd-ease); }
   }
   @media (max-height: 600px) {
     .kairos-redesign[data-view=mobileLaunch] .ms-shell .ms-launch { overflow: hidden; }
@@ -485,85 +485,85 @@
    Appearance > Chat messages > Cards keeps the bubble look above. The prompt: + / model /
    permissions on the left, a square send on the right, sharp edges. */
 @media (min-width: 769px) {
-  .kairos-redesign[data-view=chat][data-chat-messages=plain]:not([data-chat-style=terminal]) #chat-messages .msg.user { align-items: flex-end; }
-  .kairos-redesign[data-view=chat][data-chat-messages=plain]:not([data-chat-style=terminal]) #chat-messages .msg.user .msg-body {
+  .kairos-redesign:is([data-view=chat], [data-view=home])[data-chat-messages=plain]:not([data-chat-style=terminal]) #chat-messages .msg.user { align-items: flex-end; }
+  .kairos-redesign:is([data-view=chat], [data-view=home])[data-chat-messages=plain]:not([data-chat-style=terminal]) #chat-messages .msg.user .msg-body {
     max-width: min(78%, 640px); text-align: left;
   }
   /* 2026-11-17: your own turn is the iPhone's gold bubble in BOTH message styles (it was a thin
      card in Plain and an ink bubble in Cards): radius 22 with an 8px corner at the bottom-right.
      Replies stay as they are. Dark text on gold; a selection inverts to dark so it still shows on gold.
      (Your turns are plain text, so no link or inline-code rules are needed here.) */
-  .kairos-redesign[data-view=chat][data-chat-messages]:not([data-chat-style=terminal]) #chat-messages .msg.user .msg-body {
+  .kairos-redesign:is([data-view=chat], [data-view=home])[data-chat-messages]:not([data-chat-style=terminal]) #chat-messages .msg.user .msg-body {
     padding: 12px 16px; border: 0; border-radius: 22px 22px 8px 22px; box-shadow: none;
     background: var(--rd-gold-fill); color: var(--rd-on-gold);
   }
-  .kairos-redesign[data-view=chat][data-chat-messages]:not([data-chat-style=terminal]) #chat-messages .msg.user .msg-body::selection,
-  .kairos-redesign[data-view=chat][data-chat-messages]:not([data-chat-style=terminal]) #chat-messages .msg.user .msg-body *::selection {
+  .kairos-redesign:is([data-view=chat], [data-view=home])[data-chat-messages]:not([data-chat-style=terminal]) #chat-messages .msg.user .msg-body::selection,
+  .kairos-redesign:is([data-view=chat], [data-view=home])[data-chat-messages]:not([data-chat-style=terminal]) #chat-messages .msg.user .msg-body *::selection {
     background: var(--rd-on-gold); color: var(--rd-gold-hi);
   }
-  .kairos-redesign[data-view=chat][data-chat-messages=plain]:not([data-chat-style=terminal]) #chat-messages .msg.assistant :is(.msg-body, .chat-author) {
+  .kairos-redesign:is([data-view=chat], [data-view=home])[data-chat-messages=plain]:not([data-chat-style=terminal]) #chat-messages .msg.assistant :is(.msg-body, .chat-author) {
     text-shadow: 0 0 2px var(--rd-ground), 0 0 10px var(--rd-ground), 0 0 18px var(--rd-ground);
   }
-  .kairos-redesign[data-view=chat][data-chat-messages=plain]:not([data-chat-style=terminal]) #chat-messages .msg :is(.chat-code-block, .chat-table-wrap, .artifact-card) { text-shadow: none; }
+  .kairos-redesign:is([data-view=chat], [data-view=home])[data-chat-messages=plain]:not([data-chat-style=terminal]) #chat-messages .msg :is(.chat-code-block, .chat-table-wrap, .artifact-card) { text-shadow: none; }
 
   /* The prompt. */
   /* 2026-11-17: the prompt is a rounded glass panel with a hairline and a faint gold ring (it was a
      14px solid card with a shadow); the ring warms when you are typing in it. */
-  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) .chat-input-bar {
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar {
     border-radius: var(--rd-r-panel); border: 1px solid var(--rd-line);
     background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--rd-gold) 10%, transparent);
     transition: box-shadow var(--rd-dur-gentle) var(--rd-gentle), border-color var(--rd-dur-gentle) var(--rd-gentle);
   }
-  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) .chat-input-bar:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--rd-gold) 22%, transparent); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--rd-gold) 22%, transparent); }
   /* Two rows: the text on top, then + / model / permissions on the left and send on the right. */
-  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; padding: 12px 12px 10px 14px; }
-  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-top { grid-column: 1 / -1; grid-row: 1; }
-  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; grid-column: 1; grid-row: 2; }
-  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-left > * { margin: 0; }
-  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-right { grid-column: 2; grid-row: 2; align-self: end; }
-  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) #overflow-plus-btn { width: 32px; height: 32px; border: 0; border-radius: var(--rd-radius-pill); background: transparent; }
-  .kairos-redesign[data-view=chat] .chat-header-model.model-pill.rd-in-composer { height: 32px; border: 0; border-radius: var(--rd-radius-pill); max-width: 300px; background: transparent; }
-  .kairos-redesign[data-view=chat] .rd-in-composer .model-picker-btn { border-radius: var(--rd-radius-pill); gap: 6px; }
-  .kairos-redesign[data-view=chat] .rd-in-composer .model-label-version { color: var(--rd-ink-dim); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; padding: 12px 12px 10px 14px; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-top { grid-column: 1 / -1; grid-row: 1; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; grid-column: 1; grid-row: 2; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-left > * { margin: 0; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-right { grid-column: 2; grid-row: 2; align-self: end; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #overflow-plus-btn { width: 32px; height: 32px; border: 0; border-radius: var(--rd-radius-pill); background: transparent; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-header-model.model-pill.rd-in-composer { height: 32px; border: 0; border-radius: var(--rd-radius-pill); max-width: 300px; background: transparent; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .rd-in-composer .model-picker-btn { border-radius: var(--rd-radius-pill); gap: 6px; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .rd-in-composer .model-label-version { color: var(--rd-ink-dim); }
   /* 2026-11-17: send is a round button (it was a 34px ink square). Empty it is a quiet disc; with text,
      an attachment or a reference to send, or while a reply runs (it becomes Stop), a gold layer grows
      in behind the icon on the snappy spring. The icon itself pops in whenever chat.js swaps send and
      stop. The gold sits on a ::before so the change can animate (a gradient cannot transition). */
-  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) #chat-send {
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-send {
     --rd-press: .9; position: relative; isolation: isolate; overflow: hidden;
     width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0; border: 0; border-radius: var(--rd-radius-pill);
     display: grid; place-items: center; background: var(--rd-surface-2); color: var(--rd-ink-dim);
     transition: color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), filter var(--rd-dur-spring-snappy) var(--rd-spring-snappy),
       transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
   }
-  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) #chat-send::before {
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-send::before {
     content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--rd-gold-fill);
     opacity: 0; transform: scale(.6);
     transition: opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
   }
-  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) :is(
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) :is(
     .chat-input-bar:has(#chat-input:not(:placeholder-shown)) #chat-send,
     .chat-composer-dock:has(:is(.attach-strip, .chat-reference-chips):not(:empty)) #chat-send,
     #chat-send[data-mode=stop]) { color: var(--rd-on-gold); }
-  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) :is(
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) :is(
     .chat-input-bar:has(#chat-input:not(:placeholder-shown)) #chat-send,
     .chat-composer-dock:has(:is(.attach-strip, .chat-reference-chips):not(:empty)) #chat-send,
     #chat-send[data-mode=stop])::before { opacity: 1; transform: none; }
-  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) #chat-send:hover:not(:disabled) { filter: brightness(1.06); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-send:hover:not(:disabled) { filter: brightness(1.06); }
   /* The terminal chat style is deliberately sharp, so its send button is exactly what it was before
      2026-11-17 (a 34px ink square, ink in Stop too), not the round gold one. */
-  .kairos-redesign[data-view=chat][data-chat-style=terminal] #chat-send { width: 34px; height: 34px; min-width: 34px; min-height: 34px; padding: 0; border-radius: 10px; display: grid; place-items: center; background: var(--rd-primary-bg); color: var(--rd-primary-fg); border: 0; }
-  .kairos-redesign[data-view=chat][data-chat-style=terminal] #chat-send:hover { background: var(--rd-primary-hover); }
-  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) #chat-send > svg { position: relative; animation: chat-send-swap var(--rd-dur-spring-snappy) var(--rd-spring-snappy) both; }
+  .kairos-redesign:is([data-view=chat], [data-view=home])[data-chat-style=terminal] #chat-send { width: 34px; height: 34px; min-width: 34px; min-height: 34px; padding: 0; border-radius: 10px; display: grid; place-items: center; background: var(--rd-primary-bg); color: var(--rd-primary-fg); border: 0; }
+  .kairos-redesign:is([data-view=chat], [data-view=home])[data-chat-style=terminal] #chat-send:hover { background: var(--rd-primary-hover); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-send > svg { position: relative; animation: chat-send-swap var(--rd-dur-spring-snappy) var(--rd-spring-snappy) both; }
   @keyframes chat-send-swap { from { opacity: 0; transform: scale(.5); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) {
-    .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) #chat-send > svg { animation: rd-opacity var(--rd-dur-fade) var(--rd-ease) both; }
-    .kairos-redesign[data-view=chat] #chat-send::before { transform: none; transition: opacity var(--rd-dur-fade) var(--rd-ease); }
+    .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-send > svg { animation: rd-opacity var(--rd-dur-fade) var(--rd-ease) both; }
+    .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-send::before { transform: none; transition: opacity var(--rd-dur-fade) var(--rd-ease); }
   }
   /* No mic on the desktop prompt: Dictate is in the + menu, and the button shows while it records. */
-  .kairos-redesign[data-view=chat] #chat-mic:not(.recording, .busy) { display: none; }
-  .kairos-redesign[data-view=chat] #chat-mic:is(.recording, .busy) { border-radius: var(--rd-radius-pill); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-mic:not(.recording, .busy) { display: none; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-mic:is(.recording, .busy) { border-radius: var(--rd-radius-pill); }
 
   /* The permission pill and its menu. */
   .chat-permission-wrap { position: relative; }
@@ -593,31 +593,31 @@
 }
 /* Sharp chrome around a desktop chat: the header's controls and the stacked side panes. */
 @media (min-width: 769px) {
-  .kairos-redesign[data-view=chat] :is(.rd-chat-header #chat-history-toggle, .chat-pane-toolbar, .chat-pane-icon, .chat-new-window, .chat-phone-tools > button,
+  .kairos-redesign:is([data-view=chat], [data-view=home]) :is(.rd-chat-header #chat-history-toggle, .chat-pane-toolbar, .chat-pane-icon, .chat-new-window, .chat-phone-tools > button,
     .chat-jump, .chat-stacked-pane, .artifact-header-controls .btn, .chat-question-host .question-card, .bg-tasks-pill, .chat-queue) { border-radius: 0; }
-  .kairos-redesign[data-view=chat] .chat-stacked-pane { box-shadow: none; border-color: var(--rd-line-strong); }
-  .kairos-redesign[data-view=chat] .chat-pane-icon[aria-pressed="true"] { background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-stacked-pane { box-shadow: none; border-color: var(--rd-line-strong); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-pane-icon[aria-pressed="true"] { background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
 }
 
 /* -- Chats like the reference David chose (2026-10-28) --------------------------------------------------
    The chat's name on the left of a quiet header with icon buttons on the right; the prompt as a rounded
    card with a tab above it naming where the chat runs, and the hint and context meter beneath it. */
 @media (min-width: 769px) {
-  .kairos-redesign[data-view=chat] .chat-mobile-header.rd-chat-header { gap: 4px; padding-block: 10px; }
-  .kairos-redesign[data-view=chat] .rd-chat-header #chat-history-toggle {
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-mobile-header.rd-chat-header { gap: 4px; padding-block: 10px; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .rd-chat-header #chat-history-toggle {
     width: 32px; height: 32px; padding: 0; justify-content: center; border: 0; border-radius: 8px; background: transparent; box-shadow: none; color: var(--rd-ink-dim);
   }
-  .kairos-redesign[data-view=chat] .rd-chat-header #chat-history-toggle :is(.rd-conv-label, .rd-conv-count),
-  .kairos-redesign[data-view=chat] .rd-chat-header #chat-history-toggle > svg:last-child { display: none; }
-  .kairos-redesign[data-view=chat] .rd-chat-header #chat-history-toggle:hover,
-  .kairos-redesign[data-view=chat] .rd-chat-header #chat-history-toggle[aria-expanded="true"] { background: color-mix(in srgb, var(--rd-ink) 8%, transparent); color: var(--rd-ink); }
-  .kairos-redesign[data-view=chat] .rd-chat-title { flex: 1 1 auto; font: 500 14px/1.3 var(--rd-font-ui); font-style: normal; color: var(--rd-ink); }
-  .kairos-redesign[data-view=chat] .chat-pane-toolbar { gap: 2px; padding: 0; border: 0; background: transparent; }
-  .kairos-redesign[data-view=chat] :is(.chat-pane-icon, .chat-new-window, .chat-phone-tools > button) {
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .rd-chat-header #chat-history-toggle :is(.rd-conv-label, .rd-conv-count),
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .rd-chat-header #chat-history-toggle > svg:last-child { display: none; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .rd-chat-header #chat-history-toggle:hover,
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .rd-chat-header #chat-history-toggle[aria-expanded="true"] { background: color-mix(in srgb, var(--rd-ink) 8%, transparent); color: var(--rd-ink); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .rd-chat-title { flex: 1 1 auto; font: 500 14px/1.3 var(--rd-font-ui); font-style: normal; color: var(--rd-ink); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-pane-toolbar { gap: 2px; padding: 0; border: 0; background: transparent; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) :is(.chat-pane-icon, .chat-new-window, .chat-phone-tools > button) {
     width: 32px; min-width: 32px; height: 32px; min-height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--rd-ink-dim);
   }
-  .kairos-redesign[data-view=chat] :is(.chat-pane-icon, .chat-new-window, .chat-phone-tools > button):hover { background: color-mix(in srgb, var(--rd-ink) 8%, transparent); color: var(--rd-ink); }
-  .kairos-redesign[data-view=chat] .chat-pane-icon[aria-pressed="true"] { background: color-mix(in srgb, var(--rd-ink) 12%, transparent); color: var(--rd-ink); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) :is(.chat-pane-icon, .chat-new-window, .chat-phone-tools > button):hover { background: color-mix(in srgb, var(--rd-ink) 8%, transparent); color: var(--rd-ink); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-pane-icon[aria-pressed="true"] { background: color-mix(in srgb, var(--rd-ink) 12%, transparent); color: var(--rd-ink); }
 
   .chat-prompt-context {
     display: flex; align-items: center; gap: 16px; min-width: 0; margin: 0 28px -1px; padding: 7px 14px 8px;
@@ -635,9 +635,9 @@
 }
 /* The document pane's own buttons follow the chat's quieter controls (desktop). */
 @media (min-width: 769px) {
-  .kairos-redesign[data-view=chat] .chat-stacked-pane .artifact-toolbar .btn { height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--rd-ink-dim); }
-  .kairos-redesign[data-view=chat] .chat-stacked-pane .artifact-toolbar .btn:is(:hover, [aria-pressed=true], .active) { background: color-mix(in srgb, var(--rd-ink) 10%, transparent); color: var(--rd-ink); }
-  .kairos-redesign[data-view=chat] .chat-stacked-pane .artifact-tab { border-radius: 8px; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-stacked-pane .artifact-toolbar .btn { height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--rd-ink-dim); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-stacked-pane .artifact-toolbar .btn:is(:hover, [aria-pressed=true], .active) { background: color-mix(in srgb, var(--rd-ink) 10%, transparent); color: var(--rd-ink); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-stacked-pane .artifact-tab { border-radius: 8px; }
 }
 /* Panes keep every control on its own line at any size: the document toolbar scrolls sideways
    instead of wrapping over the preview (David, 2026-10-28). */
@@ -652,16 +652,16 @@
    375px phone, so even the placeholder wrapped and the bar grew tall. The model
    name now truncates inside a 72px column; the message box gets the rest. */
 @media (max-width: 768px) {
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .chat-input-bar.ms-composer { grid-template-columns: 44px minmax(0, 1fr) minmax(0, 72px) 44px; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-composer .model-picker-btn { min-width: 0; overflow: hidden; }
-  .kairos-redesign:is([data-view=chat], [data-view=mobileLaunch]) .ms-conversation .ms-composer .model-picker-btn > :not(svg) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .chat-input-bar.ms-composer { grid-template-columns: 44px minmax(0, 1fr) minmax(0, 72px) 44px; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-composer .model-picker-btn { min-width: 0; overflow: hidden; }
+  .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .ms-conversation .ms-composer .model-picker-btn > :not(svg) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
 /* 2026-11-17: the glass composer and its project tab turn solid when Windows asks for less transparency
    (the same fallback as .rd-glass in redesign-parts.css). */
 @media (min-width: 769px) and (prefers-reduced-transparency: reduce) {
-  .kairos-redesign[data-view=chat]:not([data-chat-style=terminal]) .chat-input-bar,
-  .kairos-redesign[data-view=chat] .chat-prompt-context {
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar,
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-prompt-context {
     background: var(--rd-surface-solid); -webkit-backdrop-filter: none; backdrop-filter: none;
   }
 }

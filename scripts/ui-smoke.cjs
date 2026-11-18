@@ -408,7 +408,7 @@ app.whenReady().then(async () => {
     // --boot-only (Changed-Only Tests): the app starts, Home fills, a new chat opens, and nothing logs an error.
     // scripts/test_changed.py runs it with every selection, so a change that breaks everything never slips through.
     if (process.argv.includes('--boot-only')) {
-      await js("document.querySelector('#sidebar .rd-new-chat, #sidebar .nav-item[data-tab=chat]')?.click(); true");
+      await js("document.querySelector('#sidebar .nav-item[data-tab=home], #sidebar .nav-item[data-tab=chat]')?.click(); true");
       await waitFor("!!document.getElementById('chat-input') && document.getElementById('chat-input').getClientRects().length > 0");
       await capture('boot-chat');
       assert.deepEqual(errors, [], 'Boot renderer errors');
@@ -2506,7 +2506,7 @@ app.whenReady().then(async () => {
     // Desktop redesign: the groups and order show in All tabs (#rd-all-tabs); #nav is the pinned strip.
     const navOrder = () => js("[...document.querySelectorAll('#rd-all-tabs .nav-item[data-tab]')].map(n => n.dataset.tab)");
     assert.deepEqual(await js("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab)"), ['notes', 'library', 'calendar', 'email', 'tasks'], 'The default pinned strip (Bots has its own row, 2026-11-17)');
-    assert.deepEqual(await js("[...document.querySelectorAll('#rd-primary .nav-item')].map(n => n.getAttribute('aria-label'))"), ['Home', 'New chat', 'Chat history'], 'Start rows: Home, New chat, Chat history');
+    assert.deepEqual(await js("[...document.querySelectorAll('#rd-primary .nav-item')].map(n => n.getAttribute('aria-label'))"), ['Home', 'Chats'], 'Start rows: Home, then Chats (a member without Bots; New chat left the group, 2026-11-17)');
     assert.ok(await js("(() => { const row = document.querySelector('#sidebar > #rd-search-row'); const s = row?.querySelector('#rd-search'); const f = document.querySelector('#sidebar-footer'); return !!s && row.nextElementSibling === f && s.getAttribute('aria-label') === 'Search' && row.contains(document.querySelector('#sidebar-toggle')) && row.getBoundingClientRect().bottom <= f.getBoundingClientRect().top + 1; })()"), 'Search, with the collapse button beside it, sits just above the line over All tabs');
     assert.ok(await js("[...document.querySelectorAll('#sidebar kbd')].every(k => !k.getClientRects().length) && getComputedStyle(document.querySelector('#rd-jump')).display === 'none' && !/Ctrl|⌘/.test(document.querySelector('#sidebar').innerText)"), 'No shortcut text shows in the desktop sidebar');
     assert.deepEqual((await navOrder()).slice(0, 3), ["home", "chat", "notes"], "Chats follows Home (Agents is the Bots mode now)");
@@ -2535,6 +2535,13 @@ app.whenReady().then(async () => {
     await waitFor("[...document.querySelectorAll('#nav .rd-pin')].at(-1)?.dataset.tab === 'tool-store'");
     await js("document.querySelector('#layout-pins [data-id=tool-store] .layout-move').click()");
     await waitFor("[...document.querySelectorAll('#nav .rd-pin')].at(-2)?.dataset.tab === 'tool-store'");
+    // Top of the sidebar: add a tab under Home, Chats and Bots from the Layout page (2026-11-17); Home, Chats and Bots are never offered.
+    assert.ok(await js("(() => { const o = [...document.querySelectorAll('#layout-top .layout-pin-add option')].map(o => o.value); return o.includes('email') && !o.includes('home') && !o.includes('chat') && !o.includes('botsHome'); })()"), 'The top offers any other tab');
+    await js("{ const a = document.querySelector('#layout-top .layout-pin-add'); a.value = 'email'; a.dispatchEvent(new Event('change')) }");
+    await waitFor("!!document.querySelector('#rd-primary .rd-top-cell[data-top=email]') && !!document.querySelector('#layout-top [data-id=email] .layout-unpin')");
+    await capture("desktop-settings-layout-top");
+    await js("document.querySelector('#layout-top [data-id=email] .layout-unpin').click()");
+    await waitFor("!document.querySelector('#rd-primary .rd-top-cell')");
     await js("[...document.querySelectorAll('.set-section .btn')].filter(b => /^Reset (sidebar|Home)$/.test(b.textContent)).forEach(b => b.click())");
     await waitFor("[...document.querySelectorAll('#rd-all-tabs .nav-item[data-tab]')].slice(0, 3).map(n => n.dataset.tab).join() === 'home,chat,notes' && !!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]')");
     assert.ok(await js("!!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]')"), "Reset shows hidden tabs again");

@@ -5,7 +5,7 @@
 import { api, el } from '../api.js';
 import { group, toggle } from '../settingsKit.js';
 import { HOME_SECTIONS, ALWAYS_SHOWN, getLayout, saveLayout, knownTabs, sidebarLayout,
-  resetSidebarLayout, resetHomeLayout, setHomeCards, knownHomeCards, setPinned } from '../layout.js';
+  resetSidebarLayout, resetHomeLayout, setHomeCards, knownHomeCards, setPinned, setTop, FIXED_TOP, MAX_TOP } from '../layout.js';
 
 const GROUP_TITLES = { main: 'Top', workspace: 'Workspace', intelligence: 'Intelligence' };
 
@@ -13,7 +13,9 @@ export function renderLayoutPanel(body) {
   const sidebarHost = el('div', { class: 'layout-lists' });
   const homeHost = el('div', { class: 'layout-lists' });
   const pinsHost = el('div', { class: 'layout-lists layout-pins', id: 'layout-pins' });
+  const topHost = el('div', { class: 'layout-lists layout-pins', id: 'layout-top' });
   body.replaceChildren(
+    group({ title: 'Top of the sidebar', description: `Home, Chats and Bots always lead the desktop sidebar. Add up to ${MAX_TOP} more tabs under them. You can also right-click any tab.` }, [topHost]),
     group({ title: 'Pinned', description: 'The tab icons under Search in the desktop sidebar. Use the arrows to reorder them.' }, [pinsHost]),
     group({ title: 'Sidebar', description: 'Drag tabs, or use the arrows, to reorder them or move them between groups. Home always shows.',
       actions: [el('button', { class: 'btn quiet', text: 'Reset sidebar', onclick: () => { resetSidebarLayout(); draw(); } })] }, [sidebarHost]),
@@ -21,38 +23,43 @@ export function renderLayoutPanel(body) {
       actions: [el('button', { class: 'btn quiet', text: 'Reset Home', onclick: () => { resetHomeLayout(); draw(); } })] }, [homeHost]),
   );
 
-  // The pinned strip: its own ordered list, with Add for any tab not pinned yet.
-  function drawPins() {
+  // An ordered list of tabs (the pinned strip, the top of the sidebar), with Add for any tab not in it yet.
+  function drawOrdered({ host, key, set, group: groupId, empty, addLabel, removeText, removeLabel, exclude = [], max = Infinity }) {
+    const redraw = () => drawOrdered(arguments[0]);
     const labels = new Map(knownTabs().map((t) => [t.id, t.label]));
-    const saved = getLayout().pinned;
-    const pinned = saved.filter((id) => labels.has(id));
-    // A pin this mode cannot render (Bots outside desktop Kairos) is never dropped: it keeps its place in what is saved.
+    const saved = getLayout()[key];
+    const shown = saved.filter((id) => labels.has(id));
+    // A tab this mode cannot render (Bots outside desktop Kairos) is never dropped: it keeps its place in what is saved.
     const keep = (visible) => { const queue = visible.slice(); const out = saved.map((id) => (labels.has(id) ? queue.shift() : id)).filter((id) => id !== undefined); return [...out, ...queue]; };
-    const ol = el('ol', { class: 'layout-list', 'data-group': 'pinned' });
-    pinned.forEach((id, index) => {
+    const ol = el('ol', { class: 'layout-list', 'data-group': groupId });
+    shown.forEach((id, index) => {
       const label = labels.get(id);
       const step = (delta) => {
-        const next = pinned.slice(); next.splice(index, 1); next.splice(index + delta, 0, id);
-        setPinned(keep(next)); drawPins();
-        pinsHost.querySelector(`[data-id="${id}"] .layout-move:nth-of-type(${delta < 0 ? 1 : 2})`)?.focus();
+        const next = shown.slice(); next.splice(index, 1); next.splice(index + delta, 0, id);
+        set(keep(next)); redraw();
+        host.querySelector(`[data-id="${id}"] .layout-move:nth-of-type(${delta < 0 ? 1 : 2})`)?.focus();
       };
       ol.append(el('li', { class: 'layout-item', 'data-id': id }, [
         el('span', { class: 'layout-label', text: label }),
         el('button', { type: 'button', class: 'layout-move', 'aria-label': `Move ${label} up`, text: '↑', disabled: index === 0, onclick: () => step(-1) }),
-        el('button', { type: 'button', class: 'layout-move', 'aria-label': `Move ${label} down`, text: '↓', disabled: index === pinned.length - 1, onclick: () => step(1) }),
-        el('button', { type: 'button', class: 'btn quiet layout-unpin', text: 'Unpin', 'aria-label': `Unpin ${label}`,
-          onclick: () => { setPinned(keep(pinned.filter((other) => other !== id))); drawPins(); } }),
+        el('button', { type: 'button', class: 'layout-move', 'aria-label': `Move ${label} down`, text: '↓', disabled: index === shown.length - 1, onclick: () => step(1) }),
+        el('button', { type: 'button', class: 'btn quiet layout-unpin', text: removeText, 'aria-label': removeLabel(label),
+          onclick: () => { set(keep(shown.filter((other) => other !== id))); redraw(); } }),
       ]));
     });
-    if (!pinned.length) ol.dataset.empty = 'Nothing pinned yet.';
-    const hidden = getLayout().hiddenTabs;  // a hidden tab would not show in the strip
-    const choices = [...labels].filter(([id]) => id !== ALWAYS_SHOWN && !pinned.includes(id) && !hidden.includes(id));
-    const add = el('select', { class: 'layout-pin-add', 'aria-label': 'Pin a tab' }, [
-      el('option', { value: '', text: 'Pin a tab…' }), ...choices.map(([id, label]) => el('option', { value: id, text: label }))]);
-    add.disabled = !choices.length;
-    add.addEventListener('change', () => { if (add.value) { setPinned(keep([...pinned, add.value])); drawPins(); } });
-    pinsHost.replaceChildren(ol, add);
+    if (!shown.length) ol.dataset.empty = empty;
+    const hidden = getLayout().hiddenTabs;  // a hidden tab would not show in the sidebar
+    const choices = [...labels].filter(([id]) => id !== ALWAYS_SHOWN && !exclude.includes(id) && !shown.includes(id) && !hidden.includes(id));
+    const add = el('select', { class: 'layout-pin-add', 'aria-label': addLabel }, [
+      el('option', { value: '', text: `${addLabel}…` }), ...choices.map(([id, label]) => el('option', { value: id, text: label }))]);
+    add.disabled = !choices.length || saved.length >= max;
+    add.addEventListener('change', () => { if (add.value) { set(keep([...shown, add.value])); redraw(); } });
+    host.replaceChildren(ol, add);
   }
+  const drawPins = () => drawOrdered({ host: pinsHost, key: 'pinned', set: setPinned, group: 'pinned', empty: 'Nothing pinned yet.',
+    addLabel: 'Pin a tab', removeText: 'Unpin', removeLabel: (label) => `Unpin ${label}` });
+  const drawTop = () => drawOrdered({ host: topHost, key: 'top', set: setTop, group: 'top', empty: 'Only Home, Chats and Bots for now.',
+    addLabel: 'Add a tab to the top', removeText: 'Remove', removeLabel: (label) => `Remove ${label} from the top`, exclude: FIXED_TOP, max: MAX_TOP });
 
   // Reads the lists back as the layout and saves it.
   function save() {
@@ -149,6 +156,7 @@ export function renderLayoutPanel(body) {
     ]));
     syncButtons();
     drawPins();
+    drawTop();
   }
 
   // The very first row can't go up, nor the very last down.

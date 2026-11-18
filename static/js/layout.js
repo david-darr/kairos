@@ -36,8 +36,13 @@ const DEFAULT_GROUPS = {
 // under Home (2026-11-17, David: Bots gets its own button), so it is no longer a default pin; a layout that
 // already pins it keeps the pin saved, and the sidebar draws the row only (app.js adds the tab to the desktop sidebar).
 export const DEFAULT_PINS = ["notes", "library", "calendar", "email", "tasks"];
+// The top of the desktop sidebar (David, 2026-11-17): Home, Chats and Bots always lead it, and any other tab can join
+// them under Bots (CRM, say), up to MAX_TOP. Set from a tab's right-click menu, by dragging a pin up in Edit, or in
+// Settings > Layout. A tab up there is drawn once: its pin, if it has one, stays saved and comes back when it leaves.
+export const FIXED_TOP = ["home", "chat", "botsHome"];
+export const MAX_TOP = 6;
 const defaults = () => ({
-  groups: structuredClone(DEFAULT_GROUPS), hiddenTabs: [], pinned: DEFAULT_PINS.slice(),
+  groups: structuredClone(DEFAULT_GROUPS), hiddenTabs: [], pinned: DEFAULT_PINS.slice(), top: [],
   home: HOME_SECTIONS.map((s) => s.id), hiddenHome: HOME_SECTIONS.filter((s) => !s.on).map((s) => s.id),
 });
 
@@ -66,6 +71,7 @@ function normalize(raw = {}) {
     }
     value.pinned = list.slice(0, 18);
   }
+  if (Array.isArray(raw.top)) value.top = ids(raw.top).filter((tab) => !FIXED_TOP.includes(tab)).slice(0, MAX_TOP);
   // Cards: an old layout's Models and Upcoming panels become Model usage and Calendar; its other panels are
   // gone. A card the saved layout never knew starts as its default (the first three on, the rest off).
   const homeIds = HOME_SECTIONS.map((s) => s.id);
@@ -95,11 +101,14 @@ export function saveLayout(next) {
   try { localStorage.setItem(storageKey, JSON.stringify(layout)); } catch { /* applies for this visit */ }
   document.dispatchEvent(new CustomEvent("kairos:layout"));
 }
-export function resetSidebarLayout() { const d = defaults(); saveLayout({ ...layout, groups: d.groups, hiddenTabs: [], pinned: d.pinned }); }
+export function resetSidebarLayout() { const d = defaults(); saveLayout({ ...layout, groups: d.groups, hiddenTabs: [], pinned: d.pinned, top: [] }); }
 
 // The pinned tabs that exist and are shown, in their saved order.
 export function pinnedTabs(tabIds) { return layout.pinned.filter((id) => tabIds.includes(id) && !layout.hiddenTabs.includes(id)); }
 export function setPinned(pinned) { saveLayout({ ...layout, pinned }); }
+// The tabs added to the top of the sidebar that exist and are shown, in their saved order.
+export function topTabs(tabIds) { return layout.top.filter((id) => tabIds.includes(id) && !layout.hiddenTabs.includes(id)); }
+export function setTop(top) { saveLayout({ ...layout, top }); }
 export function resetHomeLayout() {
   const tabIds = layout.home.filter(tabCardId);
   saveLayout({ ...layout, home: [...defaults().home, ...tabIds], hiddenHome: [...defaults().hiddenHome, ...tabIds] });

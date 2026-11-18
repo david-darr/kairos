@@ -32,7 +32,7 @@ export const STOPS = [
     { anchor: '#overflow-plus-btn', title: 'Attach and more', text: 'Attach files and open more options for this message.' },
     { anchor: '#chat-permission-pill', title: 'What Kairos may do', text: 'Choose how freely Kairos acts in this chat. It asks first for anything you have not allowed.' },
     { anchor: '.chat-pane-icon', title: 'Side panes', text: 'Open documents and a browser next to the chat.' },
-    { anchor: '#sidebar .rd-history-trigger', title: 'Your chats', text: 'Open earlier chats here. New chat starts a fresh one.' },
+    { anchor: '#sidebar .rd-history-trigger', title: 'Your chats', text: 'Your earlier chats open from here. Home starts a fresh one.' },
   ] },
   { id: 'notes', label: 'Notes', tab: 'notes', steps: [
     { anchor: 'input[aria-label="New note"]', title: 'Quick notes', text: 'Jot down a to-do. Give it a due time and it shows on your Calendar too.' },
@@ -284,7 +284,7 @@ export async function startTour({ isAdmin = false, sessionId = null } = {}) {
       // Back to the chat the tour started from. A chat with only commands in it is not
       // saved yet, so then Kairos opens with a fresh chat, wherever the tour ended.
       if (sessionId) navigate({ tab: 'chat', sessionId });
-      else { navigate({ tab: 'home' }); returning = setTimeout(() => document.querySelector('#sidebar .rd-new-chat')?.click(), 400); }
+      else navigate({ tab: 'home' });   // Home is the New chat screen (2026-11-17)
     }
     if (!silent && opener?.isConnected) setTimeout(() => opener.isConnected && opener.focus({ preventScroll: true }), moved ? 600 : 0);
   }

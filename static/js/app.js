@@ -11,7 +11,7 @@ import { parseChatWindow } from './chatWindowRoute.js';
 import { setPaneUser } from './chatPaneStack.js';
 import { closeBrowser, openBrowser, openInBrowse } from "./browserPane.js";
 import { initAppearance } from "./appearance.js";
-import { initLayout, setKnownTabs, sidebarLayout, pinnedTabs } from "./layout.js";
+import { initLayout, setKnownTabs, sidebarLayout, pinnedTabs, topTabs } from "./layout.js";
 import { initNeedsSnooze } from "./needsSnooze.js";
 import { renderDesktopNav, clearDesktopNav, mountSearchRow } from "./sidebarNav.js";
 import { registration as notificationRegistration } from './mobileNotifications.js';
@@ -452,7 +452,7 @@ async function buildSidebar() {
   const openSearch = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
   forgeSearchCleanup?.(); forgeSearchCleanup = null;
   if (appMode === 'kairos' && desktopSidebar.matches) {
-    desktopNav = renderDesktopNav({ nav, items, groups, pinned: pinnedTabs([...items.keys()]), switchTab, openSearch,
+    desktopNav = renderDesktopNav({ nav, items, groups, pinned: pinnedTabs([...items.keys()]), top: topTabs([...items.keys()]), switchTab, openSearch,
       // All tabs also lists the apps behind the logo, with their marks (Bots is a tab above, not an app here).
       apps: allowedModes().filter(mode => mode === 'forge' || mode === 'browse'), openApp: mode => switchMode(mode),
       openHistory: () => import('./chatHistoryPopout.js').then(module => module.openChatHistory({ switchTab })),

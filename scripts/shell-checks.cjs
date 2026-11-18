@@ -100,17 +100,16 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");
   await delay(500);
 
-  // -- Home, New chat, Chat history: one capsule that slides on the snappy spring ---------------------------------------
+  // -- Home, Chats, Bots: one capsule that slides on the snappy spring (New chat left the group, 2026-11-17) ----------------
   const rows = await js(`(() => { const p = document.getElementById('rd-primary'), cap = p.querySelector('.rd-nav-cap'), s = getComputedStyle(cap);
     return { labels: [...p.querySelectorAll('.nav-item')].map(n => n.getAttribute('aria-label')), caps: p.querySelectorAll('.rd-nav-cap').length, y: cap.style.transform, home: p.querySelector('.nav-item').offsetTop,
       props: s.transitionProperty, duration: s.transitionDuration, radius: s.borderTopLeftRadius }; })()`);
-  assert.deepEqual(rows.labels.map(label => label.replace(/, \d+ waiting on you$/, '')), ['Home', 'Bots', 'New chat', 'Chat history'], 'Bots has its own row beside Home, New chat and Chat history');
+  assert.deepEqual(rows.labels.map(label => label.replace(/, \d+ waiting on you$/, '')), ['Home', 'Chats', 'Bots'], 'Home, then Chats (was Chat history), then Bots; no New chat row');
   assert.equal(rows.caps, 1, 'one capsule'); assert.equal(rows.y, `translateY(${rows.home}px)`, 'under Home while Home is open');
   assert.ok(rows.props.includes('transform') && rows.duration.includes('0.41s'), 'the capsule slides on snappy (410 ms)'); assert.equal(rows.radius, '999px');
-  await js("document.querySelector('.rd-new-chat').click()");
-  await waitFor("document.documentElement.dataset.view === 'chat' && document.querySelector('.rd-new-chat').classList.contains('is-selected')");
-  const slid = await js("(() => { const f = document.querySelector('.rd-new-chat'); return [document.querySelector('.rd-nav-cap').style.transform, f.offsetTop]; })()");
-  assert.equal(slid[0], `translateY(${slid[1]}px)`, 'the same capsule slid to New chat');
+  await navigate('chat'); await delay(450);
+  const slid = await js("(() => { const f = document.querySelector('#rd-primary .nav-item[data-tab=home]'); return [document.querySelector('.rd-nav-cap').style.transform, f.offsetTop, document.querySelector('.rd-nav-cap').style.opacity]; })()");
+  assert.equal(slid[0], `translateY(${slid[1]}px)`, 'a fresh chat is Home: the capsule stays under Home');
   await capture('shell-newchat-night');
   await navigate('notes'); await delay(300);
   assert.equal(await js("document.querySelector('.rd-nav-cap').style.opacity"), '0', 'no capsule on a tab that has no row');
@@ -125,7 +124,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   assert.equal(botsRow.tab, 'botsHome'); assert.equal(botsRow.labelText, 'Bots');
   assert.ok(botsRow.mark[0] >= 20 && botsRow.mark[0] === botsRow.mark[1], 'its mark is a square about the size of a row icon: ' + botsRow.mark);
   assert.ok(!botsRow.kip && !botsRow.agents && botsRow.heads >= 4 && botsRow.balls === 2, 'a mark of its own (two bot heads with antenna balls), not Kip\'s face or the agents icon');
-  assert.deepEqual(botsRow.order, ['home', 'botsHome', 'New chat', 'Chat history'], 'under Home, above New chat');
+  assert.deepEqual(botsRow.order, ['home', 'Chats', 'botsHome'], 'Home, Chats, then Bots');
   assert.ok(botsRow.sameHeight, 'it is as tall as its neighbours');
   assert.match(botsRow.badge, /^\d+$/, 'the needs-you count shows on the row: ' + botsRow.badge);
   assert.equal(botsRow.label, `Bots, ${botsRow.badge} waiting on you`, 'and is in its name');
@@ -152,6 +151,23 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   await waitFor("document.querySelector('.sidebar-tooltip.show')");
   assert.match(await js("document.querySelector('.sidebar-tooltip').textContent"), /^Bots, \d+ waiting on you$/, 'a tooltip names it, with the count');
   await capture('shell-bots-row-rail-night');
+  // The rail, tidied (David, 2026-11-17): every button sits on the rail's centre line, one column; the switcher's avatars and
+  // the gear leave it (both are in Profile); the expand button is last, under the account; no scroll bar shows.
+  const tidy = await js(`(() => { const side = document.getElementById('sidebar').getBoundingClientRect(), mid = (side.left + side.right) / 2;
+    const shown = n => n && getComputedStyle(n).display !== 'none' && n.getBoundingClientRect().width > 0;
+    const sel = '#sidebar .rd-brand-mk, #rd-primary .nav-item, #nav .rd-pin, #rd-search, #rd-all-tabs-btn, #sidebar-toggle, #sidebar .sidebar-user-card, #rd-needs';
+    const nodes = [...document.querySelectorAll(sel)].filter(shown);
+    const off = nodes.map(n => { const r = n.getBoundingClientRect(); return [n.id || n.dataset.tab || n.className.split(' ')[0], Math.round(((r.left + r.right) / 2 - mid) * 10) / 10, Math.round(r.width)]; }).filter(([, d]) => Math.abs(d) > 1);
+    const nav = document.getElementById('nav'), r = id => document.querySelector(id).getBoundingClientRect();
+    return { count: nodes.length, off, gear: shown(document.querySelector('#sidebar .sidebar-settings-btn')), accounts: shown(document.querySelector('.acct-switcher-sidebar')),
+      toggleLast: r('#sidebar-toggle').top >= r('#sidebar .sidebar-user-card').bottom - 1, scrollBar: nav.offsetWidth - nav.clientWidth,
+      sizes: [...new Set(nodes.filter(n => !n.classList.contains('rd-brand-mk') && n.id !== 'rd-needs').map(n => Math.round(n.getBoundingClientRect().width)))], wide: nodes.filter(n => !n.classList.contains('rd-brand-mk') && n.id !== 'rd-needs' && Math.round(n.getBoundingClientRect().width) !== 40).map(n => n.id || n.dataset.tab || n.className) }; })()`);
+  assert.deepEqual(tidy.off, [], 'every rail button is centred on the rail: ' + JSON.stringify(tidy));
+  assert.ok(tidy.count >= 10, 'and they were all measured: ' + tidy.count);
+  assert.deepEqual(tidy.sizes, [40], 'every rail button is the same 40 px square: ' + JSON.stringify(tidy.wide));
+  assert.ok(!tidy.gear && !tidy.accounts, 'the gear and the account avatars leave the rail');
+  assert.ok(tidy.toggleLast, 'the expand button is last, under the account');
+  assert.equal(tidy.scrollBar, 0, 'no scroll bar in the rail');
   await js("document.querySelector('#rd-primary .rd-bots-row').click()");
   await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
   assert.equal(await js("document.getElementById('view-content').dataset.view"), 'botsHome', 'from the rail the row opens Bots home');
@@ -197,7 +213,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   win.setContentSize(1440, 900); await delay(500);
   // The background: the page's texture (the halftone scene) runs behind the panel and its gutter, not only behind the main area.
   await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'night', halftone: true }))");
-  await navigate('home'); await delay(700);
+  // Home is the chat screen since 2026-11-17 and keeps the chat's own scene; the page scene is measured on a page tab.
+  await navigate('notes'); await delay(700);
   const ground = await js(`(() => { const host = document.querySelector('.kairos-redesign-backdrop'), r = host.getBoundingClientRect(), s = getComputedStyle(host), side = document.getElementById('sidebar').getBoundingClientRect(), view = document.getElementById('view-content').getBoundingClientRect();
     return { position: s.position, display: s.display, rect: [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)], viewport: [0, 0, innerWidth, innerHeight], gutterIn: r.left <= 0 && r.left + r.width >= side.left && r.top <= 0 && r.bottom >= side.bottom + 12,
       canvas: !!host.querySelector('canvas'), bodyBg: getComputedStyle(document.body).backgroundColor, appBg: getComputedStyle(document.getElementById('app')).backgroundColor, contentBg: getComputedStyle(document.getElementById('content')).backgroundColor,
@@ -244,6 +261,36 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   assert.equal(await js("import('/static/js/layout.js').then(m => m.getLayout().pinned[0])"), 'botsHome', 'but the pin is kept');
   await js("import('/static/js/layout.js').then(m => m.resetSidebarLayout())");
   await waitFor("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab).join() === 'notes,library,calendar,email,tasks'");
+  // -- Any tab can join Home, Chats and Bots at the top (David, 2026-11-17): right-click a pin, Move to top ------------------
+  await js("document.querySelector('#nav .rd-pin[data-tab=calendar]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 300 }))");
+  await waitFor("[...document.querySelectorAll('.bots-menu .bots-menu-row')].some(n => n.textContent.includes('Move to top'))");
+  await js("[...document.querySelectorAll('.bots-menu .bots-menu-row')].find(n => n.textContent.includes('Move to top')).click()");
+  await waitFor("!!document.querySelector('#rd-primary .rd-top-cell .nav-item[data-tab=calendar]')");
+  const topped = await js(`(() => ({ order: [...document.querySelectorAll('#rd-primary .nav-item')].map(n => n.dataset.tab || n.getAttribute('aria-label')),
+    inGrid: !!document.querySelector('#nav .rd-pin[data-tab=calendar]') }))()`);
+  assert.deepEqual(topped.order, ['home', 'Chats', 'botsHome', 'calendar'], 'Calendar joins the top under Bots');
+  assert.equal(topped.inGrid, false, 'and is drawn once: its pin steps aside');
+  await navigate('calendar'); await delay(500);
+  const capOn = await js("(() => { const c = document.querySelector('.rd-nav-cap'), cell = document.querySelector('#rd-primary .rd-top-cell[data-top=calendar]'); return [c.style.transform, cell.offsetTop, c.style.opacity]; })()");
+  assert.deepEqual(capOn, [`translateY(${capOn[1]}px)`, capOn[1], '1'], 'the capsule slides under it while it is open');
+  await capture('shell-top-tab-night');
+  // Edit mode: its minus sends it back, and the pin returns.
+  await js("document.querySelector('.rd-pins-edit').click()");
+  await waitFor("!!document.querySelector('#rd-primary .rd-top-x')");
+  assert.equal(await js("document.querySelector('#rd-primary .rd-top-x').getAttribute('aria-label')"), 'Remove Calendar from the top');
+  await js("document.querySelector('#rd-primary .rd-top-x').click()");
+  await waitFor("!document.querySelector('#rd-primary .rd-top-cell') && !!document.querySelector('#nav .rd-pin[data-tab=calendar]')");
+  await js("document.querySelector('.rd-pins-edit').click()");
+  await waitFor("!document.querySelector('.rd-pins').classList.contains('is-editing')");
+  // From the keyboard in Edit: Alt+Up on a pin moves it to the top.
+  await js("document.querySelector('.rd-pins-edit').click()");
+  await waitFor("document.querySelector('.rd-pins').classList.contains('is-editing')");
+  await js("document.querySelector('.rd-pin-cell[data-pin=library] .rd-pin').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true }))");
+  await waitFor("!!document.querySelector('#rd-primary .rd-top-cell[data-top=library]')");
+  await js("import('/static/js/layout.js').then(m => m.resetSidebarLayout())");
+  await waitFor("!document.querySelector('#rd-primary .rd-top-cell') && [...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab).join() === 'notes,library,calendar,email,tasks'");
+  if (await js("document.querySelector('.rd-pins').classList.contains('is-editing')")) await js("document.querySelector('.rd-pins-edit').click()");
+  await navigate('home'); await delay(400);
   await waitFor("!!document.getElementById('rd-all-tabs-btn') && !!document.querySelector('.rd-chats-today .rd-chat-row')");  // the rebuild above reloads the chats and the footer
   const feet = await js(`(() => { const r = n => document.querySelector(n)?.getBoundingClientRect();
     return { chats: !!document.querySelector('.rd-chats-today .rd-chat-row'), forge: !!document.querySelector('.rd-chat-row.is-forge .rd-forge-tag'), tag: getComputedStyle(document.querySelector('.rd-forge-tag')).borderTopLeftRadius,
@@ -374,14 +421,21 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   await js(shell.pickApp('forge')); await waitFor("document.documentElement.dataset.appMode === 'forge' && !!document.querySelector('.forge-home')");
   await js("document.querySelector('.sidebar-settings-btn').click()");
   await waitFor("!!document.querySelector('.settings-nav-item[data-section=layout]')");
-  await js("document.querySelector('.settings-nav-item[data-section=layout]').click()");
-  await waitFor("!!document.querySelector('#layout-pins [data-id=notes] .layout-unpin')");
+  // Settings may still be opening on Appearance: click Layout until its lists show.
+  await waitFor("(() => { if (document.querySelector('#layout-pins [data-id=notes] .layout-unpin')) return true; document.querySelector('.settings-nav-item[data-section=layout]')?.click(); return false; })()");
   assert.equal(await js("!document.querySelector('#layout-pins [data-id=botsHome]')"), true, 'Bots is not listed in Forge');
   await waitFor("(() => { const b = document.querySelector('#layout-pins [data-id=notes] .layout-unpin'); if (!b) return false; b.click(); return true; })()");  // the list may redraw once more after the seeded pin
   assert.equal(await js("import('/static/js/layout.js').then(m => m.getLayout().pinned.join())"), 'botsHome,library,calendar,email,tasks', 'the unseen Bots pin keeps its place');
+  // Top of the sidebar (2026-11-17): Layout offers any other tab, never Home, Chats or Bots, and the Kairos sidebar draws it under Bots.
+  assert.ok(await js("(() => { const o = [...document.querySelectorAll('#layout-top .layout-pin-add option')].map(o => o.value); return o.includes('email') && !o.includes('home') && !o.includes('chat') && !o.includes('botsHome'); })()"), 'the top offers any other tab');
+  await js("{ const a = document.querySelector('#layout-top .layout-pin-add'); a.value = 'email'; a.dispatchEvent(new Event('change')) }");
+  await waitFor("!!document.querySelector('#layout-top [data-id=email] .layout-unpin')");
+  await capture('shell-settings-layout-top');
   await press('Escape'); await delay(300);
-  await js("import('/static/js/layout.js').then(m => m.resetSidebarLayout())");
   await js(shell.pickApp('kairos')); await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");
+  await waitFor("!!document.querySelector('#rd-primary .rd-top-cell[data-top=email]')");
+  await js("import('/static/js/layout.js').then(m => m.resetSidebarLayout())");
+  await waitFor("!document.querySelector('#rd-primary .rd-top-cell')");
   // Edit mode ends when the sidebar collapses.
   await js("document.querySelector('.rd-pins-edit').click()"); await waitFor("document.querySelector('.rd-pins').classList.contains('is-editing')");
   await js("document.getElementById('sidebar-toggle').click()"); await waitFor("!document.querySelector('.rd-pins').classList.contains('is-editing') && !document.querySelector('.rd-pin-x')");

@@ -136,7 +136,7 @@
   .kairos-redesign.sidebar-collapsed .rd-brand-mk > :is(.k-mark-svg) { transform: scale(.74); }
   .kairos-redesign #brand .instance-badge { margin-top: 2px; align-self: flex-start; }
 
-  /* -- Home, New chat, Chat history: one selection capsule that slides on the snappy spring ---------- */
+  /* -- Home, Chats, Bots and any tab added under them: one selection capsule that slides on the snappy spring -- */
   .rd-primary { position: relative; display: flex; flex-direction: column; gap: 2px; flex: none; }
   .rd-nav-cap {
     position: absolute; left: 0; right: 0; top: 0; height: 40px; border-radius: var(--rd-radius-pill); z-index: 0; pointer-events: none;
@@ -239,8 +239,6 @@
   .kairos-redesign #sidebar .rd-search-row > #sidebar-toggle { flex: none; width: 40px; height: 40px; border-radius: 12px; color: var(--rd-ink-faint); --rd-press: .9; }
   .kairos-redesign #sidebar .rd-search-row > #sidebar-toggle:hover { background: var(--rd-wash); color: var(--rd-ink); }
   .kairos-redesign #sidebar .rd-search-row > #sidebar-toggle:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
-  .kairos-redesign.sidebar-collapsed .rd-search-row { flex-direction: column-reverse; align-items: stretch; gap: 2px; }
-  .kairos-redesign.sidebar-collapsed #sidebar .rd-search-row > #sidebar-toggle { width: 100%; }
   .kairos-redesign.sidebar-collapsed #sidebar .sidebar-header:not(:has(#sidebar-toggle)) { margin-bottom: 12px; }
   .kairos-redesign #sidebar-footer { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 2px 0 0; border-top: 0; }
   .kairos-redesign #sidebar-footer .sidebar-footer-row { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--rd-line); }
@@ -369,10 +367,57 @@
   .kairos-redesign.rd-history-docked #content { margin-left: min(366px, calc(100vw - var(--rd-side-gap) - var(--rd-side-w) - 480px)); }
 
   /* -- The chat's own conversations column collapses and expands on the snappy spring; its chevron turns -- */
-  .kairos-redesign[data-view="chat"] #chat-sessions {
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) #chat-sessions {
     transition: width var(--rd-dur-spring-snappy) var(--rd-spring-snappy), padding var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity 200ms var(--rd-gentle);
   }
-  .kairos-redesign[data-view="chat"] .rd-chat-header #chat-history-toggle > svg:last-child { transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-chat-header #chat-history-toggle > svg:last-child { transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
+}
+
+@media (min-width: 769px) {
+  /* -- Tabs added to the top (2026-11-17): rows like Home's, each in a cell so Edit mode can give it a minus --------- */
+  .rd-top-cell { position: relative; }
+  .rd-primary.is-editing .rd-top-cell { animation: rd-jiggle .28s ease-in-out infinite alternate; }
+  .rd-primary.is-editing .rd-top-cell:nth-of-type(2n) { animation-delay: -.14s; }
+  .rd-primary.is-editing .rd-top-cell.is-dragging { animation: none; opacity: .5; }
+  .rd-top-cell > .rd-top-x { top: 50%; left: auto; right: 2px; transform: translateY(-50%); }
+  /* While a pin is dragged in Edit, the group shows where it can land. */
+  .rd-primary.is-drop-target { outline: 1.5px dashed var(--rd-line-strong); outline-offset: 3px; border-radius: 22px; }
+
+  /* -- The rail, tidied (David, 2026-11-17: "too cluttered"; "each button centered") ------------------------------
+     One column on the rail's centre line: the logo, the top group, a short hairline, the pins, then at the foot the
+     needs-you count, Search, All tabs, a hairline, the account and, last, the expand button. The account switcher's
+     avatars and the Settings gear leave the rail: both are in Profile (the account button), and the full sidebar
+     keeps them. The pins scroll without a visible bar. */
+  .kairos-redesign.sidebar-collapsed #sidebar { align-items: stretch; }
+  .kairos-redesign.sidebar-collapsed #sidebar :is(.rd-primary .nav-item, #rd-search, .rd-all-tabs-btn, #sidebar-toggle, .rd-pin-grid .nav-item.rd-pin) {
+    width: 40px; height: 40px; min-height: 40px; margin: 0 auto; padding: 0; justify-content: center; place-items: center; border-radius: 13px;
+  }
+  .kairos-redesign.sidebar-collapsed #sidebar .rd-top-cell { display: flex; justify-content: center; }
+  .kairos-redesign.sidebar-collapsed #sidebar .rd-nav-cap { left: 50%; right: auto; width: 40px; margin-left: -20px; border-radius: 13px; }
+  .kairos-redesign.sidebar-collapsed #sidebar .rd-pin-grid { justify-items: center; margin-top: 0; }
+  .kairos-redesign.sidebar-collapsed #sidebar .rd-pin-cell { width: 40px; }
+  .kairos-redesign.sidebar-collapsed #sidebar .rd-nav-section-head { display: none; }
+  .kairos-redesign.sidebar-collapsed #sidebar .rd-pins { position: relative; margin-top: 10px; padding-top: 11px; }
+  .kairos-redesign.sidebar-collapsed #sidebar :is(.rd-pins, .sidebar-footer-row)::before {
+    content: ""; position: absolute; top: 0; left: 50%; width: 20px; margin-left: -10px; border-top: 1px solid var(--rd-line);
+  }
+  .kairos-redesign.sidebar-collapsed[data-app-mode="kairos"] nav#nav { scrollbar-width: none; margin: 0; padding: 0 0 4px; }
+  .kairos-redesign.sidebar-collapsed[data-app-mode="kairos"] nav#nav::-webkit-scrollbar { display: none; }
+  /* The foot. Search's row opens up so the expand button can go last, under the account. */
+  .kairos-redesign.sidebar-collapsed #sidebar .rd-search-row { display: contents; }
+  .kairos-redesign.sidebar-collapsed #sidebar #rd-search { margin-top: auto; flex: none; }
+  .kairos-redesign.sidebar-collapsed #sidebar > .rd-needs:not([hidden]) ~ .rd-search-row > #rd-search { margin-top: 0; }
+  .kairos-redesign.sidebar-collapsed #sidebar #sidebar-toggle { order: 1; flex: none; margin-top: 2px; color: var(--rd-ink-faint); }
+  .kairos-redesign.sidebar-collapsed #sidebar #sidebar-toggle:hover { background: var(--rd-wash); color: var(--rd-ink); }
+  .kairos-redesign.sidebar-collapsed #sidebar-footer { padding: 2px 0 0; align-items: center; }
+  .kairos-redesign.sidebar-collapsed :is(.acct-switcher-sidebar, #sidebar .sidebar-settings-btn) { display: none; }
+  .kairos-redesign.sidebar-collapsed #sidebar-footer .sidebar-footer-row { position: relative; width: 100%; margin-top: 6px; padding-top: 8px; border-top: 0; }
+  .kairos-redesign.sidebar-collapsed #sidebar .sidebar-user-card { width: 40px; height: 40px; min-height: 40px; margin: 0 auto; padding: 0; justify-content: center; }
+  /* The needs-you card becomes its count alone, a gold chip on the centre line. */
+  .kairos-redesign.sidebar-collapsed #sidebar > .rd-needs { width: 40px; height: 32px; margin: auto auto 6px; padding: 0; border: 0; background: transparent; justify-content: center; }
+  .kairos-redesign.sidebar-collapsed #sidebar > .rd-needs:hover { background: var(--rd-wash); }
+  .kairos-redesign.sidebar-collapsed #sidebar > .rd-needs :is(.rd-needs-avatars, .rd-needs-text) { display: none; }
+  .kairos-redesign.sidebar-collapsed #sidebar > .rd-needs .rd-needs-count { min-width: 22px; height: 22px; }
 }
 
 /* Forge chats are marked wherever chats are listed: a small tag in the working blue (the mock's .ftag), no
@@ -387,7 +432,7 @@
 .kairos-redesign .dashboard-row.is-forge .rd-forge-tag { margin-left: 6px; margin-right: auto; }
 
 @media (prefers-reduced-motion: reduce) {
-  .rd-pins.is-editing .rd-pin-cell, .rd-chat-dot.is-running::after, .rd-history-dot.is-working { animation: none; }
+  .rd-primary.is-editing .rd-top-cell, .rd-pins.is-editing .rd-pin-cell, .rd-chat-dot.is-running::after, .rd-history-dot.is-working { animation: none; }
   /* Movements become fades: no slide, no growth, no spring. */
   .rd-nav-cap.is-ready, .kairos-redesign #sidebar, .rd-brandbtn .rd-brand-chev, .rd-mrow-check { transition: none; }
   .rd-modepop, .rd-all-tabs { transform: none; transition: opacity 120ms linear; }
