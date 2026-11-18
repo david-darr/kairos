@@ -434,7 +434,7 @@ export function createVaultExplorer(container, { store = createVaultStore(), ope
 
   return {
     canLeave, store,
-    open: id => openNote(id),
+    open: id => openNote(id), openToday,
     destroy() {
       disposed = true; ++requestVersion; ++searchVersion; clearTimeout(searchTimer);
       editor?.destroy(); disposeRail(); sheet?.close(); unsubscribe(); titleObserver?.disconnect();

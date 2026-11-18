@@ -101,7 +101,7 @@ export const COMMANDS = {
     handler: chatAction('find', 'Opened find in chat.'),
   },
   notes: toolCommand('notes', 'Notes'),
-  tasks: toolCommand('tasks', 'Tasks'),
+  tasks: toolCommand('tasks', 'Automations'),
   calendar: toolCommand('calendar', 'Calendar'),
   email: toolCommand('email', 'Email'),
   vault: {

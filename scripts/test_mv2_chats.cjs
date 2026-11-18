@@ -51,7 +51,7 @@ const createMascot = () => el('kairos-mascot');
 const emptyState = ({ title, text }) => el('section', {}, [createMascot(), el('h2', { text: title }), el('p', { text })]);
 const observers = [];
 class MutationObserver { constructor(fn) { this.fn = fn; observers.push(this); } observe() {} disconnect() { this.disconnected = true; } }
-const context = vm.createContext({ document, el, createMascot, emptyState, segmented: () => el('div'), chatStream, MutationObserver, mountConversations: () => () => {}, CSS: { escape: value => value }, api: async () => { requests++; return sessions; }, Date });
+const context = vm.createContext({ document, el, createMascot, emptyState, segmented: () => el('div'), chatStream, MutationObserver, mountConversations: () => () => {}, mobileOn: () => true /* the cards board is desktop-only; homeCards has its own checks */, mountHomeCards: () => { throw new Error('the board is desktop only'); }, CSS: { escape: value => value }, api: async () => { requests++; return sessions; }, Date });
 const source = fs.readFileSync(path.join(__dirname, '../static/js/redesignChatParts.js'), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
 vm.runInContext(source + '\nthis.parts = { chatAge, workingChats, mountChatParts };', context);
 const { chatAge, workingChats, mountChatParts } = context.parts;

@@ -1204,11 +1204,86 @@ def calendar_items(user, start, end):
         response = self.client.get("/api/home/tab-cards")
         response.raise_for_status()
         self.assertEqual(response.json(), {"cards": [{"id": "tab:alpha:count", "title": "reviewer",
-            "kind": "stat", "value": 3, "label": "open", "slug": "alpha", "tab_name": "Alpha", "tab_icon": "<svg/>"}]})
+            "kind": "stat", "value": 3, "label": "open", "slug": "alpha", "tab_name": "Alpha", "tab_icon": "<svg/>", "shipped": False}]})
         from fastapi import HTTPException
         def denied(): raise HTTPException(401, "Sign in")
         self.app.dependency_overrides[require_user] = denied
         self.assertEqual(self.client.get("/api/home/tab-cards").status_code, 401)
+
+    def test_home_cards_figures_tiles_and_size_are_plain_validated_data(self):
+        """The New chat board draws five kinds from data alone; markup, wrong shapes and unknown tones are dropped."""
+        source = '''def home_cards(user):
+    return [{"id": "fig", "title": "Figures", "kind": "figures", "size": "m",
+             "figures": [{"value": 14, "label": "applied"}, {"value": "1", "label": "<b>offer</b>", "tone": "ok"}]},
+            {"id": "tiles", "title": "Tiles", "kind": "tiles", "tiles": [{"title": "Short <i>1</i>", "badge": "Review", "tone": "warn"}], "detail": "1 video"},
+            {"id": "toomany", "title": "Dropped by the two-card limit", "kind": "stat", "value": 1, "label": "x"}]
+'''
+        self.hook_folder(source=source, hooks=["home_cards"])
+        tabs.discover()
+        cards = self.client.get("/api/home/tab-cards").json()["cards"]
+        self.assertEqual([c["id"] for c in cards], ["tab:alpha:fig", "tab:alpha:tiles"])
+        self.assertEqual(cards[0]["size"], "m")
+        self.assertEqual(cards[0]["figures"][1], {"value": "1", "label": "offer", "tone": "ok"}, "tags are stripped")
+        self.assertEqual(cards[1]["tiles"][0]["title"], "Short 1")
+        self.assertNotIn("size", cards[1])
+        self.assertIs(cards[0]["shipped"], False)
+
+    def test_home_card_shapes_that_must_be_refused(self):
+        from core.home_cards import validate_card
+        base = {"id": "x", "title": "T"}
+        bad = [{**base, "kind": "figures", "figures": []}, {**base, "kind": "figures", "figures": [{"value": 1}]},
+               {**base, "kind": "figures", "figures": [{"value": 1, "label": "a", "tone": "loud"}]},
+               {**base, "kind": "figures", "figures": [{"value": 1, "label": "a"}] * 5},
+               {**base, "kind": "tiles", "tiles": [{"title": "a"}] * 5}, {**base, "kind": "tiles", "tiles": "no"},
+               {**base, "kind": "tiles", "tiles": [{"title": ""}]}, {**base, "kind": "stat", "value": 1, "label": "a", "size": "xl"},
+               {**base, "kind": "list", "rows": [], "size": 2}, {**base, "kind": "figures", "figures": [{"value": float("nan"), "label": "a"}]}]
+        for raw in bad:
+            with self.assertRaises(ValueError, msg=str(raw)):
+                validate_card(raw)
+        self.assertEqual(validate_card({**base, "kind": "tiles", "tiles": []})["tiles"], [], "an empty tile list is allowed")
+
+    def test_job_tracker_fixture_tab_offers_a_home_card_that_is_off_until_added(self):
+        """scripts/fixtures/tabs/job_tracker: the example of a tab the person built, with a Home card."""
+        import shutil
+        source = Path(__file__).resolve().parent / "fixtures" / "tabs" / "job_tracker"
+        shutil.copytree(source, self.users / "job_tracker")
+        self.approve("job_tracker")
+        tabs.discover()
+        self.assertEqual(self.client.get("/api/home/tab-cards").json(), {"cards": []}, "no roles, no card")
+        from core import tab_api
+        entry = tab_folders._registered["job_tracker"]
+        data_dir = Path(tab_api.TabAPI("job_tracker", entry).data_dir)
+        data_dir.mkdir(parents=True, exist_ok=True)
+        (data_dir / "roles.json").write_text(json.dumps({"reviewer": [{"stage": "applied"}] * 11 + [{"stage": "interview"}] * 3 + [{"stage": "offer"}]}), encoding="utf-8")
+        card = self.client.get("/api/home/tab-cards").json()["cards"][0]
+        self.assertEqual((card["id"], card["kind"], card["shipped"], card["tab_name"]), ("tab:job_tracker:pipeline", "figures", False, "Job Tracker"))
+        self.assertEqual([(f["value"], f["label"]) for f in card["figures"]], [(15, "applied"), (3, "interviews"), (1, "offer")])
+
+    def test_studio_card_lists_the_latest_videos_and_what_is_rendering(self):
+        from unittest import mock
+        from core import tab_api
+        studio = Path(__file__).resolve().parents[1] / "tabs" / "studio" / "hooks.py"
+        self.hook_folder(source=studio.read_text(encoding="utf-8"), hooks=["home_cards"])
+        tabs.discover()
+        videos = [{"id": f"{n:012x}", "title": f"Video {n}", "beats": n + 3, "updated": n} for n in range(6)]
+        with mock.patch.object(tab_api, "video_projects", return_value=[]):
+            self.assertEqual(self.client.get("/api/home/tab-cards").json(), {"cards": []}, "no videos, no card")
+        with mock.patch.object(tab_api, "video_projects", return_value=videos),                 mock.patch.object(tab_api, "video_render_jobs", return_value=[{"video_id": videos[1]["id"], "status": "narrating"}]):
+            card = self.client.get("/api/home/tab-cards").json()["cards"][0]
+        self.assertEqual((card["kind"], card["size"], card["title"]), ("tiles", "m", "Studio"))
+        self.assertEqual(len(card["tiles"]), 4, "the latest four")
+        self.assertEqual((card["tiles"][1]["badge"], card["tiles"][1]["tone"]), ("Rendering", "ok"))
+        self.assertEqual(card["tiles"][0]["badge"], "3 beats")
+        self.assertEqual(card["detail"], "6 videos · 1 rendering")
+
+    def test_a_shipped_tab_card_says_so(self):
+        from core.home_cards import validate_cards
+        import logging
+        entry = {"slug": "x", "kind": "prebuilt", "_metadata": {"name": "X"}}
+        card = validate_cards([{"id": "a", "title": "A", "kind": "stat", "value": 1, "label": "l"}], entry, logging.getLogger("t"))[0]
+        self.assertIs(card["shipped"], True)
+        entry["kind"] = "user"
+        self.assertIs(validate_cards([{"id": "a", "title": "A", "kind": "stat", "value": 1, "label": "l"}], entry, logging.getLogger("t"))[0]["shipped"], False)
 
     def test_home_cards_skip_off_undeclared_unapproved_and_revoked_tabs(self):
         source = 'def home_cards(user): return [{"id":"count", "title":user, "kind":"stat", "value":1, "label":"open"}]'

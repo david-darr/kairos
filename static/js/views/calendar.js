@@ -3,6 +3,7 @@ import { api, el, iconButton, openPanelDialog } from "../api.js";
 import { ICONS } from "../icons.js";
 import { segmented } from '../kairosParts.js';
 import { workspaceEmpty } from '../workspaceParts.js';
+import { weekColumn, weekStart, WEEKDAY_NAMES } from '../calendarWeek.js';
 
 // Real visual monthly grid, resized to leave room for a day-detail panel
 // (David's ask, 2026-08-31) that lists every event/note for whichever day
@@ -18,7 +19,8 @@ import { workspaceEmpty } from '../workspaceParts.js';
 // a `completed` field — see services/calendar_service.py — and it survives
 // a CalDAV/iCal re-sync via the feed's own UID).
 
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+// Weeks run Sunday to Saturday (David, 2026-11-17); calendarWeek.js holds the rule the New chat card shares.
+const WEEKDAYS = WEEKDAY_NAMES;
 
 // Real bug found live (David: synced Canvas iCal items "displayed a day
 // early"). All-day items store a bare "YYYY-MM-DD" string (no time/offset —
@@ -44,7 +46,7 @@ viewMonth.setDate(1);
 viewMonth.setHours(0, 0, 0, 0);
 
 const phoneCalendar = () => window.matchMedia('(max-width: 768px)').matches;
-const weekOffset = date => ((date.getDay() + 6) % 7);
+const weekOffset = weekColumn;
 
 const hiddenSources = new Set();
 let selectedDayKey = null;
@@ -55,8 +57,13 @@ let viewWeek = new Date();
 viewWeek.setHours(0, 0, 0, 0);
 viewWeek.setDate(viewWeek.getDate() - weekOffset(viewWeek));
 
-export async function render(container) {
+export async function render(container, tab, options = {}) {
   container.innerHTML = "";
+  // A day card or link (the New chat Calendar card) opens the month on that day.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(options.day || '')) {
+    const [y, m, d] = options.day.split('-').map(Number);
+    viewDay = new Date(y, m - 1, d); viewMonth = new Date(y, m - 1, 1); viewWeek = weekStart(viewDay); viewMode = 'month';
+  }
   container.classList.add("cal-layout");
   selectedDayKey = viewDay.toDateString();
 
@@ -255,8 +262,7 @@ async function renderGridContent(monthLabel, grid, createBar, dayPanel) {
   grid.parentElement.dataset.calendarRange = mode;
   if (createBar._calendarStore && !createBar._calendarStore._inDialog) createBar._calendarStore.hidden = true;
   if (createBar._phoneDays) {
-    const monday = new Date(viewDay);
-    monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
+    const monday = weekStart(viewDay);  // the week's first day: Sunday
     createBar._phoneDays.replaceChildren(...Array.from({ length: 7 }, (_, i) => {
       const date = new Date(monday); date.setDate(date.getDate() + i);
       return el('button', { type: 'button', 'aria-label': date.toDateString(), 'aria-current': dateOnly(date) === dateOnly(new Date()) ? 'date' : 'false', 'aria-pressed': String(dateOnly(date) === dateOnly(viewDay)), onclick: () => {
@@ -295,7 +301,7 @@ async function renderGridContent(monthLabel, grid, createBar, dayPanel) {
     return;
   }
   grid.parentElement.querySelector('.cal-legend')?.remove();
-  for (const wd of [...WEEKDAYS.slice(1), WEEKDAYS[0]]) grid.appendChild(el('div', { class: 'cal-weekday', text: phoneCalendar() ? wd[0] : wd }));
+  for (const wd of WEEKDAYS) grid.appendChild(el('div', { class: 'cal-weekday', text: phoneCalendar() ? wd[0] : wd }));
   const cursor = new Date(gridStart);
   const currentMonth = firstOfMonth.getMonth();
   const todayKey = new Date().toDateString();

@@ -633,16 +633,21 @@ function syncChatLayout(messages, title) {
   const dock = main.querySelector('.chat-composer-dock');
   const empty = !messages.childElementCount;
   if (main.classList.contains('is-empty') !== empty) {
+    // Leaving the start screen: the cards and the greeting drop away (homeCards.js), before the layout changes.
+    if (!empty) main.dispatchEvent(new Event('kairos:chat-leave'));
     dock.getAnimations().forEach(animation => animation.cancel());
     const before = dock.getBoundingClientRect();
     main.classList.toggle('is-empty', empty);
     activeBackdrop?.show(empty ? 'figure' : 'sky', { animate: !backdropInstant });
     const after = dock.getBoundingClientRect();
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      // The composer settles on the app's sheet spring (redesign-motion.css), like everything that lands.
+      const css = getComputedStyle(document.documentElement);
+      const spring = css.getPropertyValue('--rd-spring-sheet').trim(), length = parseFloat(css.getPropertyValue('--rd-dur-spring-sheet'));
       dock.animate([
         { transform: `translateY(${before.top - after.top}px)` },
         { transform: 'translateY(0)' },
-      ], { duration: 380, easing: 'cubic-bezier(.22,1,.36,1)' });
+      ], { duration: Number.isFinite(length) && length > 0 ? length : 380, easing: spring || 'cubic-bezier(.22,1,.36,1)' });
     }
   }
   if (title !== undefined) {

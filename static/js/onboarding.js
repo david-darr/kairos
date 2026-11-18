@@ -109,7 +109,7 @@ export async function run(overlay, identity, onComplete) {
       });
       const buildStatus = el("div", { class: "meta", style: "margin-top:8px;" });
       const questionnaireWrap = el("div", { style: "display:none;margin-top:12px;" }, [
-        el("div", { class: "sub", text: "What do you want Kairos tracking for you? (Tasks and daily notes are included either way.)" }),
+        el("div", { class: "sub", text: "What do you want Kairos tracking for you? (Automations and daily notes are included either way.)" }),
         ...checkboxes.map((c) => c.row),
         profileInput,
         el("button", { class: "btn", style: "margin-top:10px;", text: "Build My Vault", onclick: async () => {

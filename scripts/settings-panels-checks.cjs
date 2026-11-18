@@ -523,7 +523,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
     await navigate('home'); await delay(300);
     // The desktop redesign keeps the full ordered list in #rd-all-tabs; #nav is its pinned strip.
     const tabs = () => js("[...document.querySelectorAll(document.querySelector('#rd-all-tabs') ? '#rd-all-tabs .nav-item[data-tab]' : '#nav .nav-item[data-tab]')].map(n => n.dataset.tab)");
-    const homeIds = () => js("[...document.querySelectorAll('[data-home-section]')].map(n => n.dataset.homeSection)");
+    const homeIds = () => js("[...document.querySelectorAll('.nc-grid > [data-card]')].map(n => n.dataset.card)");
     const layoutStore = () => lsKey('kairos:layout:v1:');
     const defaultTabs = await tabs(), defaultHome = await homeIds();
     // Bots left the sidebar for its own mode (Bots Phase 1, layout.js DEFAULT_GROUPS); the order is checked on the Workspace group.
@@ -538,15 +538,15 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
     await clickSwitch('Show Calendar'); await delay(250);
     assert.ok((await layoutStore()).hiddenTabs.includes('calendar'), 'Layout: hidden tab is saved');
     assert.ok(!(await tabs()).includes('calendar'), 'Layout: the sidebar dropped the hidden tab live');
-    await clickSwitch('Show Recent chats'); await delay(300);
-    assert.ok((await layoutStore()).hiddenHome.includes('chats'), 'Layout: hidden Home card is saved');
+    await clickSwitch('Show Model usage'); await delay(300);
+    assert.ok((await layoutStore()).hiddenHome.includes('usage'), 'Layout: hidden Home card is saved');
     const homeNow = await homeIds();
-    expect(defaultHome.includes('chats') ? !homeNow.includes('chats') : true, `LAYOUT Home still shows "chats" after it was hidden in Layout while Settings was open (data-home-section: ${homeNow.join(',')})`);
+    expect(defaultHome.includes('usage') ? !homeNow.includes('usage') : true, `LAYOUT Home still shows "chats" after it was hidden in Layout while Settings was open (data-home-section: ${homeNow.join(',')})`);
     countSaves('layout (three changes)', await saves(from), []);
     report.requestsPerSave.layout = 0;
     await reopen('layout');
     assert.equal(await switchOn('Show Calendar'), false, 'Layout: reopening shows Calendar hidden');
-    assert.equal(await switchOn('Show Recent chats'), false, 'Layout: reopening shows Recent chats hidden');
+    assert.equal(await switchOn('Show Model usage'), false, 'Layout: reopening shows Model usage hidden');
     assert.deepEqual(await js("[...document.querySelectorAll('.settings-window .layout-list[data-group=main] .layout-item')].map(n => n.dataset.id).slice(0, 2)"), ['home', 'chat'], 'Layout: reopening keeps the main group');
     assert.deepEqual(await js("[...document.querySelectorAll('.settings-window .layout-list[data-group=workspace] .layout-item')].map(n => n.dataset.id).slice(0, 2)"), ['library', 'notes'], 'Layout: reopening shows the saved order');
     await close();
@@ -560,15 +560,15 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
     assert.deepEqual([store.groups.main, store.groups.workspace.slice(0, 2)], [['home', 'chat'], ['notes', 'library']], 'Layout: Reset sidebar restores the order');
     assert.deepEqual(store.hiddenTabs, [], 'Layout: Reset sidebar shows every tab again');
     assert.deepEqual((await tabs()).slice(0, 4), ['home', 'chat', 'notes', 'library'], 'Layout: the sidebar went back at once');
-    assert.ok(store.hiddenHome.includes('chats'), 'Layout: Reset sidebar leaves Home alone');
+    assert.ok(store.hiddenHome.includes('usage'), 'Layout: Reset sidebar leaves Home alone');
     await clickText('Reset Home'); await delay(300);
     store = await layoutStore();
-    assert.deepEqual(store.hiddenHome, ['needs', 'working'], 'Layout: Reset Home restores the default hidden cards');
-    assert.equal(await switchOn('Show Recent chats'), true, 'Layout: Reset Home redraws the switches');
+    assert.deepEqual(store.hiddenHome, ['notes', 'library', 'mail', 'tasks'], 'Layout: Reset Home restores the default hidden cards');
+    assert.equal(await switchOn('Show Model usage'), true, 'Layout: Reset Home redraws the switches');
     // Reset buttons are the only way back; there is no revert.
     assert.equal(await js("[...document.querySelectorAll('.settings-window button')].filter(b => /revert|cancel/i.test(b.textContent)).length"), 0, 'Layout has no revert control (Reset sidebar and Reset Home only)');
     await close();
-    { const ids = await homeIds(); assert.ok(ids.includes('chats') && !ids.includes('needs') && !ids.includes('working'), 'Layout: Home shows Recent chats again and the default-hidden cards stay hidden ' + ids.join(',')); }
+    { const ids = await homeIds(); assert.ok(ids.includes('usage') && !ids.includes('notes') && !ids.includes('mail'), 'Layout: Home shows Model usage again and the default-hidden cards stay hidden ' + ids.join(',')); }
   }
 
   // -- 7. Account ---------------------------------------------------------------------------------------------------

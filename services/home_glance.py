@@ -20,7 +20,7 @@ def home_glance(user: str) -> dict:
     from services.notes_service import notes_service
 
     today = date.today()
-    start = today - timedelta(days=today.weekday())
+    start = today - timedelta(days=(today.weekday() + 1) % 7)  # weeks run Sunday to Saturday
     since = datetime.combine(start, datetime.min.time()).timestamp()
     out = {}
 

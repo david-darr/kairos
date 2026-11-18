@@ -401,7 +401,7 @@ app.whenReady().then(async () => {
     // emulate it for real DOM focus/keyboard events.
     win.webContents.debugger.attach("1.3");
     await win.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
-    await waitFor("(!!document.querySelector('.hm-home.is-filled .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip') && ![...document.querySelectorAll('.dashboard-content .skeleton, .dashboard-stat-value')].some(n => n.getClientRects().length && (n.classList.contains('skeleton') || n.textContent === '…')))");
+    await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
     // --mascot-off runs the suite with Settings > Appearance > Show the mascot off (saved, so reloads keep it).
     const mascotOff = () => process.argv.includes('--mascot-off') ? js("import('/static/js/appearance.js').then(m => { m.updateAppearance({ mascot: false }); return true; })") : null;
     await mascotOff();
@@ -725,73 +725,43 @@ app.whenReady().then(async () => {
       console.log('PASS: Home; screenshots: ' + output);
       win.destroy(); server.close(); exitAfterFlush(0); return;
     }
+    // Tab cards on the New chat screen: off until added, then drawn from the tab's data; a failed read leaves the built-ins.
     const tabCardWrites = writes.length;
-    await js(`import('/static/js/layout.js').then(m => { const l=m.getLayout(); l.home=m.HOME_SECTIONS.map(s => s.id); l.hiddenHome=[]; m.saveLayout(l); })`);
+    await js(`import('/static/js/layout.js').then(m => m.resetHomeLayout())`);
     await js(`import('/static/js/api.js').then(m => m.api('/api/system/tab-templates/crm', {method:'POST', body:JSON.stringify({enabled:true})}))`);
     await win.loadURL(base);
-    await waitFor("document.querySelector('.dashboard-customize') && document.querySelector('.dashboard-content.is-filled')");
+    await navigate('home');
+    await waitFor("!!document.querySelector('.nc-cards') && document.querySelector('.nc-cards').dataset.count === '3'");
     await waitFor("import('/static/js/layout.js').then(m => m.knownHomeCards().length === 2)");
-    assert.equal(await js("document.querySelectorAll('.dashboard-grid [data-home-section^=\"tab:\"]').length"), 0, 'Tab cards start hidden');
-    await js("document.querySelector('.dashboard-customize button').click()");
-    await waitFor("!!document.querySelector('.layout-item[data-id=\"tab:crm:follow-ups\"] .set-switch')");
-    assert.ok(await js("[...document.querySelectorAll('.layout-group h4')].some(n => n.textContent === 'From your tabs') && document.querySelector('.layout-item[data-id=\"tab:crm:follow-ups\"]').textContent.includes('CRM')"), 'Layout groups cards with the tab name');
-    await js("for (const id of ['tab:crm:follow-ups', 'tab:crm:open-count']) document.querySelector('.layout-item[data-id=\"' + id + '\"] .set-switch').click()");
-    await js("document.querySelector('.layout-item[data-id=\"tab:crm:follow-ups\"]').scrollIntoView({block:'center'})");
-    await capture('desktop-layout-tab-cards');
-    // Reuse the real arrows to move the list to the top of Home's order.
-    await js("for (let i=0;i<14;i++) document.querySelector('.layout-item[data-id=\"tab:crm:open-count\"] .layout-move').click()");
-    await js("for (let i=0;i<14;i++) document.querySelector('.layout-item[data-id=\"tab:crm:follow-ups\"] .layout-move').click()");
-    await js("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
-    await navigate('home');
-    await waitFor("document.querySelectorAll('.dashboard-grid [data-home-section^=\"tab:\"]').length === 2 && !!document.querySelector('[data-home-section=\"tab:crm:follow-ups\"] .tone-danger')");
-    assert.equal(await js("document.querySelector('.dashboard-grid [data-home-section]').dataset.homeSection"), 'tab:crm:follow-ups', 'Tab card follows the order set with arrows');
-    assert.deepEqual(await js("[...document.querySelectorAll('.dashboard-grid [data-home-section]')].slice(0,3).map(n => n.dataset.homeSection)"), ['tab:crm:follow-ups', 'tab:crm:open-count', 'needs'], 'Both tab cards can be ordered among built-ins');
-    assert.ok(await js("[...document.querySelectorAll('[data-home-section^=\"tab:\"]')].every(n => n.matches('section.dashboard-section') && !!n.querySelector('.dashboard-section-header h2 .dashboard-icon') && n.querySelector('.dashboard-section-header button').textContent === '↗' && n.querySelector('.dashboard-section-header button').getAttribute('aria-label').startsWith('Open ') && !!n.querySelector('.dashboard-section-body'))"), 'Tab cards use native dashboard sections');
-    assert.ok(await js("document.querySelector('[data-home-section=\"tab:crm:follow-ups\"] .dashboard-row .tone-danger').textContent === 'Overdue'"), 'Follow-ups show native rows and badges');
-    await win.loadURL(base);
-    await waitFor("document.querySelectorAll('.dashboard-grid [data-home-section^=\"tab:\"]').length === 2");
-    assert.equal(await js("document.querySelector('.dashboard-grid [data-home-section]').dataset.homeSection"), 'tab:crm:follow-ups', 'Tab placement and visibility survive reload');
-    // Customize and Settings > Layout must edit the same mixed order.
-    await js("document.querySelector('.hm-customize').click()");
-    await waitFor("!!document.querySelector('[data-focus=\"tab:crm:open-count:down\"]')");
-    await js("document.querySelector('[data-focus=\"tab:crm:open-count:down\"]').click()");
-    assert.deepEqual(await js("import('/static/js/layout.js').then(m => m.homeLayout().order.slice(0,3))"),
-      ['tab:crm:follow-ups', 'needs', 'tab:crm:open-count'], 'Customize moves a tab card past a built-in');
-    await js("document.querySelector('[data-focus=\"tab:crm:open-count:up\"]').click()");
-    await js("document.querySelector('.hm-sheet-top button').click()");
-    await capture('desktop-home-tab-cards');
+    assert.equal(await js("document.querySelectorAll('.nc-grid [data-card^=\"tab:\"]').length"), 0, 'Tab cards start off');
+    await js("document.querySelector('.nc-customize').click()");
+    await waitFor("!!document.querySelector('.nc-drawer-item[data-card=\"tab:crm:follow-ups\"] .nc-switch')");
+    assert.ok(await js("[...document.querySelectorAll('.nc-drawer-group')].find(g => g.getAttribute('aria-label') === 'Kairos tabs').querySelector('[data-card=\"tab:crm:follow-ups\"]').textContent.includes('CRM')"), 'A shipped tab\'s card is listed under Kairos tabs with its tab name');
+    await js("for (const id of ['tab:crm:follow-ups', 'tab:crm:open-count']) document.querySelector('.nc-drawer-item[data-card=\"' + id + '\"] .nc-switch').click()");
+    await waitFor("document.querySelectorAll('.nc-grid [data-card^=\"tab:crm\"]').length === 2 && !!document.querySelector('[data-card=\"tab:crm:follow-ups\"] .nc-tone-danger')");
+    assert.equal(await js("document.querySelector('[data-card=\"tab:crm:follow-ups\"] .nc-chip.nc-tone-danger').textContent"), 'Overdue');
+    await js("document.querySelector('.nc-done').click()");
+    await capture('desktop-newchat-tab-cards');
+    await win.loadURL(base); await navigate('home');
+    await waitFor("document.querySelectorAll('.nc-grid [data-card^=\"tab:crm\"]').length === 2");
     win.setContentSize(390, 844); await delay(200);
-    await js("document.querySelector('[data-home-section=\"tab:crm:follow-ups\"]').scrollIntoView({block:'start'})");
+    await win.loadURL(base); await navigate('home');
+    await waitFor("document.querySelectorAll('.nc-grid [data-card^=\"tab:crm\"]').length === 2");
     assert.deepEqual(await overflow(), [], 'Phone tab cards do not overflow');
-    assert.ok(await js("[...document.querySelectorAll('.dashboard-grid, [data-home-section^=\"tab:\"]')].every(n => n.scrollWidth <= n.clientWidth + 2)"), 'Phone card grid fits');
-    await capture('mobile-home-tab-cards');
+    await capture('mobile-newchat-tab-cards');
     win.setContentSize(1440, 900); await delay(100);
-    // A failed optional read leaves built-in sections available.
+    // A failed optional read leaves the built-in cards in place.
     demoState.homeCardsUnavailable = true;
-    await navigate('home');
-    await waitFor("document.querySelector('[data-home-section=chats] .dashboard-row') && document.querySelector('[data-home-section=models] .rd-usage-provider')");
+    await win.loadURL(base); await navigate('home');
+    await waitFor("!!document.querySelector('[data-card=usage] .nc-usage-row') && !!document.querySelector('[data-card=calendar]')");
+    assert.equal(await js("document.querySelectorAll('.nc-grid [data-card^=\"tab:\"]').length"), 0, 'No tab cards while the read fails');
     delete demoState.homeCardsUnavailable;
-    await js(`import('/static/js/api.js').then(m => m.api('/api/system/tab-templates/crm', {method:'POST', body:JSON.stringify({enabled:false})}))`);
-    await win.loadURL(base);
-    await waitFor("document.querySelector('.dashboard-content.is-filled')");
-    assert.equal(await js("document.querySelectorAll('[data-home-section^=\"tab:\"]').length"), 0, 'Off tabs do not render');
-    await js("document.querySelector('.dashboard-customize button').click()");
-    await waitFor("!!document.querySelector('.layout-item[data-id=\"tab:crm:follow-ups\"]')");
-    // Editing another section while CRM is off cannot discard its placement.
-    await js("document.querySelector('.layout-item[data-id=projects] .set-switch').click()");
-    await js("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
-    await js(`import('/static/js/api.js').then(m => m.api('/api/system/tab-templates/crm', {method:'POST', body:JSON.stringify({enabled:true})}))`);
-    await win.loadURL(base);
-    await waitFor("document.querySelectorAll('[data-home-section^=\"tab:\"]').length === 2");
-    assert.equal(await js("document.querySelector('.dashboard-grid [data-home-section]').dataset.homeSection"), 'tab:crm:follow-ups', 'Placement survives edits while the tab is off');
-    // Return the shared fixture and device layout to their initial state.
     await js(`import('/static/js/layout.js').then(m => m.resetHomeLayout())`);
     await js(`import('/static/js/api.js').then(m => m.api('/api/system/tab-templates/crm', {method:'POST', body:JSON.stringify({enabled:false})}))`);
     writes.splice(tabCardWrites);
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-content.is-filled')");
-    console.log('PASS: Home tab cards hidden by default, Layout show/reorder, reload/off/on persistence, native sections, endpoint failure and phone overflow.');
-    await require('./home-card-checks.cjs')({ js, win, waitFor, capture, navigate, demoState, delay });
+    await waitFor("!!document.querySelector('.nc-cards')");
+    console.log('PASS: tab cards off until added, shown under Kairos tabs, persistence, endpoint failure and phone overflow.');
     await require('./mascot-checks.cjs')({ js, waitFor, delay, navigate, win, capture, demoState, writes, fixtures: calendarFixtures });
     if (process.argv.includes('--home-tab-cards-only')) {
       assert.deepEqual(errors, [], 'No renderer errors');
@@ -841,12 +811,12 @@ app.whenReady().then(async () => {
         await js("document.querySelector('.ms-drawer-row[data-drawer=home]').click()");
         demoState.isAdmin = false;
         await win.loadURL(base);
-        await waitFor("!!document.querySelector('.dashboard-content.is-filled')");
+        await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
         await navigate('forgeHome');
         assert.equal(await js("document.getElementById('view-content').dataset.view"), 'home', 'phone non-admin cannot route to Forge');
         demoState.isAdmin = true; delete demoState.sessionFields;
         await win.loadURL(base);
-        await waitFor("!!document.querySelector('#app-switcher') && !!document.querySelector('.dashboard-content.is-filled')");
+        await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton') && !!document.querySelector('#app-switcher')");
         continue;
       }
       await waitFor("document.querySelectorAll('.forge-stats .forge-stat').length === 5 && document.querySelectorAll('.forge-widget-grid > section').length === 5");
@@ -1186,7 +1156,7 @@ app.whenReady().then(async () => {
         assert.equal(await js("document.querySelector('#app-switcher .rd-brand-name').textContent"), 'FORGE', 'in Forge the logo shows FORGE');
         assert.ok(await js("getComputedStyle(document.querySelector('#app-switcher .rd-brand-txt')).display === 'none' && document.querySelector('#app-switcher .rd-brand-mk').getBoundingClientRect().width >= 44"), 'The collapsed logo is the app mark alone');
         await capture('desktop-forge-switch-collapsed');
-        await js(shell.pickApp('kairos')); await waitFor("!!document.querySelector('.dashboard-content.is-filled')");
+        await js(shell.pickApp('kairos')); await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
         await js("document.querySelector('#sidebar-toggle').click()"); await delay(350);
       } else {
         // Saved desktop collapse does not affect the phone sidebar's modes.
@@ -1195,17 +1165,17 @@ app.whenReady().then(async () => {
         await capture('mobile-forge-switch-collapsed');
         await js("document.querySelector('.ms-drawer-row[data-drawer=forge]').click()"); await waitFor("!!document.querySelector('.forge-home') && !document.documentElement.classList.contains('ms-drawer-open')");
         await js("document.querySelector('.ms-drawer-row[data-drawer=home]').click()");
-        await waitFor("!!document.querySelector('.dashboard-content.is-filled')");
+        await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
         await js("document.documentElement.classList.remove('sidebar-collapsed')");
       }
       demoState.isAdmin = false;
       await js("localStorage.setItem('kairos:app-mode', 'forge')"); await win.loadURL(base);
-      await waitFor("(!!document.querySelector('.hm-home.is-filled .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip') && ![...document.querySelectorAll('.dashboard-content .skeleton, .dashboard-stat-value')].some(n => n.getClientRects().length && (n.classList.contains('skeleton') || n.textContent === '…')))");
+      await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
       assert.ok(await js("!document.documentElement.dataset.appModes.split(' ').includes('forge') && !document.querySelector('#rd-all-tabs [data-tab=app-forge], #nav [data-tab=forgeHome], #nav [data-tab=forgeProjects], #nav [data-tab=forgeSessions]')"), label + ' non-admin sees no Forge switch');
       await navigate('forgeHome');
       assert.equal(await js("document.getElementById('view-content').dataset.view"), 'home', label + ' non-admin cannot route to Forge');
       demoState.isAdmin = true; delete demoState.sessionFields;
-      await win.loadURL(base); await waitFor("!!document.querySelector('#app-switcher') && (!!document.querySelector('.hm-home.is-filled .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip') && ![...document.querySelectorAll('.dashboard-content .skeleton, .dashboard-stat-value')].some(n => n.getClientRects().length && (n.classList.contains('skeleton') || n.textContent === '…')))");
+      await win.loadURL(base); await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton') && !!document.querySelector('#app-switcher')");
     }
     writes.splice(forgeWrites);
     win.setContentSize(1440, 900); await delay(350);
@@ -1242,7 +1212,7 @@ app.whenReady().then(async () => {
     await waitFor("document.querySelector('#rd-all-tabs').hidden");
     await capture("desktop-sidebar-collapsed");
     await win.loadURL(base);
-    await waitFor("(!!document.querySelector('.hm-home.is-filled .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip') && ![...document.querySelectorAll('.dashboard-content .skeleton, .dashboard-stat-value')].some(n => n.getClientRects().length && (n.classList.contains('skeleton') || n.textContent === '…')))");
+    await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
     await delay(350);
     nearWidth(await railWidth(), 64, "Collapsed state survives reload");
     for (const tab of ["chat", "notes", "library", "calendar", "tasks", "email", "tool-store", "cookbook", "school"]) {
@@ -1460,7 +1430,7 @@ app.whenReady().then(async () => {
           demoState.computerTurn = false; demoState.moreComputerActions = false;
         }
         if (tab === "home") {
-          await waitFor("(!!document.querySelector('.hm-home.is-filled .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip') && ![...document.querySelectorAll('.dashboard-content .skeleton, .dashboard-stat-value')].some(n => n.getClientRects().length && (n.classList.contains('skeleton') || n.textContent === '…')))");
+          await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
           assert.ok(await js("document.querySelector('.dashboard-content').classList.contains('is-filled') && getComputedStyle(document.querySelector('.dashboard-section-body')).animationName === 'home-fill'"), label + " Home's first fill animates in");
           await waitFor("document.querySelectorAll('.rd-usage-tokens').length === 1");
           // Only the local model carries a usage label, and it is tokens
@@ -2537,7 +2507,7 @@ app.whenReady().then(async () => {
     await waitFor("document.getElementById('view-content').dataset.view === 'botsHome'");
     demoState.isAdmin = false;
     await navigate("home");
-    await waitFor("(!!document.querySelector('.hm-home.is-filled .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip') && ![...document.querySelectorAll('.dashboard-content .skeleton, .dashboard-stat-value')].some(n => n.getClientRects().length && (n.classList.contains('skeleton') || n.textContent === '…')))");
+    await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
     await delay(300);
     assert.ok(await js("![...document.querySelectorAll('[data-home-section=agents],[data-home-section=store]')].some(n => !n.hidden) && document.querySelector('.dashboard-stat[data-stat=waiting]').hidden"), "Non-admins don't see Agents, Tool Store or waiting on you");
     demoState.isAdmin = true;
@@ -2725,7 +2695,7 @@ app.whenReady().then(async () => {
     assert.equal(await js("document.title"), "Kairos (dev)");
     for (const tab of ["home", "chat", "notes", "library", "calendar", "tasks", "email", "tool-store", "botsHome", "cookbook", "school"]) {
       await navigate(tab);
-      if (tab === "home") await waitFor("!!document.querySelector('.dashboard-content.is-filled') && !document.querySelector('[data-home-section=chats], [data-home-section=schedule]')");
+      if (tab === "home") await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
       assert.deepEqual(await overflow(), [], "empty " + tab);
     }
     // The desktop title bar (style.css .titlebar), checked by switching on the

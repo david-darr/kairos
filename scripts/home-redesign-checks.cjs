@@ -1,419 +1,256 @@
 // Called by ui-smoke (or --home-only). Uses the shared synthetic backend.
+// Home is the New chat screen with the cards under the composer (2026-11-17): the cards render, the board is
+// symmetric at every width, Customize works (switches, order, drag-in, persistence), the cards leave when a
+// message is sent, a tab's card is drawn safely, Automations is the tab's name, and every look follows.
 const assert = require('node:assert/strict');
 
 module.exports = async function homeChecks({ js, win, waitFor, capture, delay, navigate, demoState }) {
-  const original = await js("import('/static/js/appearance.js').then(m => m.getAppearance())");
-  const layout = await js("import('/static/js/layout.js').then(m => m.getLayout())");
-  const originalEmpty = demoState.empty, originalQuotas = demoState.quotas, originalClear = demoState.homeClear;
+  const layoutBefore = await js("import('/static/js/layout.js').then(m => m.getLayout())");
+  const appearanceBefore = await js("import('/static/js/appearance.js').then(m => m.getAppearance())");
   const base = win.webContents.getURL();
-  // Settled = no finite animation or transition still running in the page chrome and Home (the section
-  // fill and stagger start when each card's data lands, which can be later than the fixed delay), and the grid,
-  // Systems strip and its parts keep identical rects over several consecutive polls. The tolerances stay as they are.
-  const settle = async () => {
-    await js('window.__homeSettle = {sig: "", n: 0}; true');
-    await waitFor(`(() => {
-      const busy = document.getAnimations().some(a => {
-        const t = a.effect?.getComputedTiming?.(), end = t ? t.endTime : 0;
-        return Number.isFinite(end) && a.playState !== 'finished' && a.playState !== 'idle';
-      });
-      const panel = document.querySelector('[data-home-section=system]'), grid = document.querySelector('.dashboard-grid');
-      const parts = [grid, ...(grid ? grid.children : []), panel?.querySelector('h2'), panel?.querySelector('.dashboard-section-header button'), ...(panel ? panel.querySelectorAll('.dashboard-system-chip') : [])];
-      const sig = parts.map(n => { const r = n && n.getBoundingClientRect(); return r ? [r.left, r.top, r.right, r.bottom].map(v => v.toFixed(2)).join() : '-'; }).join('|') + document.fonts.status;
-      const s = window.__homeSettle;
-      s.n = !busy && sig === s.sig ? s.n + 1 : 0; s.sig = sig;
-      return s.n >= 4 && document.fonts.status === 'loaded';
-    })()`, 15000);
-  };
-  const reload = async () => {
-    await win.loadURL(base);
-    await navigate('home');
-    await waitFor("!!document.querySelector('.hm-home .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip')");
-    await delay(900); // Initial stagger has finished before comparing edges.
-    await settle(); // ...and is verified, not assumed.
-    await js("document.querySelector('.hm-heading')?.scrollIntoView({block:'start'})"); // back to the top for the pictures
-  };
-  const sections = () => js("[...document.querySelectorAll('.dashboard-grid [data-home-section]')].map(n => n.dataset.homeSection)");
-  // 2026-11-17 (round 2): Home has no hero card. Below the title row, the chips and the stat tiles, the cards are two columns
-  // (main, then a 320-380px side column) and three equal columns from 1500px of Home's own width; every gap is one token
-  // (--hm-gap, 22px) and the first card of every column starts on the same line.
-  const board = `(() => {
-    const grid = document.querySelector('.dashboard-grid'), bounds = grid.getBoundingClientRect();
-    const cards = [...grid.querySelectorAll('[data-home-section]:not([data-home-section=system]), .hm-week')].filter(n => n.getClientRects().length).map(n => { const r = n.getBoundingClientRect(); return { id: n.dataset.homeSection || 'week', left: Math.round(r.left), top: r.top, right: r.right, bottom: r.bottom, width: r.width }; });
-    const lefts = [...new Set(cards.map(c => c.left))].sort((a, b) => a - b);
-    const columns = lefts.map(left => cards.filter(c => c.left === left).sort((a, b) => a.top - b.top));
-    return { bounds: { left: bounds.left, right: bounds.right, width: bounds.width }, cards, columns, lefts };
-  })()`;
-  const congruent = async (expectedColumns) => {
-    await settle();
-    const b = await js(board);
-    assert.ok(Math.abs(Math.min(...b.cards.map(c => c.left)) - b.bounds.left) <= 2 && Math.abs(Math.max(...b.cards.map(c => c.right)) - b.bounds.right) <= 2, 'The cards fill the grid edge to edge');
-    if (expectedColumns) assert.equal(b.columns.length, expectedColumns, `${expectedColumns} columns: ` + JSON.stringify(b.lefts));
-    assert.ok(b.columns.every(col => Math.abs(col[0].top - b.columns[0][0].top) <= 2), 'Every column starts on the same line: ' + JSON.stringify(b.columns.map(col => col[0].top)));
-    // One gap token: between neighbours in a column and between columns (22px).
-    for (const col of b.columns) for (let i = 1; i < col.length; i++) assert.ok(Math.abs(col[i].top - col[i - 1].bottom - 22) <= 2, `Cards in a column sit one gap (22px) apart: ${col[i - 1].id} to ${col[i].id} is ${Math.round(col[i].top - col[i - 1].bottom)}`);
-    for (let i = 1; i < b.columns.length; i++) {
-      const edge = Math.max(...b.columns[i - 1].map(c => c.right));
-      assert.ok(Math.abs(b.columns[i][0].left - edge - 22) <= 2, `Columns sit one gap (22px) apart, got ${Math.round(b.columns[i][0].left - edge)}`);
+  const saved = { empty: demoState.empty, studioCard: demoState.studioCard, jobTracker: demoState.jobTracker, extra: demoState.homeCardsExtra, overview: demoState.overview };
+  const API = (path, body) => js(`import('/static/js/api.js').then(m => m.api(${JSON.stringify(path)}, {method:'POST', body:JSON.stringify(${JSON.stringify(body)})}))`);
+  const size = async (w, h) => { win.setContentSize(w, h); await delay(250); };
+  const layout = patch => js(`import('/static/js/layout.js').then(m => { const l = m.getLayout(); Object.assign(l, ${JSON.stringify(patch)}); m.saveLayout(l); })`);
+  const reset = () => js("import('/static/js/layout.js').then(m => m.resetHomeLayout())");
+  const ready = (count) => waitFor(`!!document.querySelector('.nc-cards') && document.querySelector('.nc-cards').dataset.count === '${count}' && !document.querySelector('.nc-cards .skeleton') && !document.getAnimations().some(a => a.playState === 'running' && a.effect?.target?.closest?.('.nc-cards'))`, 15000);
+  const open = async (count) => { await navigate('home'); await ready(count); };
+  const reload = async (count) => { await win.loadURL(base); await navigate('home'); await ready(count); };
+  const look = patch => js(`import('/static/js/appearance.js').then(m => m.updateAppearance(${JSON.stringify(patch)}))`);
+
+  // One screenshot-proof measure of the board: every row filled edge to edge, one height, one gap.
+  const geometry = () => js(`(() => {
+    const grid = document.querySelector('.nc-grid'), g = grid.getBoundingClientRect(), rows = [];
+    for (const n of grid.children) {
+      if (!n.classList.contains('nc-card') || n.classList.contains('nc-slot')) continue;
+      const r = n.getBoundingClientRect(), c = { id: n.dataset.card, l: r.left, r: r.right, t: r.top, b: r.bottom, h: r.height };
+      let row = rows.find(x => Math.abs(x.t - c.t) < 2); if (!row) rows.push(row = { t: c.t, cards: [] }); row.cards.push(c);
     }
-    // The columns are equal in width (the board is CSS columns: 2 from 760px of Home's width, 3 from 1500px).
-    const widths = b.columns.map(col => Math.round(Math.max(...col.map(c => c.width))));
-    assert.ok(Math.max(...widths) - Math.min(...widths) <= 2, 'The columns are equal: ' + widths);
-    return b;
-  };
-  const hero = async phone => {
-    // The hero card ("Not more time. The right time.") is gone from Home for good, on a phone and on desktop.
-    assert.ok(await js("!document.querySelector('.dashboard-hero, .dashboard-intro, .dashboard-mascot') && !document.querySelector('.dashboard-content').textContent.includes('The right time') && !document.querySelector('.dashboard-content').textContent.includes('opportune moment')"), 'Home has no hero card');
-    if (phone) {
-      assert.ok(await js(`(() => {
-        const grid = document.querySelector('.dashboard-grid'), week = grid.querySelector('.hm-week');
-        return !document.querySelector('kairos-mascot[follow-pointer]') && grid.firstElementChild === week &&
-          !!week.querySelector('.dashboard-core.is-dithered canvas') && week.querySelector('.dashboard-core').dataset.halftoneSrc;
-      })()`), 'Phone starts with the week and its Home halftone, without following eyes');
-      assert.ok(await js(`(() => {
-        const week = document.querySelector('.hm-week').getBoundingClientRect();
-        const wash = getComputedStyle(document.querySelector('.hm-week .dashboard-core'), '::after').backgroundImage;
-        return Math.abs(week.left - 20) < 2 && Math.abs(innerWidth - week.right - 20) < 2 && wash.includes('90deg') && wash.includes('55%');
-      })()`), 'Phone uses 20px gutters and the horizontal mockup wash');
-    } else {
-      assert.ok(await js("!document.querySelector('.hm-week .dashboard-core, .hm-week canvas')"), 'Desktop week has no picture');
-      // This week is a compact card: under half of Home's width, and its heatmap cells stay small squares.
-      assert.ok(await js(`(() => {
-        const week = document.querySelector('.hm-week').getBoundingClientRect(), grid = document.querySelector('.dashboard-grid').getBoundingClientRect();
-        const dots = [...document.querySelectorAll('.hm-week .rd-dot')].map(n => n.getBoundingClientRect());
-        return week.width < grid.width / 2 && week.width <= 420 && dots.every(r => Math.abs(r.width - r.height) <= 1 && r.width <= 26);
-      })()`), 'This week is narrower than half of Home with small square cells');
-    }
-    assert.ok(await js("!!document.querySelector('.hm-week') && !!document.querySelector('[data-home-section=system]')"));
-    assert.equal(await js("document.querySelectorAll('.hm-week .rd-dot').length"), 84);
-    assert.ok(await js("!document.querySelector('.hm-week-stats').textContent.includes('notes done')"));
-    assert.ok(await js(`(() => {
-      const week = document.querySelector('.hm-week'), dots = [...week.querySelectorAll('.rd-dot')];
-      const stats = [...week.querySelectorAll('.hm-week-stats > div')];
-      return dots.every(n => getComputedStyle(n).borderRadius === '2px') &&
-        getComputedStyle(week.querySelector('h2')).textTransform === 'uppercase' &&
-        getComputedStyle(week.querySelector('.hm-week-range')).borderRadius === '999px' &&
-        stats.every(n => getComputedStyle(n).backgroundColor === 'rgba(0, 0, 0, 0)' && getComputedStyle(n).padding === '0px') &&
-        [...week.querySelectorAll('.hm-week-days span')].map(n=>n.textContent).join() === 'Mon,Tue,Wed,Thu,Fri,Sat,Sun' &&
-        /Busiest: (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/.test(week.querySelector('.hm-busiest').textContent) &&
-        getComputedStyle(week.querySelector('.hm-legend-chats'), '::before').backgroundColor === getComputedStyle(week.querySelector('.rd-dot-a')).backgroundColor &&
-        getComputedStyle(week.querySelector('.hm-legend-runs'), '::before').backgroundColor === getComputedStyle(week.querySelector('.rd-dot-b')).backgroundColor &&
-        getComputedStyle(week.querySelector('.rd-dot-empty')).backgroundColor !== getComputedStyle(week.querySelector('.rd-dot-dim')).backgroundColor;
-    })()`), 'Week matches the label, pill, inline stats, square cells, alternating tones and weekday labels');
-  };
-  // The stat tiles: a big number and a short label, only for sources that answered; each opens its tab.
-  const tileIds = () => js("[...document.querySelectorAll('.hm-tiles .hm-tile')].map(n => n.dataset.tile)");
-  const recordGo = async (name, fn) => {
-    await js(`window.${name} = []; window.${name}.fn = e => { window.${name}.push(e.detail); e.stopImmediatePropagation(); }; document.addEventListener('jarvis:navigate', window.${name}.fn, true); true`);
-    await fn();
-    await js(`document.removeEventListener('jarvis:navigate', window.${name}.fn, true); true`);
-  };
-  const click = selector => js(`document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
-  const tileChecks = async clear => {
-    const ids = await tileIds();
-    assert.deepEqual(ids, ['needs', 'working', 'due', 'event', 'mail', 'added'], 'Every tile with data is drawn, in order: ' + ids);
-    assert.ok(await js("[...document.querySelectorAll('.hm-tile')].every(t => t.querySelector('.hm-tile-num').textContent.length > 0 && t.querySelector('.hm-tile-label').textContent.length < 16 && t.getBoundingClientRect().height < 110)"), 'Tiles are a short number and label');
-    assert.equal(await js("document.querySelector('[data-tile=due] .hm-tile-num').textContent"), '3', 'Due today comes from the glance read');
-    assert.equal(await js("document.querySelector('[data-tile=due] .hm-tile-sub').textContent"), '1 overdue');
-    assert.equal(await js("document.querySelector('[data-tile=working] .hm-tile-num').textContent"), clear ? '0' : '1', 'Bots working counts the roster');
-    assert.equal(await js("document.querySelector('[data-tile=working] .hm-tile-sub').textContent"), '4 runs today', 'and sums the runs done today');
-    assert.equal(await js("document.querySelector('[data-tile=mail] .hm-tile-num').textContent"), '2');
-    assert.equal(await js("document.querySelector('[data-tile=added] .hm-tile-num').textContent"), '6', 'Notes and documents added this week are summed');
-    assert.ok(await js("document.querySelector('[data-tile=event] .hm-tile-sub').textContent.length > 0"), 'The next event tile names the event');
-    if (!clear) assert.equal(await js("document.querySelector('[data-tile=needs] .hm-tile-num').textContent"), '3', 'Needs you counts what the card lists');
-    // Each tile opens its tab.
-    const wanted = { needs: 'botsHome', working: 'botsHome', due: 'notes', event: 'calendar', mail: 'email', added: 'notes' };
-    await recordGo('__tileGo', async () => { for (const id of Object.keys(wanted)) await click(`[data-tile=${id}]`); });
-    assert.deepEqual(await js('window.__tileGo.map(d => d.tab)'), Object.values(wanted), 'Each tile opens its tab');
-  };
-  // Bots activity: the latest results, face and one line and time, each linking to its report.
-  const feedChecks = async () => {
-    const rows = await js("[...document.querySelectorAll('[data-home-section=botfeed] .hm-feedrow')].map(n => [n.dataset.sourceId, n.dataset.agentId, n.querySelector('.hm-feed-title').textContent, n.querySelector('.hm-feed-time').textContent, !!n.querySelector('.hm-feed-face > *')])");
-    assert.deepEqual(rows.map(r => r[0]), ['item:i2', 'review:c9', 'item:i0', 'item:i-1'], 'The newest bot results, newest first');
-    assert.ok(rows.every(r => r[4] && /^(now|\d+[mhd])$/.test(r[3])), 'Each row has a face and a short time');
-    assert.deepEqual(rows.map(r => r[1]), ['a1', 'a2', 'a1', 'a2'], 'Each row names its bot');
-    assert.ok(await js("document.querySelector('[data-home-section=botfeed] .hm-feedrow').getBoundingClientRect().height <= 60"), 'A result is one compact line');
-    await recordGo('__feedGo', async () => {
-      await click('[data-home-section=botfeed] .hm-feedrow[data-source-id="item:i2"]');
-      await click('[data-home-section=botfeed] .hm-feedrow[data-source-id="review:c9"]');
-      await click('[data-home-section=botfeed] .dashboard-section-header button');
+    return { left: g.left, right: g.right, width: g.width, rows: rows.sort((a, b) => a.t - b.t), columns: getComputedStyle(grid.firstElementChild).gridColumnEnd };
+  })()`);
+  const symmetric = async (label, expectRows) => {
+    const g = await geometry();
+    assert.ok(g.rows.length > 0, label + ': there are cards');
+    if (expectRows) assert.equal(g.rows.length, expectRows, `${label}: ${expectRows} rows, got ${g.rows.length}`);
+    g.rows.forEach((row, i) => {
+      const cards = row.cards.sort((a, b) => a.l - b.l);
+      assert.ok(Math.abs(cards[0].l - g.left) <= 1.5, `${label}: row ${i} starts at the board's left edge`);
+      assert.ok(Math.abs(cards.at(-1).r - g.right) <= 1.5, `${label}: row ${i} ends at the board's right edge (${cards.map(c => c.id)})`);
+      for (let k = 1; k < cards.length; k++) assert.ok(Math.abs(cards[k].l - cards[k - 1].r - 18) <= 1.5, `${label}: row ${i} gaps are 18px`);
+      assert.ok(cards.every(c => Math.abs(c.h - cards[0].h) <= 1), `${label}: row ${i} cards share one height: ${cards.map(c => c.h)}`);
+      if (i) assert.ok(Math.abs(row.t - g.rows[i - 1].cards[0].b - 18) <= 1.5, `${label}: rows are 18px apart`);
     });
-    assert.deepEqual(await js('window.__feedGo'), [
-      { tab: 'botsShell', agentId: 'a1', attention: 'inbox', sourceId: 'item:i2' },
-      { tab: 'botsShell', agentId: 'a2', attention: 'inbox', sourceId: 'review:c9' },
-      { tab: 'botsHome' },
-    ], 'A result opens its bot\'s report; the header opens Bots');
+    return g;
   };
-  try {
-    await js("import('/static/js/appearance.js').then(m => m.updateAppearance({halftone:true,mascot:true}))");
-    await js("import('/static/js/layout.js').then(m => m.resetHomeLayout())");
-    for (const clear of [false, true]) {
-      demoState.empty = false; demoState.homeClear = clear;
-      win.setContentSize(1440, 1000);
-      await reload();
-      await waitFor(clear ? "!document.querySelector('[data-home-section=needs], [data-home-section=working]')" : "!!document.querySelector('[data-home-section=needs] .hm-live-row') && !!document.querySelector('[data-home-section=working] .hm-live-row') && !!document.querySelector('[data-home-section=botfeed] .hm-feedrow')");
-      await hero(false);
-      await settle();
-      assert.ok(await js(`(() => {
-        const panel = document.querySelector('[data-home-section=system]');
-        const title = panel.querySelector('h2').getBoundingClientRect();
-        const details = panel.querySelector('.dashboard-section-header button').getBoundingClientRect();
-        const chips = [...panel.querySelectorAll('.dashboard-system-chip')].map(n => n.getBoundingClientRect());
-        const center = r => (r.top + r.bottom) / 2;
-        return chips.length > 0 && title.right < chips[0].left && chips.at(-1).right < details.left &&
-          chips.every(r => Math.abs(center(r) - center(title)) < 2) && Math.abs(center(details) - center(title)) < 2 &&
-          panel.getBoundingClientRect().height < 56;
-      })()`), 'Desktop Systems is a slim strip of status dots, title left and Details right');
-      assert.ok(await js("[...document.querySelectorAll('[data-home-section=system] .dashboard-system-chip')].every(n => getComputedStyle(n.querySelector('.meta')).display === 'none' && n.title.includes(': '))"), 'Systems shows each name with its dot; the state is the tooltip');
-      const ids = await sections();
-      for (const id of ['needs', 'working', 'botfeed']) assert.equal(ids.includes(id), !clear, id + ' obeys its item gate');
-      for (const id of ['chats', 'schedule']) assert.ok(ids.includes(id), id + ' remains present in all-clear with items');
-      assert.ok(ids.includes('models'), 'Quota fixture has usage in both states');
-      await tileChecks(clear);
-      if (!clear) await feedChecks();
-      await congruent(2);
-      await capture(clear ? 'desktop-home-clear' : 'desktop-home');
-      if (!clear) {
-        await js("import('/static/js/layout.js').then(m => {const l=m.getLayout(); l.home=['chats',...l.home.filter(id=>id!=='chats')]; m.saveLayout(l)})");
-        await delay(900); await congruent();
-        await reload();
-        assert.equal((await sections())[0], 'chats', 'Saved custom order survives reload');
-        await congruent();
-        await js("document.querySelector('.hm-customize').click()");
-        await waitFor("!!document.querySelector('.hm-sheet')");
-        await js("document.querySelector('[data-focus=\"models:toggle\"]').click()");
-        assert.ok(!(await sections()).includes('models'), 'Customize can hide usage');
-        await js("document.querySelector('[data-focus=\"botfeed:toggle\"]').click()");
-        assert.ok(!(await sections()).includes('botfeed'), 'Customize can hide Bots activity');
-        await js("document.querySelector('[data-focus=\"botfeed:toggle\"]').click()");
-        assert.ok((await sections()).includes('botfeed'), 'and show it again');
-        await congruent();
-        await js("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
-        await js("import('/static/js/layout.js').then(m => m.resetHomeLayout())");
-        await reload();
-      }
-      win.setContentSize(390, 844); await delay(900); await settle();
-      await hero(true);
-      for (const patch of [{halftone:false}, {halftone:true,mode:'image'}, {mode:'shader'}]) {
-        await js(`import('/static/js/appearance.js').then(m => m.updateAppearance(${JSON.stringify(patch)}))`);
-        assert.ok(await js("getComputedStyle(document.querySelector('.hm-week .dashboard-core')).display === 'none'"), 'Off, Image and Flow give the phone a plain week surface');
-      }
-      await js("import('/static/js/appearance.js').then(m => m.updateAppearance({mode:'default',halftone:true}))");
-      await delay(300);
-      assert.ok(await js(`(() => {
-        const panel = document.querySelector('[data-home-section=system]');
-        return panel.querySelector('h2').getBoundingClientRect().bottom <= panel.querySelector('.dashboard-system-chips').getBoundingClientRect().top && panel.scrollWidth <= panel.clientWidth + 2;
-      })()`), 'Phone Systems keeps its title above the wrapping statuses');
-      assert.deepEqual(await sections(), clear ? ['models', 'chats', 'schedule', 'system'] : ['needs', 'botfeed', 'working', 'models', 'chats', 'schedule', 'system'], 'Phone uses the required section order');
-      assert.ok(await js("[...document.querySelector('.dashboard-grid').children].every(n=>n.scrollWidth<=n.clientWidth+2) && document.querySelector('.hm-tiles').scrollWidth <= document.querySelector('.hm-tiles').clientWidth + 2"), 'Phone cards and tiles fit');
-      await capture(clear ? 'mobile-home-clear' : 'mobile-home');
-      // Mounting at phone width also has no hero, and the halftone draws though the banner waited in Home's parking spot
-      // first (an in-view reading from there once left it blank; backgroundEffects.js wake re-observes after a move).
-      await reload(); await hero(true);
-    }
-    // Only tiles with data: a source that does not answer draws no tile (no mail account, no bots).
-    {
-      const priorGlance = demoState.glance;
-      try {
-        win.setContentSize(1440, 900);
-        demoState.glance = { notes_week: 0, due_today: 0, overdue: 0, docs_week: 0 };   // no mail key: no mail source
-        await reload();
-        assert.deepEqual(await tileIds(), ['needs', 'working', 'due', 'event', 'added'], 'No mail source, no mail tile');
-        assert.ok(await js("!document.querySelector('[data-tile=due] .hm-tile-sub')"), 'Nothing overdue, no sub line');
-        demoState.glance = {};   // the glance read answered with nothing
-        await reload();
-        assert.deepEqual(await tileIds(), ['needs', 'working', 'event'], 'Without the glance read only the other sources draw tiles');
-        demoState.glance = null;   // the read failed
-        await reload();
-        assert.deepEqual(await tileIds(), ['needs', 'working', 'event'], 'A failed glance read draws no glance tiles');
-      } finally {
-        if (priorGlance === undefined) delete demoState.glance; else demoState.glance = priorGlance;
-      }
-    }
-    // 2026-11-17: Review on a report opens that report and files it, so it leaves Home; Not now outlives a reload.
-    {
-      const priorLive = demoState.botsLive, priorAttention = demoState.botsAttention;
-      const at = Date.now() / 1000;
-      demoState.empty = false; demoState.homeClear = false; delete demoState.agentInboxGone;
-      demoState.botsLive = true;
-      demoState.botsAttention = { items: [
-        { id: 'item:i1', kind: 'question', bot: 'a1', subject: "Ready for you: press 'Send' at example.com", body: 'The computer is ready.', at: at - 300, status: 'open', actions: ['reply', 'close'] },
-        { id: 'item:i2', kind: 'report', bot: 'a1', subject: 'New postings', body: 'Two new remote roles match: Backend Engineer at Acme, Platform Engineer at Initech.', at: at - 3600, status: 'open', actions: ['reply', 'open'] }],
-        feed: [], events: {}, runs: {}, prefs: {}, failNext: null, responses: [] };
-      try {
-        await js("Object.keys(localStorage).filter(k => k.startsWith('kairos.notNow.v1')).forEach(k => localStorage.removeItem(k)); true");
-        win.setContentSize(1440, 1000);
-        await reload();
-        const card = detail => `[...document.querySelectorAll('[data-home-section=needs] .hm-needrow')].find(n => n.textContent.includes(${JSON.stringify(detail)}))`;
-        await waitFor(`!!(${card('New postings')}) && !!(${card('press')})`);
-        await js(`${card('New postings')}.querySelector('.hm-need-actions button:first-child').click()`);
-        await waitFor("document.querySelector('.bots-attn:not([hidden]) .bots-attn-read')?.dataset.id === 'item:i2'", 8000);
-        assert.ok((await js("document.querySelector('.bots-attn .bots-attn-read').textContent")).includes('Backend Engineer at Acme'), 'Review opens the clicked report');
-        for (let i = 0; i < 60 && !(demoState.botsAttention.prefs['item:i2']?.done); i++) await delay(50);
-        assert.equal(demoState.botsAttention.items.find(i => i.id === 'item:i2').status, 'resolved', 'it is filed and its source closed');
-        await js("import('/static/js/botsAttentionHost.js').then(m => m.closeAttention())");
-        await navigate('home');
-        await waitFor(`!!(${card('press')})`);
-        await waitFor(`!(${card('New postings')})`, 8000);
-        assert.ok(await js(`!(${card('New postings')})`), 'the report left Home');
-        // The filed report still shows in Bots activity, as a finished result, and opens its report.
-        await waitFor("!!document.querySelector('[data-home-section=botfeed] .hm-feedrow[data-source-id=\"item:i2\"]')", 8000);
-        assert.equal(await js("document.querySelector('[data-home-section=botfeed] .hm-feedrow[data-source-id=\"item:i2\"] .hm-feed-dot')"), null, 'A filed result carries no new dot');
-        // Not now: the question card goes, and stays gone after a reload.
-        const pill = () => js("parseInt(document.querySelector('#rd-needs .rd-needs-count')?.textContent || '0', 10) || 0");
-        const pillBefore = await pill();
-        assert.ok(pillBefore >= 1, 'the sidebar pill counts the waiting question');
-        await js(`${card('press')}.querySelector('.hm-need-actions button:nth-child(2)').click()`);
-        await waitFor(`!(${card('press')})`, 6000);
-        assert.ok((await js("Object.entries(localStorage).filter(([k]) => k.startsWith('kairos.notNow.v1')).map(([, v]) => v).join('')")).includes('inbox:i1'), 'Not now is kept in storage');
-        await reload();
-        await delay(1200);
-        assert.ok(await js(`!(${card('press')})`), 'Not now survives a reload');
-        assert.equal(await pill(), pillBefore - 1, 'and the sidebar pill honours it');
-      } finally {
-        await js("Object.keys(localStorage).filter(k => k.startsWith('kairos.notNow.v1')).forEach(k => localStorage.removeItem(k)); true");
-        demoState.botsLive = priorLive; demoState.botsAttention = priorAttention; delete demoState.agentInboxGone;
-        if (!priorAttention) delete demoState.botsAttention;
-        if (priorLive === undefined) delete demoState.botsLive;
-      }
-    }
-    // 2026-11-17: the layout. Home has the same side margin as the other tabs and no centred cap; three equal columns from
-    // 1500px of Home's own width, two below, one on a phone; the Needs you card is a compact list.
-    {
-      const priorLive = demoState.botsLive, priorAttention = demoState.botsAttention;
-      const at = Date.now() / 1000;
-      demoState.empty = false; demoState.homeClear = false; delete demoState.agentInboxGone;
-      demoState.botsLive = true;
-      demoState.botsAttention = { items: [
-        { id: 'item:i1', kind: 'question', bot: 'a1', subject: "Ready for you: press 'Send' at example.com", body: 'The computer is ready.', at: at - 300, status: 'open', actions: ['reply', 'close'] },
-        { id: 'item:i2', kind: 'report', bot: 'a1', subject: 'New postings', body: 'Two new remote roles match: Backend Engineer at Acme, Platform Engineer at Initech.', at: at - 3600, status: 'open', actions: ['reply', 'open'] }],
-        feed: [], events: {}, runs: {}, prefs: {}, failNext: null, responses: [] };
-      try {
-        await js("Object.keys(localStorage).filter(k => k.startsWith('kairos.notNow.v1')).forEach(k => localStorage.removeItem(k)); true");
-        const night = () => js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'night' }))");
-        await night();
-        const rows = () => js("document.querySelectorAll('[data-home-section=needs] .hm-needrow').length");
-        // The title sits at the same height as Calendar's at every desktop width (compared unscrolled).
-        const titleTop = sel => js(`(() => { document.getElementById('view-content').scrollTop = 0; const n = document.querySelector(${JSON.stringify(sel)}); return Math.round(n.getBoundingClientRect().top); })()`);
-        const titleCheck = async w => {
-          const home = await titleTop('.hm-heading h1');
-          await navigate('calendar');
-          await waitFor("document.getElementById('view-content').dataset.view === 'calendar' && !!document.querySelector('#view-content h2')");
-          const cal = await titleTop('#view-content h2');
-          await navigate('home');
-          await waitFor("document.querySelectorAll('[data-home-section=needs] .hm-needrow').length === 3");
-          await delay(600); await settle();
-          assert.ok(Math.abs(home - cal) <= 6, `Home title top (${home}) matches Calendar (${cal}) at ${w}`);
-          return home;
-        };
-        const sized = async (w, h) => { win.setContentSize(w, h); await delay(700); await settle(); };
-        // Side padding: Home and Calendar read the same shared value, and Home has no centred cap.
-        win.setContentSize(1920, 1080);
-        await reload();
-        await waitFor("document.querySelectorAll('[data-home-section=needs] .hm-needrow').length === 3", 15000);
-        const pad = () => js("(() => { const c = getComputedStyle(document.getElementById('view-content')); return [c.paddingLeft, c.paddingRight].join(' '); })()");
-        const homePad = await pad();
-        const fit = await js(`(() => {
-          const node = document.getElementById('view-content'), view = node.getBoundingClientRect(), grid = document.querySelector('.dashboard-grid').getBoundingClientRect();
-          const pad = parseFloat(getComputedStyle(node).paddingLeft);
-          // The page scrollbar is not part of the content width.
-          return { left: grid.left - view.left, right: view.left + node.clientLeft + node.clientWidth - grid.right, pad, home: document.querySelector('.hm-home').getBoundingClientRect().width };
-        })()`);
-        assert.ok(Math.abs(fit.left - fit.pad) <= 1 && Math.abs(fit.right - fit.pad) <= 1 && fit.home > 1500, 'Home has no centred cap at 1920: it fills the page between the side margins ' + JSON.stringify(fit));
-        let b = await congruent(3);
-        assert.ok(Math.max(...b.columns.map(c => c.at(-1).bottom)) - Math.min(...b.columns.map(c => c.at(-1).bottom)) <= 330, 'The three columns end within about a card of each other: ' + JSON.stringify(b.columns.map(c => Math.round(c.at(-1).bottom))));
-        assert.ok(Math.max(...b.columns.map(c => c.length)) <= 3 && b.columns.every(c => c.length >= 1), 'No column is a single orphan beside tall ones');
-        const week = b.cards.find(c => c.id === 'week');
-        assert.ok(week.width < b.bounds.width / 2, 'This week is narrower than half of Home at 1920');
-        const top1920 = await titleCheck('1920');
-        await js("document.querySelector('.hm-heading')?.scrollIntoView({block:'start'})");
-        await capture('desktop-home-1920');
-        await navigate('calendar');
-        await waitFor("document.getElementById('view-content').dataset.view === 'calendar'");
-        assert.equal(await pad(), homePad, 'Home side padding equals Calendar side padding');
-        await navigate('home');
-        await waitFor("document.querySelectorAll('[data-home-section=needs] .hm-needrow').length === 3");
-        // Two columns at 1440, one on a phone; a needs row is about 64px.
-        await sized(1440, 900);
-        assert.equal(await titleCheck('1440'), top1920, 'Home title top is the same at 1440 and 1920');
-        b = await congruent(2);
-        assert.ok(b.cards.find(c => c.id === 'week').width < b.bounds.width / 2, 'This week is narrower than half of Home at 1440: ' + Math.round(b.cards.find(c => c.id === 'week').width) + ' of ' + Math.round(b.bounds.width));
-        assert.deepEqual(b.columns.flat().map(c => c.id), ['needs', 'botfeed', 'chats', 'schedule', 'week', 'working', 'models'], 'The board reads Needs you, Bots activity, Conversations, then Coming up, This week, Working now, Model usage');
-        assert.ok(Math.max(...b.columns.map(c => c.at(-1).bottom)) - Math.min(...b.columns.map(c => c.at(-1).bottom)) <= 200, 'The two columns end within about a card of each other: ' + JSON.stringify(b.columns.map(c => Math.round(c.at(-1).bottom))));
-        const heights = await js("[...document.querySelectorAll('[data-home-section=needs] .hm-needrow')].map(n => Math.round(n.getBoundingClientRect().height))");
-        assert.equal(heights.length, 3);
-        assert.ok(heights.every(h => h >= 56 && h <= 72), 'A needs row is at most about 72px tall at 1440, got ' + heights);
-        assert.ok(await js("(() => { const h = document.querySelector('[data-home-section=chats] .dashboard-section-header h2').getBoundingClientRect(); return h.top >= 0 && h.top <= innerHeight + 400; })()"), 'Conversations starts within a screen and a half of the top');
-        // Fewer words: the Needs you rows carry no per-row "Needs you" eyebrow (the card header says it).
-        assert.ok(await js("![...document.querySelectorAll('[data-home-section=needs] .hm-needrow')].some(r => r.textContent.includes('Needs you'))"), 'Needs you rows drop the repeated eyebrow');
-        // Row contents: the action first in tab order, then Not now; Mark done only on a report; target sizes.
-        assert.deepEqual(await js("[...document.querySelectorAll('[data-home-section=needs] .hm-needrow')].map(r => [...r.querySelectorAll('button:not([tabindex=\"-1\"])')].map(b => b.textContent).join('|') + ' @ ' + r.querySelector('.hm-live-title').textContent)"),
-          ['Answer|Not now @ Scout asked a question', 'Review|Not now|Mark done @ Scout sent a report', 'Review|Not now @ GitHub pushes is waiting'], 'Each row: the action, then Not now, then Mark done');
-        assert.ok(await js("[...document.querySelectorAll('[data-home-section=needs] .hm-needrow .rd-pill')].every(b => { const r = b.getBoundingClientRect(); return r.height >= 32 && r.height <= 36; })"), 'Row buttons are 34px tall');
-        assert.ok(await js("(() => { const b = document.querySelector('.hm-chiprow').getBoundingClientRect(); const faces = [...document.querySelectorAll('.hm-chiprow .hm-bot')]; return faces.length >= 2 && !document.querySelector('.hm-col-main .hm-botrow') && faces.every(f => f.getBoundingClientRect().top >= b.top - 1 && f.getBoundingClientRect().height <= 40); })()"), 'The bot faces sit in the chips row, small');
-        assert.ok(await js("(() => { const t = document.querySelector('.hm-tiles').getBoundingClientRect(), c = document.querySelector('.hm-chiprow').getBoundingClientRect(), g = document.querySelector('.dashboard-grid').getBoundingClientRect(); return t.top >= c.bottom - 1 && g.top >= t.bottom; })()"), 'The tiles sit between the chips and the cards');
-        assert.ok(await js("(() => { const l = document.querySelector('[data-home-section=models] .rd-usage-provider'); return !!l && !l.textContent.includes('Resets') && [...l.querySelectorAll('.rd-usage-window')].every(w => w.getBoundingClientRect().height <= 24); })()"), 'Model usage is one line per meter, with no visible reset text');
-        await js("document.querySelector('.hm-heading')?.scrollIntoView({block:'start'})");
-        await capture('desktop-home-1440');
-        await sized(1180, 800);
-        await congruent(2);
-        await capture('desktop-home-1180');
-        // Parchment.
-        await sized(1440, 900);
-        await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'color', color: '#f3eadb' }))");
-        await delay(600); await settle();
-        await js("document.querySelector('.hm-heading')?.scrollIntoView({block:'start'})");
-        await capture('desktop-home-1440-parchment');
-        await night(); await delay(400);
-        // A phone: one column, 44px targets.
-        win.setContentSize(390, 844); await delay(900); await settle();
-        b = await js(board);
-        assert.equal(b.columns.length, 1, 'One column on a phone: ' + JSON.stringify(b.lefts));
-        assert.ok(await js("[...document.querySelectorAll('[data-home-section=needs] .hm-need-actions button')].every(b => { const r = b.getBoundingClientRect(); return r.height >= 43.5; })"), 'Phone needs buttons are 44px tall');
-        assert.ok(await js("[...document.querySelectorAll('.hm-chiprow .hm-bot')].every(b => { const r = b.getBoundingClientRect(); return r.height >= 43.5 && r.width >= 43.5; })"), 'Phone bot faces are 44px targets');
-        assert.ok(await js("[...document.querySelectorAll('.hm-needrow')].every(r => r.scrollWidth <= r.clientWidth + 2)"), 'A phone needs row fits');
-        assert.ok(await js("(() => { const t = [...document.querySelectorAll('.hm-tile')]; const cols = new Set(t.map(n => Math.round(n.getBoundingClientRect().left))); return t.length >= 4 && cols.size === 2 && t.every(n => n.getBoundingClientRect().right <= innerWidth); })()"), 'Phone tiles sit two to a row');
-        await js("document.querySelector('.hm-heading')?.scrollIntoView({block:'start'})");
-        await capture('mobile-home-top');
-        await js("document.querySelector('[data-home-section=needs]').scrollIntoView({block:'start'})");
-        await capture('mobile-home-needs');
-        // Mark done files the report and its row leaves Home.
-        win.setContentSize(1440, 900); await delay(700); await settle();
-        const rowOf = detail => `[...document.querySelectorAll('[data-home-section=needs] .hm-needrow')].find(n => n.textContent.includes(${JSON.stringify(detail)}))`;
-        await js(`${rowOf('sent a report')}.querySelector('.hm-need-done').click()`);
-        await waitFor(`!(${rowOf('sent a report')})`, 8000);
-        for (let i = 0; i < 60 && demoState.botsAttention.items.find(i => i.id === 'item:i2').status !== 'resolved'; i++) await delay(50);
-        assert.equal(demoState.botsAttention.items.find(i => i.id === 'item:i2').status, 'resolved', 'Mark done files the report and its row leaves Home');
-        // Customize still hides and shows Needs you in the new arrangement, and Not now still sets a row aside.
-        await js("document.querySelector('.hm-customize').click()");
-        await waitFor("!!document.querySelector('.hm-sheet')");
-        await js("document.querySelector('[data-focus=\"needs:toggle\"]').click()");
-        assert.ok(!(await sections()).includes('needs'), 'Customize hides Needs you');
-        await js("document.querySelector('[data-focus=\"needs:toggle\"]').click()");
-        assert.ok((await sections()).includes('needs'), 'and shows it again');
-        await js("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
-        await delay(400);
-        await js(`${rowOf('press')}.querySelector('.hm-need-actions button:nth-child(2)').click()`);
-        await waitFor(`!(${rowOf('press')})`, 6000);
-        assert.equal(await rows(), 1, 'Not now sets that row aside and the others stay');
-      } finally {
-        await js("Object.keys(localStorage).filter(k => k.startsWith('kairos.notNow.v1')).forEach(k => localStorage.removeItem(k)); true");
-        demoState.botsLive = priorLive; demoState.botsAttention = priorAttention; delete demoState.agentInboxGone;
-        if (!priorAttention) delete demoState.botsAttention;
-        if (priorLive === undefined) delete demoState.botsLive;
-        await js(`import('/static/js/appearance.js').then(m => m.updateAppearance(${JSON.stringify(original)}))`);
-        await js("import('/static/js/layout.js').then(m => m.resetHomeLayout())");
-      }
-    }
-    // Completely empty optional sections also disappear, including Model usage.
-    demoState.empty = true; demoState.quotas = { providers: [] };
-    win.setContentSize(1440, 900); await reload();
-    assert.deepEqual(await sections(), ['system']);
-    assert.deepEqual(await tileIds(), ['needs', 'working', 'due', 'added'], 'An empty install keeps only the tiles whose sources answered');
-  } finally {
-    demoState.empty = originalEmpty; demoState.homeClear = originalClear; demoState.quotas = originalQuotas;
-    win.setContentSize(1440, 900);
-    await js(`import('/static/js/layout.js').then(m => m.saveLayout(${JSON.stringify(layout)}))`);
-    await js(`import('/static/js/appearance.js').then(m => m.updateAppearance(${JSON.stringify(original)}))`);
-    await win.loadURL(base);
-  }
+  const cardIds = () => js("[...document.querySelectorAll('.nc-grid > .nc-card')].map(n => n.dataset.card)");
+
+  // ---- the default board: Model usage, Calendar, Vault
+  demoState.empty = false; delete demoState.studioCard; delete demoState.jobTracker; delete demoState.homeCardsExtra; delete demoState.overview;
+  await look({ mode: 'night' });
+  await reset();
+  await size(1440, 900);
+  await open(3);
+  assert.equal(await js("document.getElementById('view-content').dataset.view"), 'chat', 'Home is the chat view, on its start screen');
+  assert.ok(await js("document.querySelector('.rd-chat-idle h2').textContent === 'What should we work on?' && !!document.querySelector('#chat-input')"), 'The greeting and the composer are there');
+  assert.deepEqual(await cardIds(), ['usage', 'calendar', 'vault'], 'The default cards, in order');
+  assert.equal(await js("document.querySelector('.nc-eyebrow').textContent"), 'At a glance');
+  assert.ok(await js("!!document.querySelector('.nc-customize')"), 'Customize sits beside "At a glance"');
+  assert.ok(await js("document.querySelector('.nc-cards').getBoundingClientRect().top > document.querySelector('#chat-input').getBoundingClientRect().bottom"), 'The cards are under the composer');
+  assert.equal(await js("document.querySelectorAll('.dashboard-hero, .dashboard-grid, .hm-home').length"), 0, 'The old Home dashboard is gone');
+  // Model usage: two rings per model, outer weekly in gold, inner 5-hour in the working blue, the model's logo and its words
+  const usage = await js(`(() => [...document.querySelectorAll('[data-card=usage] .nc-usage-row')].map(r => ({ name: r.querySelector('.nc-usage-name').textContent,
+    lines: [...r.querySelectorAll('.nc-line')].map(l => l.textContent), rings: r.querySelectorAll('.nc-ring circle[stroke-dasharray]').length, logo: !!r.querySelector('.nm-logo'), label: r.querySelector('svg').getAttribute('aria-label') })))()`);
+  assert.deepEqual(usage.map(u => u.name), ['Claude', 'Codex']);
+  assert.ok(usage.every(u => u.rings === 2 && u.logo), 'Each model has two rings and its logo');
+  assert.match(usage[0].lines[0], /^5-hour 34% · resets /); assert.match(usage[0].lines[1], /^Weekly 61% · resets /);
+  assert.match(usage[0].label, /weekly 61 percent, 5-hour 34 percent/);
+  assert.ok(await js("(() => { const w = getComputedStyle(document.querySelector('.nc-ring-week')).stroke, h = getComputedStyle(document.querySelector('.nc-ring-hour')).stroke; return w !== h && w !== 'none'; })()"), 'The two rings are two colours');
+  // Calendar: Sunday first (David, 2026-11-17), today in gold, a day opens Calendar on that day
+  assert.equal(await js("[...document.querySelectorAll('[data-card=calendar] .nc-weekdays span')].map(n => n.textContent).join('')"), 'SMTWTFS', 'Weekday letters run Sunday to Saturday');
+  const month = await js(`(() => { const d = new Date(); const grid = [...document.querySelector('.nc-month').children]; const first = new Date(d.getFullYear(), d.getMonth(), 1);
+    const at = n => grid.findIndex(c => c.dataset.day === d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(n).padStart(2, '0'));
+    const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    return { firstColumn: at(1) % 7, wantFirst: first.getDay(), lastColumn: at(last) % 7, wantLast: new Date(d.getFullYear(), d.getMonth(), last).getDay(), today: document.querySelectorAll('.nc-day.is-today').length }; })()`);
+  assert.equal(month.firstColumn, month.wantFirst, 'The 1st sits in its Sunday-first column');
+  assert.equal(month.lastColumn, month.wantLast, 'The last day sits in its Sunday-first column');
+  assert.equal(month.today, 1, 'Today is marked once');
+  assert.ok(await js("document.querySelectorAll('.nc-day .nc-dots').length > 0 && document.querySelectorAll('[data-card=calendar] .nc-next-row').length <= 2"), 'Event dots, and the next two events');
+  await js("document.querySelector('.nc-day.is-today').click()");
+  await waitFor("document.getElementById('view-content').dataset.view === 'calendar'");
+  assert.ok(await js("document.querySelector('.cal-day.selected, .cal-day.today') !== null"), 'Calendar opened on the day');
+  await open(3);
+  // Vault: name, counts, a map, three pills and three recent notes
+  assert.match(await js("document.querySelector('[data-card=vault] .nc-vault-count').textContent"), /^\d+ notes · \d+ folders?$/);
+  assert.deepEqual(await js("[...document.querySelectorAll('[data-card=vault] .nc-pill')].map(n => n.textContent)"), ['Browse', 'Map', 'Today']);
+  assert.equal(await js("document.querySelectorAll('[data-card=vault] .nc-recent-row').length"), 3, 'Three recent notes');
+  assert.ok(await js("!!document.querySelector('[data-card=vault] svg.nc-map')"), 'A small map of linked notes');
+  await js("document.querySelector('[data-card=vault] .nc-pill:nth-child(2)').click()");
+  await waitFor("document.getElementById('view-content').dataset.view === 'library' && !!document.querySelector('.vault-graph, [data-mode=map]')");
+  await open(3);
+
+  // ---- symmetry, at the widths that matter
+  const widths = [[1180, 800], [1440, 900], [1920, 1000]];
+  for (const [w, h] of widths) { await size(w, h); await ready(3); await symmetric(`default board at ${w}`, 1); await capture(`newchat-cards-${w}-night`); }
+  await size(1440, 900); await ready(3);
+
+  // ---- every look
+  await look({ mode: 'default' });
+  await delay(400); await ready(3);
+  assert.ok(await js("getComputedStyle(document.querySelector('.nc-card')).backgroundColor !== getComputedStyle(document.querySelector('#chat-main')).color"), 'Parchment draws cards');
+  await symmetric('parchment board', 1);
+  await capture('newchat-cards-1440-parchment');
+  await look({ mode: 'color', color: '#23302e' });
+  await delay(400); await ready(3);
+  await symmetric('color board', 1);
+  await capture('newchat-cards-1440-color');
+  await look({ mode: 'night' });
+  await delay(300);
+
+  // ---- every card on: symmetric at every width and on a phone
+  await API('/api/system/tab-templates/crm', { enabled: true });
+  demoState.studioCard = true; demoState.jobTracker = true;
+  await layout({ hiddenHome: [] });
+  await reload(11);
+  const all = await cardIds();
+  for (const id of ['usage', 'calendar', 'vault', 'notes', 'library', 'mail', 'tasks', 'tab:crm:follow-ups', 'tab:crm:open-count', 'tab:studio:videos', 'tab:job_tracker:pipeline']) assert.ok(all.includes(id), id + ' is on the board');
+  for (const [w, h] of [...widths, [900, 800]]) { await size(w, h); await ready(11); await symmetric(`all cards at ${w}`); }
+  await size(1440, 900); await ready(11);
+  await js("document.querySelector('#chat-main').scrollTop = 0");
+  await capture('newchat-cards-1440-all-cards');
+  assert.match(await js("document.querySelector('[data-card=\"tab:studio:videos\"]').style.getPropertyValue('--s3')"), /^4$|^6$/, 'Studio is two columns wide');
+  // A tab's card is data, drawn by the app: no tab markup reaches the page
+  demoState.homeCardsExtra = [{ id: 'tab:evil:x', slug: 'evil', tab_name: 'Evil', shipped: false, title: '<img src=x onerror=window.__pwned=1>', kind: 'list',
+    rows: [{ title: '<b onmouseover=window.__pwned=1>bold</b>', meta: '<script>window.__pwned=1</script>', badge: 'x', tone: 'danger' }], tab_icon: '<svg onload=window.__pwned=1></svg>' }];
+  await layout({ hiddenHome: [] });
+  await reload(12);
+  await js("import('/static/js/layout.js').then(m => { const l = m.getLayout(); l.hiddenHome = l.hiddenHome.filter(id => id !== 'tab:evil:x'); m.saveLayout(l); })");
+  await waitFor("!!document.querySelector('[data-card=\"tab:evil:x\"]')");
+  assert.ok(await js("document.querySelector('[data-card=\"tab:evil:x\"] h2').textContent.startsWith('<img') && !document.querySelector('.nc-cards img, .nc-cards script, .nc-cards b, .nc-cards svg[onload]') && window.__pwned === undefined"), "A tab's card text stays text");
+  delete demoState.homeCardsExtra;
+  // Job Tracker, a tab the person built: three figures, its own dashed style, listed under Your tabs
+  assert.deepEqual(await js("[...document.querySelectorAll('[data-card=\"tab:job_tracker:pipeline\"] .nc-fig')].map(n => n.textContent)"), ['14applied', '3interviews', '1offer']);
+  assert.ok(await js("document.querySelector('[data-card=\"tab:job_tracker:pipeline\"]').classList.contains('nc-card-tab')"));
+  // The phone: one column, below the launch composer
+  await size(390, 844); await delay(500);
+  await reload(11);
+  await js("document.querySelector('.ms-launch .nc-cards')?.scrollIntoView({block:'start'})");
+  await symmetric('phone board');
+  assert.ok(await js("[...document.querySelectorAll('.nc-grid > .nc-card')].every(n => n.getBoundingClientRect().width > document.querySelector('.nc-grid').getBoundingClientRect().width - 2)"), 'One column on a phone');
+  assert.ok(await js("document.querySelector('.nc-cards').getBoundingClientRect().top >= document.querySelector('.ms-launch-composer, #chat-input').getBoundingClientRect().bottom - 2"), 'The phone board is below the composer');
+  assert.ok(await js("document.documentElement.scrollWidth <= innerWidth + 1"), 'No sideways scroll on a phone');
+  await capture('newchat-cards-phone');
+  await size(1440, 900);
+
+  // ---- Customize
+  await reset();
+  demoState.studioCard = true; demoState.jobTracker = true;
+  await reload(3);
+  await js("document.querySelector('.nc-customize').click()");
+  await waitFor("!!document.querySelector('.nc-drawer') && document.querySelectorAll('.nc-drawer-item').length >= 10");
+  assert.deepEqual(await js("[...document.querySelectorAll('.nc-drawer-group h3')].map(n => n.textContent)"), ['Built in', 'Kairos tabs', 'Your tabs']);
+  assert.ok(await js("document.activeElement.classList.contains('nc-drawer-close') && document.querySelector('.nc-eyebrow').textContent === 'Editing · drag to reorder' && !!document.querySelector('.nc-remove')"), 'Edit mode: remove buttons, focus in the drawer');
+  assert.equal(await js("document.querySelectorAll('.nc-drawer .nc-switch:checked').length"), 3, 'Three cards are on');
+  await js("document.querySelector('.nc-drawer-item[data-card=notes] .nc-switch').click()");
+  await ready(4);
+  assert.deepEqual(await cardIds(), ['usage', 'calendar', 'vault', 'notes'], 'A switch adds a card');
+  await symmetric('four cards', 2);
+  assert.equal(await js("document.querySelector('[data-card=notes] .nc-card-head .nc-badge').textContent"), '3 due');
+  // Move up and Move down (keyboard), focus stays on the button
+  await js("document.querySelector('.nc-drawer-item[data-card=notes] [data-move=up]').focus(); document.querySelector('.nc-drawer-item[data-card=notes] [data-move=up]').click()");
+  await waitFor("document.querySelector('.nc-grid > .nc-card:nth-child(3)').dataset.card === 'notes'");
+  assert.ok(await js("document.activeElement.dataset.move === 'up' && document.activeElement.closest('[data-card]').dataset.card === 'notes'"), 'Focus stays on Move up');
+  await js("document.querySelector('.nc-drawer-item[data-card=notes] [data-move=down]').click()");
+  await waitFor("document.querySelector('.nc-grid > .nc-card:nth-child(4)').dataset.card === 'notes'");
+  // Drag a card from the drawer onto the board: a drop slot shows where it will land
+  const drag = await js(`(() => {
+    const dt = new DataTransfer(), row = document.querySelector('.nc-drawer-item[data-card="tab:job_tracker:pipeline"]');
+    row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
+    const board = document.querySelector('.nc-board'), second = board.querySelectorAll('.nc-card')[1].getBoundingClientRect();
+    board.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: second.left + 4, clientY: second.top + 4 }));
+    const slot = [...document.querySelectorAll('.nc-grid > *')].findIndex(n => n.classList.contains('nc-slot')), label = document.querySelector('.nc-slot')?.textContent;
+    window.__dropDt = dt;
+    return { slot, label };
+  })()`);
+  assert.equal(drag.slot, 1, 'The drop slot sits where the card will land');
+  assert.match(drag.label, /Drop Job Tracker here/);
+  await capture('newchat-cards-1440-customize');
+  await js(`(() => { const board = document.querySelector('.nc-board'); board.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: window.__dropDt })); })()`);
+  await ready(5);
+  assert.deepEqual((await cardIds()).slice(0, 3), ['usage', 'tab:job_tracker:pipeline', 'calendar'], 'The dropped card lands in place and is switched on');
+  await symmetric('five cards after a drop');
+  // Remove a card from the board
+  await js("document.querySelector('[data-card=vault] .nc-remove').click()");
+  await ready(4);
+  assert.ok(!(await cardIds()).includes('vault'));
+  // Done closes the drawer and leaves edit mode; Escape does too
+  await js("document.querySelector('.nc-done').click()");
+  await waitFor("!document.querySelector('.nc-drawer') && !document.querySelector('.nc-remove')");
+  assert.ok(await js("document.activeElement.classList.contains('nc-customize')"), 'Focus returns to Customize');
+  // The choice and the order persist across a reload, per account
+  const arranged = await cardIds();
+  await reload(4);
+  assert.deepEqual(await cardIds(), arranged, 'The cards and their order survive a reload');
+  assert.deepEqual(await js("import('/static/js/layout.js').then(m => m.homeLayout().order.slice(0, 3))"), ['usage', 'tab:job_tracker:pipeline', 'calendar']);
+  await js("document.querySelector('.nc-customize').click()");
+  await waitFor("!!document.querySelector('.nc-drawer')");
+  await js("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
+  await waitFor("!document.querySelector('.nc-drawer')");
+  // A card whose source is empty is left out, not drawn hollow
+  demoState.overview = { notes: undefined };
+  await js("import('/static/js/layout.js').then(m => { const l = m.getLayout(); l.hiddenHome = l.hiddenHome.filter(id => id !== 'notes'); m.saveLayout(l); })");
+  await reload(3);
+  assert.ok(!(await cardIds()).includes('notes'), 'Notes with nothing to show is not on the board');
+  delete demoState.overview;
+  // ---- the leave animation: the cards drop away as the first message is sent
+  await reload(3);
+  await size(1440, 900);
+  await capture('newchat-cards-before-send');
+  await js(`(() => {
+    window.__sendAt = 0; const fetchOriginal = window.fetch;
+    window.fetch = function (url, ...rest) { if (String(url).includes('/api/chat/live') && !window.__sendAt) window.__sendAt = performance.now(); return fetchOriginal.call(this, url, ...rest); };
+    const input = document.querySelector('#chat-input'); input.value = 'Plan my week around the Pete review'; input.dispatchEvent(new Event('input', { bubbles: true }));
+    window.__clickAt = performance.now(); document.querySelector('#chat-send').click();
+    window.__leaving = { overlay: !!document.querySelector('.nc-leaving'), hidden: document.querySelector('.nc-cards').hidden, running: document.getAnimations().filter(a => a.effect?.target?.closest?.('.nc-leaving')).length };
+  })()`);
+  await waitFor("window.__sendAt > 0");
+  const leaving = await js("window.__leaving");
+  assert.ok(leaving.overlay && leaving.hidden && leaving.running >= 6, 'The cards animate away at once: ' + JSON.stringify(leaving));
+  assert.ok(await js("window.__sendAt - window.__clickAt < 100"), 'The send does not wait for the animation');
+  await delay(180);
+  await capture('newchat-cards-leaving');
+  assert.ok(await js("[...document.querySelectorAll('.nc-leaving .nc-card')].some(n => getComputedStyle(n).opacity !== '1' || getComputedStyle(n).transform !== 'none')"), 'The cards are mid-drop');
+  await waitFor("!document.querySelector('.nc-leaving')", 4000);
+  assert.ok(await js("document.querySelector('.nc-cards').hidden || getComputedStyle(document.querySelector('.nc-cards')).display === 'none'"), 'The cards end hidden');
+  assert.ok(await js("!!document.querySelector('#chat-messages .msg.user')"), 'The message is in the chat');
+  await navigate('home'); await ready(3);
+  assert.ok(await js("!document.querySelector('.nc-cards').hidden"), 'A fresh New chat brings the cards back');
+  // Reduced motion: a plain fade (no drop)
+  const css = await js("(() => { const sheet = [...document.styleSheets].flatMap(s => { try { return [...s.cssRules]; } catch { return []; } }).find(r => r.type === CSSRule.MEDIA_RULE && /prefers-reduced-motion/.test(r.conditionText) && /nc-leave/.test(r.cssText)); return sheet ? sheet.cssText : ''; })()");
+  assert.match(css, /nc-fade 120ms/, 'Reduced motion gives a plain fade');
+
+  // ---- Automations is the tab's name
+  assert.equal(await js("document.querySelector('.nav-item[data-tab=tasks]').textContent.trim()"), 'Automations', 'The nav says Automations');
+  await navigate('tasks');
+  await waitFor("[...document.querySelectorAll('#view-content h2')].some(n => n.textContent === 'Automations')");
+  assert.equal(await js("[...document.querySelectorAll('.layout-label')].filter(n => n.textContent === 'Tasks').length"), 0);
+  assert.equal(await js("document.getElementById('titlebar-tab').textContent"), 'Automations', 'The title bar says Automations');
+  assert.equal(await js("import('/static/js/layout.js').then(m => m.HOME_SECTIONS.some(s => s.id === 'tasks' && s.label === 'Automations'))"), true, 'The card keeps the tab id and shows its new name');
+
+  // ---- the Calendar tab runs Sunday to Saturday too
+  await navigate('calendar', { day: '2026-11-17' });
+  await waitFor("document.querySelectorAll('.cal-day').length >= 30");
+  assert.equal(await js("document.querySelector('.cal-weekday').textContent"), 'Sun', 'The tab starts the week on Sunday');
+  const tab = await js(`(() => { const days = [...document.querySelectorAll('.cal-day')]; const at = label => days.findIndex(d => d.getAttribute('aria-label') === label);
+    return { first: at('Sun Nov 01 2026'), last: at('Mon Nov 30 2026') }; })()`);
+  assert.equal(tab.first % 7, 0, '1 November 2026, a Sunday, is in the first column of the tab');
+  assert.equal(tab.last % 7, 1, '30 November 2026, a Monday, is in the second column of the tab');
+  await capture('calendar-sunday-first');
+
+  // ---- back to where the run found things
+  await look(appearanceBefore);
+  await layout({ home: layoutBefore.home, hiddenHome: layoutBefore.hiddenHome });
+  await API('/api/system/tab-templates/crm', { enabled: false });
+  Object.entries(saved).forEach(([key, value]) => { const name = key === 'extra' ? 'homeCardsExtra' : key; if (value === undefined) delete demoState[name]; else demoState[name] = value; });
+  await size(1440, 900);
+  console.log('PASS: New chat cards: default board, symmetry at 1180/1440/1920/900 and on a phone, looks, Customize (switches, order, drag-in, persistence), a tab\'s card, the leave animation, Automations, Sunday-first Calendar.');
 };

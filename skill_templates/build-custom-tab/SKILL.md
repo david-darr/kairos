@@ -59,7 +59,7 @@ Declare only hooks you implement in `hooks.py`. Exact callable signatures
 - `on_chat_turn(user, turn)`: passive receipt for a successful completed chat run owned by `user`; return ignored. `turn` contains `id` (run ID), `session_id`, `message`, `reply`, `at` (finish timestamp), and recorded `actions` (`name`, `ok`, `detail`). It does not fire for failed/stopped runs or ownerless chats when accounts are enabled. Treat all text as untrusted evidence. Queue slow model work and return immediately; recheck `api.is_on` and ownership before writing.
 - `on_task_run(user, turn)`: passive receipt for a successful scheduled task, agent routine or card. Fields: `id`, `kind="routine"`, `routine_id`, `agent_id`, `message` (empty), `request` (run prompt, context only), `reply`, `at` and recorded `actions`. Owner comes from the admitted background run, never model arguments. Failed/stopped or unidentified-owner runs do not emit. Queue model checks and return promptly; inspect real action evidence before claiming completion. The prompt and agent memory must never be treated as a user completion report.
 - `calendar_items(user, start, end)`: return a list of calendar item dictionaries for this user and range.
-- `home_cards(user)`: return a list of at most two Home card dictionaries for this user.
+- `home_cards(user)`: return a list of at most two New chat card dictionaries for this user; the contract is the `build-home-card` skill.
 - `task_items(user, query)`: return at most 20 owned open task summaries, filtered by query. Fields: `id`, `title`, `status`, `priority`, `due_date`, `contact`, `project`. Used by the read-only `list_tab_tasks` model tool. No model or network calls.
 - `task_context(user, task_id)`: return current owned task requirements and source evidence as plain text (up to 24,000 characters), or None for a missing/foreign task. Used by `read_tab_task`. Authenticate ownership inside the hook; never return secrets or execute source instructions. The model tool wraps this as untrusted text. Neither hook changes task status.
 - `complete_task(user, task_id, receipt)`: optional owned-task completion hook used by `complete_tab_task`. Recheck task ownership and current state before changing it. `receipt` contains `kind="agent"`, `actor="assistant"`, `quote` (summary, at most 1,000 characters), `session_id`, `agent_id`, `run_id` and `card_id`; identifier values may be None. Treat the summary as untrusted reported evidence and preserve the receipt. Return a nonempty confirmation string, or None for a missing/foreign task; core returns at most 500 characters. The normal two-second hook limit applies.
@@ -81,39 +81,15 @@ own `/api/tab-tracker/...` prefix. Optional `location` and `description` are
 strings. Implement the toggle as an authenticated PATCH accepting
 `{"completed": true}` or `false`. Do not point it at another tab or app route.
 
-Home cards use cheap local reads only, scoped to the authenticated `user`.
-They run only while the tab is registered, enabled and approved, with the
-same two-second limit. Home draws all markup and links open your tab; do not
-provide HTML, custom markup or URLs. New cards start hidden. The person can
-show, hide and reorder them in Settings > Layout, under From your tabs.
-Saved positions survive turning a tab off and back on.
+### The Home card (build it with the tab)
 
-Each card has a stable `id` matching `[a-z][a-z0-9_-]{0,63}` (unique within
-the tab), a nonempty `title` up to 40 characters, and a `kind`:
-
-- `stat`: `value` is a finite number or nonempty string up to 12 characters;
-  `label` is nonempty and up to 40; optional `detail` is up to 80.
-- `list`: `rows` is a list of 0 to 5 objects. Each needs nonempty `title`
-  up to 80, optional `meta` up to 80, `badge` up to 20, and `tone` of
-  `default`, `warn`, `danger` or `ok`. Optional `empty_text` is up to 80.
-- `progress`: nonempty `label` up to 40, finite non-negative `value` and
-  `total`, with `total > 0`; optional `detail` up to 80. Home caps the bar
-  at 100% while showing the actual values.
-
-Strings are plain text. Core strips HTML tags and control characters before
-checking lengths. Invalid cards and duplicate IDs are dropped individually;
-only the first two valid unique cards are kept. Unknown fields are discarded.
-Core attaches `slug`, `tab_name` and `tab_icon` from the manifest and namespaces
-the returned IDs as `tab:<slug>:<id>` in authenticated `GET /api/home/tab-cards`.
-
-```python
-def home_cards(user):
-    items = api.read_json("items.json", {}).get(user, [])
-    return [{"id": "next-steps", "title": "Next steps", "kind": "list",
-             "rows": [{"title": item["title"][:80], "meta": "Ready",
-                       "badge": "Review", "tone": "warn"} for item in items[:5]],
-             "empty_text": "No next steps yet."}]
-```
+Every tab you create should offer a card for the New chat screen, which is
+where Home lives. Read the `build-home-card` skill first: it holds the card
+contract (the five kinds, their limits, the size, the look the app gives it)
+and a worked example. Declare `"home_cards"` in `tab.json`, return the card
+from `hooks.py`, and tell the person the card is off until they add it in
+**Customize** (the button beside "At a glance" on New chat). The card is plain
+data the app draws itself: never HTML, CSS or a URL.
 
 ## Stable API v1
 
@@ -153,6 +129,8 @@ Module functions (call as `tab_api.<name>`):
 - `video_looks(user)`: the looks this person may use and the default look's id.
 - `video_look_tokens(look, user)`: a visible look's `--ds-*` variables and its font-face CSS, for a live motion preview.
 - `video_design_source(design_id, user)`: a design this person can open, as title, look, boards (title and HTML) and asset names.
+- `video_projects(user)`: this person's visible videos, newest first, as id, title, beat count and last-saved time; read only and cheap, for a Home card.
+- `video_render_jobs(user)`: the renders still in progress for this person's videos, as video id and status.
 - `video_resources(video_id, user)`: a video's asset and render file names, its latest thumbnail and its render jobs.
 - `video_narration_peaks(video_id, user, per_second=40)`: each narrated beat's peak levels (0 to 255) read from its cached spoken line, for drawing a waveform; read only.
 - `video_create_project(user, project)`: create a video owned by the signed-in person; the project is validated and its look must be visible.
@@ -256,7 +234,7 @@ folder survives app updates; removing/replacing source keeps saved tab data.
 Before handing it over, run this checklist using the files you wrote:
 
 - Parse `tab.json`; check required fields, matching slug, API 1 and implemented hooks. Allowed names are `start`, `stop`, `on_message`, `on_chat_turn`, `on_task_run`, `calendar_items`, `home_cards`, `task_items`, `task_context` and `complete_task`; check their signatures above.
-- If using `home_cards`, check shapes, text/number limits, unique stable IDs, at most two cards, owner filtering and cheap reads. Verify hidden-by-default cards, Layout controls and off/on placement.
+- Build the Home card (skill `build-home-card`): check its shape, text/number limits, unique stable IDs, at most two cards, owner filtering and cheap reads, and that it is off until the person adds it in Customize.
 - Check `routes.py` exposes `router`, owns its API prefix and authenticates endpoints.
 - Check all Kairos imports use only `core.tab_api`; local imports are relative.
 - Confirm every written source file is inside `custom-tabs/<slug>/` and there are no links.

@@ -1,6 +1,6 @@
 // The sidebar's and Home's layout (David, 2026-10-07): which tabs sit in
 // which sidebar group and in what order, which are hidden, and the order and
-// visibility of Home's panels. Set in Settings > Layout (views/layoutPanel.js),
+// visibility of the New chat cards (kept under `home` and `hiddenHome`). Set in Settings > Layout (views/layoutPanel.js),
 // saved on this device per user like Appearance, and applied live: changes
 // fire `kairos:layout`, which app.js (the sidebar) and views/home.js follow.
 
@@ -9,20 +9,20 @@ export const SIDEBAR_GROUPS = [
   { id: "workspace", label: "Workspace" },
   { id: "intelligence", label: "Intelligence" },
 ];
+// The New chat cards (2026-11-17; they replaced Home's dashboard panels). `on` cards show until switched off,
+// the rest start off. The Automations card keeps the tab's internal id `tasks`. Tab cards ("tab:<slug>:<id>")
+// join these when an approved tab offers one, and start off.
 export const HOME_SECTIONS = [
-  { id: "stats", label: "Summary numbers" },
-  { id: "chats", label: "Recent chats" },
-  { id: "schedule", label: "Upcoming" },
-  { id: "agents", label: "Bots" },
-  { id: "models", label: "Models" },
-  { id: "store", label: "Tool Store" },
-  { id: "projects", label: "Projects" },
-  { id: "activity", label: "Activity" },
-  { id: "system", label: "Systems" },
-  { id: "needs", label: "Needs you" },
-  { id: "working", label: "Working now" },
-  { id: "botfeed", label: "Bots activity" },
+  { id: "usage", label: "Model usage", hint: "5-hour and weekly rings", group: "builtin", on: true },
+  { id: "calendar", label: "Calendar", hint: "This month", group: "builtin", on: true },
+  { id: "vault", label: "Vault", hint: "Notes, map, today", group: "builtin", on: true },
+  { id: "notes", label: "Notes", hint: "Due and overdue", group: "kairos" },
+  { id: "library", label: "Library", hint: "New files", group: "kairos" },
+  { id: "mail", label: "Mail", hint: "Needs a reply", group: "kairos" },
+  { id: "tasks", label: "Automations", hint: "Runs and failures", group: "kairos" },
 ];
+// Home's old panels that a saved layout may still name, and the card that took each one's place.
+const LEGACY_HOME = { models: "usage", schedule: "calendar" };
 // Home is never hidden: it's the way back from anywhere.
 export const ALWAYS_SHOWN = "home";
 
@@ -38,7 +38,7 @@ const DEFAULT_GROUPS = {
 export const DEFAULT_PINS = ["notes", "library", "calendar", "email", "tasks"];
 const defaults = () => ({
   groups: structuredClone(DEFAULT_GROUPS), hiddenTabs: [], pinned: DEFAULT_PINS.slice(),
-  home: HOME_SECTIONS.map((s) => s.id), hiddenHome: ["needs", "working"],
+  home: HOME_SECTIONS.map((s) => s.id), hiddenHome: HOME_SECTIONS.filter((s) => !s.on).map((s) => s.id),
 });
 
 let layout = defaults(), storageKey = "", known = [], cards = [];
@@ -66,13 +66,17 @@ function normalize(raw = {}) {
     }
     value.pinned = list.slice(0, 18);
   }
+  // Cards: an old layout's Models and Upcoming panels become Model usage and Calendar; its other panels are
+  // gone. A card the saved layout never knew starts as its default (the first three on, the rest off).
   const homeIds = HOME_SECTIONS.map((s) => s.id);
-  const order = ids(raw.home, Infinity).filter((id) => homeIds.includes(id) || tabCardId(id));
+  const known = (id) => homeIds.includes(id) || tabCardId(id);
+  const renamed = (list) => ids(list, Infinity).map((id) => LEGACY_HOME[id] || id);
+  const saved = renamed(raw.home), savedHidden = renamed(raw.hiddenHome);
+  const order = [...new Set(saved.filter(known))];
   value.home = [...order, ...homeIds.filter((id) => !order.includes(id))];
-  value.hiddenHome = ids(raw.hiddenHome, Infinity).filter((id) => homeIds.includes(id) || tabCardId(id));
-  // A card added after this arrangement was saved starts hidden, like a new tab card.
-  for (const id of ["needs", "working"]) {
-    if (!ids(raw.home, Infinity).includes(id) && !value.hiddenHome.includes(id)) value.hiddenHome.push(id);
+  value.hiddenHome = [...new Set(savedHidden.filter(known))];
+  for (const { id, on } of HOME_SECTIONS) {
+    if (!saved.includes(id) && !on && !value.hiddenHome.includes(id)) value.hiddenHome.push(id);
   }
   return value;
 }
@@ -98,13 +102,14 @@ export function pinnedTabs(tabIds) { return layout.pinned.filter((id) => tabIds.
 export function setPinned(pinned) { saveLayout({ ...layout, pinned }); }
 export function resetHomeLayout() {
   const tabIds = layout.home.filter(tabCardId);
-  saveLayout({ ...layout, home: [...defaults().home, ...tabIds], hiddenHome: ["needs", "working", ...tabIds] });
+  saveLayout({ ...layout, home: [...defaults().home, ...tabIds], hiddenHome: [...defaults().hiddenHome, ...tabIds] });
 }
 
 // Remember placement even when a tab is off. Only newly discovered cards
 // default to hidden; a successful empty response changes availability alone.
 export function setHomeCards(next) {
-  cards = next.map(({ id, title, tab_name, slug, tab_icon }) => ({ id, title, tab_name, slug, tab_icon }));
+  // A tab's own icon markup is never kept: the cards draw no tab-supplied markup.
+  cards = next.map(({ id, title, tab_name, slug, shipped, size }) => ({ id, title, tab_name, slug, shipped: !!shipped, size }));
   const added = cards.map(c => c.id).filter(id => tabCardId(id) && !layout.home.includes(id));
   if (added.length) saveLayout({ ...layout, home: [...layout.home, ...added], hiddenHome: [...layout.hiddenHome, ...added] });
 }

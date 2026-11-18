@@ -1555,7 +1555,7 @@ async function renderSystemPanel(body, status, page) {
     ["Vault", diag.vault_exists ? diag.vault_dir : "missing"],
     ["Chats", diag.sessions_count],
     ["Notes", diag.notes_count],
-    ["Tasks", diag.tasks_count],
+    ["Automations", diag.tasks_count],
     ["Skills", diag.skills_count],
     ["Model connections", diag.model_endpoints_count],
     ["Data on disk", `${(diag.data_dir_bytes / 1024).toFixed(1)} KB`],

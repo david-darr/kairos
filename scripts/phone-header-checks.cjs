@@ -56,7 +56,7 @@ async function main() {
     await cdp('Network.enable');
     await cdp('Network.setBlockedURLs', { urls: ['https://*', 'http://localhost:*'] });
     await cdp('Page.navigate', { url: base });
-    await waitFor("!!document.querySelector('.dashboard-content.is-filled')");
+    await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
     await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'color', color: '#f3eadb' }))");
     const checks = fs.readFileSync(path.join(__dirname, 'mobile-tabs-checks.cjs'), 'utf8');
     const start = checks.indexOf('  const titleRow =');

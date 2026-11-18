@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 (async () => {
-  // 2026-11-17: Home's 12-column row packer (packRows) is gone; Home is two columns (test_home_redesign.cjs).
+  // 2026-11-17: Home is the New chat screen with cards; the packer and the card logic are tested in test_home_cards.cjs.
   const saved = new Map();
   global.localStorage = { getItem: key => saved.get(key) || null, setItem: (key, value) => saved.set(key, value) };
   global.document = new EventTarget();
@@ -27,16 +27,16 @@ const path = require('node:path');
 
   layout.initLayout('alice');
   layout.setHomeCards(cards);
-  assert.deepEqual(layout.homeLayout().hidden, ['needs', 'working', listId, statId], 'New cards are hidden');
+  assert.deepEqual(layout.homeLayout().hidden, ['notes', 'library', 'mail', 'tasks', listId, statId], 'New cards are hidden');
   const shown = layout.getLayout();
-  shown.home = [listId, 'stats', statId, ...shown.home.filter(id => ![listId, statId, 'stats'].includes(id))];
-  shown.hiddenHome = ['projects', statId, 'tab:unloaded:saved'];
+  shown.home = [listId, 'usage', statId, ...shown.home.filter(id => ![listId, statId, 'usage'].includes(id))];
+  shown.hiddenHome = ['mail', statId, 'tab:unloaded:saved'];
   shown.home.push('tab:unloaded:saved');
   layout.saveLayout(shown);
   layout.setHomeCards([]);
   assert.deepEqual(layout.getLayout(), shown, 'Availability never discards saved cards');
   const editWhileOff = layout.getLayout();
-  editWhileOff.hiddenHome.push('activity');
+  editWhileOff.hiddenHome.push('library');
   layout.saveLayout(editWhileOff);
   layout.initLayout('alice');
   assert.deepEqual(layout.getLayout(), editWhileOff, 'Reload retains off and unloaded card IDs');
@@ -46,20 +46,20 @@ const path = require('node:path');
   assert.ok(layout.homeLayout().hidden.includes('tab:new:count'), 'A later card defaults to hidden');
   assert.equal(layout.homeLayout().order[0], listId, 'Discovery preserves relative placement');
   layout.resetHomeLayout();
-  assert.equal(layout.homeLayout().order[0], 'stats');
-  assert.deepEqual(layout.homeLayout().hidden, ['needs', 'working', listId, statId, 'tab:unloaded:saved', 'tab:new:count']);
+  assert.equal(layout.homeLayout().order[0], 'usage');
+  assert.deepEqual(layout.homeLayout().hidden, ['notes', 'library', 'mail', 'tasks', listId, statId, 'tab:unloaded:saved', 'tab:new:count']);
   layout.initLayout('bob');
   assert.ok(!layout.homeLayout().order.includes(listId), 'Layout is per user');
   const unknownId = 'tab:' + 'a'.repeat(300) + ':saved';
   layout.saveLayout({ ...layout.getLayout(), home: [unknownId], hiddenHome: [unknownId] });
   layout.initLayout('bob');
   assert.equal(layout.homeLayout().order[0], unknownId, 'Any saved tab ID is retained even without its manifest');
-  assert.deepEqual(layout.homeLayout().hidden, [unknownId, 'needs', 'working']);
+  assert.deepEqual(layout.homeLayout().hidden, [unknownId, 'notes', 'library', 'mail', 'tasks']);
   document.dispatchEvent(new CustomEvent('kairos:appearance'));
-  assert.ok(layout.homeLayout().order.includes('working'), 'Redesign can customize Working now');
+  assert.ok(layout.homeLayout().order.includes('tasks'), 'Every card can be customized');
   const custom = layout.getLayout();
-  custom.home = ['working', 'needs', ...custom.home.filter(id => !['working', 'needs'].includes(id))];
-  custom.hiddenHome = custom.hiddenHome.filter(id => id !== 'working');
+  custom.home = ['tasks', 'notes', ...custom.home.filter(id => !['tasks', 'notes'].includes(id))];
+  custom.hiddenHome = custom.hiddenHome.filter(id => id !== 'tasks');
   layout.saveLayout(custom);
   layout.initLayout('bob');
   assert.deepEqual(layout.getLayout(), custom, 'Redesign order and visibility survive reload');

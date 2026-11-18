@@ -91,9 +91,9 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, demoState,
       await click('Skip / Continue', '.onboarding-card'); await click('Enter Kairos', '.onboarding-card');
       await waitFor("document.getElementById('onboarding-overlay').classList.contains('hidden')");
       await navigate('home');
-      await waitFor("!!document.querySelector('[data-home-section=system] [data-system=models]')");
-      assert.ok(await js("!document.querySelector('.dashboard-content .model-setup-empty')"), label + ' Home has no model setup placeholder');
-      await js("document.querySelector('[data-home-section=system] [data-system=models]').click()");
+      await waitFor("!!document.querySelector('[data-card=usage] .nc-link')");
+      assert.ok(await js("!document.querySelector('.nc-cards .model-setup-empty')"), label + ' Home has no model setup placeholder');
+      await js("document.querySelector('[data-card=usage] .nc-link').click()");
       const homeSetupNav = (width <= 768 ? '#view-content.settings-mobile-page' : '.modal-backdrop:not(.hidden) .settings-window') + ' .settings-nav-item[data-section=add-models]';
       await waitFor(`!!document.querySelector(${JSON.stringify(homeSetupNav)})`);
       await js(`document.querySelector(${JSON.stringify(homeSetupNav)}).click()`);

@@ -32,7 +32,7 @@ export async function render(container, tabId, options = {}) {
   if (activeSection === 'all' && !phoneLibrary()) activeSection = 'documents';
   if (activeSection === "designs" && options.designId) await renderDesign(container, options.designId, options);
   else if (activeSection === "designs") await renderDesigns(container);
-  else if (activeSection === "vault") renderVault(container, options.vaultPath || null);
+  else if (activeSection === "vault") renderVault(container, options.vaultPath || null, options.vaultMode || null);
   else if (activeSection === "google") renderGoogle(container);
   else if (activeSection === 'all') await renderAll(container);
   else await renderList(container);
@@ -187,7 +187,8 @@ function renderGoogle(container) {
   renderGoogleWorkspace(container, header, tabs);
 }
 
-function renderVault(container, open = null) {
+// `mode` (the New chat Vault card's Map and Today pills): open the map, or today's note.
+function renderVault(container, open = null, mode = null) {
   disposeVault();
   activeSection = "vault";
   container.replaceChildren();
@@ -207,7 +208,8 @@ function renderVault(container, open = null) {
     host.dataset.mode = "map";
     activeVaultView = createVaultGraph(host, { store, focus, depth, select, onBrowse: path => browse(path) });
   };
-  browse(open);
+  if (mode === 'map') map();
+  else { browse(open); if (mode === 'today') activeVaultView?.openToday?.(); }
 }
 
 function section(title, description, icon, body) {

@@ -19,7 +19,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
 
   // -- Home: the hero card (and its Kip) is gone; the Kip style is set in Settings > Appearance, and on a phone beside Customize ----
   await navigate('home');
-  await waitFor("!!document.querySelector('.hm-home')");
+  await waitFor("!!document.querySelector('.nc-cards')");
   assert.equal(await js("document.querySelectorAll('.dashboard-hero, .dashboard-mascot').length"), 0, 'desktop Home draws no hero and no Kip');
   await capture('mascot-home-desktop');
   await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ kip: 'pixel' }))");
@@ -111,27 +111,23 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await js("window.Notification = window.mascotNotification; true");
   }
 
-  // -- Phone: week replaces the hero; the Home badge carries the needs-you signal (393x852) ----------------------------
+  // -- Phone: Home is the Chats launch page (393x852); its Kip is the style switch, with the cards below the composer ----------
   win.setContentSize(393, 852); await delay(400);
   await navigate('home');
-  await waitFor("!document.querySelector('.ms-menu-btn').hidden && !!document.querySelector('.hm-week .dashboard-core')");
+  await waitFor("!!document.querySelector('.ms-shell .rd-kip-switch') && !!document.querySelector('.nc-cards')");
   assert.ok(await js("!document.querySelector('.dashboard-hero, .dashboard-mascot, kairos-mascot[follow-pointer]')"), 'Phone Home has no hero mascot or pointer listener');
-  assert.ok(await js("(() => { const h = document.querySelector('.hm-heading').getBoundingClientRect(), b = document.querySelector('.ms-menu-btn').getBoundingClientRect(); return h.left >= 0 && h.right <= innerWidth && (h.top >= b.bottom || h.bottom <= b.top || [...document.querySelectorAll('.hm-heading h1, .hm-heading h2')].every(t => t.getBoundingClientRect().left >= b.right)); })()"), 'Phone Home heading clears the menu button');
   // The sidebar's Home badge is the needs-you signal on phone (Agents became Bots): untouched, no mascot in the sidebar.
   assert.equal(await js("document.querySelectorAll('#ms-drawer kairos-mascot, #ms-drawer .agent-mascot').length"), 0);
   await waitFor("!!document.querySelector('.ms-drawer-row[data-drawer=home] .ms-drawer-badge:not([hidden])')");
   assert.ok(true, 'the Home badge still shows');
-  // Phone Home draws no Kip, so its style switch sits beside Customize: a 44px target that opens the shared sheet.
-  await waitFor("(() => { const b = document.querySelector('.hm-phone-kip'); return !!b && b.getBoundingClientRect().height >= 44 && b.textContent === 'Kip: Halftone'; })()");
-  assert.ok(true, 'phone Home offers the Kip style switch');
-  await js("document.querySelector('.hm-phone-kip').click()");
+  // Kip on the launch page opens the shared style sheet.
+  await js("document.querySelector('.rd-kip-switch').click()");
   await waitFor("!!document.querySelector('.ms-sheet .kip-choices')");
   assert.deepEqual(await js("[...document.querySelectorAll('.ms-sheet [role=radio]')].map(n => n.dataset.kipStyle + ':' + (n.getBoundingClientRect().height >= 44))"), ['flat:true', 'halftone:true', 'pixel:true', 'hidden:true']);
   await js("document.querySelector('.ms-sheet [data-kip-style=pixel]').click()");
   await waitFor("document.documentElement.dataset.kip === 'pixel'");
   await js("document.querySelector('.ms-sheet .ms-sheet-header button').click()");
   await waitFor("!document.querySelector('.ms-sheet')");
-  assert.equal(await js("document.querySelector('.hm-phone-kip').textContent"), 'Kip: Pixel');
   await setMascot(true);
   await capture('mascot-phone-home');
   await navigate('agents', { agentId: 'a1' });
@@ -155,6 +151,6 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
   await js("scrollTo(0, 0)"); await delay(200);
   await capture('mascot-site-hero');
   await win.loadURL(app);
-  await waitFor("!!document.querySelector('.dashboard-core')");
+  await waitFor("!!document.querySelector('.nc-cards')");
   if (startedOff) await js("import('/static/js/appearance.js').then(m => { m.updateAppearance({ mascot: false }); return true; })");
 };

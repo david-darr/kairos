@@ -3,6 +3,8 @@ import { emptyState } from './kairosParts.js';
 import { createMascot } from './mascot.js';
 import * as chatStream from './chatStream.js';
 import { mountConversations } from './redesignConversations.js';
+import { mountHomeCards } from './homeCards.js';
+import { mobileOn } from './mobileShared.js';
 
 export function chatAge(timestamp) {
   if (!Number.isFinite(Number(timestamp)) || !timestamp) return '';
@@ -40,24 +42,41 @@ export function mountChatParts(container) {
   // The phone launch shell already owns its idle content and bottom dock.
   const dock = container.classList.contains('ms-launch-chat') ? null : main.querySelector('.chat-composer-dock');
   const idleLayout = el('div', { class: 'rd-chat-idle-layout' });
+  // The cards under the composer (homeCards.js): the New chat screen's "At a glance" board. The phone's
+  // launch page draws its own below its composer (mobileShell.js).
+  let cards = null, cardsHost = null;
   if (dock) {
     dock.before(idleLayout);
     idleLayout.append(idle, dock);
+    if (!mobileOn()) {
+      cardsHost = el('div', { class: 'nc-host', role: 'region', 'aria-label': 'At a glance' });
+      idleLayout.append(cardsHost);
+      cards = mountHomeCards({ host: cardsHost });
+      cardsHost.addEventListener('nc:drawn', () => idleLayout.classList.toggle('has-board', !cardsHost.classList.contains('is-empty')));
+    }
   }
   const disposeConversations = mountConversations(container);
 
+  let wasEmpty = main.classList.contains('is-empty');
   const sync = () => {
-    idle.hidden = !main.classList.contains('is-empty');
+    const empty = main.classList.contains('is-empty');
+    idle.hidden = !empty;
+    if (cards && empty !== wasEmpty) { if (empty) cards.show(); else if (cardsHost) cardsHost.hidden = true; }
+    wasEmpty = empty;
     const busy = chatStream.listInFlight().some(entry => entry.status === 'processing');
     idle.querySelector('p').textContent = busy ? 'Start something new while your other work continues.' : 'Kip is resting until you need it.';
     idle.querySelector('kairos-mascot')?.setAttribute('state', busy ? 'idle' : 'sleeping');
   };
+  // The first message is about to land: the cards and the greeting drop away (homeCards.js leave()).
+  const onLeave = () => { cards?.leave({ greeting: idle }); };
+  main.addEventListener('kairos:chat-leave', onLeave);
   const state = new MutationObserver(sync); state.observe(main, { attributes: true, attributeFilter: ['class'] });
   const detach = chatStream.subscribeAll(sync);
   document.addEventListener('kairos:appearance', sync);
   sync();
   return () => {
     disposeConversations(); state.disconnect(); detach();
+    main.removeEventListener('kairos:chat-leave', onLeave); cards?.dispose();
     document.removeEventListener('kairos:appearance', sync);
     if (dock) idleLayout.before(dock);
     idleLayout.remove();

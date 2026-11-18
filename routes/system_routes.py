@@ -37,6 +37,12 @@ async def home_glance(user: str = Depends(require_user)) -> dict:
     return summarize(user)
 
 
+@custom_views_router.get("/api/home/overview")
+async def home_overview(user: str = Depends(require_user)) -> dict:
+    from services.home_overview import home_overview as summarize
+    return summarize(user)
+
+
 @custom_views_router.get("/api/home/week")
 async def home_week(week: str | None = Query(None), user: str = Depends(require_user)) -> dict:
     from services.home_week import home_week as summarize_week

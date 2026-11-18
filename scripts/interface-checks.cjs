@@ -33,7 +33,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, overflow }
       if (width <= 768 && tab === 'home') {
         await waitFor("!!document.querySelector('.ms-drawer-row[data-drawer=home][aria-current=page]') && !document.querySelector('.ms-menu-btn').hidden");
         assert.equal(await js("!document.getElementById('mobile-menu-btn') && !document.querySelector('.ms-shell')"), true, 'Home has the menu button, Home current in the sidebar, and the dashboard');
-        assert.equal(await js("document.querySelector('.hm-heading, .dashboard-header').getClientRects().length > 0 && !document.querySelector('.ms-your-day')"), true, 'Dashboard is directly visible');
+        assert.equal(await js("document.querySelector('.nc-cards').getClientRects().length > 0 && !document.querySelector('.ms-your-day')"), true, 'Dashboard is directly visible');
       }
       if (tab === 'calendar') {
         assert.equal(await js("document.querySelector('.cal-calendar-list').getClientRects().length===0"), true, 'Calendar choices take no page space');

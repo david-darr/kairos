@@ -124,7 +124,7 @@ app.whenReady().then(async () => {
   const overflow = () => js(`document.querySelector('.crm-view').scrollWidth > document.querySelector('.crm-view').clientWidth + 2`);
   try {
     await win.loadURL(base);
-    await wait("(!!document.querySelector('.dashboard-content.is-filled') && !document.querySelector('.dashboard-content .skeleton') && ![...document.querySelectorAll('.dashboard-stat-value')].some(n => n.textContent === '…'))");
+    await wait("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
     await js("window.__crmOriginalLinks=[]; window.jarvis={browser:{onOpenRequest:()=>()=>{},openExternal:async url=>{window.__crmOriginalLinks.push(url);return {ok:true}}}}; void 0;");
     await js("document.getElementById('onboarding-overlay')?.classList.add('hidden')");
     // CRM_LOOK=parchment runs the same checks in Parchment (the app default is Night).

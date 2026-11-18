@@ -49,7 +49,7 @@ export const STOPS = [
   { id: 'email', label: 'Email', tab: 'email', steps: [
     { anchor: '.email-accounts-trigger', title: 'Your inbox', text: 'Connect Gmail or any mail account. Read and write mail here, and ask Kairos to draft replies for you to check.' },
   ] },
-  { id: 'tasks', label: 'Tasks', tab: 'tasks', steps: [
+  { id: 'tasks', label: 'Automations', tab: 'tasks', steps: [
     { anchor: '.tasks-build-button', title: 'Hand Kairos a job', text: 'Describe a task and Kairos works through it. Schedule repeats too, like a morning summary.' },
   ] },
   { id: 'store', label: 'Tool Store', tab: 'tool-store', steps: [
@@ -98,7 +98,7 @@ export function tourText({ admin = false } = {}) {
     '- Library: your documents, chat files and designs in one place.',
     '- Calendar: your events and due dates together.',
     '- Email: connect an account to read mail and have Kairos draft replies.',
-    '- Tasks: hand Kairos a job, once or on a schedule.',
+    '- Automations: hand Kairos a job, once or on a schedule.',
     '- Tool Store: add skills, tools, tabs (like Studio for videos) and automations.',
     '- Cookbook: download a model and run it on this computer.',
     '- Settings: appearance, models, connections and shortcuts. Type /settings.'];

@@ -65,7 +65,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     // Own the status examples without resetting extra bots from earlier checks.
     assert.equal((await call('/api/agents/a1', 'PATCH', { name: 'Scout', role: 'Watches job postings and applications', hidden: false, enabled: true })).status, 200);
     assert.equal((await call('/api/agents/a2', 'PATCH', { name: 'Archivist', hidden: false, enabled: true })).status, 200);
@@ -307,7 +307,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await js(shell.pickApp('forge'));
     await waitFor("document.documentElement.dataset.appMode === 'forge' && !!document.querySelector('.forge-home')");
     await js(shell.pickApp('kairos'));
-    await waitFor("document.documentElement.dataset.appMode === 'kairos' && !!document.querySelector('.dashboard-content.is-filled')");
+    await waitFor("document.documentElement.dataset.appMode === 'kairos' && !!document.querySelector('.nc-cards')");
     await js(shell.enterBots);
     await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
     await js(shell.pickApp('kairos'));
@@ -321,7 +321,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     demoState.isAdmin = false;
     await js("localStorage.setItem('kairos:app-mode', 'kairos'); true");
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     assert.equal(await js("document.documentElement.dataset.appModes"), 'kairos bots', 'a member may use Kairos and Bots, no Forge');
     assert.equal(await js("document.querySelector('#app-switcher').classList.contains('is-static') && !document.querySelector('#rd-all-tabs .nav-item[data-tab=app-forge]') && !!document.querySelector('#rd-primary .rd-bots-row')"), true, 'a member sees a plain logo (one app), no Forge tile, and the Bots row');
     await navigate('forgeHome');
@@ -335,7 +335,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
     await js("localStorage.setItem('kairos:app-mode', 'forge'); true");
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     assert.equal(await mode(), 'kairos', 'a stored Forge mode does not apply without machine access');
     demoState.isAdmin = true;
     await win.loadURL(base);
@@ -346,7 +346,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await js("localStorage.setItem('kairos:app-mode', 'kairos'); true");
     await win.loadURL(base);
     await reset([390, 844]);
-    await waitFor("!!document.querySelector('.dashboard-core') || !!document.querySelector('.hm-home')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await stubs();
     // The sliding sidebar (2026-11-02) reaches Bots from any page: its Bots row opens the roster.
     await waitFor("!document.querySelector('.ms-menu-btn').hidden");

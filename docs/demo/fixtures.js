@@ -1051,7 +1051,7 @@
     const list = (data) => state.empty ? [] : data;
     if (route === '/api/home/week') {
       const start = new Date(now * 1000); start.setHours(12, 0, 0, 0);
-      start.setDate(start.getDate() - (start.getDay() + 6) % 7);
+      start.setDate(start.getDate() - start.getDay());  // weeks run Sunday to Saturday
       const iso = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
       const slots = Array.from({ length: 14 }, (_, i) => {
         const day = new Date(start); day.setDate(day.getDate() + Math.floor(i / 2));
@@ -1066,6 +1066,14 @@
     // Home's stat tiles (services/home_glance.py). state.glance replaces the whole answer (a source that is missing draws no tile).
     if (route === '/api/home/glance') return state.glance !== undefined ? state.glance : state.empty ? { notes_week: 0, due_today: 0, overdue: 0, docs_week: 0 }
       : { notes_week: 4, due_today: 3, overdue: 1, docs_week: 2, mail_flagged: 2 };
+    // The New chat cards for Notes, Library, Mail and Automations (services/home_overview.py): a key is present only
+    // when its source has data. state.overview replaces the whole answer.
+    if (route === '/api/home/overview') return state.overview !== undefined ? state.overview : state.empty ? {} : {
+      notes: { open: 46, overdue: 1, due_today: 2, items: [{ id: 'n1', title: 'Send the invoice', tone: 'danger' }, { id: 'n2', title: 'Prep notes for check-in', tone: 'warn' }, { id: 'n3', title: 'Review the workspace design', tone: 'warn' }] },
+      library: { total: 9, new_week: 2, items: [{ id: 'd1', title: 'Q4 plan', kind: 'PDF' }, { id: 'd2', title: 'Lease draft', kind: 'DOC' }, { id: 'd3', title: 'Budget', kind: 'SHEET' }] },
+      mail: { flagged: 5, accounts: 2, items: [{ from: 'Amazon Jobs <jobs@example.test>', subject: 'Next steps', date: new Date((now - 7200) * 1000).toISOString() }, { from: '"Pete Barnes" <pete@example.test>', subject: 'Halfway review', date: new Date((now - 18000) * 1000).toISOString() }, { from: 'Google Payments', subject: 'Identity check', date: new Date((now - 86400) * 1000).toISOString() }] },
+      automations: { runs_today: 12, items: [{ name: 'Daily content cycle', state: 'running', when: null }, { name: 'Read new mail', state: 'failed', when: null }, { name: 'Morning brief', state: 'next', when: new Date((now + 3600) * 1000).toISOString() }, { name: 'Weekly report', state: 'next', when: new Date((now + 3 * 86400) * 1000).toISOString() }] },
+    };
     // The Bots inbox read the Home Bots activity card draws from (the same rows as bots' attention inbox; reports and results).
     if (route === '/api/bot-attention/inbox') {
       const gone = state.agentInboxGone || [];
@@ -1078,16 +1086,24 @@
       ];
       return { rows, counts: { 'needs-you': 0, news: rows.filter(r => r.bucket === 'news').length, done: rows.filter(r => r.bucket === 'done').length }, count: 0, unread_reports: rows.filter(r => r.bucket === 'news').length };
     }
-    if (route === '/api/home/tab-cards') return { cards: tabs.some(t => t.slug === 'crm' && t.status === 'on') ? [
-      { id: 'tab:crm:follow-ups', slug: 'crm', tab_name: 'CRM', tab_icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="8" cy="7" r="4"/><path d="M2 21v-2a6 6 0 0 1 12 0v2M20 8v6m-3-3h6"/></svg>',
-        title: 'Follow-ups', kind: 'list', empty_text: 'No open follow-ups.', rows: list([
+    if (route === '/api/home/tab-cards') {
+      const cards = [];
+      if (tabs.some(t => t.slug === 'crm' && t.status === 'on')) cards.push(
+        { id: 'tab:crm:follow-ups', slug: 'crm', tab_name: 'CRM', shipped: true, title: 'Follow-ups', kind: 'list', empty_text: 'No open follow-ups.', rows: list([
           { title: 'Send the revised proposal', meta: 'Yesterday · Morgan', badge: 'Overdue', tone: 'danger' },
           { title: 'Confirm the project check-in', meta: 'Today · Team inbox', badge: 'Today', tone: 'warn' },
           { title: 'Review the next steps', meta: 'Tomorrow · Alex', badge: 'Review', tone: 'warn' },
         ]) },
-      { id: 'tab:crm:open-count', slug: 'crm', tab_name: 'CRM', tab_icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="8" cy="7" r="4"/><path d="M2 21v-2a6 6 0 0 1 12 0v2M20 8v6m-3-3h6"/></svg>', title: 'Open follow-ups', kind: 'stat',
-        value: state.empty ? 0 : 8, label: 'open', detail: state.empty ? '0 overdue' : '2 overdue' },
-    ] : [] };
+        { id: 'tab:crm:open-count', slug: 'crm', tab_name: 'CRM', shipped: true, title: 'Open follow-ups', kind: 'stat',
+          value: state.empty ? 0 : 8, label: 'open', detail: state.empty ? '0 overdue' : '2 overdue' });
+      // Studio (shipped, two columns wide) and Job Tracker (a tab the person built: scripts/fixtures/tabs/job_tracker) join on request.
+      if (state.studioCard) cards.push({ id: 'tab:studio:videos', slug: 'studio', tab_name: 'Studio', shipped: true, title: 'Studio', kind: 'tiles', size: 'm',
+        tiles: [{ title: 'Launch teaser', badge: 'Rendering', tone: 'ok' }, { title: 'Weekly recap', badge: '6 beats' }, { title: 'Product tour', badge: '9 beats' }, { title: 'Intro reel', badge: '4 beats' }], detail: '4 videos · 1 rendering' });
+      if (state.jobTracker) cards.push({ id: 'tab:job_tracker:pipeline', slug: 'job_tracker', tab_name: 'Job Tracker', shipped: false, title: 'Job Tracker', kind: 'figures',
+        figures: [{ value: 14, label: 'applied' }, { value: 3, label: 'interviews' }, { value: 1, label: 'offer', tone: 'ok' }] });
+      if (state.homeCardsExtra) cards.push(...state.homeCardsExtra);
+      return { cards };
+    }
     const setup = state.modelSetup ||= { claude: { available: true, source: 'bundled', signed_in: true },
       codex: { installed: false, version: null, path: null, signed_in: false }, node: { npm: true } };
     const allModels = () => [...list(models), ...(state.setupConnections || [])];

@@ -40,7 +40,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
     await js(`window.__g1Stub = null; import('/static/js/layout.js').then(m => m.saveLayout(${JSON.stringify(snapshot.layout)}))`);
     await appearance(snapshot.appearance);
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
   };
 
   // One page-level stub: GET responses can be replaced per path, so Home can be fed
@@ -73,7 +73,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
     await delay(1100);  // as in refreshHome: demoState changes between sections must not meet a shared read
     await installStub();
     await navigate('home');
-    await waitFor("!!document.querySelector('.hm-home .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip') && !!document.querySelector('.dashboard-content.is-filled')");
+    await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
     await delay(900);
   };
   const contrast = (a, b) => {
@@ -120,7 +120,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
     assert.ok(contrast(rgbOf(await js("import('/static/js/mascot.js').then(m => m.mascotTokens()['--m-ink-body'])")), rgbOf(presets.Parchment.replace(/^#/, '').match(/../g).map(h => parseInt(h, 16)).join(','))) >= 3, "Kip's ink body is visible on a light base (graphics 3:1)");
     // Reload keeps the choice.
     await appearance({ mode: 'color', color: presets.Plum });
-    await win.loadURL(base); await waitFor("!!document.querySelector('.dashboard-core')");
+    await win.loadURL(base); await waitFor("!!document.querySelector('.nc-cards')");
     assert.deepEqual(await js("import('/static/js/appearance.js').then(m => [m.getAppearance().mode, m.getAppearance().color, document.documentElement.style.colorScheme])"), ['color', presets.Plum, 'dark'], 'a dark theme survives a reload');
     // Back to the default look removes every override.
     await appearance({ mode: 'default' });
@@ -244,7 +244,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
     await waitFor("!document.querySelector('.session-item[data-session-id=\"s2\"] .rd-conversation-state kairos-mascot')");
     assert.equal(await js("document.querySelectorAll('.rd-conversation-state kairos-mascot').length"), 0, 'no stale Kip in the list after both stop');
     // A reload shows no stale activity for stopped turns.
-    await win.loadURL(base); await waitFor("!!document.querySelector('.dashboard-core')");
+    await win.loadURL(base); await waitFor("!!document.querySelector('.nc-cards')");
     await navigate('chat', { sessionId: 's1' }); await delay(700);
     assert.equal(await js("document.querySelectorAll('.chat-activity-marker kairos-mascot[state=thinking]').length"), 0, 'a reload does not resurrect a stopped turn');
     // A finished turn shows success once, then settles to idle.
@@ -264,33 +264,6 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
     await restore();
   });
 
-  // Home follows the running chats: Working now lists them, and Needs you beats working in the tiles (empty fixtures so
-  // nothing else needs the person).
-  await section('chat', async () => {
-    demoState.empty = true;
-    await homeReady();
-    const working = () => js("document.querySelectorAll('[data-home-section=working] .hm-live-row').length");
-    // The sidebar's own poll (30 s) feeds Working now: ask it to read the empty roster now.
-    await js("document.dispatchEvent(new CustomEvent('jarvis:agents-changed')); true");
-    await waitFor("document.querySelectorAll('[data-home-section=working] .hm-live-row').length === 0");
-    assert.equal(await working(), 0, 'nothing running: Working now is empty');
-    demoState.liveHoldIds = ['g1-run'];
-    await js("fetch('/api/chat/live', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_id: 'g1-run', message: 'Work' }) })");
-    await waitFor("document.querySelectorAll('[data-home-section=working] .hm-live-row').length === 1");
-    await js("fetch('/api/chat/live/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_id: 'g1-run' }) })");
-    await waitFor("document.querySelectorAll('[data-home-section=working] .hm-live-row').length === 0");
-    // Needs you: the tile counts what waits.
-    demoState.empty = false; delete demoState.liveHoldIds;
-    await homeReady();
-    await js("document.dispatchEvent(new CustomEvent('jarvis:agents-changed')); true");
-    await waitFor("Number(document.querySelector('[data-tile=needs] .hm-tile-num')?.textContent) >= 1");
-    demoState.liveHoldIds = ['g1-run2'];
-    await js("fetch('/api/chat/live', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_id: 'g1-run2', message: 'Work' }) })");
-    await delay(700);
-    assert.ok(Number(await js("document.querySelector('[data-tile=needs] .hm-tile-num').textContent")) >= 1, 'a running chat does not take the person off the needs-you count');
-    await js("fetch('/api/chat/live/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_id: 'g1-run2' }) })");
-    await restore();
-  });
 
   // =====================================================================
   // A02-3/5/6: animation makes no model calls, reduced motion informs, many instances stay stable
@@ -351,242 +324,6 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
   });
 
   // =====================================================================
-  // A02-6: sharp assets at high DPI
-  // =====================================================================
-  await section('stress', async () => {
-    // Home's picture rides in the week card on a phone (its hero card is gone), so it is measured there.
-    await appearance({ mascot: true, kip: 'halftone', halftone: true });
-    win.setContentSize(390, 844); await delay(400);
-    await homeReady();
-    const measure = async () => { await js("document.querySelector('.hm-week')?.scrollIntoView({block:'center'})"); await waitFor("(document.querySelector('.dashboard-core canvas')?.width || 0) > 100"); await delay(400); return measureNow(); };
-    const measureNow = () => js(`(() => { const c = document.querySelector('.dashboard-core canvas'), r = c.getBoundingClientRect(); return { w: c.width, h: c.height, cssW: r.width, cssH: r.height, dpr: devicePixelRatio }; })()`);
-    const one = await measure();
-    await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: false });
-    await win.loadURL(base);
-    await homeReady();
-    const two = await measure();
-    await win.webContents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
-    assert.equal(two.dpr, 2);
-    assert.ok(two.w >= one.w * 1.8, `the Home picture backing store grows with the display (1x ${one.w}px, 2x ${two.w}px)`);
-    assert.ok(Math.abs(two.cssW - one.cssW) < 2, 'the picture keeps its layout size at 2x');
-    await restore();
-  });
-
-  // =====================================================================
-  // A03-1/5: the greeting, New chat and click-throughs (the hero card is gone)
-  // =====================================================================
-  await section('home', async () => {
-    await appearance({ mascot: true, kip: 'halftone', halftone: true });
-    await js("import('/static/js/layout.js').then(m => m.resetHomeLayout())");
-    await homeReady();
-    assert.equal(await js("document.querySelectorAll('.dashboard-hero, .dashboard-intro').length"), 0, 'the hero card is gone');
-    assert.ok(!(await js("document.querySelector('.dashboard-content').textContent")).includes('The right time'), 'its slogan is gone');
-    await js("document.querySelector('.hm-new-chat').click()");
-    await waitFor("document.getElementById('view-content').dataset.view === 'chat'");
-    await waitFor("!!document.querySelector('#chat-input')");
-    assert.ok(await js("document.querySelector('#chat-main')?.classList.contains('is-empty')"), 'New chat opens a new, empty conversation');
-    await homeReady();
-    // Phone: the heading greets by the clock and New chat opens a chat.
-    win.setContentSize(390, 844); await delay(500);
-    await homeReady();
-    const greeting = await js("document.querySelector('.hm-heading h1').textContent");
-    const h = new Date().getHours();
-    assert.equal(greeting.replace(/,.*/, ''), `Good ${h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening'}`, 'phone Home greets by the time of day');
-    const newChat = await js("[...document.querySelectorAll('.hm-heading-actions button')].find(b => /New chat/.test(b.textContent))?.textContent");
-    assert.equal(newChat, 'New chat');
-    await js("[...document.querySelectorAll('.hm-heading-actions button')].find(b => /New chat/.test(b.textContent)).click()");
-    await waitFor("['chat', 'mobileLaunch'].includes(document.getElementById('view-content').dataset.view)");
-    win.setContentSize(1440, 900); await delay(400);
-    await restore();
-  });
-
-  await section('home', async () => {
-    demoState.isAdmin = true;
-    // The Bots rows below open Bots pages, which the in-memory Bots backend answers.
-    demoState.botsLive = true; demoState.botsAttention = { items: [], feed: [], events: {}, runs: {}, prefs: {}, failNext: null, responses: [] };
-    await homeReady();
-    await showEveryCard();
-    await navigate('home'); await homeReady();
-    await waitFor("!!document.querySelector('[data-home-section=store] .dashboard-row') && !!document.querySelector('[data-home-section=agents] .dashboard-row')");
-    const settingsOpen = () => js("!!document.querySelector('.settings-window') && !document.querySelector('.settings-window').closest('.hidden') ? document.querySelector('.settings-nav-item.active')?.dataset.section || 'open' : null");
-    const goes = async (label, selector, destination, expectSection) => {
-      try { await goesInner(label, selector, destination, expectSection); }
-      catch (error) {
-        failures.push(`[home] ${label}: ${error.message.split(String.fromCharCode(10)).slice(0, 5).join(' | ')}`);
-        await js("document.querySelector('.settings-titlebar-btn[title=Close]')?.click()").catch(() => {});
-      }
-    };
-    const goesInner = async (label, selector, destination, expectSection) => {
-      await navigate('home'); await waitFor("document.documentElement.dataset.appMode === 'kairos'"); await homeReady();
-      await js(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center'}); document.querySelector(${JSON.stringify(selector)}).click()`);
-      if (destination === 'settings') {
-        await waitFor("!!document.querySelector('.settings-window')?.getClientRects().length && !!document.querySelector('.settings-nav-item.active')");
-        await delay(700);
-        const active = await js("document.querySelector('.settings-nav-item.active')?.dataset.section || null");
-        if (expectSection) assert.ok(expectSection.split('|').includes(active), label + ' opens Settings on the right section (got ' + active + ', wanted ' + expectSection + ')');
-        await js("document.querySelector('.settings-titlebar-btn[title=Close]').click()");
-        await delay(400);
-        return;
-      }
-      await waitFor(`${JSON.stringify(destination.split('|'))}.includes(document.getElementById('view-content').dataset.view)`);
-    };
-    await goes('Systems chip', '.dashboard-system-chip[data-system=vault]', 'settings');
-    await goes('Systems chip (models)', '.dashboard-system-chip[data-system=models]', 'settings');
-    await goes('Systems Details', '[data-home-section=system] .dashboard-section-header button', 'settings');
-    // Settings remembers the last section; the link must still open the Models group.
-    await js("import('/static/js/views/settings.js').then(m => m.openSettingsWindow('appearance'))");
-    await waitFor("document.querySelector('.settings-nav-item.active')?.dataset.section === 'appearance'");
-    await js("document.querySelector('.settings-titlebar-btn[title=Close]').click()"); await delay(400);
-    await goes('Model usage link (after Settings was last on Appearance)', '[data-home-section=models] .dashboard-section-header button', 'settings', 'added-models|add-models');
-    await goes('Tool Store row', '[data-home-section=store] .dashboard-row', 'tool-store');
-    await goes('Needs you action', '[data-home-section=needs] .hm-live-row .hm-live-copy', 'botsHome|botsShell');
-    await goes('Calendar row', '[data-home-section=schedule] .dashboard-row', 'calendar');
-    await goes('All chats link', '[data-home-section=chats] .dashboard-section-header button', 'chat');
-    await goes('Bots row', '[data-home-section=agents] .dashboard-row', 'botsShell');
-    await navigate('home'); await waitFor("document.documentElement.dataset.appMode === 'kairos'");
-    delete demoState.botsLive; delete demoState.botsAttention;
-    await restore();
-  });
-
-  // =====================================================================
-  // A03-2/3: Home updates when work changes; completed notes render when reported
-  // =====================================================================
-  await section('home', async () => {
-    demoState.isAdmin = true;
-    await homeReady();
-    // Recent chats
-    const chatTitles = () => js("[...document.querySelectorAll('[data-home-section=chats] .dashboard-row-title')].map(n => n.textContent)");
-    const sessions = await js("fetch('/api/sessions').then(r => r.json())");
-    await js(`window.__g1Stub = { '/api/sessions': ${JSON.stringify([{ id: 'g1-new', title: 'A brand new conversation', updated_at: Date.now() / 1000 }])}.concat(${JSON.stringify(sessions)}) }`);
-    await refreshHome();
-    assert.equal((await chatTitles())[0], 'A brand new conversation', 'a new chat appears first on refresh');
-    await js('window.__g1Stub = null');
-    await refreshHome();
-    assert.ok(!(await chatTitles()).includes('A brand new conversation'), 'and goes away when it is gone');
-    // Working now: a running chat adds a row, stopping removes it.
-    const working = () => js("document.querySelectorAll('[data-home-section=working] .hm-live-row').length");
-    const before = await working();
-    demoState.liveHoldIds = ['g1-working'];
-    await js("fetch('/api/chat/live', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_id: 'g1-working', message: 'Long job' }) })");
-    await waitFor(`document.querySelectorAll('[data-home-section=working] .hm-live-row').length > ${before}`, 8000);
-    await js("fetch('/api/chat/live/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session_id: 'g1-working' }) })");
-    await waitFor(`document.querySelectorAll('[data-home-section=working] .hm-live-row').length === ${before}`, 8000);
-    // Needs you: an agent question adds a row, answering removes it.
-    // Home lists at most three; the sidebar's count is the whole list, so it is what grows and shrinks here.
-    const needs = () => js("parseInt(document.querySelector('#rd-needs .rd-needs-count')?.textContent || '0', 10) || 0");
-    const needsBefore = await needs();
-    fixtures.agentInbox.push({ id: 'g1-q', agent_id: 'a2', kind: 'question', status: 'open', created_at: Date.now() / 1000, title: 'Which folder?', body: '' });
-    try {
-      await js("document.dispatchEvent(new CustomEvent('jarvis:agents-changed'))");
-      await waitFor(`(parseInt(document.querySelector('#rd-needs .rd-needs-count')?.textContent || '0', 10) || 0) > ${needsBefore}`, 12000);
-    } finally { fixtures.agentInbox.splice(fixtures.agentInbox.findIndex(i => i.id === 'g1-q'), 1); }
-    await js("document.dispatchEvent(new CustomEvent('jarvis:agents-changed'))");
-    await waitFor(`(parseInt(document.querySelector('#rd-needs .rd-needs-count')?.textContent || '0', 10) || 0) === ${needsBefore}`, 12000);
-    // Usage: a new quota reading replaces the old one; the unknown state is not zero.
-    const meter = p => js(`document.querySelector('[data-provider=${p}] [role=meter]')?.getAttribute('aria-valuenow') ?? null`);
-    const codexBefore = await meter('codex');
-    const stamp = Math.floor(Date.now() / 1000);
-    demoState.quotas = { providers: [
-      { provider: 'claude', status: 'ok', updated_at: stamp - 120, note: '', windows: [{ name: '5-hour', used_percent: 34, resets_at: stamp + 7800 }] },
-      { provider: 'codex', status: 'ok', updated_at: stamp - 60, note: '', windows: [{ name: '5-hour', used_percent: 90, resets_at: stamp + 3600 }] }] };
-    await refreshHome();
-    assert.equal(await meter('codex'), '90', `a new reading updates the meter (${codexBefore} -> 90)`);
-    // Signed out: not a zero reading.
-    demoState.quotas = { providers: [{ provider: 'claude', status: 'needs_sign_in', note: '', windows: [] },
-      { provider: 'codex', status: 'ok', updated_at: stamp, note: '', windows: [{ name: '5-hour', used_percent: 90, resets_at: stamp + 3600 }] }] };
-    await refreshHome();
-    assert.equal(await meter('claude'), null, 'a signed-out provider has no meter');
-    assert.ok(await js("document.querySelector('[data-provider=claude]').textContent.includes('Sign in') && !document.querySelector('[data-provider=claude]').textContent.includes('0%')"), 'and says to sign in instead of 0%');
-    delete demoState.quotas; await refreshHome();
-    assert.equal(await meter('codex'), codexBefore, 'the original reading returns when the source does');
-    // The week: completed notes show when the API reports them, and the chart follows the slots.
-    const week = await js("fetch('/api/home/week').then(r => r.json())");
-    const next = structuredClone(week);
-    next.unavailable = []; next.totals.notes_done = 7;
-    next.slots = next.slots.map((s, i) => ({ ...s, chats: i === 0 ? 5 : 0, agent_runs: i === 0 ? 1 : 0 }));
-    next.totals.chats = 5; next.totals.agent_runs = 1; next.busiest = 'Mon';
-    await js(`window.__g1Stub = { '/api/home/week': ${JSON.stringify(next)} }`);
-    await refreshHome();
-    const stats = await js("[...document.querySelectorAll('.hm-week-stats > div')].map(d => d.textContent)");
-    assert.deepEqual(stats, ['5chats', '1runs', '7notes done'], 'the week lists completed notes when reported');
-    assert.equal(await js("document.querySelector('.hm-busiest').textContent"), 'Busiest: Monday');
-    assert.equal(await js("document.querySelectorAll('.hm-week .rd-dot-a').length"), 5, 'the chart paints the five chats of that half day');
-    assert.equal(await js("document.querySelectorAll('.hm-week .rd-dot-b').length"), 1, 'and the one agent run above them');
-    // An unavailable source is not drawn as zero.
-    next.unavailable = ['chats', 'agent_runs', 'notes_done'];
-    await js(`window.__g1Stub = { '/api/home/week': ${JSON.stringify(next)} }`);
-    await refreshHome();
-    assert.equal(await js("document.querySelectorAll('.hm-week-stats > div').length"), 0, 'unavailable totals are left out, not shown as 0');
-    await js('window.__g1Stub = null');
-    await restore();
-  });
-
-  // =====================================================================
-  // A03-6: focus survives refresh; many and long cards stay packed
-  // =====================================================================
-  await section('home', async () => {
-    demoState.isAdmin = true;
-    await homeReady();
-    await showEveryCard();
-    await navigate('home'); await homeReady();
-    await waitFor("!!document.querySelector('[data-home-section=store] .dashboard-row') && !!document.querySelector('[data-home-section=agents] .dashboard-row')");
-    const targets = [['chats row', '[data-home-section=chats] .dashboard-row'], ['Systems chip', '[data-home-section=system] .dashboard-system-chip'],
-      ['Tool Store row', '[data-home-section=store] .dashboard-row'], ['agent row', '[data-home-section=agents] .dashboard-row'],
-      ['Customize', '.hm-customize']];
-    const lost = [];
-    for (const [name, selector] of targets) {
-      const label = await js(`(() => { const n = document.querySelector(${JSON.stringify(selector)}); if (!n) return null; n.focus(); return n.textContent.trim().replace(/[0-9]+[smhd] ago$/, '') + '|' + n.className; })()`);
-      if (!label) { lost.push(name + ' (missing)'); continue; }
-      await refreshHome();
-      const after = await js(`(() => { const a = document.activeElement; return a && a !== document.body ? a.textContent.trim().replace(/[0-9]+[smhd] ago$/, '') + '|' + a.className : 'body'; })()`);
-      if (after !== label) lost.push(`${name}: focus was "${label.split('|')[0]}", now "${after.split('|')[0]}"`);
-    }
-    assert.deepEqual(lost, [], 'a Home refresh keeps keyboard focus where it was');
-    await restore();
-  });
-
-  await section('stress', async () => {
-    demoState.isAdmin = true;
-    const long = 'An unbroken and very long title that keeps going well past any card width ' + 'x'.repeat(160);
-    const now = Date.now() / 1000;
-    const cards = Array.from({ length: 14 }, (_, i) => ({ id: 'tab:crm:stress-' + i, slug: 'crm', tab_name: 'CRM', tab_icon: '', title: 'Stress card ' + i + ' ' + long.slice(0, 60), kind: i % 3 === 0 ? 'stat' : 'list',
-      empty_text: 'None', value: 1234567, label: 'open items ' + long.slice(0, 40), detail: long, rows: Array.from({ length: 12 }, (_, r) => ({ title: long, meta: long, badge: 'Badge ' + r, tone: 'warn' })) }));
-    demoState.tabs = demoState.tabs; // unchanged
-    await homeReady();
-    await js(`window.__g1Stub = {
-      '/api/sessions': ${JSON.stringify(Array.from({ length: 600 }, (_, i) => ({ id: 'bulk-' + i, title: long + i, updated_at: now - i * 60 })))},
-      '/api/projects': ${JSON.stringify(Array.from({ length: 80 }, (_, i) => ({ id: 'bp' + i, name: long + i, document_ids: [] })))},
-      '/api/home/tab-cards': ${JSON.stringify({ cards })},
-    }`);
-    await js("document.dispatchEvent(new CustomEvent('jarvis:tabs-changed'))");
-    await waitFor("document.querySelectorAll('[data-home-section^=\"tab:\"]').length === 0 || true");
-    await delay(800);
-    await showEveryCard();
-    await delay(1200);
-    for (const [label, width] of [['desktop', 1440], ['phone', 390]]) {
-      win.setContentSize(width, width === 1440 ? 1000 : 844); await delay(900);
-      const report = await js(`(() => {
-        const grid = document.querySelector('.dashboard-grid'), bounds = grid.getBoundingClientRect();
-        const cards = [...grid.querySelectorAll('[data-home-section], .hm-week')].filter(n => n.getClientRects().length);
-        const wide = cards.filter(n => n.scrollWidth > n.clientWidth + 2).map(n => n.dataset.homeSection || n.className);
-        // The cards fill the board edge to edge (equal columns on a desktop, one on a phone).
-        const packed = Math.abs(Math.min(...cards.map(n => n.getBoundingClientRect().left)) - bounds.left) <= 2 && Math.abs(Math.max(...cards.map(n => n.getBoundingClientRect().right)) - bounds.right) <= 2;
-        const tall = [...document.querySelectorAll('.dashboard-row')].filter(n => n.getBoundingClientRect().height > 90).length;
-        return { count: cards.length, wide, packed: label === 'phone' ? true : packed, tall, chats: document.querySelectorAll('[data-home-section=chats] .dashboard-row').length, doc: document.documentElement.scrollWidth <= innerWidth + 1 };
-      })()`.replace('label', JSON.stringify(label)));
-      soft(report.wide.length === 0, `BUG? ${label}: cards overflow sideways with long unbroken text: ${report.wide.join(', ')}`);
-      soft(report.packed, `${label}: the cards stay packed to the board edges`);
-      soft(report.tall === 0, `${label}: long text is clipped to a bounded row height (${report.tall} tall rows)`);
-      soft(report.chats <= 6, `${label}: recent chats stays at six rows (${report.chats})`);
-      soft(report.doc, `${label}: the page does not scroll sideways`);
-      const settled = await js(`new Promise(r => { const g = document.querySelector('.dashboard-grid'); const a = g.getBoundingClientRect().height; setTimeout(() => r(Math.abs(g.getBoundingClientRect().height - a) < 1), 700); })`);
-      soft(settled, `${label}: Home layout does not keep changing`);
-      console.log('g1 stress ' + label + ' ' + JSON.stringify(report));
-    }
-    await restore();
-  });
-
-  // =====================================================================
   // Benchmarks (numbers only; targets are proposed in the report)
   // =====================================================================
   await section('bench', async () => {
@@ -595,7 +332,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
     const r0 = reads.length;
     await win.loadURL(base);
     const t0 = Date.now();
-    await waitFor("!!document.querySelector('.hm-home.is-filled .hm-week .rd-dot-matrix') && !!document.querySelector('.dashboard-system-chip')", 20000);
+    await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton') && document.querySelectorAll('.nc-grid > .nc-card').length > 0", 20000);
     bench.homeFirstRenderMs = Date.now() - t0;
     await delay(1200);
     const homeReads = reads.slice(r0);

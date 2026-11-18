@@ -247,7 +247,6 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   await waitFor("document.querySelector('.dashboard-core')?.dataset.halftoneSrc?.startsWith('blob:')");
   // Home's picture rides in the week card on a phone (its hero card is gone, 2026-11-17).
   win.setContentSize(390, 844); await delay(500);
-  await js("document.querySelector('.hm-week')?.scrollIntoView({block:'center'})");
   const customBanner = await waitForBannerChange('');
   // Clicking the thumbnail moves the focus point (default centre) and the banner redraws from it.
   assert.deepEqual(await js("import('/static/js/appearance.js').then(m => m.halftoneFocus('home'))"), { x: .5, y: .5 });
@@ -432,7 +431,7 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   await set({ tint: .35 });
   await capture('appearance-image-settings');
   await win.loadURL(base);
-  await waitFor("(!!document.querySelector('.dashboard-content.is-filled') && !document.querySelector('.dashboard-content .skeleton') && ![...document.querySelectorAll('.dashboard-stat-value')].some(n => n.textContent === '…'))");
+  await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
   assert.equal((await state()).mode, 'image'); assert.equal((await state()).hasImage, true, 'Image survives reload');
   // A different signed-in user on this device receives their own preferences.
   await js("import('/static/js/appearance.js').then(m=>m.initAppearance('Other fixture user'))");
@@ -458,7 +457,7 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   })()`), 'done');
   assert.equal((await state()).hasImage, true, 'Concurrent image writes leave an image in memory');
   await win.loadURL(base);
-  await waitFor("(!!document.querySelector('.dashboard-content.is-filled') && !document.querySelector('.dashboard-content .skeleton') && ![...document.querySelectorAll('.dashboard-stat-value')].some(n => n.textContent === '…'))");
+  await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
   assert.equal((await state()).hasImage, true, 'Concurrent image writes persist consistently');
   // A reset racing an in-flight write must win outright. If the write landed
   // after the delete, the image would come back on the next launch.
@@ -470,7 +469,7 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   })()`), 'done');
   assert.equal((await state()).hasImage, false, 'Reset wins the race in memory');
   await win.loadURL(base);
-  await waitFor("(!!document.querySelector('.dashboard-content.is-filled') && !document.querySelector('.dashboard-content .skeleton') && ![...document.querySelectorAll('.dashboard-stat-value')].some(n => n.textContent === '…'))");
+  await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
   assert.equal((await state()).hasImage, false, 'Reset racing a write does not resurrect the image');
   assert.equal((await state()).mode, 'night', 'Reset returns to Night');
   await open();
@@ -484,7 +483,7 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   assert.equal((await state()).hasImage, false);
   assert.equal((await state()).mode, 'night', 'Reset returns to Night');
   await win.loadURL(base);
-  await waitFor("(!!document.querySelector('.dashboard-content.is-filled') && !document.querySelector('.dashboard-content .skeleton') && ![...document.querySelectorAll('.dashboard-stat-value')].some(n => n.textContent === '…'))");
+  await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
   assert.equal((await state()).hasImage, false, 'Reset removes persisted image');
   // The halftone slot cards at phone width (mode is back to Night, the default,
   // which shows them): the window is already narrow here, with nothing left

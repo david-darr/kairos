@@ -114,7 +114,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, overflow, 
   for (const [key, value] of [['botsLive', priorBots.live], ['botsAttention', priorBots.attention]]) { if (value === undefined) delete demoState[key]; else demoState[key] = value; }
   assert.equal(await js(`(() => {const v=document.getElementById('view-content');
     const spacer=document.createElement('div');spacer.style.cssText='height:1600px;flex:none';v.append(spacer);
-    v.scrollTop=0;const heading=v.querySelector('.hm-heading, .dashboard-header'), before=heading.getBoundingClientRect().top;
+    v.scrollTop=0;const heading=v.querySelector('.nc-eyebrow'), before=heading.getBoundingClientRect().top;
     v.scrollTop=180;const after=heading.getBoundingClientRect().top;
     const ok=v.scrollTop>0 && after<before;spacer.remove();v.scrollTop=0;return ok;})()`), true, 'Page still scrolls beneath the fixed scrim');
 };

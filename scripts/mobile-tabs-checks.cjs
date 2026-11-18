@@ -810,9 +810,9 @@ async function run(ctx) {
     await menuShown(); await js(MORE + ".click()"); await waitFor("!!document.querySelector('.ms-tab-sheet[open]')"); await delay(300);
     await popupClear('.ms-tab-sheet[open]', `${name}: More sheet`, top);
     await shot('fold-' + w + 'x' + screen + (nudge ? '-iphone-' : '-other-') + 'more-sheet'); await js("document.querySelector('.ms-tab-sheet').close()");
-    await navigate('home'); await delay(500); await js("document.querySelector('.hm-customize').click()"); await waitFor("!!document.querySelector('.hm-sheet')"); await delay(300);
-    await popupClear('.hm-sheet-root', `${name}: Home customize sheet`, top); await shot('fold-' + w + 'x' + screen + (nudge ? '-iphone-' : '-other-') + 'home-customize');
-    await js("[...document.querySelectorAll('.hm-sheet button')].find(b => b.textContent.trim() === 'Done')?.click()"); await delay(300);
+    await navigate('home'); await delay(500); await js("document.querySelector('.nc-customize').click()"); await waitFor("!!document.querySelector('.nc-drawer')"); await delay(300);
+    await popupClear('.nc-drawer', `${name}: Home customize drawer`, top); await shot('fold-' + w + 'x' + screen + (nudge ? '-iphone-' : '-other-') + 'home-customize');
+    await js("document.querySelector('.nc-done')?.click()"); await delay(300);
     await navigate('tool-store'); await delay(600); await js("document.querySelector('.ts-row-hit').click()"); await delay(500);
     await popupClear('.ts-sheet-backdrop', `${name}: Tool Store details`, top);
     await js("document.querySelector('.ts-sheet-close')?.click()"); await delay(300);
@@ -945,7 +945,7 @@ if (process.argv.slice(1).some(arg => path.resolve(arg) === __filename)) {
     await win.loadURL(base);
     win.webContents.debugger.attach("1.3");
     await win.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
-    await waitFor("(!!document.querySelector('.dashboard-content.is-filled') && !document.querySelector('.dashboard-content .skeleton'))");
+    await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
     const result = await require('./mobile-tabs-checks.cjs').run({ js, win, waitFor, delay, navigate, capture, overflow, writes, reads, demoState, calendarFixtures, errors, openPopup, closePopup, liveChange, liveChunk, mutate, fixture });
     assert.deepEqual(errors, [], 'No renderer errors');
     console.log('PASS: phone tabs, in-page search, sheets and Settings navigation' + (result ? ' (' + result.assertions + ' assertions).' : '.'));

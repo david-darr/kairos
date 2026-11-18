@@ -232,9 +232,8 @@ print(json.dumps(out))`;
     assert.ok(picker.includes("role: 'radiogroup'") && picker.includes("role: 'radio'") && picker.includes('ArrowRight'), 'a keyboard-operable radio group');
     assert.ok(picker.includes('openMobileSheet') && picker.includes("class: 'kip-menu'"), 'a sheet on phones, a popover on desktop');
     assert.ok(picker.includes("'Show Kip'"), 'hidden reads Show Kip');
-    assert.match(fs.readFileSync(path.join(root, 'static/js/views/home.js'), 'utf8'), /wireKipSwitch\(heroMascotButton/, 'the hero Kip is the switch');
+    assert.match(fs.readFileSync(path.join(root, 'static/js/mobileShell.js'), 'utf8'), /wireKipSwitch\(kipButton/, 'the phone launch Kip is the switch');
     assert.match(fs.readFileSync(path.join(root, 'static/js/views/appearancePanel.js'), 'utf8'), /kipChoices\(\)/, 'Appearance uses the same choices');
-    assert.match(fs.readFileSync(path.join(root, 'static/js/redesignHome.js'), 'utf8'), /hm-phone-kip/, 'phone Home has its switch');
   });
   await check('the CLI assets are current', () => {
     const result = spawnSync(process.execPath, [path.join(__dirname, 'build_kip_assets.cjs'), '--check'], { cwd: root, encoding: 'utf8' });

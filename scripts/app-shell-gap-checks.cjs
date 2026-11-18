@@ -40,8 +40,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
 
   // -- phone notifications sheet --------------------------------------------
   await navigate('home');
-  await waitFor("!!document.querySelector('.hm-phone-notifications')?.getClientRects().length");
-  await js("document.querySelector('.hm-phone-notifications').click()");
+  await waitFor("!!document.querySelector('[aria-label=\"Chat actions\"]')?.getClientRects().length");
+  await js(`const actions = document.querySelector('[aria-label=\"Chat actions\"]'); actions.click(); [...document.querySelectorAll('.ms-quick-create .ms-account-row')].find(b => b.textContent.trim() === 'Notifications').click();`);
   await waitFor("!!document.querySelector('dialog.ms-notifications-sheet[open]')");
   const sheet = await js(`(() => ({ sections: [...document.querySelectorAll('.ms-notifications-sheet h3, .ms-notifications-sheet [class*=ms-notification-] > h3')].map(h => h.textContent.trim()),
     rows: document.querySelectorAll('.ms-notifications-sheet .ms-notification-row').length,
@@ -50,8 +50,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   await capture('app-shell-phone-notifications');
   await escape();
   await waitFor("!document.querySelector('dialog.ms-notifications-sheet')");
-  assert.equal(await js("document.activeElement?.classList.contains('hm-phone-notifications')"), true, 'closing the notifications sheet returns focus to its button');
-  await js("document.querySelector('.hm-phone-notifications').click()");
+  assert.equal(await js("document.activeElement?.getAttribute('aria-label') === 'Chat actions'"), true, 'closing the notifications sheet returns focus to its button');
+  await js(`const actions = document.querySelector('[aria-label=\"Chat actions\"]'); actions.click(); [...document.querySelectorAll('.ms-quick-create .ms-account-row')].find(b => b.textContent.trim() === 'Notifications').click();`);
   await waitFor("!!document.querySelector('dialog.ms-notifications-sheet[open] .ms-notification-row')");
   // A row opens the bot it is about (Bots mode), which the in-memory Bots backend answers.
   const priorBots = { live: demoState.botsLive, attention: demoState.botsAttention };

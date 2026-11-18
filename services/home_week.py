@@ -16,7 +16,7 @@ def home_week(user: str, week: str | None = None) -> dict:
         day = date.fromisoformat(week)
     else:
         day = date.today()
-    start = day - timedelta(days=day.weekday())
+    start = day - timedelta(days=(day.weekday() + 1) % 7)  # weeks run Sunday to Saturday
     end = start + timedelta(days=7)
     # Construct each local midnight rather than adding 168 hours across DST.
     lower = datetime.combine(start, time.min).timestamp()
@@ -80,6 +80,6 @@ def home_week(user: str, week: str | None = None) -> dict:
     totals = {key: sum(slot[key] for slot in slots) for key in ('chats', 'agent_runs')}
     totals['notes_done'] = 0
     daily = [sum(slot['chats'] + slot['agent_runs'] for slot in slots[i:i + 2]) for i in range(0, 14, 2)]
-    busiest = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')[daily.index(max(daily))] if any(daily) else None
+    busiest = ('Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat')[daily.index(max(daily))] if any(daily) else None
     return {'start': start.isoformat(), 'end': (end - timedelta(days=1)).isoformat(),
             'slots': slots, 'totals': totals, 'busiest': busiest, 'unavailable': unavailable}

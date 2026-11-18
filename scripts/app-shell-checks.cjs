@@ -47,7 +47,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, base, demo
   for (const tab of ['home', 'chat', 'notes', 'library', 'calendar', 'tasks']) {
     assert.ok(allTabs.includes(tab), `${tab} is in All tabs`);
   }
-  for (const label of ['Go to Home', 'Go to Chats', 'Go to Notes', 'Go to Library', 'Go to Calendar', 'Go to Tasks', 'Open Settings']) {
+  for (const label of ['Go to Home', 'Go to Chats', 'Go to Notes', 'Go to Library', 'Go to Calendar', 'Go to Automations', 'Open Settings']) {
     assert.ok(labels.includes(label), `palette lists "${label}"`);
   }
   await js("(() => { const i = document.querySelector('.palette-input'); i.value = 'calen'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");

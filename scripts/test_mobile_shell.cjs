@@ -60,6 +60,7 @@ class Surface {
     './chatStream.js': { listInFlight: () => [], subscribeAll: () => () => {} },
     './mobileActions.js': { openNotifications() {} },
     './kipPicker.js': { wireKipSwitch: () => ({ sync() {}, dispose() {} }) },
+    './homeCards.js': { mountHomeCards: () => ({ dispose() {} }) },
     './mobileHistory.js': { mountHistory() {} },
     './mobileTabSheet.js': { openMoreSheet() {}, initMoreSheet() {} },
     './mobileActivity.js': { initActivity() {}, attachActivity() {}, activityMetadata() {}, refreshActivity() {} },
@@ -78,7 +79,7 @@ class Surface {
   }
   const { mountPager } = (await load('./mobilePager.js')).namespace;
   const { phoneRoute } = (await load('./mobileShell.js')).namespace;
-  assert.equal(phoneRoute('home', {}).tab, 'home', 'Home keeps the dashboard');
+  assert.equal(phoneRoute('home', {}).tab, 'mobileLaunch', 'Home is the New chat screen: on a phone, the Chats launch page');
   assert.equal(phoneRoute('forgeShell', { projectId: 'project' }).tab, 'forgeHome', 'Phone project entry uses the shared project screen');
   assert.equal(phoneRoute('forgeShell', { projectId: 'project' }).options.mobilePage, 1, 'Project entry opens Sessions');
   assert.equal(phoneRoute('forgeShell', { sessionId: 'session' }).tab, 'forgeShell', 'Session entry pushes its conversation');

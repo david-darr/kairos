@@ -12,6 +12,7 @@ import { openMobileSheet } from './mobileSheet.js';
 import { openNotifications } from './mobileActions.js';
 import { createMascot } from './mascot.js';
 import { wireKipSwitch } from './kipPicker.js';
+import { mountHomeCards } from './homeCards.js';
 
 let selectedPage = 0, launchDraft = '', selectedModelId = '';
 export function clearMobileDraft(text) { if (launchDraft === text) launchDraft = ''; }
@@ -20,6 +21,8 @@ export const chatPage = () => selectedPage;
 export const isPhoneShell = mobileOn;
 export function phoneRoute(tab, options) {
   if (mobileOn() && ['forgeShell', 'forgeProjects', 'forgeSessions'].includes(tab) && !options.sessionId && !options.mobileTool) return { tab: 'forgeHome', options: { ...options, mobilePage: 1 } };
+  // Home is the New chat screen (2026-11-17): on a phone it is the Chats launch page.
+  if (mobileOn() && tab === 'home') tab = 'chat';
   if (!mobileOn() || tab !== 'chat' || options.mobileConversation || options.sessionId || options.projectId) return { tab, options };
   return { tab: 'mobileLaunch', options: { ...options, mobilePage: options.mobilePage ?? 0 } };
 }
@@ -113,6 +116,10 @@ export function mountMobileHome({ container, content, banner, options }) {
       field.value = text; field.dispatchEvent(new Event('input')); field.focus();
     }, 'rd-chat-prompt')));
   launch.append(intro, prompts, bottom);
+  // The cards sit below the composer, one column (homeCards.js).
+  const cardsHost = el('div', { class: 'nc-host', role: 'region', 'aria-label': 'At a glance' });
+  const cards = mountHomeCards({ host: cardsHost });
+  launch.append(cardsHost);
   const track = el('div', { class: 'ms-page-track' }, [launch, history]);
   shell.append(header, el('div', { class: 'ms-page-window' }, [track])); content.prepend(shell);
   const historyUI = mountHistory(history);
@@ -192,7 +199,7 @@ export function mountMobileHome({ container, content, banner, options }) {
     }
     if (key === 'sessions') activityMetadata(value, null);
   }, dispose() {
-    disposeActions();
+    disposeActions(); cards.dispose();
     disposed = true; detachIntro(); kipSwitch.dispose(); if (!launchHost) launchDraft = input.value; releaseLaunch(); detachActivity?.(); pager.dispose(); historyUI.dispose();
     keyboard();
     phone.removeEventListener('change', sync); document.removeEventListener('kairos:appearance', sync);

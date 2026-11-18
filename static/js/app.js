@@ -56,7 +56,7 @@ const NAV = [
   { id: "library", label: "Library", icon: "library" },
   { id: "calendar", label: "Calendar", icon: "calendar" },
   { id: "email", label: "Email", icon: "email" },
-  { id: "tasks", label: "Tasks", icon: "tasks" },
+  { id: "tasks", label: "Automations", icon: "tasks" },  // renamed from Tasks (2026-11-17); the id stays,
   { id: "tool-store", label: "Tool Store", icon: "store" },
   { id: "cookbook", label: "Cookbook", icon: "cookbook" },
 ];
@@ -142,12 +142,8 @@ let activeUnmount = null; // set by a view's render() if it needs teardown (e.g.
 let view = document.getElementById("view-content");
 let navigationVersion = 0;
 
-// Home and Chat (David, 2026-10-07): Home's halftone card grows into the
-// chat background, and shrinks back into the card on the way home, through
-// the browser's view transitions. Both are named `kairos-backdrop` only
-// while it runs (style.css, :root.tab-transition). The new screen is
-// captured once the arriving view has drawn its halftone (and the chat has
-// opened any chat it was asked for), or after 800 ms at most.
+// Home is the New chat screen (2026-11-17): the route `home` renders the chat view's start screen, so
+// the old Home-to-Chat halftone transition is gone and every tab change cross-fades (fadeSwitch).
 export function switchTab(tabId, options = {}) {
   // Unsaved edits (leaveGuard.js): the view on screen may ask first.
   if (hasLeaveGuard()) return canLeaveView().then(ok => ok ? switchTabNow(tabId, options) : undefined);
@@ -175,30 +171,9 @@ function switchTabNow(tabId, options) {
     closeMobileMenu();
     return modules.forgeShell.open(options);
   }
-  const homeAndChat = (activeTab === "home" && tabId === "chat") || (activeTab === "chat" && tabId === "home");
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (isPhoneShell() || !homeAndChat || !document.startViewTransition || reduced
-      || document.documentElement.dataset.halftone !== "on") {
-    // Every other tab change cross-fades (below). Home and Chat keep their own halftone grow above.
-    if (!isPhoneShell() && activeTab && tabId !== activeTab && document.startViewTransition) return fadeSwitch(tabId, options);
-    return performSwitch(tabId, options);
-  }
-  let landed;
-  const ready = new Promise((resolve) => { landed = resolve; });
-  const root = document.documentElement;
-  root.classList.add("tab-transition");
-  return new Promise((resolve) => {
-    const transition = document.startViewTransition(() => {
-      const run = performSwitch(tabId, { ...options, transitionReady: landed });
-      run.then(resolve, resolve);
-      // Not `run`: a view can finish rendering before its halftone is drawn.
-      return Promise.race([ready, new Promise((r) => setTimeout(r, 800))]);
-    });
-    // A transition is skipped when another starts (a second click mid-way);
-    // the switch itself still happens, so that's not an error.
-    transition.ready.catch(() => {});
-    transition.finished.finally(() => root.classList.remove("tab-transition"));
-  });
+  // Every tab change cross-fades (below); the phone shell changes tabs without it.
+  if (!isPhoneShell() && activeTab && tabId !== activeTab && document.startViewTransition) return fadeSwitch(tabId, options);
+  return performSwitch(tabId, options);
 }
 
 // Tab change (2026-11-17, the mock's "tab change" curve): the old tab fades out and settles to .985 while the new
@@ -246,7 +221,9 @@ async function performSwitch(tabId, options = {}) {
 
   activeTab = tabId;
   activeAgentId = tabId === 'botsShell' ? (options.agentId || null) : null;
-  document.documentElement.dataset.view = tabId;
+  // Home is the chat view's start screen: its styles and selectors are the chat view's.
+  const viewId = tabId === 'home' ? 'chat' : tabId;
+  document.documentElement.dataset.view = viewId;
   const titlebarTab = document.getElementById("titlebar-tab");
   if (titlebarTab) titlebarTab.textContent = TAB_LABELS[tabId] || NAV.find((item) => item.id === tabId)?.label || document.querySelector(`.nav-item[data-tab="${tabId}"]`)?.textContent?.trim() || "";
   document.querySelectorAll(".nav-item").forEach((item) => {
@@ -260,7 +237,7 @@ async function performSwitch(tabId, options = {}) {
   const nextView = document.createElement("div");
   nextView.id = "view-content";
   nextView.className = "view active";
-  nextView.dataset.view = tabId;
+  nextView.dataset.view = viewId;
   // Installed views share a host-level design contract regardless of their ID.
   if (customViewUrls[tabId]) {
     nextView.dataset.customTab = 'true';

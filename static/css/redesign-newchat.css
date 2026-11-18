@@ -1,0 +1,237 @@
+/* The New chat cards (2026-11-17): "At a glance", the card board under the composer, the Customize drawer and
+   the leave animation. Every rule is scoped under .kairos-redesign and built from the --rd-* tokens
+   (redesign.css), so Night, Parchment and Color all follow; no raw colors here. Replaces Home's dashboard
+   styles (Home is now this screen). Drawn by static/js/homeCards.js.
+
+   The board is a six-track grid so any row can be split evenly: each card sets --s1, --s2 and --s3 (its span in
+   sixths on a 1, 2 or 3 column board) from the packer in homeCardsModel.js, and the board's own width picks
+   which one applies (container queries). Every row is therefore filled edge to edge, and the cards of a row
+   stretch to one height. */
+
+/* -- The host: under the composer ------------------------------------------------ */
+.kairos-redesign .nc-host { width: min(100%, 1120px); margin: 40px auto 0; padding-inline: 20px; box-sizing: border-box; }
+.kairos-redesign .nc-host[hidden], .kairos-redesign .nc-cards[hidden] { display: none; }
+.kairos-redesign .nc-cards.is-empty .nc-bar-row { margin-bottom: 0; }
+.kairos-redesign .nc-cards[data-count="0"] .nc-board { display: none; }
+.kairos-redesign .nc-bar-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.kairos-redesign .nc-bar-actions { display: inline-flex; align-items: center; gap: 8px; }
+.kairos-redesign .nc-eyebrow { font: 500 var(--rd-label-size) var(--rd-font-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--rd-ink-dim); }
+.kairos-redesign .nc-customize, .kairos-redesign .nc-done {
+  min-height: 34px; padding: 0 16px; border-radius: var(--rd-radius-pill); font: 500 13px var(--rd-font-ui); cursor: pointer;
+  border: 1px solid var(--rd-line-strong); background: transparent; color: var(--rd-ink-dim);
+}
+.kairos-redesign .nc-customize:hover { color: var(--rd-ink); background: var(--rd-surface-2); }
+.kairos-redesign .nc-done { border: 0; background: var(--rd-gold-fill); color: var(--rd-on-gold); font-weight: 600; }
+.kairos-redesign .nc-done[hidden] { display: none; }
+.kairos-redesign :is(.nc-customize, .nc-done, .nc-link, .nc-pill, .nc-day, .nc-row, .nc-next-row, .nc-recent-row, .nc-tile, .nc-vault-top, .nc-remove, .nc-move, .nc-drawer-close):focus-visible {
+  outline: 2px solid var(--rd-focus); outline-offset: 2px;
+}
+
+/* New chat, with cards: the greeting, the composer and the board are one column from the top. Without a board
+   (every card off, nothing to show) the screen keeps its centered composer. */
+@media (min-width: 769px) {
+  .kairos-redesign[data-view=chat] #chat-main.is-empty { overflow-y: auto; overflow-x: hidden; }
+  .kairos-redesign[data-view=chat] #chat-main.is-empty .rd-chat-idle-layout.has-board { margin-block: clamp(16px, 7vh, 64px) auto; padding-bottom: 36px; flex: none; }
+  .kairos-redesign[data-view=chat] #chat-main.is-empty .rd-chat-idle-layout.has-board .rd-chat-idle { position: static; margin: 0 auto 4px; padding: 0 24px 6px; }
+  .kairos-redesign[data-view=chat] #chat-main.is-empty .rd-chat-idle-layout.has-board .chat-composer-dock { margin-block: 22px 0; }
+}
+/* The greeting over a board: italic display, no mascot or sub line (also on the copy that drops away). */
+.kairos-redesign .rd-chat-idle-layout.has-board .rd-chat-idle .rd-empty-mascot, .kairos-redesign .rd-chat-idle-layout.has-board .rd-chat-idle p { display: none; }
+.kairos-redesign .rd-chat-idle-layout.has-board .rd-chat-idle h2 { margin: 0; font: italic 500 40px/1.15 var(--rd-font-title); color: var(--rd-ink); }
+.kairos-redesign .rd-chat-idle-layout.has-board .rd-chat-idle { text-align: center; padding: 0 24px 6px; }
+/* While Customize is open the page makes room beside the drawer, so no card hides under it. */
+@media (min-width: 1000px) {
+  .kairos-redesign.nc-customizing[data-view=chat] #chat-main { padding-right: 400px; transition: padding var(--rd-dur-spring-sheet) var(--rd-spring-sheet); }
+}
+/* A phone's chat has no board: its launch page draws one under its own composer. */
+@media (max-width: 768px) { .kairos-redesign[data-view=chat] .nc-host { display: none; } }
+
+/* -- The board ------------------------------------------------------------------ */
+.kairos-redesign .nc-board { container-type: inline-size; container-name: nc-board; }
+.kairos-redesign .nc-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 18px; align-items: stretch; }
+.kairos-redesign .nc-grid > * { grid-column: span var(--s1, 6); min-width: 0; }
+@container nc-board (min-width: 500px) { .kairos-redesign .nc-grid > * { grid-column: span var(--s2, 3); } }
+@container nc-board (min-width: 760px) { .kairos-redesign .nc-grid > * { grid-column: span var(--s3, 2); } }
+
+.kairos-redesign .nc-card {
+  position: relative; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; padding: 18px;
+  border: 1px solid var(--rd-line); border-radius: 24px; background: var(--rd-surface-solid); color: var(--rd-ink); box-shadow: var(--rd-shadow);
+  font-family: var(--rd-font-ui);
+}
+.kairos-redesign .nc-card-raised { border-color: var(--rd-line-strong); border-radius: 26px; padding: 16px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--rd-surface-2) 70%, var(--rd-surface-solid)), var(--rd-surface-solid)); }
+.kairos-redesign .nc-card-tab { border-style: dashed; border-color: color-mix(in srgb, var(--rd-gold) 50%, transparent); }
+.kairos-redesign .nc-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.kairos-redesign .nc-title { margin: 0; font: 600 15px var(--rd-font-ui); color: var(--rd-ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kairos-redesign .nc-title-display { font: 600 26px/1.1 var(--rd-font-title); }
+.kairos-redesign .nc-title-large { font-size: 34px; font-weight: 500; }
+.kairos-redesign .nc-badge { margin-left: auto; font-size: 12px; color: var(--rd-ink-dim); white-space: nowrap; }
+.kairos-redesign .nc-link { margin-left: auto; padding: 0; min-height: 0; border: 0; background: none; font: 500 12.5px var(--rd-font-ui); color: var(--accent); cursor: pointer; white-space: nowrap; }
+.kairos-redesign .nc-badge + .nc-link { margin-left: 8px; }
+.kairos-redesign .nc-link:hover { text-decoration: underline; }
+.kairos-redesign .nc-note { margin: 0; font-size: 13px; color: var(--rd-ink-dim); }
+.kairos-redesign .nc-caption { font-size: 13px; color: var(--rd-ink-dim); }
+.kairos-redesign .nc-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--rd-ink); font-size: 13.5px; }
+.kairos-redesign .nc-card .skeleton-line { height: 14px; border-radius: 7px; }
+
+/* Shared dots and tones */
+.kairos-redesign .nc-dot { display: inline-block; width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--rd-ink-faint); }
+.kairos-redesign .nc-dot-hour, .kairos-redesign .nc-dot-blue, .kairos-redesign .nc-dot-state-running { background: var(--rd-working); }
+.kairos-redesign .nc-dot-week, .kairos-redesign .nc-dot-gold { background: var(--rd-gold); }
+.kairos-redesign .nc-dot-green, .kairos-redesign .nc-dot-state-ok { background: var(--success); }
+.kairos-redesign .nc-dot-state-failed { background: var(--danger); }
+.kairos-redesign .nc-dot-state-next { background: var(--rd-ink-faint); }
+.kairos-redesign .nc-tone-warn { color: var(--warn); }
+.kairos-redesign .nc-tone-danger { color: var(--danger); }
+.kairos-redesign .nc-tone-ok { color: var(--success); }
+
+/* Model usage: two rings, outer weekly (gold), inner 5-hour (the working blue) */
+.kairos-redesign .nc-usage { display: flex; flex-direction: column; }
+.kairos-redesign .nc-usage-row { display: flex; align-items: center; gap: 16px; padding-block: 12px; }
+.kairos-redesign .nc-usage-row:first-child { padding-top: 0; }
+.kairos-redesign .nc-usage-row:last-child { padding-bottom: 0; }
+.kairos-redesign .nc-usage-row + .nc-usage-row { border-top: 1px solid var(--rd-line); }
+.kairos-redesign .nc-ring-box { position: relative; flex: none; width: 76px; height: 76px; }
+.kairos-redesign .nc-ring { display: block; }
+.kairos-redesign .nc-ring circle { fill: none; stroke-width: 7; }
+.kairos-redesign .nc-ring circle[stroke-dasharray] { stroke-linecap: round; }
+.kairos-redesign .nc-ring-track { stroke: var(--rd-line); }
+.kairos-redesign .nc-ring-week { stroke: var(--rd-gold); }
+.kairos-redesign .nc-ring-hour { stroke: var(--rd-working); }
+.kairos-redesign .nc-ring-logo { position: absolute; inset: 0; display: grid; place-items: center; color: var(--rd-ink); }
+.kairos-redesign .nc-usage-text { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.kairos-redesign .nc-usage-name { font: 600 15px var(--rd-font-ui); }
+.kairos-redesign .nc-line { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--rd-ink-dim); }
+.kairos-redesign .nc-line-note { white-space: normal; }
+
+/* Calendar: the month, Sunday first */
+.kairos-redesign .nc-weekdays, .kairos-redesign .nc-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); text-align: center; }
+.kairos-redesign .nc-weekdays { font-size: 11px; color: var(--rd-ink-faint); margin-bottom: -8px; }
+.kairos-redesign .nc-month { row-gap: 2px; }
+.kairos-redesign .nc-day { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 38px; padding: 0; border: 0; border-radius: 12px; background: none; color: var(--rd-ink); font: 13.5px var(--rd-font-ui); cursor: pointer; }
+.kairos-redesign .nc-day-blank { cursor: default; }
+.kairos-redesign button.nc-day:hover .nc-day-num { background: var(--rd-surface-2); }
+.kairos-redesign .nc-day-num { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; }
+.kairos-redesign .nc-day.is-today .nc-day-num { background: var(--rd-gold-fill); color: var(--rd-on-gold); font-weight: 600; }
+.kairos-redesign .nc-dots { display: flex; align-items: center; gap: 2px; height: 5px; }
+.kairos-redesign .nc-dots .nc-dot { width: 4px; height: 4px; }
+.kairos-redesign .nc-more { font: 500 9px var(--rd-font-ui); color: var(--rd-ink-faint); }
+.kairos-redesign .nc-next { display: flex; flex-direction: column; gap: 2px; padding-top: 8px; border-top: 1px solid var(--rd-line); margin-top: auto; }
+.kairos-redesign .nc-next-row { display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 4px 6px; border: 0; border-radius: 10px; background: none; color: var(--rd-ink); font: 13px var(--rd-font-ui); text-align: left; cursor: pointer; }
+.kairos-redesign .nc-next-row:hover { background: var(--rd-surface-2); }
+.kairos-redesign .nc-when { flex: none; min-width: 64px; color: var(--rd-ink-dim); }
+.kairos-redesign .nc-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Vault */
+.kairos-redesign .nc-vault-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; width: 100%; padding: 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
+.kairos-redesign .nc-vault-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kairos-redesign .nc-vault-count { font-size: 14px; color: var(--rd-ink-dim); }
+.kairos-redesign .nc-map { flex: none; }
+.kairos-redesign .nc-map-lines { stroke: var(--rd-line-strong); stroke-width: 1; fill: none; }
+.kairos-redesign .nc-map-dot { fill: var(--rd-ink-dim); }
+.kairos-redesign .nc-map-dot-0 { fill: var(--rd-ink); }
+.kairos-redesign .nc-map-dot-1 { fill: var(--rd-gold); }
+.kairos-redesign .nc-map-dot-2 { fill: var(--rd-working); }
+.kairos-redesign .nc-pills { display: flex; gap: 8px; }
+.kairos-redesign .nc-pill { min-height: 34px; padding: 0 14px; border: 0; border-radius: var(--rd-radius-pill); font: 500 13px var(--rd-font-ui); cursor: pointer; }
+.kairos-redesign .nc-pill-primary { background: var(--rd-gold-fill); color: var(--rd-on-gold); font-weight: 600; }
+.kairos-redesign .nc-pill-soft { background: var(--rd-surface-2); color: var(--rd-ink); }
+.kairos-redesign .nc-pill-soft:hover { background: color-mix(in srgb, var(--rd-ink) 10%, var(--rd-surface-2)); }
+.kairos-redesign .nc-recent { display: flex; flex-direction: column; gap: 2px; padding-top: 8px; border-top: 1px solid var(--rd-line); margin-top: auto; }
+.kairos-redesign .nc-recent .nc-eyebrow { font-size: 11px; padding: 4px 6px; }
+.kairos-redesign .nc-recent-row { padding: 5px 6px; border: 0; border-radius: 10px; background: none; color: var(--rd-ink); font: 13.5px var(--rd-font-ui); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kairos-redesign .nc-recent-row:hover { background: var(--rd-surface-2); }
+
+/* Notes, Mail, Automations, a tab's list: a figure and rows */
+.kairos-redesign .nc-figure-line { display: flex; align-items: baseline; gap: 8px; }
+.kairos-redesign .nc-figure { font: 600 44px/1 var(--rd-font-title); }
+.kairos-redesign .nc-rows { display: flex; flex-direction: column; gap: 2px; margin-top: auto; }
+.kairos-redesign .nc-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px; border: 0; border-radius: 10px; background: none; color: var(--rd-ink); font: 13.5px var(--rd-font-ui); text-align: left; cursor: pointer; }
+.kairos-redesign .nc-row:hover { background: var(--rd-surface-2); }
+.kairos-redesign .nc-row-split { justify-content: space-between; }
+.kairos-redesign .nc-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; flex-direction: column; }
+.kairos-redesign .nc-row-text small { font-size: 12px; color: var(--rd-ink-dim); overflow: hidden; text-overflow: ellipsis; }
+.kairos-redesign .nc-row-meta { flex: none; font-size: 12px; color: var(--rd-ink-dim); }
+.kairos-redesign .nc-state-running { color: var(--rd-working); }
+.kairos-redesign .nc-state-failed { color: var(--danger); }
+.kairos-redesign .nc-box { flex: none; width: 14px; height: 14px; border: 1.5px solid var(--rd-ink-faint); border-radius: 4px; }
+.kairos-redesign .nc-box-danger { border-color: var(--danger); }
+.kairos-redesign .nc-box-warn { border-color: var(--rd-gold); }
+.kairos-redesign .nc-chip { flex: none; font-size: 11px; padding: 2px 8px; border-radius: var(--rd-radius-pill); border: 1px solid currentColor; color: var(--rd-ink-dim); }
+.kairos-redesign .nc-chip.nc-tone-warn { color: var(--warn); } .kairos-redesign .nc-chip.nc-tone-danger { color: var(--danger); } .kairos-redesign .nc-chip.nc-tone-ok { color: var(--success); }
+.kairos-redesign .nc-file-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.kairos-redesign .nc-file-tile { display: flex; align-items: flex-end; aspect-ratio: 3 / 4; padding: 8px; border-radius: 10px; background: var(--rd-surface-2); font-size: 11px; color: var(--rd-ink-dim); }
+.kairos-redesign .nc-bar { height: 6px; border-radius: 3px; background: var(--rd-line); overflow: hidden; }
+.kairos-redesign .nc-bar span { display: block; height: 100%; background: var(--rd-gold); }
+.kairos-redesign .nc-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; text-align: center; }
+.kairos-redesign .nc-fig-value { display: block; font: 600 30px/1.1 var(--rd-font-title); }
+.kairos-redesign .nc-fig-label { display: block; font-size: 11.5px; color: var(--rd-ink-dim); }
+.kairos-redesign .nc-fig.nc-tone-ok .nc-fig-value, .kairos-redesign .nc-fig.nc-tone-warn .nc-fig-value { color: var(--rd-gold); }
+.kairos-redesign .nc-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.kairos-redesign .nc-tile { display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; aspect-ratio: 3 / 4; max-height: 168px; padding: 8px; border: 0; border-radius: 12px; font: 11.5px var(--rd-font-ui); color: var(--rd-ink); text-align: left; cursor: pointer;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--rd-gold) 22%, var(--rd-surface-2)), var(--rd-surface-2)); }
+.kairos-redesign .nc-tile-1 { background: linear-gradient(180deg, color-mix(in srgb, var(--rd-working) 20%, var(--rd-surface-2)), var(--rd-surface-2)); }
+.kairos-redesign .nc-tile-2 { background: var(--rd-surface-2); }
+.kairos-redesign .nc-tile-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kairos-redesign .nc-tile-badge { color: var(--rd-ink-dim); }
+
+/* -- Edit mode and the drop slot ------------------------------------------------ */
+.kairos-redesign .nc-grid.is-editing > .nc-card { border-color: var(--rd-line-strong); cursor: grab; }
+.kairos-redesign .nc-grid.is-editing > .nc-card.is-dragging { opacity: .45; }
+.kairos-redesign .nc-remove { position: absolute; top: -10px; left: -10px; width: 26px; height: 26px; padding: 0; border: 1px solid var(--rd-line-strong); border-radius: 50%; background: var(--rd-surface-2); color: var(--rd-ink); font-size: 16px; line-height: 1; cursor: pointer; }
+.kairos-redesign .nc-slot { min-height: 160px; align-items: center; justify-content: center; border: 2px dashed var(--rd-gold); background: color-mix(in srgb, var(--rd-gold) 8%, transparent); box-shadow: none; font-size: 13px; color: var(--accent); }
+
+/* -- The Customize drawer ------------------------------------------------------- */
+.kairos-redesign .nc-drawer {
+  position: fixed; z-index: 60; top: 12px; right: 12px; bottom: 12px; width: min(384px, calc(100vw - 24px)); box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; padding: 22px 18px;
+  border: 1px solid var(--rd-line-strong); border-radius: 28px; background: color-mix(in srgb, var(--rd-surface-solid) 94%, transparent); box-shadow: var(--rd-elev-panel);
+  backdrop-filter: var(--rd-glass-blur); -webkit-backdrop-filter: var(--rd-glass-blur); color: var(--rd-ink); font-family: var(--rd-font-ui);
+  animation: nc-drawer-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) backwards;
+}
+.kairos-redesign .nc-drawer-head { display: flex; align-items: center; justify-content: space-between; }
+.kairos-redesign .nc-drawer-head h2 { margin: 0; font: 600 30px/1.1 var(--rd-font-title); }
+.kairos-redesign .nc-drawer-close { width: 34px; height: 34px; border: 0; border-radius: 50%; background: var(--rd-surface-2); color: var(--rd-ink); font-size: 20px; cursor: pointer; }
+.kairos-redesign .nc-drawer-hint { margin: 0; font-size: 13px; color: var(--rd-ink-dim); }
+.kairos-redesign .nc-drawer-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding-right: 2px; }
+.kairos-redesign .nc-drawer-group { display: flex; flex-direction: column; gap: 4px; }
+.kairos-redesign .nc-drawer-group h3 { margin: 0; padding: 6px 4px; font: 500 11px var(--rd-font-ui); letter-spacing: .14em; text-transform: uppercase; color: var(--rd-ink-dim); }
+.kairos-redesign .nc-drawer-item { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 10px; border: 1px solid transparent; border-radius: 14px; background: var(--rd-surface-2); }
+.kairos-redesign .nc-drawer-item.is-dragging { opacity: .5; }
+.kairos-redesign .nc-drawer-item.is-over { border-color: var(--rd-gold); }
+.kairos-redesign .nc-grip { color: var(--rd-ink-faint); font-size: 14px; letter-spacing: -2px; cursor: grab; user-select: none; }
+.kairos-redesign .nc-drawer-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.kairos-redesign .nc-drawer-name > span { font-size: 14px; }
+.kairos-redesign .nc-drawer-name small { font-size: 11.5px; color: var(--rd-ink-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kairos-redesign .nc-move { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--rd-ink-dim); font-size: 14px; cursor: pointer; }
+.kairos-redesign .nc-move:hover:not(:disabled) { background: var(--rd-surface-solid); color: var(--rd-ink); }
+.kairos-redesign .nc-move:disabled { opacity: .3; cursor: default; }
+.kairos-redesign .nc-switch { appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 40px; height: 22px; margin: 0; border-radius: 11px; background: var(--rd-line-strong); cursor: pointer; transition: background var(--rd-dur-fade) var(--rd-ease); }
+.kairos-redesign .nc-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--rd-surface-solid); box-shadow: 0 1px 2px rgba(var(--shade-rgb), .3); transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
+.kairos-redesign .nc-switch:checked { background: var(--rd-gold); }
+.kairos-redesign .nc-switch:checked::after { transform: translateX(18px); }
+.kairos-redesign .nc-switch:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+@keyframes nc-drawer-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
+@media (max-width: 768px) { .kairos-redesign .nc-drawer { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 82vh; } }
+
+/* -- Leaving: the first message was sent ---------------------------------------- */
+/* A copy of the board and the greeting sits where they were and drops away, 45 ms apart, on the sheet spring
+   (redesign-motion.css): down 56px, to .96, blurred and faded. The real board hides at once, so the chat and the
+   stream never wait. Reduced motion: a plain fade. */
+.kairos-redesign .nc-leaving { position: fixed; inset: 0; z-index: 30; pointer-events: none; }
+.kairos-redesign .nc-leave-board .nc-customize, .kairos-redesign .nc-leave-board .nc-remove { visibility: hidden; }
+.kairos-redesign .nc-leave-board :is(.nc-bar-row, .nc-card) {
+  animation: nc-drop var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both, nc-fade 320ms ease both;
+  animation-delay: calc(var(--i, 0) * var(--rd-stagger)); will-change: transform, opacity, filter;
+}
+.kairos-redesign .nc-leave-greeting { animation: nc-lift var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both, nc-fade 260ms ease both; }
+@keyframes nc-drop { to { transform: translateY(56px) scale(.96); filter: blur(4px); } }
+@keyframes nc-lift { to { transform: translateY(-24px); } }
+@keyframes nc-fade { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .kairos-redesign .nc-leave-board :is(.nc-bar-row, .nc-card), .kairos-redesign .nc-leave-greeting { animation: nc-fade 120ms ease both; animation-delay: 0ms; }
+  .kairos-redesign .nc-drawer { animation: nc-fade-in 120ms ease backwards; }
+}
+@keyframes nc-fade-in { from { opacity: 0; } }
+
+/* -- The phone: one column, below the launch composer ---------------------------- */
+.kairos-redesign .ms-launch .nc-cards { width: 100%; margin-top: 20px; padding-bottom: 24px; }

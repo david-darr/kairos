@@ -1,10 +1,14 @@
-"""Small, plain-text summaries supplied by approved tabs, drawn by Home."""
+"""Small, plain-text summaries supplied by approved tabs, drawn by the New chat cards.
+
+A tab never supplies markup: it returns data in one of five kinds (stat, progress, list, figures,
+tiles) and the app draws it in its own look. Everything here is plain text with length limits."""
 import math
 import re
 import unicodedata
 from html.parser import HTMLParser
 
 CARD_ID = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+TONES = ("default", "warn", "danger", "ok")
 
 
 class _Text(HTMLParser):
@@ -88,9 +92,48 @@ def validate_card(raw):
             card["rows"].append(row)
         if "empty_text" in raw:
             card["empty_text"] = _text(raw["empty_text"], 80)
+    elif kind == "figures":
+        figures = raw.get("figures")
+        if not isinstance(figures, list) or not 1 <= len(figures) <= 4:
+            raise ValueError("figures")
+        card["figures"] = []
+        for raw_figure in figures:
+            if not isinstance(raw_figure, dict):
+                raise ValueError("figures")
+            value = raw_figure.get("value")
+            figure = {"value": _text(value, 12, required=True) if isinstance(value, str) else _number(value),
+                      "label": _text(raw_figure.get("label"), 24, required=True)}
+            if "tone" in raw_figure:
+                if raw_figure["tone"] not in TONES:
+                    raise ValueError("tone")
+                figure["tone"] = raw_figure["tone"]
+            card["figures"].append(figure)
+    elif kind == "tiles":
+        tiles = raw.get("tiles")
+        if not isinstance(tiles, list) or len(tiles) > 4:
+            raise ValueError("tiles")
+        card["tiles"] = []
+        for raw_tile in tiles:
+            if not isinstance(raw_tile, dict):
+                raise ValueError("tiles")
+            tile = {"title": _text(raw_tile.get("title"), 24, required=True)}
+            if "badge" in raw_tile:
+                tile["badge"] = _text(raw_tile["badge"], 16)
+            if "tone" in raw_tile:
+                if raw_tile["tone"] not in TONES:
+                    raise ValueError("tone")
+                tile["tone"] = raw_tile["tone"]
+            card["tiles"].append(tile)
+        if "empty_text" in raw:
+            card["empty_text"] = _text(raw["empty_text"], 80)
     else:
         raise ValueError("kind")
-    if kind in ("stat", "progress") and "detail" in raw:
+    # How wide the card wants to be on the board: s is one column, m is two.
+    if "size" in raw:
+        if raw["size"] not in ("s", "m"):
+            raise ValueError("size")
+        card["size"] = raw["size"]
+    if kind in ("stat", "progress", "figures", "tiles") and "detail" in raw:
         card["detail"] = _text(raw["detail"], 80)
     # Optional count of items due today, for Home's chip row (2026-11-17).
     if kind == "stat" and "due_today" in raw:
@@ -119,6 +162,8 @@ def validate_cards(result, entry, logger):
             continue
         meta = entry["_metadata"]
         card.update(id=f"tab:{entry['slug']}:{card['id']}", slug=entry["slug"],
-                    tab_name=plain_text(meta["name"]), tab_icon=meta.get("icon_svg", ""))
+                    tab_name=plain_text(meta["name"]), tab_icon=meta.get("icon_svg", ""),
+                    # A tab Kairos ships (Customize's "Kairos tabs") or one the person built ("Your tabs").
+                    shipped=entry.get("kind") == "prebuilt")
         cards.append(card)
     return cards

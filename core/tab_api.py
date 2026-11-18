@@ -534,6 +534,25 @@ def video_design_source(design_id, user):
                              if p.is_file() and video_store.ASSET.fullmatch("assets/" + p.name))}
 
 
+def video_projects(user):
+    """This person's visible videos, newest first: id, title, beat count and when each was last saved.
+    Read only and cheap (project files only), for a tab's Home card."""
+    from core import video_store
+    return [{"id": p["id"], "title": p.get("title", ""), "beats": len(p.get("beats") or []), "updated": p.get("updated")}
+            for p in video_store.list_for_user(user, is_admin(user))]
+
+
+def video_render_jobs(user):
+    """The renders still in progress for this person's videos (not ready, paused or failed): video id and status."""
+    from core import video_render, video_store
+    out = []
+    for p in video_store.list_for_user(user, is_admin(user)):
+        for job in video_render.jobs_for(p["id"]):
+            if job.get("status") not in ("ready", "paused") and not str(job.get("status", "")).startswith("failed:"):
+                out.append({"video_id": p["id"], "status": job["status"]})
+    return out
+
+
 def video_resources(video_id, user):
     from core import video_render, video_store
     video_store.require_user_access(video_id, user, is_admin(user))

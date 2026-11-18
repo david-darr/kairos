@@ -32,7 +32,7 @@ const BRIEFS = {
   automation: { skill: "build-automation", request: "Create a Kairos automation that can run unattended.", fields: [
     ["What should it do?", "Describe the inputs and expected output", true],
     ["How often or when?", "For example, every day at 06:00 local time", true],
-    ["Where should it deliver?", "Tasks tab only, or a configured channel", true],
+    ["Where should it deliver?", "Automations tab only, or a configured channel", true],
   ] },
 };
 

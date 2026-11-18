@@ -19,7 +19,7 @@ import { runHistory, outcomeLabel, formatDuration, runTime, deliveryState } from
 // subset (core/builtin_tasks.py) with a one-click Enable/Disable instead of
 // filling out the custom name/prompt/schedule form by hand.
 
-// The Schedule form's unsent draft, kept while Kairos stays open so leaving Tasks
+// The Schedule form's unsent draft, kept while Kairos stays open so leaving Automations
 // and coming back doesn't lose it (2026-11-05, found by g6-checks.cjs). Cleared
 // once the task is scheduled. Not saved to disk: it is a draft, not a setting.
 // readDraft reads the last form's fields (they stay readable once the view is gone).
@@ -35,7 +35,7 @@ export async function render(container) {
 
   const header = el("div", { class: "view-header" }, [
     el("div", {}, [
-      el("h2", { text: "Tasks" }),
+      el("h2", { text: "Automations" }),
       el("div", { class: "sub", text: "Give recurring work a rhythm. Schedule it once, keep moving." }),
     ]),
   ]);
@@ -62,7 +62,7 @@ export async function render(container) {
   const dailyInput = el("input", { type: "time", value: "06:00" });
   const channels = await api("/api/channels");
   const channelSelect = customSelect({ style: "font-size:12.5px;" }, [
-    el("option", { value: "", text: "Tasks tab only" }),
+    el("option", { value: "", text: "Automations tab only" }),
     ...channels.map((c) => el("option", { value: c.id, text: `${c.label}${c.configured ? "" : " (not configured)"}` })),
   ]);
   const models = await api("/api/models").catch(() => []);
@@ -198,7 +198,7 @@ async function refreshBuiltins(card) {
   const grid = el("div", { class: "automation-grid rd-stagger" });
   for (const b of builtins.sort((a, b) => Number(Boolean(b.enabled)) - Number(Boolean(a.enabled)))) {
     const channelSelect = customSelect({ style: "font-size:11px;", disabled: b.enabled }, [
-      el("option", { value: "", text: "Tasks tab only" }),
+      el("option", { value: "", text: "Automations tab only" }),
       ...channels.map((c) => el("option", { value: c.id, text: c.label })),
       missingChannel(channels, b.deliver_to_channel),
     ]);
@@ -327,7 +327,7 @@ async function refresh(list) {
     // Delivery target (David's ask 2026-08-31: task output sent to a
     // Settings > Channels destination instead of only sitting here).
     const deliverySelect = customSelect({ style: "font-size:11.5px;" }, [
-      el("option", { value: "", text: "Tasks tab only" }),
+      el("option", { value: "", text: "Automations tab only" }),
       ...channels.map((c) => el("option", { value: c.id, text: `${c.label}${c.configured ? "" : " (not configured)"}` })),
       missingChannel(channels, task.deliver_to_channel),
     ]);

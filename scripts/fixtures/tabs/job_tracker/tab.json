@@ -1,0 +1,12 @@
+{
+  "slug": "job_tracker",
+  "name": "Job Tracker",
+  "version": "1.0.0",
+  "description": "Track applications, interviews and offers.",
+  "api": 1,
+  "hooks": ["home_cards"],
+  "icon_svg": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"7\" width=\"18\" height=\"13\" rx=\"2\"/><path d=\"M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2\"/></svg>",
+  "blurb": "Keep every application in one place.",
+  "detail": "Add roles as you apply and move them to interviews and offers.",
+  "reads": "Reads only the roles you add here"
+}

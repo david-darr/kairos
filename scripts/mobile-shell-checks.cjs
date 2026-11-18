@@ -251,13 +251,13 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, ov
   assert.deepEqual(await js("[...document.querySelectorAll('.ms-tab-group .ms-group-label')].map(n => n.textContent)"), ['Workspace', 'Intelligence'], 'Sheet has the saved sidebar groups (the top group is all in the sidebar)');
   await js("document.querySelector('.ms-tab-sheet').click()"); await delay(350);
   await js("document.querySelector('.ms-drawer-row[data-drawer=home]').click()"); await delay(450);
-  // Mobile v2 HomeFull/HomeClear puts Customize below the page content.
-  assert.equal(await js("!!document.querySelector('.hm-week') && !document.querySelector('.dashboard-hero, .ms-shell') && document.querySelector('.hm-phone-customize').getClientRects().length > 0"), true, 'Home in the sidebar opens dashboard and Customize');
-  await js("document.querySelector('.hm-phone-customize').click()");
-  await waitFor("!!document.querySelector('.hm-sheet[aria-label=\"Customize Home\"] .hm-sheet-row')");
-  await js("document.querySelector('.hm-sheet-top button').click()");
-  await waitFor("!document.querySelector('.hm-sheet-root')");
-  assert.ok(await js("document.activeElement === document.querySelector('.hm-phone-customize')"), 'Customize returns focus to the phone opener');
+  // Home is the Chats launch page, with the cards (and Customize) below the composer.
+  assert.equal(await js("!!document.querySelector('.ms-shell') && !!document.querySelector('.nc-cards') && document.querySelector('.nc-customize').getClientRects().length > 0"), true, 'Home is the launch page with its cards and Customize');
+  await js("document.querySelector('.nc-customize').click()");
+  await waitFor("!!document.querySelector('.nc-drawer')");
+  await js("document.querySelector('.nc-done').click()");
+  await waitFor("!document.querySelector('.nc-drawer')");
+  assert.ok(await js("document.activeElement === document.querySelector('.nc-customize')"), 'Customize returns focus to its opener');
   await home();
   // Tiles navigate
   await js("document.querySelector('.ms-drawer-row[data-drawer=more]').click()"); await waitFor("document.querySelector('dialog.ms-tab-sheet[open]')"); await delay(350);
@@ -411,8 +411,8 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, ov
   for (const [w, h, phone] of [[768, 1024, true], [769, 1024, false], [1440, 900, false]]) {
     await resize(w, h);
     await navigate('home'); await delay(500);
-    assert.equal(await js("(() => { const s = document.querySelector('.ms-shell'); return !!s && !s.hidden && s.getClientRects().length > 0; })()"), false, `${w}px Home keeps the dashboard`);
-    assert.equal(await js("document.querySelector('.hm-heading, .dashboard-header').getClientRects().length > 0"), true, `${w}px shows the dashboard overview`);
+    assert.equal(await js("(() => { const s = document.querySelector('.ms-shell'); return !!s && !s.hidden && s.getClientRects().length > 0; })()"), phone, `${w}px: Home is the Chats launch page on a phone and the New chat screen on a desktop`);
+    assert.equal(await js("!!document.querySelector('.nc-cards')"), true, `${w}px shows the cards`);
     if (!phone) assert.equal(await js("[...document.querySelectorAll('.ms-activity, .ms-tab-sheet[open], .ms-drawer, .ms-menu-btn')].every(n => n.hidden || !n.getClientRects().length)"), true, 'No phone chrome (sidebar and menu button included) on desktop');
   }
   await resize(1440, 900);

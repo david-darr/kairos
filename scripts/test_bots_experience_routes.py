@@ -147,7 +147,7 @@ class BotsRoutesTests(unittest.TestCase):
         self.assertNotIn("id: 'agents'", sidebar)
         self.assertIn("id: 'bots'", sidebar)
         self.assertIn("new Set(['home', 'chat'])", (JS / "mobileTabSheet.js").read_text(encoding="utf-8"))
-        self.assertNotIn("Agents", (JS / "redesignHome.js").read_text(encoding="utf-8").split("const DEFAULT_ORDER")[0])
+        self.assertNotIn("Agents", (JS / "views" / "home.js").read_text(encoding="utf-8"))
 
     def test_the_old_agents_view_is_only_a_redirect(self):
         source = (JS / "views" / "agents.js").read_text(encoding="utf-8")
