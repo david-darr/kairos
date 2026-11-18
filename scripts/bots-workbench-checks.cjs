@@ -15,7 +15,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
   const refresh = () => js(`import('/static/js/botsWorkbenchHost.js').then(async m => { const h=await m.openWorkbench(${q(botId)},{threadId:${q(sid)},tab:'computer'}); await h.refresh(); })`);
   try {
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     botId = (await call('/api/agents', 'POST', { name: `Workbench ${Math.random().toString(36).slice(2, 9)}` })).body.id;
     assert.ok(botId, 'created a unique bot');
     sid = (await call(`/api/agents/${botId}/threads`, 'POST', { title: 'Workbench checks' })).body.id;

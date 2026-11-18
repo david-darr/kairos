@@ -91,13 +91,13 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   assert.equal(await js("document.querySelector('#app-switcher .rd-brand-name').textContent"), 'FORGE'); assert.equal(await js("!!document.querySelector('#app-switcher .k-mark-forge')"), true, 'Forge shows its own mark');
   await capture('shell-forge-night');
   await js(shell.pickApp('kairos'));
-  await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
+  await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");
   await js(shell.enterBots);
   await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
   assert.equal(await js("document.querySelector('#app-switcher .rd-brand-name').textContent"), 'KAIROS', 'in Bots the logo shows KAIROS');
   assert.deepEqual((await js(shell.menuApps)).filter(r => r.checked).map(r => r.mode), ['kairos']);
   await js(shell.pickApp('kairos'));
-  await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
+  await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");
   await delay(500);
 
   // -- Home, New chat, Chat history: one capsule that slides on the snappy spring ---------------------------------------
@@ -156,7 +156,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
   assert.equal(await js("document.getElementById('view-content').dataset.view"), 'botsHome', 'from the rail the row opens Bots home');
   await js(shell.pickApp('kairos'));
-  await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
+  await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");
   await delay(400);
   await js("document.getElementById('sidebar-toggle').click()");
   await waitFor("Math.abs(document.getElementById('sidebar').getBoundingClientRect().width - 232) <= 1");
@@ -166,7 +166,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
   assert.equal(await js("document.getElementById('view-content').dataset.view"), 'botsHome', 'the row opens Bots home, the same place the pin did');
   await js(shell.pickApp('kairos'));
-  await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
+  await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");
   await delay(500);
 
   // -- The frame: equal gaps around the panel, and the page background behind it --------------------------------------------------------
@@ -310,7 +310,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   await press('Escape'); await waitFor("document.getElementById('rd-all-tabs').hidden");
   await capture('shell-rail-night');
   await js(shell.pickApp('forge')); await waitFor("document.documentElement.dataset.appMode === 'forge' && !!document.querySelector('.forge-home')");
-  await js(shell.pickApp('kairos')); await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
+  await js(shell.pickApp('kairos')); await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");
   await js("document.getElementById('sidebar-toggle').click()");
   await waitFor("Math.abs(document.getElementById('sidebar').getBoundingClientRect().width - 232) <= 1"); await delay(500);
 
@@ -381,7 +381,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   assert.equal(await js("import('/static/js/layout.js').then(m => m.getLayout().pinned.join())"), 'botsHome,library,calendar,email,tasks', 'the unseen Bots pin keeps its place');
   await press('Escape'); await delay(300);
   await js("import('/static/js/layout.js').then(m => m.resetSidebarLayout())");
-  await js(shell.pickApp('kairos')); await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
+  await js(shell.pickApp('kairos')); await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");
   // Edit mode ends when the sidebar collapses.
   await js("document.querySelector('.rd-pins-edit').click()"); await waitFor("document.querySelector('.rd-pins').classList.contains('is-editing')");
   await js("document.getElementById('sidebar-toggle').click()"); await waitFor("!document.querySelector('.rd-pins').classList.contains('is-editing') && !document.querySelector('.rd-pin-x')");
@@ -389,7 +389,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   // The history popout closes when the app changes.
   await js("document.querySelector('.rd-history-trigger').click()"); await waitFor("!!document.querySelector('#rd-history.is-on')");
   await js(shell.pickApp('forge')); await waitFor("!document.getElementById('rd-history')");
-  await js(shell.pickApp('kairos')); await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
+  await js(shell.pickApp('kairos')); await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");
   await waitFor("document.activeElement?.id === 'app-switcher'");   // focus returns to the logo after picking an app
   // The Updates flyout opens upward from the card, with most of the window.
   await js("document.getElementById('rd-needs').click()"); await waitFor("!document.getElementById('rd-flyout').hidden");
@@ -452,6 +452,6 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   await js("document.getElementById('sidebar-toggle').click()"); await delay(700);
   await js(shell.pickApp('forge')); await waitFor("document.documentElement.dataset.appMode === 'forge' && !!document.querySelector('.forge-home')"); await delay(600); await capture('shell-forge-parchment');
   assert.deepEqual(await js("(() => { const g = s => getComputedStyle(document.querySelector(s)).borderTopLeftRadius; return [g('.forge-hero-composer, .forge-composer')]; })()"), ['22px'], 'Forge\'s composer is rounded (group 22)');
-  await js(shell.pickApp('kairos')); await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
+  await js(shell.pickApp('kairos')); await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");
   await js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'night' }))"); await delay(500);
 };

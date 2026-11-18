@@ -311,7 +311,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await js(shell.enterBots);
     await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
     await js(shell.pickApp('kairos'));
-    await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
+    await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");
     await js(shell.enterBots);
     await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
     await js("document.querySelector('#sidebar-toggle').click()");
@@ -332,7 +332,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await waitFor("document.documentElement.dataset.appMode === 'bots'");
     assert.deepEqual((await js(shell.menuApps)).map(r => r.mode), ['kairos'], 'in Bots the member logo opens a menu with KAIROS, the way back to Kairos Home');
     await js(shell.pickApp('kairos'));
-    await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home'");
+    await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");
     await js("localStorage.setItem('kairos:app-mode', 'forge'); true");
     await win.loadURL(base);
     await waitFor("!!document.querySelector('.nc-cards')");
@@ -389,7 +389,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await capture('mobile-bots-more-sheet');
     await js("document.querySelector('.ms-more-sheet').close()");
     await js("document.querySelector('.ms-drawer-row[data-drawer=home]').click()");
-    await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.getElementById('view-content').dataset.view === 'home'");
+    await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");
     await waitFor("!document.querySelector('.ms-menu-btn').hidden && document.querySelector('.ms-drawer-row[aria-current=page]')?.dataset.drawer === 'home'");
     // The old Agents link opens the Bots roster on a phone.
     await js("document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'agents' } }))");

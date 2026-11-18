@@ -27,7 +27,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js("fetch('/api/agents').then(r => r.json()).then(() => true)");
     const name = `Layout Probe ${Date.now() % 100000}`;
     const bot = (await call('/api/agents', 'POST', { name, role: 'Keeps the layout honest' })).body;

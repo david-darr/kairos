@@ -49,7 +49,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
       { id: 'item:other', kind: 'approval', bot: 'a2', subject: 'Not this bot', body: '', at: now - 60, status: 'open', actions: ['allow', 'deny'] },
     ], feed: [], events: {}, runs: {}, prefs: { 'item:rep2': { read: true, done: true } }, failNext: null, responses: [] };
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js("localStorage.removeItem('kairos:bots-convos-open'); localStorage.removeItem('kairos:bots-last-bot'); true");
     await js("fetch('/api/agents').then(r => r.json()).then(() => true)");
     assert.equal((await call('/api/agents/a1', 'PATCH', { name: 'Scout', role: 'Watches job postings', hidden: false, enabled: true })).status, 200);

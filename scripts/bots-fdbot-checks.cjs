@@ -11,7 +11,7 @@ module.exports = async ({ js, waitFor, navigate, win, demoState, base }) => {
   let anchorId;
   try {
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     // With no front desk, Bots home offers it back, and the button brings it back.
     await navigate('botsHome');
     await waitFor("!!document.querySelector('.bots-home-frontdesk:not([hidden]) button')");

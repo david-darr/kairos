@@ -139,7 +139,7 @@ module.exports = async function sidebarChecks(c) {
   await via('bots', "document.documentElement.dataset.appMode === 'bots' && document.documentElement.dataset.view === 'botsHome'");
   eq(await navCurrent(), 'bots', 'Bots opens the roster');
   await besideTitle('Bots');
-  await via('home', "document.documentElement.dataset.appMode === 'kairos' && document.documentElement.dataset.view === 'home' && !!document.querySelector('.dashboard-content')");
+  await via('home', "document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home') && !!document.querySelector('.dashboard-content')");
   eq(await navCurrent(), 'home', 'Home returns to Kairos and the dashboard');
   ok(await js("!document.querySelector('.ms-drawer-row[data-drawer=agents]') && !document.querySelector('#nav .nav-item[data-tab=agents]')"), 'There is no Agents row');
 

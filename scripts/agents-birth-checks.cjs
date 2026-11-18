@@ -31,7 +31,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js("fetch('/api/agents').then(r => r.json()).then(() => true)");
     await navigate('botsHome');
     await waitFor("!!document.querySelector('.bots-home .bots-grid')");
@@ -190,7 +190,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
     demoState.liveHoldIds = ['s1'];
     await js("localStorage.setItem('kairos:app-mode', 'kairos'); true");
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await navigate('chat');
     await js("import('/static/js/views/chat.js').then(m => m.openSessionById('s1'))");
     await waitFor("!!document.querySelector('#chat-input')");

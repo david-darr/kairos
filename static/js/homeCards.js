@@ -345,6 +345,10 @@ export function mountHomeCards({ host }) {
       el('p', { class: 'nc-drawer-hint', text: 'Switch a card on, or drag it onto the page.' }), list);
     let focusAfter = null;
     function drawList() {
+      // A redraw (data arriving, a layout change) keeps keyboard focus on the same control.
+      const held = list.contains(document.activeElement) ? document.activeElement : null;
+      const heldRow = held?.closest('.nc-drawer-item')?.dataset.card;
+      if (held && heldRow && !focusAfter) focusAfter = `[data-card="${CSS.escape(heldRow)}"] ${held.matches('.nc-switch') ? '.nc-switch' : `[data-move="${held.dataset.move}"]`}`;
       const { order, hidden } = homeLayout();
       const avail = availability();
       const groups = customizeGroups({ order, hidden, tabCards: knownHomeCards().filter(c => Array.isArray(data.tabCards) ? data.tabCards.some(t => t.id === c.id) : true) });

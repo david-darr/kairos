@@ -24,7 +24,7 @@ module.exports = async ({ js, waitFor, win, writes, demoState, base }) => {
     demoState.botsLive = true;
     delete demoState.botsEvents;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
 
     // Its own bot, found by the ID the route returns.
     const bot = await call('/api/agents', 'POST', { name: 'Events Check Bot' });

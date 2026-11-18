@@ -39,7 +39,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
 
     // Its own bot, created through the fixture API; its main conversation is the target of every row.
     const name = `Attention ${Date.now() % 100000}`;

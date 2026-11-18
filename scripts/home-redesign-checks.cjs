@@ -50,7 +50,8 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
   await reset();
   await size(1440, 900);
   await open(3);
-  assert.equal(await js("document.getElementById('view-content').dataset.view"), 'chat', 'Home is the chat view, on its start screen');
+  assert.equal(await js("document.documentElement.dataset.view"), 'home', 'Home keeps its own view id while it shows the New chat start screen');
+  assert.ok(await js("!!document.querySelector('.chat-layout #chat-main.is-empty')"), 'and that screen is the chat view in its start state');
   assert.ok(await js("document.querySelector('.rd-chat-idle h2').textContent === 'What should we work on?' && !!document.querySelector('#chat-input')"), 'The greeting and the composer are there');
   assert.deepEqual(await cardIds(), ['usage', 'calendar', 'vault'], 'The default cards, in order');
   assert.equal(await js("document.querySelector('.nc-eyebrow').textContent"), 'At a glance');
@@ -60,7 +61,7 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
   // Model usage: two rings per model, outer weekly in gold, inner 5-hour in the working blue, the model's logo and its words
   const usage = await js(`(() => [...document.querySelectorAll('[data-card=usage] .nc-usage-row')].map(r => ({ name: r.querySelector('.nc-usage-name').textContent,
     lines: [...r.querySelectorAll('.nc-line')].map(l => l.textContent), rings: r.querySelectorAll('.nc-ring circle[stroke-dasharray]').length, logo: !!r.querySelector('.nm-logo'), label: r.querySelector('svg').getAttribute('aria-label') })))()`);
-  assert.deepEqual(usage.map(u => u.name), ['Claude', 'Codex']);
+  assert.deepEqual(usage.map(u => u.name), ['Claude', 'Codex', 'Local workspace']);
   assert.ok(usage.every(u => u.rings === 2 && u.logo), 'Each model has two rings and its logo');
   assert.match(usage[0].lines[0], /^5-hour 34% · resets /); assert.match(usage[0].lines[1], /^Weekly 61% · resets /);
   assert.match(usage[0].label, /weekly 61 percent, 5-hour 34 percent/);
@@ -77,6 +78,7 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
   assert.ok(await js("document.querySelectorAll('.nc-day .nc-dots').length > 0 && document.querySelectorAll('[data-card=calendar] .nc-next-row').length <= 2"), 'Event dots, and the next two events');
   await js("document.querySelector('.nc-day.is-today').click()");
   await waitFor("document.getElementById('view-content').dataset.view === 'calendar'");
+  await waitFor("document.querySelectorAll('.cal-day').length >= 28");
   assert.ok(await js("document.querySelector('.cal-day.selected, .cal-day.today') !== null"), 'Calendar opened on the day');
   await open(3);
   // Vault: name, counts, a map, three pills and three recent notes
@@ -109,8 +111,10 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
   // ---- every card on: symmetric at every width and on a phone
   await API('/api/system/tab-templates/crm', { enabled: true });
   demoState.studioCard = true; demoState.jobTracker = true;
+  await reload(3);
+  await waitFor("import('/static/js/layout.js').then(m => m.knownHomeCards().length === 4)");
   await layout({ hiddenHome: [] });
-  await reload(11);
+  await ready(11);
   const all = await cardIds();
   for (const id of ['usage', 'calendar', 'vault', 'notes', 'library', 'mail', 'tasks', 'tab:crm:follow-ups', 'tab:crm:open-count', 'tab:studio:videos', 'tab:job_tracker:pipeline']) assert.ok(all.includes(id), id + ' is on the board');
   for (const [w, h] of [...widths, [900, 800]]) { await size(w, h); await ready(11); await symmetric(`all cards at ${w}`); }
@@ -121,11 +125,11 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
   // A tab's card is data, drawn by the app: no tab markup reaches the page
   demoState.homeCardsExtra = [{ id: 'tab:evil:x', slug: 'evil', tab_name: 'Evil', shipped: false, title: '<img src=x onerror=window.__pwned=1>', kind: 'list',
     rows: [{ title: '<b onmouseover=window.__pwned=1>bold</b>', meta: '<script>window.__pwned=1</script>', badge: 'x', tone: 'danger' }], tab_icon: '<svg onload=window.__pwned=1></svg>' }];
-  await layout({ hiddenHome: [] });
-  await reload(12);
+  await reload(11);
+  await waitFor("import('/static/js/layout.js').then(m => m.knownHomeCards().length === 5)");
   await js("import('/static/js/layout.js').then(m => { const l = m.getLayout(); l.hiddenHome = l.hiddenHome.filter(id => id !== 'tab:evil:x'); m.saveLayout(l); })");
   await waitFor("!!document.querySelector('[data-card=\"tab:evil:x\"]')");
-  assert.ok(await js("document.querySelector('[data-card=\"tab:evil:x\"] h2').textContent.startsWith('<img') && !document.querySelector('.nc-cards img, .nc-cards script, .nc-cards b, .nc-cards svg[onload]') && window.__pwned === undefined"), "A tab's card text stays text");
+  assert.ok(await js("document.querySelector('[data-card=\"tab:evil:x\"] h2').textContent.startsWith('<img') && !document.querySelector('[data-card^=\"tab:evil\"] img, [data-card^=\"tab:evil\"] script, [data-card^=\"tab:evil\"] b, [data-card^=\"tab:evil\"] svg') && window.__pwned === undefined"), "A tab's card text stays text");
   delete demoState.homeCardsExtra;
   // Job Tracker, a tab the person built: three figures, its own dashed style, listed under Your tabs
   assert.deepEqual(await js("[...document.querySelectorAll('[data-card=\"tab:job_tracker:pipeline\"] .nc-fig')].map(n => n.textContent)"), ['14applied', '3interviews', '1offer']);
@@ -202,6 +206,7 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
   assert.ok(!(await cardIds()).includes('notes'), 'Notes with nothing to show is not on the board');
   delete demoState.overview;
   // ---- the leave animation: the cards drop away as the first message is sent
+  await reset();
   await reload(3);
   await size(1440, 900);
   await capture('newchat-cards-before-send');
@@ -210,15 +215,16 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
     window.fetch = function (url, ...rest) { if (String(url).includes('/api/chat/live') && !window.__sendAt) window.__sendAt = performance.now(); return fetchOriginal.call(this, url, ...rest); };
     const input = document.querySelector('#chat-input'); input.value = 'Plan my week around the Pete review'; input.dispatchEvent(new Event('input', { bubbles: true }));
     window.__clickAt = performance.now(); document.querySelector('#chat-send').click();
-    window.__leaving = { overlay: !!document.querySelector('.nc-leaving'), hidden: document.querySelector('.nc-cards').hidden, running: document.getAnimations().filter(a => a.effect?.target?.closest?.('.nc-leaving')).length };
   })()`);
-  await waitFor("window.__sendAt > 0");
-  const leaving = await js("window.__leaving");
+  await waitFor("window.__sendAt > 0 && !!document.querySelector('.nc-leaving')");
+  const leaving = await js("({ overlay: !!document.querySelector('.nc-leaving'), hidden: document.querySelector('.nc-cards').hidden, running: document.getAnimations().filter(a => a.effect?.target?.closest?.('.nc-leaving')).length })");
   assert.ok(leaving.overlay && leaving.hidden && leaving.running >= 6, 'The cards animate away at once: ' + JSON.stringify(leaving));
   assert.ok(await js("window.__sendAt - window.__clickAt < 100"), 'The send does not wait for the animation');
-  await delay(180);
+  // Freeze the drop 140 ms in (each card at its own stagger) for the picture and the mid-drop check, then let it finish.
+  await js("(() => { for (const a of document.getAnimations().filter(a => a.effect?.target?.closest?.('.nc-leaving'))) { a.pause(); a.currentTime = (a.effect.getComputedTiming().delay || 0) + 140; } })()");
   await capture('newchat-cards-leaving');
   assert.ok(await js("[...document.querySelectorAll('.nc-leaving .nc-card')].some(n => getComputedStyle(n).opacity !== '1' || getComputedStyle(n).transform !== 'none')"), 'The cards are mid-drop');
+  await js("document.getAnimations().filter(a => a.effect?.target?.closest?.('.nc-leaving')).forEach(a => a.play())");
   await waitFor("!document.querySelector('.nc-leaving')", 4000);
   assert.ok(await js("document.querySelector('.nc-cards').hidden || getComputedStyle(document.querySelector('.nc-cards')).display === 'none'"), 'The cards end hidden');
   assert.ok(await js("!!document.querySelector('#chat-messages .msg.user')"), 'The message is in the chat');
@@ -226,7 +232,7 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
   assert.ok(await js("!document.querySelector('.nc-cards').hidden"), 'A fresh New chat brings the cards back');
   // Reduced motion: a plain fade (no drop)
   const css = await js("(() => { const sheet = [...document.styleSheets].flatMap(s => { try { return [...s.cssRules]; } catch { return []; } }).find(r => r.type === CSSRule.MEDIA_RULE && /prefers-reduced-motion/.test(r.conditionText) && /nc-leave/.test(r.cssText)); return sheet ? sheet.cssText : ''; })()");
-  assert.match(css, /nc-fade 120ms/, 'Reduced motion gives a plain fade');
+  assert.match(css, /120ms ease [^;]*running nc-fade;/, 'Reduced motion gives a plain fade');
 
   // ---- Automations is the tab's name
   assert.equal(await js("document.querySelector('.nav-item[data-tab=tasks]').textContent.trim()"), 'Automations', 'The nav says Automations');

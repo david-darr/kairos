@@ -45,7 +45,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     const name = `Chatter ${Math.random().toString(36).slice(2, 7)}`;
     botId = (await call('/api/agents', 'POST', { name })).body.id;
     assert.ok(botId, 'the check made its own bot');

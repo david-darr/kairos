@@ -69,7 +69,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js(`(() => { window.__botsCreatePriorMode = document.documentElement.dataset.appMode || ''; document.documentElement.dataset.appMode = 'bots';
       localStorage.removeItem('kairos:bots-last-section');
       window.__botsErrs = []; window.addEventListener('error', e => window.__botsErrs.push(String(e.message))); window.addEventListener('unhandledrejection', e => window.__botsErrs.push('rejection: ' + String(e.reason && e.reason.stack || e.reason))); window.__nav = []; document.addEventListener('jarvis:navigate', e => { window.__nav.push(e.detail); e.stopImmediatePropagation(); }, true);

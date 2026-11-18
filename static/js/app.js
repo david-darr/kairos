@@ -165,13 +165,16 @@ function switchTabNow(tabId, options) {
   ({ tab: tabId, options } = routeLegacy(tabId, options));
   // Designs live in Library > Designs (David, 2026-10-22): the old Design tab and its links open there.
   if (tabId === 'design') { options = { ...options, section: 'designs' }; tabId = 'library'; }
+  if (tabId === 'home') options = { ...options, home: true };
   ({ tab: tabId, options } = phoneRoute(tabId, options));
   if (tabId === 'forgeSession') tabId = 'forgeShell';
   if (tabId === 'forgeShell' && activeTab === 'forgeShell' && modules.forgeShell) {
     closeMobileMenu();
     return modules.forgeShell.open(options);
   }
-  // Every tab change cross-fades (below); the phone shell changes tabs without it.
+  // Home and Chats are one surface (the New chat start screen): moving between them does not fade; opening a conversation does.
+  if (['home', 'chat'].includes(tabId) && ['home', 'chat'].includes(activeTab) && !options.sessionId) return performSwitch(tabId, options);
+  // Every other tab change cross-fades (below); the phone shell changes tabs without it.
   if (!isPhoneShell() && activeTab && tabId !== activeTab && document.startViewTransition) return fadeSwitch(tabId, options);
   return performSwitch(tabId, options);
 }
@@ -221,9 +224,11 @@ async function performSwitch(tabId, options = {}) {
 
   activeTab = tabId;
   activeAgentId = tabId === 'botsShell' ? (options.agentId || null) : null;
-  // Home is the chat view's start screen: its styles and selectors are the chat view's.
-  const viewId = tabId === 'home' ? 'chat' : tabId;
+  // Home keeps its own view id (`home`) while it shows the New chat start screen; the chat styles list it beside `chat`.
+  // On a phone Home is the Chats launch page (`mobileLaunch`), so `data-home` says it was reached from the Home row.
+  const viewId = tabId;
   document.documentElement.dataset.view = viewId;
+  document.documentElement.toggleAttribute('data-home', !!options.home || tabId === 'home');
   const titlebarTab = document.getElementById("titlebar-tab");
   if (titlebarTab) titlebarTab.textContent = TAB_LABELS[tabId] || NAV.find((item) => item.id === tabId)?.label || document.querySelector(`.nav-item[data-tab="${tabId}"]`)?.textContent?.trim() || "";
   document.querySelectorAll(".nav-item").forEach((item) => {

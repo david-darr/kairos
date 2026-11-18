@@ -39,7 +39,7 @@ module.exports = async ({ js, waitFor, navigate, capture, win, demoState, base, 
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] });
     await js("fetch('/api/agents').then(r => r.json()).then(() => true)");
     bot = await js(`fetch('/api/agents', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ${q(JSON.stringify({ name: `Look Probe ${Date.now() % 100000}`, role: 'Checks the light' }))} }).then(r => r.json())`);

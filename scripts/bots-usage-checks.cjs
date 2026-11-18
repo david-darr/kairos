@@ -20,7 +20,7 @@ module.exports = async ({ js, waitFor, win, capture, demoState, base }) => {
   const text = () => js("document.getElementById('bots-usage-scratch').textContent");
   try {
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js(`(() => { const box = document.createElement('div'); box.id = 'bots-usage-scratch'; box.dataset.appMode = 'bots';
       box.style.cssText = 'position:fixed;inset:0 auto auto 0;width:360px;height:100vh;overflow:auto;z-index:9999;background:var(--bots-app, #fff)';
       box.innerHTML = '<div id="usage-host"></div><div id="housekeeping-host"></div>'; document.body.append(box);

@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 
-module.exports = async function checkAppearance({ js, win, waitFor, capture, base, delay }) {
+module.exports = async function checkAppearance({ js, win, waitFor, capture, base, delay, navigate }) {
   const open = async () => {
     await js("document.querySelector('.sidebar-settings-btn').click()");
     await waitFor("!!document.querySelector('.modal-backdrop:not(.hidden) .settings-nav, #view-content.settings-mobile-page .settings-nav')");
@@ -244,9 +244,10 @@ module.exports = async function checkAppearance({ js, win, waitFor, capture, bas
   };
   await setHalftoneSlot('home', '#2f6cc2');
   assert.ok(await js(`${halftoneCardSel('home')}.querySelector('img').src.startsWith('blob:')`), 'Home thumbnail shows the custom picture');
-  await waitFor("document.querySelector('.dashboard-core')?.dataset.halftoneSrc?.startsWith('blob:')");
-  // Home's picture rides in the week card on a phone (its hero card is gone, 2026-11-17).
+  // Home's banner paints behind the phone's launch page; desktop Home has none (2026-11-17).
   win.setContentSize(390, 844); await delay(500);
+  await navigate('home');
+  await waitFor("document.querySelector('.dashboard-core')?.dataset.halftoneSrc?.startsWith('blob:')");
   const customBanner = await waitForBannerChange('');
   // Clicking the thumbnail moves the focus point (default centre) and the banner redraws from it.
   assert.deepEqual(await js("import('/static/js/appearance.js').then(m => m.halftoneFocus('home'))"), { x: .5, y: .5 });

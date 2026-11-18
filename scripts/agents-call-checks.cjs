@@ -17,7 +17,7 @@ module.exports = async ({js,waitFor,delay,navigate,win,capture,writes,demoState,
   try {
   demoState.botsLive = true;
   await win.loadURL(base);
-  await waitFor("!!document.querySelector('.dashboard-core')");
+  await waitFor("!!document.querySelector('.nc-cards')");
   await js("fetch('/api/agents').then(r => r.json()).then(() => true)");
   BOT = (await callApi('/api/agents', 'POST', { name: `Call Probe ${Date.now() % 100000}` })).id;
   SID = (await callApi(`/api/agents/${BOT}/threads`, 'POST', { title: 'Main' })).id;

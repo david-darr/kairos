@@ -138,7 +138,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, writes, re
 
   // The existing Appearance suites (modes, pictures, tint, shader, effects, migration) only run in the full ui-smoke; run them here too.
   await section('appearance', async () => {
-    await require('./appearance-checks.cjs')({ js, win, waitFor, capture, base, delay });
+    await require('./appearance-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate });
     await require('./appearance-migration-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate });
     await restore();
   });

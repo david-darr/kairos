@@ -43,7 +43,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     demoState.botsLive = true;
     demoState.isAdmin = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js(`window.__connOpened = []; window.__connWindowOpen = []; window.__connErrors = [];
       window.open = url => { window.__connWindowOpen.push(String(url)); return null; };
       // The desktop app's system-browser opener: sign-in links must go through it (window.open stays inside the app, which refuses the redirect back).

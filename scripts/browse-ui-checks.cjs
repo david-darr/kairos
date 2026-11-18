@@ -448,7 +448,7 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     // Links (David, 2026-11-03): outside a Kairos chat a link opens a Browse tab and switches to Browse.
     await until("document.querySelector('#app-switcher, #titlebar-switcher')");
     await run(`return ${shell.pickApp('kairos')};`);
-    await until("document.documentElement.dataset.appMode === 'kairos' && document.getElementById('view-content')?.dataset.view === 'home'");   // Kairos Home has landed, so the link's own switch is the last word
+    await until("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");   // Kairos Home has landed, so the link's own switch is the last word
     await run("window.__browseStub.emit('openRequest', 'https://docs.example.com/guide');");
     await until("document.documentElement.dataset.appMode === 'browse'");
     assert.deepEqual((await calls('open')).at(-1).args[0], 'https://docs.example.com/guide');

@@ -41,7 +41,9 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   // -- phone notifications sheet --------------------------------------------
   await navigate('home');
   await waitFor("!!document.querySelector('[aria-label=\"Chat actions\"]')?.getClientRects().length");
-  await js(`const actions = document.querySelector('[aria-label=\"Chat actions\"]'); actions.click(); [...document.querySelectorAll('.ms-quick-create .ms-account-row')].find(b => b.textContent.trim() === 'Notifications').click();`);
+  await js(`document.querySelector('[aria-label="Chat actions"]').click()`);
+  await waitFor("!!document.querySelector('.ms-quick-create .ms-account-row')");
+  await js("[...document.querySelectorAll('.ms-quick-create .ms-account-row')].find(b => b.textContent.trim() === 'Notifications').click()");
   await waitFor("!!document.querySelector('dialog.ms-notifications-sheet[open]')");
   const sheet = await js(`(() => ({ sections: [...document.querySelectorAll('.ms-notifications-sheet h3, .ms-notifications-sheet [class*=ms-notification-] > h3')].map(h => h.textContent.trim()),
     rows: document.querySelectorAll('.ms-notifications-sheet .ms-notification-row').length,
@@ -51,7 +53,9 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   await escape();
   await waitFor("!document.querySelector('dialog.ms-notifications-sheet')");
   assert.equal(await js("document.activeElement?.getAttribute('aria-label') === 'Chat actions'"), true, 'closing the notifications sheet returns focus to its button');
-  await js(`const actions = document.querySelector('[aria-label=\"Chat actions\"]'); actions.click(); [...document.querySelectorAll('.ms-quick-create .ms-account-row')].find(b => b.textContent.trim() === 'Notifications').click();`);
+  await js(`document.querySelector('[aria-label="Chat actions"]').click()`);
+  await waitFor("!!document.querySelector('.ms-quick-create .ms-account-row')");
+  await js("[...document.querySelectorAll('.ms-quick-create .ms-account-row')].find(b => b.textContent.trim() === 'Notifications').click()");
   await waitFor("!!document.querySelector('dialog.ms-notifications-sheet[open] .ms-notification-row')");
   // A row opens the bot it is about (Bots mode), which the in-memory Bots backend answers.
   const priorBots = { live: demoState.botsLive, attention: demoState.botsAttention };
@@ -105,7 +109,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
     await js(`document.querySelector(${JSON.stringify(homeButton)}).click()`);
     await waitFor("!!document.querySelector('.confirm-panel')");
     await clickText('.confirm-panel .btn', 'Discard changes');
-    await waitFor("document.documentElement.dataset.view === 'home'");
+    await waitFor("document.documentElement.hasAttribute('data-home')");
     await navigate('library', { section: 'documents' });
     await waitFor("!!document.querySelector('.library-document-card')");
     await js("document.querySelector('.library-document-card').click()");

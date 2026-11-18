@@ -11,7 +11,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
   let roomId = null;
   try {
     win.setContentSize(390, 844);
-    await win.loadURL(base); await waitFor("!!document.querySelector('.dashboard-core')");
+    await win.loadURL(base); await waitFor("!!document.querySelector('.nc-cards')");
     for (const name of [`Phone Ada ${unique}`, `Phone Bo ${unique}`]) botIds.push((await call('/api/agents', 'POST', { name })).body.id);
     const [ada] = botIds;
     roomId = (await call('/api/bot-rooms', 'POST', { name: `Phone room ${unique}`, bot_ids: botIds, setup_done: true })).body.id;

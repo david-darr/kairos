@@ -511,7 +511,7 @@ app.whenReady().then(async () => {
       for (const file of botsChecks) {
         win.setContentSize(1440, 900);
         await win.loadURL(base);
-        await waitFor("!!document.querySelector('.dashboard-core')");
+        await waitFor("!!document.querySelector('.nc-cards')");
         try { await runBotsCheck(file); }
         finally { delete demoState.botsLive; delete demoState.botsCore; }
         console.log('PASS: ' + file);
@@ -770,7 +770,7 @@ app.whenReady().then(async () => {
       win.destroy(); server.close(); exitAfterFlush(0); return;
     }
     await require('./patch-chat-forge-checks.cjs')({ js, win, waitFor, capture, delay, navigate });
-    await require('./appearance-checks.cjs')({ js, win, waitFor, capture, base, delay });
+    await require('./appearance-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate });
     await require('./appearance-migration-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate });
     await mascotOff();  // appearance checks reset Appearance to its defaults
     await require('./artifact-pane-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate });
@@ -2408,7 +2408,7 @@ app.whenReady().then(async () => {
     await js("window.__viewTransitions = 0; window.__startViewTransition = document.startViewTransition; document.startViewTransition = function (cb) { window.__viewTransitions++; return window.__startViewTransition.call(document, cb); }; true");
     await navigate("chat");
     await waitFor("document.querySelector('.chat-layout > .chat-backdrop')?.dataset.scene === 'figure' && Number(document.querySelector('.chat-layout > .chat-backdrop').dataset.drawMs) >= 0 && !document.documentElement.classList.contains('tab-transition')");
-    assert.equal(await js("window.__viewTransitions"), 1, "Home to Chat runs a view transition");
+    assert.equal(await js("window.__viewTransitions"), 0, "Home to Chat is one surface: no view transition");
     const backdropMs = Number(await js("document.querySelector('.chat-layout > .chat-backdrop').dataset.drawMs"));
     console.log(`chat halftone draw: ${backdropMs} ms`);
     assert.ok(backdropMs < 400, "The chat halftone draws in under 400 ms (" + backdropMs + ")");
@@ -2435,7 +2435,7 @@ app.whenReady().then(async () => {
     assert.ok(formed.settled, "Formed blocks settle");
     assert.ok(formed.history, "History never animates");
     await navigate("home");
-    assert.equal(await js("window.__viewTransitions"), 2, "Chat to Home runs a view transition");
+    assert.equal(await js("window.__viewTransitions"), 0, "Chat to Home is one surface: no view transition");
     // Desktop Home has no hero any more: its halftone banner is parked out of sight (it paints on a phone, in the week card).
     // The halftone switch (appearance.js): two-tone in Color, transitions kept;
     // off means no chat halftone, no transition and a plain Home card; Image
@@ -2443,15 +2443,14 @@ app.whenReady().then(async () => {
     const appearance = (patch) => js("import('/static/js/appearance.js').then(m => { m.updateAppearance(" + JSON.stringify(patch) + "); return document.documentElement.dataset.halftone; })");
     assert.equal(await appearance({ mode: "color", color: "#233447", halftone: true }), "on", "Color offers the halftone");
     await navigate("chat");
-    assert.equal(await js("window.__viewTransitions"), 3, "Color keeps the Home to Chat transition");
+    assert.equal(await js("window.__viewTransitions"), 0, "Color: still no Home to Chat transition");
     await waitFor("Number(document.querySelector('.chat-layout > .chat-backdrop')?.dataset.drawMs) >= 0");
     assert.ok(await js("(() => { const c = document.querySelector('.chat-layout > .chat-backdrop canvas:last-child'); const [r, g, b] = c.getContext('2d').getImageData(4, 4, 1, 1).data; return b > r + 12; })()"), "Color's halftone is drawn in the theme's colors (cool Ocean, not the painting's warm tones)");
     await capture("desktop-chat-halftone-color");
     assert.equal(await appearance({ halftone: false }), "off", "The halftone switch turns off");
     assert.equal(await js("getComputedStyle(document.querySelector('.chat-layout > .chat-backdrop')).display"), "none", "No chat halftone when off");
     await navigate("home");
-    assert.equal(await js("window.__viewTransitions"), 3, "No transition when off");
-    assert.equal(await js("getComputedStyle(document.querySelector('.dashboard-core')).backgroundImage"), "none", "A plain banner when off");
+    assert.equal(await js("window.__viewTransitions"), 0, "No transition when off");
     assert.equal(await appearance({ mode: "shader", halftone: true }), "none", "Shader doesn't offer the halftone");
     assert.equal(await appearance({ mode: "default", halftone: true }), "on", "Back to Kairos");
     assert.equal(await appearance({ mode: "night", halftone: true }), "on", "Night offers the halftone (two-tone on its ground)");
@@ -2884,7 +2883,7 @@ app.whenReady().then(async () => {
       await js("document.getElementById('demo').scrollIntoView({block:'center',behavior:'instant'})");
       // The frame loads lazily, and this window is never shown on screen; load it now.
       await js("document.getElementById('demo-frame').loading = 'eager'");
-      await waitDemo("d && d.querySelectorAll('.nav-item[data-tab]').length >= 10 && !!d.querySelector('.dashboard-core')", "Home loads in the demo");
+      await waitDemo("d && d.querySelectorAll('.nav-item[data-tab]').length >= 10 && !!d.querySelector('.nc-cards')", "Home loads in the demo");
       assert.ok(await inDemo("!!d.querySelector('.demo-badge')"), label + " the demo says it is a demo");
       // Bots is its own app mode, not a Kairos nav item, so the demo walk has no Agents entry (rebuilt demo, 2026-10-29).
       for (const tab of ["chat", "notes", "library", "calendar", "email", "tasks", "tool-store", "cookbook", "school", "home"]) {
@@ -2916,7 +2915,7 @@ app.whenReady().then(async () => {
       await waitDemo("!!d.querySelector('.forge-shell .forge-transcript-layout')", 'Forge session renders in the bundle');
       assert.ok(await inDemo("d.querySelector('.forge-session-header').textContent.includes('Kairos garden')"), label + ' demo Forge header');
       await inDemo("(d.querySelector('#app-switcher').click(), d.querySelector('.rd-modepop .rd-mrow[data-mode=kairos]').click())");
-      await waitDemo("!!d.querySelector('.dashboard-core')", 'demo returns to Kairos');
+      await waitDemo("!!d.querySelector('.nc-cards')", 'demo returns to Kairos');
       if (label === "mobile") {
         assert.ok(await js("getComputedStyle(document.querySelector('.menu-button')).display !== 'none' && getComputedStyle(document.querySelector('.nav-links')).display === 'none'"), "phone menu starts closed");
         await js("document.querySelector('.menu-button').click()");
@@ -2962,7 +2961,7 @@ app.whenReady().then(async () => {
     // browser refuses the fonts and logo masks; that noise isn't kept.
     const errorsBefore = errors.length;
     await win.loadURL(docsOnDisk + "demo/index.html");
-    await waitFor("document.querySelectorAll('.nav-item[data-tab]').length >= 10 && !!document.querySelector('.dashboard-core')");
+    await waitFor("document.querySelectorAll('.nav-item[data-tab]').length >= 10 && !!document.querySelector('.nc-cards')");
     assert.deepEqual(await js("[...document.querySelectorAll('.nav-item[data-tab]')].filter(n=>['school','crm'].includes(n.dataset.tab)).map(n=>n.dataset.tab)"), ["school"], "Demo starts with School only");
     await js("document.querySelector('.nav-item[data-tab=school]').click()");
     await waitFor("document.getElementById('view-content')?.dataset.view === 'school' && document.getElementById('school-body')?.textContent.includes('Software Design')");
@@ -2976,7 +2975,7 @@ app.whenReady().then(async () => {
     // 2026-10-13: run the profile checks in the full suite as well as the
     // focused mode. Reload because the preceding case serves the disk demo.
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     demoState.empty = false;
     calendarFixtures.agentsFixture[1].status = 'working';
     await require('./agents-profile-checks.cjs')({ js, waitFor, delay, navigate, writes, demoState, agents: calendarFixtures.agentsFixture, win, capture, base });
@@ -3036,13 +3035,13 @@ app.whenReady().then(async () => {
     // Browse mode (Kairos Browser Phase 1): absent here, checked in its own window with a stand-in bridge.
     win.setContentSize(1440, 900);
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     console.log(`PASS: Browse mode screen (${await require('./browse-ui-checks.cjs')({ js, base, output, fs })} steps).`);
     // Every Bots check (scripts/bots-*-checks.cjs), each from a fresh page and the plain demo, leaving it as it found it.
     for (const file of botsChecks) {
       win.setContentSize(1440, 900);
       await win.loadURL(base);
-      await waitFor("!!document.querySelector('.dashboard-core')");
+      await waitFor("!!document.querySelector('.nc-cards')");
       try { await runBotsCheck(file); }
       finally { delete demoState.botsLive; delete demoState.botsCore; }
       console.log('PASS: ' + file);

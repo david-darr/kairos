@@ -14,7 +14,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
 
     // Records carry the new fields; one bot is archived (still returned), one sits in a section.
     assert.equal((await call('/api/agents/a1', 'PATCH', { section: 'Work', place: 'browser', hidden: false })).status, 200);

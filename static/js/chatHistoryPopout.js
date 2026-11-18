@@ -117,7 +117,7 @@ export async function openChatHistory({ switchTab, opener = document.activeEleme
           await api(`/api/sessions/${session.id}/project`, { method: 'POST', body: JSON.stringify({ project_id: p.id }) });
           reload();
         } })) }) },
-      ...(!isForgeChat(session) && canSplit() && document.documentElement.dataset.view === 'chat' && sideChatSessionId() !== session.id && document.querySelector('#chat-messages')?.dataset.sessionId !== session.id
+      ...(!isForgeChat(session) && canSplit() && ['chat', 'home'].includes(document.documentElement.dataset.view) && sideChatSessionId() !== session.id && document.querySelector('#chat-messages')?.dataset.sessionId !== session.id
         ? [{ label: 'Open side by side', icon: '◫', run: () => { done(); openSideChat(session.id); } }] : []),
       { label: 'Delete', icon: '×', danger: true, run: async () => {
         const chat = await import('./views/chat.js');

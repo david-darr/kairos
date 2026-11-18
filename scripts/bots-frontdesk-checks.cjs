@@ -14,7 +14,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, demoState, base }) =
   let attached = false;
   try {
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     const made = await call('/api/agents', 'POST', { name: `Front desk check ${Date.now()}`, role: 'Front desk', soul: 'Be brief.' });
     assert.equal(made.status, 200); botId = made.body.id; assert.ok(botId);
     // A new bot has no conversation until one is opened; open its first one.

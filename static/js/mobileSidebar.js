@@ -60,7 +60,9 @@ const setHidden = (node, value) => { if (node.hidden !== value) node.hidden = va
 function selection() {
   if (mode() === 'forge') return 'forge';
   if (mode() === 'bots') return 'bots';
-  return { home: 'home', mobileLaunch: 'chats', chat: 'chats' }[document.documentElement.dataset.view] || 'more';
+  const view = document.documentElement.dataset.view;
+  if (view === 'mobileLaunch' && document.documentElement.hasAttribute('data-home')) return 'home';  // Home is the launch page on a phone
+  return { home: 'home', mobileLaunch: 'chats', chat: 'chats' }[view] || 'more';
 }
 export const drawerOpen = () => document.documentElement.classList.contains('ms-drawer-open');
 const controls = () => [...drawer.querySelectorAll('button')].filter(node => !node.hidden && node.getClientRects().length);

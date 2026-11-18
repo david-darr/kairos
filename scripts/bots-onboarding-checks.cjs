@@ -9,7 +9,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
   const escape = () => js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
   let botId, sid;
   try {
-    await win.loadURL(base); await waitFor("!!document.querySelector('.dashboard-core')");
+    await win.loadURL(base); await waitFor("!!document.querySelector('.nc-cards')");
     botId = (await call('/api/agents', 'POST', { name: `Welcome ${Date.now()} ${Math.random()}` })).id;
     sid = (await call(`/api/agents/${botId}/threads`, 'POST', { title: 'Welcome checks' })).id;
     assert.ok(botId && sid);

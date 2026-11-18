@@ -56,7 +56,7 @@ module.exports = async function checkChatForgePatch({ js, win, waitFor, capture,
     await js("window.fetch = window.patchFetch; delete window.patchFetch; delete window.patchRailState; document.documentElement.classList.remove('sidebar-collapsed'); document.dispatchEvent(new Event('kairos:forge-projects'))");
   }
   await js(shell.pickApp('kairos'));
-  await waitFor("document.getElementById('view-content').dataset.view === 'home' && !document.documentElement.classList.contains('tab-transition')");
+  await waitFor("document.documentElement.hasAttribute('data-home') && !document.documentElement.classList.contains('tab-transition')");
   await navigate('chat', { sessionId: 's1' }); await closeDocuments();
   await waitFor("!!document.querySelector('.chat-documents-toggle') && !!document.querySelector('.artifact-card')");
   const entries = [

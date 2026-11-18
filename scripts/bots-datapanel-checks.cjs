@@ -39,7 +39,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
 
     const made = await call('/api/agents', 'POST', { name: `Datapanel ${Date.now() % 100000}` });
     assert.equal(made.status, 200, 'the fixture makes a bot');

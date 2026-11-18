@@ -44,7 +44,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
 
     // Its own bot (the fixture roster belongs to bots-core-backend).
     const created = await json('/api/agents', 'POST', { name: 'Connections Check Bot' });

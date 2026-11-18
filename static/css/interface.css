@@ -227,7 +227,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
     background: var(--ui-surface); color: var(--text); box-shadow: var(--ui-shadow);
     font: inherit; text-align: left; cursor: pointer;
   }
-  :root[data-view=chat] .mobile-view-context, :root[data-view=settings] .mobile-view-context,
+  :root:is([data-view=chat], [data-view=home]) .mobile-view-context, :root[data-view=settings] .mobile-view-context,
   :root[data-view=forgeShell] .mobile-view-context { display: none; }
   .mobile-context-mark { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--ui-wash); }
   .mobile-context-mark svg { width: 32px; height: 32px; }

@@ -45,7 +45,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, re
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js("fetch('/api/agents').then(r => r.json()).then(() => true)");
     const call = (path, method, body) => js(`fetch(${q(path)}, { method: ${q(method)}, headers: { 'Content-Type': 'application/json' }, body: ${q(JSON.stringify(body))} }).then(r => r.json())`);
     const bot = await call('/api/agents', 'POST', { name: `Phone Probe ${Date.now() % 100000}`, role: 'Checks phones' });

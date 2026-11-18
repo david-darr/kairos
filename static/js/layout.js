@@ -69,12 +69,12 @@ function normalize(raw = {}) {
   // Cards: an old layout's Models and Upcoming panels become Model usage and Calendar; its other panels are
   // gone. A card the saved layout never knew starts as its default (the first three on, the rest off).
   const homeIds = HOME_SECTIONS.map((s) => s.id);
-  const known = (id) => homeIds.includes(id) || tabCardId(id);
+  const knownCard = (id) => homeIds.includes(id) || tabCardId(id);
   const renamed = (list) => ids(list, Infinity).map((id) => LEGACY_HOME[id] || id);
   const saved = renamed(raw.home), savedHidden = renamed(raw.hiddenHome);
-  const order = [...new Set(saved.filter(known))];
+  const order = [...new Set(saved.filter(knownCard))];
   value.home = [...order, ...homeIds.filter((id) => !order.includes(id))];
-  value.hiddenHome = [...new Set(savedHidden.filter(known))];
+  value.hiddenHome = [...new Set(savedHidden.filter(knownCard))];
   for (const { id, on } of HOME_SECTIONS) {
     if (!saved.includes(id) && !on && !value.hiddenHome.includes(id)) value.hiddenHome.push(id);
   }

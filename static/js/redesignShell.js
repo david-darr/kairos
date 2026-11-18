@@ -67,7 +67,7 @@ function onChat(sessionId, entry) {
   refresh();
 }
 
-const viewingChats = () => ["chat", "forgeShell"].includes(root.dataset.view) && document.hasFocus();
+const viewingChats = () => ["chat", "home", "forgeShell"].includes(root.dataset.view) && document.hasFocus();
 
 function clearFinishedChats() {
   let changed = false;
@@ -336,7 +336,7 @@ function sync() { start(); }
 export function init() {
   new MutationObserver(records => {
     for (const record of records) {
-      if (record.attributeName === "data-view" && started && ["chat", "forgeShell"].includes(root.dataset.view)) clearFinishedChats();
+      if (record.attributeName === "data-view" && started && ["chat", "home", "forgeShell"].includes(root.dataset.view)) clearFinishedChats();
     }
     sync();
   }).observe(root, { attributes: true, attributeFilter: ["class", "data-view"] });

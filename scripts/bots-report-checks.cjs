@@ -13,7 +13,7 @@ module.exports = async ({ js, waitFor, win, capture, writes, demoState, base }) 
   const close = () => js("(() => { window.__report?.close?.(); delete window.__report; document.querySelectorAll('.bots-lifecycle-dialog').forEach(n => n.closest('dialog, .panel-dialog, [role=dialog]')?.remove?.()); })()");
   try {
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await open();
     await waitFor(`!!${dialog}`);
     assert.match(await js(`${dialog}.textContent`), /About a reply from Helper\..*Nothing is sent\./);

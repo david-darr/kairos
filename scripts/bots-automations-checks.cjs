@@ -42,7 +42,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     const stamp = Date.now() % 100000;
     for (const name of [`Auto Alpha ${stamp}`, `Auto Beta ${stamp}`]) {
       const result = await call('/api/agents', 'POST', { name });

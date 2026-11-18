@@ -16,7 +16,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     const ensured = await call('/api/front-desk/ensure', 'POST', {});
     assert.equal(ensured.status, 200);
     const bot = ensured.body.agent;
@@ -75,7 +75,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
   } finally {
     // Leave the page before the fixtures go: Kip's chat would otherwise keep polling a conversation that no longer exists.
     await win.loadURL(base).catch(() => {});
-    await waitFor("!!document.querySelector('.dashboard-core')").catch(() => {});
+    await waitFor("!!document.querySelector('.nc-cards')").catch(() => {});
     await restore();
   }
 };

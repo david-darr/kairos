@@ -43,7 +43,7 @@ module.exports = async ({ js, waitFor, delay, demoState, base, win }) => {
     demoState.botsLive = true;
     demoState.botsRooms = {};  // this check's own rooms store; the fixture answers nothing without it
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
 
     // Two bots of its own.
     const names = [`Room Ada ${unique}`, `Room Bo ${unique}`];
@@ -149,7 +149,7 @@ module.exports = async ({ js, waitFor, delay, demoState, base, win }) => {
     await js(`localStorage.setItem('kairos:check-rooms-cursor', ${JSON.stringify(String(cursor))})`);
     await ok(`/api/bot-rooms/${replay.id}/_release`, 'POST', {});  // the turn finishes while the page is away
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     const stored = await js("localStorage.getItem('kairos:check-rooms-cursor')");
     const missed = await frames(Number(stored));
     assert.equal(missed.reset, false, 'a recent cursor replays');

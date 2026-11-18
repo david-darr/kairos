@@ -30,10 +30,10 @@
 /* New chat, with cards: the greeting, the composer and the board are one column from the top. Without a board
    (every card off, nothing to show) the screen keeps its centered composer. */
 @media (min-width: 769px) {
-  .kairos-redesign[data-view=chat] #chat-main.is-empty { overflow-y: auto; overflow-x: hidden; }
-  .kairos-redesign[data-view=chat] #chat-main.is-empty .rd-chat-idle-layout.has-board { margin-block: clamp(16px, 7vh, 64px) auto; padding-bottom: 36px; flex: none; }
-  .kairos-redesign[data-view=chat] #chat-main.is-empty .rd-chat-idle-layout.has-board .rd-chat-idle { position: static; margin: 0 auto 4px; padding: 0 24px 6px; }
-  .kairos-redesign[data-view=chat] #chat-main.is-empty .rd-chat-idle-layout.has-board .chat-composer-dock { margin-block: 22px 0; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-main.is-empty { overflow-y: auto; overflow-x: hidden; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-main.is-empty .rd-chat-idle-layout.has-board { margin-block: clamp(16px, 7vh, 64px) auto; padding-bottom: 36px; flex: none; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-main.is-empty .rd-chat-idle-layout.has-board .rd-chat-idle { position: static; margin: 0 auto 4px; padding: 0 24px 6px; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-main.is-empty .rd-chat-idle-layout.has-board .chat-composer-dock { margin-block: 22px 0; }
 }
 /* The greeting over a board: italic display, no mascot or sub line (also on the copy that drops away). */
 .kairos-redesign .rd-chat-idle-layout.has-board .rd-chat-idle .rd-empty-mascot, .kairos-redesign .rd-chat-idle-layout.has-board .rd-chat-idle p { display: none; }
@@ -41,10 +41,10 @@
 .kairos-redesign .rd-chat-idle-layout.has-board .rd-chat-idle { text-align: center; padding: 0 24px 6px; }
 /* While Customize is open the page makes room beside the drawer, so no card hides under it. */
 @media (min-width: 1000px) {
-  .kairos-redesign.nc-customizing[data-view=chat] #chat-main { padding-right: 400px; transition: padding var(--rd-dur-spring-sheet) var(--rd-spring-sheet); }
+  .kairos-redesign.nc-customizing:is([data-view=chat], [data-view=home]) #chat-main { padding-right: 400px; transition: padding var(--rd-dur-spring-sheet) var(--rd-spring-sheet); }
 }
 /* A phone's chat has no board: its launch page draws one under its own composer. */
-@media (max-width: 768px) { .kairos-redesign[data-view=chat] .nc-host { display: none; } }
+@media (max-width: 768px) { .kairos-redesign:is([data-view=chat], [data-view=home]) .nc-host { display: none; } }
 
 /* -- The board ------------------------------------------------------------------ */
 .kairos-redesign .nc-board { container-type: inline-size; container-name: nc-board; }

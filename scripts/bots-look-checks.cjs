@@ -25,7 +25,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
 
   try {
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js(`(() => { window.__botsLookMode = document.documentElement.dataset.appMode || ''; document.documentElement.dataset.appMode = 'bots'; return true; })()`);
 
     // -- Tokens and fonts -----------------------------------------------------

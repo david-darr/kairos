@@ -10,7 +10,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
   const click = selector => js(`document.querySelector(${q(selector)}).click()`);
   let botId, sid, otherBot, otherSid, preferences = {};
   try {
-    await win.loadURL(base); await waitFor("!!document.querySelector('.dashboard-core')");
+    await win.loadURL(base); await waitFor("!!document.querySelector('.nc-cards')");
     botId = (await call('/api/agents', 'POST', { name: `Voice ${Date.now()} ${Math.random()}` })).body.id;
     sid = (await call(`/api/agents/${botId}/threads`, 'POST', { title: 'Voice checks' })).body.id;
     assert.ok(botId && sid);

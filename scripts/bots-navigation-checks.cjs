@@ -45,7 +45,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     demoState.botsLive = true;
     await js("Object.keys(localStorage).filter(k => k.startsWith('kairos:bots-sidebar:')).forEach(k => localStorage.removeItem(k)); true");
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
 
     // Our own bot, three conversations (the first is the main one) and a folder; nothing seeded is touched.
     const name = `Nav Probe ${Date.now() % 100000}`;

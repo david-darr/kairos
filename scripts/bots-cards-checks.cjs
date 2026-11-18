@@ -32,7 +32,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     demoState.botsLive = true;
     demoState.botsCards = undefined;
     await win.loadURL(base);
-    await waitFor("!!document.querySelector('.dashboard-core')");
+    await waitFor("!!document.querySelector('.nc-cards')");
     await js(`(() => { window.__cardsPriorMode = document.documentElement.dataset.appMode || ''; document.documentElement.dataset.appMode = 'bots';
       window.__cardsErrs = []; window.addEventListener('error', e => window.__cardsErrs.push(String(e.message)));
       window.addEventListener('unhandledrejection', e => window.__cardsErrs.push('rejection: ' + String(e.reason && e.reason.stack || e.reason)));
