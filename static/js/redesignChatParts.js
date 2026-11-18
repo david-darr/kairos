@@ -68,7 +68,7 @@ export function mountChatParts(container) {
     idle.querySelector('kairos-mascot')?.setAttribute('state', busy ? 'idle' : 'sleeping');
   };
   // The first message is about to land: the cards and the greeting drop away (homeCards.js leave()).
-  const onLeave = () => { cards?.leave({ greeting: idle }); };
+  const onLeave = event => { cards?.leave({ greeting: idle, signal: event.detail }); };
   main.addEventListener('kairos:chat-leave', onLeave);
   const state = new MutationObserver(sync); state.observe(main, { attributes: true, attributeFilter: ['class'] });
   const detach = chatStream.subscribeAll(sync);

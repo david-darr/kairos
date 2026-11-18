@@ -92,7 +92,7 @@
 }
 .kairos-redesign[data-halftone="off"] .kairos-redesign-backdrop,
 .kairos-redesign[data-halftone="none"] .kairos-redesign-backdrop,
-.kairos-redesign[data-view="chat"] .kairos-redesign-backdrop,
+.kairos-redesign:is([data-view="chat"], [data-view="home"]) .kairos-redesign-backdrop,
 .kairos-redesign[data-view="forgeShell"] .kairos-redesign-backdrop,
 .kairos-redesign[data-view="forgeHome"] .kairos-redesign-backdrop { display: none; }
 

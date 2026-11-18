@@ -43,6 +43,10 @@
 @media (min-width: 1000px) {
   .kairos-redesign.nc-customizing:is([data-view=chat], [data-view=home]) #chat-main { padding-right: 400px; transition: padding var(--rd-dur-spring-sheet) var(--rd-spring-sheet); }
 }
+/* The composer sits high on this screen, so the slash and @ suggestions open below it, over the cards, not above it. */
+@media (min-width: 769px) {
+  .kairos-redesign .rd-chat-idle-layout.has-board .chat-reference-picker { bottom: auto; top: calc(100% + 14px); }
+}
 /* A phone's chat has no board: its launch page draws one under its own composer. */
 @media (max-width: 768px) { .kairos-redesign:is([data-view=chat], [data-view=home]) .nc-host { display: none; } }
 

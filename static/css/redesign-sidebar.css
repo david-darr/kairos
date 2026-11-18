@@ -369,10 +369,10 @@
   .kairos-redesign.rd-history-docked #content { margin-left: min(366px, calc(100vw - var(--rd-side-gap) - var(--rd-side-w) - 480px)); }
 
   /* -- The chat's own conversations column collapses and expands on the snappy spring; its chevron turns -- */
-  .kairos-redesign[data-view="chat"] #chat-sessions {
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) #chat-sessions {
     transition: width var(--rd-dur-spring-snappy) var(--rd-spring-snappy), padding var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity 200ms var(--rd-gentle);
   }
-  .kairos-redesign[data-view="chat"] .rd-chat-header #chat-history-toggle > svg:last-child { transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-chat-header #chat-history-toggle > svg:last-child { transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
 }
 
 /* Forge chats are marked wherever chats are listed: a small tag in the working blue (the mock's .ftag), no

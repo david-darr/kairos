@@ -16,8 +16,6 @@ module.exports = async function checkArtifactPanes({ js, win, waitFor, capture, 
   const split = async expected => {
     await delay(250);
     if (expected === 'default') expected = await defaultWidth();
-    // The column eases to its width; settle (up to 2 s) before measuring, so a loaded machine is not a failure.
-    for (let i = 0; i < 40 && Math.abs(await width() - expected) >= 2; i++) await delay(50);
     assert.ok(Math.abs(await width() - expected) < 2, `Chat column is about ${expected}px`);
     assert.ok(await js("(() => { const a = document.querySelector('#chat-main').getBoundingClientRect(), b = document.querySelector('.artifact-panel').getBoundingClientRect(); return b.width > 0 && b.left >= a.right; })()"), 'The pane sits beside the chat');
     assert.ok(await js("document.querySelector('#chat-main').scrollWidth <= document.querySelector('#chat-main').clientWidth + 2 && document.querySelector('.chat-input-bar').scrollWidth <= document.querySelector('.chat-input-bar').clientWidth + 2"), 'The narrow chat and composer fit');
@@ -179,7 +177,7 @@ module.exports = async function checkArtifactPanes({ js, win, waitFor, capture, 
     await open('review-notes.txt'); await arrow('ArrowRight'); await delay(250);
     // Under load the width can settle after the fixed delay (the diagnostic below then shows equal values); give it a second.
     const expectedWidth = (await defaultWidth()) + 24;
-    for (let tries = 0; tries < 80 && Math.abs((await width()) - expectedWidth) >= 2; tries++) await delay(50);
+    for (let tries = 0; tries < 20 && Math.abs((await width()) - expectedWidth) >= 2; tries++) await delay(50);
     const actualWidth = await width();
     assert.ok(Math.abs(actualWidth - expectedWidth) < 2, 'Storage-unavailable keyboard resize: ' + JSON.stringify(await js("({actual:document.querySelector('#chat-main').getBoundingClientRect().width, expected:Math.round(document.querySelector('.has-pane').clientWidth*.6)+24, preferred:document.querySelector('.has-pane').style.getPropertyValue('--chat-pane-width'), aria:document.querySelector('.chat-pane-resizer').getAttribute('aria-valuenow'), animations:document.querySelector('#chat-main').getAnimations().map(a=>({state:a.playState,time:a.currentTime,keyframes:a.effect.getKeyframes()}))})")));
     await close();

@@ -337,8 +337,8 @@ app.whenReady().then(async () => {
   const navigate = async (tab, options = {}) => {
     await js("import('/static/js/app.js').then(m => m.switchTab(" + JSON.stringify(tab) + "," + JSON.stringify(options) + "))");
     await delay(100);
-    // Home to Chat animates (a view transition); captures wait for it to end.
-    await waitFor("!document.documentElement.classList.contains('tab-transition')");
+    // A tab change animates (a view transition: tab-fade, or tab-transition); captures wait for it to end.
+    await waitFor("!document.documentElement.classList.contains('tab-transition') && !document.documentElement.classList.contains('tab-fade')");
   };
   // A phone Settings page pushes in over 280ms; its width is only meaningful once it has settled.
   const overflow = async () => { await waitFor("document.getAnimations().filter(a => a.effect?.target?.closest?.('.settings-mobile-page')).length === 0"); return js(`Array.from(document.querySelectorAll('#view-content, #view-content .view-constrained, .chat-input-bar, .settings-content, .cal-left, .panel-dialog, .panel-dialog .modal-body, .forge-project-sidebar, .forge-workspace, .forge-pane, .forge-composer')).filter(e => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 2).map(e => ({class: e.className, width:e.clientWidth, scroll:e.scrollWidth}))`); };
@@ -719,7 +719,6 @@ app.whenReady().then(async () => {
       console.log('PASS: desktop Notes, Vault home and Tasks layouts; screenshots: ' + output);
       win.destroy(); server.close(); exitAfterFlush(0); return;
     }
-    await require('./home-redesign-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState });
     if (process.argv.includes('--home-only')) {
       assert.deepEqual(errors, [], 'No Home renderer errors');
       console.log('PASS: Home; screenshots: ' + output);
@@ -800,6 +799,9 @@ app.whenReady().then(async () => {
     for (const [label, width, height] of [['desktop', 1440, 900], ['mobile', 390, 844]]) {
       win.setContentSize(width, height); await delay(100);
       await navigate('home');
+      // The window just crossed the phone breakpoint, which rebuilds the sidebar from the auth status read then (the fixtures
+      // changed since): a layout event rebuilds it again, as the Home dashboard's card list used to do on load.
+      await js("document.dispatchEvent(new CustomEvent('kairos:layout'))"); await delay(300);
       if (label === 'mobile') await waitFor("!document.querySelector('.ms-menu-btn').hidden");
       // A phone switches modes from the sliding sidebar's Forge row (mobileSidebar.js).
       await js(label === 'mobile' ? "document.querySelector('.ms-drawer-row[data-drawer=forge]').click()" : shell.pickApp('forge'));
@@ -813,7 +815,7 @@ app.whenReady().then(async () => {
         await win.loadURL(base);
         await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
         await navigate('forgeHome');
-        assert.equal(await js("document.getElementById('view-content').dataset.view"), 'home', 'phone non-admin cannot route to Forge');
+        assert.equal(await js("document.documentElement.hasAttribute('data-home')"), true, 'phone non-admin cannot route to Forge (it lands on Home, the launch page)');
         demoState.isAdmin = true; delete demoState.sessionFields;
         await win.loadURL(base);
         await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton') && !!document.querySelector('#app-switcher')");
@@ -1431,16 +1433,14 @@ app.whenReady().then(async () => {
         }
         if (tab === "home") {
           await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
-          assert.ok(await js("document.querySelector('.dashboard-content').classList.contains('is-filled') && getComputedStyle(document.querySelector('.dashboard-section-body')).animationName === 'home-fill'"), label + " Home's first fill animates in");
-          await waitFor("document.querySelectorAll('.rd-usage-tokens').length === 1");
-          // Only the local model carries a usage label, and it is tokens
-          // spent, never a "% used" figure that reads like a quota.
-          const labels = await js("[...document.querySelectorAll('.rd-usage-tokens')].map(n => n.textContent)");
+          assert.ok(await js("document.querySelectorAll('.nc-grid > .nc-card').length >= 3"), label + " Home shows its cards");
+          // Only the local model carries a token line, never a "% used" figure that reads like a quota.
+          const labels = await js("[...document.querySelectorAll('.nc-line-note')].map(n => n.textContent)");
           assert.deepEqual(labels, ["None this week · 842K tokens in all"], label + " home model usage labels");
-          assert.ok(await js("(() => { const local=document.querySelector('[data-model=m3]'); return !local.querySelector('[role=meter]') && local.querySelector('.rd-usage-tokens').title.includes('Not a quota'); })()"), label + " local recorded tokens are separate from account limits");
-          // Provider logos where known (core/model_marks.py); the generic icon where not.
-          const marks = await js("[...document.querySelectorAll('.rd-usage-provider h3 > .model-mark')].map(n => n.getAttribute('aria-label'))");
-          assert.deepEqual(marks, ["Claude", "Codex"], label + " home model logos");
+          assert.ok(await js("(() => { const local=[...document.querySelectorAll('.nc-usage-row')].find(r => r.textContent.includes('Local workspace')); return !!local && !/%/.test(local.querySelector('.nc-line-note').textContent); })()"), label + " local recorded tokens are separate from provider quotas");
+          // Provider logos where known; the generic initial where not.
+          const marks = await js("[...document.querySelectorAll('.nc-usage-row')].map(r => r.querySelector('.nc-usage-name').textContent + ':' + (r.querySelector('.nm-logo') ? 'logo' : 'none'))");
+          assert.deepEqual(marks, ["Claude:logo", "Codex:logo", "Local workspace:logo"], label + " home model logos");
         }
         if (tab === "school" && !demoState.empty && label === "desktop") {
           // An assignment's course chat is the shared embedded chat
@@ -2250,7 +2250,7 @@ app.whenReady().then(async () => {
     win.setContentSize(1440, 900);
     const navigationWriteBaseline = writes.length;
     await navigate("home");
-    await waitFor("document.querySelectorAll('.dashboard-row').length > 0");
+    await waitFor("document.querySelectorAll('.nc-cards .nc-card').length > 0");
     // Home lists only the three newest chats, and Forge sessions from earlier
     // checks are newer than this plain chat, so open it from the Chats list;
     // Home's own rows are covered by the Home checks above.
@@ -2486,38 +2486,19 @@ app.whenReady().then(async () => {
     // Home's "Your models" shows each subscription's limits as the overlay does
     // (quotaReadings.js), once per account, with signed-out and stale states.
     await navigate("home");
-    await waitFor("document.querySelectorAll('[data-home-section=models] .rd-usage-provider').length === 3");
-    assert.ok(await js("(() => { const local = document.querySelector('.rd-usage-provider[data-model=m3]'); return local.textContent.includes('842K tokens in all') && !local.querySelector('[role=meter]'); })()"), 'The connected local model shows recorded tokens without a quota meter');
-    assert.ok(await js("(() => { const c = document.querySelector('.rd-usage-provider[data-provider=claude]'); return c.querySelectorAll('.rd-usage-window').length === 2 && c.querySelector('[role=meter]').getAttribute('aria-valuenow') === '34' && [...c.querySelectorAll('.rd-usage-window')].some(h => h.title.includes('34% Used · 66% left') && h.title.includes('Resets')) && !!c.querySelector('[data-quota-tone=ample]'); })()"), "Claude's limits show on Home (matrix, compact label, full reading on hover)");
-    assert.ok(await js("!!document.querySelector('.rd-usage-provider[data-provider=codex] [data-quota-tone=crit]')"), "A limit past 80% shows as critical");
-    assert.ok(await js("!!document.querySelector('.rd-usage-provider[data-provider=claude] [data-quota-tone=watch]')"), "A limit between 50% and 80% shows as watch");
+    await waitFor("document.querySelectorAll('[data-card=usage] .nc-usage-row').length === 3");
+    assert.ok(await js("(() => { const local = [...document.querySelectorAll('.nc-usage-row')].find(r => r.textContent.includes('Local workspace')); return local.textContent.includes('842K tokens in all') && !local.querySelector('[role=meter]'); })()"), 'The connected local model shows tokens, not a provider quota');
+    assert.ok(await js("(() => { const c = [...document.querySelectorAll('.nc-usage-row')].find(r => r.textContent.includes('Claude')); return c.querySelectorAll('.nc-line').length === 2 && /weekly 61 percent, 5-hour 34 percent/.test(c.querySelector('svg').getAttribute('aria-label')); })()"), 'Each subscription shows its two windows once');
+    assert.ok(await js("[...document.querySelectorAll('.nc-usage-row')].find(r => r.textContent.includes('Codex')).querySelector('svg').getAttribute('aria-label').includes('weekly 83 percent')"), 'Codex shows its weekly reading');
     await capture("desktop-home-limits");
-    // Compact Home (2026-10-09): Agents and Tool Store cards and the "waiting on
-    // you" chip for admins, hidden for everyone else; the Store card never fetches.
-    // The shipped Home shows five cards by default; this part needs Agents, Tool Store and At a glance, so show every card
-    // (a moved card is an arrangement of your own, so the default is not re-applied).
-    await js(`import('/static/js/layout.js').then(m => { const l = m.getLayout(); l.home = ['activity', ...m.HOME_SECTIONS.map(s => s.id).filter(id => id !== 'activity')]; l.hiddenHome = []; m.saveLayout(l); })`);
-    await navigate("home");
-    await waitFor("document.querySelector('[data-home-section=agents]')?.hidden === false && document.querySelectorAll('[data-home-section=agents] .dashboard-agent-dot').length > 0");
-    assert.ok(await js("[...document.querySelectorAll('[data-home-section=store] .dashboard-row-title')].some(t => t.textContent === 'Installed') && !document.querySelector('.dashboard-stat[data-stat=waiting]').hidden"), "Admins see Agents, Tool Store and waiting on you");
-    const catalogReads = reads.filter(r => r.path === '/api/store/catalog');
-    assert.ok(catalogReads.some(r => r.query.cache_only === 'true'), "Home reads the store catalog from cache only");
-    await js("document.querySelector('.dashboard-stat[data-stat=waiting]').click()");
-    await waitFor("document.getElementById('view-content').dataset.view === 'botsHome'");
-    demoState.isAdmin = false;
-    await navigate("home");
-    await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
-    await delay(300);
-    assert.ok(await js("![...document.querySelectorAll('[data-home-section=agents],[data-home-section=store]')].some(n => !n.hidden) && document.querySelector('.dashboard-stat[data-stat=waiting]').hidden"), "Non-admins don't see Agents, Tool Store or waiting on you");
-    demoState.isAdmin = true;
-    await navigate("home");
+    // Signed-out and partial readings on the usage card (the old Agents, Tool Store and waiting cards left Home).
     demoState.quotas = { providers: [
       { provider: "claude", status: "needs_sign_in", updated_at: 0, note: "", windows: [] },
       { provider: "codex", status: "ok", updated_at: Math.floor(Date.now() / 1000) - 3600, note: "", windows: [{ name: "5-hour", used_percent: 40, resets_at: Math.floor(Date.now() / 1000) + 600 }] },
     ], recorded: [] };
     await navigate("home");
-    await waitFor("document.querySelector('.rd-usage-provider[data-provider=claude]')?.textContent.includes('Sign in to Claude Code')");
-    assert.ok(await js("document.querySelector('.rd-usage-provider[data-provider=codex]').textContent.includes('Updated 1h ago')"), "A stale reading says how old it is");
+    await waitFor("[...document.querySelectorAll('.nc-usage-row')].some(r => r.textContent.includes('Sign in to Claude Code'))");
+    assert.ok(await js("[...document.querySelectorAll('.nc-usage-row')].find(r => r.textContent.includes('Codex')).textContent.includes('5-hour 40%')"), "The next reading shows");
     delete demoState.quotas;
 
     // Layout (layout.js): Agents sits third by default; a moved and a hidden
@@ -2529,14 +2510,14 @@ app.whenReady().then(async () => {
     assert.ok(await js("(() => { const row = document.querySelector('#sidebar > #rd-search-row'); const s = row?.querySelector('#rd-search'); const f = document.querySelector('#sidebar-footer'); return !!s && row.nextElementSibling === f && s.getAttribute('aria-label') === 'Search' && row.contains(document.querySelector('#sidebar-toggle')) && row.getBoundingClientRect().bottom <= f.getBoundingClientRect().top + 1; })()"), 'Search, with the collapse button beside it, sits just above the line over All tabs');
     assert.ok(await js("[...document.querySelectorAll('#sidebar kbd')].every(k => !k.getClientRects().length) && getComputedStyle(document.querySelector('#rd-jump')).display === 'none' && !/Ctrl|⌘/.test(document.querySelector('#sidebar').innerText)"), 'No shortcut text shows in the desktop sidebar');
     assert.deepEqual((await navOrder()).slice(0, 3), ["home", "chat", "notes"], "Chats follows Home (Agents is the Bots mode now)");
-    await js(`import('/static/js/layout.js').then(m => { const l = m.getLayout(); l.groups.main = ['home', 'notes', 'chat']; l.groups.workspace = l.groups.workspace.filter(t => t !== 'notes'); l.hiddenTabs = ['cookbook']; l.home = ['models', 'stats', 'chats', 'schedule', 'projects', 'activity', 'system']; l.hiddenHome = ['projects']; m.saveLayout(l); })`);
+    await js(`import('/static/js/layout.js').then(m => { const l = m.getLayout(); l.groups.main = ['home', 'notes', 'chat']; l.groups.workspace = l.groups.workspace.filter(t => t !== 'notes'); l.hiddenTabs = ['cookbook']; l.home = ['calendar', 'usage', 'vault', 'notes', 'library', 'mail', 'tasks']; l.hiddenHome = ['library', 'mail', 'tasks']; m.saveLayout(l); })`);
     await waitFor("document.querySelectorAll('#rd-all-tabs .nav-item[data-tab]')[1]?.dataset.tab === 'notes'");
-    assert.ok(await js("!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]') && document.querySelector('.dashboard-grid [data-home-section]').dataset.homeSection === 'stats' && document.querySelectorAll('.dashboard-grid [data-home-section]').length === 8 && document.querySelector('.dashboard-grid [data-home-section=store]') === document.querySelector('.hm-col-side').lastElementChild && document.querySelector('.dashboard-grid').lastElementChild.dataset.homeSection === 'system'"), "Layout changes apply live (first main card, Systems last); sections added later join at the end of their column");
+    assert.ok(await js("!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]') && document.querySelector('.nc-grid > [data-card]').dataset.card === 'calendar'"), "Layout changes apply live (the Calendar card first); the cards that are off stay off");
     await win.loadURL(base);
     await waitFor("document.querySelectorAll('#rd-all-tabs .nav-item[data-tab]').length >= 9");
     assert.deepEqual((await navOrder()).slice(0, 4), ["home", "notes", "chat", "library"], "The sidebar layout survives a reload");
-    await waitFor("document.querySelectorAll('.dashboard-grid [data-home-section]').length === 8");
-    assert.ok(await js("!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]') && document.querySelector('.dashboard-grid [data-home-section]').dataset.homeSection === 'stats' && document.querySelector('[data-home-section=models] h2').textContent === 'Model usage'"), "Home's layout survives a reload");
+    await waitFor("document.querySelectorAll('.nc-grid > [data-card]').length === 4");
+    assert.ok(await js("!document.querySelector('#rd-all-tabs .nav-item[data-tab=cookbook]') && document.querySelector('.nc-grid > [data-card]').dataset.card === 'calendar' && document.querySelector('[data-card=usage] h2').textContent === 'Model usage'"), "Home's layout survives a reload");
     // The Layout page lists every tab, with Home's switch locked on.
     await js("document.querySelector('.sidebar-settings-btn').click()");
     await waitFor("!!document.querySelector('.settings-nav-item[data-section=layout]')");
@@ -2585,7 +2566,7 @@ app.whenReady().then(async () => {
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
     await waitFor("document.querySelector('#rd-all-tabs').hidden && document.activeElement === document.querySelector('#rd-all-tabs-btn')");
     await navigate("home");
-    assert.deepEqual(await js("[...document.querySelectorAll('.dashboard-grid [data-home-section]')].map(n => n.dataset.homeSection)"), ['needs', 'chats', 'schedule', 'working', 'models', 'system'], "Reset restores Home's default cards");
+    assert.deepEqual(await js("[...document.querySelectorAll('.nc-grid > [data-card]')].map(n => n.dataset.card)"), ['usage', 'calendar', 'vault'], "Reset Home restores the default cards");
     await navigate("home");
     // Desktop Home has no hero any more: its halftone banner is parked out of sight (it paints on a phone, in the week card).
     await capture("desktop-reduced-motion");
@@ -2593,8 +2574,9 @@ app.whenReady().then(async () => {
     const landingWriteBaseline = writes.length;
     await navigate("chat");
     assert.ok(await js("document.querySelector('#chat-main').classList.contains('is-empty') && !document.querySelector('.chat-welcome')"));
-    assert.ok(await js("(() => {const r=document.querySelector('.chat-input-bar').getBoundingClientRect(); return Math.abs((r.top+r.bottom)/2-innerHeight/2)<60})()"), 'New-chat composer is centered');
-    await js("window.originalComposer=document.querySelector('#chat-input'); originalComposer.value='A draft worth keeping'; document.querySelector('#chat-history-toggle').click()");
+    // With the cards under it the composer sits in the upper half, above them (it is centered only when there are no cards).
+    assert.ok(await js("(() => { const c = document.querySelector('.chat-input-bar').getBoundingClientRect(), b = document.querySelector('.nc-cards'); return !b || b.hidden || c.bottom <= b.getBoundingClientRect().top; })()"), 'New-chat composer sits above its cards');
+  await js("window.originalComposer=document.querySelector('#chat-input'); originalComposer.value='A draft worth keeping'; document.querySelector('#chat-history-toggle').click()");
     await waitFor("!!document.querySelector('#rd-history')");
     assert.equal(await js("document.querySelector('#chat-history-toggle').getAttribute('aria-expanded')"), 'true');
     assert.equal(await js("document.querySelector('#chat-input')===window.originalComposer && originalComposer.value==='A draft worth keeping'"), true);
@@ -2832,7 +2814,7 @@ app.whenReady().then(async () => {
     win.setContentSize(1440, 900);
     unavailable = true;
     await navigate("home");
-    await waitFor("document.querySelector('[data-home-section=system] .dashboard-empty')?.textContent === \"Couldn't load this section. Try opening it again.\"");
+    await waitFor("document.querySelector('[data-card=usage] .nc-note')?.textContent === 'Could not load model usage.'");
     await capture("desktop-status-unavailable");
     assert.deepEqual(errors, [], "Renderer errors");
     // Explicit opt-in only: these are actual renderer captures with synthetic

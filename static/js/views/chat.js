@@ -634,16 +634,20 @@ function syncChatLayout(messages, title) {
   const empty = !messages.childElementCount;
   if (main.classList.contains('is-empty') !== empty) {
     // Leaving the start screen: the cards and the greeting drop away (homeCards.js), before the layout changes.
-    if (!empty) main.dispatchEvent(new Event('kairos:chat-leave'));
+    // `detail.animated` comes back true when the New chat cards drop away (homeCards.js leave()).
+    const left = { animated: false };
+    if (!empty) main.dispatchEvent(new CustomEvent('kairos:chat-leave', { detail: left }));
     dock.getAnimations().forEach(animation => animation.cancel());
     const before = dock.getBoundingClientRect();
     main.classList.toggle('is-empty', empty);
     activeBackdrop?.show(empty ? 'figure' : 'sky', { animate: !backdropInstant });
     const after = dock.getBoundingClientRect();
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      // The composer settles on the app's sheet spring (redesign-motion.css), like everything that lands.
+      // Leaving the New chat screen with its cards, the composer settles on the app's sheet spring (redesign-motion.css),
+      // like everything that lands. Any other change (opening a chat) keeps the short ease: a longer slide would keep the
+      // page's scroll area changing under the chat's pane layout.
       const css = getComputedStyle(document.documentElement);
-      const spring = css.getPropertyValue('--rd-spring-sheet').trim(), length = parseFloat(css.getPropertyValue('--rd-dur-spring-sheet'));
+      const spring = left.animated ? css.getPropertyValue('--rd-spring-sheet').trim() : '', length = left.animated ? parseFloat(css.getPropertyValue('--rd-dur-spring-sheet')) : 0;
       dock.animate([
         { transform: `translateY(${before.top - after.top}px)` },
         { transform: 'translateY(0)' },
@@ -1433,7 +1437,8 @@ export async function render(container, tabId, options = {}) {
   if (disposed || !container.isConnected) return cleanup;
   if (options.sessionId) await openSession(options.sessionId, sessionsList, messages);
   if (disposed || !container.isConnected) return cleanup;
-  await mountArtifactPane(container);
+  // Home is a fresh New chat: a document pane left open in a conversation does not follow the person onto it.
+  if (!options.home) await mountArtifactPane(container);
   if (disposed || !container.isConnected) return cleanup;
   // A design opened beside its chat (Design canvas: Design view, design chats).
   if (options.openDesign && options.sessionId) openDesignTab(options.sessionId, options.openDesign).catch(() => {});

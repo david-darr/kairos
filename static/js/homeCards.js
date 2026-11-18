@@ -394,7 +394,7 @@ export function mountHomeCards({ host }) {
   // ---- leaving
   // The first message was sent (or another chat opened): a copy of the board and of the greeting drops
   // away on the app's sheet spring, 45 ms apart, while the real ones hide and the chat takes the page.
-  function leave({ greeting } = {}) {
+  function leave({ greeting, signal } = {}) {
     // A chat opened straight from the start (before the board was ever seen) just hides it.
     if (disposed || host.hidden || !host.isConnected || performance.now() - mountedAt < 600) { host.hidden = true; return Promise.resolve(); }
     const overlay = el('div', { class: 'nc-leaving', 'aria-hidden': 'true' });
@@ -425,6 +425,7 @@ export function mountHomeCards({ host }) {
     }
     if (!overlay.childElementCount) return Promise.resolve();
     document.body.append(overlay);
+    if (signal) signal.animated = true;
     // Remove the copy once its last animation ends (a fallback timer in case none runs).
     return new Promise(resolve => {
       const finish = () => { overlay.remove(); resolve(); };
