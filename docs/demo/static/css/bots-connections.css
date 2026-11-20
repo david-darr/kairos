@@ -75,7 +75,7 @@
 /* App, server and integration rows (the mock's row: tile, name and line, pill, actions, chevron) */
 [data-app-mode="bots"] .bots-conn-item { border-bottom: 1px solid var(--bots-hairline-dense); min-width: 0; }
 [data-app-mode="bots"] .bots-conn-item:last-child { border-bottom: 0; }
-[data-app-mode="bots"] .bots-conn-row { gap: 14px; flex-wrap: wrap; min-height: 52px; padding: 10px 14px; transition: background-color 160ms var(--rd-gentle); }
+[data-app-mode="bots"] .bots-conn-row { gap: 14px; flex-wrap: wrap; min-height: 52px; padding: 10px 14px; transition: background-color var(--rd-dur-menu) var(--rd-gentle); }
 [data-app-mode="bots"] .bots-conn-item > .bots-conn-row:hover { background: color-mix(in srgb, var(--rd-ink) 5%, transparent); }
 [data-app-mode="bots"] .bots-conn-mark {
   flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 12px; font: 600 14px/1 var(--bots-font-sans);

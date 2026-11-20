@@ -88,7 +88,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.equal(await js("document.querySelector('#app-switcher .rd-brand-name').textContent"), 'KAIROS', 'in Bots the logo still shows KAIROS');
     assert.deepEqual((await js(shell.menuApps)).filter(r => r.checked).map(r => r.mode), ['kairos'], 'and KAIROS is the checked row');
     assert.equal(await js("localStorage.getItem('kairos:app-mode')"), 'bots', 'the mode is remembered');
-    assert.deepEqual(await js("[...document.querySelectorAll('#nav > .nav-item[data-tab]')].map(n => n.dataset.tab)"), ['botsHome'], 'Bots mode has its own nav item');
+    // 2026-11-20: a desktop's Bots keeps the Kairos sidebar, its Bots row lit, and shows its rail in the Bots popup.
+    assert.equal(await js("!!document.querySelector('#rd-primary .nav-item.rd-bots-row[data-tab=botsHome].active') && !document.querySelector('#sidebar .bots-rail')"), true, 'Bots keeps the Kairos sidebar with its Bots row lit');
     assert.equal(await js("getComputedStyle(document.documentElement).getPropertyValue('--bots-ink').trim() !== '' && getComputedStyle(document.documentElement).fontFamily.includes('Geist')"), true, 'the Bots tokens and font are on');
     // The Bots look does not leak into Kairos or Forge.
     assert.equal(await js("(() => { const t = document.documentElement.dataset.appMode; document.documentElement.dataset.appMode = 'kairos'; const v = getComputedStyle(document.documentElement).getPropertyValue('--bots-ink').trim(); document.documentElement.dataset.appMode = t; return v; })()"), '');
@@ -302,7 +303,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await js("document.querySelector('#sidebar-toggle').click()");
     await delay(600);
     assert.equal(await js("getComputedStyle(document.querySelector('#app-switcher .rd-brand-txt')).display"), 'none', 'the collapsed logo shows its mark only');
-    assert.equal(await js("getComputedStyle(document.querySelector('.bots-rail-name')).display"), 'none', 'the collapsed rail shows faces only');
+    // 2026-11-20: the collapsed sidebar in Bots is Kairos's own rail, with the Bots row; the Bots rail lives in the popup.
+    assert.equal(await js("!document.querySelector('#sidebar .bots-rail') && !!document.querySelector('#rd-primary .rd-bots-row')"), true, 'the collapsed sidebar keeps the Bots row');
     await capture('desktop-bots-collapsed');
     await js(shell.pickApp('forge'));
     await waitFor("document.documentElement.dataset.appMode === 'forge' && !!document.querySelector('.forge-home')");
@@ -330,8 +332,9 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.equal(await view(), 'home');
     await js(shell.enterBots);
     await waitFor("document.documentElement.dataset.appMode === 'bots'");
-    assert.deepEqual((await js(shell.menuApps)).map(r => r.mode), ['kairos'], 'in Bots the member logo opens a menu with KAIROS, the way back to Kairos Home');
-    await js(shell.pickApp('kairos'));
+    // 2026-11-20: a desktop's Bots keeps the Kairos sidebar, so Home is a row away and a one-app logo stays plain.
+    assert.equal(await js("document.querySelector('#app-switcher').classList.contains('is-static') && !!document.querySelector('#rd-primary .nav-item[data-tab=home]')"), true, 'in Bots the member logo stays plain; Home is in the sidebar');
+    await js("document.querySelector('#rd-primary .nav-item[data-tab=home]').click(); true");
     await waitFor("document.documentElement.dataset.appMode === 'kairos' && document.documentElement.hasAttribute('data-home')");
     await js("localStorage.setItem('kairos:app-mode', 'forge'); true");
     await win.loadURL(base);

@@ -96,16 +96,18 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     assert.equal((await threadsOf(one.id)).find(t => t.id === beta).thread.unread, true, 'unread is saved');
     await waitFor(`!!document.querySelector('${link(beta)} .bots-thread-unread')`);
 
-    // 5. Changing the density keeps the mounted conversation and its draft.
+    // 5. Changing the density keeps the mounted conversation and its draft. (Since 2026-11-20 the desktop rail is in the
+    // Bots popup, whose rows stay full size; the choice is still saved.)
     await js("window.__input = document.querySelector('.bots-composer-input'); true");
     await click('.bots-rail-density');
-    await waitFor("document.querySelector('.bots-rail').dataset.density === 'compact'");
+    await waitFor("document.documentElement.dataset.botsDensity === 'compact'");
     await click('.bots-rail-density');
-    await waitFor("document.querySelector('.bots-rail').dataset.density === 'icons'");
-    assert.ok(await js(`document.querySelector('${composer}') === window.__input && window.__input.value === 'Keep my unsent draft'`), 'a narrow sidebar keeps the mounted chat and draft');
+    await waitFor("document.documentElement.dataset.botsDensity === 'icons'");
+    assert.equal(await js("document.querySelector('.bots-rail').dataset.density"), 'comfortable', 'the popup keeps full-size rows');
+    assert.ok(await js(`document.querySelector('${composer}') === window.__input && window.__input.value === 'Keep my unsent draft'`), 'a density change keeps the mounted chat and draft');
     await capture?.('desktop-bots-messenger-icons');
     await click('.bots-rail-density');
-    await waitFor("document.querySelector('.bots-rail').dataset.density === 'comfortable'");
+    await waitFor("document.documentElement.dataset.botsDensity === 'comfortable'");
 
     // 6. Search finds a conversation by title and opens it.
     await fill('.bots-rail-search', 'Msg beta');

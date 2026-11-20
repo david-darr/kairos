@@ -150,7 +150,7 @@
   background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
   box-shadow: var(--rd-elev-panel); font-family: var(--rd-font-ui); font-size: 13px; line-height: 1.45;
   transform: translateY(24px);
-  transition: opacity .2s var(--rd-gentle), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+  transition: opacity var(--rd-dur-fade) var(--rd-gentle), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
 }
 .kairos-redesign .toast.show { transform: none; }
 .kairos-redesign .toast::before {

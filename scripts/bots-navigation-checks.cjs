@@ -247,50 +247,24 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     assert.equal(await js("document.querySelectorAll('.bots-rail-toggle, .bots-thread-row').length"), 0, 'Simple has no tree');
     await capture?.('desktop-bots-sidebar-simple');
 
-    // -- Width and density ---------------------------------------------------------------------------------------------------------------
-    assert.equal(await sidebarWidth(), 280, 'Simple is 280');
+    // -- Width and density ------------------------------------------------------------------------------------------------------------------
+    // 2026-11-20: a desktop's Bots keeps the Kairos sidebar at its own width and shows the rail in the Bots popup, so the
+    // rail never resizes the sidebar, has no resize handle, and keeps full-size rows whatever density is saved.
+    const kairosWidth = await sidebarWidth();
+    assert.equal(await js("!!document.querySelector('#rd-bots-popout .bots-rail') && !document.querySelector('#sidebar .bots-rail') && !document.querySelector('.bots-rail-resize')"), true, 'the rail is in the popup, with no resize handle');
+    assert.equal(await js("document.documentElement.style.getPropertyValue('--sidebar-width')"), '', 'the rail leaves the sidebar width alone');
     await js("document.querySelector('.bots-rail .bots-segmented button[data-value=advanced]').click()");
-    await waitFor("document.querySelector('.bots-rail-resize') && !document.querySelector('.bots-rail-resize').hidden");
-    assert.equal(await sidebarWidth(), 320, 'Advanced is 320');
-    assert.deepEqual(await js("(n => [n.getAttribute('role'), n.getAttribute('aria-orientation'), n.getAttribute('aria-valuemin'), n.getAttribute('aria-valuemax'), n.getAttribute('aria-valuenow'), n.tabIndex])(document.querySelector('.bots-rail-resize'))"),
-      ['separator', 'vertical', '240', '480', '320', 0]);
-    await js("document.querySelector('.bots-rail-resize').focus()");
-    await key('.bots-rail-resize', 'ArrowRight');
-    assert.equal(await sidebarWidth(), 336, 'an arrow steps 16 px');
-    await key('.bots-rail-resize', 'ArrowLeft', { shiftKey: true });
-    assert.equal(await sidebarWidth(), 288, 'Shift steps 48 px');
-    await key('.bots-rail-resize', 'Home');
-    assert.equal(await sidebarWidth(), 240);
-    await key('.bots-rail-resize', 'End');
-    assert.equal(await sidebarWidth(), 480);
-    assert.equal(await js("document.querySelector('.bots-rail-resize').getAttribute('aria-valuenow')"), '480');
-    await key('.bots-rail-resize', 'Home'); await key('.bots-rail-resize', 'ArrowRight');
-    await js(`(() => { const s = document.querySelector('.bots-rail-resize').getBoundingClientRect(); const fire = (type, x) => document.querySelector('.bots-rail-resize').dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: s.top + 20, button: 0, pointerId: 1 }));
-      fire('pointerdown', s.left + 4); fire('pointermove', s.left + 64); fire('pointerup', s.left + 64); })()`);
-    assert.equal(await sidebarWidth(), 316, 'dragging 60 px moves the width from 256 to 316');
-    // Saved: still that width after a reload.
-    const keptWidth = await sidebarWidth();
-    await quiet();
-    await win.loadURL(base);
-    await waitFor("!!document.querySelector('.bots-rail')");
-    await waitFor(`Math.round(document.getElementById('sidebar').getBoundingClientRect().width) === ${keptWidth}`);
-    // Density: compact 272, icons 80 in Advanced, back to the comfortable width.
+    await delay(300);
+    assert.equal(await sidebarWidth(), kairosWidth, 'Advanced keeps the Kairos sidebar width');
     await js("document.querySelector('.bots-rail-density').click()");
-    await waitFor("document.querySelector('.bots-rail').dataset.density === 'compact'");
-    assert.equal(await sidebarWidth(), 272);
-    assert.equal(await js("document.querySelector('.bots-rail-resize').hidden"), true, 'only the comfortable width can be dragged');
-    await js("document.querySelector('.bots-rail-density').click()");
-    await waitFor("document.querySelector('.bots-rail').dataset.density === 'icons'");
-    assert.equal(await sidebarWidth(), 80);
-    assert.equal(await js("getComputedStyle(document.querySelector('.bots-rail-name')).display"), 'none', 'icons show faces only');
-    await capture?.('desktop-bots-sidebar-icons');
-    await js("document.querySelector('.bots-rail-density').click()");
-    await waitFor("document.querySelector('.bots-rail').dataset.density === 'comfortable'");
-    assert.equal(await sidebarWidth(), keptWidth);
-    // Leaving Bots gives the sidebar its own width back.
+    await waitFor("document.documentElement.dataset.botsDensity === 'compact'");
+    assert.equal(await js("document.querySelector('#rd-bots-popout .bots-rail').dataset.density"), 'comfortable', 'the popup keeps full-size rows');
+    await js("document.querySelector('.bots-rail-density').click(); document.querySelector('.bots-rail-density').click(); true");
+    await waitFor("document.documentElement.dataset.botsDensity === 'comfortable'");
+    // Leaving Bots closes the popup.
     await js(shell.pickApp('kairos'));
     await waitFor("document.documentElement.dataset.appMode === 'kairos'");
-    await waitFor("document.documentElement.style.getPropertyValue('--sidebar-width') === '' && !document.querySelector('.bots-rail')");
+    await waitFor("!document.querySelector('#rd-bots-popout') && !document.querySelector('.bots-rail')");
 
     // -- Push and chat links ------------------------------------------------------------------------------------------------------------------
     const goto = async query => { await quiet(); await win.loadURL(base + '/' + query); await waitFor("!!document.querySelector('#sidebar')"); };

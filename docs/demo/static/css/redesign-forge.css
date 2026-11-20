@@ -395,7 +395,7 @@
   .kairos-redesign:is([data-view="forgeShell"], [data-view="forgeSession"]) .forge-preview-logs summary { font: italic 600 26px/1.2 var(--rd-font-title); min-height: 44px; }
 }
 @media (max-width: 768px) and (prefers-reduced-motion: reduce) {
-  .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"], [data-view="forgeSession"]) :is(.rd-stagger > *, .rd-enter-rise, .mf-session) { animation: rd-opacity 120ms var(--rd-ease) both !important; animation-delay: 0ms !important; }
+  .kairos-redesign:is([data-view="forgeHome"], [data-view="forgeShell"], [data-view="forgeSession"]) :is(.rd-stagger > *, .rd-enter-rise, .mf-session) { animation: rd-opacity var(--rd-dur-tap) var(--rd-ease) both !important; animation-delay: 0ms !important; }
   .kairos-redesign[data-view="forgeHome"] .mf-project :is(.ms-switch-thumb, .ms-page-track) { transition: none; }
 }
 

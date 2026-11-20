@@ -36,7 +36,7 @@
 [data-app-mode="bots"] .bots-composer-input::placeholder { color: var(--bots-ink-tertiary); }
 [data-app-mode="bots"] .bots-composer-input:disabled { opacity: .6; }
 [data-app-mode="bots"] .bots-composer-row .bots-icon-btn { width: 32px; height: 32px; }
-[data-app-mode="bots"] .bots-composer-primary { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; font: 500 var(--bots-text-hint-lg)/1 var(--bots-font-sans); color: var(--bots-accent-ink); background: var(--bots-bot-color, var(--bots-ink)); border: 0; border-radius: 50%; cursor: pointer; transition: opacity var(--bots-dur-tap) var(--bots-ease); }
+[data-app-mode="bots"] .bots-composer-primary { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; font: 500 var(--bots-text-hint-lg)/1 var(--bots-font-sans); color: var(--bots-accent-ink); background: var(--bots-bot-color, var(--bots-ink)); border: 0; border-radius: 50%; cursor: pointer; transition: opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
 [data-app-mode="bots"] .bots-composer-primary:disabled { opacity: .4; cursor: default; }
 [data-app-mode="bots"] .bots-composer-primary[data-kind="stop"] { background: var(--bots-ink); }
 [data-app-mode="bots"] .bots-composer :is(.bots-composer-primary, .bots-composer-input, .bots-goal-chip):focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }

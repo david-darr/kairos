@@ -85,6 +85,12 @@
 .kairos-redesign .kairos-redesign-backdrop {
   position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; isolation: isolate;
 }
+/* On a desktop the page's backdrop (this one, or Home and Chat's own) covers the whole window, so the see-through
+   sidebar sits on the same background as the page instead of the plain base colour (David, 2026-11-20). */
+@media (min-width: 769px) {
+  .kairos-redesign .kairos-redesign-backdrop,
+  .kairos-redesign #content > #view-content.chat-layout > .chat-backdrop { position: fixed; inset: 0; }
+}
 .kairos-redesign .kairos-redesign-backdrop .chat-backdrop { opacity: var(--rd-backdrop-strength); }
 :root.kairos-redesign .kairos-redesign-backdrop .chat-backdrop { view-transition-name: none; }
 .kairos-redesign .kairos-redesign-backdrop::after {

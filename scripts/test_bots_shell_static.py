@@ -97,8 +97,9 @@ class BotsShellStaticTests(unittest.TestCase):
         # 2026-11-17: the segmented MODE_SWITCH became the logo app switcher (appSwitcher.js, round-2 shell).
         self.assertIn("from './appSwitcher.js'", app)
         self.assertIn("createSwitcher({ modes: apps", app)
-        self.assertIn("mountBotsRail", app)
-        self.assertIn("botsRailCleanup", app)
+        # 2026-11-20: a desktop's Bots keeps the Kairos sidebar; its rail opens in the Bots popup beside it.
+        self.assertIn("openBots: openBotsPopup", app)
+        self.assertIn("mountBotsRail(body, { popout: true })", text(JS / "botsPopout.js"))
 
     def test_the_retired_agents_tab_is_out_of_navigation_but_its_links_still_arrive(self):
         app = text(JS / "app.js")

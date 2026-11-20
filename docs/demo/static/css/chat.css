@@ -7,18 +7,18 @@
 .chat-activity[data-state='sending'] .chat-activity-marker,
 .chat-activity[data-state='waiting'] .chat-activity-marker,
 .chat-activity[data-state='responding'] .chat-activity-marker { border: 1.5px solid var(--border-strong); border-top-color: var(--accent); border-radius: 50%; animation: activity-spin 1.3s linear infinite; }
-.chat-activity[data-state='done'] .chat-activity-marker { animation: activity-complete 280ms ease-out; }
+.chat-activity[data-state='done'] .chat-activity-marker { animation: activity-complete var(--rd-dur-push) var(--rd-ease); }
 .chat-activity[data-state='failed'] .chat-activity-marker,
 .chat-activity[data-state='disconnected'] .chat-activity-marker { color: var(--danger); }
 .chat-activity-detail { color: var(--text-dim); }
 .chat-activity-detail::before { content: '\00b7'; margin-right: 9px; }
-.chat-activity-chevron { margin-left: 8px; transition: transform 180ms ease; }
+.chat-activity-chevron { margin-left: 8px; transition: transform var(--rd-dur-menu) var(--rd-ease); }
 .chat-activity[open] .chat-activity-chevron { transform: rotate(180deg); }
 .chat-activity-steps { list-style: none; padding: 10px 0 0 0; margin: 0; }
 /* Closed details skip rendering their contents. Starting an entrance there
    leaves Chromium's animation completion pending until the details opens. */
-.chat-activity[open] .chat-activity-steps { animation: activity-reveal 220ms ease-out; }
-.chat-activity-steps li { display: flex; align-items: center; position: relative; gap: 10px; min-height: 29px; opacity: .55; transition: opacity 250ms, color 250ms; }
+.chat-activity[open] .chat-activity-steps { animation: activity-reveal var(--rd-dur-fade) var(--rd-ease); }
+.chat-activity-steps li { display: flex; align-items: center; position: relative; gap: 10px; min-height: 29px; opacity: .55; transition: opacity var(--rd-dur-tab) var(--rd-ease), color var(--rd-dur-tab) var(--rd-ease); }
 .chat-activity-steps li:not(:last-child)::after { content: ''; position: absolute; top: 22px; bottom: -7px; left: 7px; width: 1px; background: var(--border-strong); }
 .chat-step-marker { display: grid; place-items: center; width: 15px; height: 15px; font-size: 10px; border-radius: 50%; border: 1px solid var(--border-strong); }
 .chat-activity-steps li[data-state='done'] { opacity: 1; color: var(--text-dim); }
@@ -247,7 +247,7 @@
 .model-custom-details { border-top: 1px solid var(--border); }
 .model-custom-details summary { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; color: var(--text-dim); cursor: pointer; list-style: none; }
 .model-custom-details summary::-webkit-details-marker { display: none; }
-.model-custom-details summary::before { content: "\203A"; width: 10px; font-size: 15px; line-height: 1; transition: transform .15s ease; }
+.model-custom-details summary::before { content: "\203A"; width: 10px; font-size: 15px; line-height: 1; transition: transform var(--rd-dur-menu) var(--rd-ease); }
 .model-custom-details[open] summary::before { transform: rotate(90deg); }
 .model-custom-details summary:hover { color: var(--text); }
 
@@ -260,7 +260,7 @@
 #overflow-menu .overflow-menu-item[hidden] { display: none; }
 .context-ring { width: 16px; height: 16px; flex-shrink: 0; }
 .context-ring-track { fill: none; stroke: var(--border-strong); stroke-width: 2.2; }
-.context-ring-fill { fill: none; stroke: var(--text-dim); stroke-width: 2.2; stroke-linecap: round; transition: stroke-dasharray 240ms ease-out; }
+.context-ring-fill { fill: none; stroke: var(--text-dim); stroke-width: 2.2; stroke-linecap: round; transition: stroke-dasharray var(--rd-dur-tab) var(--rd-ease); }
 .context-text { font-variant-numeric: tabular-nums; }
 .context-pill[data-level='warn'] .context-ring-fill { stroke: var(--warn); }
 .context-pill[data-level='warn'] .context-text { color: var(--warn); }
@@ -324,14 +324,14 @@
   width: 100%; max-width: none; max-height: 88dvh; transform: none;
   border-radius: var(--rd-radius-card, 16px) var(--rd-radius-card, 16px) 0 0; padding-bottom: env(safe-area-inset-bottom, 0); }
 .usage-meter-popover.is-sheet .usage-meter-row, .usage-meter-popover.is-sheet .usage-context-part { font-size: 14px; padding: 8px 0; }
-.artifact-card { display: flex; align-items: center; gap: 14px; width: min(100%, 430px); margin: 12px 0; padding: 16px; text-align: left; border: 1px solid var(--border); border-radius: 12px; color: var(--text); background: var(--bg-panel); cursor: pointer; transition: border-color 180ms, background 180ms; font: inherit; }
+.artifact-card { display: flex; align-items: center; gap: 14px; width: min(100%, 430px); margin: 12px 0; padding: 16px; text-align: left; border: 1px solid var(--border); border-radius: 12px; color: var(--text); background: var(--bg-panel); cursor: pointer; transition: border-color var(--rd-dur-menu) var(--rd-ease), background var(--rd-dur-menu) var(--rd-ease); font: inherit; }
 .artifact-card:hover { border-color: var(--border-strong); background: var(--surface-2); }
 .artifact-icon { display: grid; place-items: center; flex: 0 0 44px; height: 48px; border: 1px solid var(--border-strong); border-radius: 7px; font: 10px monospace; color: var(--text-dim); }
 .artifact-info { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
 .artifact-info strong { font-size: 13px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .artifact-info > span { font-size: 11px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .artifact-arrow { margin-left: auto; color: var(--text-faint); }
-.artifact-panel { flex: 0 0 clamp(330px, 38vw, 660px); min-width: 0; display: flex; flex-direction: column; background: var(--bg-panel); border-left: 1px solid var(--border); animation: artifact-enter 220ms var(--ease-out, ease-out); }
+.artifact-panel { flex: 0 0 clamp(330px, 38vw, 660px); min-width: 0; display: flex; flex-direction: column; background: var(--bg-panel); border-left: 1px solid var(--border); animation: artifact-enter var(--rd-dur-fade) var(--rd-ease); }
 .artifact-viewer, .chat-files-panel { animation: none; } /* The shared pane mount animates retained documents too. */
 .chat-pane-resizer { display: none; }
 .chat-pane-toolbar, .chat-new-window, .chat-window-menu-item { display: none; }
@@ -346,7 +346,7 @@
   .chat-layout.has-pane #chat-main {
     flex: 0 0 auto; width: clamp(380px, var(--chat-pane-width), 70%); /* matches MAX_SHARE in chatPaneLayout.js */
     --chat-column: min(860px, 100%);
-    transition: width 180ms var(--ease-out, ease-out);
+    transition: width var(--rd-dur-menu) var(--rd-ease);
   }
   .chat-layout.has-pane > .artifact-panel { flex: 1 1 0; }
   .chat-layout.has-pane > .chat-pane-resizer {
@@ -567,7 +567,7 @@
 .msg.assistant.msg-enter { transform-origin: 0 100%; }
 @keyframes msg-enter { from { opacity: 0; transform: scale(.85); } }
 /* The terminal style is plain full-width lines, so it keeps the small rise. */
-:root[data-chat-style='terminal'] .msg-enter { animation: msg-rise 260ms cubic-bezier(.22, 1, .36, 1) both; transform-origin: 50% 50%; }
+:root[data-chat-style='terminal'] .msg-enter { animation: msg-rise var(--rd-dur-tab) var(--rd-ease) both; transform-origin: 50% 50%; }
 @keyframes msg-rise { from { opacity: 0; transform: translateY(8px); } }
 @keyframes msg-fade { from { opacity: 0; } }
 @property --form-dot { syntax: '<length>'; inherits: false; initial-value: 3px; }
@@ -589,7 +589,7 @@
 }
 /* Reduced motion: a live message only fades; the halftone forming is skipped. */
 @media (prefers-reduced-motion: reduce) {
-  .msg-enter, :root[data-chat-style='terminal'] .msg-enter { animation: msg-fade var(--rd-dur-fade, 200ms) ease-out both; }
+  .msg-enter, :root[data-chat-style='terminal'] .msg-enter { animation: msg-fade var(--rd-dur-fade, 200ms) var(--rd-ease) both; }
   .is-forming { animation: none; -webkit-mask-image: none; mask-image: none; }
 }
 
@@ -610,6 +610,7 @@
   border: 1.5px solid var(--danger);
   opacity: calc(.35 + var(--mic-level, 0) * .65);
   transform: scale(calc(1 + var(--mic-level, 0) * .12));
+  /* 2026-11-23 motion exception: the ring tracks the live mic level, so it keeps its own 90ms linear. */
   transition: opacity 90ms linear, transform 90ms linear;
   pointer-events: none;
 }
@@ -740,7 +741,7 @@
   position: absolute; top: 12px; right: 12px; bottom: 12px; width: calc(50% - 18px); z-index: 5; pointer-events: none;
   display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 16px;
   background: rgba(var(--accent-rgb), .08); color: var(--accent); font-size: 13px;
-  opacity: 0; transition: opacity .12s;
+  opacity: 0; transition: opacity var(--rd-dur-tap) var(--rd-ease);
 }
 .side-chat-drop-hint.active { opacity: 1; }
 @media (max-width: 999px) { .chat-layout.has-side-chat .side-chat { display: none; } }

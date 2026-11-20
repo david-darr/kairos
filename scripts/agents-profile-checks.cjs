@@ -171,7 +171,10 @@ module.exports = async ({ js, waitFor, delay, navigate, writes, demoState, win, 
     // (The page remembers a look it already drew, so measure from a fresh load.)
     const loaded = async () => {
       await win.loadURL(base);
-      await waitFor(`document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-rail-row[data-agent-id=${friend.id}] img')`);
+      // A desktop's Bots rail is in the Bots popup (2026-11-20), opened here as its Bots row would.
+      await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('#rd-primary .rd-bots-row')");
+      await js("import('/static/js/botsPopout.js').then(m => { m.openBotsPopout(); return true; })");
+      await waitFor(`!!document.querySelector('.bots-rail-row[data-agent-id=${friend.id}] img')`);
       return face();
     };
     const firstFace = await loaded();

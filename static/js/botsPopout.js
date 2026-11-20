@@ -1,0 +1,96 @@
+// The Bots popup (David, 2026-11-20: "work like chats"). On a desktop, Bots keeps the normal Kairos sidebar; its
+// row there opens Bots home and this popup beside the sidebar, which holds what the Bots sidebar showed (botsRail.js
+// in popout mode): Your bots with New and More, the Inbox, search, Kip, channels and rooms, teams, every bot,
+// Archived and Automations. It uses the chat history popout's frame, slide and Keep open (chatHistoryPopout.js).
+// Opening a bot, a conversation or a Bots page closes it unless Keep open is on. Phones keep their own Bots menu.
+import { el } from './api.js';
+import { ICONS } from './icons.js';
+import { mountBotsRail } from './botsRail.js';
+import { closeChatHistory } from './chatHistoryPopout.js';
+
+const KEEP_KEY = 'kairos:bots-popout-keep-open';
+let current = null;
+
+export function isBotsPopoutOpen() { return !!current; }
+export function closeBotsPopout(restore = false) { current?.close(restore); }
+
+const botsRow = () => document.querySelector('#rd-primary .rd-bots-row');
+
+/** @param {{opener?: HTMLElement}} [options] */
+export function openBotsPopout({ opener = document.activeElement } = {}) {
+  if (current) return;
+  if (!matchMedia('(min-width: 769px)').matches) return;
+  // One popup beside the sidebar at a time.
+  closeChatHistory(false);
+  let keepOpen = false;
+  try { keepOpen = localStorage.getItem(KEEP_KEY) === 'true'; } catch { /* optional */ }
+  let disposed = false;
+
+  const title = el('h2', { class: 'rd-history-title', id: 'rd-bots-popout-title', text: 'Bots' });
+  const keep = el('button', { type: 'button', class: 'rd-history-keep rd-press', 'aria-pressed': String(keepOpen), text: 'Keep open',
+    title: 'Keep this open while you open bots' });
+  keep.addEventListener('click', () => {
+    keepOpen = !keepOpen; keep.setAttribute('aria-pressed', String(keepOpen));
+    try { localStorage.setItem(KEEP_KEY, String(keepOpen)); } catch { /* optional */ }
+  });
+  const closeBtn = el('button', { type: 'button', class: 'rd-history-icon rd-press rd-press-round', 'aria-label': 'Close bots', title: 'Close' });
+  closeBtn.innerHTML = ICONS.close;
+  closeBtn.addEventListener('click', () => close(true));
+  const body = el('div', { class: 'rd-bots-popout-body' });
+  const panel = el('aside', { id: 'rd-bots-popout', class: 'rd-history rd-bots-popout', role: 'dialog', 'aria-labelledby': 'rd-bots-popout-title' }, [
+    el('header', { class: 'rd-history-head' }, [title, keep, closeBtn]), body]);
+  document.body.append(panel);
+  const unmountRail = mountBotsRail(body, { popout: true });
+  void panel.offsetWidth;
+  panel.classList.add('is-on');
+
+  // Any navigation (a bot, a conversation, Automations, the team map) closes it unless Keep open is on.
+  const onNavigate = () => { if (!keepOpen) close(false); };
+  // Clicks on the page or the sidebar close it, as with Chats. Menus, panels and dialogs the rail opens sit on the
+  // body outside both, so they leave it open; the Bots row toggles it with its own click.
+  const outside = event => {
+    if (keepOpen || panel.contains(event.target) || event.target.closest?.('.rd-bots-row')) return;
+    if (event.target.closest?.('#sidebar, #content')) close(false);
+  };
+  const onKey = event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('.bots-menu:not([data-closing]), dialog[open]')) return;
+    // Escape belongs to whatever has focus: a bot panel, the workbench or a call closes first. Only focus in the popup,
+    // on its Bots row or nowhere at all closes the popup.
+    const at = document.activeElement;
+    if (at && at !== document.body && !panel.contains(at) && !at.closest?.('.rd-bots-row')) return;
+    event.preventDefault(); close(true);
+  };
+  // Chats opening closes this one; leaving Bots (Home, any Kairos tab) or reaching phone width does too.
+  const onHistory = event => { if (event.detail?.open) close(false); };
+  const desktop = matchMedia('(min-width: 769px)');
+  const onWidth = () => { if (!desktop.matches) close(false); };
+  const modeWatch = new MutationObserver(() => { if (document.documentElement.dataset.appMode !== 'bots') close(false); });
+  modeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-app-mode'] });
+  setTimeout(() => document.addEventListener('pointerdown', outside, true), 0);
+  document.addEventListener('keydown', onKey);
+  document.addEventListener('jarvis:navigate', onNavigate);
+  document.addEventListener('kairos:chat-history', onHistory);
+  desktop.addEventListener('change', onWidth);
+  document.documentElement.classList.add('rd-history-docked');
+  const row = botsRow();
+  row?.setAttribute('aria-expanded', 'true'); row?.classList.add('is-open');
+
+  function close(restore) {
+    if (disposed) return;
+    disposed = true; current = null;
+    panel.removeAttribute('id'); panel.inert = true; panel.classList.remove('is-on');
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { unmountRail(); panel.remove(); }
+    else setTimeout(() => { unmountRail(); panel.remove(); }, 260);
+    document.removeEventListener('pointerdown', outside, true);
+    document.removeEventListener('keydown', onKey);
+    document.removeEventListener('jarvis:navigate', onNavigate);
+    document.removeEventListener('kairos:chat-history', onHistory);
+    desktop.removeEventListener('change', onWidth); modeWatch.disconnect();
+    // Chats may have taken the dock already.
+    if (!document.getElementById('rd-history')) document.documentElement.classList.remove('rd-history-docked');
+    const bots = botsRow();
+    bots?.setAttribute('aria-expanded', 'false'); bots?.classList.remove('is-open');
+    if (restore && opener?.isConnected) opener.focus({ preventScroll: true });
+  }
+  current = { close };
+}

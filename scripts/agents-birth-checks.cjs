@@ -121,6 +121,9 @@ module.exports = async ({ js, waitFor, delay, navigate, win, base, writes, demoS
 
     // 4. A second write failing is explicit: the warning names it and the bot stays.
     demoState.botsConfiguredWarnings = ['The routine Daily watch was made but could not be turned on: Routine service unavailable'];
+    // The phone-width step above closed the Bots popup (it is a desktop's); open it again as its Bots row would (2026-11-20).
+    await js("import('/static/js/botsPopout.js').then(m => { m.openBotsPopout(); return true; })");
+    await waitFor("!!document.querySelector('#rd-bots-popout .bots-rail-new')");
     await click('.bots-rail-new');
     await waitFor(`!!document.querySelector('${dialog}.advanced .bots-start-list')`);
     const survivor = `Routine Survivor ${Date.now() % 100000}`;

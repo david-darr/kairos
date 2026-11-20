@@ -102,7 +102,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
     await navigate('botsShell', { agentId: otherBot, sessionId: otherSid });
     await waitFor(`!${pill}.hidden && document.querySelector('.agent-call-open')?.textContent==='Return to call'`);
     // A phone: the pill docks at the bottom, full width, above the composer.
-    await win.setContentSize(390, 844); await delay(250);
+    // The Bots page settles into its phone layout over about 250 ms (2026-11-20); measure once it has.
+    await win.setContentSize(390, 844); await delay(450);
     const phonePill = await js(`(()=>{const r=${pill}.getBoundingClientRect(),c=document.querySelector('.bots-shell .bots-composer')?.getBoundingClientRect();return {left:Math.round(r.left),width:Math.round(r.width),bottom:r.bottom,inner:innerHeight,clear:!c||r.bottom<=c.top+1,corner:${pill}.dataset.corner}})()`);
     assert.equal(phonePill.corner, 'bottom', 'on a phone the pill docks at the bottom');
     assert.ok(phonePill.left === 12 && phonePill.width === 390 - 24, `edge to edge inside a 12 px gutter (${JSON.stringify(phonePill)})`);

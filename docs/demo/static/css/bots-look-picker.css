@@ -40,7 +40,7 @@
   position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 4px 8px; cursor: pointer;
   font: 400 var(--bots-text-hint-lg) / 1.2 var(--bots-font-sans); color: var(--bots-ink-secondary);
   background: var(--rd-surface, var(--bots-inset)); border: 1px solid var(--rd-line, var(--bots-hairline)); border-radius: 16px; --rd-press: .94;
-  transition: background-color 160ms, box-shadow var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+  transition: background-color var(--rd-dur-menu) var(--rd-ease), box-shadow var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
 }
 [data-app-mode="bots"] .blp-tile:hover { background: var(--bots-raised-hover, var(--rd-surface-2)); }
 [data-app-mode="bots"] .blp-tile[aria-checked="true"] { background: var(--rd-surface-2, var(--bots-inset)); color: var(--bots-ink); box-shadow: inset 0 0 0 2px var(--rd-gold); }

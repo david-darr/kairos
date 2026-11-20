@@ -14,15 +14,16 @@
 }
 [data-app-mode="bots"] .bots-kip > * { width: 100%; height: 100%; }
 
-[data-app-mode="bots"] .bots-kip[data-beat="arrive"]    { animation: bots-kip-arrive 1.4s var(--ease-out) 1 both; }
-[data-app-mode="bots"] .bots-kip[data-beat="switch"]    { animation: bots-kip-switch 1.4s var(--ease-out) 1 both; }
-[data-app-mode="bots"] .bots-kip[data-beat="customize"] { animation: bots-kip-customize 1.4s var(--ease-out) 1 both; }
-[data-app-mode="bots"] .bots-kip[data-beat="alert"]     { animation: bots-kip-alert 1.4s var(--ease-out) 1 both; }
+/* 2026-11-23 motion exception: botsKip.js clears data-beat after 1.4 s, so the beats keep their own 1.4 s and (thinking, working) ease-in-out; the other curves are the old --ease-out value, kept exactly (Kip does not change). */
+[data-app-mode="bots"] .bots-kip[data-beat="arrive"]    { animation: bots-kip-arrive 1.4s cubic-bezier(.22, 1, .36, 1) 1 both; }
+[data-app-mode="bots"] .bots-kip[data-beat="switch"]    { animation: bots-kip-switch 1.4s cubic-bezier(.22, 1, .36, 1) 1 both; }
+[data-app-mode="bots"] .bots-kip[data-beat="customize"] { animation: bots-kip-customize 1.4s cubic-bezier(.22, 1, .36, 1) 1 both; }
+[data-app-mode="bots"] .bots-kip[data-beat="alert"]     { animation: bots-kip-alert 1.4s cubic-bezier(.22, 1, .36, 1) 1 both; }
 [data-app-mode="bots"] .bots-kip[data-beat="thinking"]  { animation: bots-kip-thinking 1.4s ease-in-out 1 both; }
 [data-app-mode="bots"] .bots-kip[data-beat="working"]   { animation: bots-kip-working 1.4s ease-in-out 1 both; }
-[data-app-mode="bots"] .bots-kip[data-beat="success"]   { animation: bots-kip-success 1.4s var(--ease-out) 1 both; }
-[data-app-mode="bots"] .bots-kip[data-beat="celebrate"] { animation: bots-kip-celebrate 1.4s var(--ease-out) 1 both; }
-[data-app-mode="bots"] .bots-kip[data-beat="failure"]   { animation: bots-kip-failure 1.4s var(--ease-out) 1 both; }
+[data-app-mode="bots"] .bots-kip[data-beat="success"]   { animation: bots-kip-success 1.4s cubic-bezier(.22, 1, .36, 1) 1 both; }
+[data-app-mode="bots"] .bots-kip[data-beat="celebrate"] { animation: bots-kip-celebrate 1.4s cubic-bezier(.22, 1, .36, 1) 1 both; }
+[data-app-mode="bots"] .bots-kip[data-beat="failure"]   { animation: bots-kip-failure 1.4s cubic-bezier(.22, 1, .36, 1) 1 both; }
 
 @keyframes bots-kip-arrive    { 0% { opacity: 0; transform: translateY(10px) scale(.7); } 60% { opacity: 1; transform: translateY(-3px) scale(1.06); } 100% { opacity: 1; transform: none; } }
 @keyframes bots-kip-switch    { 0% { opacity: .4; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.08); } 100% { opacity: 1; transform: none; } }

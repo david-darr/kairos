@@ -21,7 +21,6 @@ import { phoneRoute, initMobileShell, isPhoneShell } from './mobileShell.js';
 import { hasLeaveGuard, canLeaveView } from './leaveGuard.js';
 
 import { mountForgeRail } from './forgeRail.js';
-import { mountBotsRail } from './botsRail.js';
 import { MODES, FORGE_NAV, BOTS_NAV, TAB_LABELS, restoreMode, modeForTab, homeTabFor } from './appModes.js';
 import { createSwitcher } from './appSwitcher.js';
 import { normalizeBotsTarget, notificationTarget, sessionTarget } from './botsNavigation.js';
@@ -33,7 +32,6 @@ import { notchNavigation, whenReady } from './notchNavigate.js';
 import { mountAccountSwitcher, refreshSwitcher, followOtherWindows, paintAccountColor, addAccount, signOutAll, leaveAccount } from './accountSwitcher.js';
 
 let forgeRailCleanup = () => {};
-let botsRailCleanup = () => {};
 let forgeSearchCleanup = null;
 restoreSidebar();
 if (window.jarvis?.browser) document.documentElement.classList.add("electron-shell");
@@ -234,7 +232,7 @@ async function performSwitch(tabId, options = {}) {
   document.querySelectorAll(".nav-item").forEach((item) => {
     // The Bots rail marks its own rows: they all share one tab id (botsRail.js).
     if (item.dataset.agentId !== undefined) return;
-    const selected = item.dataset.tab === (tabId === 'mobileLaunch' ? 'chat' : tabId);
+    const selected = item.dataset.tab === navTabFor(tabId);
     item.classList.toggle("active", selected);
     if (selected) item.setAttribute("aria-current", "page");
     else item.removeAttribute("aria-current");
@@ -376,6 +374,21 @@ document.addEventListener("jarvis:agents-changed", refreshAgentBadge);
 const desktopSidebar = matchMedia("(min-width: 769px)");
 desktopSidebar.addEventListener("change", () => { if (document.getElementById("nav")?.childElementCount) buildSidebar(); });
 
+// The sidebar row a tab lights: a phone's Chats launch page is Chats, and every Bots page is the Bots row.
+function navTabFor(tabId) {
+  if (tabId === 'mobileLaunch') return 'chat';
+  return tabId && tabId !== 'botsHome' && modeForTab(tabId) === 'bots' ? 'botsHome' : tabId;
+}
+
+// The Bots row on a desktop (2026-11-20): opens Bots home with the Bots popup beside the sidebar; again, closes it.
+async function openBotsPopup() {
+  const popup = await import('./botsPopout.js');
+  if (popup.isBotsPopoutOpen()) { popup.closeBotsPopout(true); return; }
+  const opener = document.activeElement;
+  if (appMode !== 'bots') await switchTab('botsHome');
+  if (appMode === 'bots') popup.openBotsPopout({ opener });
+}
+
 async function buildSidebar() {
   const identity = await api('/api/auth/status').catch(() => null);
   forgeAccess = !!(identity?.machine_access || identity?.is_admin);
@@ -400,7 +413,8 @@ async function buildSidebar() {
   const apps = modes.filter(mode => mode !== 'bots');
   const shownApp = appMode === 'bots' ? 'kairos' : appMode;
   // With one app (Kairos only) the logo is plain, except in Bots, where it is the way back to Kairos Home.
-  const menu = apps.length > 1 || appMode === 'bots';
+  // Bots keeps the Kairos sidebar on a desktop (2026-11-20), so Home is a row away there; a phone's Bots still needs the logo.
+  const menu = apps.length > 1 || (appMode === 'bots' && !desktopSidebar.matches);
   const switcher = createSwitcher({ modes: apps, current: shownApp, pick: mode => switchMode(mode).then(() => { const back = () => { if (!document.activeElement || document.activeElement === document.body) document.querySelector('#titlebar-switcher, #app-switcher')?.focus({ preventScroll: true }); }; back(); setTimeout(back, 300); }), menu });
   brand.replaceChildren(switcher);
   // Browse draws its own sidebar and hides this one, so its title bar carries the same switcher.
@@ -422,7 +436,6 @@ async function buildSidebar() {
   }).catch(() => {});
 
   forgeRailCleanup();
-  botsRailCleanup();
   const nav = document.getElementById("nav");
   nav.classList.toggle('rd-stagger', !matchMedia('(max-width: 768px)').matches);
   // Cleared before rebuilding — buildSidebar() now also runs whenever
@@ -440,26 +453,29 @@ async function buildSidebar() {
   }
   // Bots is a mode of Kairos, entered from its own row under Home (2026-11-17) and from All tabs, so on a
   // desktop Kairos sidebar it is a tab like the rest. It is not in the logo's app menu. Phones have their own.
-  if (appMode === 'kairos' && desktopSidebar.matches) items.set('botsHome', { id: 'botsHome', label: 'Bots', svg: ICONS.agents, mark: 'bots' });
+  // On a desktop, Bots shows this same Kairos sidebar, with its rail in a popup beside it (botsPopout.js, 2026-11-20).
+  const kairosSidebar = (appMode === 'kairos' || appMode === 'bots') && desktopSidebar.matches;
+  if (kairosSidebar) items.set('botsHome', { id: 'botsHome', label: 'Bots', svg: ICONS.agents, mark: 'bots' });
   setKnownTabs([...items.values()]);
   // Groups, order and hidden tabs: Settings > Layout (layout.js).
   // Browse draws its own sidebar (views/browse.js); the app's is hidden there.
-  const modeNav = appMode === 'forge' ? FORGE_NAV : appMode === 'bots' ? BOTS_NAV : appMode === 'browse' ? [] : null;
+  const modeNav = kairosSidebar ? null : appMode === 'forge' ? FORGE_NAV : appMode === 'bots' ? BOTS_NAV : appMode === 'browse' ? [] : null;
   const groups = modeNav ? [{ ids: modeNav.map(item => item.id) }] : sidebarLayout([...items.keys()]);
   if (modeNav) for (const item of modeNav) items.set(item.id, { ...item, svg: ICONS[item.icon] });
   // Desktop Kairos: the redesigned sidebar and rail (sidebarNav.js).
   let desktopNav = null;
   const openSearch = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
   forgeSearchCleanup?.(); forgeSearchCleanup = null;
-  if (appMode === 'kairos' && desktopSidebar.matches) {
+  if (kairosSidebar) {
     desktopNav = renderDesktopNav({ nav, items, groups, pinned: pinnedTabs([...items.keys()]), top: topTabs([...items.keys()]), switchTab, openSearch,
       // All tabs also lists the apps behind the logo, with their marks (Bots is a tab above, not an app here).
       apps: allowedModes().filter(mode => mode === 'forge' || mode === 'browse'), openApp: mode => switchMode(mode),
       openHistory: () => import('./chatHistoryPopout.js').then(module => module.openChatHistory({ switchTab })),
+      openBots: openBotsPopup,
       editPins: () => openSettings({ section: 'layout' }) });
   } else clearDesktopNav();
   // Forge and Bots on a desktop keep their own nav but have Search and collapse where Kairos has them.
-  if (appMode !== 'kairos' && desktopSidebar.matches) forgeSearchCleanup = mountSearchRow(openSearch);
+  if (!kairosSidebar && desktopSidebar.matches) forgeSearchCleanup = mountSearchRow(openSearch);
   for (const group of desktopNav ? [] : groups) {
     if (!group.ids.length) continue;
     if (group.label || group.id === 'main') {
@@ -483,13 +499,12 @@ async function buildSidebar() {
     }
   }
   if (appMode === 'forge') forgeRailCleanup = mountForgeRail(nav);
-  if (appMode === 'bots' && desktopSidebar.matches) botsRailCleanup = mountBotsRail(nav);
   refreshAgentBadge();
 
   document.querySelectorAll("#sidebar .nav-item[data-tab], #rd-all-tabs .nav-item").forEach((item) => {
     if (item.dataset.agentId !== undefined) return;
-    item.classList.toggle("active", item.dataset.tab === (activeTab === 'mobileLaunch' ? 'chat' : activeTab));
-    if (item.dataset.tab === (activeTab === 'mobileLaunch' ? 'chat' : activeTab)) item.setAttribute("aria-current", "page");
+    item.classList.toggle("active", item.dataset.tab === navTabFor(activeTab));
+    if (item.dataset.tab === navTabFor(activeTab)) item.setAttribute("aria-current", "page");
   });
   await buildSidebarFooter();
   if (desktopNav) document.getElementById("sidebar-footer").prepend(desktopNav.allButton);

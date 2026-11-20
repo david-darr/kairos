@@ -438,13 +438,13 @@
   /* Bottom sheet. Sits under dialogs (1500) so actions can open their own. */
   .kairos-redesign .ts-sheet-backdrop {
     display: flex; align-items: flex-end; position: fixed; inset: 0; z-index: 1400; background: rgba(var(--shade-rgb), .38);
-    opacity: 0; pointer-events: none; transition: opacity 180ms ease;
+    opacity: 0; pointer-events: none; transition: opacity var(--rd-dur-menu) var(--rd-ease);
   }
   .kairos-redesign .ts-sheet-backdrop.open { opacity: 1; pointer-events: auto; }
   .kairos-redesign .ts-sheet {
     display: flex; flex-direction: column; width: 100%; max-height: 88dvh; border-radius: 22px 22px 0 0; outline: 0;
     background: var(--rd-surface-solid); border: 1px solid var(--rd-line-strong); border-bottom: 0; color: var(--rd-ink);
-    box-shadow: 0 -18px 50px rgba(var(--shade-rgb), .28); transform: translateY(100%); transition: transform 240ms cubic-bezier(.22, 1, .36, 1);
+    box-shadow: 0 -18px 50px rgba(var(--shade-rgb), .28); transform: translateY(100%); transition: transform var(--rd-dur-tab) var(--rd-ease);
   }
   .kairos-redesign .ts-sheet-backdrop.open .ts-sheet { transform: none; }
   .kairos-redesign .ts-sheet-grip { flex: none; width: 40px; height: 5px; margin: 8px auto 0; border-radius: 3px; background: var(--rd-line-strong); touch-action: none; }

@@ -8,7 +8,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   const size = async (w, h) => { win.setContentSize(w, h); await delay(400); };
   const clickText = (selector, text) => js(`[...document.querySelectorAll(${JSON.stringify(selector)})].find(n => n.textContent.trim() === ${JSON.stringify(text)}).click()`);
   const refreshBadge = () => js("document.dispatchEvent(new CustomEvent('jarvis:agents-changed')), true");
-  const navBadge = "document.querySelector('#nav .nav-item[data-tab=botsHome] .nav-badge')?.textContent || ''";  // Agents became the Bots mode: its nav item carries the count
+  const navBadge = "document.querySelector('#rd-primary .nav-item[data-tab=botsHome] .nav-badge')?.textContent || ''";  // Agents became the Bots mode: its nav item carries the count
   const tabBadge = "(b => b && !b.hidden ? b.textContent.trim() : '')(document.querySelector('.ms-drawer-row[data-drawer=bots] .ms-drawer-badge'))";
   const escape = () => press('Escape', 'Escape', 27);
 
@@ -17,15 +17,15 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   const saved = inbox.splice(0), savedReview = demoState.agentReview;
   try {
     demoState.agentReview = false;
-    await size(1440, 900); await navigate('botsHome'); await waitFor("!!document.querySelector('#nav .nav-item[data-tab=botsHome]')"); await refreshBadge();
+    await size(1440, 900); await navigate('botsHome'); await waitFor("!!document.querySelector('#rd-primary .nav-item[data-tab=botsHome]')"); await refreshBadge();
     await waitFor(`${navBadge} === ''`);
-    assert.equal(await js("document.querySelector('#nav .nav-item[data-tab=botsHome]').getAttribute('aria-label')"), 'Bots', 'an empty inbox clears the badge and its label');
+    assert.equal(await js("document.querySelector('#rd-primary .nav-item[data-tab=botsHome]').getAttribute('aria-label')"), 'Bots', 'an empty inbox clears the badge and its label');
     inbox.push(...saved); await refreshBadge();
     await waitFor(`${navBadge} === ${JSON.stringify(String(saved.length))}`);
     inbox.push(...Array.from({ length: 100 }, (_, i) => ({ ...saved[0], id: `bulk-${i}` }))); await refreshBadge();
     // Badge and label are written together; wait for both so an earlier refresh still in flight cannot interleave.
-    await waitFor(`${navBadge} === '99+' && document.querySelector('#nav .nav-item[data-tab=botsHome]').getAttribute('aria-label') === ${JSON.stringify(`Bots, ${saved.length + 100} waiting on you`)}`)
-      .catch(async () => assert.fail(`a large count caps the badge at 99+ but keeps the real number in its label: ${JSON.stringify(await js(`[${navBadge}, document.querySelector('#nav .nav-item[data-tab=botsHome]').getAttribute('aria-label')]`))}`));
+    await waitFor(`${navBadge} === '99+' && document.querySelector('#rd-primary .nav-item[data-tab=botsHome]').getAttribute('aria-label') === ${JSON.stringify(`Bots, ${saved.length + 100} waiting on you`)}`)
+      .catch(async () => assert.fail(`a large count caps the badge at 99+ but keeps the real number in its label: ${JSON.stringify(await js(`[${navBadge}, document.querySelector('#rd-primary .nav-item[data-tab=botsHome]').getAttribute('aria-label')]`))}`));
     await size(390, 844); await navigate('botsHome');
     await waitFor(`${tabBadge} === '99+'`);
     inbox.splice(0); await refreshBadge();

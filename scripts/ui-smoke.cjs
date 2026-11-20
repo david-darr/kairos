@@ -343,6 +343,9 @@ app.whenReady().then(async () => {
     await delay(100);
     // A tab change animates (a view transition: tab-fade, or tab-transition); captures wait for it to end.
     await waitFor("!document.documentElement.classList.contains('tab-transition') && !document.documentElement.classList.contains('tab-fade')");
+    // A desktop's Bots shows its rail in the Bots popup beside the Kairos sidebar (botsPopout.js, 2026-11-20). The
+    // checks read and drive that rail, so on a Bots page it is opened and kept open, as with its Keep open button.
+    await js("document.documentElement.dataset.appMode === 'bots' && matchMedia('(min-width: 769px)').matches ? import('/static/js/botsPopout.js').then(m => { try { localStorage.setItem('kairos:bots-popout-keep-open', 'true'); } catch {} m.openBotsPopout(); return true; }) : false");
   };
   // A phone Settings page pushes in over 280ms; its width is only meaningful once it has settled.
   const overflow = async () => { await waitFor("document.getAnimations().filter(a => a.effect?.target?.closest?.('.settings-mobile-page')).length === 0"); return js(`Array.from(document.querySelectorAll('#view-content, #view-content .view-constrained, .chat-input-bar, .settings-content, .cal-left, .panel-dialog, .panel-dialog .modal-body, .forge-project-sidebar, .forge-workspace, .forge-pane, .forge-composer')).filter(e => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 2).map(e => ({class: e.className, width:e.clientWidth, scroll:e.scrollWidth}))`); };
@@ -1515,7 +1518,7 @@ app.whenReady().then(async () => {
           await js("(document.querySelector('.bots-attn [data-value=news]') || document.querySelector('.bots-attn [data-value=\"news\"]')).click()");
           await waitFor("document.querySelector('.bots-attn').textContent.includes('Backend Engineer')");
           assert.ok(true, label + ' report body shown');
-          await waitFor("document.querySelector('#nav .nav-item[data-tab=botsHome] .nav-badge')?.textContent === '2' || window.innerWidth <= 768");
+          await waitFor("document.querySelector('#rd-primary .nav-item[data-tab=botsHome] .nav-badge')?.textContent === '2' || window.innerWidth <= 768");
           assert.deepEqual(await overflow(), [], label + " overflow with the Bots inbox open");
           await capture(label + "-bots-inbox");
           await js("import('/static/js/botsAttentionHost.js').then(m => m.closeAttention())");

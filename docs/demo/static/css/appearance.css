@@ -28,7 +28,7 @@
 .appearance-preview-copy strong { font-family: var(--font-display); font-style: italic; font-size: clamp(21px,2.8vw,30px); font-weight: 500; line-height: 1.1; letter-spacing: 0; }
 .appearance-preview-badge { position: absolute; right: 10px; top: 10px; font-size: 9px; color: var(--text-dim); background: var(--bg-panel); border: 1px solid var(--border); padding: 4px 7px; border-radius: 6px; }
 .appearance-modes { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; margin: 14px 0 24px; }
-:is(.appearance-mode, .appearance-chat-style) { border: 1px solid var(--border); border-radius: 10px; color: var(--text); background: transparent; padding: 7px; cursor: pointer; font: inherit; text-align: left; min-width: 0; transition: border-color 160ms, transform 160ms; }
+:is(.appearance-mode, .appearance-chat-style) { border: 1px solid var(--border); border-radius: 10px; color: var(--text); background: transparent; padding: 7px; cursor: pointer; font: inherit; text-align: left; min-width: 0; transition: border-color var(--rd-dur-menu) var(--rd-ease), transform var(--rd-dur-menu) var(--rd-ease); }
 :is(.appearance-mode, .appearance-chat-style):hover { transform: translateY(-2px); border-color: var(--border-strong); }
 :is(.appearance-mode, .appearance-chat-style)[aria-pressed='true'] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 :is(.appearance-mode, .appearance-chat-style) strong { display: block; font-size: 11px; font-weight: 550; margin-top: 7px; }

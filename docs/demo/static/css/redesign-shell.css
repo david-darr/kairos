@@ -220,8 +220,8 @@
 @keyframes rd-tab-out { to { opacity: 0; transform: scale(.985); } }
 @keyframes rd-tab-in { from { opacity: 0; transform: scale(.985); } }
 @media (prefers-reduced-motion: reduce) {
-  :root.tab-fade::view-transition-old(kairos-tab) { animation: rd-tab-fade-out 120ms linear both; }
-  :root.tab-fade::view-transition-new(kairos-tab) { animation: rd-tab-fade-in 120ms linear both; }
+  :root.tab-fade::view-transition-old(kairos-tab) { animation: rd-tab-fade-out var(--rd-dur-tap) var(--rd-ease) both; }
+  :root.tab-fade::view-transition-new(kairos-tab) { animation: rd-tab-fade-in var(--rd-dur-tap) var(--rd-ease) both; }
 }
 @keyframes rd-tab-fade-out { to { opacity: 0; } }
 @keyframes rd-tab-fade-in { from { opacity: 0; } }

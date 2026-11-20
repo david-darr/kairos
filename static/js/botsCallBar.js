@@ -141,11 +141,16 @@ export function mountCallBar({ agent, members = null, snapshot, mute, hangup, re
   };
   document.addEventListener('keydown', key);
   addEventListener('resize', place);
+  // A page that slides or fades into place after a resize (the Bots page settling at phone width) moves the composer
+  // after the resize event: re-place when such a move ends (2026-11-20).
+  const settled = event => { if (!root.contains(event.target)) place(); };
+  document.addEventListener('animationend', settled, true);
+  document.addEventListener('transitionend', settled, true);
   const timer = setInterval(refresh, 1000); refresh();
   return {
     root, refresh, place,
     level(name, value) { root.style.setProperty(name, value); },
-    destroy() { destroyed = true; clearInterval(timer); watch.disconnect(); document.removeEventListener('keydown', key); removeEventListener('resize', place); root.remove(); },
+    destroy() { destroyed = true; clearInterval(timer); watch.disconnect(); document.removeEventListener('keydown', key); removeEventListener('resize', place); document.removeEventListener('animationend', settled, true); document.removeEventListener('transitionend', settled, true); root.remove(); },
   };
 }
 

@@ -138,7 +138,9 @@ export function heldAfter(held = {}, reply = {}) {
 }
 const say = async (message, type = 'error') => { try { (await import('./api.js')).toast(message, type); } catch { /* nothing to tell */ } };
 
-export function mountBotsRail(nav) {
+// `popout` (2026-11-20): the rail drawn in the Bots popup beside the Kairos sidebar (botsPopout.js) rather than in the
+// sidebar itself, so it leaves the sidebar's width, its resize handle and the density widths alone.
+export function mountBotsRail(nav, { popout = false } = {}) {
   // Hidden until the stylesheets are in, so the rail never shows unstyled.
   const styled = Promise.all([loadBotsCss(SHELL_CSS), loadBotsCss(SIDEBAR_CSS)]);
   const api = botsThreadApi(lazyApi);
@@ -221,7 +223,10 @@ export function mountBotsRail(nav) {
   const sidebar = document.getElementById('sidebar');
   const desktop = matchMedia('(min-width: 769px)');
   const widthNow = () => railWidth(prefs.density, isAdvanced(), prefs.widths, innerWidth);
+  const densityNow = () => (popout ? 'comfortable' : prefs.density);
   const applyWidth = () => {
+    // In the popup the rows keep their full size; the person's choice is still recorded (Settings > Bots reads it back).
+    if (popout) { section.dataset.density = densityNow(); root.dataset.botsDensity = prefs.density; return; }
     const collapsed = root.classList.contains('sidebar-collapsed');
     section.dataset.density = prefs.density;
     root.dataset.botsDensity = prefs.density;
@@ -250,7 +255,7 @@ export function mountBotsRail(nav) {
     event.preventDefault(); setWidth(next);
   });
   separator.addEventListener('dblclick', () => setWidth(isAdvanced() ? 320 : 280));
-  sidebar?.append(separator);
+  if (!popout) sidebar?.append(separator);
   const classWatch = new MutationObserver(applyWidth);
   classWatch.observe(root, { attributes: true, attributeFilter: ['class'] });
   desktop.addEventListener('change', applyWidth);
@@ -631,7 +636,7 @@ export function mountBotsRail(nav) {
     else nodes.push(...(desk ? [deskCard(desk)] : []), ...(advanced ? advancedRail(roster, universal) : simpleRail(roster)));
     const pinnedNow = universal ? pinnedBotList() : [];
     pinnedPanel.hidden = !pinnedNow.length;
-    pinnedPanel.replaceChildren(...(pinnedNow.length ? [prefs.density === 'icons' ? null : h('div', { class: 'bots-caps bots-rail-universal-label', text: 'Pinned' }),
+    pinnedPanel.replaceChildren(...(pinnedNow.length ? [densityNow() === 'icons' ? null : h('div', { class: 'bots-caps bots-rail-universal-label', text: 'Pinned' }),
       h('div', { class: 'bots-rail-group', role: 'list' }, pinnedNow.map(bot => botRow(bot, { section: 'pinned:' })))].filter(Boolean) : []));
     if (!everyone.length) nodes.push(h('p', { class: 'bots-rail-empty', text: 'No bots yet.' }));
     list.replaceChildren(...nodes);
@@ -815,7 +820,8 @@ export function mountBotsRail(nav) {
     document.removeEventListener('kairos:bots-threads-changed', onSelected);
     document.removeEventListener('kairos:bots-prefs', onPrefs);
     desktop.removeEventListener('change', applyWidth); removeEventListener('resize', applyWidth);
-    root.style.removeProperty('--sidebar-width'); delete root.dataset.botsDensity;
+    if (!popout) root.style.removeProperty('--sidebar-width');
+    delete root.dataset.botsDensity;
     separator.remove();
     section.remove();
   };

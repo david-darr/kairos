@@ -86,9 +86,10 @@ const MINUS = '<svg viewBox="0 0 24 24" width="10" height="10" fill="none" strok
  * @param {(id: string, options?: object) => void} o.switchTab
  * @param {() => void} o.openSearch
  * @param {() => void} o.openHistory
+ * @param {() => void} [o.openBots]    the Bots row: Bots home and its popup (botsPopout.js)
  * @param {() => void} o.editPins        opens Settings > Layout
  */
-export function renderDesktopNav({ nav, items, groups, pinned, top = [], apps = [], openApp = () => {}, switchTab, openSearch, openHistory, editPins }) {
+export function renderDesktopNav({ nav, items, groups, pinned, top = [], apps = [], openApp = () => {}, switchTab, openSearch, openHistory, openBots, editPins }) {
   // A rebuild (layout change, resize across the desktop width) keeps keyboard focus on the same tab.
   const focusedTab = document.activeElement?.closest?.('#sidebar .nav-item[data-tab]')?.dataset.tab;
   const focusedEdit = document.activeElement?.classList?.contains('rd-pins-edit') || focusEditNext;
@@ -100,6 +101,8 @@ export function renderDesktopNav({ nav, items, groups, pinned, top = [], apps = 
   const history = actionButton(ICONS.chats, 'Chats', 'rd-history-trigger', openHistory);
   history.setAttribute('aria-haspopup', 'dialog'); history.setAttribute('aria-expanded', 'false');
   const cap = el('span', { class: 'rd-nav-cap', 'aria-hidden': 'true' });
+  // With a popup to open, the Bots row says so, as the Chats row does (2026-11-20).
+  const botsButton = (row, popup) => { if (popup) { row.setAttribute('aria-haspopup', 'dialog'); row.setAttribute('aria-expanded', 'false'); } return row; };
   const bots = items.get('botsHome');
   // Bots is a mode of Kairos, so its row opens Bots home like any tab and carries the needs-you count (app.js).
   // Any other tab can join them under Bots (layout.js `top`). Each sits in a cell, so Edit mode can give it a minus.
@@ -108,7 +111,7 @@ export function renderDesktopNav({ nav, items, groups, pinned, top = [], apps = 
     const row = tabButton(items.get(id), event => { if (editingPins) { event.preventDefault(); return; } switchTab(id); }, 'rd-top-row');
     return el('div', { class: 'rd-top-cell', 'data-top': id }, [row]);
   });
-  const primary = el('div', { id: 'rd-primary', class: 'rd-primary', role: 'group', 'aria-label': 'Main actions' }, [cap, tabButton(home, go('home')), history, ...(bots ? [tabButton(bots, go('botsHome'), 'rd-bots-row')] : []), ...topCells]);
+  const primary = el('div', { id: 'rd-primary', class: 'rd-primary', role: 'group', 'aria-label': 'Main actions' }, [cap, tabButton(home, go('home')), history, ...(bots ? [botsButton(tabButton(bots, openBots || go('botsHome'), 'rd-bots-row'), !!openBots)] : []), ...topCells]);
   // Right-click any tab (a top row, a pin, an All tabs tile) to move it to the top or back, or pin or unpin it.
   const tabMenu = (id, anchor) => {
     if (FIXED_TOP.includes(id) || !items.has(id)) return;

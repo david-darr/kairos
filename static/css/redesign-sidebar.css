@@ -169,7 +169,7 @@
   .kairos-redesign #sidebar :is(.nav-item, .rd-brandbtn):focus-visible, .kairos-redesign #sidebar :is(.rd-chat-row, .rd-pins-edit, .rd-pins-more, .rd-pin-x):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
 
   /* -- #nav: the pinned grid and the chats ----------------------------------------------------------- */
-  .kairos-redesign[data-app-mode="kairos"] nav#nav { gap: 0; padding: 0 2px 4px; margin: 0 -2px; overflow-y: auto; overflow-x: hidden; min-height: 0; flex: 1; }
+  .kairos-redesign:is([data-app-mode="kairos"], [data-app-mode="bots"]) nav#nav { gap: 0; padding: 0 2px 4px; margin: 0 -2px; overflow-y: auto; overflow-x: hidden; min-height: 0; flex: 1; }
   .kairos-redesign #sidebar .nav-group-label { display: block; margin: 0; padding: 16px 12px 6px; font-size: 11px; font-weight: 400; letter-spacing: .14em; text-transform: uppercase; color: var(--rd-ink-faint); }
   .rd-nav-section-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 0 0; }
   .kairos-redesign #sidebar .rd-nav-section-head .nav-group-label { padding: 14px 10px 6px; }
@@ -298,6 +298,12 @@
     transition: opacity var(--rd-dur-fade) var(--rd-gentle), transform var(--rd-dur-spring-sheet) var(--rd-spring-sheet), left var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
   }
   .rd-history.is-on { opacity: 1; transform: none; pointer-events: auto; }
+  /* The Bots popup (botsPopout.js, 2026-11-20): the same frame, holding the Bots rail. */
+  /* It sits above the sidebar (10) but under Bots' own menus, panels and drawers (40 to 60, bots.css), which open from it. */
+  .rd-bots-popout { z-index: 30; width: 320px; padding-left: 8px; padding-right: 8px; }
+  .rd-bots-popout .rd-history-head { padding: 0 6px; }
+  .rd-bots-popout-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .rd-bots-popout-body > .bots-rail { padding-top: 0; }
   .rd-history-head { display: flex; align-items: center; gap: 6px; }
   .rd-history-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: italic 600 26px/1.1 var(--rd-font-title); }
   .rd-history-keep { height: 28px; padding: 0 10px; border: 1px solid var(--rd-line); border-radius: 14px; background: transparent; color: var(--rd-ink-dim); font: 12px var(--rd-font-ui); cursor: pointer; }
@@ -402,8 +408,8 @@
   .kairos-redesign.sidebar-collapsed #sidebar :is(.rd-pins, .sidebar-footer-row)::before {
     content: ""; position: absolute; top: 0; left: 50%; width: 20px; margin-left: -10px; border-top: 1px solid var(--rd-line);
   }
-  .kairos-redesign.sidebar-collapsed[data-app-mode="kairos"] nav#nav { scrollbar-width: none; margin: 0; padding: 0 0 4px; }
-  .kairos-redesign.sidebar-collapsed[data-app-mode="kairos"] nav#nav::-webkit-scrollbar { display: none; }
+  .kairos-redesign.sidebar-collapsed:is([data-app-mode="kairos"], [data-app-mode="bots"]) nav#nav { scrollbar-width: none; margin: 0; padding: 0 0 4px; }
+  .kairos-redesign.sidebar-collapsed:is([data-app-mode="kairos"], [data-app-mode="bots"]) nav#nav::-webkit-scrollbar { display: none; }
   /* The foot. Search's row opens up so the expand button can go last, under the account. */
   .kairos-redesign.sidebar-collapsed #sidebar .rd-search-row { display: contents; }
   .kairos-redesign.sidebar-collapsed #sidebar #rd-search { margin-top: auto; flex: none; }
