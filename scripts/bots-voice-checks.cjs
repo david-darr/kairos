@@ -47,6 +47,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
     assert.equal(shape.dot, true, 'and no unread dot yet');
     assert.equal(shape.small, 0, 'every pill control is 44 px');
     const clear = sel => `(()=>{const a=${pill}.getBoundingClientRect(),c=document.querySelector(${q(sel)})?.getBoundingClientRect();return !c||a.bottom<=c.top||a.top>=c.bottom||a.right<=c.left||a.left>=c.right})()`;
+    await delay(450);  // the call pill re-places itself when the page's motion ends
     assert.ok(await js(clear('.bots-shell .bots-composer')), 'the pill never covers the composer');
     await capture?.('call-pill-desktop');
     // Mute from the pill (and its shortcut), with the call screen agreeing.
@@ -146,7 +147,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
     await waitFor(`!!${speakRow}`);
     await js(`${speakRow}.click()`);
     await waitFor(`fetch('/api/agents/${botId}').then(r=>r.json()).then(d=>d.agent.speak_replies===true)`);
-    await win.setContentSize(390, 844);
+    await win.setContentSize(390, 844); await delay(450);  // the Bots page settles into its phone layout after the resize
     assert.deepEqual(await js(`[...document.querySelector(${q(voiceCard)}).querySelectorAll('.bots-switch-row,button:not(.bots-switch),select')].filter(n=>n.getBoundingClientRect().width).filter(n=>n.getBoundingClientRect().height<44).map(n=>n.className+' '+n.textContent.slice(0,30)+' '+n.getBoundingClientRect().height)`), [], 'voice tap targets are 44px on a phone (a switch row is tapped as a whole)');
     await capture?.('phone-bots-voice');
   } finally {
