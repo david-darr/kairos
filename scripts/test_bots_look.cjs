@@ -176,8 +176,20 @@ function botsSources() {
     assert.match(css, /--bots-radius-pill:\s*999px/);
     // 2026-11-23: Bots has no motion tokens of its own; its transitions and animations read the foundation's --rd-* ones directly
     // (redesign-motion.css): tap and pop snappy, a message bouncy, panel and sheet the sheet spring, exits --rd-dur-fade.
-    assert.doesNotMatch(css, /--bots-(ease|dur)[\w-]*\s*:/);
-    assert.match(css, /var\(--rd-spring-snappy\)/);
+    // 2026-11-23: each role is tied to its spring, and every exit to --rd-dur-fade (the exit timers in botsUi.js, botsAttentionHost.js
+    // and botsPageParts.js wait that long, so a longer exit would be removed mid-animation).
+    const botsCss = fs.readdirSync(path.join(staticDir, 'css')).filter(file => /^bots.*\.css$/.test(file)).map(file => read('css/' + file)).join('\n');
+    assert.doesNotMatch(botsCss, /--bots-(ease|dur)[\w-]*/);
+    const SNAPPY = String.raw`var\(--rd-dur-spring-snappy\) var\(--rd-spring-snappy\)`, BOUNCY = String.raw`var\(--rd-dur-spring-bouncy\) var\(--rd-spring-bouncy\)`, SHEET = String.raw`var\(--rd-dur-spring-sheet\) var\(--rd-spring-sheet\)`;
+    assert.match(botsCss, new RegExp(String.raw`\.bots-msg-in \{ animation: bots-msg-in ` + BOUNCY), 'a message arrives on the bouncy spring');
+    assert.match(botsCss, new RegExp(String.raw`\.bots-panel-in \{ animation: bots-panel-in ` + SHEET), 'a panel arrives on the sheet spring');
+    assert.match(botsCss, new RegExp(String.raw`\.bots-sheet-in \{ animation: bots-sheet-in ` + SHEET), 'a sheet arrives on the sheet spring');
+    assert.match(botsCss, new RegExp('animation: bots-pop-in ' + SNAPPY), 'a pop is snappy');
+    assert.match(botsCss, new RegExp('animation: bots-fade-in ' + SNAPPY), 'a fade-in is snappy');
+    assert.match(botsCss, new RegExp('transition: background ' + SNAPPY), 'a tap wash is snappy');
+    const exits = [...botsCss.matchAll(/[^{}]*\[data-closing\][^{]*\{[^}]*\}/g)].filter(match => /animation:/.test(match[0]));
+    assert.ok(exits.length >= 4, 'the Bots exits are found: ' + exits.length);
+    for (const match of exits) assert.match(match[0], /animation:[^;}]*var\(--rd-dur-fade\)/, 'an exit stays on --rd-dur-fade: ' + match[0].trim().slice(0, 90));
     assert.match(css, /--bots-composer-ring:\s*inset 0 0 0 1px rgba\(var\(--ink-rgb\), \.07\)/);
     assert.match(css, /--bots-raised-hover:\s*rgba\(var\(--ink-rgb\), \.06\)/);
     assert.match(css, /--bots-menu-active:\s*rgba\(var\(--ink-rgb\), \.08\)/);

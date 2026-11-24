@@ -30,8 +30,10 @@
   --rd-dur-gentle: 240ms;
   /* Entrances: 45ms apart, rising 14px (the iPhone's arrives(index)); was 30ms and 8px. */
   --rd-stagger: 45ms;
+  /* Exits accelerate away (2026-11-23; was a hand-typed ease-in on the sheet, scrim and view-transition exits). */
+  --rd-ease-in: cubic-bezier(.42,0,1,1);
 }
-/* Raw timings left on purpose (2026-11-23; scripts/motion_audit.py still counts them, so this list says why):
+/* Raw timings left on purpose (the sidebar row staggers keep their own 35/25/30 ms steps, the live-mic meters their linear 90ms/100ms) (2026-11-23; scripts/motion_audit.py still counts them, so this list says why):
    Kip's own timings (mascot.css, bots-kip.css); the mobile drawer's curve and 420 ms (mobile-sidebar.css, timed from a swipe);
    loop phase and ambient loop lengths (app-marks.css, appearance.css); and one-shots whose length is the design, more than 40 ms
    from the nearest token: the 1.4 s to 2.5 s flashes (bots-chat, bots-teams, bots-widgets), the 1.1 s run-now fill (bots-page),

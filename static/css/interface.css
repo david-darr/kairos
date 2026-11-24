@@ -546,8 +546,8 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
   display: flex; flex-direction: column; width: min(420px, 42vw); box-sizing: border-box;
   background: var(--bg-panel-solid); color: var(--text); box-shadow: -16px 0 48px rgba(var(--shade-rgb), .2);
   border-radius: 20px 0 0 20px; font-family: Jost, sans-serif; animation: agent-sheet-in var(--rd-dur-fade) var(--rd-ease) both; }
-.agent-profile-sheet.is-closing:not([hidden]) { animation: agent-sheet-out var(--rd-dur-fade) var(--rd-ease) both; }
-.agent-profile-backdrop.is-closing:not([hidden]) { animation: agent-scrim-out var(--rd-dur-fade) var(--rd-ease) both; }
+.agent-profile-sheet.is-closing:not([hidden]) { animation: agent-sheet-out var(--rd-dur-fade) var(--rd-ease-in) both; }
+.agent-profile-backdrop.is-closing:not([hidden]) { animation: agent-scrim-out var(--rd-dur-fade) var(--rd-ease-in) both; }
 @keyframes agent-sheet-in { from { opacity: .7; transform: translateX(28px); } to { opacity: 1; transform: none; } }
 @keyframes agent-sheet-out { to { opacity: .7; transform: translateX(28px); } }
 @keyframes agent-scrim-in { from { opacity: 0; } to { opacity: 1; } }
@@ -990,7 +990,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
   .agent-conversation-page .agent-profile-open-label { display: none; }
   .agent-more-menu:not([hidden]) { position: absolute; z-index: 40; top: calc(100% - 2px); right: 0; display: flex; flex-direction: column;
     min-width: 230px; padding: 6px; border: 1px solid var(--ui-line); border-radius: 16px; background: var(--ui-surface);
-    box-shadow: var(--ui-shadow); animation: agent-menu-in var(--rd-dur-spring-bouncy) var(--rd-spring-bouncy) both; transform-origin: top right; }
+    box-shadow: var(--ui-shadow); animation: agent-menu-in var(--rd-dur-menu) var(--rd-ease) both; transform-origin: top right; }
   .agent-more-menu .agent-more-item { display: flex; align-items: center; justify-content: space-between; min-height: 46px; padding: 10px 14px;
     border: 0; border-radius: 11px; background: transparent; color: var(--text); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
   .agent-more-menu .agent-more-item:hover, .agent-more-menu .agent-more-item:focus-visible { background: var(--ui-wash); outline: none; }

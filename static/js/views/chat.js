@@ -648,11 +648,11 @@ function syncChatLayout(messages, title) {
       // like everything that lands. Any other change (opening a chat) keeps the short ease: a longer slide would keep the
       // page's scroll area changing under the chat's pane layout.
       const spring = left.animated ? motionCurve('--rd-spring-sheet', '') : '', length = spring ? motionMs('--rd-dur-spring-sheet', 640) : 0;
-      // 2026-11-23 motion exception: the short 380 ms slide keeps its length (the shared sheet token is 320, 60 ms away); its curve is the shared ease.
+      // 2026-11-23 motion exception: the short 380 ms slide keeps its length (the shared sheet token is 320, 60 ms away); and its own curve (.22,1,.36,1).
       dock.animate([
         { transform: `translateY(${before.top - after.top}px)` },
         { transform: 'translateY(0)' },
-      ], { duration: length > 0 ? length : 380, easing: spring || motionCurve('--rd-ease', 'cubic-bezier(.2,.8,.2,1)') });
+      ], { duration: length > 0 ? length : 380, easing: spring || 'cubic-bezier(.22,1,.36,1)' });
     }
   }
   if (title !== undefined) {

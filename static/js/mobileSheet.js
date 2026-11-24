@@ -43,6 +43,8 @@ const SLIDE = 'cubic-bezier(.2,.7,.3,1)', SLIDE_SLOPE = 3.5;
 const SETTLE = 'cubic-bezier(.32,.72,0,1)';
 // How long a sheet takes to come back to rest or to leave, by the shared tokens (redesign-motion.css).
 const settleMs = () => motionMs('--rd-dur-push', 280);
+// 2026-11-23: the shortest and longest a flick-dismiss may take are gesture limits, not menu or sheet timings, so they stay their own numbers.
+const FLICK_MIN_MS = 160, FLICK_MAX_MS = 340;
 const HANDLE = '.ms-sheet-grabber, .ms-sheet-grab, .ts-sheet-grip, .agent-item-grip';
 const HEADER = '.ms-sheet-header, .ms-more-header, .ms-sheet-heading, .modal-header, .permission-head, .question-head, .ts-sheet-bar, .agent-item-portrait';
 const OWN_GESTURE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="slider"], [data-no-sheet-drag]';
@@ -124,7 +126,7 @@ export function attachSheetDrag(panel, close, { enabled = () => phone.matches } 
     } else {
       const distance = Math.max(1, innerHeight - panel.getBoundingClientRect().top);
       // A flick carries the sheet away at the finger's speed; a tap slides it at the sheet's own pace.
-      const duration = speed > 0 ? Math.round(Math.min(motionMs('--rd-dur-sheet', 320), Math.max(motionMs('--rd-dur-menu', 160), SLIDE_SLOPE * distance / speed))) : settleMs();
+      const duration = speed > 0 ? Math.round(Math.min(FLICK_MAX_MS, Math.max(FLICK_MIN_MS, SLIDE_SLOPE * distance / speed))) : settleMs();
       animate(`${duration}ms ${speed > 0 ? SLIDE : SETTLE}`, `translateY(${distance}px)`, 1);
       let done = false;
       const once = () => { if (!done) { done = true; finish(); } };

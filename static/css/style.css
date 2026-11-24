@@ -795,7 +795,7 @@ input[type="checkbox"]:checked {
 }
 /* The check draws itself on the box just clicked (it has focus); boxes that
    load already checked don't animate. */
-input[type="checkbox"]:checked:focus::after { animation: check-draw var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
+input[type="checkbox"]:checked:focus::after { animation: check-draw var(--rd-dur-fade) var(--rd-ease); }
 @keyframes check-draw { from { transform: rotate(45deg) scale(.2); opacity: 0; } }
 input[type="checkbox"]:checked::after {
   content: "";
@@ -956,7 +956,7 @@ input[type="checkbox"]:checked::after {
 ::view-transition-new(kairos-chat-main), ::view-transition-new(kairos-chat-sessions),
 ::view-transition-new(kairos-home-header), ::view-transition-new(kairos-home-intro) { animation: chat-lands var(--rd-dur-push) var(--rd-dur-fade) both var(--rd-ease); }
 ::view-transition-old(kairos-chat-main), ::view-transition-old(kairos-chat-sessions),
-::view-transition-old(kairos-home-header), ::view-transition-old(kairos-home-intro) { animation: chat-leaves var(--rd-dur-menu) both var(--rd-ease); }
+::view-transition-old(kairos-home-header), ::view-transition-old(kairos-home-intro) { animation: chat-leaves var(--rd-dur-menu) both var(--rd-ease-in); }
 @keyframes chat-leaves { to { opacity: 0; } }
 @keyframes chat-lands { from { opacity: 0; transform: translateY(6px); } }
 

@@ -282,6 +282,8 @@ function backControl(target, touch) {
   return null;
 }
 let backTimer = 0;
+// 2026-11-23: a back-swipe's fastest and slowest slide are gesture limits, not menu or sheet timings, so they stay their own numbers.
+const BACK_MIN_MS = 160, BACK_MAX_MS = 320;
 // The page slides back over --rd-dur-push (CSS: --ms-back-dur's fallback); a little longer, then it is put to rest.
 const backReturnMs = () => motionMs('--rd-dur-push', 280) + 60;
 const backX = px => document.documentElement.style.setProperty('--ms-back-x', `${Math.round(px)}px`);
@@ -319,7 +321,7 @@ function backGo(control, { speed = 0 } = {}) {
   const root = document.documentElement;
   if (reduced.matches || !root.classList.contains('ms-back-dragging')) { haptic(); control.click(); backReset(false); return; }
   const from = parseFloat(root.style.getPropertyValue('--ms-back-x')) || 0, distance = Math.max(1, innerWidth - from);
-  root.style.setProperty('--ms-back-dur', `${speed > 0 ? Math.round(Math.min(motionMs('--rd-dur-sheet', 320), Math.max(motionMs('--rd-dur-menu', 160), 2.25 * distance / speed))) : motionMs('--rd-dur-push', 280)}ms`);
+  root.style.setProperty('--ms-back-dur', `${speed > 0 ? Math.round(Math.min(BACK_MAX_MS, Math.max(BACK_MIN_MS, 2.25 * distance / speed))) : motionMs('--rd-dur-push', 280)}ms`);
   root.classList.add('ms-back-leaving'); root.classList.remove('ms-back-dragging'); backX(innerWidth);
   clearTimeout(backTimer);
   backTimer = setTimeout(() => {

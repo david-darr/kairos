@@ -7,7 +7,7 @@
 .chat-activity[data-state='sending'] .chat-activity-marker,
 .chat-activity[data-state='waiting'] .chat-activity-marker,
 .chat-activity[data-state='responding'] .chat-activity-marker { border: 1.5px solid var(--border-strong); border-top-color: var(--accent); border-radius: 50%; animation: activity-spin 1.3s linear infinite; }
-.chat-activity[data-state='done'] .chat-activity-marker { animation: activity-complete var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
+.chat-activity[data-state='done'] .chat-activity-marker { animation: activity-complete var(--rd-dur-push) var(--rd-ease); }
 .chat-activity[data-state='failed'] .chat-activity-marker,
 .chat-activity[data-state='disconnected'] .chat-activity-marker { color: var(--danger); }
 .chat-activity-detail { color: var(--text-dim); }
@@ -610,7 +610,8 @@
   border: 1.5px solid var(--danger);
   opacity: calc(.35 + var(--mic-level, 0) * .65);
   transform: scale(calc(1 + var(--mic-level, 0) * .12));
-  transition: opacity var(--rd-dur-tap) var(--rd-ease), transform var(--rd-dur-tap) var(--rd-ease);
+  /* 2026-11-23 motion exception: the ring tracks the live mic level, so it keeps its own 90ms linear. */
+  transition: opacity 90ms linear, transform 90ms linear;
   pointer-events: none;
 }
 .chat-mic-btn { position: relative; }

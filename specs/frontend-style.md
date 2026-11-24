@@ -66,7 +66,7 @@ Settings pages (redesigned 2026-10-05 after Hermes's desktop settings, Codex and
 
 ### Collapsible sidebar
 
-The header's panel toggle collapses the desktop sidebar from `--sidebar-width: 204px` to `--sidebar-rail-width: 52px` over `--rd-dur-push` (280ms) using `--rd-ease`. The content naturally takes the released space; do not overlay the rail or remount the current view. Labels fade while icons remain usable. Account, Settings, and Tool Store remain accessible in the rail.
+The header's panel toggle collapses the desktop sidebar from `--sidebar-width: 204px` to `--sidebar-rail-width: 52px` over `--rd-dur-tab` (240ms) using `--rd-ease`. The content naturally takes the released space; do not overlay the rail or remount the current view. Labels fade while icons remain usable. Account, Settings, and Tool Store remain accessible in the rail.
 
 `sidebar.js` owns the local `jarvis:sidebar-collapsed` preference, toggle state, and hover/focus tooltips. Storage failure must not prevent toggling. All navigation buttons have accessible names, custom tabs without artwork get a fallback icon, and the toggle exposes `aria-expanded`. Tooltips render outside the scrolling sidebar so they cannot be clipped. At 768px and below the desktop preference has no visual effect: keep the full labeled mobile drawer. Reduced motion removes the transition.
 

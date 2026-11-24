@@ -60,7 +60,8 @@
 .rd-mrow.is-current .rd-mrow-check { opacity: 1; transform: none; }
 /* A faint watermark of the app's mark in its row. */
 .rd-mrow-wmark { position: absolute; right: -14px; top: 50%; width: 104px; height: 104px; transform: translateY(-50%) rotate(-12deg); opacity: .07; color: var(--rd-ink); pointer-events: none; }
-.rd-modepop.is-on .rd-mrow { animation: rd-tile-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay: calc(var(--i) * var(--rd-stagger)); }
+/* 2026-11-23 motion exception: the row staggers here (35, 25 and 30 ms a step) keep their own steps; one shared 45 ms step would stretch a long list. */
+.rd-modepop.is-on .rd-mrow { animation: rd-tile-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay: calc(var(--i) * 35ms); }
 @keyframes rd-tile-in { from { opacity: 0; transform: translateY(10px) scale(.92); } }
 
 /* The title bar's own switcher (Browse hides the sidebar, so the logo lives here): a compact form, no purpose line. */
@@ -279,7 +280,7 @@
   .rd-atile-ico > .k-mark-svg { width: 34px; height: 34px; }
   .rd-all-tabs .nav-item.active .rd-atile-ico { box-shadow: inset 0 0 0 1.5px var(--rd-gold); }
   .rd-all-tabs .nav-item.rd-atile .nav-badge { position: absolute; top: 4px; right: 14px; }
-  .rd-all-tabs.is-on .rd-atile { animation: rd-tile-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay: calc(var(--i, 0) * var(--rd-stagger)); }
+  .rd-all-tabs.is-on .rd-atile { animation: rd-tile-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay: calc(var(--i, 0) * 25ms); }
   .rd-all-tabs .nav-item:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
   /* All tabs keeps its labels while the sidebar is a rail, whatever the rail does to its own rows. */
   .kairos-redesign.sidebar-collapsed .rd-all-tabs .nav-item.rd-atile { gap: 6px; padding: 8px 2px; justify-content: flex-start; }
@@ -360,7 +361,7 @@
   .rd-history-empty { margin: 16px 6px; color: var(--rd-ink-dim); font-size: 13px; }
   .rd-history :is(button, input):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
   /* Rows re-arrive 30 ms apart when a tab, filter or the first load draws them, never on a live repaint. */
-  .rd-history-body.is-arriving .rd-history-open, .rd-history-body.is-arriving .rd-history-project { animation: rd-tile-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay: calc(min(var(--i, 0), 12) * var(--rd-stagger)); }
+  .rd-history-body.is-arriving .rd-history-open, .rd-history-body.is-arriving .rd-history-project { animation: rd-tile-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay: calc(min(var(--i, 0), 12) * 30ms); }
 
   /* The open tab makes room instead of being covered: it narrows on the same sheet spring as the panel's slide. */
   .kairos-redesign #content { transition: margin-left var(--rd-dur-spring-sheet) var(--rd-spring-sheet); }

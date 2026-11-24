@@ -38,7 +38,7 @@ kairos-mascot > svg { width: 100%; height: 100%; }
   kairos-mascot .ajar .aj-tilt { transition: transform .35s ease; }
   kairos-mascot .ajar .aj-eyes { transition: transform .3s ease; }
   kairos-mascot .ajar:is([data-state=listening], [data-state=speaking]) :is(.aj-pt, .aj-eye, .aj-mouth, .aj-voice) { transition: transform .12s ease-out, opacity .12s; }
-  kairos-mascot.kip-swap > svg { animation: kip-swap var(--rd-dur-push, 280ms) var(--rd-ease, cubic-bezier(.2,.8,.2,1)); } /* a plain UI swap: the app tokens, with their own values where the page has none (the site) */
+  kairos-mascot.kip-swap > svg { animation: kip-swap .28s ease-out; } /* Kip's own swap, unchanged (2026-11-23) */
   kairos-mascot .ajar .aj-breathe { animation: aj-breathe 3.8s ease-in-out infinite alternate; }
   kairos-mascot .ajar[data-state=idle] .aj-eye { animation: aj-blink 4.6s infinite; }
   kairos-mascot .ajar[data-state=idle] .aj-eyes { animation: aj-glance 9s infinite; }
