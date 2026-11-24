@@ -256,17 +256,17 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     await js("document.querySelector('.bots-rail .bots-segmented button[data-value=advanced]').click()");
     await delay(300);
     assert.equal(await sidebarWidth(), kairosWidth, 'Advanced keeps the Kairos sidebar width');
-    await js("document.querySelector('.bots-rail-density').click()");
+    assert.equal(await js("!!document.querySelector('.bots-rail-density')"), false, 'the rail has no density button');
+    await js("document.dispatchEvent(new CustomEvent('kairos:bots-prefs', { detail: { name: 'density', value: 'compact' } })); true");
     await waitFor("document.documentElement.dataset.botsDensity === 'compact'");
     assert.equal(await js("document.querySelector('#rd-bots-popout .bots-rail').dataset.density"), 'comfortable', 'the popup keeps full-size rows');
-    await js("document.querySelector('.bots-rail-density').click(); document.querySelector('.bots-rail-density').click(); true");
+    await js("document.dispatchEvent(new CustomEvent('kairos:bots-prefs', { detail: { name: 'density', value: 'comfortable' } })); true");
     await waitFor("document.documentElement.dataset.botsDensity === 'comfortable'");
     // Leaving Bots closes the popup.
     await js(shell.pickApp('kairos'));
     await waitFor("document.documentElement.dataset.appMode === 'kairos'");
     await waitFor("!document.querySelector('#rd-bots-popout') && !document.querySelector('.bots-rail')");
 
-    // -- Push and chat links ------------------------------------------------------------------------------------------------------------------
     // -- The Bots popup, driven from the real Bots row (2026-11-24) ---------------------------------------------------------------
     // Keep open is off here (the smoke's navigate() helper turns it on for the other checks).
     const popupOpen = "!!document.querySelector('#rd-bots-popout.is-on')";
@@ -303,6 +303,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     await js(shell.pickApp('kairos'));
     await waitFor("document.documentElement.dataset.appMode === 'kairos' && !document.querySelector('#rd-bots-popout')");
 
+    // -- Push and chat links ------------------------------------------------------------------------------------------------------------------
     const goto = async query => { await quiet(); await win.loadURL(base + '/' + query); await waitFor("!!document.querySelector('#sidebar')"); };
     await js("localStorage.setItem('kairos:app-mode', 'kairos'); true");
     await goto(`?agent=${botId}&chat=${alpha}`);

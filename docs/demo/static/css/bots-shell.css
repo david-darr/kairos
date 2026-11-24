@@ -15,16 +15,16 @@
 [data-app-mode="bots"] .bots-rail-head { padding: 6px 10px 2px; }
 [data-app-mode="bots"] .bots-rail-list { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 
-[data-app-mode="bots"] :is(#sidebar, #rd-bots-popout) .bots-rail :is(.bots-rail-new, .bots-rail-row, .bots-rail-archived) {
+[data-app-mode="bots"] :is(#sidebar, .rd-bots-popout) .bots-rail :is(.bots-rail-new, .bots-rail-row, .bots-rail-archived) {
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; margin: 0; padding: 6px 10px;
   font: 400 var(--bots-text-row)/1.2 var(--bots-font-sans); color: var(--bots-ink); text-align: left;
   background: transparent; border: 0; border-radius: 10px; cursor: pointer;
   transition: background var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
 }
-[data-app-mode="bots"] :is(#sidebar, #rd-bots-popout) .bots-rail :is(.bots-rail-new, .bots-rail-row, .bots-rail-archived):hover { background: var(--bots-raised-hover); }
-[data-app-mode="bots"] :is(#sidebar, #rd-bots-popout) .bots-rail .bots-rail-row.active { background: var(--bots-menu-active); box-shadow: none; font-weight: 500; }
-[data-app-mode="bots"] :is(#sidebar, #rd-bots-popout) .bots-rail :is(.bots-rail-new, .bots-rail-row, .bots-rail-archived):focus-visible { outline: 2px solid var(--bots-focus); outline-offset: -2px; }
-[data-app-mode="bots"] :is(#sidebar, #rd-bots-popout) .bots-rail :is(.bots-rail-new, .bots-rail-archived) { color: var(--bots-ink-secondary); }
+[data-app-mode="bots"] :is(#sidebar, .rd-bots-popout) .bots-rail :is(.bots-rail-new, .bots-rail-row, .bots-rail-archived):hover { background: var(--bots-raised-hover); }
+[data-app-mode="bots"] :is(#sidebar, .rd-bots-popout) .bots-rail .bots-rail-row.active { background: var(--bots-menu-active); box-shadow: none; font-weight: 500; }
+[data-app-mode="bots"] :is(#sidebar, .rd-bots-popout) .bots-rail :is(.bots-rail-new, .bots-rail-row, .bots-rail-archived):focus-visible { outline: 2px solid var(--bots-focus); outline-offset: -2px; }
+[data-app-mode="bots"] :is(#sidebar, .rd-bots-popout) .bots-rail :is(.bots-rail-new, .bots-rail-archived) { color: var(--bots-ink-secondary); }
 [data-app-mode="bots"] .bots-rail-row > .agent-avatar { flex: none; }
 [data-app-mode="bots"] .bots-rail-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-app-mode="bots"] .bots-rail-empty { margin: 4px 10px; font-size: var(--bots-text-hint-lg); color: var(--bots-ink-tertiary); }
@@ -55,7 +55,7 @@
 @media (max-width: 768px) { [data-app-mode="bots"] #sidebar nav#nav > .nav-item { flex: none; } }
 /* Shows the nav icon in the Bots sidebar, whatever the shared sidebar rules say. */
 @media (max-width: 768px) { .kairos-redesign[data-app-mode="bots"] #sidebar nav#nav > .nav-item > svg { display: block; width: 17px; height: 17px; flex: none; } }
-.kairos-redesign[data-app-mode="bots"] :is(#sidebar, #rd-bots-popout) .bots-rail .nav-item > svg.bots-icon { display: block; width: 17px; height: 17px; flex: none; }
+.kairos-redesign[data-app-mode="bots"] :is(#sidebar, .rd-bots-popout) .bots-rail .nav-item > svg.bots-icon { display: block; width: 17px; height: 17px; flex: none; }
 
 /* The collapsed 56 px rail: faces only. */
 @media (min-width: 769px) {

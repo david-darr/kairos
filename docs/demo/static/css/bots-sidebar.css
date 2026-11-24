@@ -1,5 +1,5 @@
 /* The Bots sidebar, Phase 1 (unit U4): pinned circles, the Advanced bot, folder and
-   conversation tree, search, density, the resize separator and the selection bar.
+   conversation tree, search, density (compact, on a phone) and the selection bar.
    Scope: [data-app-mode="bots"] only. Every colour comes from the --bots-* tokens
    in bots.css, so Appearance carries through and scripts/test_kairos_theme.py finds
    no raw colour. Loaded with bots-shell.css by botsRail.js. */
@@ -11,18 +11,14 @@
 [data-app-mode="bots"] .bots-rail-room:hover { background: var(--bots-raised-hover); }
 [data-app-mode="bots"] .bots-rail-room:focus-visible { outline: 2px solid var(--bots-focus); }
 [data-app-mode="bots"] .bots-rail-team { margin-top: 4px; }
-@media (min-width: 769px) {
-  [data-app-mode="bots"] .bots-rail[data-density="icons"] :is(.bots-rail-room .bots-thread-title, .bots-rail-room .bots-rail-count, .bots-rail-team-map > span) { display: none; }
-  [data-app-mode="bots"] .bots-rail[data-density="icons"] .bots-rail-room { justify-content: center; }
-}
 
 [data-app-mode="bots"] .bots-rail-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-[data-app-mode="bots"] .bots-rail-density, [data-app-mode="bots"] .bots-rail-more, [data-app-mode="bots"] .bots-rail-toggle {
+[data-app-mode="bots"] .bots-rail-more, [data-app-mode="bots"] .bots-rail-toggle {
   flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; color: var(--bots-ink-tertiary);
   background: transparent; border: 0; border-radius: 8px; cursor: pointer;
 }
-[data-app-mode="bots"] .bots-rail-density:hover, [data-app-mode="bots"] .bots-rail-more:hover, [data-app-mode="bots"] .bots-rail-toggle:hover { color: var(--bots-ink); background: var(--bots-raised-hover); }
-[data-app-mode="bots"] :is(.bots-rail-density, .bots-rail-more, .bots-rail-toggle, .bots-section-head, .bots-folder-head, .bots-thread-row, .bots-pin-circle, .bots-rail-newthread, .bots-rail-showall, .bots-search-thread):focus-visible {
+[data-app-mode="bots"] .bots-rail-more:hover, [data-app-mode="bots"] .bots-rail-toggle:hover { color: var(--bots-ink); background: var(--bots-raised-hover); }
+[data-app-mode="bots"] :is(.bots-rail-more, .bots-rail-toggle, .bots-section-head, .bots-folder-head, .bots-thread-row, .bots-pin-circle, .bots-rail-newthread, .bots-rail-showall, .bots-search-thread):focus-visible {
   outline: 2px solid var(--bots-focus); outline-offset: -2px;
 }
 [data-app-mode="bots"] .bots-rail-search {
@@ -104,15 +100,6 @@
 [data-app-mode="bots"] .bots-search-thread:hover { background: var(--bots-raised-hover); }
 [data-app-mode="bots"] .bots-search-owner { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--bots-text-hint); color: var(--bots-ink-tertiary); }
 
-/* -- Resize separator -------------------------------------------------------------------- */
-
-[data-app-mode="bots"] #sidebar { position: relative; }
-[data-app-mode="bots"] .bots-rail-resize { position: absolute; top: 0; right: -4px; bottom: 0; width: 8px; z-index: 5; cursor: col-resize; touch-action: none; }
-[data-app-mode="bots"] .bots-rail-resize[hidden] { display: none; }
-[data-app-mode="bots"] .bots-rail-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; border-radius: 1px; transition: background var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
-[data-app-mode="bots"] .bots-rail-resize:hover::after, [data-app-mode="bots"] .bots-rail-resize.dragging::after, [data-app-mode="bots"] .bots-rail-resize:focus-visible::after { background: var(--bots-focus); }
-[data-app-mode="bots"] .bots-rail-resize:focus-visible { outline: none; }
-
 /* -- Fewer controls (2026-11-02): + and More in the head, one Inbox row; the rest stay in the page, hidden ------ */
 
 [data-app-mode="bots"] .bots-rail .bots-rail-tucked, [data-app-mode="bots"] .bots-rail .bots-rail-attention { display: none !important; }
@@ -138,23 +125,6 @@
 [data-app-mode="bots"] .bots-rail[data-density="compact"] :is(.bots-rail-row, .bots-thread-row, .bots-rail-new, .bots-rail-archived) { min-height: 32px; padding-top: 3px; padding-bottom: 3px; }
 [data-app-mode="bots"] .bots-rail[data-density="compact"] .bots-pins { gap: 6px; }
 
-/* Icons: faces only, like the collapsed rail, but at the sidebar's own 92 / 80 px width. */
-@media (min-width: 769px) {
-  [data-app-mode="bots"] .bots-rail[data-density="icons"] :is(.bots-rail-head > .bots-caps, .bots-rail-search, .bots-rail-foot, .bots-rail-name, .bots-rail-count, .bots-rail-new > span, .bots-rail-archived > span,
-    .bots-rail-children, .bots-rail-toggle, .bots-rail-more, .bots-section-head, .bots-folder-count, .bots-rail-desk-text) { display: none; }
-  [data-app-mode="bots"] :is(#sidebar, #rd-bots-popout) .bots-rail[data-density="icons"] .bots-rail-row.bots-rail-desk { border: 0; background: transparent; min-height: 0; }
-  [data-app-mode="bots"] .bots-rail[data-density="icons"] .bots-rail-head { justify-content: center; }
-  [data-app-mode="bots"] :is(#sidebar, #rd-bots-popout) .bots-rail[data-density="icons"] :is(.bots-rail-new, .bots-rail-row, .bots-rail-archived) { justify-content: center; padding: 6px 0; }
-  [data-app-mode="bots"] .bots-rail[data-density="icons"] .bots-rail-line { justify-content: center; }
-  [data-app-mode="bots"] .bots-rail[data-density="icons"] .bots-rail-row { position: relative; }
-  [data-app-mode="bots"] .bots-rail[data-density="icons"] .bots-rail-row .bots-status-dot { position: absolute; margin: 18px 0 0 18px; }
-  [data-app-mode="bots"] .bots-rail[data-density="icons"] .bots-pins { justify-content: center; padding-left: 0; padding-right: 0; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  [data-app-mode="bots"] .bots-rail-resize::after { transition: none; }
-}
-
 /* -- Attention buttons (the drawer itself is bots-attention.css) --------------------------- */
 
 [data-app-mode="bots"] .bots-rail-attention { display: flex; gap: 2px; padding: 0 6px 4px; }
@@ -165,21 +135,16 @@
 }
 [data-app-mode="bots"] .bots-rail-attention-btn:hover { color: var(--bots-ink); background: var(--bots-raised-hover); }
 [data-app-mode="bots"] .bots-rail-attention-btn:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: -2px; }
-@media (min-width: 769px) {
-  [data-app-mode="bots"] .bots-rail[data-density="icons"] .bots-rail-attention { flex-direction: column; align-items: center; }
-}
 
 /* Universal pins (Settings > Bots): pinned bots above the list, scrolling on their own once there are many. */
 [data-app-mode="bots"] .bots-rail-universal { flex: none; max-height: min(40vh, 280px); overflow-y: auto; padding-bottom: 6px; margin-bottom: 4px; border-bottom: 1px solid var(--bots-hairline); }
 [data-app-mode="bots"] .bots-rail-universal[hidden] { display: none; }
 [data-app-mode="bots"] .bots-rail-universal-label { padding: 6px 12px 2px; }
 [data-app-mode="bots"] .bots-rail-loose-head { padding: 10px 12px 2px; }
-[data-app-mode="bots"] .bots-rail[data-density="icons"] .bots-rail-loose-head { display: none; }
 
 /* Phone: the sidebar's list inside the Chats sheet (mobileBots.js). */
 [data-app-mode="bots"] .ms-bots-sheet .ms-sheet-panel { height: min(92dvh, 100%); display: flex; flex-direction: column; }
 [data-app-mode="bots"] .ms-bots-sheet .ms-bots-list-host { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 [data-app-mode="bots"] .ms-bots-sheet .bots-rail { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-[data-app-mode="bots"] .ms-bots-sheet .bots-rail-density { display: none; }
 [data-app-mode="bots"] .ms-bots-sheet :is(.bots-rail-make, .bots-rail-moremenu) { width: 44px; height: 44px; }
 [data-app-mode="bots"] .ms-bots-sheet :is(.nav-item, .bots-rail-line > button, .bots-rail-room, .bots-section-head, .bots-rail-attention-btn, .bots-rail-newthread) { min-height: 44px; }

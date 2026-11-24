@@ -15,10 +15,16 @@ export async function mount(host, ctx = {}) {
   // The sidebar keeps its layout per person, so the row waits for the signed-in name before it shows a value.
   let person = 'local';
   const density = h('select', { 'aria-label': 'Sidebar density', disabled: true },
-    [['comfortable', 'Comfortable'], ['compact', 'Compact'], ['icons', 'Icons only']].map(([value, text]) => h('option', { value, text })));
+    [['comfortable', 'Comfortable'], ['compact', 'Compact']].map(([value, text]) => h('option', { value, text })));
   density.onchange = () => { setSidebarDensity(person, density.value); status.textContent = 'Saved on this device.'; };
-  const densityReady = () => { if (!dead) { density.value = sidebarDensity(person); density.disabled = false; } };
+  const densityReady = () => { if (!dead) { density.value = sidebarDensity(person) === 'compact' ? 'compact' : 'comfortable'; density.disabled = false; } };
   api('/api/auth/status', { signal: abort.signal, toast: false }).then(found => { person = found?.username || 'local'; densityReady(); }).catch(densityReady);
+  // Density only changes a phone's Bots list (a desktop's popup keeps full-size rows), so the row hides at desktop widths (2026-11-24).
+  const densityRow = h('label', { class: 'bots-row' }, [h('span', { class: 'bots-row-title', text: 'Sidebar density' }), density]);
+  const desktopWidth = matchMedia('(min-width: 769px)');
+  const showDensity = () => { densityRow.style.display = desktopWidth.matches ? 'none' : ''; };
+  showDensity(); desktopWidth.addEventListener('change', showDensity);
+  abort.signal.addEventListener('abort', () => desktopWidth.removeEventListener('change', showDensity));
   const toggle = (name, title, hint = '') => SwitchRow({ title, hint, checked: getPref(name) === 'true', onChange: value => { setPref(name, String(value)); status.textContent = 'Saved on this device.'; } });
   const replay = async (path, name) => {
     try {
@@ -49,7 +55,7 @@ export async function mount(host, ctx = {}) {
     choose('sendKey', 'Send key', [['enter', 'Enter'], ['shift-enter', 'Shift + Enter'], ['mod-enter', 'Ctrl or Cmd + Enter']]),
     choose('width', 'Chat width', [['default', 'Default'], ['wide', 'Wide'], ['full', 'Full']]),
     choose('font', 'Chat font', [['inter', 'Inter'], ['system', 'System'], ['serif', 'Serif']]),
-    toggle('bubbles', 'Colour user bubbles'), toggle('threads', 'Show threads'), toggle('pins', 'Pinned circles'), h('label', { class: 'bots-row' }, [h('span', { class: 'bots-row-title', text: 'Sidebar density' }), density]), toggle('runCard', 'Run card'), toggle('universalPins', 'Universal pins', 'In Advanced, pinned bots from every team stay at the top of the sidebar while the rest scrolls.'), toggle('tools', 'Show tool calls'),
+    toggle('bubbles', 'Colour user bubbles'), toggle('threads', 'Show threads'), toggle('pins', 'Pinned circles'), densityRow, toggle('runCard', 'Run card'), toggle('universalPins', 'Universal pins', 'In Advanced, pinned bots from every team stay at the top of the sidebar while the rest scrolls.'), toggle('tools', 'Show tool calls'),
   ] }), Card({ label: 'New bots', children: [defaults, h('label', { class: 'bots-row' }, [h('span', { text: 'Thread concurrency' }), concurrency])] }),
   Card({ label: 'Get started', children: [Button({ label: 'Replay tour', onClick: () => replay('./botsTour.js', 'tour') }),
     Button({ label: 'Replay welcome', onClick: () => replay('./botsWelcome.js', 'welcome') }),

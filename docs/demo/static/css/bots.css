@@ -149,7 +149,7 @@
    The attribute is doubled (and the rail rows carry #sidebar) so these beat each control's own
    one-property transition, which would otherwise leave the sink without a spring back. */
 [data-app-mode="bots"][data-app-mode="bots"] :is(.bots-btn, .bots-icon-btn, .bots-bot-card, .bots-pin-circle, .bots-thread-row, .bots-rail-room, .bots-attn-row),
-[data-app-mode="bots"][data-app-mode="bots"] :is(#sidebar, #rd-bots-popout) .bots-rail :is(.bots-rail-row, .bots-rail-new, .bots-rail-archived) {
+[data-app-mode="bots"][data-app-mode="bots"] :is(#sidebar, .rd-bots-popout) .bots-rail :is(.bots-rail-row, .bots-rail-new, .bots-rail-archived) {
   transition-property: background, border-color, color, filter, opacity, transform;
   transition-duration: var(--rd-dur-spring-snappy); transition-timing-function: var(--rd-spring-snappy);
 }

@@ -28,8 +28,8 @@ import { openNewBot, openArchived, openBotSettings } from './botsPanelHost.js';
 import { targetId } from './botsNavigation.js';
 import { openNewRoom, openTeamDialog, openTeamInstructions, openTeamMemory, openTeamSettings, teamNavigate } from './botsTeamHost.js';
 import {
-  sidebarPreferenceKey, teamSidebarPreferences as sidebarPreferences, teamGroups, roomRow, reorder, orderedPins, botTree, railWidth, nextDensity, widthAfterKey, widthBounds,
-  clampSidebarWidth, searchMatches, searchReady, attentionBots, canMoveThread, afterDelete, threadAttention,
+  sidebarPreferenceKey, teamSidebarPreferences as sidebarPreferences, teamGroups, roomRow, reorder, orderedPins, botTree,
+  searchMatches, searchReady, attentionBots, canMoveThread, afterDelete, threadAttention,
 } from './botsSidebarModel.js';
 import { botsThreadApi, threadMenuItems, folderMenuItems, botMenuItems, movedFolderIds, copyableLink } from './botsThreadMenu.js';
 import { buildItems, needsYouCount } from './botsAutomationModel.js';
@@ -139,7 +139,8 @@ export function heldAfter(held = {}, reply = {}) {
 const say = async (message, type = 'error') => { try { (await import('./api.js')).toast(message, type); } catch { /* nothing to tell */ } };
 
 // `popout` (2026-11-20): the rail drawn in the Bots popup beside the Kairos sidebar (botsPopout.js) rather than in the
-// sidebar itself, so it leaves the sidebar's width, its resize handle and the density widths alone.
+// sidebar itself. (2026-11-24: the desktop density button, resize handle and width code are gone; a phone's list still reads
+// the saved density for its compact rows.)
 export function mountBotsRail(nav, { popout = false } = {}) {
   // Hidden until the stylesheets are in, so the rail never shows unstyled.
   const styled = Promise.all([loadBotsCss(SHELL_CSS), loadBotsCss(SIDEBAR_CSS)]);
@@ -170,7 +171,6 @@ export function mountBotsRail(nav, { popout = false } = {}) {
     onclick: () => import('./botsTemplates.js').then(m => m.openTemplates()) }, [icon('layout-grid', { size: 16 }), h('span', { text: 'Templates' })]);
   const teamMap = h('button', { type: 'button', class: 'nav-item bots-rail-team-map', 'data-tab': 'botsTeamMap', 'aria-label': 'Team map', onclick: () => teamNavigate('botsTeamMap') }, [icon('map'), h('span', { text: 'Team map' })]);
   const search = h('input', { type: 'search', class: 'bots-rail-search', placeholder: 'Search bots and conversations', 'aria-label': 'Search bots and conversations', autocomplete: 'off' });
-  const density = h('button', { type: 'button', class: 'bots-rail-density', 'aria-label': 'Sidebar density', title: 'Sidebar density' }, [icon('sliders-horizontal', { size: 15 })]);
   const list = h('div', { class: 'bots-rail-list', role: 'list' });
   // Universal pins (Settings > Bots, Advanced only): the pinned bots, above the list and outside its scroll.
   const pinnedPanel = h('div', { class: 'bots-rail-universal', role: 'group', 'aria-label': 'Pinned bots', hidden: true });
@@ -201,7 +201,7 @@ export function mountBotsRail(nav, { popout = false } = {}) {
       { separator: true },
       { label: isAdvanced() ? 'Switch to Simple' : 'Switch to Advanced', iconName: 'sliders-horizontal', onSelect: () => setAdvanced(!isAdvanced()) },
     ], { align: 'end' }) }, [icon('ellipsis', { size: 16 })]);
-  const head = h('div', { class: 'bots-rail-head' }, [h('span', { class: 'bots-caps', text: 'Your bots' }), h('span', { class: 'bots-head-fill' }), make, more, density]);
+  const head = h('div', { class: 'bots-rail-head' }, [h('span', { class: 'bots-caps', text: 'Your bots' }), h('span', { class: 'bots-head-fill' }), make, more]);
   // Inbox, Notifications, Activity and Inspector (unit U5's drawer). The row shows only when that module loads.
   const attention = h('div', { class: 'bots-rail-attention', role: 'group', 'aria-label': 'Attention', hidden: true },
     [['inbox', 'Inbox', 'message-square'], ['notifications', 'Notifications', 'bell'], ['activity', 'Activity', 'history'], ['inspector', 'Inspector', 'eye']].map(([name, label, glyph]) =>
@@ -212,60 +212,22 @@ export function mountBotsRail(nav, { popout = false } = {}) {
   // The Inbox is the one attention view in the sidebar, as a row with its count; the other three are under More.
   const inboxRow = h('button', { type: 'button', class: 'nav-item bots-rail-inbox', 'aria-label': 'Inbox', onclick: panelFor('inbox') },
     [icon('message-square', { size: 16 }), h('span', { text: 'Inbox' }), h('span', { class: 'bots-rail-count bots-rail-inbox-count', hidden: true })]);
-  for (const node of [teamMap, newBot, templates, density, foot]) node.classList.add('bots-rail-tucked');
+  for (const node of [teamMap, newBot, templates, foot]) node.classList.add('bots-rail-tucked');
   const section = h('section', { class: 'bots-rail', 'aria-label': 'Your bots' }, [head, inboxRow, attention, teamMap, newBot, templates, search, pinnedPanel, list, archived, foot]);
   section.style.visibility = 'hidden';
   styled.finally(() => { section.style.visibility = ''; });
   nav.append(section);
 
-  // -- Width: the resize separator and the density widths -------------------------
-  const separator = h('div', { class: 'bots-rail-resize', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Resize sidebar', tabindex: '0' });
-  const sidebar = document.getElementById('sidebar');
-  const desktop = matchMedia('(min-width: 769px)');
-  const widthNow = () => railWidth(prefs.density, isAdvanced(), prefs.widths, innerWidth);
+  // -- Density ---------------------------------------------------------------------
+  // The popup keeps full-size rows; a phone's list shows the saved density (compact rows). The person's choice is
+  // set in Settings > Bots on a phone and still recorded on a desktop.
   const densityNow = () => (popout ? 'comfortable' : prefs.density);
-  const applyWidth = () => {
-    // In the popup the rows keep their full size; the person's choice is still recorded (Settings > Bots reads it back).
-    if (popout) { section.dataset.density = densityNow(); root.dataset.botsDensity = prefs.density; return; }
-    const collapsed = root.classList.contains('sidebar-collapsed');
-    section.dataset.density = prefs.density;
-    root.dataset.botsDensity = prefs.density;
-    if (collapsed || !desktop.matches) { root.style.removeProperty('--sidebar-width'); separator.hidden = true; return; }
-    const width = widthNow(), { min, max } = widthBounds(innerWidth);
-    root.style.setProperty('--sidebar-width', `${width}px`);
-    separator.hidden = prefs.density !== 'comfortable';
-    separator.setAttribute('aria-valuemin', String(min)); separator.setAttribute('aria-valuemax', String(max)); separator.setAttribute('aria-valuenow', String(width));
-    separator.setAttribute('aria-valuetext', `${width} pixels`);
-  };
-  const setWidth = value => {
-    const key = isAdvanced() ? 'advanced' : 'simple';
-    savePrefs({ widths: { ...prefs.widths, [key]: clampSidebarWidth(value, innerWidth) } }); applyWidth();
-  };
-  let drag = null;
-  separator.addEventListener('pointerdown', event => {
-    if (event.button !== 0) return;
-    drag = { x: event.clientX, width: widthNow() }; separator.setPointerCapture?.(event.pointerId); separator.classList.add('dragging'); event.preventDefault();
-  });
-  separator.addEventListener('pointermove', event => { if (drag) setWidth(drag.width + event.clientX - drag.x); });
-  const endDrag = () => { drag = null; separator.classList.remove('dragging'); };
-  separator.addEventListener('pointerup', endDrag); separator.addEventListener('pointercancel', endDrag);
-  separator.addEventListener('keydown', event => {
-    const next = widthAfterKey(widthNow(), event.key, event.shiftKey, innerWidth);
-    if (next === null) return;
-    event.preventDefault(); setWidth(next);
-  });
-  separator.addEventListener('dblclick', () => setWidth(isAdvanced() ? 320 : 280));
-  if (!popout) sidebar?.append(separator);
-  const classWatch = new MutationObserver(applyWidth);
-  classWatch.observe(root, { attributes: true, attributeFilter: ['class'] });
-  desktop.addEventListener('change', applyWidth);
-  addEventListener('resize', applyWidth);
+  const applyDensity = () => { section.dataset.density = densityNow(); root.dataset.botsDensity = prefs.density; };
 
-  density.addEventListener('click', () => { savePrefs({ density: nextDensity(prefs.density) }); applyWidth(); draw(true); announce(`Sidebar density: ${prefs.density}`); });
   // The same choice from Settings > Bots (botsPrefs.js setSidebarDensity).
   const onPrefs = event => {
     if (event.detail?.name === 'universalPins') { draw(true); return; }
-    if (event.detail?.name !== 'density' || event.detail.value === prefs.density) return; savePrefs({ density: event.detail.value }); applyWidth(); draw(true);
+    if (event.detail?.name !== 'density' || event.detail.value === prefs.density) return; savePrefs({ density: event.detail.value }); applyDensity(); draw(true);
   };
   document.addEventListener('kairos:bots-prefs', onPrefs);
   const live = h('div', { class: 'bots-rail-live', role: 'status', 'aria-live': 'polite' });
@@ -636,7 +598,7 @@ export function mountBotsRail(nav, { popout = false } = {}) {
     else nodes.push(...(desk ? [deskCard(desk)] : []), ...(advanced ? advancedRail(roster, universal) : simpleRail(roster)));
     const pinnedNow = universal ? pinnedBotList() : [];
     pinnedPanel.hidden = !pinnedNow.length;
-    pinnedPanel.replaceChildren(...(pinnedNow.length ? [densityNow() === 'icons' ? null : h('div', { class: 'bots-caps bots-rail-universal-label', text: 'Pinned' }),
+    pinnedPanel.replaceChildren(...(pinnedNow.length ? [h('div', { class: 'bots-caps bots-rail-universal-label', text: 'Pinned' }),
       h('div', { class: 'bots-rail-group', role: 'list' }, pinnedNow.map(bot => botRow(bot, { section: 'pinned:' })))].filter(Boolean) : []));
     if (!everyone.length) nodes.push(h('p', { class: 'bots-rail-empty', text: 'No bots yet.' }));
     list.replaceChildren(...nodes);
@@ -791,7 +753,7 @@ export function mountBotsRail(nav, { popout = false } = {}) {
   };
   const sync = () => {
     view.querySelectorAll('button').forEach(b => { const on = b.dataset.value === interfaceNow(); b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; });
-    applyWidth(); readWanted(false).then(() => draw(true));
+    applyDensity(); readWanted(false).then(() => draw(true));
   };
   search.addEventListener('input', () => {
     clearTimeout(searchTimer);
@@ -809,20 +771,17 @@ export function mountBotsRail(nav, { popout = false } = {}) {
   document.addEventListener('kairos:bots-threads-changed', onSelected);
   const timer = setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
   // The person's name keys the preferences; until it is known the local ones apply.
-  lazyApi('/api/auth/status').then(status => { if (disposed || !status?.username) return; user = status.username; loadPrefs(); applyWidth(); draw(true); }).catch(() => {});
-  loadPrefs(); applyWidth();
+  lazyApi('/api/auth/status').then(status => { if (disposed || !status?.username) return; user = status.username; loadPrefs(); applyDensity(); draw(true); }).catch(() => {});
+  loadPrefs(); applyDensity();
   refresh();
   return () => {
-    disposed = true; ++version; clearInterval(timer); clearTimeout(searchTimer); offInterface(); classWatch.disconnect();
+    disposed = true; ++version; clearInterval(timer); clearTimeout(searchTimer); offInterface();
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('jarvis:agents-changed', refresh);
     document.removeEventListener('kairos:bots-selected', onSelected);
     document.removeEventListener('kairos:bots-threads-changed', onSelected);
     document.removeEventListener('kairos:bots-prefs', onPrefs);
-    desktop.removeEventListener('change', applyWidth); removeEventListener('resize', applyWidth);
-    if (!popout) root.style.removeProperty('--sidebar-width');
     delete root.dataset.botsDensity;
-    separator.remove();
     section.remove();
   };
 }

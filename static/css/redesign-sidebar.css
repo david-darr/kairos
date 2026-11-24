@@ -197,8 +197,6 @@
   /* The disc stays 16 px; the button around it is the 24 px target. */
   .rd-pin-x::before { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--rd-ink-faint); }
   .rd-pin-x > svg { position: relative; }
-  /* The Bots resize handle sits at the sidebar's edge; the panel clips, so it moves inside by its own half. */
-  .kairos-redesign[data-app-mode="bots"] #sidebar .bots-rail-resize { right: 0; }
   .rd-pins.is-editing .rd-pin-cell { animation: rd-jiggle .28s ease-in-out infinite alternate; }
   .rd-pins.is-editing .rd-pin-cell:nth-child(2n) { animation-delay: -.14s; }
   .rd-pins.is-editing .rd-pin-cell.is-dragging { animation: none; opacity: .5; }
