@@ -8,6 +8,7 @@
 // app to draw a row. Builders return DOM nodes; none keeps state outside its
 // node, so a view can rebuild a card on every poll.
 import { icon } from './botsIcons.js';
+import { motionMs } from './motionTokens.js';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -325,7 +326,7 @@ export function openMenu(anchor, items, { align = 'start', onClose } = {}) {
     document.removeEventListener('keydown', key, true);
     const finish = () => { menu.remove(); onClose?.(); };
     if (immediate || reducedMotion()) finish();
-    else { menu.dataset.closing = ''; menu.setAttribute('aria-hidden', 'true'); menu.inert = true; setTimeout(finish, 200); }
+    else { menu.dataset.closing = ''; menu.setAttribute('aria-hidden', 'true'); menu.inert = true; setTimeout(finish, motionMs('--rd-dur-fade', 200)); }
     if (opener?.isConnected) opener.focus?.();
   };
   const outside = event => { if (!menu.contains(event.target) && !opener?.contains?.(event.target)) close(false); };

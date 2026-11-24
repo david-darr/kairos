@@ -2,6 +2,7 @@
 // leaves a copy of its face here (rememberFace); the bot's page, once it has drawn its large face, calls playFaceZoom, which flies a copy
 // from the old place to the new one on the sheet spring. Under reduced motion the large face fades in instead. A copy older than
 // three seconds is ignored, so a face pressed long ago never flies in from nowhere.
+import { motionMs, motionCurve } from './motionTokens.js';
 const hasDom = typeof document !== 'undefined';
 const FRESH_MS = 3000;
 let pending = null;
@@ -26,7 +27,7 @@ export function playFaceZoom(agentId, target) {
   pending = null;
   if (!hasDom || !target?.isConnected) return Promise.resolve(false);
   if (reduced()) {
-    target.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'ease-out' });
+    target.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs('--rd-dur-tap', 120), easing: motionCurve('--rd-ease', 'cubic-bezier(.2,.8,.2,1)') });
     return Promise.resolve(false);
   }
   if (!from) return Promise.resolve(false);
@@ -40,9 +41,8 @@ export function playFaceZoom(agentId, target) {
   clone.dataset.faceZoom = '';
   document.body.append(clone);
   target.style.visibility = 'hidden';
-  const root = getComputedStyle(document.documentElement);
-  const easing = root.getPropertyValue('--rd-spring-sheet').trim() || 'cubic-bezier(.2,.8,.2,1)';
-  const duration = parseFloat(root.getPropertyValue('--rd-dur-spring-sheet')) || 640;
+  const easing = motionCurve('--rd-spring-sheet', 'cubic-bezier(.2,.8,.2,1)');
+  const duration = motionMs('--rd-dur-spring-sheet', 640);
   const finish = () => { clone.remove(); target.style.visibility = ''; };
   try {
     const run = clone.animate([{ transform: 'translate(0, 0) scale(1)' },

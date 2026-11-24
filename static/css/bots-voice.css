@@ -18,7 +18,7 @@
 .call-pill :focus-visible { outline: 2px solid var(--call-ink); outline-offset: 2px; }
 .call-pill-back { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 0 !important; border-radius: 999px; background: transparent; text-align: left; }
 .call-pill-face { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: var(--ui-wash, var(--bg-panel-solid));
-  box-shadow: 0 0 0 calc(2px + max(var(--level, 0), var(--word, 0)) * 6px) color-mix(in srgb, var(--accent) 30%, transparent); transition: box-shadow .14s ease-out; }
+  box-shadow: 0 0 0 calc(2px + max(var(--level, 0), var(--word, 0)) * 6px) color-mix(in srgb, var(--accent) 30%, transparent); transition: box-shadow var(--rd-dur-tap) var(--rd-ease); }
 .call-pill-face kairos-mascot { width: 36px; height: 36px; --m-stage: var(--ui-wash, var(--bg-panel-solid)); }
 .call-pill-text { min-width: 0; display: grid; line-height: 1.2; }
 .call-pill-name { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

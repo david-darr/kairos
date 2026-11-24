@@ -42,6 +42,7 @@ import { openChatHistory, closeChatHistory } from '../chatHistoryPopout.js';
 import { attachmentMedia } from '../mediaInline.js';
 import { mediaKind, isInlineMedia, contentURL } from '../mediaItems.js';
 import { openMediaViewer, closeMediaViewer } from '../mediaViewer.js';
+import { motionMs, motionCurve } from '../motionTokens.js';
 
 // Composer rebuilt to match Odysseus's actual chat-input-bar structure
 // (David's ask 2026-08-31, cross-checked against the real repo at
@@ -646,12 +647,12 @@ function syncChatLayout(messages, title) {
       // Leaving the New chat screen with its cards, the composer settles on the app's sheet spring (redesign-motion.css),
       // like everything that lands. Any other change (opening a chat) keeps the short ease: a longer slide would keep the
       // page's scroll area changing under the chat's pane layout.
-      const css = getComputedStyle(document.documentElement);
-      const spring = left.animated ? css.getPropertyValue('--rd-spring-sheet').trim() : '', length = left.animated ? parseFloat(css.getPropertyValue('--rd-dur-spring-sheet')) : 0;
+      const spring = left.animated ? motionCurve('--rd-spring-sheet', '') : '', length = spring ? motionMs('--rd-dur-spring-sheet', 640) : 0;
+      // 2026-11-23 motion exception: the short 380 ms slide keeps its length (the shared sheet token is 320, 60 ms away); its curve is the shared ease.
       dock.animate([
         { transform: `translateY(${before.top - after.top}px)` },
         { transform: 'translateY(0)' },
-      ], { duration: Number.isFinite(length) && length > 0 ? length : 380, easing: spring || 'cubic-bezier(.22,1,.36,1)' });
+      ], { duration: length > 0 ? length : 380, easing: spring || motionCurve('--rd-ease', 'cubic-bezier(.2,.8,.2,1)') });
     }
   }
   if (title !== undefined) {

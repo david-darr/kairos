@@ -32,7 +32,7 @@
 [data-app-mode="bots"] .bots-announcer { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 [data-app-mode="bots"] .bots-day { align-self: center; margin: 14px 0 6px; padding: 2px 10px; font: 500 var(--bots-text-hint)/1.4 var(--bots-font-sans); color: var(--bots-ink-tertiary); }
-[data-app-mode="bots"] .bots-unread { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; font: 500 var(--bots-text-hint)/1 var(--bots-font-sans); color: var(--bots-warning); transition: opacity 480ms var(--ease-out); }
+[data-app-mode="bots"] .bots-unread { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; font: 500 var(--bots-text-hint)/1 var(--bots-font-sans); color: var(--bots-warning); transition: opacity 480ms var(--rd-ease); }
 [data-app-mode="bots"] .bots-unread::before, [data-app-mode="bots"] .bots-unread::after { content: ""; flex: 1; height: 1px; background: currentColor; opacity: .5; }
 
 [data-app-mode="bots"] .bots-pinned { display: flex; align-items: center; gap: 8px; flex: none; margin: 0 16px 4px; padding: 4px 8px 4px 12px; background: var(--bots-card); border: 1px solid var(--bots-hairline); border-radius: var(--bots-radius-pill); }
@@ -78,9 +78,9 @@
 [data-app-mode="bots"] .bots-msg-body.collapsed { max-height: 10rem; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, var(--bots-ink) 70%, transparent); mask-image: linear-gradient(to bottom, var(--bots-ink) 70%, transparent); }
 [data-app-mode="bots"] .bots-collapsible { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 [data-app-mode="bots"] .bots-msg-meta { display: flex; align-items: center; gap: 8px; min-height: 18px; font-size: var(--bots-text-hint); color: var(--bots-ink-tertiary); }
-[data-app-mode="bots"] .bots-msg-time { opacity: 0; transition: opacity var(--bots-dur-tap) var(--bots-ease); }
+[data-app-mode="bots"] .bots-msg-time { opacity: 0; transition: opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
 [data-app-mode="bots"] .bots-msg:is(:hover, :focus-within, [data-tray-open]) .bots-msg-time { opacity: 1; }
-[data-app-mode="bots"] .bots-msg.flash .bots-msg-bubble { animation: bots-flash 1800ms var(--ease-out); }
+[data-app-mode="bots"] .bots-msg.flash .bots-msg-bubble { animation: bots-flash 1800ms var(--rd-ease); }
 @keyframes bots-flash { 0%, 60% { box-shadow: 0 0 0 3px var(--bots-accent); } 100% { box-shadow: 0 0 0 0 transparent; } }
 
 /* The action tray: on hover, on keyboard focus, and on touch after a tap or a long press. */

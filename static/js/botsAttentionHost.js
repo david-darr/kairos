@@ -13,6 +13,7 @@
 // Everything comes from /api/bot-attention. The older /api/agents/inbox stays for
 // old callers; /api/notifications is device enrollment and is never used here.
 import { loadBotsCss } from './botsUi.js';
+import { motionMs } from './motionTokens.js';
 
 export const BASE = '/api/bot-attention';
 const CSS = '/static/css/bots-attention.css';
@@ -192,8 +193,8 @@ export const post = (path, body) => call(path, { method: 'POST', body: JSON.stri
 export const get = path => call(path);
 export const errorText = error => String(error?.message || error || 'Something went wrong.').replace(/^\d+: /, '');
 
-// How long the drawer takes to leave (bots.css --bots-dur-exit); it fades and moves 16px before it is hidden.
-const EXIT_MS = 200;
+// How long the drawer takes to leave (--rd-dur-fade, as bots-attention.css reads it); it fades and moves 16px before it is hidden.
+const exitMs = () => motionMs('--rd-dur-fade', 200);
 const reducedMotion = () => hasDom && typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 let current = null;
@@ -260,7 +261,7 @@ export function mountAttentionHost({ parent = hasDom ? document.body : null, pol
     state.timer = setTimeout(async () => { if (current) { if (!document.hidden || notify) await refreshCounts(); schedule(); } }, pollMs);
   };
 
-  // 2026-11-17: the drawer used to vanish the moment it closed. It now plays its exit (fade and 16px, EXIT_MS) and is
+  // 2026-11-17: the drawer used to vanish the moment it closed. It now plays its exit (fade and 16px, exitMs) and is
   // hidden after; opening again during the exit cancels the hide. Under reduced motion it hides at once.
   function hideDrawer() {
     clearTimeout(state.hideTimer);
@@ -275,7 +276,7 @@ export function mountAttentionHost({ parent = hasDom ? document.body : null, pol
     try { state.view?.dispose?.(); } catch { /* the view is going anyway */ }
     state.view = null; state.name = '';
     if (reducedMotion() || drawer.hidden) hideDrawer();
-    else { drawer.dataset.closing = ''; scrim.dataset.closing = ''; drawer.inert = true; clearTimeout(state.hideTimer); state.hideTimer = setTimeout(hideDrawer, EXIT_MS); }
+    else { drawer.dataset.closing = ''; scrim.dataset.closing = ''; drawer.inert = true; clearTimeout(state.hideTimer); state.hideTimer = setTimeout(hideDrawer, exitMs()); }
     const opener = state.opener; state.opener = null;
     if (restoreFocus && opener?.isConnected) opener.focus();
     document.dispatchEvent(new CustomEvent('kairos:bots-attention', { detail: { open: false, panel: '' } }));

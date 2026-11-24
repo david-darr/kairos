@@ -41,7 +41,7 @@
   background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
   box-shadow: var(--rd-elev-panel); color: var(--rd-ink); font-family: var(--rd-font-ui);
   opacity: 0; transform: scale(.94) translateY(-6px); pointer-events: none;
-  transition: opacity 180ms var(--rd-gentle), transform var(--rd-dur-spring-bouncy) var(--rd-spring-bouncy);
+  transition: opacity var(--rd-dur-menu) var(--rd-gentle), transform var(--rd-dur-spring-bouncy) var(--rd-spring-bouncy);
 }
 .rd-modepop.is-on { opacity: 1; transform: none; pointer-events: auto; }
 .rd-mrow {
@@ -56,11 +56,11 @@
 .rd-mrow-txt { display: flex; flex-direction: column; min-width: 0; position: relative; z-index: 1; }
 .rd-mrow-txt b { font-weight: 600; letter-spacing: .24em; font-size: 14px; }
 .rd-mrow-txt small { margin-top: 2px; font-size: 13px; color: var(--rd-ink-dim); }
-.rd-mrow-check { margin-left: auto; flex: none; position: relative; z-index: 1; color: var(--rd-ink); opacity: 0; transform: scale(.6); transition: opacity 160ms, transform var(--rd-dur-spring-bouncy) var(--rd-spring-bouncy); }
+.rd-mrow-check { margin-left: auto; flex: none; position: relative; z-index: 1; color: var(--rd-ink); opacity: 0; transform: scale(.6); transition: opacity var(--rd-dur-menu) var(--rd-ease), transform var(--rd-dur-spring-bouncy) var(--rd-spring-bouncy); }
 .rd-mrow.is-current .rd-mrow-check { opacity: 1; transform: none; }
 /* A faint watermark of the app's mark in its row. */
 .rd-mrow-wmark { position: absolute; right: -14px; top: 50%; width: 104px; height: 104px; transform: translateY(-50%) rotate(-12deg); opacity: .07; color: var(--rd-ink); pointer-events: none; }
-.rd-modepop.is-on .rd-mrow { animation: rd-tile-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay: calc(var(--i) * 35ms); }
+.rd-modepop.is-on .rd-mrow { animation: rd-tile-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay: calc(var(--i) * var(--rd-stagger)); }
 @keyframes rd-tile-in { from { opacity: 0; transform: translateY(10px) scale(.92); } }
 
 /* The title bar's own switcher (Browse hides the sidebar, so the logo lives here): a compact form, no purpose line. */
@@ -121,7 +121,7 @@
   html[data-app-mode="browse"].kairos-redesign.electron-shell .titlebar { left: 0; }
   .kairos-redesign.sidebar-collapsed #sidebar { padding: 14px 8px; }
   /* Labels fade in 160 ms as the rail opens and closes. */
-  .kairos-redesign #sidebar :is(.nav-item > span, .sidebar-user-name, .nav-group-label, .rd-pins-edit, .rd-needs-text, .kbd) { transition: opacity 160ms var(--rd-gentle); }
+  .kairos-redesign #sidebar :is(.nav-item > span, .sidebar-user-name, .nav-group-label, .rd-pins-edit, .rd-needs-text, .kbd) { transition: opacity var(--rd-dur-menu) var(--rd-gentle); }
   .kairos-redesign.sidebar-collapsed #sidebar :is(.nav-item > span, .sidebar-user-name) { opacity: 0; width: 0; }
 
   /* -- The logo is the app switcher button ------------------------------------------------------------ */
@@ -142,7 +142,7 @@
     position: absolute; left: 0; right: 0; top: 0; height: 40px; border-radius: var(--rd-radius-pill); z-index: 0; pointer-events: none;
     background: var(--rd-raised); border: 1px solid var(--rd-line); opacity: 0;
   }
-  .rd-nav-cap.is-ready { transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), height var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity 160ms var(--rd-gentle); }
+  .rd-nav-cap.is-ready { transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), height var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity var(--rd-dur-menu) var(--rd-gentle); }
   .kairos-redesign #sidebar :is(.rd-primary .nav-item, #rd-search, .rd-all-tabs-btn) {
     position: relative; z-index: 1; display: flex; align-items: center; gap: 11px; width: 100%; height: 40px; min-height: 40px; margin: 0; padding: 0 12px; box-sizing: border-box;
     border: 0; border-radius: var(--rd-radius-pill); background: transparent; box-shadow: none; color: var(--rd-ink-dim);
@@ -259,7 +259,7 @@
     background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
     box-shadow: var(--rd-elev-panel); color: var(--rd-ink); font-family: var(--rd-font-ui);
     transform-origin: 0 100%; opacity: 0; transform: scale(.9); pointer-events: none;
-    transition: opacity 200ms var(--rd-gentle), transform var(--rd-dur-spring-bouncy) var(--rd-spring-bouncy), left var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+    transition: opacity var(--rd-dur-fade) var(--rd-gentle), transform var(--rd-dur-spring-bouncy) var(--rd-spring-bouncy), left var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
   }
   .rd-all-tabs[hidden] { display: none; }
   .rd-all-tabs.is-on { opacity: 1; transform: none; pointer-events: auto; }
@@ -279,7 +279,7 @@
   .rd-atile-ico > .k-mark-svg { width: 34px; height: 34px; }
   .rd-all-tabs .nav-item.active .rd-atile-ico { box-shadow: inset 0 0 0 1.5px var(--rd-gold); }
   .rd-all-tabs .nav-item.rd-atile .nav-badge { position: absolute; top: 4px; right: 14px; }
-  .rd-all-tabs.is-on .rd-atile { animation: rd-tile-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay: calc(var(--i, 0) * 25ms); }
+  .rd-all-tabs.is-on .rd-atile { animation: rd-tile-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay: calc(var(--i, 0) * var(--rd-stagger)); }
   .rd-all-tabs .nav-item:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
   /* All tabs keeps its labels while the sidebar is a rail, whatever the rail does to its own rows. */
   .kairos-redesign.sidebar-collapsed .rd-all-tabs .nav-item.rd-atile { gap: 6px; padding: 8px 2px; justify-content: flex-start; }
@@ -294,7 +294,7 @@
     background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
     box-shadow: var(--rd-elev-panel); color: var(--rd-ink); font-family: var(--rd-font-ui);
     opacity: 0; transform: translateX(-18px); pointer-events: none;
-    transition: opacity 200ms var(--rd-gentle), transform var(--rd-dur-spring-sheet) var(--rd-spring-sheet), left var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+    transition: opacity var(--rd-dur-fade) var(--rd-gentle), transform var(--rd-dur-spring-sheet) var(--rd-spring-sheet), left var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
   }
   .rd-history.is-on { opacity: 1; transform: none; pointer-events: auto; }
   .rd-history-head { display: flex; align-items: center; gap: 6px; }
@@ -318,7 +318,7 @@
     transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
   }
   .rd-history-switch:has(.rd-history-tab:last-child[aria-selected="true"])::before { transform: translateX(100%); }
-  .rd-history-tab { min-width: 84px; height: 30px; padding: 0 14px; border: 0; border-radius: var(--rd-radius-pill); background: transparent; color: var(--rd-ink-dim); font: 500 13px var(--rd-font-ui); cursor: pointer; transition: color 200ms; }
+  .rd-history-tab { min-width: 84px; height: 30px; padding: 0 14px; border: 0; border-radius: var(--rd-radius-pill); background: transparent; color: var(--rd-ink-dim); font: 500 13px var(--rd-font-ui); cursor: pointer; transition: color var(--rd-dur-fade) var(--rd-ease); }
   .rd-history-tab[aria-selected="true"] { background: transparent; color: var(--rd-ink); }
   .rd-history-search { height: 40px; padding: 0 14px; border: 1px solid var(--rd-line); border-radius: 20px; background: var(--rd-glass-tint); color: var(--rd-ink); font: 14px var(--rd-font-ui); }
   .rd-history-filters { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -360,7 +360,7 @@
   .rd-history-empty { margin: 16px 6px; color: var(--rd-ink-dim); font-size: 13px; }
   .rd-history :is(button, input):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
   /* Rows re-arrive 30 ms apart when a tab, filter or the first load draws them, never on a live repaint. */
-  .rd-history-body.is-arriving .rd-history-open, .rd-history-body.is-arriving .rd-history-project { animation: rd-tile-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay: calc(min(var(--i, 0), 12) * 30ms); }
+  .rd-history-body.is-arriving .rd-history-open, .rd-history-body.is-arriving .rd-history-project { animation: rd-tile-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay: calc(min(var(--i, 0), 12) * var(--rd-stagger)); }
 
   /* The open tab makes room instead of being covered: it narrows on the same sheet spring as the panel's slide. */
   .kairos-redesign #content { transition: margin-left var(--rd-dur-spring-sheet) var(--rd-spring-sheet); }
@@ -368,7 +368,7 @@
 
   /* -- The chat's own conversations column collapses and expands on the snappy spring; its chevron turns -- */
   .kairos-redesign:is([data-view="chat"], [data-view="home"]) #chat-sessions {
-    transition: width var(--rd-dur-spring-snappy) var(--rd-spring-snappy), padding var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity 200ms var(--rd-gentle);
+    transition: width var(--rd-dur-spring-snappy) var(--rd-spring-snappy), padding var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity var(--rd-dur-fade) var(--rd-gentle);
   }
   .kairos-redesign:is([data-view="chat"], [data-view="home"]) .rd-chat-header #chat-history-toggle > svg:last-child { transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
 }
@@ -435,8 +435,8 @@
   .rd-primary.is-editing .rd-top-cell, .rd-pins.is-editing .rd-pin-cell, .rd-chat-dot.is-running::after, .rd-history-dot.is-working { animation: none; }
   /* Movements become fades: no slide, no growth, no spring. */
   .rd-nav-cap.is-ready, .kairos-redesign #sidebar, .rd-brandbtn .rd-brand-chev, .rd-mrow-check { transition: none; }
-  .rd-modepop, .rd-all-tabs { transform: none; transition: opacity 120ms linear; }
-  .rd-history { transform: none; transition: opacity 120ms linear; }
+  .rd-modepop, .rd-all-tabs { transform: none; transition: opacity var(--rd-dur-tap) var(--rd-ease); }
+  .rd-history { transform: none; transition: opacity var(--rd-dur-tap) var(--rd-ease); }
   .rd-modepop.is-on .rd-mrow, .rd-all-tabs.is-on .rd-atile, .rd-history-body.is-arriving :is(.rd-history-open, .rd-history-project) { animation: none; }
   .kairos-redesign #content { transition: none; }
   .rd-history-switch::before { transition: none; }

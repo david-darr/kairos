@@ -305,7 +305,7 @@
 .forge-activity-total { font-size: 26px; font-weight: 500; margin: 6px 0; }
 .forge-bar-chart { position: relative; margin: 14px 0; }
 .forge-bar-chart svg { width: 100%; display: block; overflow: visible; }
-.forge-bar rect { fill: var(--accent); transition: opacity 120ms ease; }
+.forge-bar rect { fill: var(--accent); transition: opacity var(--rd-dur-tap) var(--rd-ease); }
 .forge-bar rect.forge-bar-target { fill: transparent; }
 .forge-bar:hover rect:not(.forge-bar-target), .forge-bar:focus rect:not(.forge-bar-target) { fill: var(--chart-2); }
 .forge-chart-tooltip { position: absolute; inset: 0 auto auto 0; z-index: 1; max-width: 100%; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-panel-solid); color: var(--text); font-size: 11px; box-shadow: var(--popup-shadow); pointer-events: none; }
@@ -412,7 +412,6 @@
   /* Every menu and picker (the popup block further down). */
   --popup-shadow: 0 1px 2px rgba(var(--shade-rgb), .06), 0 14px 36px rgba(var(--shade-rgb), .14);
   --shadow-lifted: 0 16px 50px rgba(var(--shade-rgb), .14);
-  --ease-out: cubic-bezier(.22,1,.36,1);
   --font-sans: var(--k-font-sans);
   --font-display: var(--k-font-serif);
   --font-mono: 'Cascadia Code', Consolas, monospace;
@@ -488,7 +487,7 @@ html, body {
   background: var(--sidebar-bg); border-right: 1px solid var(--border);
   display: flex; flex-direction: column; padding: 24px 12px 14px;
   position: relative; z-index: 10;
-  transition: width 260ms var(--ease-out);
+  transition: width var(--rd-dur-tab) var(--rd-ease);
 }
 
 .sidebar-header { display: flex; align-items: center; gap: 4px; height: 28px; flex-shrink: 0; margin-bottom: 28px; }
@@ -515,8 +514,8 @@ html, body {
 :root.electron-shell .sidebar-header { justify-content: flex-end; margin-bottom: 6px; }
 #sidebar-toggle { display: grid; place-items: center; width: 30px; height: 30px; flex-shrink: 0; padding: 0; border: none; border-radius: 7px; background: transparent; color: var(--text-faint); cursor: pointer; }
 #sidebar-toggle:hover { background: var(--surface-2); color: var(--text); }
-.sidebar-toggle-chevron { transform-origin: 14px 12px; transition: transform 260ms var(--ease-out); }
-.sidebar-tooltip { position: fixed; z-index: 2700; pointer-events: none; padding: 7px 10px; background: var(--bg-panel-solid); border: 1px solid var(--border-strong); border-radius: 7px; box-shadow: var(--shadow-elevated); color: var(--text); font-size: 12px; opacity: 0; transform: translateX(-4px); transition: opacity 120ms ease, transform 120ms ease; }
+.sidebar-toggle-chevron { transform-origin: 14px 12px; transition: transform var(--rd-dur-tab) var(--rd-ease); }
+.sidebar-tooltip { position: fixed; z-index: 2700; pointer-events: none; padding: 7px 10px; background: var(--bg-panel-solid); border: 1px solid var(--border-strong); border-radius: 7px; box-shadow: var(--shadow-elevated); color: var(--text); font-size: 12px; opacity: 0; transform: translateX(-4px); transition: opacity var(--rd-dur-tap) var(--rd-ease), transform var(--rd-dur-tap) var(--rd-ease); }
 .sidebar-tooltip.show { opacity: 1; transform: translateX(0); }
 
 #brand {
@@ -537,7 +536,7 @@ html, body {
 
 nav#nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: auto; overflow-x: hidden; }
 
-#brand, .nav-item > span, .sidebar-user-name { transition: opacity 150ms ease; }
+#brand, .nav-item > span, .sidebar-user-name { transition: opacity var(--rd-dur-menu) var(--rd-ease); }
 .nav-item > span { white-space: nowrap; overflow: hidden; }
 @media (min-width: 769px) {
   .sidebar-collapsed #sidebar { width: var(--sidebar-rail-width); padding-left: 6px; padding-right: 6px; }
@@ -564,7 +563,7 @@ nav#nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: 
   padding: 9px 11px; border-radius: 7px; text-align: left;
   color: var(--text-faint); font: inherit; font-size: 13px; cursor: pointer;
   background: transparent; border: 1px solid transparent;
-  transition: color .18s, background .18s; user-select: none;
+  transition: color var(--rd-dur-menu) var(--rd-ease), background var(--rd-dur-menu) var(--rd-ease); user-select: none;
 }
 .nav-item svg { width: 16px; height: 16px; flex-shrink: 0; opacity: 0.8; }
 .nav-item:hover { color: var(--text); background: rgba(var(--ink-rgb), 0.04); }
@@ -587,7 +586,7 @@ nav#nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: 
 .sidebar-user-card {
   display: flex; align-items: center; padding: 9px 10px; border-radius: 8px; cursor: pointer;
   border: 1px solid transparent; color: var(--text-dim); min-width: 0;
-  transition: color 0.12s, background 0.12s, border-color 0.12s;
+  transition: color var(--rd-dur-tap) var(--rd-ease), background var(--rd-dur-tap) var(--rd-ease), border-color var(--rd-dur-tap) var(--rd-ease);
 }
 .sidebar-user-card:hover { color: var(--text); background: rgba(var(--ink-rgb), 0.04); border-color: var(--border); }
 .sidebar-user-name { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -595,7 +594,7 @@ nav#nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: 
   display: flex; align-items: center; justify-content: center; flex-shrink: 0;
   width: 34px; height: 34px; border-radius: 8px; cursor: pointer;
   background: none; border: 1px solid transparent; color: var(--text-dim);
-  transition: color 0.12s, background 0.12s, border-color 0.12s;
+  transition: color var(--rd-dur-tap) var(--rd-ease), background var(--rd-dur-tap) var(--rd-ease), border-color var(--rd-dur-tap) var(--rd-ease);
 }
 .sidebar-settings-btn:hover { color: var(--text); background: rgba(var(--ink-rgb), 0.04); border-color: var(--border); }
 .sidebar-settings-btn svg { width: 16px; height: 16px; opacity: 0.8; }
@@ -617,7 +616,7 @@ nav#nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: 
 /* Soft fade-slide on every tab switch (David's ask 2026-09-02, proper-app
    polish) — animation triggers on the display:none → flex flip switchTab()
    performs, so no JS wiring needed. Short and subtle on purpose. */
-.view.active { display: flex; animation: view-in 0.18s ease; }
+.view.active { display: flex; animation: view-in var(--rd-dur-menu) var(--rd-ease); }
 @keyframes view-in { from { opacity: 0; transform: translateY(6px); } }
 
 /* Readable content width (David's ask 2026-09-03) — without this, forms and
@@ -646,7 +645,7 @@ nav#nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: 
   background: transparent; border: 1px solid var(--hairline-soft);
   color: var(--text); border-radius: 999px; padding: 8px 14px; min-height: 32px;
   font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer;
-  transition: background .18s, border-color .18s, translate .18s var(--ease-out);
+  transition: background var(--rd-dur-menu) var(--rd-ease), border-color var(--rd-dur-menu) var(--rd-ease), translate var(--rd-dur-menu) var(--rd-ease);
   white-space: nowrap;
 }
 .btn:hover {
@@ -664,7 +663,7 @@ nav#nav { display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: 
 input, textarea, select {
   background: rgba(var(--ink-rgb), .025); border: 1px solid var(--border-strong);
   border-radius: 10px; padding: 8px 12px; color: var(--text); font-size: 13px; font-family: inherit;
-  transition: border-color .18s, box-shadow .18s;
+  transition: border-color var(--rd-dur-menu) var(--rd-ease), box-shadow var(--rd-dur-menu) var(--rd-ease);
 }
 input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), select { min-height: 34px; }
 /* Native date and time pickers keep their behaviour, in the app's type. */
@@ -782,7 +781,7 @@ input[type="checkbox"] {
   border: 1px solid var(--border-strong);
   border-radius: 4px;
   box-shadow: inset 0 1px 2px rgba(var(--shade-rgb), 0.06);
-  transition: background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+  transition: background var(--rd-dur-tap) var(--rd-ease), border-color var(--rd-dur-tap) var(--rd-ease), box-shadow var(--rd-dur-tap) var(--rd-ease);
 }
 input[type="checkbox"]:hover { border-color: var(--accent); }
 input[type="checkbox"]:focus-visible {
@@ -796,7 +795,7 @@ input[type="checkbox"]:checked {
 }
 /* The check draws itself on the box just clicked (it has focus); boxes that
    load already checked don't animate. */
-input[type="checkbox"]:checked:focus::after { animation: check-draw 200ms cubic-bezier(.22, 1, .36, 1); }
+input[type="checkbox"]:checked:focus::after { animation: check-draw var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
 @keyframes check-draw { from { transform: rotate(45deg) scale(.2); opacity: 0; } }
 input[type="checkbox"]:checked::after {
   content: "";
@@ -808,7 +807,7 @@ input[type="checkbox"]:checked::after {
 }
 
 .card {
-  padding: 18px 20px; margin-bottom: 10px; transition: border-color .18s;
+  padding: 18px 20px; margin-bottom: 10px; transition: border-color var(--rd-dur-menu) var(--rd-ease);
 }
 .card:hover {
   border-color: var(--border-strong);
@@ -832,14 +831,14 @@ input[type="checkbox"]:checked::after {
    full-text Delete/Remove buttons down a list. Hidden until the row is
    hovered or something inside it has keyboard focus, same reveal idea as
    chat's .msg-actions, so lists read as content first. */
-.row-actions { display: flex; align-items: center; gap: 2px; opacity: 0; transition: opacity 0.14s ease; }
+.row-actions { display: flex; align-items: center; gap: 2px; opacity: 0; transition: opacity var(--rd-dur-tap) var(--rd-ease); }
 .has-row-actions:hover .row-actions,
 .has-row-actions:focus-within .row-actions { opacity: 1; }
 .row-action-btn {
   display: flex; align-items: center; justify-content: center;
   width: 30px; height: 30px; padding: 0; border-radius: 7px; cursor: pointer;
   background: none; border: 1px solid transparent; color: var(--text-dim);
-  transition: color 0.12s, background 0.12s, border-color 0.12s;
+  transition: color var(--rd-dur-tap) var(--rd-ease), background var(--rd-dur-tap) var(--rd-ease), border-color var(--rd-dur-tap) var(--rd-ease);
 }
 .row-action-btn svg { width: 15px; height: 15px; }
 .row-action-btn:hover { color: var(--text); background: rgba(var(--ink-rgb), 0.06); border-color: var(--border); }
@@ -887,7 +886,7 @@ input[type="checkbox"]:checked::after {
 .tab-build-chip {
   background: rgba(var(--ink-rgb), 0.035); border: 1px solid var(--border); color: var(--text-dim);
   border-radius: 999px; padding: 6px 12px; font-size: 12px; cursor: pointer;
-  transition: color 0.12s, background 0.12s, border-color 0.12s;
+  transition: color var(--rd-dur-tap) var(--rd-ease), background var(--rd-dur-tap) var(--rd-ease), border-color var(--rd-dur-tap) var(--rd-ease);
 }
 .tab-build-chip:hover { color: var(--text); border-color: var(--border-strong); }
 .tab-build-chip.active { color: var(--accent); background: var(--accent-dim); border-color: var(--border-strong); }
@@ -921,7 +920,7 @@ input[type="checkbox"]:checked::after {
 .chat-layout { position: relative; isolation: isolate; }
 .chat-backdrop { position: absolute; inset: 0; z-index: -1; overflow: hidden; background: rgb(var(--wash-rgb)); }
 .chat-backdrop .dither-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.chat-backdrop::before, .chat-backdrop::after { content: ""; position: absolute; inset: 0; z-index: 1; transition: opacity 700ms ease; }
+.chat-backdrop::before, .chat-backdrop::after { content: ""; position: absolute; inset: 0; z-index: 1; transition: opacity 700ms var(--rd-ease); }
 /* Figure: the composer and greeting sit centre-left; the figure shows right. */
 .chat-backdrop::before { opacity: 0; background:
   radial-gradient(ellipse 46% 40% at 42% 50%, rgba(var(--wash-rgb), .9), rgba(var(--wash-rgb), .55) 60%, rgba(var(--wash-rgb), 0) 100%),
@@ -951,13 +950,13 @@ input[type="checkbox"]:checked::after {
 /* overflow: clip, because these images, unlike <img>, aren't clipped when
    object-fit scales them past their box (found 2026-10-07: the card spilled
    over the sidebar). */
-::view-transition-group(kairos-backdrop) { overflow: clip; animation-duration: 480ms; animation-timing-function: cubic-bezier(.22, 1, .36, 1); }
+::view-transition-group(kairos-backdrop) { overflow: clip; animation-duration: 480ms; animation-timing-function: var(--rd-ease); }
 ::view-transition-old(kairos-backdrop), ::view-transition-new(kairos-backdrop) {
   height: 100%; object-fit: cover; object-position: 70% 40%; animation-duration: 480ms; }
 ::view-transition-new(kairos-chat-main), ::view-transition-new(kairos-chat-sessions),
-::view-transition-new(kairos-home-header), ::view-transition-new(kairos-home-intro) { animation: chat-lands 300ms 200ms both ease-out; }
+::view-transition-new(kairos-home-header), ::view-transition-new(kairos-home-intro) { animation: chat-lands var(--rd-dur-push) var(--rd-dur-fade) both var(--rd-ease); }
 ::view-transition-old(kairos-chat-main), ::view-transition-old(kairos-chat-sessions),
-::view-transition-old(kairos-home-header), ::view-transition-old(kairos-home-intro) { animation: chat-leaves 160ms both ease-in; }
+::view-transition-old(kairos-home-header), ::view-transition-old(kairos-home-intro) { animation: chat-leaves var(--rd-dur-menu) both var(--rd-ease); }
 @keyframes chat-leaves { to { opacity: 0; } }
 @keyframes chat-lands { from { opacity: 0; transform: translateY(6px); } }
 
@@ -1003,7 +1002,7 @@ input[type="checkbox"]:checked::after {
   width: 236px; flex-shrink: 0; border-right: 1px solid var(--border);
   background: color-mix(in srgb, var(--sidebar-bg) 74%, transparent); backdrop-filter: blur(8px);
   padding: 0 12px 18px; overflow-y: auto; overflow-x: hidden;
-  transition: width 260ms var(--ease-out), padding 260ms var(--ease-out), opacity 180ms ease;
+  transition: width var(--rd-dur-tab) var(--rd-ease), padding var(--rd-dur-tab) var(--rd-ease), opacity var(--rd-dur-menu) var(--rd-ease);
 }
 #chat-sessions > * { min-width: 180px; }
 .chat-history-close.input-icon-btn { display: none; }
@@ -1112,7 +1111,7 @@ input[type="checkbox"]:checked::after {
 
 .msg-actions {
   display: flex; align-items: center; gap: 4px; margin-top: 7px;
-  opacity: 0; transition: opacity 0.14s;
+  opacity: 0; transition: opacity var(--rd-dur-tap) var(--rd-ease);
 }
 .msg:hover .msg-actions, .msg:focus-within .msg-actions { opacity: 1; }
 /* A finished reply keeps its row visible — the done checkmark is a status,
@@ -1125,7 +1124,7 @@ input[type="checkbox"]:checked::after {
   padding: 5px; display: flex; border-radius: 6px;
 }
 .msg-action-btn:hover { color: var(--text); background: rgba(var(--ink-rgb), 0.06); }
-.session-item { padding: 10px; border-radius: 8px; font-size: 12px; color: var(--text-dim); cursor: pointer; margin-bottom: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background 160ms, color 160ms; }
+.session-item { padding: 10px; border-radius: 8px; font-size: 12px; color: var(--text-dim); cursor: pointer; margin-bottom: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background var(--rd-dur-menu) var(--rd-ease), color var(--rd-dur-menu) var(--rd-ease); }
 .session-item:hover { background: rgba(var(--ink-rgb), 0.03); }
 .session-item.active { color: var(--accent); background: var(--accent-dim); }
 .session-rename-input {
@@ -1190,7 +1189,7 @@ input[type="checkbox"]:checked::after {
   background: var(--bg-panel-solid);
   border: 1px solid rgba(var(--ink-rgb), .1);
   box-shadow: 0 6px 28px rgba(var(--shade-rgb), .12);
-  transition: border-color .2s, box-shadow .2s;
+  transition: border-color var(--rd-dur-fade) var(--rd-ease), box-shadow var(--rd-dur-fade) var(--rd-ease);
 }
 /* Focus lifts it further, the way Claude's composer responds when active. */
 .chat-input-bar:focus-within {
@@ -1292,7 +1291,7 @@ input[type="checkbox"]:checked::after {
    choice gets an ink check. Placement stays with each menu's own rule. */
 .custom-select-menu, .model-picker-menu, .overflow-menu, .context-menu, .chat-reference-picker {
   padding: 6px; background: var(--bg-panel-solid); border: 1px solid var(--border-strong);
-  border-radius: 14px; box-shadow: var(--popup-shadow); animation: popup-in 120ms ease-out;
+  border-radius: 14px; box-shadow: var(--popup-shadow); animation: popup-in var(--rd-dur-tap) var(--rd-ease);
 }
 @keyframes popup-in { from { opacity: 0; transform: translateY(4px); } }
 .custom-select-item, .model-picker-item, .overflow-menu-item, .context-menu-item {
@@ -1367,9 +1366,9 @@ input[type="checkbox"]:checked::after {
    the panel rises 6 px into place; closing (.hidden) plays it backwards,
    since display waits for the transition (allow-discrete). A dialog that is
    removed outright (confirmDialog) only animates in. */
-.modal-backdrop { transition: opacity 160ms ease, display 180ms allow-discrete; }
+.modal-backdrop { transition: opacity var(--rd-dur-menu) var(--rd-ease), display var(--rd-dur-menu) allow-discrete; }
 .modal-backdrop.hidden { opacity: 0; }
-.modal-backdrop > * { transition: opacity 180ms ease, transform 200ms cubic-bezier(.22, 1, .36, 1); }
+.modal-backdrop > * { transition: opacity var(--rd-dur-menu) var(--rd-ease), transform var(--rd-dur-fade) var(--rd-ease); }
 .modal-backdrop.hidden > * { opacity: 0; transform: translateY(6px) scale(.985); }
 @starting-style {
   .modal-backdrop:not(.hidden) { opacity: 0; }
@@ -1528,7 +1527,7 @@ input[type="checkbox"]:checked::after {
   border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow-elevated);
   border-left: 3px solid var(--accent);
   opacity: 0; transform: translateY(10px);
-  transition: opacity 0.22s ease, transform 0.22s ease;
+  transition: opacity var(--rd-dur-fade) var(--rd-ease), transform var(--rd-dur-fade) var(--rd-ease);
 }
 .toast.show { opacity: 1; transform: translateY(0); }
 .toast.success { border-left-color: var(--accent); }
@@ -1563,7 +1562,7 @@ input[type="checkbox"]:checked::after {
   border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow-elevated);
   border-left: 2px solid var(--accent);
   opacity: 0; transform: translateY(-10px);
-  transition: opacity 0.22s ease, transform 0.22s ease;
+  transition: opacity var(--rd-dur-fade) var(--rd-ease), transform var(--rd-dur-fade) var(--rd-ease);
 }
 .chat-progress-card.show { opacity: 1; transform: translateY(0); }
 .chat-progress-card.done { border-left-color: var(--accent); }
@@ -1638,7 +1637,7 @@ input[type="checkbox"]:checked::after { border-color: var(--text); }
 .disclosure-panel:not([open]) { border-color: transparent; background: transparent; padding: 0; }
 .disclosure-panel > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; margin: 12px 0; padding: 7px 15px;
   border: 1px solid var(--hairline-soft); border-radius: 999px; font-size: 12.5px; font-weight: 500; color: var(--text); cursor: pointer;
-  transition: background .18s, border-color .18s; }
+  transition: background var(--rd-dur-menu) var(--rd-ease), border-color var(--rd-dur-menu) var(--rd-ease); }
 .disclosure-panel > summary::-webkit-details-marker { display: none; }
 .disclosure-panel > summary:hover { background: var(--surface-2); border-color: var(--hairline); }
 .disclosure-panel:not([open]) > summary { margin: 0 0 4px; }
@@ -1666,7 +1665,7 @@ input[type="checkbox"]:checked::after { border-color: var(--text); }
 .library-section-copy strong { color: var(--text); font-size: 15px; font-weight: 650; }
 .library-section-copy small { color: var(--text-dim); font-size: 11.5px; }
 .library-count { flex: none; min-width: 26px; padding: 3px 7px; border-radius: 999px; color: var(--text-dim); background: rgba(var(--ink-rgb), .055); text-align: center; font-size: 11px; font-variant-numeric: tabular-nums; }
-.library-chevron { flex: none; color: var(--text-dim); font-size: 20px; line-height: 1; transform: rotate(0deg); transition: transform .18s ease; }
+.library-chevron { flex: none; color: var(--text-dim); font-size: 20px; line-height: 1; transform: rotate(0deg); transition: transform var(--rd-dur-menu) var(--rd-ease); }
 .library-section[open] > summary .library-chevron, .library-chat-group[open] > summary .library-chevron { transform: rotate(90deg); }
 .document-grid { margin: 0; padding: 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 10px; }
 .library-document-card, .library-file-row { width: 100%; min-width: 0; display: flex; align-items: center; gap: 12px; border: 1px solid var(--border); border-radius: 10px; background: rgba(var(--ink-rgb), .025); color: var(--text); text-align: left; font: inherit; cursor: pointer; }
@@ -1809,17 +1808,17 @@ input[type="checkbox"]:checked::after { border-color: var(--text); }
 .dashboard-grid > .dashboard-stats { grid-column: 1 / -1; margin: 2px 0 4px; }
 .dashboard-grid > [hidden], .dashboard-stat[hidden] { display: none; }
 .dashboard-wide { grid-column: span 2; }
-.is-filled .dashboard-section-body { animation: home-fill 320ms ease-out both; }
-.is-filled .dashboard-grid > :nth-child(2) .dashboard-section-body { animation-delay: 40ms; }
-.is-filled .dashboard-grid > :nth-child(3) .dashboard-section-body { animation-delay: 80ms; }
-.is-filled .dashboard-grid > :nth-child(4) .dashboard-section-body { animation-delay: 120ms; }
-.is-filled .dashboard-grid > :nth-child(5) .dashboard-section-body { animation-delay: 160ms; }
-.is-filled .dashboard-grid > :nth-child(6) .dashboard-section-body { animation-delay: 200ms; }
-.is-filled .dashboard-grid > :nth-child(7) .dashboard-section-body { animation-delay: 240ms; }
+.is-filled .dashboard-section-body { animation: home-fill var(--rd-dur-sheet) var(--rd-ease) both; }
+.is-filled .dashboard-grid > :nth-child(2) .dashboard-section-body { animation-delay: calc(var(--rd-stagger) * 1); }
+.is-filled .dashboard-grid > :nth-child(3) .dashboard-section-body { animation-delay: calc(var(--rd-stagger) * 2); }
+.is-filled .dashboard-grid > :nth-child(4) .dashboard-section-body { animation-delay: calc(var(--rd-stagger) * 3); }
+.is-filled .dashboard-grid > :nth-child(5) .dashboard-section-body { animation-delay: calc(var(--rd-stagger) * 4); }
+.is-filled .dashboard-grid > :nth-child(6) .dashboard-section-body { animation-delay: calc(var(--rd-stagger) * 5); }
+.is-filled .dashboard-grid > :nth-child(7) .dashboard-section-body { animation-delay: calc(var(--rd-stagger) * 6); }
 @keyframes home-fill { from { opacity: 0; transform: translateY(4px); } }
 /* A completed note: the strike draws across, the text dims. */
 /* Inline, so the strike runs under the words on each line, not the row. */
-.note-title { display: inline; -webkit-box-decoration-break: clone; box-decoration-break: clone; background: linear-gradient(currentColor, currentColor) 0 55% / 0 1px no-repeat; transition: background-size 280ms ease, opacity 280ms ease; }
+.note-title { display: inline; -webkit-box-decoration-break: clone; box-decoration-break: clone; background: linear-gradient(currentColor, currentColor) 0 55% / 0 1px no-repeat; transition: background-size var(--rd-dur-push) var(--rd-ease), opacity var(--rd-dur-push) var(--rd-ease); }
 .note-title.is-done { background-size: 100% 1px; opacity: .5; }
 .note-title.is-settled { transition: none; }
 .dashboard-section { min-width: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-panel); }
@@ -1869,7 +1868,7 @@ button.dashboard-row:hover { background: var(--surface-2); }
 .dashboard-quota-head > span { white-space: nowrap; }
 .dashboard-quota-note { grid-column: 1 / -1; font-size: 10px; color: var(--text-faint); }
 .dashboard-quota-track { height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; }
-.dashboard-quota-fill { display: block; height: 100%; border-radius: inherit; transition: width 400ms ease; }
+.dashboard-quota-fill { display: block; height: 100%; border-radius: inherit; transition: width 400ms var(--rd-ease); }
 .dashboard-quota-fill.tone-ample { background: var(--success); }
 .dashboard-quota-fill.tone-watch { background: var(--warn); }
 .dashboard-quota-fill.tone-crit { background: var(--danger); }
@@ -2019,7 +2018,7 @@ button.dashboard-row:hover { background: var(--surface-2); }
   #sidebar {
     position: fixed; inset: var(--titlebar-h) auto 0 0; z-index: 56;
     width: 78vw; max-width: 300px; height: auto;
-    transform: translateX(-100%); transition: transform 0.22s ease, box-shadow 0.22s ease;
+    transform: translateX(-100%); transition: transform var(--rd-dur-fade) var(--rd-ease), box-shadow var(--rd-dur-fade) var(--rd-ease);
     padding-top: calc(22px + var(--mobile-safe-top));
     padding-bottom: max(14px, var(--mobile-safe-bottom));
     padding-left: max(10px, var(--mobile-safe-left));
@@ -2043,7 +2042,7 @@ button.dashboard-row:hover { background: var(--surface-2); }
   #chat-sessions {
     position: fixed; inset: var(--titlebar-h) auto 0 0; z-index: 56;
     width: 82vw; max-width: 320px; height: auto;
-    transform: translateX(-100%); transition: transform 0.22s ease, box-shadow 0.22s ease;
+    transform: translateX(-100%); transition: transform var(--rd-dur-fade) var(--rd-ease), box-shadow var(--rd-dur-fade) var(--rd-ease);
     background: var(--bg-panel-solid);
     padding-top: calc(14px + var(--mobile-safe-top));
     padding-bottom: max(14px, var(--mobile-safe-bottom));

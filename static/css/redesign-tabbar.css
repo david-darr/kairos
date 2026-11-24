@@ -188,8 +188,8 @@
   .kairos-redesign .ms-switch-thumb { transition: transform var(--rd-dur-tab) var(--rd-ease); }
   .kairos-redesign .ms-page-track { transition: transform var(--rd-dur-fade) var(--rd-ease); }
   @media (prefers-reduced-motion: reduce) {
-    .kairos-redesign :is(.rd-sheet-in, .rd-push-in, .rd-enter-rise, .rd-scrim-in, .rd-stagger > *) { animation: rd-opacity 120ms var(--rd-ease) both !important; animation-delay: 0ms !important; transform: none; }
-    .kairos-redesign :is(.ms-sheet, .ms-tab-sheet, .permission-dialog, .question-dialog)::backdrop { animation: rd-opacity 120ms var(--rd-ease) both; }
+    .kairos-redesign :is(.rd-sheet-in, .rd-push-in, .rd-enter-rise, .rd-scrim-in, .rd-stagger > *) { animation: rd-opacity var(--rd-dur-tap) var(--rd-ease) both !important; animation-delay: 0ms !important; transform: none; }
+    .kairos-redesign :is(.ms-sheet, .ms-tab-sheet, .permission-dialog, .question-dialog)::backdrop { animation: rd-opacity var(--rd-dur-tap) var(--rd-ease) both; }
   }
 }
 

@@ -1,9 +1,14 @@
 /* Swipe-to-dismiss progress (0 at rest, 1 gone), written by attachSheetDrag in mobileSheet.js. */
 @property --sheet-drag { syntax: '<number>'; inherits: true; initial-value: 0; }
-/* Shared motion vocabulary; utilities are opt-in. */
-.kairos-redesign {
+/* Shared motion vocabulary; utilities are opt-in.
+   2026-11-23: also on :root, so the windows that do not carry .kairos-redesign (the notch's overlay, the
+   browser window) read the same tokens. Every one-shot transition or animation in the app reads these;
+   scripts/motion_audit.py counts the hand-typed ones that are left. */
+:root, .kairos-redesign {
   --rd-ease: cubic-bezier(.2,.8,.2,1);
   --rd-spring: cubic-bezier(.32,1.25,.5,1);
+  /* Taps, hovers and colour washes (2026-11-23). */
+  --rd-dur-tap: 120ms;
   --rd-dur-tab: 240ms;
   --rd-dur-fade: 200ms;
   --rd-dur-push: 280ms;
@@ -26,6 +31,12 @@
   /* Entrances: 45ms apart, rising 14px (the iPhone's arrives(index)); was 30ms and 8px. */
   --rd-stagger: 45ms;
 }
+/* Raw timings left on purpose (2026-11-23; scripts/motion_audit.py still counts them, so this list says why):
+   Kip's own timings (mascot.css, bots-kip.css); the mobile drawer's curve and 420 ms (mobile-sidebar.css, timed from a swipe);
+   loop phase and ambient loop lengths (app-marks.css, appearance.css); and one-shots whose length is the design, more than 40 ms
+   from the nearest token: the 1.4 s to 2.5 s flashes (bots-chat, bots-teams, bots-widgets), the 1.1 s run-now fill (bots-page),
+   the 480 ms unread line (bots-chat), the 900 ms form-dots (chat.css), the 400 to 700 ms backdrop fades and quota bar (style.css)
+   and the notch shell's 400 ms glow (usage-overlay.css). */
 .kairos-redesign .rd-enter-rise,
 .kairos-redesign .rd-stagger > * { animation: rd-rise var(--rd-dur-spring-sheet) var(--rd-spring-sheet) backwards; }
 .kairos-redesign .rd-stagger > :nth-child(1) { animation-delay: 0ms; }
@@ -56,7 +67,7 @@
    background's own "Animate background" switch, not a UI-wide one. */
 @media (prefers-reduced-motion: reduce) {
   .kairos-redesign :is(.rd-enter-rise, .rd-stagger > *, .rd-arrive, .rd-sheet-in, .rd-scrim-in, .rd-push-in, .rd-menu-in) {
-    animation: rd-opacity 120ms var(--rd-ease) both; animation-delay: 0ms !important; transform: none;
+    animation: rd-opacity var(--rd-dur-tap) var(--rd-ease) both; animation-delay: 0ms !important; transform: none;
   }
   .kairos-redesign .rd-segmented .rd-segmented-thumb { transition: none; }
 }

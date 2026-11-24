@@ -26,7 +26,7 @@
     border: 1px solid var(--rd-line-strong); border-radius: var(--rd-radius-pill);
     background: var(--rd-surface-solid); box-shadow: var(--rd-shadow);
     color: var(--rd-ink); font-family: var(--rd-font-ui); font-size: 13.5px; font-weight: 500;
-    cursor: pointer; transition: background .16s ease, color .16s ease, border-color .16s ease;
+    cursor: pointer; transition: background var(--rd-dur-menu) var(--rd-ease), color var(--rd-dur-menu) var(--rd-ease), border-color var(--rd-dur-menu) var(--rd-ease);
   }
   .kairos-redesign .rd-chat-header #chat-history-toggle:hover { background: var(--rd-surface-2); border-color: var(--rd-ink-faint); }
   .kairos-redesign .rd-chat-header #chat-history-toggle:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
@@ -40,7 +40,7 @@
   }
   .kairos-redesign .rd-conv-count[hidden] { display: none; }
   .kairos-redesign .rd-chat-header #chat-history-toggle > svg:last-child {
-    width: 10px; height: 10px; color: var(--rd-ink-faint); transition: transform .2s ease;
+    width: 10px; height: 10px; color: var(--rd-ink-faint); transition: transform var(--rd-dur-fade) var(--rd-ease);
   }
   /* Open: the pill turns to the dark primary, and the chevron flips. */
   .kairos-redesign .rd-chat-header #chat-history-toggle[aria-expanded="true"] {
@@ -534,8 +534,7 @@
     --rd-press: .9; position: relative; isolation: isolate; overflow: hidden;
     width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0; border: 0; border-radius: var(--rd-radius-pill);
     display: grid; place-items: center; background: var(--rd-surface-2); color: var(--rd-ink-dim);
-    transition: color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), filter var(--rd-dur-spring-snappy) var(--rd-spring-snappy),
-      transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+    transition: color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), filter var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
   }
   .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-send::before {
     content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--rd-gold-fill);

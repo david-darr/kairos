@@ -18,7 +18,7 @@
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; margin: 0; padding: 6px 10px;
   font: 400 var(--bots-text-row)/1.2 var(--bots-font-sans); color: var(--bots-ink); text-align: left;
   background: transparent; border: 0; border-radius: 10px; cursor: pointer;
-  transition: background var(--bots-dur-tap) var(--bots-ease);
+  transition: background var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
 }
 [data-app-mode="bots"] #sidebar .bots-rail :is(.bots-rail-new, .bots-rail-row, .bots-rail-archived):hover { background: var(--bots-raised-hover); }
 [data-app-mode="bots"] #sidebar .bots-rail .bots-rail-row.active { background: var(--bots-menu-active); box-shadow: none; font-weight: 500; }
@@ -92,7 +92,7 @@
   display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-height: 206px; padding: 18px; text-align: left;
   font-family: var(--bots-font-sans); color: var(--bots-ink); background: var(--rd-surface);
   border: 1px solid var(--rd-line); border-radius: var(--rd-r-card); cursor: pointer;
-  transition: background var(--bots-dur-tap) var(--bots-ease), border-color var(--bots-dur-tap) var(--bots-ease), transform var(--bots-dur-tap) var(--bots-ease), opacity var(--bots-dur-tap) var(--bots-ease);
+  transition: background var(--rd-dur-spring-snappy) var(--rd-spring-snappy), border-color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
 }
 [data-app-mode="bots"] .bots-bot-card:hover { background: color-mix(in srgb, var(--rd-ink) 5%, var(--rd-surface-solid)); border-color: var(--rd-line-strong); }
 [data-app-mode="bots"] .bots-bot-card:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }

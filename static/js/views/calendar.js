@@ -4,6 +4,7 @@ import { ICONS } from "../icons.js";
 import { segmented } from '../kairosParts.js';
 import { workspaceEmpty } from '../workspaceParts.js';
 import { weekColumn, weekStart, WEEKDAY_NAMES } from '../calendarWeek.js';
+import { motionMs, motionCurve } from '../motionTokens.js';
 
 // Real visual monthly grid, resized to leave room for a day-detail panel
 // (David's ask, 2026-08-31) that lists every event/note for whichever day
@@ -452,7 +453,7 @@ function appendItemCard(dayPanel, item, refreshGrid, upcoming = false) {
         await api(`/api/notes/${item.id}`, { method: "PATCH", body: JSON.stringify({ completed: checkbox.checked }) });
       }
       if (upcoming && checkbox.checked && card.isConnected && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        await card.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'forwards' }).finished.catch(() => {});
+        await card.animate([{ opacity: 1 }, { opacity: 0 }], { duration: motionMs('--rd-dur-fade', 200), easing: motionCurve('--rd-ease', 'cubic-bezier(.2,.8,.2,1)'), fill: 'forwards' }).finished.catch(() => {});
       }
       await refreshGrid();
     } finally {

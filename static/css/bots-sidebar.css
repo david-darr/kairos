@@ -109,7 +109,7 @@
 [data-app-mode="bots"] #sidebar { position: relative; }
 [data-app-mode="bots"] .bots-rail-resize { position: absolute; top: 0; right: -4px; bottom: 0; width: 8px; z-index: 5; cursor: col-resize; touch-action: none; }
 [data-app-mode="bots"] .bots-rail-resize[hidden] { display: none; }
-[data-app-mode="bots"] .bots-rail-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; border-radius: 1px; transition: background var(--bots-dur-tap) var(--bots-ease); }
+[data-app-mode="bots"] .bots-rail-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; border-radius: 1px; transition: background var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
 [data-app-mode="bots"] .bots-rail-resize:hover::after, [data-app-mode="bots"] .bots-rail-resize.dragging::after, [data-app-mode="bots"] .bots-rail-resize:focus-visible::after { background: var(--bots-focus); }
 [data-app-mode="bots"] .bots-rail-resize:focus-visible { outline: none; }
 

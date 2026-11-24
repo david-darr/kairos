@@ -4,6 +4,7 @@
 // None keeps state outside its node, so a section can rebuild a row on every poll.
 import { h } from './botsUi.js';
 import { icon } from './botsIcons.js';
+import { motionMs } from './motionTokens.js';
 
 const hasDom = typeof document !== 'undefined';
 export const reducedMotion = () => hasDom && typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -123,7 +124,8 @@ export function HoldButton({ label, holdLabel = 'Keep holding', ms = 900, onDone
 // -- Side sheet --------------------------------------------------------------------------------------
 // The desktop form of the phone's sheet (.rd-side-sheet): it slides in from the right on the sheet spring over a scrim, Escape or the
 // scrim closes it, and focus goes back to what opened it. build(sheet, { close }) fills it. Returns { close, node }.
-const EXIT_MS = 200;
+// The exit plays for --rd-dur-fade (bots-page.css), then the sheet is removed.
+const exitMs = () => motionMs('--rd-dur-fade', 200);
 export function openSideSheet({ label, build, opener = null, onClose } = {}) {
   document.querySelector('.bots-side-sheet')?.dispatchEvent(new CustomEvent('bots-sheet-close', { detail: { restoreFocus: false } }));
   const scrim = h('div', { class: 'bots-side-scrim rd-scrim-in' });
@@ -140,7 +142,7 @@ export function openSideSheet({ label, build, opener = null, onClose } = {}) {
     document.removeEventListener('keydown', onKey, true);
     const finish = () => { sheet.remove(); scrim.remove(); onClose?.(); };
     if (reducedMotion()) finish();
-    else { sheet.dataset.closing = ''; scrim.dataset.closing = ''; sheet.inert = true; setTimeout(finish, EXIT_MS); }
+    else { sheet.dataset.closing = ''; scrim.dataset.closing = ''; sheet.inert = true; setTimeout(finish, exitMs()); }
     if (restoreFocus && opener?.isConnected) opener.focus({ preventScroll: true });
   }
   sheet.addEventListener('bots-sheet-close', event => close(event.detail || {}));

@@ -112,10 +112,10 @@
 .agent-call-scene { --level: 0; --word: 0; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 4px 0; text-align: center; overflow-y: auto; }
 /* The avatar: the bot's Kip on its own stage colour, with a soft ring that swells with the voice. */
 .agent-call-avatar { flex: none; width: clamp(150px,44vw,212px); aspect-ratio: 1; display: grid; place-items: center; margin-bottom: 14px; border-radius: 50%; background: var(--ui-wash, var(--bg-panel-solid));
-  box-shadow: 0 0 0 calc(5px + max(var(--level),var(--word)) * 16px) rgba(var(--accent-rgb),.2), 0 18px 50px rgba(var(--shade-rgb),.5); transition: box-shadow .14s ease-out; }
-.agent-call-orb { --level: 0; --word: 0; position: relative; width: 74%; aspect-ratio: 1; transform: scale(calc(1 + var(--level) * .16 + var(--word) * .045)) rotate(calc(var(--level) * 5deg)); transition: transform .16s ease-out; }
+  box-shadow: 0 0 0 calc(5px + max(var(--level),var(--word)) * 16px) rgba(var(--accent-rgb),.2), 0 18px 50px rgba(var(--shade-rgb),.5); transition: box-shadow var(--rd-dur-tap) var(--rd-ease); }
+.agent-call-orb { --level: 0; --word: 0; position: relative; width: 74%; aspect-ratio: 1; transform: scale(calc(1 + var(--level) * .16 + var(--word) * .045)) rotate(calc(var(--level) * 5deg)); transition: transform var(--rd-dur-menu) var(--rd-ease); }
 .agent-call-orb-core { width: 100%; height: 100%; border-radius: 48% 52% 47% 53% / 52% 46% 54% 48%; background: radial-gradient(circle at 30% 25%,color-mix(in srgb,var(--accent) 20%,var(--ui-surface)),var(--accent) 48%,color-mix(in srgb,var(--accent) 70%,var(--text)) 100%); box-shadow: inset 8px 12px 28px rgba(var(--paper-rgb),.25),inset -12px -18px 30px rgba(var(--shade-rgb),.14); animation: agent-call-idle 7s ease-in-out infinite alternate; }
-.agent-call-orb::before { content: ''; position: absolute; inset: -12px; border: 1px solid rgba(var(--accent-rgb),.16); border-radius: 50%; transform: scale(calc(1 + var(--level) * .1)); transition: transform .16s ease-out; }
+.agent-call-orb::before { content: ''; position: absolute; inset: -12px; border: 1px solid rgba(var(--accent-rgb),.16); border-radius: 50%; transform: scale(calc(1 + var(--level) * .1)); transition: transform var(--rd-dur-menu) var(--rd-ease); }
 .agent-call[data-state=thinking] .agent-call-orb-core,.agent-call[data-state=transcribing] .agent-call-orb-core { animation: agent-call-think 3s ease-in-out infinite alternate; }
 .agent-call[data-state=speaking] .agent-call-orb-core { animation: agent-call-speak 1.2s ease-in-out infinite alternate; }
 .agent-call-scene h1 { margin: 0; max-width: 100%; font: italic 600 clamp(30px,8vw,38px)/1.1 var(--k-font-serif); color: var(--call-ink); overflow-wrap: anywhere; }
@@ -124,7 +124,7 @@
 /* Who is speaking: five bars, your colour while you talk (--level), the bot's gold while it speaks (--word). */
 .agent-call-meter { --v: 0; display: flex; align-items: center; justify-content: center; gap: 4px; height: 24px; }
 /* At rest the bars keep a short, stepped height so they read as bars, not dots (2026-11-10); the level adds to it. */
-.agent-call-meter i { --rest: 12px; width: 4px; height: calc(var(--rest) + var(--v) * var(--k,1) * 12px); border-radius: 2px; background: var(--call-ink-dim); opacity: .5; transition: height .1s ease-out, opacity .2s, background-color .2s; }
+.agent-call-meter i { --rest: 12px; width: 4px; height: calc(var(--rest) + var(--v) * var(--k,1) * 12px); border-radius: 2px; background: var(--call-ink-dim); opacity: .5; transition: height var(--rd-dur-tap) var(--rd-ease), opacity var(--rd-dur-fade) var(--rd-ease), background-color var(--rd-dur-fade) var(--rd-ease); }
 .agent-call-meter i:nth-child(1), .agent-call-meter i:nth-child(5) { --k: .45; --rest: 6px; }
 .agent-call-meter i:nth-child(2), .agent-call-meter i:nth-child(4) { --k: .8; --rest: 9px; }
 .agent-call-meter[data-who=you] { --v: var(--level); }
@@ -148,7 +148,7 @@
 /* The three keys: Speaker, Mute, Hang up. A pressed key (speaker on, microphone muted) is the light disc. */
 .agent-call-controls { flex: none; margin-top: auto; display: flex; justify-content: space-evenly; align-items: flex-start; gap: 12px; padding: 10px 0 0; }
 .agent-call-key { display: grid; justify-items: center; gap: 8px; min-width: 76px; padding: 0; border: 0; background: none; color: var(--call-ink-dim); font: 500 12px/1.2 var(--k-font-sans); cursor: pointer; }
-.agent-call-key-disc { width: 68px; height: 68px; display: grid; place-items: center; border-radius: 50%; background: var(--call-key-quiet); color: var(--call-key-quiet-ink); transition: transform .12s ease-out, background-color .15s; }
+.agent-call-key-disc { width: 68px; height: 68px; display: grid; place-items: center; border-radius: 50%; background: var(--call-key-quiet); color: var(--call-key-quiet-ink); transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), background-color var(--rd-dur-menu) var(--rd-ease); }
 .agent-call-key[aria-pressed=true] .agent-call-key-disc { background: var(--call-key); color: var(--call-key-ink); }
 .agent-call-key.is-end .agent-call-key-disc { background: var(--call-hangup); color: var(--call-hangup-ink); }
 .agent-call-key:hover:not(:disabled) .agent-call-key-disc { transform: scale(1.05); }

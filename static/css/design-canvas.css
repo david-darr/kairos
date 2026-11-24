@@ -9,7 +9,7 @@
 .design-card {
   display: grid; grid-template-rows: 150px auto; gap: 0; padding: 0; overflow: hidden; text-align: left;
   border: 1px solid var(--hairline-soft); border-radius: var(--radius); background: var(--bg-panel-solid); color: var(--text);
-  cursor: pointer; transition: border-color .15s, box-shadow .15s;
+  cursor: pointer; transition: border-color var(--rd-dur-menu) var(--rd-ease), box-shadow var(--rd-dur-menu) var(--rd-ease);
 }
 .design-card:hover, .design-card:focus-visible { border-color: var(--hairline); box-shadow: var(--shadow-elevated); }
 .design-card-preview { display: grid; place-items: center; overflow: hidden; background: var(--surface-2); border-bottom: 1px solid var(--hairline-soft); }
@@ -62,7 +62,7 @@
 .design-stage[hidden] { display: none; }
 .design-panning .design-stage, .design-space .design-stage { cursor: grabbing; }
 .design-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
-.design-world.design-animate { transition: transform .24s var(--ease-out); }
+.design-world.design-animate { transition: transform var(--rd-dur-tab) var(--rd-ease); }
 
 .design-board { position: absolute; }
 .design-board-title { position: absolute; left: 0; right: 0; display: flex; align-items: baseline; gap: .7em; padding: 0 2px;
@@ -117,7 +117,7 @@
 .design-canvas[data-zoom-tier="small"] .design-section-label,
 .design-canvas[data-zoom-tier="tiny"] .design-section-label,
 .design-canvas[data-zoom-tier="tiny"] .design-board-title { visibility: hidden; }
-.design-reflowing .design-board { transition: left .2s var(--ease-out), top .2s var(--ease-out); }
+.design-reflowing .design-board { transition: left var(--rd-dur-fade) var(--rd-ease), top var(--rd-dur-fade) var(--rd-ease); }
 .design-reflowing .design-board.design-lifted { transition: none; z-index: 2; }
 .design-board.design-lifted .design-board-body { box-shadow: var(--shadow-lifted); }
 .design-format-menu { max-height: min(60vh, 520px); overflow: auto; }

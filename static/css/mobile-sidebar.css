@@ -10,6 +10,8 @@
 .ms-drawer, .ms-drawer-scrim, .ms-menu-btn { display: none; }
 @media (max-width: 768px) {
   .kairos-redesign {
+    /* 2026-11-23 motion exception: the drawer keeps its own curve and 420 ms. mobileSidebar.js times a swipe's slide from this curve's
+       opening slope (2.25x) and waits on --ms-drawer-dur, so a shared ease or token would change how a let-go swipe carries on. */
     --ms-drawer-w: min(84vw, 330px); --ms-drawer-ease: cubic-bezier(.32, .72, 0, 1); --ms-drawer-dur: 420ms;
     --ms-x: 0px; --ms-p: 0;
   }
@@ -57,7 +59,7 @@
   .kairos-redesign:is(.ms-back-dragging, .ms-back-leaving, .ms-back-return) :is(#content, .ms-global-frost) { transform: translateX(var(--ms-back-x, 0px)); }
   .kairos-redesign:is(.ms-back-dragging, .ms-back-leaving, .ms-back-return) #content { box-shadow: -12px 0 32px rgba(var(--shade-rgb), .16); }
   .kairos-redesign.ms-back-dragging :is(#content, .ms-global-frost) { transition: none; }
-  .kairos-redesign:is(.ms-back-leaving, .ms-back-return) :is(#content, .ms-global-frost) { transition: transform var(--ms-back-dur, 300ms) var(--ms-drawer-ease); }
+  .kairos-redesign:is(.ms-back-leaving, .ms-back-return) :is(#content, .ms-global-frost) { transition: transform var(--ms-back-dur, var(--rd-dur-push)) var(--ms-drawer-ease); }
   /* Under the finger nothing eases. */
   .kairos-redesign.ms-drawer-dragging :is(.ms-drawer, #content, .ms-drawer-scrim, .ms-global-frost, .ms-menu-btn) { transition: none; }
 

@@ -12,6 +12,7 @@ import { ICONS } from './notchIcons.js';
 import { modelLogo, logoRing } from './notchModelMarks.js';
 import { createQuietView, createQuietData, layoutFor, workingAgents } from './notchQuiet.js';
 import { createSideNotch, isSideEdge, sideCardAt } from './notchSide.js';
+import { motionMs, motionCurve } from './motionTokens.js';
 
 // The desktop notch, at the top centre or on the left or right edge. Phase 1:
 // the shell and status. Phase 2 (Kairos Notch build spec, 4a): the step list,
@@ -112,12 +113,12 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
     side.place(); if (value) quietData.refresh(); // Throttled to once a minute; a collapsed notch does not read it.
     shell.getAnimations().forEach(animation => animation.cancel());
     let morph;
-    if (reducedMotion()) morph = shell.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120 });
+    if (reducedMotion()) morph = shell.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs('--rd-dur-tap', 120) });
     else {
-      // The boards' 230 ms spring from one size to the other.
+      // The boards' spring from one size to the other: the shared overshoot curve over --rd-dur-tab (2026-11-23; was a hand-typed 230 ms).
       const to = shell.getBoundingClientRect(), w = r => (r.right - r.left) + 'px', h = r => (r.bottom - r.top) + 'px';
       morph = shell.animate([{ width: w(from), height: h(from) }, { width: w(to), height: h(to) }],
-        { duration: 230, easing: 'cubic-bezier(.32,1.25,.5,1)' });
+        { duration: motionMs('--rd-dur-tab', 240), easing: motionCurve('--rd-spring', 'cubic-bezier(.32,1.25,.5,1)') });
     }
     if (value) {
       takeover.revealed();
@@ -279,7 +280,7 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
     node.textContent = text;
     if (!text || reducedMotion() || !expanded) return;
     // The incoming row rises 8 px as it fades in (spec 4a, Motion: step change).
-    node.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    node.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: motionMs('--rd-dur-fade', 200), easing: motionCurve('--rd-ease', 'cubic-bezier(.2,.8,.2,1)') });
   }
 
   let idleSince = Date.now(), signature = '';
@@ -304,9 +305,9 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
     shell.dataset.panel = active?.kind || '';
     if (row.classList.contains('n-rail-mode') !== !!active) {
       row.classList.toggle('n-rail-mode', !!active);
-      // Chips to rail, or back: the card that takes the room grows in over 250 ms.
+      // Chips to rail, or back: the card that takes the room grows in over --rd-dur-tab.
       if (expanded && !reducedMotion()) (active ? takeoverSlot : now).animate([{ opacity: 0, transform: 'scaleX(.96)' }, { opacity: 1, transform: 'none' }],
-        { duration: 250, easing: 'cubic-bezier(.2,.8,.2,1)' });
+        { duration: motionMs('--rd-dur-tab', 240), easing: motionCurve('--rd-ease', 'cubic-bezier(.2,.8,.2,1)') });
     }
     const waiting = [...need, ...work.filter(item => item.needsYou)];
     const focus = waiting[0] || work[0] || null;

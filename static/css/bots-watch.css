@@ -27,7 +27,7 @@
   border-radius: var(--bots-radius-pill);
   color: var(--bots-ink);
   font: inherit;
-  transition: background var(--bots-dur-tap) var(--bots-ease);
+  transition: background var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
 }
 [data-app-mode="bots"] .bots-watch button { cursor: pointer; }
 [data-app-mode="bots"] .bots-watch button:hover { background: var(--bots-raised); }

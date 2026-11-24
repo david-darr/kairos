@@ -239,7 +239,7 @@ export async function mount(host, ctx = {}) {
   // it from where it was instead of restarting.
   const arrivedAt = new Map();
   // The window is the entrance's own length (the bouncy spring token), read when a panel arrives; 600ms if it cannot be read.
-  const arriveMs = () => { const raw = getComputedStyle(root).getPropertyValue('--bots-dur-msg').trim(); const n = parseFloat(raw); return n > 0 ? (raw.endsWith('ms') ? n : n * 1000) + 50 : 600; };
+  const arriveMs = () => { const raw = getComputedStyle(root).getPropertyValue('--rd-dur-spring-bouncy').trim(); const n = parseFloat(raw); return n > 0 ? (raw.endsWith('ms') ? n : n * 1000) + 50 : 600; };
   function markArrivals() {
     const now = Date.now();
     for (const panel of root.querySelectorAll('.bots-cards-panel[data-card-id]')) {

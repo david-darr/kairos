@@ -37,7 +37,6 @@ const TOKENS = [
   '--bots-bubble-user', '--bots-bubble-user-ink', '--bots-bubble-bot', '--bots-bot-color',
   '--bots-radius-card', '--bots-radius-bubble', '--bots-radius-menu', '--bots-radius-pill',
   '--bots-shadow-float',
-  '--bots-ease', '--bots-ease-bouncy', '--bots-ease-sheet', '--bots-dur-exit', '--bots-dur-tap', '--bots-dur-msg', '--bots-dur-pop', '--bots-dur-panel', '--bots-dur-sheet',
   '--bots-text-caps', '--bots-text-hint', '--bots-text-hint-lg', '--bots-text-row', '--bots-text-bubble', '--bots-leading-bubble',
   '--bots-font-sans', '--bots-font-prose', '--bots-font-mono',
   '--bots-row-h', '--bots-menu-row-h', '--bots-panel-w', '--bots-panel-w-advanced', '--bots-sidebar-w', '--bots-sidebar-w-advanced',
@@ -175,15 +174,10 @@ function botsSources() {
     assert.match(css, /--bots-radius-bubble:\s*18px/);
     assert.match(css, /--bots-radius-menu:\s*12px/);
     assert.match(css, /--bots-radius-pill:\s*999px/);
-    // 2026-11-17: motion follows the foundation's springs (tap and pop snappy, msg bouncy, panel and sheet the sheet spring).
-    assert.match(css, /--bots-ease:\s*var\(--rd-spring-snappy\)/);
-    assert.match(css, /--bots-ease-bouncy:\s*var\(--rd-spring-bouncy\)/);
-    assert.match(css, /--bots-ease-sheet:\s*var\(--rd-spring-sheet\)/);
-    assert.match(css, /--bots-dur-tap:\s*var\(--rd-dur-spring-snappy\)/);
-    assert.match(css, /--bots-dur-msg:\s*var\(--rd-dur-spring-bouncy\)/);
-    assert.match(css, /--bots-dur-pop:\s*var\(--rd-dur-spring-snappy\)/);
-    assert.match(css, /--bots-dur-panel:\s*var\(--rd-dur-spring-sheet\)/);
-    assert.match(css, /--bots-dur-sheet:\s*var\(--rd-dur-spring-sheet\)/);
+    // 2026-11-23: Bots has no motion tokens of its own; its transitions and animations read the foundation's --rd-* ones directly
+    // (redesign-motion.css): tap and pop snappy, a message bouncy, panel and sheet the sheet spring, exits --rd-dur-fade.
+    assert.doesNotMatch(css, /--bots-(ease|dur)[\w-]*\s*:/);
+    assert.match(css, /var\(--rd-spring-snappy\)/);
     assert.match(css, /--bots-composer-ring:\s*inset 0 0 0 1px rgba\(var\(--ink-rgb\), \.07\)/);
     assert.match(css, /--bots-raised-hover:\s*rgba\(var\(--ink-rgb\), \.06\)/);
     assert.match(css, /--bots-menu-active:\s*rgba\(var\(--ink-rgb\), \.08\)/);

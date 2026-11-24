@@ -2,6 +2,7 @@ import { mountStackedPane, desktopPanes, paneStorageKey } from './chatPaneStack.
 import { el } from './api.js';
 import { holdReadingPositions } from './chatScrollAnchor.js';
 import { maximumChatWidth } from './chatPaneState.js';
+import { motionMs, motionCurve } from './motionTokens.js';
 
 // The chat keeps most of the room and a document opens beside it at about
 // 40% (David, 2026-10-09: "the default width to be a lot smaller"). These
@@ -130,7 +131,7 @@ export function mountChatPane(host, panel, close, { onDrag, sharedRoot = false, 
   sync();
   const targetWidth = main?.getBoundingClientRect().width;
   if (animateDocuments) {
-    const timing = { duration: 300, easing: 'cubic-bezier(.22, 1, .36, 1)' };
+    const timing = { duration: motionMs('--rd-dur-push', 280), easing: motionCurve('--rd-ease', 'cubic-bezier(.2,.8,.2,1)') };
     entrance.push(panel.animate([{ opacity: 0, transform: 'translateX(24px)' }, { opacity: 1, transform: 'translateX(0)' }], timing));
     if (split) {
       // Measure the settled CSS split, including its saved-width clamp.

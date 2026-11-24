@@ -6,6 +6,7 @@ import { keyboardLift } from './mobileDock.js';
 import { chatPage } from './mobileShell.js';
 import { badgeCounts } from './mobileActivity.js';
 import { registerMobileDrawer, isMainDrawerZone } from './mobileDrawers.js';
+import { motionMs, motionCurve } from './motionTokens.js';
 
 // The phone's sliding sidebar (David, 2026-11-02, as the Claude app has it;
 // it replaced the bottom tab bar of 2026-10-22). The brand at the top; Home,
@@ -196,6 +197,7 @@ const menuTarget = () => (opener?.isConnected && opener.getClientRects().length 
 // Letting go of a swipe finishes at the finger's speed: the curve starts at
 // about 2.25x its average speed (cubic-bezier(.32,.72,0,1)), so the slide lasts
 // 2.25 x distance / speed, kept between 200ms and the usual 420ms.
+// 2026-11-23 motion exception: the drawer keeps this curve and these times (mobile-sidebar.css), because the slide is timed from the curve's slope.
 let settleTimer = 0, settleEnd = null;
 function pace(from, to, speed) {
   const root = document.documentElement;
@@ -280,6 +282,8 @@ function backControl(target, touch) {
   return null;
 }
 let backTimer = 0;
+// The page slides back over --rd-dur-push (CSS: --ms-back-dur's fallback); a little longer, then it is put to rest.
+const backReturnMs = () => motionMs('--rd-dur-push', 280) + 60;
 const backX = px => document.documentElement.style.setProperty('--ms-back-x', `${Math.round(px)}px`);
 function backReset(animate) {
   const root = document.documentElement, content = document.getElementById('content');
@@ -292,11 +296,11 @@ function backReset(animate) {
     root.style.removeProperty('--ms-back-x'); root.style.removeProperty('--ms-back-dur');
     content?.getBoundingClientRect();
     for (const node of moved) node.style.transition = '';
-    if (!reduced.matches) content?.animate({ opacity: [0, 1] }, { duration: 180, easing: 'ease-out' });
+    if (!reduced.matches) content?.animate({ opacity: [0, 1] }, { duration: motionMs('--rd-dur-fade', 200), easing: motionCurve('--rd-ease', 'cubic-bezier(.2,.8,.2,1)') });
     return;
   }
   root.classList.add('ms-back-return'); root.classList.remove('ms-back-dragging', 'ms-back-leaving'); backX(0);
-  backTimer = setTimeout(() => backReset(false), 340);
+  backTimer = setTimeout(() => backReset(false), backReturnMs());
 }
 function backDrag(dx) {
   if (reduced.matches) return;
@@ -307,7 +311,7 @@ function backCancel() {
   if (root.classList.contains('ms-back-dragging')) { root.classList.add('ms-back-return'); root.classList.remove('ms-back-dragging'); backX(0); }
   clearTimeout(backTimer); backTimer = setTimeout(() => {
     root.classList.remove('ms-back-return'); root.style.removeProperty('--ms-back-x');
-  }, 340);
+  }, backReturnMs());
 }
 // The page slides off at the finger's speed, then the page's own Back runs. If that
 // leaves the page in place (an unsaved-changes question, a refusal), it slides back.
@@ -315,7 +319,7 @@ function backGo(control, { speed = 0 } = {}) {
   const root = document.documentElement;
   if (reduced.matches || !root.classList.contains('ms-back-dragging')) { haptic(); control.click(); backReset(false); return; }
   const from = parseFloat(root.style.getPropertyValue('--ms-back-x')) || 0, distance = Math.max(1, innerWidth - from);
-  root.style.setProperty('--ms-back-dur', `${speed > 0 ? Math.round(Math.min(320, Math.max(160, 2.25 * distance / speed))) : 280}ms`);
+  root.style.setProperty('--ms-back-dur', `${speed > 0 ? Math.round(Math.min(motionMs('--rd-dur-sheet', 320), Math.max(motionMs('--rd-dur-menu', 160), 2.25 * distance / speed))) : motionMs('--rd-dur-push', 280)}ms`);
   root.classList.add('ms-back-leaving'); root.classList.remove('ms-back-dragging'); backX(innerWidth);
   clearTimeout(backTimer);
   backTimer = setTimeout(() => {

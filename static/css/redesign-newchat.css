@@ -224,16 +224,16 @@
 .kairos-redesign .nc-leaving { position: fixed; inset: 0; z-index: 30; pointer-events: none; }
 .kairos-redesign .nc-leave-board .nc-customize, .kairos-redesign .nc-leave-board .nc-remove { visibility: hidden; }
 .kairos-redesign .nc-leave-board :is(.nc-bar-row, .nc-card) {
-  animation: nc-drop var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both, nc-fade 320ms ease both;
+  animation: nc-drop var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both, nc-fade var(--rd-dur-sheet) var(--rd-ease) both;
   animation-delay: calc(var(--i, 0) * var(--rd-stagger)); will-change: transform, opacity, filter;
 }
-.kairos-redesign .nc-leave-greeting { animation: nc-lift var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both, nc-fade 260ms ease both; }
+.kairos-redesign .nc-leave-greeting { animation: nc-lift var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both, nc-fade var(--rd-dur-tab) var(--rd-ease) both; }
 @keyframes nc-drop { to { transform: translateY(56px) scale(.96); filter: blur(4px); } }
 @keyframes nc-lift { to { transform: translateY(-24px); } }
 @keyframes nc-fade { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .kairos-redesign .nc-leave-board :is(.nc-bar-row, .nc-card), .kairos-redesign .nc-leave-greeting { animation: nc-fade 120ms ease both; animation-delay: 0ms; }
-  .kairos-redesign .nc-drawer { animation: nc-fade-in 120ms ease backwards; }
+  .kairos-redesign .nc-leave-board :is(.nc-bar-row, .nc-card), .kairos-redesign .nc-leave-greeting { animation: nc-fade var(--rd-dur-tap) var(--rd-ease) both; animation-delay: 0ms; }
+  .kairos-redesign .nc-drawer { animation: nc-fade-in var(--rd-dur-tap) var(--rd-ease) backwards; }
 }
 @keyframes nc-fade-in { from { opacity: 0; } }
 

@@ -67,7 +67,7 @@
 .kairos-redesign .settings-window .settings-nav-fold:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
 .kairos-redesign .settings-window .settings-nav-fold::before {
   content: ""; width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
-  transform: rotate(45deg); margin-top: -3px; order: 2; transition: transform 160ms var(--ease-out);
+  transform: rotate(45deg); margin-top: -3px; order: 2; transition: transform var(--rd-dur-menu) var(--rd-ease);
 }
 .kairos-redesign .settings-window .settings-nav-fold[aria-expanded="false"]::before { transform: rotate(-45deg); margin-top: 0; }
 .kairos-redesign .settings-window .settings-nav-fold::after { content: attr(data-count); order: 1; }

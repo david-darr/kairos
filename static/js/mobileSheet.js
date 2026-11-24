@@ -1,6 +1,7 @@
 import { mobileOn, phone, button, reduced } from './mobileShared.js';
 import { watchKeyboard, keyboardLift, belowFold } from './mobileDock.js';
 import { ICONS } from './icons.js';
+import { motionMs, motionCurve } from './motionTokens.js';
 let sheetId = 0;
 // Each dragged sheet's animated dismissal, so its close button, Escape and a
 // tap outside slide it away too (slideSheetAway) instead of making it vanish.
@@ -36,8 +37,12 @@ export function mountSheetSurface(panel, close) {
 // (2026-11-03, David). Only a downward drag that starts on the handle or
 // header, or on content scrolled to its top, counts.
 // Decelerates from the release: the curve starts at 3.5x its average speed.
+// 2026-11-23 motion exception: these two curves stay hand-typed. The slide's length is worked out from the first curve's
+// opening slope (SLIDE_SLOPE) and the second is the drawer's release curve, so a shared ease would change the feel.
 const SLIDE = 'cubic-bezier(.2,.7,.3,1)', SLIDE_SLOPE = 3.5;
 const SETTLE = 'cubic-bezier(.32,.72,0,1)';
+// How long a sheet takes to come back to rest or to leave, by the shared tokens (redesign-motion.css).
+const settleMs = () => motionMs('--rd-dur-push', 280);
 const HANDLE = '.ms-sheet-grabber, .ms-sheet-grab, .ts-sheet-grip, .agent-item-grip';
 const HEADER = '.ms-sheet-header, .ms-more-header, .ms-sheet-heading, .modal-header, .permission-head, .question-head, .ts-sheet-bar, .agent-item-portrait';
 const OWN_GESTURE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="slider"], [data-no-sheet-drag]';
@@ -98,8 +103,8 @@ export function attachSheetDrag(panel, close, { enabled = () => phone.matches } 
   };
   const spring = () => {
     settling = true;
-    animate(`300ms ${SETTLE}`, 'translateY(0)', 0);
-    setTimeout(clear, 320);
+    animate(`${settleMs()}ms ${SETTLE}`, 'translateY(0)', 0);
+    setTimeout(clear, settleMs() + 40);
   };
   // speed: the finger's downward speed at release, in px/ms (0 for a button, Escape or a tap outside).
   const dismiss = (speed = 0) => {
@@ -113,12 +118,13 @@ export function attachSheetDrag(panel, close, { enabled = () => phone.matches } 
     const finish = () => { close(); if (panel.matches('dialog') && !panel.open) clear(); };
     let wait;
     if (reduced.matches) {
-      panel.animate({ opacity: [1, 0] }, { duration: 120, easing: 'ease-out', fill: 'forwards' }); progress(1);
-      wait = 130; setTimeout(finish, wait);
+      const fade = motionMs('--rd-dur-tap', 120);
+      panel.animate({ opacity: [1, 0] }, { duration: fade, easing: motionCurve('--rd-ease', 'cubic-bezier(.2,.8,.2,1)'), fill: 'forwards' }); progress(1);
+      wait = fade + 10; setTimeout(finish, wait);
     } else {
       const distance = Math.max(1, innerHeight - panel.getBoundingClientRect().top);
       // A flick carries the sheet away at the finger's speed; a tap slides it at the sheet's own pace.
-      const duration = speed > 0 ? Math.round(Math.min(340, Math.max(160, SLIDE_SLOPE * distance / speed))) : 300;
+      const duration = speed > 0 ? Math.round(Math.min(motionMs('--rd-dur-sheet', 320), Math.max(motionMs('--rd-dur-menu', 160), SLIDE_SLOPE * distance / speed))) : settleMs();
       animate(`${duration}ms ${speed > 0 ? SLIDE : SETTLE}`, `translateY(${distance}px)`, 1);
       let done = false;
       const once = () => { if (!done) { done = true; finish(); } };

@@ -17,7 +17,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     '--bots-inset', '--bots-control', '--bots-composer-ring', '--bots-hairline', '--bots-ink', '--bots-ink-secondary', '--bots-ink-tertiary',
     '--bots-accent', '--bots-accent-ink', '--bots-focus', '--bots-success', '--bots-danger', '--bots-warning', '--bots-bubble-user',
     '--bots-bubble-bot', '--bots-radius-card', '--bots-radius-bubble', '--bots-radius-menu', '--bots-radius-pill', '--bots-shadow-float',
-    '--bots-ease', '--bots-dur-tap', '--bots-dur-pop', '--bots-dur-panel', '--bots-text-row', '--bots-text-bubble',
+    '--rd-spring-snappy', '--rd-dur-spring-snappy', '--rd-dur-spring-sheet', '--rd-dur-tap', '--bots-text-row', '--bots-text-bubble',
     '--bots-font-sans', '--bots-font-prose', '--bots-font-mono'];
   const reduce = value => win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: value ? [{ name: 'prefers-reduced-motion', value: 'reduce' }] : [] });
   const savedAppearance = await js("import('/static/js/appearance.js').then(m => { const a = m.getAppearance(); return { mode: a.mode, color: a.color }; })");

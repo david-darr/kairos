@@ -200,7 +200,7 @@ html[data-app-mode="browse"] #view-content { padding: 0; }
 .browse-empty { color: var(--text-faint); }
 
 @media (prefers-reduced-motion: no-preference) {
-  .browse-side { transition: flex-basis .2s ease; }
+  .browse-side { transition: flex-basis var(--rd-dur-fade) var(--rd-ease); }
 }
 
 /* -- home screen (Speed Dial, browseHome.js) */
@@ -226,7 +226,7 @@ html[data-app-mode="browse"] #view-content { padding: 0; }
 .browse-dial { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .browse-dial.dragging { opacity: .5; }
 .browse-dial-open { aspect-ratio: 16 / 10; width: 100%; padding: 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; cursor: pointer;
-  background: var(--bg-panel-solid); display: flex; align-items: center; justify-content: center; transition: transform .12s ease, border-color .12s ease; }
+  background: var(--bg-panel-solid); display: flex; align-items: center; justify-content: center; transition: transform var(--rd-dur-tap) var(--rd-ease), border-color var(--rd-dur-tap) var(--rd-ease); }
 .browse-dial-open:hover { transform: translateY(-2px); border-color: var(--border-strong); }
 .browse-dial-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .browse-dial-picture { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
@@ -301,7 +301,7 @@ html[data-app-mode="browse"] #view-content { padding: 0; }
 @media (prefers-reduced-motion: no-preference) {
   html[data-browse-chameleon] body, html[data-browse-chameleon] .titlebar, html[data-browse-chameleon] .browse-page,
   html[data-browse-chameleon] .browse-address-row, html[data-browse-chameleon] .browse-tab {
-    transition: background-color .35s ease, color .35s ease, border-color .35s ease;
+    transition: background-color var(--rd-dur-sheet) var(--rd-ease), color var(--rd-dur-sheet) var(--rd-ease), border-color var(--rd-dur-sheet) var(--rd-ease);
   }
 }
 

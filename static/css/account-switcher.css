@@ -9,7 +9,7 @@
   position: relative; display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0;
   border: 0; border-radius: 50%; background: var(--chip-color); color: var(--k-surface);
   font: 600 11px var(--k-font-sans); line-height: 1; cursor: pointer;
-  box-shadow: 0 0 0 2px var(--sidebar-bg); transition: transform 120ms ease, box-shadow 120ms ease, opacity 120ms ease;
+  box-shadow: 0 0 0 2px var(--sidebar-bg); transition: transform var(--rd-dur-tap) var(--rd-ease), box-shadow var(--rd-dur-tap) var(--rd-ease), opacity var(--rd-dur-tap) var(--rd-ease);
 }
 .acct-chip:hover:not(:disabled) { transform: translateY(-1px); }
 .acct-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
