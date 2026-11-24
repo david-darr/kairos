@@ -12,6 +12,7 @@ import * as chatStream from './chatStream.js';
 import { showConversationMenu, conversationGroups } from './redesignConversations.js';
 import { canSplit, openSideChat, sideChatSessionId, SESSION_MIME } from './sideChat.js';
 import { isForgeChat, forgeTag } from './sidebarNav.js';
+import { motionMs } from './motionTokens.js';
 
 const KEEP_KEY = 'kairos:history-keep-open';
 let current = null;
@@ -236,7 +237,7 @@ export async function openChatHistory({ switchTab, opener = document.activeEleme
     disposed = true; current = null; unsubscribe();
     // The panel leaves on the same slide and fade, then is removed; the id goes now so a reopen never meets it.
     panel.removeAttribute('id'); panel.inert = true; panel.classList.remove('is-on');
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) panel.remove(); else setTimeout(() => panel.remove(), 260);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) panel.remove(); else setTimeout(() => panel.remove(), motionMs('--rd-dur-fade', 200) + 40);
     document.removeEventListener('pointerdown', outside, true);
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('kairos:chat-session', onSession);

@@ -65,7 +65,6 @@ const vm = require('node:vm');
   const options = { section: 'vault' };
   const context = vm.createContext({
     hasLeaveGuard: () => guarded,
-    businessHidesTab: () => false,
     canLeaveView: () => new Promise(resolve => { release = resolve; }),
     switchTabNow: (tab, received) => { navigations++; assert.equal(tab, 'library'); assert.equal(received, options); return 'landed'; },
   });

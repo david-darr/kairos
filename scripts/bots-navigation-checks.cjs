@@ -267,6 +267,42 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     await waitFor("!document.querySelector('#rd-bots-popout') && !document.querySelector('.bots-rail')");
 
     // -- Push and chat links ------------------------------------------------------------------------------------------------------------------
+    // -- The Bots popup, driven from the real Bots row (2026-11-24) ---------------------------------------------------------------
+    // Keep open is off here (the smoke's navigate() helper turns it on for the other checks).
+    const popupOpen = "!!document.querySelector('#rd-bots-popout.is-on')";
+    const clickBotsRow = () => js("document.querySelector('#rd-primary .rd-bots-row').click(); true");
+    await js("try { localStorage.setItem('kairos:bots-popout-keep-open', 'false'); } catch {} true");
+    await clickBotsRow();
+    await waitFor("document.documentElement.dataset.appMode === 'bots' && " + popupOpen, 10000);
+    assert.equal(await js("document.querySelector('#rd-primary .rd-bots-row').getAttribute('aria-expanded')"), 'true', 'the Bots row says its popup is open');
+    await waitFor("document.getElementById('rd-bots-popout').contains(document.activeElement)", 3000);
+    // Escape closes it and puts focus back on the Bots row (a fresh row: opening Bots rebuilt the sidebar).
+    await docKey('Escape');
+    await waitFor("!document.querySelector('#rd-bots-popout')");
+    assert.equal(await js("document.activeElement === document.querySelector('#rd-primary .rd-bots-row')"), true, 'Escape returns focus to the Bots row');
+    assert.equal(await js("document.querySelector('#rd-primary .rd-bots-row').getAttribute('aria-expanded')"), 'false', 'the Bots row says its popup is closed');
+    // A second click on the row toggles it: open, then closed.
+    await clickBotsRow(); await waitFor(popupOpen);
+    await clickBotsRow(); await waitFor("!document.querySelector('#rd-bots-popout')");
+    // Keep open off: opening a page closes it.
+    await clickBotsRow(); await waitFor(popupOpen);
+    await js("document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'botsHome' } })); true");
+    await waitFor("!document.querySelector('#rd-bots-popout')");
+    // Keep open on: it stays through a navigation, and the choice is remembered for the next opening.
+    await clickBotsRow(); await waitFor(popupOpen);
+    await js("document.querySelector('#rd-bots-popout .rd-history-keep').click(); true");
+    assert.equal(await js("localStorage.getItem('kairos:bots-popout-keep-open')"), 'true', 'Keep open is saved on this device');
+    await js("document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'botsHome' } })); true");
+    await delay(500);
+    assert.equal(await js(popupOpen), true, 'Keep open keeps the popup through a navigation');
+    await js("document.querySelector('#rd-bots-popout .rd-history-icon').click(); true");
+    await waitFor("!document.querySelector('#rd-bots-popout')");
+    await clickBotsRow(); await waitFor(popupOpen);
+    assert.equal(await js("document.querySelector('#rd-bots-popout .rd-history-keep').getAttribute('aria-pressed')"), 'true', 'Keep open is still on when the popup opens again');
+    await js("document.querySelector('#rd-bots-popout .rd-history-keep').click(); true");
+    await js(shell.pickApp('kairos'));
+    await waitFor("document.documentElement.dataset.appMode === 'kairos' && !document.querySelector('#rd-bots-popout')");
+
     const goto = async query => { await quiet(); await win.loadURL(base + '/' + query); await waitFor("!!document.querySelector('#sidebar')"); };
     await js("localStorage.setItem('kairos:app-mode', 'kairos'); true");
     await goto(`?agent=${botId}&chat=${alpha}`);

@@ -40,10 +40,22 @@ export function openBotsPopout({ opener = document.activeElement } = {}) {
   const body = el('div', { class: 'rd-bots-popout-body' });
   const panel = el('aside', { id: 'rd-bots-popout', class: 'rd-history rd-bots-popout', role: 'dialog', 'aria-labelledby': 'rd-bots-popout-title' }, [
     el('header', { class: 'rd-history-head' }, [title, keep, closeBtn]), body]);
-  document.body.append(panel);
+  // Right after the sidebar in the page, so Tab goes from the sidebar into the popup, then on to the page (2026-11-24).
+  const sidebar = document.getElementById('sidebar');
+  if (sidebar) sidebar.after(panel); else document.body.append(panel);
   const unmountRail = mountBotsRail(body, { popout: true });
   void panel.offsetWidth;
   panel.classList.add('is-on');
+  // Focus moves into the popup, as Chats' does (its search field). The rail is hidden until its stylesheets load,
+  // so try again for a few frames until the field can take focus.
+  let tries = 0;
+  const focusIn = () => {
+    if (disposed) return;
+    panel.querySelector('.bots-rail-search')?.focus({ preventScroll: true });
+    if (panel.contains(document.activeElement) || ++tries > 30) return;
+    requestAnimationFrame(focusIn);
+  };
+  focusIn();
 
   // Any navigation (a bot, a conversation, Automations, the team map) closes it unless Keep open is on.
   const onNavigate = () => { if (!keepOpen) close(false); };
@@ -81,7 +93,7 @@ export function openBotsPopout({ opener = document.activeElement } = {}) {
     disposed = true; current = null;
     panel.removeAttribute('id'); panel.inert = true; panel.classList.remove('is-on');
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) { unmountRail(); panel.remove(); }
-    else setTimeout(() => { unmountRail(); panel.remove(); }, motionMs('--rd-dur-fade', 200)); // the panel is gone once its fade ends (redesign-sidebar.css .rd-history)
+    else setTimeout(() => { unmountRail(); panel.remove(); }, motionMs('--rd-dur-fade', 200) + 40); // gone once its fade (redesign-sidebar.css .rd-history) has ended, with slack
     document.removeEventListener('pointerdown', outside, true);
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('jarvis:navigate', onNavigate);
@@ -91,7 +103,9 @@ export function openBotsPopout({ opener = document.activeElement } = {}) {
     if (!document.getElementById('rd-history')) document.documentElement.classList.remove('rd-history-docked');
     const bots = botsRow();
     bots?.setAttribute('aria-expanded', 'false'); bots?.classList.remove('is-open');
-    if (restore && opener?.isConnected) opener.focus({ preventScroll: true });
+    // The sidebar is rebuilt when Bots opens, so the saved opener may be gone: fall back to the current Bots row.
+    const back = opener?.isConnected ? opener : bots;
+    if (restore) back?.focus({ preventScroll: true });
   }
   current = { close };
 }
