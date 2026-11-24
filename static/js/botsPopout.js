@@ -7,6 +7,7 @@ import { el } from './api.js';
 import { ICONS } from './icons.js';
 import { mountBotsRail } from './botsRail.js';
 import { closeChatHistory } from './chatHistoryPopout.js';
+import { motionMs } from './motionTokens.js';
 
 const KEEP_KEY = 'kairos:bots-popout-keep-open';
 let current = null;
@@ -80,7 +81,7 @@ export function openBotsPopout({ opener = document.activeElement } = {}) {
     disposed = true; current = null;
     panel.removeAttribute('id'); panel.inert = true; panel.classList.remove('is-on');
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) { unmountRail(); panel.remove(); }
-    else setTimeout(() => { unmountRail(); panel.remove(); }, 260);
+    else setTimeout(() => { unmountRail(); panel.remove(); }, motionMs('--rd-dur-fade', 200)); // the panel is gone once its fade ends (redesign-sidebar.css .rd-history)
     document.removeEventListener('pointerdown', outside, true);
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('jarvis:navigate', onNavigate);

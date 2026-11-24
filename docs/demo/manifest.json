@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "946a1ac0b91362a170cfe51e35e5a78658fe44cde289669180f6b050267cce00",
+  "app.js": "d0d5820317ae0500aa205550686cbfb06a50a1deeda42ae61104049e1ca78902",
   "fixtures.js": "2e2d90c5810b9cf8979a7c14f129c48f1acd61cf53ad0183a9dedd9d0eacbd61",
   "index.html": "6a417885b336759af88629db890f03f272e6ee620353a7e036482934e5415811",
   "shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
@@ -1364,7 +1364,7 @@
   "static/js/botsPlaceChooser.js": "24d6f2669d73d8464703b32f33a8c653f74fdf5ccccf82c9e7d68eac9af6c899",
   "static/js/botsPlanMeters.js": "c0a2933d04584a7c00ef0aee70fd9a29bc5aeaa9e205b435441b9c312edda1f1",
   "static/js/botsPoint.js": "4cc1e97a671a87f19a50c32b2f68083bfa061aab6f312aafb6ad34b6231348a3",
-  "static/js/botsPopout.js": "31ce5c56189464a8f7901b083e4f0d625cf928041a05538aff8173e38e42d130",
+  "static/js/botsPopout.js": "58f16c6c815c790819c4bedda9e85c8918f668636f4658f14c566aed90401e2c",
   "static/js/botsPrefs.js": "fa9197534de49d8c8c9d8674257abfc4bf46c7b69b3861a42746e3a91c94566b",
   "static/js/botsProfileDiff.js": "e999f7e9d609b4c6ee114b1e188d78a33c4049930efd6e8692a6baf207ae9ad5",
   "static/js/botsQuotaCard.js": "2adb736636b64113050b5a15441ab37c41fc6883ee5de9ebc714ddec7042891c",
