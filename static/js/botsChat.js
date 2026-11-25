@@ -98,20 +98,22 @@ export async function mountBotsChat(host, options) {
   toolbar.prepend(limitHost);
   const control = new AbortController();
   offs.push(() => control.abort());
-  const mountPiece = async (path, host, extra = {}) => {
-    const module = await import(path);
+  // Each piece is named by a literal import, so the website demo's bundle can include it (2026-11-25: a path held in a
+  // variable left the piece out of docs/demo and it never loaded there).
+  const mountPiece = async (load, host, extra = {}) => {
+    const module = await load();
     if (disposed) return;
     const piece = await module.mount(host, { agentId: agent.id, threadId: sid, signal: control.signal, ...extra });
     const end = () => (piece?.dispose || piece?.destroy)?.call(piece);  // pieces return {dispose} or {destroy}
     if (disposed) end(); else offs.push(end);
   };
-  mountPiece('./botsApprovalCards.js', cardTranscript, { slot: 'transcript' }).catch(error => console.warn('Bots cards could not load', error));
+  mountPiece(() => import('./botsApprovalCards.js'), cardTranscript, { slot: 'transcript' }).catch(error => console.warn('Bots cards could not load', error));
   // A question or approval sits in the conversation, under the message that asked (2026-11-02); the composer stays,
   // with one line that leads back to it.
   const waitingLine = h('button', { type: 'button', class: 'bots-waiting-line', hidden: true,
     onclick: () => cardComposer.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }, [icon('hand', { size: 15 }), h('span', { text: `${agent.name} is waiting on your answer` })]);
   root.insertBefore(waitingLine, composerHost);
-  mountPiece('./botsApprovalCards.js', cardComposer, { slot: 'composer', onPending: waiting => {
+  mountPiece(() => import('./botsApprovalCards.js'), cardComposer, { slot: 'composer', onPending: waiting => {
     const was = !waitingLine.hidden; waitingLine.hidden = !waiting;
     // The card can report before the transcript below is made; then it is the first thing on screen anyway.
     let following = true; try { following = transcript.isFollowing(); } catch { /* not mounted yet */ }
@@ -121,11 +123,11 @@ export async function mountBotsChat(host, options) {
   // pick only reloads the conversation; "Something else" puts "/setup " in the composer to finish by hand.
   const setupHost = h('div', { class: 'bots-setup-host' });
   root.insertBefore(setupHost, goalHost);
-  mountPiece('./botsSetupCard.js', setupHost, { onPick: async (text, info = {}) => {
+  mountPiece(() => import('./botsSetupCard.js'), setupHost, { onPick: async (text, info = {}) => {
     if (info.other) { composer?.insert('/setup '); composer?.focus(); return; }
     await Promise.all([refreshLatest({ keepPosition: false }), refreshState()]).catch(() => {});
   } }).catch(error => console.warn('Bots setup card could not load', error));
-  mountPiece('./botsLimitReset.js', limitHost, { stoppedByLimit: () => /limit|quota|usage/i.test(chatStream.getInFlight(sid)?.error || '') }).catch(error => console.warn('Bots limits could not load', error));
+  mountPiece(() => import('./botsLimitReset.js'), limitHost, { stoppedByLimit: () => /limit|quota|usage/i.test(chatStream.getInFlight(sid)?.error || '') }).catch(error => console.warn('Bots limits could not load', error));
   let skillCommands = [];
   loadSkillCommands(agent.id, path => api(path, { toast: false })).then(commands => { skillCommands = commands; }).catch(error => console.warn('Bots skill commands could not load', error));
 
