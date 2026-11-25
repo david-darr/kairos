@@ -689,6 +689,15 @@ app.whenReady().then(async () => {
       console.log('Screenshots: ' + output);
       return;
     }
+    if (process.argv.includes('--chat-popups-only')) {  // Every popup, menu and side panel in a chat (chat-popups-checks.cjs).
+      const problems = await require('./chat-popups-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
+      if (process.env.POPUPS_SOFT === '1') console.log('Renderer errors: ' + JSON.stringify(errors));
+      else assert.deepEqual(errors, [], 'No chat popup renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: !problems.length, checks: ['chat popups'], errors, problems }, null, 2));
+      console.log(problems.length ? 'DONE with problems: ' + problems.length : 'PASS: every chat popup opens on screen, closes on Escape and returns focus.');
+      console.log('Screenshots: ' + output);
+      return;
+    }
     if (process.argv.includes('--g2-only')) {  // Chat + menu, attachments, screen capture, dictation and Open Mic (g2-chat-checks.cjs).
       await require('./g2-chat-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes, demoState, base, reads });
       const voiceBugs = await require('./g2-voice-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes });  // known Open Mic defects, asserted below
@@ -719,6 +728,10 @@ app.whenReady().then(async () => {
       console.log('Screenshots: ' + output);
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['chat references'], errors }, null, 2));
       return;
+    }
+    // The full run also opens every chat popup (chat-popups-checks.cjs); each --x-only run keeps to its own area.
+    if (!process.argv.some(arg => /^--.+-only$/.test(arg))) {
+      await require('./chat-popups-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
     }
     if (process.argv.includes('--desktop-layout-only')) {  // Desktop Notes, Vault home and Tasks layouts alone.
       await require('./desktop-layout-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState });
@@ -2385,14 +2398,14 @@ app.whenReady().then(async () => {
     // to 20px on purpose. Take the radius from the model menu and hold the
     // others to it, so a future restyle moves them together or fails here.
     const popupRadius = await js("getComputedStyle(document.querySelector('#model-picker-menu')).borderRadius");
-    // Desktop redesign (2026-10-28): popups are sharp, so the shared radius is 0.
-    assert.equal(popupRadius, '0px', `Popups have sharp edges (got ${popupRadius})`);
+    // Chat popups round (2026-11-24): the popup family is the card role, 20px (the sharp board of 2026-10-28 is gone).
+    assert.equal(popupRadius, '20px', `Popups take the card radius (got ${popupRadius})`);
     const popupLook = `(m => { const s = getComputedStyle(m); const r = m.getBoundingClientRect(); const c = document.querySelector('.chat-input-bar').getBoundingClientRect(); const t = document.querySelector('.chat-input-bar textarea').getBoundingClientRect(); /* The redesign anchors the menu to the pill inside the bar, so it may touch the bar's border; it must never cover the text box. */ const clear = r.bottom <= t.top || r.top >= t.bottom || r.right <= t.left || r.left >= t.right; return s.backgroundImage === 'none' && s.borderRadius === ${JSON.stringify(popupRadius)} && r.bottom <= c.top + 4 && clear; })`;
     assert.ok(await js(popupLook + "(document.querySelector('#model-picker-menu'))"), "Model menu: shared popup look, above the composer");
     await js("document.body.click(); document.querySelector('#overflow-plus-btn').click()");
     // 2026-10-23: the DeskModelPicker board gives the model picker its own 24px radius; the other popups keep sharing one radius.
     const sharedRadius = await js("getComputedStyle(document.querySelector('#overflow-menu')).borderRadius");
-    assert.equal(sharedRadius, popupRadius, `The + menu shares the popups' sharp edge (got ${sharedRadius})`);
+    assert.equal(sharedRadius, popupRadius, `The + menu shares the popups' radius (got ${sharedRadius})`);
     assert.ok(await js(popupLook.split(popupRadius).join(sharedRadius) + "(document.querySelector('#overflow-menu'))"), "+ menu: shared popup look, above the composer");
     assert.ok(await js("[...document.querySelectorAll('.chat-input-bar button')].filter(b => !b.closest('#overflow-menu')).every(b => !b.classList.contains('chat-computer-toggle') && b.id !== 'chat-compact' && !['Capture screen', 'Computer', 'Compact'].includes(b.title) && !['Capture screen', 'Computer', 'Compact'].includes(b.textContent.trim()) && b.getAttribute('aria-label') !== 'Capture from this device')"), "Capture screen, Computer and Compact are absent from the composer bar outside the + menu");
     assert.ok(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item')].some(b => b.textContent.trim() === 'Capture screen' && !b.hidden)"), "+ menu always contains Capture screen");

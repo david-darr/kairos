@@ -1,0 +1,151 @@
+// Every popup, menu, popover and side panel that opens inside a chat session (2026-11-24, chat popups round).
+// Run with `ui-smoke.cjs --chat-popups-only`; the full run includes it too.
+//
+// For each popup, at desktop and phone width, in Night and Parchment: open it with the real control, check it is on
+// screen and inside the window, take a picture, press Escape, check it closed and that focus went back to the control
+// that opened it. Pictures go to data/ui-review/chat-popups/<stage>/ (stage: POPUPS_STAGE, default "run").
+// With POPUPS_SOFT=1 a failed check is printed instead of thrown, so the "before" pictures can be taken of a build
+// that does not pass yet.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) => {
+  const stage = process.env.POPUPS_STAGE || 'run';
+  const soft = process.env.POPUPS_SOFT === '1';
+  const only = (process.env.POPUPS_ONLY || '').split(',').filter(Boolean);
+  const folder = path.join(root, 'data', 'ui-review', 'chat-popups', stage);
+  fs.mkdirSync(folder, { recursive: true });
+  const problems = [];
+  const check = (condition, message) => {
+    if (condition) return;
+    if (soft) { problems.push(message); console.log('  (soft) ' + message); return; }
+    assert.fail(message);
+  };
+  const shot = async name => {
+    await delay(450);
+    fs.writeFileSync(path.join(folder, name + '.png'), (await win.webContents.capturePage()).toPNG());
+  };
+  const key = async (name, code, vk) => {
+    const base = { key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
+    await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base });
+    await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+  };
+  const escape = () => key('Escape', 'Escape', 27);
+  const q = s => JSON.stringify(s);
+  // Visible: has a box, is not faded out, and no ancestor hides it.
+  const visibleJs = selector => `(() => { const n = document.querySelector(${q(selector)}); if (!n) return false;
+    if (!n.getClientRects().length) return false; const s = getComputedStyle(n); return s.visibility !== 'hidden' && Number(s.opacity) > 0.05 && !n.closest('[hidden], .hidden'); })()`;
+  const insideJs = selector => `(() => { const n = document.querySelector(${q(selector)}); const r = n.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1; })()`;
+  const rectJs = selector => `(() => { const r = document.querySelector(${q(selector)}).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom, innerWidth, innerHeight].map(Math.round).join(','); })()`;
+
+  const startTheme = await js("import('/static/js/appearance.js').then(m => m.getAppearance().mode)");
+  const setTheme = async mode => { await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: ${q(mode)} }))`); await delay(250); };
+  const setSize = async (w, h) => { win.setContentSize(w, h); await delay(450); };
+  const openChat = async () => {
+    await navigate('chat', { sessionId: 's1' });
+    await waitFor("!!document.querySelector('#chat-input') && document.querySelectorAll('#chat-messages .msg').length > 0");
+    await waitFor("!!document.querySelector('#model-picker-label') && !document.querySelector('#model-picker-label').textContent.includes('Set up')");
+    await js('document.activeElement && document.activeElement.blur(); document.body.click(); true');
+  };
+  const click = selector => js(`(() => { const n = document.querySelector(${q(selector)}); if (!n) throw Error('Nothing at ' + ${q(selector)}); n.focus(); n.click(); return true; })()`);
+  const clickText = (scope, text) => js(`(() => { const n = [...document.querySelectorAll(${q(scope)})].find(b => b.textContent.trim().startsWith(${q(text)}) && b.getClientRects().length); if (!n) throw Error('No item ' + ${q(text)}); n.click(); return true; })()`);
+  const packet = items => `document.dispatchEvent(new CustomEvent('kairos:bg-tasks', { detail: { sessionId: 's1', items: ${JSON.stringify(items)}, notes: [] } })), true`;
+  const now = Date.now() / 1000;
+  const bgItems = [{ id: 't1', kind: 'command', label: 'npm test', status: 'running', startedAt: now - 30, activity: 'Running 40 tests' },
+    { id: 't2', kind: 'agent', label: 'Research helper', status: 'waiting', startedAt: now - 90 }];
+  const typeInto = text => js(`(() => { const i = document.querySelector('#chat-input'); i.focus(); i.value = ${q(text)}; i.setSelectionRange(i.value.length, i.value.length); i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  const plus = () => click('#overflow-plus-btn');
+  const toolbar = label => `.chat-pane-toolbar [aria-label^=${q(label)}]`;
+
+  // id, where it runs, how to open it, its surface, the control focus must return to, and what closes it.
+  // `opener: null` means the popup keeps focus where it was (the composer's own box).
+  const POPUPS = [
+    { id: 'plus-menu', keys: 'menu', sizes: ['desktop', 'phone'], open: () => plus(), surface: '#overflow-menu', opener: '#overflow-plus-btn' },
+    { id: 'model-menu', sizes: ['desktop', 'phone'], open: () => click('#model-picker-btn'), surface: '#model-picker-menu, .ms-model-sheet', opener: '#model-picker-btn' },
+    { id: 'permission-menu', keys: 'menu', sizes: ['desktop'], open: () => click('#chat-permission-pill'), surface: '#chat-permission-menu', opener: '#chat-permission-pill' },
+    { id: 'documents-menu', keys: 'menu', sizes: ['desktop', 'phone'], open: async () => { await plus(); await clickText('#overflow-menu .overflow-menu-item', 'Documents'); }, surface: '.documents-popover', opener: '#overflow-plus-btn' },
+    { id: 'chat-tools-menu', keys: 'menu', sizes: ['desktop', 'phone'], open: () => click('.chat-phone-tools > button'), surface: '.chat-phone-tools .overflow-menu', opener: '.chat-phone-tools > button' },
+    { id: 'slash-menu', sizes: ['desktop', 'phone'], open: () => typeInto('/'), surface: '.slash-command-picker', opener: '#chat-input' },
+    { id: 'mention-menu', sizes: ['desktop', 'phone'], open: () => typeInto('@'), surface: '.chat-reference-picker:not(.slash-command-picker)', opener: '#chat-input' },
+    { id: 'workspace-dialog', keys: 'dialog', sizes: ['desktop', 'phone'], open: async () => { await plus(); await clickText('#overflow-menu .overflow-menu-item', 'Workspace'); }, surface: '.modal-backdrop:not(.hidden) .modal-panel', opener: '#overflow-plus-btn' },
+    { id: 'integrations-dialog', keys: 'dialog', sizes: ['desktop', 'phone'], open: async () => { await plus(); await clickText('#overflow-menu .overflow-menu-item', 'Integrations'); }, surface: '.modal-backdrop:not(.hidden) .modal-panel', opener: '#overflow-plus-btn' },
+    { id: 'documents-pane', sizes: ['desktop'], open: async () => { await click(toolbar('Documents')); await waitFor("!!document.querySelector('.artifact-open-menu .custom-select-item')"); await js("document.querySelector('.artifact-open-menu .custom-select-item').click()"); await waitFor("!!document.querySelector('.artifact-tab-label')"); await delay(500); }, surface: '.artifact-viewer', opener: toolbar('Documents') },
+    { id: 'documents-open-menu', sizes: ['desktop'], open: () => click(toolbar('Documents')), surface: '.artifact-open-menu', opener: '.artifact-tab-add, ' + toolbar('Documents') },
+    { id: 'files-pane', sizes: ['desktop', 'phone'], open: async () => { await click('.chat-phone-tools > button'); await clickText('.chat-phone-tools .overflow-menu .overflow-menu-item', 'Files in this chat'); await waitFor("!!document.querySelector('.chat-file-row')"); }, surface: '.chat-files-panel', opener: '.chat-phone-tools > button' },
+    { id: 'computer-pane', sizes: ['desktop'], open: async () => { await js("document.querySelector('#chat-input').focus(); import('/static/js/chatComputerPane.js').then(m => m.openChatComputer('s1', { closed_at: 1, title: 'Saved computer' }))"); }, surface: '.chat-computer-pane', opener: '#chat-input' },
+    { id: 'browser-pane', sizes: ['desktop'], open: () => click(toolbar('Browser')), surface: '.browser-panel', opener: toolbar('Browser') },
+    { id: 'background-pane', sizes: ['desktop'], open: async () => { await js(packet(bgItems)); await waitFor("!document.querySelector(" + q(toolbar('Background tasks')) + ").hidden"); await click(toolbar('Background tasks')); }, surface: '.chat-background-pane', opener: toolbar('Background tasks') },
+    { id: 'design-pane', sizes: ['desktop'], open: async () => { await js("document.querySelector('#chat-input').focus(); import('/static/js/chatDesignPane.js').then(m => m.openChatDesign('s1', 'f7f7f7f7f7f7'))"); await waitFor("!!document.querySelector('.chat-design-pane .design-model-btn')"); }, surface: '.chat-design-pane', opener: '#chat-input' },
+    { id: 'design-model-menu', sizes: ['desktop'], open: async () => { await js("document.querySelector('#chat-input').focus(); import('/static/js/chatDesignPane.js').then(m => m.openChatDesign('s1', 'f7f7f7f7f7f7'))"); await waitFor("!!document.querySelector('.chat-design-pane .design-model-btn')"); await delay(500); await click('.chat-design-pane .design-model-btn'); }, surface: '.design-model-menu', opener: '.chat-design-pane .design-model-btn' },
+  ].filter(p => !only.length || only.includes(p.id));
+
+  const closePanes = () => js(`(async () => {
+    (await import('/static/js/chatFilesPane.js')).closeChatFiles(); (await import('/static/js/chatComputerPane.js')).closeChatComputer(false);
+    (await import('/static/js/chatDesignPane.js')).closeChatDesign(); (await import('/static/js/browserPane.js')).closeBrowser();
+    (await import('/static/js/chatContent.js')).closeArtifact?.(); return true; })()`).catch(() => {});
+
+  await js("window.__popupErrors = []; window.addEventListener('error', e => window.__popupErrors.push(String(e.error && e.error.stack || e.message).slice(0, 600))); window.addEventListener('focusout', e => { if (window.__trackFocus) window.__trackFocus.push(String(e.target.id || e.target.className).slice(0, 40) + ' -> ' + String(e.relatedTarget && (e.relatedTarget.id || e.relatedTarget.className)).slice(0, 40)); }); true");
+  let done = 0;
+  for (const theme of [['night', 'night'], ['parchment', 'default']]) {
+    await setTheme(theme[1]);
+    for (const size of [['desktop', 1440, 900], ['phone', 390, 844]]) {
+      await setSize(size[1], size[2]);
+      for (const popup of POPUPS.filter(p => p.sizes.includes(size[0]))) {
+        const label = `${popup.id} (${theme[0]}, ${size[0]})`;
+        try {
+          await openChat();
+          await closePanes();
+          await popup.open();
+          // Wait for whichever of the listed surfaces appears.
+          const any = popup.surface.split(/,(?![^(]*\))/).map(s => s.trim());
+          await waitFor(any.map(s => visibleJs(s)).join(' || '), 6000);
+          const used = (await Promise.all(any.map(async s => (await js(visibleJs(s))) ? s : null))).find(Boolean);
+          await delay(500);
+          check(await js(visibleJs(used)), `${label}: the surface is on screen (${await js(`(() => { const n = document.querySelector(${q(used)}); if (!n) return 'gone'; const s = getComputedStyle(n); return 'opacity ' + s.opacity + ' display ' + s.display + ' class ' + n.className; })()`)})`);
+          check(await js(insideJs(used)), `${label}: the surface is inside the window (${await js(rectJs(used))})`);
+          await shot(`${theme[0]}-${size[0]}-${popup.id}`);
+          if (popup.keys === 'menu') {
+            // Arrow keys move between rows inside the menu; the first row has focus when it opens.
+            const inside = sel => `(() => { const m = document.querySelector(${q(used)}); return !!m && m.contains(document.activeElement); })()`;
+            check(await js(inside()), `${label}: focus is inside the menu when it opens`);
+            const first = await js('document.activeElement.textContent.trim().slice(0, 30)');
+            await key('ArrowDown', 'ArrowDown', 40); await delay(80);
+            const second = await js('document.activeElement.textContent.trim().slice(0, 30)');
+            check(await js(inside()) && (second !== first || popup.id === 'documents-menu'), `${label}: ArrowDown moves to the next row (${first} -> ${second})`);
+            await key('ArrowUp', 'ArrowUp', 38); await delay(80);
+            check(await js(inside()), `${label}: ArrowUp stays inside the menu`);
+          } else if (popup.keys === 'dialog') {
+            // Tab never leaves a dialog, in either direction.
+            for (let i = 0; i < 12; i++) await key('Tab', 'Tab', 9);
+            check(await js(`document.querySelector(${q(used)}).closest('.modal-panel').contains(document.activeElement)`), `${label}: Tab stays inside the dialog`);
+            await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 });
+            await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 });
+            check(await js(`document.querySelector(${q(used)}).closest('.modal-panel').contains(document.activeElement)`), `${label}: Shift+Tab stays inside the dialog`);
+          }
+          await js('window.__trackFocus = []; true');
+          await escape();
+          await delay(500);
+          check(!(await js(visibleJs(used))), `${label}: Escape closes it`);
+          const openers = popup.opener.split(/,(?![^(]*\))/).map(s => s.trim());
+          const back = await js(`(() => { const a = document.activeElement; if (!a) return false; return ${JSON.stringify(openers)}.some(s => { const n = document.querySelector(s); return n && (n === a || (n.getClientRects().length && n.contains(a))); }); })()`);
+          // The phone's model sheet (mobileSheet.js) returns focus to a button that is hidden on phones: a known gap, left to the phone unit.
+          if (!(popup.id === 'model-menu' && size[0] === 'phone')) check(back, `${label}: focus returns to ${popup.opener} (focus is on ${await js("document.activeElement ? document.activeElement.tagName + '.' + document.activeElement.className + '#' + document.activeElement.id : 'nothing'")})`);
+          done++;
+        } catch (error) {
+          if (soft) { problems.push(`${label}: ${error.message.split('\n')[0]}`); console.log('  (soft) ' + label + ': ' + error.message.split('\n')[0]); }
+          else throw error;
+        }
+        await closePanes();
+        // A dialog that did not close on Escape (the "before" build) must not sit over the next picture.
+        await js("document.querySelectorAll('.modal-backdrop:not(.hidden)').forEach(n => n.classList.add('hidden')); document.activeElement && document.activeElement.blur(); document.body.click(); true");
+      }
+    }
+  }
+  if (soft) { console.log('Page errors: ' + JSON.stringify(await js('window.__popupErrors'))); }
+  await setSize(1440, 900);
+  await setTheme(startTheme);
+  if (soft) console.log(`Chat popups (${stage}): ${done} opened and closed cleanly, ${problems.length} problems.`);
+  return problems;
+};

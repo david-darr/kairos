@@ -8,7 +8,7 @@ export function closeConversationMenu() { activeMenu?.(); }
 // Body-mounted so the scrollable history cannot clip the menu.
 export function showConversationMenu({ row, session, x, y, actions, open }) {
   closeConversationMenu();
-  const menu = el('div', { class: 'rd-conversation-menu rd-menu-in', role: 'menu', 'aria-label': 'Conversation actions' });
+  const menu = el('div', { class: 'rd-conversation-menu rd-menu', 'data-opens': 'below', role: 'menu', 'aria-label': 'Conversation actions' });
   const items = open ? [
     { label: 'Open', icon: '\u2192', run: open },
     ...(typeof window.jarvis?.openChatWindow === 'function' ? [{ label: 'Open in new window', icon: '\u2197', run: () => window.jarvis.openChatWindow(session.id) }] : []),
@@ -27,9 +27,9 @@ export function showConversationMenu({ row, session, x, y, actions, open }) {
   const outside = event => { if (!menu.contains(event.target)) close(); };
   const dismiss = () => close();
   const buttons = items.map(action => el('button', {
-    type: 'button', role: 'menuitem', tabindex: '-1', class: `rd-conversation-menu-item${action.danger ? ' danger' : ''}`,
+    type: 'button', role: 'menuitem', tabindex: '-1', class: `rd-menu-row rd-conversation-menu-item${action.danger ? ' danger' : ''}`,
     onclick: event => { event.stopPropagation(); close(); action.run(); },
-  }, [el('span', { class: 'rd-conversation-menu-icon', text: action.icon, 'aria-hidden': 'true' }), el('span', { text: action.label })]));
+  }, [el('span', { class: 'rd-menu-glyph rd-conversation-menu-icon', text: action.icon, 'aria-hidden': 'true' }), el('span', { text: action.label })]));
   const keydown = event => {
     const index = buttons.indexOf(document.activeElement);
     if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {

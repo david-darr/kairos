@@ -45,8 +45,8 @@ const esm = file => import('data:text/javascript;base64,' + Buffer.from(fs.readF
   const window = { innerWidth: 1440, addEventListener: (type, fn) => events.set(type, fn), removeEventListener: type => events.delete(type) };
   const document = { dispatchEvent() {}, addEventListener: (type, fn) => documentEvents.set(type, fn), removeEventListener: type => documentEvents.delete(type) };
   const stackCode = fs.readFileSync(path.join(__dirname, '../static/js/chatPaneStack.js'), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/\bexport /g, '');
-  const stack = new Function('el', 'createPaneState', 'holdReadingPositions', 'window', 'document', 'localStorage', 'CustomEvent', stackCode + '\nreturn { mountStackedPane, paneIsOpen, setPaneUser, paneStorageKey, desktopPanes };')(
-    (tag, attrs) => new Element(attrs), createPaneState, () => {}, window, document, storage, class { constructor(type, options = {}) { this.type = type; this.detail = options.detail; } });
+  const stack = new Function('el', 'createPaneState', 'holdReadingPositions', 'openerNow', 'restoreFocus', 'window', 'document', 'localStorage', 'CustomEvent', stackCode + '\nreturn { mountStackedPane, paneIsOpen, setPaneUser, paneStorageKey, desktopPanes };')(
+    (tag, attrs) => new Element(attrs), createPaneState, () => {}, () => null, () => false, window, document, storage, class { constructor(type, options = {}) { this.type = type; this.detail = options.detail; } });
   stack.setPaneUser('a'); assert.equal(stack.paneStorageKey('width'), 'width:a');
   const host = new Element();
   let roots = 0, releases = 0, maximized = false;

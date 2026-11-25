@@ -31,6 +31,7 @@ import { mountChatBackdrop } from '../chatBackdrop.js';
 import { renderAgentHandoff, watchAgentHandoffs } from '../agentHandoff.js';
 import { paneIsOpen } from '../chatPaneStack.js';
 import { fitMenu } from '../menuFit.js';
+import { menuKeys, menuRows, menuRow, openerNow, iconButton, restoreFocus } from '../popupKit.js';
 import { renderUsage } from '../usageMeter.js';
 import { adviceNote, rankAlternatives, switchCostText, switchSuggestion } from '../modelAdvice.js';
 import { mountRedesignChat } from '../redesignChat.js';
@@ -721,7 +722,7 @@ export async function render(container, tabId, options = {}) {
     el("span", { id: "project-picker-label", text: "All Chats" }),
   ]);
   projectPickerBtn.insertAdjacentHTML("beforeend", ICON_CHEVRON);
-  const projectPickerMenu = el("div", { class: "overflow-menu below hidden", id: "project-picker-menu" });
+  const projectPickerMenu = el("div", { class: "overflow-menu rd-menu below hidden", id: "project-picker-menu" });
   projectPickerBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     toggleMenu(projectPickerMenu);
@@ -850,7 +851,7 @@ export async function render(container, tabId, options = {}) {
     el("span", { id: "model-picker-label", text: "Set up a model" }),
   ]);
   modelBtn.insertAdjacentHTML("beforeend", ICON_CHEVRON);
-  const modelMenu = el("div", { class: "model-picker-menu model-picker-unified hidden", id: "model-picker-menu", role: 'dialog', 'aria-label': 'Model for this chat' });
+  const modelMenu = el("div", { class: "model-picker-menu model-picker-unified rd-menu hidden", id: "model-picker-menu", role: 'dialog', 'aria-label': 'Model for this chat' });
   const modelWrap = el("div", { class: "model-picker-wrap" }, [modelBtn, modelMenu]);
   const openModelMenu = (focusFirst = false) => {
     if (mobileModelSheet.open()) return;
@@ -867,20 +868,15 @@ export async function render(container, tabId, options = {}) {
   // Choosing a connection keeps the menu open so its versions can be picked
   // next; a click inside must not reach the document handler that closes menus.
   modelMenu.addEventListener('click', e => e.stopPropagation());
-  modelMenu.addEventListener('keydown', e => {
-    const items = [...modelMenu.querySelectorAll('.model-picker-item, .model-effort-btn, #chat-model-search, .rd-model-search, .model-custom-details > summary')]
-      .filter(node => !node.disabled && node.getClientRects().length);
-    const at = items.indexOf(document.activeElement);
-    if (e.key === 'Escape') { e.preventDefault(); closeMenu(modelMenu); modelBtn.focus(); }
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      if (document.activeElement?.id === 'chat-model-id') return;  // typing a custom ID
-      e.preventDefault();
-      const step = e.key === 'ArrowDown' ? 1 : -1;
-      items[(at + step + items.length) % items.length]?.focus();
-    } else if (e.key === 'Home' || e.key === 'End') {
-      if (document.activeElement?.tagName === 'INPUT') return;
-      e.preventDefault(); (e.key === 'Home' ? items[0] : items[items.length - 1])?.focus();
-    }
+  // Arrows, Home, End, Escape and Tab: the popup family's keyboard (popupKit.js). The model menu's stops are its rows, the reasoning
+  // buttons, the search box and the "More options" summary; typing a custom model ID keeps its arrow keys.
+  menuKeys(modelMenu, { close: () => closeMenu(modelMenu), opener: () => modelMenu._opener?.isConnected ? modelMenu._opener : modelBtn, typing: '#chat-model-id, textarea',
+    rows: menu => [...menu.querySelectorAll('.model-picker-item, .model-effort-btn, #chat-model-search, .rd-model-search, .model-custom-details > summary')].filter(node => !node.disabled && node.getClientRects().length) });
+
+  // The picker rebuilds its rows when its catalogs arrive; a row that had focus is replaced, so focus goes back to the first row (or the checked one).
+  modelMenu.addEventListener('kairos:model-menu-updated', () => {
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (lost && !modelMenu.classList.contains('hidden')) focusFirstRow(modelMenu);
   });
 
   const inputTop = el("div", { class: "chat-input-top" }, [input]);
@@ -891,8 +887,12 @@ export async function render(container, tabId, options = {}) {
   // -- composer: bottom row (overflow "+" menu, workspace pill, send) --
   const overflowBtn = el("button", { type: "button", class: "input-icon-btn", id: "overflow-plus-btn", title: "More", 'aria-label': 'Composer options', 'aria-controls': 'overflow-menu', 'aria-expanded': 'false' });
   overflowBtn.insertAdjacentHTML("beforeend", ICON_PLUS);
-  const overflowMenu = el("div", { class: "overflow-menu hidden", id: "overflow-menu" });
+  const overflowMenu = el("div", { class: "overflow-menu rd-menu hidden", id: "overflow-menu" });
   overflowBtn.addEventListener("click", (e) => { e.stopPropagation(); toggleMenu(overflowMenu); });
+  // Every composer menu: Arrow keys step through its rows, Escape closes it and gives focus back to the button that opened it.
+  const keyed = (menu, fallback) => menuKeys(menu, { close: () => closeMenu(menu), opener: () => menu._opener?.isConnected ? menu._opener : fallback });
+  const arrowOpens = (button, menu) => button.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !button.disabled && menu.classList.contains('hidden')) { e.preventDefault(); toggleMenu(menu); } });
+  keyed(overflowMenu, overflowBtn); arrowOpens(overflowBtn, overflowMenu);
 
   const fileInput = el("input", { type: "file", multiple: true, style: "display:none;" });
   fileInput.addEventListener("change", () => handleFilePicked(fileInput, attachStrip));
@@ -905,7 +905,7 @@ export async function render(container, tabId, options = {}) {
   const captureItem = menuItem(ICON_CAPTURE, "Capture screen", () => { closeMenu(overflowMenu); captureScreenshot(attachStrip); });
   captureItem.title = "Capture screen";
   captureItem.setAttribute("aria-label", "Capture from this device");
-  const docItem = menuItem(ICON_DOC, "Documents", () => { closeMenu(overflowMenu); openDocumentsMenu(docItem); });
+  const docItem = menuItem(ICON_DOC, "Documents", () => { closeMenu(overflowMenu); openDocumentsMenu(overflowBtn); });
   const workspaceItem = menuItem(ICON_WORKSPACE, "Workspace", () => { closeMenu(overflowMenu); openWorkspaceModal(); });
   const skillItem = menuItem(ICON_PROMPT, "Use a skill", () => { closeMenu(overflowMenu); chatReferences?.openPicker({ kind: 'skill' }); });
   const integrationsItem = menuItem(ICON_PLUG, "Integrations", () => { closeMenu(overflowMenu); openIntegrationsModal(); });
@@ -955,7 +955,7 @@ export async function render(container, tabId, options = {}) {
   const phoneToolsBtn = el('button', { type: 'button', class: 'input-icon-btn',
     'aria-label': 'Chat tools', 'aria-expanded': 'false' });
   phoneToolsBtn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>';
-  const phoneToolsMenu = el('div', { class: 'overflow-menu below hidden' });
+  const phoneToolsMenu = el('div', { class: 'overflow-menu rd-menu below hidden', role: 'menu', 'aria-label': 'Chat tools' });
   const phoneSummary = menuItem(ICONS.chats, 'Chat summary', () => {
     closeMenu(phoneToolsMenu); main.querySelector('.chat-summary-trigger')?.click();
   });
@@ -969,6 +969,7 @@ export async function render(container, tabId, options = {}) {
     menuItem(ICON_DOC, 'Generated documents', () => { closeMenu(phoneToolsMenu); showArtifactPane(phoneToolsBtn); }),
     phoneSummary,
   );
+  keyed(phoneToolsMenu, phoneToolsBtn); arrowOpens(phoneToolsBtn, phoneToolsMenu);
   phoneToolsBtn.addEventListener('click', event => {
     event.stopPropagation();
     phoneModel.disabled = modelBtn.disabled;
@@ -1047,18 +1048,22 @@ export async function render(container, tabId, options = {}) {
     el('span', { class: 'chat-permission-pill-name', text: PERMISSION_NAMES.base })]);
   permissionPill.insertAdjacentHTML('afterbegin', '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/></svg>');
   permissionPill.insertAdjacentHTML('beforeend', ICON_CHEVRON);
-  const permissionMenu = el('div', { id: 'chat-permission-menu', class: 'overflow-menu chat-permission-menu hidden', role: 'menu', 'aria-label': 'Permissions' });
+  const permissionMenu = el('div', { id: 'chat-permission-menu', class: 'overflow-menu rd-menu chat-permission-menu hidden', role: 'menu', 'aria-label': 'Permissions' });
+  const SHIELD = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/></svg>';
   for (const [mode, detail] of [['base', 'Uses your current permissions and asks when a tool needs one.'],
     ['auto', 'Approves chat tool requests. Codex and Antigravity also leave their workspace sandbox. Admin only.']]) {
-    permissionMenu.append(el('button', { type: 'button', role: 'menuitemradio', class: 'overflow-menu-item chat-permission-choice', 'data-mode': mode,
-      'aria-checked': String(mode === 'base'), disabled: mode === 'auto',
+    const row = menuRow({ role: 'menuitemradio', className: 'chat-permission-choice', icon: SHIELD, label: PERMISSION_NAMES[mode], hint: detail,
+      checked: mode === 'base', disabled: mode === 'auto',
       onclick: () => {
         closeMenu(permissionMenu); permissionPill.focus();
         if (permissionMode.disabled) return;  // a save is still in flight
         // The pill is disabled while it saves, which drops focus; it comes back when the save ends.
         if (permissionMode.value !== mode) { refocusPill = true; permissionMode.value = mode; permissionMode.dispatchEvent(new Event('change')); }
-      } }, [el('strong', { text: PERMISSION_NAMES[mode] }), el('small', { text: detail })]));
+      } });
+    row.dataset.mode = mode;
+    permissionMenu.append(row);
   }
+  keyed(permissionMenu, permissionPill); arrowOpens(permissionPill, permissionMenu);
   permissionPill.addEventListener('click', event => { event.stopPropagation(); toggleMenu(permissionMenu); });
   permissionMenu.addEventListener('click', event => event.stopPropagation());
   const permissionWrap = el('div', { class: 'overflow-wrapper chat-permission-wrap' }, [permissionPill, permissionMenu]);
@@ -1122,16 +1127,16 @@ export async function render(container, tabId, options = {}) {
   phoneDictation.classList.add('rd-chat-dictation-action'); phoneDictation.hidden = micBtn.hidden;
   composerOptions.append(phoneDictation);
   openMicBtn.append(el('span', { text: 'Open Mic' }));
-  const composerDivider = el('div', { class: 'overflow-menu-divider' });
+  const composerDivider = el('div', { class: 'overflow-menu-divider rd-menu-sep' });
   // Desktop's + menu (desktop redesign): grouped, with dictation in it because
   // the desktop prompt has no mic button of its own.
-  const menuHeading = text => el('div', { class: 'overflow-menu-heading', text });
+  const menuHeading = text => el('div', { class: 'overflow-menu-heading rd-menu-label', text });
   const addHeading = menuHeading('Add'), tabsHeading = menuHeading('From your tabs'), useHeading = menuHeading('Let Kairos use');
   const agentItem = menuItem(ICONS.agents || ICON_PROMPT, 'Mention an agent', () => { closeMenu(overflowMenu); chatReferences?.openPicker({ kind: 'agent' }); });
   const noteItem = menuItem(ICONS.notes || ICON_DOC, 'Vault note', () => { closeMenu(overflowMenu); chatReferences?.openPicker({ kind: 'note' }); });
   const desktopDictation = menuItem(ICON_MIC, 'Dictate', () => { closeMenu(overflowMenu); micBtn.click(); });
   desktopDictation.hidden = micBtn.hidden;
-  const toolsDivider = el('div', { class: 'overflow-menu-divider' });
+  const toolsDivider = el('div', { class: 'overflow-menu-divider rd-menu-sep' });
   inputLeft.replaceChildren(overflowWrap, workspacePill);
   mobileHeader.insertBefore(contextPill, mobileHeader.querySelector('.chat-phone-tools'));
   const inputRight = el("div", { class: "chat-input-right" }, [micBtn, sendBtn]);
@@ -1330,7 +1335,12 @@ export async function render(container, tabId, options = {}) {
   };
   const escapeMenus = (event) => {
     if (event.defaultPrevented || document.activeElement?.closest('dialog[open], [aria-modal="true"]')) return;
-    if (event.key === "Escape") { dismissMenus(); closeSessionsDrawer(true); }
+    if (event.key === "Escape") {
+      // A menu closed with Escape hands focus back to the button that opened it, even when the rows lost focus while it was open.
+      const open = [overflowMenu, modelMenu, projectPickerMenu, phoneToolsMenu, permissionMenu].find(menu => !menu.classList.contains('hidden'));
+      dismissMenus(); closeSessionsDrawer(true);
+      if (open?._opener) restoreFocus(open._opener, open);
+    }
     if (event.key === 'Tab' && !desktopChat.matches && sessionsPanel.classList.contains('open')) {
       const controls = [...sessionsPanel.querySelectorAll('button, input, [tabindex="0"]')].filter(node => node.getClientRects().length && !node.disabled);
       const first = controls[0], last = controls.at(-1);
@@ -1505,7 +1515,7 @@ export async function render(container, tabId, options = {}) {
 }
 
 function menuItem(iconSvg, label, onclick) {
-  const btn = el("button", { type: "button", class: "overflow-menu-item", onclick });
+  const btn = el("button", { type: "button", class: "overflow-menu-item rd-menu-row", onclick });
   btn.insertAdjacentHTML("afterbegin", iconSvg);
   btn.appendChild(el("span", { text: label }));
   return btn;
@@ -1515,6 +1525,8 @@ function toggleMenu(menu, headerAnchor = null) {
   const wasHidden = menu.classList.contains("hidden");
   document.querySelectorAll(".overflow-menu, .model-picker-menu").forEach((m) => m.classList.add("hidden"));
   if (!wasHidden) return;
+  // Remember what opened it: Escape and choosing a row send focus back there (popupKit.js).
+  menu._opener = openerNow();
   // Centered composers need menus to choose the side with room, especially
   // on a short phone viewport. Clamp horizontally without clipping controls.
   menu.style.transform = '';
@@ -1523,14 +1535,33 @@ function toggleMenu(menu, headerAnchor = null) {
     // The version button is visually hidden on phones. Anchor both menus to
     // the visible model pill, using viewport coordinates for fixed menus.
     fitMenu(menu, headerAnchor.closest('.chat-header-model') || headerAnchor, { prefer: 'below', fixed: true, gap: 8 });
+    focusFirstRow(menu);
     return;
   }
   // Composer menus open clear of the whole prompt card, never over the text being typed.
   // 2.2.1: on phones the + menu also clears the whole composer (its last row was hidden under it) and may be taller.
   const phoneMenu = !matchMedia('(min-width: 769px)').matches && menu.id === 'overflow-menu';
   fitMenu(menu, menu.parentElement, { prefer: menu.classList.contains('below') ? 'below' : 'above', gap: 8, cap: phoneMenu ? 460 : 320, keepSide: true, clear: (phoneMenu || matchMedia('(min-width: 769px)').matches) ? menu.closest('.chat-input-bar') : null });
+  focusFirstRow(menu);
 }
-function closeMenu(menu) { menu.classList.add("hidden"); }
+// A menu opened from the keyboard or the mouse puts focus on its first row (the checked one for a model), so the arrow keys work at once.
+function focusFirstRow(menu) {
+  requestAnimationFrame(() => {
+    if (menu.classList.contains('hidden')) return;
+    const rows = menuRows(menu);
+    (rows.find(row => row.matches('[aria-checked="true"], .active')) || rows[0])?.focus({ preventScroll: true });
+  });
+}
+// Closing a menu while focus is inside it hands focus back to the button that opened it (a row was chosen).
+function closeMenu(menu) {
+  const inside = menu.contains(document.activeElement);
+  menu.classList.add("hidden");
+  if (inside && menu._opener?.isConnected) {
+    menu._opener.focus({ preventScroll: true });
+    // A menu that finishes fading out must not drop focus on its way: look again once it has gone.
+    setTimeout(() => restoreFocus(menu._opener), motionMs('--rd-dur-menu', 160) + 40);
+  }
+}
 
 // -- attach files ---------------------------------------------------------
 async function handleFilePicked(fileInput, attachStrip) {
@@ -1622,28 +1653,27 @@ function renderAttachStrip(attachStrip) {
 }
 
 // -- documents (backed by the Library tab, Phase 7) ------------------------
+// A popup of the family (popupKit.js): a header (title and close), a search box, then one row per document. `anchor` is the button
+// the popup belongs to (the + button), where focus goes back when it closes.
 let closeDocumentsMenu = null;
 async function openDocumentsMenu(anchor) {
   closeDocumentsMenu?.();
   const docs = await api("/api/documents");
   const host = anchor.closest(".overflow-wrapper");
   if (!host?.isConnected) return;
-  const menu = el("div", { class: "overflow-menu documents-popover", role: "dialog", "aria-label": "Library documents" });
+  const menu = el("div", { class: "overflow-menu documents-popover rd-menu", role: "dialog", "aria-label": "Library documents" });
   const rows = el("div", { class: "documents-menu-rows" });
-  const search = el("input", { type: "search", class: "documents-menu-search", placeholder: "Find a document…", "aria-label": "Find a document" });
-  const count = el("span", { class: "library-count", text: String(docs.length) });
-  const group = el("details", { class: "documents-menu-group", open: true }, [
-    el("summary", { class: "documents-menu-summary" }, [
-      el("span", { text: "Documents" }), count,
-      el("span", { class: "library-chevron", "aria-hidden": "true", text: "›" }),
-    ]),
-    rows,
-  ]);
+  const search = el("input", { type: "search", class: "documents-menu-search rd-menu-search", placeholder: "Find a document…", "aria-label": "Find a document" });
+  let closing = false;
   const close = () => {
-    menu.remove();
+    if (closing) return;
+    closing = true;
     document.removeEventListener("click", outside);
     document.removeEventListener("keydown", onKey);
     if (closeDocumentsMenu === close) closeDocumentsMenu = null;
+    // It fades out on the menu token before it leaves the page, like the menus that only hide.
+    menu.classList.add("hidden");
+    setTimeout(() => menu.remove(), motionMs('--rd-dur-menu', 160));
   };
   const outside = (event) => { if (!menu.contains(event.target)) close(); };
   const onKey = (event) => { if (event.key === "Escape") { event.preventDefault(); close(); anchor.focus(); } };
@@ -1651,16 +1681,12 @@ async function openDocumentsMenu(anchor) {
     rows.replaceChildren();
     const wanted = search.value.trim().toLowerCase();
     const matches = docs.filter(d => d.title.toLowerCase().includes(wanted));
-    count.textContent = String(matches.length);
-    if (wanted) group.open = true;
     if (!matches.length) {
-      rows.append(el("div", { class: "documents-menu-empty", text: wanted ? "No documents match this search." : "No documents yet. Create one in Library." }));
+      rows.append(el("div", { class: "documents-menu-empty rd-menu-empty", text: wanted ? "No documents match this search." : "No documents yet. Create one in Library." }));
       return;
     }
     for (const d of matches) {
-      const icon = el("span", { class: "documents-menu-icon", "aria-hidden": "true" });
-      icon.innerHTML = ICON_DOC;
-      rows.append(el("button", { type: "button", class: "documents-menu-row", title: d.title, onclick: async () => {
+      const row = menuRow({ icon: ICON_DOC, label: d.title, hint: "Insert into message", end: "chevron", className: "documents-menu-row", onclick: async () => {
         const full = await api(`/api/documents/${d.id}`);
         const input = document.getElementById("chat-input");
         if (!input) { close(); return; }
@@ -1668,23 +1694,23 @@ async function openDocumentsMenu(anchor) {
         input.dispatchEvent(new Event("input"));
         input.focus();
         close();
-      } }, [
-        icon,
-        el("span", { class: "documents-menu-copy" }, [el("strong", { text: d.title }), el("small", { text: "Insert into message" })]),
-        el("span", { class: "library-row-arrow", "aria-hidden": "true", text: "→" }),
-      ]));
+      } });
+      row.title = d.title;
+      rows.append(row);
     }
   };
   search.addEventListener("input", renderRows);
+  const closeButton = iconButton({ label: "Close documents", icon: "close", onclick: () => { close(); anchor.focus(); } });
   menu.append(
-    el("div", { class: "documents-menu-heading" }, [
-      el("strong", { text: "Library documents" }),
-      el("span", { text: "Add saved text to this message" }),
+    el("div", { class: "rd-menu-head" }, [
+      el("div", { class: "rd-menu-head-text" }, [el("strong", { text: "Library documents" }), el("small", { text: "Add saved text to this message" })]),
+      closeButton,
     ]),
     search,
-    group,
+    rows,
   );
   menu.addEventListener("click", event => event.stopPropagation());
+  menuKeys(menu, { close, opener: anchor });
   host.append(menu);
   const rect = host.getBoundingClientRect();
   const above = rect.top - 12;
@@ -1694,10 +1720,12 @@ async function openDocumentsMenu(anchor) {
   menu.style.bottom = opensBelow ? "auto" : "calc(100% + 8px)";
   menu.style.maxHeight = `${Math.max(140, Math.min(380, opensBelow ? below : above))}px`;
   menu.style.maxWidth = "calc(100vw - 24px)";
+  menu.dataset.opens = opensBelow ? "below" : "above";
   const bounds = menu.getBoundingClientRect();
   menu.style.transform = `translateX(${bounds.left < 12 ? 12 - bounds.left : Math.min(0, innerWidth - 12 - bounds.right)}px)`;
   closeDocumentsMenu = close;
   renderRows();
+  search.focus({ preventScroll: true });
   setTimeout(() => {
     if (!menu.isConnected) return;
     document.addEventListener("click", outside);
@@ -1706,45 +1734,9 @@ async function openDocumentsMenu(anchor) {
 }
 
 // -- workspace (real folder confinement — core/workspace.py) --------------
-let workspaceModal = null;
+// A dialog of the app's one family (api.js openPanelDialog): title and close, focus kept inside, Escape and a tap outside close it,
+// and focus goes back to the button that opened it. Gold is the one primary action.
 let workspaceCurPath = "";
-
-function getWorkspaceModal() {
-  if (workspaceModal) return workspaceModal;
-  const pathInput = el("input", { class: "workspace-path-input", placeholder: "Type or paste a folder path, then press Enter" });
-  const body = el("div", { class: "workspace-body" });
-  const useBtn = el("button", { class: "btn", text: "Use this folder" });
-  const cancelBtn = el("button", { class: "btn", text: "Cancel" });
-  const closeBtn = el("button", { class: "modal-close-btn" });
-  closeBtn.insertAdjacentHTML("beforeend", ICON_X);
-
-  const panel = el("div", { class: "glass modal-panel" }, [
-    el("h4", { text: "Select workspace" }, [closeBtn]),
-    el("div", { class: "muted", text: "File tools are confined to this folder for this chat. Shell commands start here but are not sandboxed and can reach outside it." }),
-    pathInput,
-    body,
-    el("div", { class: "modal-footer" }, [cancelBtn, useBtn]),
-  ]);
-  const backdrop = el("div", { class: "modal-backdrop hidden" }, [panel]);
-  backdrop.addEventListener("click", (e) => { if (e.target === backdrop) closeWorkspaceModal(); });
-  panel.addEventListener("click", (e) => e.stopPropagation());
-  document.body.appendChild(backdrop);
-
-  closeBtn.addEventListener("click", closeWorkspaceModal);
-  cancelBtn.addEventListener("click", closeWorkspaceModal);
-  pathInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { e.preventDefault(); navigateWorkspace(pathInput.value.trim(), body, pathInput, useBtn); }
-  });
-  useBtn.addEventListener("click", async () => {
-    if (!activeSessionId) return;
-    const res = await api(`/api/sessions/${activeSessionId}/workspace`, { method: "POST", body: JSON.stringify({ path: workspaceCurPath }) });
-    closeWorkspaceModal();
-    syncWorkspacePill(res.workspace_dir);
-  });
-
-  workspaceModal = { backdrop, body, pathInput, useBtn };
-  return workspaceModal;
-}
 
 async function navigateWorkspace(path, body, pathInput, useBtn) {
   const data = await api(`/api/workspace/browse?path=${encodeURIComponent(path || "")}`);
@@ -1767,79 +1759,71 @@ async function navigateWorkspace(path, body, pathInput, useBtn) {
   useBtn.title = data.selectable === false ? "This folder cannot be used as a workspace" : "";
 }
 
-async function openWorkspaceModal() {
-  const modal = getWorkspaceModal();
-  modal.backdrop.classList.remove("hidden");
+async function openWorkspaceModal(opener = document.activeElement) {
+  const pathInput = el("input", { class: "workspace-path-input", placeholder: "Type or paste a folder path, then press Enter", "aria-label": "Folder path" });
+  const body = el("div", { class: "workspace-body" });
+  const useBtn = el("button", { type: "button", class: "btn rd-pill rd-pill-primary", text: "Use this folder" });
+  const cancelBtn = el("button", { type: "button", class: "btn", text: "Cancel" });
+  const dialog = openPanelDialog({ title: "Select workspace", opener, className: "workspace-panel", initialFocus: pathInput,
+    body: el("div", { class: "workspace-modal" }, [
+      el("div", { class: "muted", text: "File tools are confined to this folder for this chat. Shell commands start here but are not sandboxed and can reach outside it." }),
+      pathInput, body]),
+    footer: el("div", {}, [cancelBtn, useBtn]) });
+  cancelBtn.addEventListener("click", () => dialog.close());
+  pathInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); navigateWorkspace(pathInput.value.trim(), body, pathInput, useBtn); }
+  });
+  useBtn.addEventListener("click", async () => {
+    if (!activeSessionId) return;
+    const res = await api(`/api/sessions/${activeSessionId}/workspace`, { method: "POST", body: JSON.stringify({ path: workspaceCurPath }) });
+    dialog.close();
+    syncWorkspacePill(res.workspace_dir);
+  });
   const session = activeSessionId ? await api(`/api/sessions/${activeSessionId}`) : null;
-  await navigateWorkspace((session && session.workspace_dir) || "", modal.body, modal.pathInput, modal.useBtn);
-}
-
-function closeWorkspaceModal() {
-  if (workspaceModal) workspaceModal.backdrop.classList.add("hidden");
+  if (!dialog.panel.isConnected) return;
+  await navigateWorkspace((session && session.workspace_dir) || "", body, pathInput, useBtn);
 }
 
 // -- integrations / connectors (David's ask 2026-08-31, matching Claude's
 // own per-conversation connector toggle — Settings > Integrations owns
 // adding/removing MCP Tool Servers; this is just which of the already-
 // registered ones this specific chat can reference). ---------------------
-let integrationsModal = null;
-
-function getIntegrationsModal() {
-  if (integrationsModal) return integrationsModal;
+async function openIntegrationsModal(opener = document.activeElement) {
   const body = el("div", { class: "workspace-body" });
-  const saveBtn = el("button", { class: "btn", text: "Save" });
-  const closeBtn = el("button", { class: "modal-close-btn" });
-  closeBtn.insertAdjacentHTML("beforeend", ICON_X);
-
-  const panel = el("div", { class: "glass modal-panel" }, [
-    el("h4", { text: "Integrations" }, [closeBtn]),
-    el("div", { class: "muted", text: "Which connected integrations this chat can reference. Add or remove integrations themselves in Settings." }),
-    body,
-    el("div", { class: "modal-footer" }, [saveBtn]),
-  ]);
-  const backdrop = el("div", { class: "modal-backdrop hidden" }, [panel]);
-  backdrop.addEventListener("click", (e) => { if (e.target === backdrop) closeIntegrationsModal(); });
-  panel.addEventListener("click", (e) => e.stopPropagation());
-  document.body.appendChild(backdrop);
-  closeBtn.addEventListener("click", closeIntegrationsModal);
-
-  integrationsModal = { backdrop, body, saveBtn };
-  return integrationsModal;
-}
-
-async function openIntegrationsModal() {
-  const modal = getIntegrationsModal();
-  modal.backdrop.classList.remove("hidden");
-  modal.body.innerHTML = "";
+  const saveBtn = el("button", { type: "button", class: "btn rd-pill rd-pill-primary", text: "Save" });
+  const dialog = openPanelDialog({ title: "Integrations", opener, className: "workspace-panel",
+    body: el("div", { class: "workspace-modal" }, [
+      el("div", { class: "muted", text: "Which connected integrations this chat can reference. Add or remove integrations themselves in Settings." }), body]),
+    footer: el("div", {}, [saveBtn]) });
 
   const [allIntegrations, session] = await Promise.all([
     api("/api/integrations").catch(() => []),
     activeSessionId ? api(`/api/sessions/${activeSessionId}`) : null,
   ]);
-  modal.body.append(creativeSelectionButton(() => ({ sessionId: activeSessionId }), modal.body));
+  if (!dialog.panel.isConnected) return;
+  body.append(creativeSelectionButton(() => ({ sessionId: activeSessionId }), body));
   const mcpIntegrations = allIntegrations.filter((i) => i.kind === "mcp_server");
   const enabledIds = session ? (session.enabled_integration_ids ?? null) : null; // null = ordinary servers, not REA
 
   if (mcpIntegrations.length === 0) {
-    modal.body.appendChild(el("div", { class: "workspace-empty", text: "No MCP Tool Server integrations added yet — add one in Settings > Integrations." }));
-    modal.saveBtn.style.display = "none";
+    body.appendChild(el("div", { class: "workspace-empty", text: "No MCP Tool Server integrations added yet — add one in Settings > Integrations." }));
+    saveBtn.style.display = "none";
     return;
   }
-  modal.saveBtn.style.display = "";
 
   const checks = {};
   for (const integ of mcpIntegrations) {
     const cb = el("input", { type: "checkbox" });
     cb.checked = enabledIds === null ? !integ.rea_managed : enabledIds.includes(integ.id);
     checks[integ.id] = cb;
-    modal.body.appendChild(el("label", { class: "workspace-row", style: "cursor:pointer;" }, [
+    body.appendChild(el("label", { class: "workspace-row", style: "cursor:pointer;" }, [
       cb,
       el("span", { text: integ.name }),
     ]));
   }
 
-  modal.saveBtn.onclick = async () => {
-    if (!activeSessionId) { closeIntegrationsModal(); return; }
+  saveBtn.onclick = async () => {
+    if (!activeSessionId) { dialog.close(); return; }
     const checkedIds = Object.entries(checks).filter(([, cb]) => cb.checked).map(([id]) => id);
     // A selected REA must stay explicit; null means only ordinary servers.
     const allChecked = checkedIds.length === mcpIntegrations.length &&
@@ -1848,12 +1832,8 @@ async function openIntegrationsModal() {
       method: "POST",
       body: JSON.stringify({ enabled_integration_ids: allChecked ? null : checkedIds }),
     });
-    closeIntegrationsModal();
+    dialog.close();
   };
-}
-
-function closeIntegrationsModal() {
-  if (integrationsModal) integrationsModal.backdrop.classList.add("hidden");
 }
 
 function syncWorkspacePill(path) {
@@ -2188,7 +2168,7 @@ async function toggleUsageMeter(pill) {
   if (closeUsageMeter) { closeUsageMeter(); return; }
   const sessionId = activeSessionId;
   if (!sessionId) { toast(pill.title); return; }
-  const menu = el('div', { class: 'overflow-menu usage-meter-popover', id: 'usage-meter', role: 'dialog', 'aria-label': 'Chat details',
+  const menu = el('div', { class: 'overflow-menu usage-meter-popover rd-menu', id: 'usage-meter', role: 'dialog', 'aria-label': 'Chat details',
     'data-session-id': sessionId });
   const close = () => {
     menu.remove();
@@ -2219,8 +2199,8 @@ async function toggleUsageMeter(pill) {
     runCompact(target || compact);
   } }, [el('span', { text: 'Compact this chat' })]);
   compact.title = 'Summarise older turns so later messages send less. Nothing is deleted.';
-  const closeButton = el('button', { type: 'button', class: 'usage-meter-close', 'aria-label': 'Close chat details', onclick: () => { close(); pill.focus(); } }, [el('span', { text: 'Done' })]);
-  menu.replaceChildren(el('header', { class: 'usage-meter-header' }, [el('h2', { text: 'Chat details' }), closeButton]),
+  const closeButton = iconButton({ label: 'Close chat details', icon: 'close', className: 'usage-meter-close', onclick: () => { close(); pill.focus(); } });
+  menu.replaceChildren(el('header', { class: 'usage-meter-header rd-menu-head' }, [el('h2', { text: 'Chat details' }), closeButton]),
     renderUsage(usage, { compact }));
   place();
 }
@@ -2575,7 +2555,7 @@ async function refreshProjectPicker(sessionsList, messages) {
     });
     menu.appendChild(item);
   }
-  menu.appendChild(el("div", { class: "overflow-menu-divider" }));
+  menu.appendChild(el("div", { class: "overflow-menu-divider rd-menu-sep" }));
   menu.appendChild(menuItem(ICON_PLUS, "New Project", () => { closeMenu(menu); openProjectModal(null); }));
 
   sessionsList.chatFilters = [
@@ -2588,42 +2568,7 @@ async function refreshProjectPicker(sessionsList, messages) {
   if (gearBtn) gearBtn.style.display = active ? "" : "none";
 }
 
-// -- project settings modal (create/edit/delete + Library document picker,
-// matching getWorkspaceModal/getIntegrationsModal's shape above) ----------
-let projectModal = null;
-
-function getProjectModal() {
-  if (projectModal) return projectModal;
-  const nameInput = el("input", { class: "workspace-path-input", placeholder: "Project name" });
-  const instructionsInput = el("textarea", { class: "workspace-path-input", rows: "3", placeholder: "Custom instructions every chat in this project should follow (optional)" });
-  const docsBody = el("div", { class: "workspace-body" });
-  const deleteBtn = el("button", { class: "btn danger", text: "Delete Project" });
-  const saveBtn = el("button", { class: "btn", text: "Save" });
-  const closeBtn = el("button", { class: "modal-close-btn" });
-  closeBtn.insertAdjacentHTML("beforeend", ICON_X);
-
-  const panel = el("div", { class: "glass modal-panel" }, [
-    el("h4", { text: "Project" }, [closeBtn]),
-    nameInput,
-    instructionsInput,
-    el("div", { class: "muted", style: "margin-top:8px;", text: "Knowledge — Library documents every chat in this project can read on demand:" }),
-    docsBody,
-    el("div", { class: "modal-footer" }, [deleteBtn, saveBtn]),
-  ]);
-  const backdrop = el("div", { class: "modal-backdrop hidden" }, [panel]);
-  backdrop.addEventListener("click", (e) => { if (e.target === backdrop) closeProjectModal(); });
-  panel.addEventListener("click", (e) => e.stopPropagation());
-  document.body.appendChild(backdrop);
-  closeBtn.addEventListener("click", closeProjectModal);
-
-  projectModal = { backdrop, nameInput, instructionsInput, docsBody, deleteBtn, saveBtn };
-  return projectModal;
-}
-
-function closeProjectModal() {
-  if (projectModal) projectModal.backdrop.classList.add("hidden");
-}
-
+// -- project settings dialog (create/edit/delete + Library document picker), the app's shared panel dialog like the two above ------------
 // The history popout's Projects (chatHistoryPopout.js): "Files and
 // instructions" and "+ New project" open this same panel. null creates one.
 export async function openProjectSettings(id) {
@@ -2632,30 +2577,37 @@ export async function openProjectSettings(id) {
 
 // project === null means "create" — everything else here handles both
 // modes with the same panel rather than a separate creation form.
-async function openProjectModal(project) {
-  const modal = getProjectModal();
-  modal.backdrop.classList.remove("hidden");
-  modal.nameInput.value = project ? project.name : "";
-  modal.instructionsInput.value = project ? project.instructions : "";
-  modal.deleteBtn.style.display = project ? "" : "none";
+async function openProjectModal(project, opener = document.activeElement) {
+  const nameInput = el("input", { class: "workspace-path-input", placeholder: "Project name", "aria-label": "Project name" });
+  const instructionsInput = el("textarea", { class: "workspace-path-input", rows: "3", placeholder: "Custom instructions every chat in this project should follow (optional)", "aria-label": "Project instructions" });
+  const docsBody = el("div", { class: "workspace-body" });
+  const deleteBtn = el("button", { type: "button", class: "btn danger", text: "Delete Project" });
+  const saveBtn = el("button", { type: "button", class: "btn rd-pill rd-pill-primary", text: "Save" });
+  const dialog = openPanelDialog({ title: "Project", opener, className: "workspace-panel", initialFocus: nameInput,
+    body: el("div", { class: "workspace-modal" }, [nameInput, instructionsInput,
+      el("div", { class: "muted", text: "Knowledge — Library documents every chat in this project can read on demand:" }), docsBody]),
+    footer: el("div", {}, [deleteBtn, saveBtn]) });
+  nameInput.value = project ? project.name : "";
+  instructionsInput.value = project ? project.instructions : "";
+  deleteBtn.style.display = project ? "" : "none";
 
   const [allDocs] = await Promise.all([api("/api/documents").catch(() => [])]);
-  modal.docsBody.innerHTML = "";
+  if (!dialog.panel.isConnected) return;
   const checks = {};
   if (allDocs.length === 0) {
-    modal.docsBody.appendChild(el("div", { class: "workspace-empty", text: "No documents yet — add some in the Library tab." }));
+    docsBody.appendChild(el("div", { class: "workspace-empty", text: "No documents yet — add some in the Library tab." }));
   }
   for (const doc of allDocs) {
     const cb = el("input", { type: "checkbox" });
     cb.checked = !!(project && project.document_ids.includes(doc.id));
     checks[doc.id] = cb;
-    modal.docsBody.appendChild(el("label", { class: "workspace-row", style: "cursor:pointer;" }, [cb, el("span", { text: doc.title })]));
+    docsBody.appendChild(el("label", { class: "workspace-row", style: "cursor:pointer;" }, [cb, el("span", { text: doc.title })]));
   }
 
-  modal.saveBtn.onclick = async () => {
-    const name = modal.nameInput.value.trim();
+  saveBtn.onclick = async () => {
+    const name = nameInput.value.trim();
     if (!name) { toast("Project name is required", "error"); return; }
-    const instructions = modal.instructionsInput.value.trim();
+    const instructions = instructionsInput.value.trim();
     const saved = project
       ? await api(`/api/projects/${project.id}`, { method: "PATCH", body: JSON.stringify({ name, instructions }) })
       : await api("/api/projects", { method: "POST", body: JSON.stringify({ name, instructions }) });
@@ -2670,7 +2622,7 @@ async function openProjectModal(project) {
       ...hadIds.filter((id) => !wantedIds.includes(id)).map((id) => api(`/api/projects/${saved.id}/documents/${id}`, { method: "DELETE" })),
     ]);
 
-    closeProjectModal();
+    dialog.close();
     const sessionsList = document.getElementById("sessions-list");
     const messages = document.getElementById("chat-messages");
     if (sessionsList && messages) {
@@ -2680,7 +2632,7 @@ async function openProjectModal(project) {
     }
   };
 
-  modal.deleteBtn.onclick = async () => {
+  deleteBtn.onclick = async () => {
     if (!project) return;
     const ok = await confirmDialog({
       title: "Delete this project?",
@@ -2689,7 +2641,7 @@ async function openProjectModal(project) {
     });
     if (!ok) return;
     await api(`/api/projects/${project.id}`, { method: "DELETE" });
-    closeProjectModal();
+    dialog.close();
     activeProjectFilter = null;
     const sessionsList = document.getElementById("sessions-list");
     const messages = document.getElementById("chat-messages");

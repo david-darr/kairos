@@ -35,8 +35,7 @@ export function mountChatParts(container) {
   const list = container.querySelector('#sessions-list');
   const panel = container.querySelector('#chat-sessions');
   if (!main || !list || !panel) return () => {};
-  const menus = [...container.querySelectorAll('.overflow-menu, .model-picker-menu')].filter(node => !node.classList.contains('rd-menu-in'));
-  menus.forEach(node => node.classList.add('rd-menu-in'));
+  // The chat's menus are the popup family's (.rd-menu, redesign-parts.css), which opens and closes by itself; no entrance class here.
   const idle = emptyState({ mascotState: 'sleeping', title: 'What should we work on?', text: 'Kip is resting until you need it.' });
   idle.classList.add('rd-chat-idle'); idle.hidden = true;
   // The phone launch shell already owns its idle content and bottom dock.
@@ -81,6 +80,5 @@ export function mountChatParts(container) {
     if (dock) idleLayout.before(dock);
     idleLayout.remove();
     idle.remove();
-    menus.forEach(node => node.classList.remove('rd-menu-in'));
   };
 }

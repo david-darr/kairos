@@ -385,7 +385,7 @@
 .artifact-origin[hidden], .artifact-foreign-bar [hidden] { display: none; }
 .artifact-tab-add { flex: 0 0 auto; min-width: 36px; }
 .artifact-open-menu { width: min(360px, calc(100vw - 24px)) !important; }
-.artifact-open-menu .documents-menu-search { width: 100%; position: sticky; top: 0; background: var(--bg-panel-solid); }
+.artifact-open-menu .documents-menu-search { position: sticky; top: 0; z-index: 1; }
 .artifact-empty > p { padding: 16px; }
 .artifact-foreign-bar { flex: 0 0 auto; max-height: 40%; overflow: auto; padding: 12px 16px; border-top: 1px solid var(--border-strong); background: var(--bg-panel-solid); font-size: 12px; }
 .artifact-foreign-bar[hidden] { display: none; }
@@ -433,7 +433,6 @@
 .chat-files-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 18px 24px; }
 .chat-files-heading { margin: 18px 0 8px; font-size: 12px; font-weight: 600; color: var(--text-dim); }
 .chat-file-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 12px; margin-bottom: 5px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.chat-file-row:hover:not(:disabled) { background: var(--surface-2); border-color: var(--border-strong); }
 .chat-file-row:disabled { opacity: .55; cursor: default; }
 .chat-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 /* -- Office previews (David's ask 2026-09-15) ---------------------------- */

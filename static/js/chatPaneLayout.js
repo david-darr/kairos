@@ -3,6 +3,7 @@ import { el } from './api.js';
 import { holdReadingPositions } from './chatScrollAnchor.js';
 import { maximumChatWidth } from './chatPaneState.js';
 import { motionMs, motionCurve } from './motionTokens.js';
+import { openerNow, restoreFocus } from './popupKit.js';
 
 // The chat keeps most of the room and a document opens beside it at about
 // 40% (David, 2026-10-09: "the default width to be a lot smaller"). These
@@ -18,6 +19,14 @@ let current = null;
 // browser synchronously. The registration owns the divider and its listeners.
 export function mountChatPane(host, panel, close, { onDrag, sharedRoot = false, animate = false, kind } = {}) {
   if (!sharedRoot && desktopPanes(host)) return mountStackedPane(host, panel, close, { onDrag, kind }, mountChatPane);
+  // A pane that is not stacked (a narrow window's overlay, the stack's own shared root) also gives focus back when it closes.
+  const opener = sharedRoot ? null : openerNow();
+  // In the redesign a narrow window's overlay is a popup-family panel too (redesign-parts.css), at the width scale: md or lg.
+  const family = !sharedRoot && window.innerWidth > 768 && !!host.closest('.kairos-redesign') && !host.classList.contains('forge-conversation');
+  if (family) {
+    panel.classList.add('rd-panel');
+    panel.dataset.size ||= panel.classList.contains('chat-files-panel') || panel.classList.contains('chat-computer-pane') ? 'md' : 'lg';
+  }
   holdReadingPositions(); // Capture before the pane's first layout can move the reader.
   const main = host.querySelector('#chat-main');
   // Capture the painted width before replacing a pane. An auto width cannot
@@ -169,6 +178,8 @@ export function mountChatPane(host, panel, close, { onDrag, sharedRoot = false, 
       host.classList.remove('has-pane', 'pane-dragging');
       host.style.removeProperty('--chat-pane-width');
       if (current === registration) current = null;
+      if (family) panel.classList.remove('rd-panel');
+      if (opener) restoreFocus(opener, panel);
     },
   };
 }

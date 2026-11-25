@@ -1,6 +1,7 @@
 import { el } from './api.js';
 import { createPaneState } from './chatPaneState.js';
 import { holdReadingPositions } from './chatScrollAnchor.js';
+import { openerNow, restoreFocus } from './popupKit.js';
 
 let user = 'local';
 export function setPaneUser(value) {
@@ -20,7 +21,12 @@ export function closePaneKind(host, kind) { stacks.get(host)?.entries.find(e => 
 export function disposeChatPanes(host) { for (const e of [...(stacks.get(host)?.entries || [])]) e.close(); }
 const move = (parent, node) => parent.moveBefore && node.isConnected ? parent.moveBefore(node, null) : parent.append(node);
 
+// Panes of the popup family (.rd-panel, redesign-parts.css) and the width each one asks for in an overlay: sm 360, md 440, lg 560.
+const PANE_SIZE = { documents: 'lg', design: 'lg', browser: 'lg', computer: 'md', files: 'md', background: 'md' };
+
 export function mountStackedPane(host, panel, close, options, mount) {
+  // What had focus when this pane opened: closing the pane gives focus back to it (a header button, the + menu's row, a document card).
+  const opener = openerNow();
   let stack = stacks.get(host);
   if (!stack) {
     const root = el('aside', { class: 'artifact-panel chat-pane-stack', 'aria-label': 'Side panes' });
@@ -64,7 +70,8 @@ export function mountStackedPane(host, panel, close, options, mount) {
   const artifactClass = panel.classList.contains('artifact-panel');
   panel.classList.remove('artifact-panel');
   panel.dataset.paneKind = kind;
-  panel.classList.add('chat-stacked-pane');
+  panel.dataset.size ||= panel.classList.contains('chat-files-panel') ? 'md' : PANE_SIZE[kind] || 'lg';
+  panel.classList.add('chat-stacked-pane', 'rd-panel');
   const entry = { panel, close, kind, onDrag: options.onDrag };
   stack.entries.push(entry); stack.state.show(kind); move(stack.root, panel);
   const paint = () => paintStack(stack);
@@ -80,7 +87,8 @@ export function mountStackedPane(host, panel, close, options, mount) {
       holdReadingPositions();
       if (stack.expanded === entry) layout.setMaximized(false);
       stack.entries.splice(stack.entries.indexOf(entry), 1); stack.state.close(kind);
-      panel.classList.remove('chat-stacked-pane'); panel.style.removeProperty('flex'); panel.hidden = false; panel.inert = false;
+      panel.classList.remove('chat-stacked-pane', 'rd-panel'); panel.style.removeProperty('flex'); panel.hidden = false; panel.inert = false;
+      restoreFocus(opener, panel);
       if (artifactClass) panel.classList.add('artifact-panel');
       if (!stack.entries.length && !stack.replacing) {
         stack.dividers?.forEach(node => node.remove()); stack.layout.dispose(); stack.root.remove(); stacks.delete(host);

@@ -25,6 +25,7 @@ import { mountChatPane } from './chatPaneLayout.js';
 // same space.
 
 import { el } from './api.js';
+import { panelHead, iconButton } from './popupKit.js';
 
 const bridge = () => (window.jarvis && window.jarvis.browser) || null;
 
@@ -96,24 +97,26 @@ export function openBrowser(initialUrl) {
   const native = !!bridge();
   const cleanups = [];
 
-  const back = el('button', { type: 'button', class: 'btn quiet', text: '←', 'aria-label': 'Back', disabled: true });
-  const forward = el('button', { type: 'button', class: 'btn quiet', text: '→', 'aria-label': 'Forward', disabled: true });
-  const reload = el('button', { type: 'button', class: 'btn quiet', text: '⟳', 'aria-label': 'Reload' });
+  const back = iconButton({ label: 'Back', text: '\u2190' }); back.disabled = true;
+  const forward = iconButton({ label: 'Forward', text: '\u2192' }); forward.disabled = true;
+  const reload = iconButton({ label: 'Reload', text: '\u27F3' });
   const address = el('input', {
     type: 'text', class: 'browser-address', spellcheck: 'false', autocomplete: 'off',
     'aria-label': 'Address', placeholder: 'Search or enter address',
   });
-  const external = el('button', { type: 'button', class: 'btn quiet', text: 'Open externally', title: 'Open this page in your default browser' });
-  const close = el('button', { type: 'button', class: 'btn quiet', text: '×', 'aria-label': 'Close browser' });
+  const external = el('button', { type: 'button', class: 'rd-pill rd-pill-quiet browser-pill', text: 'Open externally', title: 'Open this page in your default browser' });
   // Kairos Browser U4: the pane shares Browse's profile (same sign-ins, D10),
   // and this moves the page into a Browse tab. Desktop app only.
-  const toBrowse = el('button', { type: 'button', class: 'btn quiet', text: 'Open in Browse', title: 'Open this page as a tab in Browse', hidden: true });
+  const toBrowse = el('button', { type: 'button', class: 'rd-pill rd-pill-quiet browser-pill', text: 'Open in Browse', title: 'Open this page as a tab in Browse', hidden: true });
   const status = el('p', { class: 'browser-status', role: 'status' });
   const viewport = el('div', { class: 'browser-viewport' });
 
   const form = el('form', { class: 'browser-address-form', onsubmit: e => { e.preventDefault(); go(address.value); } }, [address]);
+  // The popup family's header (popupKit.js): the title with the page's name under it, then close. The address row sits below it.
+  const head = panelHead({ title: 'Browser', actions: [toBrowse, external], onClose: () => closeBrowser(), closeLabel: 'Close browser' });
   const panel = el('aside', { class: 'artifact-panel browser-panel', role: 'region', 'aria-label': 'Web browser' }, [
-    el('div', { class: 'browser-toolbar' }, [back, forward, reload, form, toBrowse, external, close]),
+    head.head,
+    el('div', { class: 'browser-toolbar' }, [back, forward, reload, form]),
     status, viewport,
   ]);
 
@@ -175,6 +178,7 @@ export function openBrowser(initialUrl) {
       if (document.activeElement !== address) address.value = normalizeForDisplay(state.url);
       status.textContent = state.loading ? 'Loading…' : '';
       panel.setAttribute('aria-label', state.title ? `Web browser: ${state.title}` : 'Web browser');
+      head.setSub(state.title || '');
     }));
     cleanups.push(api.onError(err => {
       if (pane) status.textContent = `This page didn't load. ${err.description || ''}`.trim();
@@ -276,7 +280,6 @@ export function openBrowser(initialUrl) {
     go(initialUrl);
   }
 
-  close.onclick = closeBrowser;
   address.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); address.blur(); } });
   return panel;
 }

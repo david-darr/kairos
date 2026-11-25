@@ -168,7 +168,7 @@ app.whenReady().then(async () => {
     await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
     await wait("document.querySelector('.bg-tasks-caption')?.textContent.includes('finished in background')", 45000);
     // With nothing running and the list closed, the pill goes away a few seconds after the last task ends.
-    await js("document.querySelector('.chat-background-pane .chat-pane-icon[aria-label=\"Close background tasks\"]')?.click(), true");
+    await js("document.querySelector('.chat-background-pane [aria-label=\"Close background tasks\"]')?.click(), true");
     await wait("document.querySelector('.bg-tasks').hidden", 15000);
     await wait("document.querySelector('#chat-messages').textContent.includes('The slow suite passed.') && document.querySelector('#chat-messages').textContent.includes('The repo survey finished: 14 TODOs.')");
     assert(await js("document.querySelectorAll('#chat-messages .bg-followup-caption').length >= 2", 'Follow-up captions'), 'Both follow-ups have After background work captions');
