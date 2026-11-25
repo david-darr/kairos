@@ -51,6 +51,27 @@ const check = (name, fn) => { fn(); passed.push(name); };
     assert.deepEqual(M.rowsFor(rows, { bucket: 'news', botId: 'a2' }).map(r => r.id), ['3']);
   });
 
+  check('the Inbox scopes: All keeps every bucket; a kind filter keeps one kind; the scope and kind marks are plain', () => {
+    const rows = [row('1', 'needs-you', { kind: 'question' }), row('2', 'news', { kind: 'report' }), row('3', 'done', { kind: 'review' }), row('4', 'needs-you', { kind: 'approval', read: true })];
+    assert.deepEqual(M.INBOX_SCOPES.map(scope => scope.label), ['Needs you', 'All', 'Done']);
+    assert.deepEqual(M.rowsFor(rows, { bucket: 'all' }).map(r => r.id), ['1', '2', '3', '4']);
+    assert.deepEqual(M.rowsFor(rows, { bucket: 'all', kind: 'report' }).map(r => r.id), ['2']);
+    assert.deepEqual(M.rowsFor(rows, { bucket: 'needs-you', kind: 'report' }).map(r => r.id), []);
+    for (const kind of ['question', 'approval', 'review', 'report', 'brief']) assert.ok(M.kindIcon(kind) !== 'info', `${kind} has its own icon`);
+    assert.equal(M.kindIcon('unheard-of'), 'info');
+  });
+
+  check('the Inbox groups rows into Today, Yesterday and Earlier, keeping their order', () => {
+    const now = new Date(2026, 10, 24, 15, 0, 0).getTime() / 1000;
+    assert.equal(M.dayGroup(now - 60, now), 'Today');
+    assert.equal(M.dayGroup(now + 600, now), 'Today', 'a clock a little ahead is still today');
+    assert.equal(M.dayGroup(now - 86400, now), 'Yesterday');
+    assert.equal(M.dayGroup(now - 3 * 86400, now), 'Earlier');
+    const groups = M.groupRows([{ id: 'a', at: now - 5 }, { id: 'b', at: now - 3 * 86400 }, { id: 'c', at: now - 10 }, { id: 'd', at: now - 86400 }], now);
+    assert.deepEqual(groups.map(g => [g.label, g.rows.map(r => r.id)]), [['Today', ['a', 'c']], ['Yesterday', ['d']], ['Earlier', ['b']]]);
+    assert.deepEqual(M.groupRows([], now), []);
+  });
+
   check('the notification filters', () => {
     const rows = [
       { id: 'a', kind: 'question', agent_id: 'a1', read: false }, { id: 'b', kind: 'approval', agent_id: 'a1', read: true },
