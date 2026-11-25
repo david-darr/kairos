@@ -83,7 +83,7 @@ export function mountDesignModelPicker(host, { getSession }) {
   const outside = event => { if (!root.contains(event.target)) close(); };
   // Arrows, Escape and Tab (popupKit.js); Escape gives focus back to the model button.
   menuKeys(menu, { close: () => close(), opener: button,
-    rows: node => [...node.querySelectorAll('.model-picker-item, .model-effort-btn, .model-custom-details > summary, input')].filter(item => !item.disabled && item.getClientRects().length) });
+    rows: node => [...node.querySelectorAll('.model-picker-item, .model-effort-btn, .model-custom-details > summary, input, .model-version-form [type="submit"]')].filter(item => !item.disabled && item.getClientRects().length) });
   function toggle() { if (menu.hidden) openMenu(); else close(); }
   function openMenu() {
     if (!sessionId) return;

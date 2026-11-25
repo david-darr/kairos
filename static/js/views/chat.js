@@ -871,13 +871,7 @@ export async function render(container, tabId, options = {}) {
   // Arrows, Home, End, Escape and Tab: the popup family's keyboard (popupKit.js). The model menu's stops are its rows, the reasoning
   // buttons, the search box and the "More options" summary; typing a custom model ID keeps its arrow keys.
   menuKeys(modelMenu, { close: () => closeMenu(modelMenu), opener: () => modelMenu._opener?.isConnected ? modelMenu._opener : modelBtn, typing: '#chat-model-id, textarea',
-    rows: menu => [...menu.querySelectorAll('.model-picker-item, .model-effort-btn, #chat-model-search, .rd-model-search, .model-custom-details > summary')].filter(node => !node.disabled && node.getClientRects().length) });
-
-  // The picker rebuilds its rows when its catalogs arrive; a row that had focus is replaced, so focus goes back to the first row (or the checked one).
-  modelMenu.addEventListener('kairos:model-menu-updated', () => {
-    const lost = !document.activeElement || document.activeElement === document.body;
-    if (lost && !modelMenu.classList.contains('hidden')) focusFirstRow(modelMenu);
-  });
+    rows: menu => [...menu.querySelectorAll('.model-picker-item, .model-effort-btn, #chat-model-search, .rd-model-search, .model-custom-details > summary, #chat-model-id, .model-version-form [type="submit"]')].filter(node => !node.disabled && node.getClientRects().length) });
 
   const inputTop = el("div", { class: "chat-input-top" }, [input]);
   chatReferences = mountChatReferences(input, inputTop, () => activeSessionId);
@@ -1546,11 +1540,14 @@ function toggleMenu(menu, headerAnchor = null) {
 }
 // A menu opened from the keyboard or the mouse puts focus on its first row (the checked one for a model), so the arrow keys work at once.
 function focusFirstRow(menu) {
-  requestAnimationFrame(() => {
+  const put = () => {
     if (menu.classList.contains('hidden')) return;
     const rows = menuRows(menu);
     (rows.find(row => row.matches('[aria-checked="true"], .active')) || rows[0])?.focus({ preventScroll: true });
-  });
+  };
+  requestAnimationFrame(put);
+  // The model card rebuilds and moves its rows as its catalogs arrive, and a moved row loses focus: look again while it settles.
+  for (const wait of [150, 400, 900]) setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) put(); }, wait);
 }
 // Closing a menu while focus is inside it hands focus back to the button that opened it (a row was chosen).
 function closeMenu(menu) {
@@ -1727,7 +1724,7 @@ async function openDocumentsMenu(anchor) {
   renderRows();
   search.focus({ preventScroll: true });
   setTimeout(() => {
-    if (!menu.isConnected) return;
+    if (closing || !menu.isConnected) return;
     document.addEventListener("click", outside);
     document.addEventListener("keydown", onKey);
   }, 0);

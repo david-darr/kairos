@@ -2,15 +2,16 @@
 // .rd-panel and their pieces); this file gives every popup the same behaviour, so each one does not keep its own copy:
 //
 //   menuRow()      a row: icon, label, hint, and a check or chevron at the end.
-//   menuKeys()     arrow keys, Home and End move between rows; Escape closes and focus returns to the opener; Tab closes.
-//   trapTab()      Tab and Shift+Tab stay inside a modal panel (a dialog, a sheet) and never reach the page behind it.
+//   menuKeys()     arrow keys, Home and End move between rows; Escape closes and focus returns to the opener; Tab walks the menu and closes it only on leaving.
 //   panelHead()    a panel's header: title, a line under it, actions, and the close button.
 //   iconButton()   the round hairline button used in headers.
 //   restoreFocus() send focus back to the control that opened a popup, if focus was inside it or nowhere.
 import { el } from './api.js';
 import { ICONS } from './icons.js';
 
-const ROWS = '.rd-menu-row, [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], .overflow-menu-item, .model-picker-item, .custom-select-item, .context-menu-item';
+// What an arrow key visits in a menu: its rows, and every other control a person could Tab to (a details summary, an input, a select, a
+// submit button, Open Mic), so nothing in a menu is out of reach.
+const ROWS = '.rd-menu-row, [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], .overflow-menu-item, .model-picker-item, .custom-select-item, .context-menu-item, .chat-openmic-btn, summary, select, input:not([type="hidden"]):not([type="checkbox"]), button[type="submit"], .model-effort-btn';
 const FOCUSABLE = 'button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
 const shown = node => node.getClientRects().length > 0 && !node.closest('[hidden], .hidden, [inert]');
 
@@ -56,7 +57,7 @@ export function menuRow({ icon = '', label, hint = '', end = '', onclick, role =
  * the button that opened it, and Tab closes it and carries on to the next control. Returns a function that removes it.
  * `close` hides the menu; `opener` is a node or a function that returns one (the menu may be opened from different places).
  */
-export function menuKeys(menu, { close, opener, rows = menuRows, typing = 'textarea, [contenteditable]' } = {}) {
+export function menuKeys(menu, { close, opener, rows = menuRows, typing = 'textarea, select, input[type="text"], input[type="url"], input[type="number"], [contenteditable]' } = {}) {
   const onKey = event => {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
     const list = rows(menu);
@@ -69,7 +70,10 @@ export function menuKeys(menu, { close, opener, rows = menuRows, typing = 'texta
       close?.();
       if (back?.isConnected) back.focus({ preventScroll: true });
     } else if (event.key === 'Tab') {
-      // Tab leaves the menu: it closes, and focus carries on from the control that opened it.
+      // Tab walks through every control in the menu. Only a Tab that would leave it closes it, and focus carries on from the opener.
+      const stops = tabStops(menu);
+      const leaving = !stops.length || (event.shiftKey ? document.activeElement === stops[0] : document.activeElement === stops[stops.length - 1]);
+      if (!leaving) return;
       const back = typeof opener === 'function' ? opener() : opener;
       close?.();
       if (back?.isConnected) back.focus({ preventScroll: true });
@@ -84,21 +88,6 @@ export function menuKeys(menu, { close, opener, rows = menuRows, typing = 'texta
   };
   menu.addEventListener('keydown', onKey);
   return () => menu.removeEventListener('keydown', onKey);
-}
-
-/** Keep Tab and Shift+Tab inside `panel` while it is open. Returns a function that removes it. */
-export function trapTab(panel) {
-  const onKey = event => {
-    if (event.key !== 'Tab' || event.defaultPrevented) return;
-    const stops = tabStops(panel);
-    if (!stops.length) { event.preventDefault(); panel.focus?.(); return; }
-    const first = stops[0], last = stops[stops.length - 1];
-    if (!panel.contains(document.activeElement)) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }
-    else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-  };
-  document.addEventListener('keydown', onKey, true);
-  return () => document.removeEventListener('keydown', onKey, true);
 }
 
 /** The round hairline button used in panel and popup headers. `icon` is an ICONS key or an svg string. */

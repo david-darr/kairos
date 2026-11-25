@@ -26,9 +26,9 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
     await delay(450);
     fs.writeFileSync(path.join(folder, name + '.png'), (await win.webContents.capturePage()).toPNG());
   };
-  const key = async (name, code, vk) => {
+  const key = async (name, code, vk, text) => {
     const base = { key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
-    await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base });
+    await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...(text ? { text } : {}), ...base });
     await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
   };
   const escape = () => key('Escape', 'Escape', 27);
@@ -62,8 +62,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
   // id, where it runs, how to open it, its surface, the control focus must return to, and what closes it.
   // `opener: null` means the popup keeps focus where it was (the composer's own box).
   const POPUPS = [
-    { id: 'plus-menu', keys: 'menu', sizes: ['desktop', 'phone'], open: () => plus(), surface: '#overflow-menu', opener: '#overflow-plus-btn' },
-    { id: 'model-menu', sizes: ['desktop', 'phone'], open: () => click('#model-picker-btn'), surface: '#model-picker-menu, .ms-model-sheet', opener: '#model-picker-btn' },
+    { id: 'plus-menu', keys: 'menu', reach: 'plus', sizes: ['desktop', 'phone'], open: () => plus(), surface: '#overflow-menu', opener: '#overflow-plus-btn' },
+    { id: 'model-menu', keys: 'menu', reach: 'model', sizes: ['desktop', 'phone'], open: () => click('#model-picker-btn'), surface: '#model-picker-menu, .ms-model-sheet', opener: '#model-picker-btn, .chat-header-model button, .chat-phone-tools > button' },
     { id: 'permission-menu', keys: 'menu', sizes: ['desktop'], open: () => click('#chat-permission-pill'), surface: '#chat-permission-menu', opener: '#chat-permission-pill' },
     { id: 'documents-menu', keys: 'menu', sizes: ['desktop', 'phone'], open: async () => { await plus(); await clickText('#overflow-menu .overflow-menu-item', 'Documents'); }, surface: '.documents-popover', opener: '#overflow-plus-btn' },
     { id: 'chat-tools-menu', keys: 'menu', sizes: ['desktop', 'phone'], open: () => click('.chat-phone-tools > button'), surface: '.chat-phone-tools .overflow-menu', opener: '.chat-phone-tools > button' },
@@ -71,13 +71,15 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
     { id: 'mention-menu', sizes: ['desktop', 'phone'], open: () => typeInto('@'), surface: '.chat-reference-picker:not(.slash-command-picker)', opener: '#chat-input' },
     { id: 'workspace-dialog', keys: 'dialog', sizes: ['desktop', 'phone'], open: async () => { await plus(); await clickText('#overflow-menu .overflow-menu-item', 'Workspace'); }, surface: '.modal-backdrop:not(.hidden) .modal-panel', opener: '#overflow-plus-btn' },
     { id: 'integrations-dialog', keys: 'dialog', sizes: ['desktop', 'phone'], open: async () => { await plus(); await clickText('#overflow-menu .overflow-menu-item', 'Integrations'); }, surface: '.modal-backdrop:not(.hidden) .modal-panel', opener: '#overflow-plus-btn' },
+    { id: 'chat-summary-dialog', keys: 'dialog', sizes: ['desktop', 'phone'], open: async () => { await js("(() => { if (!window.__summaryStub) { window.__summaryStub = true; const real = window.fetch.bind(window); window.fetch = (input, init) => String(typeof input === 'string' ? input : input.url).indexOf('/api/chat/summary') >= 0 ? Promise.resolve(new Response(JSON.stringify({ summary: 'A short summary of this chat.', summarized_count: 4, stale: false }), { status: 200, headers: { 'Content-Type': 'application/json' } })): real(input, init); } const t = document.querySelector('.chat-summary-trigger'); t.hidden = false; t.style.display = 'inline-flex'; t.focus(); t.click(); return true; })()"); }, surface: '.modal-backdrop .chat-summary-dialog', opener: '.chat-summary-trigger' },
+    { id: 'recording-dialog', keys: 'dialog', sizes: ['desktop', 'phone'], open: async () => { await js("document.querySelector('#chat-input').focus(); import('/static/js/recordingReview.js').then(m => { m.openRecordingReview({ steps: [{ kind: 'click', label: 'Open the page' }] }); return true; })"); }, surface: '.modal-backdrop .recording-review', opener: '#chat-input' },
     { id: 'documents-pane', sizes: ['desktop'], open: async () => { await click(toolbar('Documents')); await waitFor("!!document.querySelector('.artifact-open-menu .custom-select-item')"); await js("document.querySelector('.artifact-open-menu .custom-select-item').click()"); await waitFor("!!document.querySelector('.artifact-tab-label')"); await delay(500); }, surface: '.artifact-viewer', opener: toolbar('Documents') },
     { id: 'documents-open-menu', sizes: ['desktop'], open: () => click(toolbar('Documents')), surface: '.artifact-open-menu', opener: '.artifact-tab-add, ' + toolbar('Documents') },
     { id: 'files-pane', sizes: ['desktop', 'phone'], open: async () => { await click('.chat-phone-tools > button'); await clickText('.chat-phone-tools .overflow-menu .overflow-menu-item', 'Files in this chat'); await waitFor("!!document.querySelector('.chat-file-row')"); }, surface: '.chat-files-panel', opener: '.chat-phone-tools > button' },
     { id: 'computer-pane', sizes: ['desktop'], open: async () => { await js("document.querySelector('#chat-input').focus(); import('/static/js/chatComputerPane.js').then(m => m.openChatComputer('s1', { closed_at: 1, title: 'Saved computer' }))"); }, surface: '.chat-computer-pane', opener: '#chat-input' },
     { id: 'browser-pane', sizes: ['desktop'], open: () => click(toolbar('Browser')), surface: '.browser-panel', opener: toolbar('Browser') },
     { id: 'background-pane', sizes: ['desktop'], open: async () => { await js(packet(bgItems)); await waitFor("!document.querySelector(" + q(toolbar('Background tasks')) + ").hidden"); await click(toolbar('Background tasks')); }, surface: '.chat-background-pane', opener: toolbar('Background tasks') },
-    { id: 'design-pane', sizes: ['desktop'], open: async () => { await js("document.querySelector('#chat-input').focus(); import('/static/js/chatDesignPane.js').then(m => m.openChatDesign('s1', 'f7f7f7f7f7f7'))"); await waitFor("!!document.querySelector('.chat-design-pane .design-model-btn')"); }, surface: '.chat-design-pane', opener: '#chat-input' },
+    { id: 'design-pane', sizes: ['desktop'], open: async () => { await js("document.querySelector('#chat-input').focus(); import('/static/js/chatDesignPane.js').then(m => m.openChatDesign('s1', 'f7f7f7f7f7f7'))"); await waitFor("!!document.querySelector('.chat-design-pane .design-model-btn')"); }, surface: '.chat-design-pane', opener: '#chat-input', closeWith: '[aria-label="Close design"]' },
     { id: 'design-model-menu', sizes: ['desktop'], open: async () => { await js("document.querySelector('#chat-input').focus(); import('/static/js/chatDesignPane.js').then(m => m.openChatDesign('s1', 'f7f7f7f7f7f7'))"); await waitFor("!!document.querySelector('.chat-design-pane .design-model-btn')"); await delay(500); await click('.chat-design-pane .design-model-btn'); }, surface: '.design-model-menu', opener: '.chat-design-pane .design-model-btn' },
   ].filter(p => !only.length || only.includes(p.id));
 
@@ -106,16 +108,49 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
           check(await js(visibleJs(used)), `${label}: the surface is on screen (${await js(`(() => { const n = document.querySelector(${q(used)}); if (!n) return 'gone'; const s = getComputedStyle(n); return 'opacity ' + s.opacity + ' display ' + s.display + ' class ' + n.className; })()`)})`);
           check(await js(insideJs(used)), `${label}: the surface is inside the window (${await js(rectJs(used))})`);
           await shot(`${theme[0]}-${size[0]}-${popup.id}`);
-          if (popup.keys === 'menu') {
+          if (popup.keys === 'menu' && !(popup.id === 'model-menu' && size[0] === 'phone')) {
             // Arrow keys move between rows inside the menu; the first row has focus when it opens.
             const inside = sel => `(() => { const m = document.querySelector(${q(used)}); return !!m && m.contains(document.activeElement); })()`;
-            check(await js(inside()), `${label}: focus is inside the menu when it opens`);
+            check(await js(inside()), `${label}: focus is inside the menu when it opens (focus is on ${await js("document.activeElement ? document.activeElement.tagName + '.' + document.activeElement.className + '#' + document.activeElement.id : 'nothing'")})`);
             const first = await js('document.activeElement.textContent.trim().slice(0, 30)');
             await key('ArrowDown', 'ArrowDown', 40); await delay(80);
             const second = await js('document.activeElement.textContent.trim().slice(0, 30)');
             check(await js(inside()) && (second !== first || popup.id === 'documents-menu'), `${label}: ArrowDown moves to the next row (${first} -> ${second})`);
             await key('ArrowUp', 'ArrowUp', 38); await delay(80);
             check(await js(inside()), `${label}: ArrowUp stays inside the menu`);
+            // Every control in the menu is reachable by keyboard: the arrow keys visit them all, and Tab walks them without closing the menu.
+            const visit = async (wanted, steps = 40) => {
+              for (let i = 0; i < steps; i++) {
+                if (await js(wanted)) return true;
+                // Arrow keys belong to a select or a text field; Tab carries on from there.
+                if (await js("/^(SELECT|TEXTAREA)$/.test(document.activeElement.tagName) || document.activeElement.type === 'text'")) await key('Tab', 'Tab', 9); else await key('ArrowDown', 'ArrowDown', 40);
+                await delay(40);
+              }
+              return await js(wanted);
+            };
+            const menuOpen = () => js(visibleJs(used));
+            if (popup.reach === 'plus' && size[0] === 'desktop') {
+              check(await visit("document.activeElement.id === 'chat-openmic'"), `${label}: Open Mic is reachable with the arrow keys`);
+            }
+            if (popup.reach === 'plus' && size[0] === 'phone') {
+              check(await visit("document.activeElement.tagName === 'SUMMARY'"), `${label}: More tools is reachable with the arrow keys`);
+              await key('Enter', 'Enter', 13, '\r'); await delay(150);
+              check(await visit("document.activeElement.closest('details.composer-extra-tools') && document.activeElement.tagName !== 'SUMMARY'"), `${label}: a tool inside More tools is reachable once it is open`);
+              check(await visit("document.activeElement.tagName === 'SELECT'"), `${label}: the permission mode select is reachable`);
+              const before = await js('document.activeElement.value');
+              await key('ArrowDown', 'ArrowDown', 40); await delay(80);
+              // The app turns every select into its own list (api.js customSelect): ArrowDown either keeps focus on the select or opens that list.
+              check(await js("!document.activeElement.matches('.rd-menu-row, .chat-openmic-btn, summary')"), `${label}: ArrowDown on the mode select is left to the select, not taken by the menu (${before})`);
+              await escape(); await delay(100);
+            }
+            if (popup.reach === 'model' && size[0] === 'desktop') {
+              check(await visit("document.activeElement.tagName === 'SUMMARY'"), `${label}: More options is reachable with the arrow keys`);
+              await key('Enter', 'Enter', 13, '\r'); await delay(200);
+              await key('Tab', 'Tab', 9); await delay(80);
+              check(await js("document.activeElement.id === 'chat-model-id'") && await menuOpen(), `${label}: Tab reaches the custom model ID without closing the menu`);
+              await key('Tab', 'Tab', 9); await delay(80);
+              check(await js("document.activeElement.textContent.trim() === 'Apply model'") && await menuOpen(), `${label}: Tab reaches Apply model`);
+            }
           } else if (popup.keys === 'dialog') {
             // Tab never leaves a dialog, in either direction.
             for (let i = 0; i < 12; i++) await key('Tab', 'Tab', 9);
@@ -125,13 +160,12 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
             check(await js(`document.querySelector(${q(used)}).closest('.modal-panel').contains(document.activeElement)`), `${label}: Shift+Tab stays inside the dialog`);
           }
           await js('window.__trackFocus = []; true');
-          await escape();
+          if (popup.closeWith) await click(popup.closeWith); else await escape();
           await delay(500);
-          check(!(await js(visibleJs(used))), `${label}: Escape closes it`);
+          check(!(await js(visibleJs(used))), `${label}: ${popup.closeWith ? 'its close button' : 'Escape'} closes it`);
           const openers = popup.opener.split(/,(?![^(]*\))/).map(s => s.trim());
           const back = await js(`(() => { const a = document.activeElement; if (!a) return false; return ${JSON.stringify(openers)}.some(s => { const n = document.querySelector(s); return n && (n === a || (n.getClientRects().length && n.contains(a))); }); })()`);
-          // The phone's model sheet (mobileSheet.js) returns focus to a button that is hidden on phones: a known gap, left to the phone unit.
-          if (!(popup.id === 'model-menu' && size[0] === 'phone')) check(back, `${label}: focus returns to ${popup.opener} (focus is on ${await js("document.activeElement ? document.activeElement.tagName + '.' + document.activeElement.className + '#' + document.activeElement.id : 'nothing'")})`);
+          check(back, `${label}: focus returns to ${popup.opener} (focus is on ${await js("document.activeElement ? document.activeElement.tagName + '.' + document.activeElement.className + '#' + document.activeElement.id : 'nothing'")})`);
           done++;
         } catch (error) {
           if (soft) { problems.push(`${label}: ${error.message.split('\n')[0]}`); console.log('  (soft) ' + label + ': ' + error.message.split('\n')[0]); }

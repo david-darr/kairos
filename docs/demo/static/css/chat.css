@@ -92,20 +92,10 @@
   padding: 6px 9px; border: 1px solid var(--border-strong); border-radius: 7px;
   background: var(--bg-panel-solid); box-shadow: var(--shadow-elevated); color: var(--text); font-size: 11px; }
 .chat-timeline-point:hover .chat-timeline-preview, .chat-timeline-point:focus-visible .chat-timeline-preview { display: block; }
-.chat-summary-backdrop { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center;
-  padding: 20px; background: rgba(var(--shade-rgb), .6); }
-.chat-summary-dialog { display: flex; flex-direction: column; width: min(580px, 100%); max-height: min(690px, 86vh);
-  padding: 22px; border: 1px solid var(--border-strong); border-radius: 16px;
-  background: var(--bg-panel-solid); box-shadow: var(--shadow-elevated); color: var(--text); }
-.chat-summary-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.chat-summary-eyebrow { color: var(--accent); font-size: 10px; font-weight: 650; letter-spacing: .11em; }
-.chat-summary-header h2 { margin: 5px 0 0; font-size: 20px; font-weight: 600; }
 .chat-summary-meta { margin: 15px 0; color: var(--text-faint); font-size: 12px; line-height: 1.5; }
 .chat-summary-body { min-height: 100px; overflow: auto; white-space: pre-wrap; font-size: 13px; line-height: 1.7; }
-.chat-summary-footer { display: flex; justify-content: flex-end; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
 #chat-main:has(.chat-find:not([hidden])) .chat-summary-trigger { display: none; }
 @media (max-width: 1100px) { .chat-timeline { display: none; } }
-@media (max-width: 680px) { .chat-summary-dialog { padding: 18px; max-height: 85vh; } }
 .chat-input-right { min-width: 0; gap: 4px; }
 /* Mode: a pill matching the model control. */
 .chat-permission-control { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; height: 32px; padding: 0 4px 0 12px;
@@ -270,15 +260,11 @@
 /* Chat details: the context pill's popover (Session Usage and Model Tracking), after Hermes mobile's
    Session Details in Kairos's own tokens. Context, Model and Usage cards; a full sheet on a phone.
    Figures are read-only; n/a is dimmed, never shown as zero. */
-.usage-meter-popover { width: 340px; padding: 0; z-index: 70; overflow-y: auto; color: var(--rd-ink, var(--text));
-  background: var(--rd-surface-solid, var(--bg)); border: 1px solid var(--rd-line-strong, var(--border-strong));
-  box-shadow: var(--rd-shadow, var(--shadow-elevated)); border-radius: var(--rd-radius-card, 12px); }
+.usage-meter-popover { width: 340px; z-index: 70; overflow-y: auto; }
+.usage-meter-popover.rd-menu { padding: 0; }
 .usage-meter-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 10px 14px; background: inherit; border-bottom: 1px solid var(--rd-line, var(--border)); }
+  padding: 10px 14px; background: var(--rd-surface-solid, var(--bg-panel-solid)); border-bottom: 1px solid var(--rd-line, var(--border)); }
 .usage-meter-header h2 { margin: 0; font: 600 14px/1.2 var(--rd-font-title, inherit); }
-.usage-meter-close { min-height: 28px; padding: 2px 10px; border: 1px solid var(--rd-line, var(--border)); border-radius: var(--rd-radius-pill, 999px);
-  background: transparent; color: var(--rd-ink-dim, var(--text-dim)); font: inherit; font-size: 12px; cursor: pointer; }
-.usage-meter-close:hover { color: var(--rd-ink, var(--text)); border-color: var(--rd-line-strong, var(--border-strong)); }
 .usage-meter-body { display: grid; gap: 12px; padding: 12px 14px 14px; }
 .usage-card { display: grid; gap: 6px; }
 .usage-card-title { margin: 0; font-size: var(--rd-label-size, 11px); letter-spacing: var(--rd-label-tracking, .06em); font-weight: 600;
@@ -480,7 +466,6 @@
   animation: none;
 }
 .browser-toolbar { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
-.browser-toolbar .btn { padding: 5px 9px; font-size: 12px; flex-shrink: 0; }
 .browser-address-form { flex: 1; min-width: 0; display: flex; }
 .browser-address {
   width: 100%; min-width: 0; font-size: 12px; padding: 6px 10px;
@@ -514,8 +499,9 @@
 .computer-recording-indicator::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px;
   border-radius: 50%; background: var(--danger); }
 .computer-panel.is-recording .computer-stage { border-color: var(--danger); }
-.recording-review { width: 720px; max-height: 90dvh; gap: 12px; background: var(--bg-panel-solid); }
-.recording-review h4, .recording-review p { margin: 0; }
+.recording-review { width: 720px; max-width: calc(100vw - 24px); }
+.recording-review p { margin: 0; }
+.recording-review-wrap { display: flex; flex-direction: column; gap: 12px; }
 .recording-review-body { overflow: auto; min-height: 0; display: flex; flex-direction: column; gap: 14px; }
 .recording-field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
 .recording-field input, .recording-field textarea { width: 100%; box-sizing: border-box; }
@@ -526,7 +512,6 @@
 .recording-step-row .btn { flex-shrink: 0; }
 .recording-check { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-top: 5px; }
 .recording-scan pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
-@media (max-width: 680px) { .recording-review { padding: 16px; max-width: calc(100vw - 24px); } }
 .agent-computer-section { margin-bottom: 12px; }
 .agent-computer-section > .title { margin-bottom: 10px; }
 .chat-computer-toggle svg { width: 16px; height: 16px; }

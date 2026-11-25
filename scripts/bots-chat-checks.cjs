@@ -63,7 +63,11 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     assert.equal(await js("document.querySelector('.bots-log').getAttribute('role')"), 'log');
     assert.equal(await js("document.querySelector('.bots-log').getAttribute('aria-live')"), 'off', 'the transcript is not a live region');
     assert.equal(await js("document.querySelector('.bots-announcer').getAttribute('aria-live')"), 'polite', 'a separate announcer speaks');
-    assert.equal(await text('.bots-day'), 'Today');
+    // The fixture stamps its messages when the whole run starts, so a run that crosses midnight shows "Yesterday": the label is checked against the first
+    // message's own date, not against the hour the check happens to run.
+    const dayOfFirst = await js("(() => { const stamp = new Date(document.querySelector('.bots-msg-time').getAttribute('datetime')), now = new Date(); const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(stamp.getFullYear(), stamp.getMonth(), stamp.getDate())) / 864e5); return days === 0 ? 'Today' : days === 1 ? 'Yesterday' : 'other'; })()");
+    assert.ok(['Today', 'Yesterday'].includes(dayOfFirst), 'the first message is from today or yesterday');
+    assert.equal(await text('.bots-day'), dayOfFirst);
     assert.ok((await text('.bots-citation')).includes('Ready when'), 'citations show as badges');
     assert.equal(await count('.bots-log pre'), 1, 'the fenced block stays one piece');
     assert.equal(await js(`document.querySelector('.bots-composer').dataset.form`), 'simple', 'Simple is the default form');

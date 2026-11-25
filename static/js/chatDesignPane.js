@@ -12,7 +12,6 @@ export function closeForeignChatDesign(sessionId) { if (current && current.sessi
 export function closeChatDesign() {
   if (!current) return;
   const pane = current; current = null;
-  document.removeEventListener('keydown', pane.onKey);
   pane.canvas.dispose(); pane.picker.dispose(); pane.layout.dispose(); pane.panel.remove();
 }
 export async function openChatDesign(sessionId, id) {
@@ -30,15 +29,7 @@ export async function openChatDesign(sessionId, id) {
   head.head.querySelector('.rd-panel-heading').classList.add('chat-pane-heading');
   const name = head.title, detail = head.sub;
   const panel = el('section', { class: 'artifact-panel chat-design-pane', 'aria-label': 'Design' }, [head.head, model, body]);
-  // Escape closes the pane when nothing (a menu, the canvas) used the key first and no other pane has the focus, like the Files pane.
-  const onKey = event => {
-    if (event.key !== 'Escape' || event.defaultPrevented || document.activeElement?.closest('dialog[open], [aria-modal="true"]')) return;
-    const focusedPane = event.target.closest?.('.chat-stacked-pane');
-    if (focusedPane && focusedPane !== panel) return;
-    event.preventDefault(); closeChatDesign();
-  };
-  document.addEventListener('keydown', onKey);
-  const pane = current = { sessionId, id, panel, onKey };
+  const pane = current = { sessionId, id, panel };
   pane.layout = mountChatPane(host, panel, closeChatDesign, { kind: 'design' });
   panel.addEventListener('pane-maximize', e => { expand.title = e.detail ? 'Restore design' : 'Expand design'; expand.setAttribute('aria-label', expand.title); });
   pane.picker = mountDesignModelPicker(model, { getSession: () => ({ id: sessionId, title: name.textContent }) });

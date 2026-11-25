@@ -111,6 +111,14 @@ async function loadAccount(card) {
 // The live desktop picker remains the source of truth. Its buttons still run
 // refreshModelPicker/save and server validation; options click real effort
 // buttons, and the permission select itself moves into the pushed page.
+// The control focus goes back to when the sheet closes: what had focus when it opened (the chat tools button, say) or the trigger, whichever has a
+// box on screen; the model button itself is hidden on phones, so the chat's visible tools button is the last resort.
+function visibleOpener(trigger) {
+  const shown = node => !!node && node.isConnected && node !== document.body && node.getClientRects().length > 0 && node.offsetWidth > 1 && node.offsetHeight > 1 && getComputedStyle(node).visibility !== 'hidden';
+  return [document.activeElement, trigger, trigger.closest('.chat-header-model, .model-pill')?.querySelector('button'),
+    document.querySelector('.chat-phone-tools > button')].find(shown) || trigger;
+}
+
 export function mountMobileModelSheet({ trigger, menu, permission }) {
   const menuRole = menu.getAttribute('role'), originalControls = trigger.getAttribute('aria-controls');
   const originallyHidden = menu.hidden;
@@ -357,7 +365,7 @@ export function mountMobileModelSheet({ trigger, menu, permission }) {
     menu.removeAttribute('role');
     trigger.setAttribute('aria-expanded', 'true');
     arming = true; setTimeout(() => { arming = false; }, 0);
-    sheet = openMobileSheet({ title: 'Model', content: root, opener: trigger, onClose: () => {
+    sheet = openMobileSheet({ title: 'Model', content: root, opener: visibleOpener(trigger), onClose: () => {
       restoreOptions();
       menu.querySelectorAll('[hidden]').forEach(node => { if (node.matches('.model-connection-item, .model-catalog-item')) node.hidden = false; });
       menu.querySelectorAll('.ms-provider-heading, .ms-default-badge').forEach(node => node.remove());

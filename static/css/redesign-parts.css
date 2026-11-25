@@ -155,18 +155,20 @@
   --rd-pop-bg: color-mix(in srgb, var(--rd-surface-solid) 95%, transparent);
   --rd-pop-blur: var(--rd-glass-blur);
 }
+/* Settings > Appearance > solid chrome (no glass) makes the popups solid too. */
+:root[data-solid-chrome="on"].kairos-redesign { --rd-pop-bg: var(--rd-surface-solid); --rd-pop-blur: none; }
 @media (prefers-reduced-transparency: reduce) {
   .kairos-redesign, .kairos-redesign[data-appearance="night"] { --rd-pop-bg: var(--rd-surface-solid); --rd-pop-blur: none; }
 }
 
 /* Surfaces. */
-.kairos-redesign :is(.rd-menu, .chat-reference-picker, .rd-panel) {
+.kairos-redesign :is(.rd-menu, #chat-main .chat-reference-picker, .rd-panel) {
   box-sizing: border-box; color: var(--rd-ink); font: 13.5px/1.35 var(--rd-font-ui);
   background: var(--rd-pop-bg); -webkit-backdrop-filter: var(--rd-pop-blur); backdrop-filter: var(--rd-pop-blur);
   border: 1px solid var(--rd-line-strong);
 }
-.kairos-redesign :is(.rd-menu, .chat-reference-picker) { box-shadow: var(--rd-elev-panel); }
-.kairos-redesign :is(.rd-menu, .chat-reference-picker) { padding: 6px; border-radius: var(--rd-r-card); }
+.kairos-redesign :is(.rd-menu, #chat-main .chat-reference-picker) { box-shadow: var(--rd-elev-panel); }
+.kairos-redesign :is(.rd-menu, #chat-main .chat-reference-picker) { padding: 6px; border-radius: var(--rd-r-card); }
 .kairos-redesign .rd-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border-radius: var(--rd-r-panel); }
 
 /* A menu opens with a fade and a small snappy-spring scale from the side it grows from, and closes with a plain fade on the menu
