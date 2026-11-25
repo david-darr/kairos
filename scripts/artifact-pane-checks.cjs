@@ -10,7 +10,10 @@ module.exports = async function checkArtifactPanes({ js, win, waitFor, capture, 
   const escape = () => js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
   const width = () => js("document.querySelector('#chat-main').getBoundingClientRect().width");
   const active = ".artifact-tab-panel:not([hidden])";
-  const select = index => js(`document.querySelectorAll('.artifact-tab-label')[${index}].click()`);
+  // The Makes pane lists what is open in its picker (the tab strip is gone): pick, count and close go through it.
+  const openPicker = async () => { await js("document.querySelector('.makes-picker-btn').click()"); await waitFor("!!document.querySelector('.makes-picker-menu .makes-row')"); };
+  const select = async index => { await openPicker(); await js(`document.querySelector('.makes-picker-menu [data-tab-index="${index}"] .makes-pick').click()`); await waitFor("!document.querySelector('.makes-picker-menu')"); };
+  const tabCount = () => js("Number(document.querySelector('.makes-pane')?.dataset.count || 0)");
   // The default chat column is 60% of the chat area; the document gets the rest (about 40%).
   const defaultWidth = () => js("Math.round(document.querySelector('.has-pane').clientWidth * 0.6)");
   const split = async expected => {
@@ -80,16 +83,19 @@ module.exports = async function checkArtifactPanes({ js, win, waitFor, capture, 
   await escape(); assert.equal(await js("!!document.querySelector('.artifact-panel')"), false, 'Second Escape closes');
 
   await open('project-brief.md');
-  await js(`(() => { const p = document.querySelector('${active}'); [...p.querySelectorAll('button')].find(b => b.textContent === 'Source').click(); p.querySelector('.artifact-preview').scrollTop = 180; window.artifactSource = p.querySelector('.artifact-source'); })()`);
+  await js(`(() => { const p = document.querySelector('${active}'); p.querySelector('[aria-label="Code"]').click(); p.querySelector('.artifact-preview').scrollTop = 180; window.artifactSource = p.querySelector('.artifact-source'); })()`);
   await open('review-notes.txt');
-  assert.equal(await js("document.querySelectorAll('.artifact-tab-label').length"), 2);
+  assert.equal(await tabCount(), 2);
   assert.ok(await js(`document.querySelector('${active}').textContent.includes('Review notes')`));
   await capture('artifact-two-tabs');
   await select(0);
   assert.ok(await js(`document.querySelector('${active} .artifact-source') === window.artifactSource && document.querySelector('${active} .artifact-preview').scrollTop === 180`), 'Source selection, DOM and scroll position survive switching');
   await open('review-notes.txt');
-  assert.equal(await js("document.querySelectorAll('.artifact-tab-label').length"), 2, 'Reopening a URL activates without duplicating');
-  await js("document.querySelectorAll('.artifact-tab-close')[0].click(); document.querySelector('.artifact-tab').dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))");
+  assert.equal(await tabCount(), 2, 'Reopening a URL activates without duplicating');
+  await openPicker();
+  await js("document.querySelector('.makes-picker-menu [data-tab-index=\"0\"] .makes-pick-close').click()");
+  assert.equal(await tabCount(), 1, 'The close button in the picker closes that make');
+  await js("document.querySelector('.makes-picker-menu [data-tab-index]').dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))");
   assert.equal(await js("!!document.querySelector('.artifact-panel') || document.querySelector('.chat-layout').classList.contains('has-pane')"), false, 'Closing the last tab removes pane and split');
   assert.equal(await js("document.activeElement.classList.contains('artifact-card')"), true, 'Close restores the opener');
 
@@ -168,7 +174,7 @@ module.exports = async function checkArtifactPanes({ js, win, waitFor, capture, 
   await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] });
   // A chat switch keeps the documents and replaces their origin labels.
   await navigate('chat', { sessionId: 's2' });
-  assert.equal(await js("document.querySelectorAll('.chat-layout .artifact-tab-label').length"), 1);
+  assert.equal(await js("Number(document.querySelector('.chat-layout .makes-pane').dataset.count)"), 1);
   assert.match(await js("document.querySelector('.artifact-origin').textContent"), /^from /);
   await close();
   // Storage failures cannot prevent opening, resizing, resetting or closing.
@@ -186,4 +192,161 @@ module.exports = async function checkArtifactPanes({ js, win, waitFor, capture, 
   }
   win.setContentSize(1440, 900); await navigate('home');
   console.log('PASS: artifact split, pointer/keyboard resize and persistence, maximize/Escape, retained tabs/renderers, pane exclusivity and overlays.');
+
+};
+
+// -- The Makes pane for files (2026-11-25, Makes unit A). Run by scripts/ui-smoke.cjs --makes-only and in the full run, in Night and
+// Parchment, at the desktop width and at 1100px, holding the renderer to no console error and no ResizeObserver loop. The cases that
+// need a design (one pane, the picker, the board's Code, the design's versions) are in design-canvas-checks.cjs (makes).
+module.exports.makes = async function makesFiles({ js, win, waitFor, capture, base, delay, navigate, errors }) {
+  const startTheme = await js("import('/static/js/appearance.js').then(m => m.getAppearance().mode)");
+  const setTheme = async mode => { await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: ${JSON.stringify(mode)} }))`); await delay(250); };
+  const pane = '.makes-pane', active = `${pane} .artifact-tab-panel:not([hidden])`;
+  const click = selector => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const escape = () => js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+  const open = name => js(`import('/static/js/chatContent.js').then(m => m.openArtifact('s1', '/generated-files/012345abcdef_${name}', '${name}', null))`);
+  const close = () => js("import('/static/js/chatContent.js').then(m => m.closeArtifact())");
+  const label = () => js(`document.querySelector('${active} .makes-step-label')?.textContent || ''`);
+  const disabled = sel => js(`document.querySelector('${active} ${sel}').disabled`);
+  const view = mode => click(`${active} [aria-label="${mode}"]`);
+  const reload = async () => {
+    await win.loadURL(base);
+    await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
+  };
+  try {
+    for (const [look, mode] of [['night', 'night'], ['parchment', 'default']]) {
+      await setTheme(mode);
+      for (const [width, height] of [[1440, 900], [1100, 800]]) {
+        const where = `${look} ${width}`;
+        const failures = errors.length;
+        win.setContentSize(width, height); await delay(350);
+        await navigate('chat', { sessionId: 's1' });
+        await waitFor("!!document.querySelector('.chat-layout')");
+        await close(); await delay(150);
+
+        // makes-code-toggle (files): HTML, Markdown and SVG each show their source under Code and come back under Preview.
+        await open('preview.html');
+        await waitFor(`!!document.querySelector('${active} .artifact-frame')`);
+        assert.equal(await js(`document.querySelector('${active} .makes-switch').hidden`), false, `the switch shows for HTML (${where})`);
+        assert.equal(await js(`document.querySelector('${active} [aria-label="Preview"]').getAttribute('aria-checked')`), 'true');
+        await view('Code');
+        await waitFor(`!!document.querySelector('${active} .artifact-source')`);
+        assert.ok(await js(`document.querySelector('${active} .artifact-source').textContent.includes('Workspace preview') && document.querySelector('${active} .artifact-source').getBoundingClientRect().height > 10`), `the HTML source is visible (${where})`);
+        await capture(`makes-code-file-${look}-${width}`);
+        await view('Preview');
+        await waitFor(`!!document.querySelector('${active} .artifact-frame')`);
+        // Security: the file preview keeps its no-script renderer, and no frame in the pane runs scripts beside same-origin.
+        assert.equal(await js(`document.querySelector('${active} .artifact-frame').getAttribute('sandbox')`), 'allow-same-origin', `the HTML preview keeps its no-script sandbox (${where})`);
+        assert.equal(await js(`[...document.querySelectorAll('${pane} iframe')].filter(f => /allow-scripts/.test(f.getAttribute('sandbox') || '') && /allow-same-origin/.test(f.getAttribute('sandbox') || '')).length`), 0, `no frame has scripts and same-origin together (${where})`);
+        await close();
+        await open('project-brief.md');
+        await waitFor(`!!document.querySelector('${active} .artifact-document h1')`);
+        await view('Code');
+        await waitFor(`!!document.querySelector('${active} .artifact-source')`);
+        assert.ok(await js(`[...document.querySelectorAll('${active} .artifact-source .artifact-line')].map(l => l.lastChild.textContent).join('\\n').startsWith('# Project brief')`), `the Markdown source is visible (${where})`);
+        await view('Preview');
+        await waitFor(`!!document.querySelector('${active} .artifact-document h1')`);
+        await close();
+        await open('icon.svg');
+        await waitFor(`!!document.querySelector('${active} .artifact-svg-image')`);
+        await view('Code');
+        await waitFor(`!!document.querySelector('${active} .artifact-source')`);
+        assert.ok(await js(`document.querySelector('${active} .artifact-source').textContent.includes('<svg')`), `the SVG source is visible (${where})`);
+        await view('Preview');
+        await close();
+        // Plain text has only the source, so there is no switch for it; a picture has no switch and no Copy.
+        await open('review-notes.txt');
+        await waitFor(`!!document.querySelector('${active} .artifact-source')`);
+        assert.equal(await js(`document.querySelector('${active} .makes-switch').hidden`), true, `no switch for plain text (${where})`);
+        assert.equal(await js(`document.querySelector('${active} .makes-copy').hidden`), false, `Copy is offered for text (${where})`);
+        await close();
+
+        // makes-stepper (files): v1..v3 from the same file linked in three replies; the label and both ends.
+        await open('review-notes.txt');
+        await waitFor(`!!document.querySelector('${active} .artifact-source')`);
+        assert.equal(await js(`document.querySelector('${active} .makes-stepper').hidden`), true, `one version has no stepper (${where})`);
+        await js("import('/static/js/chatContent.js').then(m => { const card = document.createElement('div'); card.className = 'msg assistant'; const body = document.createElement('div'); body.className = 'msg-body'; m.renderMessageBody(body, '[v1](/generated-files/012345abcdef_review-notes.txt)\\n\\n[v2](/generated-files/abcdef012345_review-notes.txt)\\n\\n[v3](/generated-files/fedcba000001_review-notes.txt)', 's1'); card.append(body); document.querySelector('#chat-messages').append(card); window.versionFixture = card; })");
+        await waitFor(`document.querySelector('${active} .makes-stepper')?.hidden === false`);
+        assert.equal(await label(), 'v1 of 3', `the first of three (${where})`);
+        assert.equal(await disabled('.makes-step-prev'), true, `no older than v1 (${where})`);
+        assert.equal(await disabled('.makes-step-next'), false);
+        await click(`${active} .makes-step-next`);
+        await waitFor(`document.querySelector('${active} .makes-download')?.getAttribute('href')?.includes('abcdef012345')`);
+        assert.equal(await label(), 'v2 of 3');
+        await click(`${active} .makes-step-next`);
+        await waitFor(`document.querySelector('${active} .makes-download')?.getAttribute('href')?.includes('fedcba000001')`);
+        assert.equal(await label(), 'v3 of 3', `the last of three (${where})`);
+        assert.equal(await disabled('.makes-step-next'), true, `no newer than v3 (${where})`);
+        assert.equal(await disabled('.makes-step-prev'), false);
+        assert.equal(await js(`document.querySelectorAll('${pane} .artifact-tab-panel').length`), 1, `stepping stays inside the one make (${where})`);
+        await capture(`makes-stepper-file-${look}-${width}`);
+        await click(`${active} .makes-step-prev`);
+        await waitFor(`document.querySelector('${active} .makes-step-label').textContent === 'v2 of 3'`);
+        await js('window.versionFixture.remove(); delete window.versionFixture');
+        await close();
+
+        // makes-fullscreen (file): the pane covers the window; Escape leaves it and focus returns; a second Escape closes the pane as before.
+        await open('project-brief.md');
+        await waitFor(`!!document.querySelector('${active} .artifact-document')`);
+        await click(`${active} .makes-fullscreen-btn`);
+        await waitFor(`document.querySelector('${pane}').classList.contains('makes-fullscreen') && document.querySelector('${pane}').getAnimations().every(a => a.playState !== 'running')`);
+        const box = await js(`(() => { const r = document.querySelector('${pane}').getBoundingClientRect(); return { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom), w: innerWidth, h: innerHeight }; })()`);
+        assert.ok(box.l === 0 && box.r === box.w && box.b === box.h, `full screen covers the window: ${JSON.stringify(box)} (${where})`);
+        assert.equal(await js(`document.querySelector('${active} .makes-fullscreen-btn').getAttribute('aria-pressed')`), 'true');
+        await capture(`makes-fullscreen-file-${look}-${width}`);
+        await escape();
+        await waitFor(`!document.querySelector('${pane}').classList.contains('makes-fullscreen')`);
+        assert.ok(await js(`document.activeElement === document.querySelector('${pane} .makes-fullscreen-btn')`), `focus returns to the Full screen button (${where})`);
+        assert.ok(await js(`document.querySelector('${pane}').parentElement.tagName !== 'BODY' && !!document.querySelector('${active} .artifact-document')`), `the pane and its document are back (${where})`);
+        await escape();
+        assert.equal(await js(`!!document.querySelector('${pane}') && document.querySelector('${pane}').isConnected && document.querySelector('.chat-layout').classList.contains('has-pane')`), false, `the next Escape closes the pane (${where})`);
+
+        // makes-restore (files): after a restart the same make is active and Maximize is kept (Maximize is the split's, so not at 1100px).
+        await open('project-brief.md'); await open('review-notes.txt');
+        await waitFor(`!!document.querySelector('${active} .artifact-source')`);
+        if (width > 1100) { await click(`${active} .artifact-maximize`); await waitFor("document.querySelector('.chat-layout').classList.contains('pane-maximized')"); }
+        await delay(150);
+        await reload();
+        await navigate('chat', { sessionId: 's1' });
+        if (width <= 1100) await click(".chat-pane-icon[aria-label^='Makes']");
+        await waitFor(`document.querySelector('${active} h2')?.textContent === 'review-notes.txt' && !!document.querySelector('${active} .artifact-source')`);
+        assert.equal(await js("document.querySelector('.makes-pane').dataset.count"), '2', `both makes come back (${where})`);
+        assert.equal(await js("document.querySelector('.chat-layout').classList.contains('pane-maximized')"), width > 1100, `Maximize is kept (${where})`);
+        // Old saves (before the Makes pane) are read as they were.
+        await js("(() => { const saved = JSON.parse(localStorage.getItem('jarvis:artifact-pane')); delete saved.v; delete saved.open; localStorage.setItem('jarvis:artifact-pane', JSON.stringify(saved)); })()");
+        if (width > 1100) await click(`${active} .artifact-maximize`);
+        await close();
+        assert.deepEqual(errors.slice(failures), [], `no console errors or ResizeObserver loop (${where})`);
+        console.log(`PASS makes (files) ${where}`);
+      }
+    }
+    // The saved state keeps its key and gains a version; a save from before the Makes pane has neither `v` nor `open` and still opens the pane.
+    await win.setContentSize(1440, 900); await delay(250);
+    await navigate('chat', { sessionId: 's1' });
+    await open('project-brief.md');
+    const saved = await js("JSON.parse(localStorage.getItem('jarvis:artifact-pane'))");
+    assert.equal(saved.v, 2, 'the saved state is version 2'); assert.equal(saved.open, true); assert.equal(saved.tabs.length, 1);
+    await close();
+    await js("localStorage.setItem('jarvis:artifact-pane', JSON.stringify({ tabs: [{ sessionId: 's1', url: '/generated-files/012345abcdef_project-brief.md', name: 'project-brief.md' }], active: 0, maximized: false }))");
+    await reload();
+    await navigate('chat', { sessionId: 's1' });
+    await waitFor(`!!document.querySelector('${active} .artifact-document')`);
+    assert.equal(await js("document.querySelector('.makes-pane .artifact-tab-panel:not([hidden]) h2').textContent"), 'project-brief.md', 'an old save opens as it did');
+    await close();
+    // Closing the pane is remembered: it stays closed after a restart, and the Makes button brings it back.
+    await open('project-brief.md');
+    await click(`${active} .makes-close`);
+    await waitFor("!document.querySelector('.chat-layout').classList.contains('has-pane')");
+    assert.equal(await js("JSON.parse(localStorage.getItem('jarvis:artifact-pane')).open"), false);
+    await reload();
+    await navigate('chat', { sessionId: 's1' });
+    await delay(400);
+    assert.equal(await js("document.querySelector('.chat-layout').classList.contains('has-pane')"), false, 'a closed pane stays closed after a restart');
+    await click(".chat-pane-icon[aria-label^='Makes']");
+    await waitFor(`!!document.querySelector('${active} .artifact-document')`);
+    await close();
+  } finally {
+    await setTheme(startTheme === 'night' ? 'night' : 'default');
+    win.setContentSize(1440, 900); await delay(250);
+  }
 };

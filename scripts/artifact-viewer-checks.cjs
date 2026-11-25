@@ -38,7 +38,7 @@ module.exports = async function checkArtifactViewers({ js, win, waitFor, capture
   await click('Tablet'); await waitFor(`document.querySelector('${active} .artifact-frame').style.width === '820px'`);
   await click('Phone'); await waitFor(`document.querySelector('${active} .artifact-frame').style.width === '390px'`);
   assert.equal(await js(`document.querySelector('${active} .artifact-frame').contentDocument.querySelector('p').dataset.pick`), 'html:path=body>p:nth-of-type(1)');
-  await click('Source'); await click('Preview');
+  await click('Code'); await click('Preview');
   await waitFor(`document.querySelector('${active} .artifact-frame')?.contentDocument?.body?.dataset.pick === 'html:path=body'`);
   assert.equal(await js(`document.querySelector('${active} .artifact-frame').getAttribute('sandbox')`), 'allow-same-origin', 'Returning to preview preserves sandbox');
   win.setContentSize(900, 900); await click('Tablet'); await delay(250);
@@ -74,14 +74,15 @@ module.exports = async function checkArtifactViewers({ js, win, waitFor, capture
   // New message versions update the open tab without switching it automatically.
   await close(); await open('review-notes.txt');
   await js("import('/static/js/chatContent.js').then(m => { const card = document.createElement('div'); card.className = 'msg assistant'; const body = document.createElement('div'); body.className = 'msg-body'; m.renderMessageBody(body, '[v1](/generated-files/012345abcdef_review-notes.txt)\\n\\n[v2](/generated-files/abcdef012345_review-notes.txt)', 's1'); card.append(body); document.querySelector('#chat-messages').append(card); window.versionFixture = card; })");
-  await waitFor(`!document.querySelector('.artifact-tab.active [aria-label="Version of review-notes.txt"]').hidden`);
-  assert.deepEqual(await js(`[...document.querySelector('.artifact-tab.active .artifact-version-picker').options].map(o => o.textContent)`), ['v1', 'v2']);
-  assert.ok(await js(`document.querySelector('${active} .artifact-toolbar [href]').getAttribute('href').includes('012345abcdef')`), 'Current version remains shown');
-  await js(`[...document.querySelectorAll('${active} .artifact-toolbar button')].find(b => b.textContent === 'Newer version').click()`);
-  await waitFor(`document.querySelector('${active} .artifact-toolbar [href]')?.getAttribute('href').includes('abcdef012345')`);
-  assert.equal(await js("document.querySelectorAll('.artifact-tab-label').length"), 1, 'Version picker switches inside the tab');
-  await js(`(() => { const select = document.querySelector('.artifact-tab.active .artifact-version-picker'); select.value = select.options[0].value; select.dispatchEvent(new Event('change')); })()`);
-  await waitFor(`document.querySelector('${active} .artifact-toolbar [href]')?.getAttribute('href').includes('012345abcdef')`);
+  // The version stepper (the Makes pane's header) replaces the version list: ‹ v1 of 2 › steps inside the one make.
+  await waitFor(`document.querySelector('${active} .makes-stepper')?.hidden === false`);
+  assert.equal(await js(`document.querySelector('${active} .makes-step-label').textContent`), 'v1 of 2');
+  await waitFor(`document.querySelector('${active} .makes-download')?.getAttribute('href')?.includes('012345abcdef')`);  // The current version remains shown.
+  await js(`document.querySelector('${active} .makes-step-next').click()`);
+  await waitFor(`document.querySelector('${active} .makes-download')?.getAttribute('href')?.includes('abcdef012345')`);
+  assert.equal(await js("Number(document.querySelector('.makes-pane').dataset.count)"), 1, 'The stepper switches inside the one make');
+  await js(`document.querySelector('${active} .makes-step-prev').click()`);
+  await waitFor(`document.querySelector('${active} .makes-download')?.getAttribute('href')?.includes('012345abcdef')`);
   await js('window.versionFixture.remove(); delete window.versionFixture');
   await close(); win.setContentSize(1440, 900); await navigate('home');
   console.log('PASS: artifact layout, locators, thumbnails/keyboard, lists, cell coordinates, HTML sandbox/widths, line numbers, PDF resize/zoom, image zoom and versions.');

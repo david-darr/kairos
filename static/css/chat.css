@@ -352,24 +352,10 @@
   .chat-layout.has-pane.pane-maximized > .side-chat,
   .chat-layout.pane-maximized > .chat-pane-resizer { display: none; }
 }
-.artifact-pane-top { flex-shrink: 0; border-bottom: 1px solid var(--border); }
-.artifact-tabs { display: flex; overflow-x: auto; min-width: 0; }
-.artifact-tab { display: flex; align-items: center; flex: 0 1 220px; min-width: 120px; border-right: 1px solid var(--border); }
-.artifact-tab.active { background: var(--surface-2); box-shadow: inset 0 -2px var(--accent); }
-.artifact-tab-label, .artifact-tab-close {
-  font: inherit; font-size: 12px; color: var(--text-dim); background: transparent;
-  border: 0; cursor: pointer; min-height: 38px;
-}
-.artifact-tab-label { flex: 1; min-width: 0; padding: 10px 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-.artifact-tab-close { flex: 0 0 34px; padding: 6px; }
-.artifact-tab.active .artifact-tab-label { color: var(--accent); }
-.artifact-tab-label:hover, .artifact-tab-close:hover { background: var(--surface-2); color: var(--text); }
-.artifact-tab-label:focus-visible, .artifact-tab-close:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 .artifact-tab-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .artifact-tab-panel[hidden] { display: none; }
 .artifact-origin { display: block; padding: 2px 0; font-size: 11px; color: var(--text-dim); text-align: left; }
 .artifact-origin[hidden], .artifact-foreign-bar [hidden] { display: none; }
-.artifact-tab-add { flex: 0 0 auto; min-width: 36px; }
 .artifact-open-menu { width: min(360px, calc(100vw - 24px)) !important; }
 .artifact-open-menu .documents-menu-search { position: sticky; top: 0; z-index: 1; }
 .artifact-empty > p { padding: 16px; }
@@ -384,18 +370,11 @@
 .chat-files-group-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .chat-documents-toggle { flex-shrink: 0; font-size: 11px; }
 @media (max-width: 680px) {
-  .artifact-tab-add, .artifact-origin, .artifact-foreign-bar button { min-width: 44px; min-height: 44px; }
+  .artifact-origin, .artifact-foreign-bar button { min-width: 44px; min-height: 44px; }
   .artifact-foreign-bar { padding: 8px; }
 }
-.artifact-header-controls { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-/* Matched on both classes deliberately: interface.css loads after this file
-   and carries a base `.btn { display: inline-flex }`, which beats a
-   single-class rule here on source order alone and brought this button back
-   at 900px (caught by scripts/artifact-pane-checks.cjs). */
-@media (max-width: 1100px) { .artifact-maximize.btn { display: none; } }
+/* Maximize makes no sense below the split's width, where the pane is an overlay already (the control is .rd-icon-btn: redesign-parts.css). */
 @media (max-width: 680px) {
-  .artifact-tab-label, .artifact-tab-close { min-height: 44px; }
-  .artifact-tab-close { flex-basis: 44px; }
   .artifact-panel .btn, .artifact-panel .office-tab { min-height: 44px; min-width: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .chat-layout.has-pane #chat-main { transition: none !important; } }
@@ -532,7 +511,6 @@
 @media (max-width: 768px) {
   .artifact-panel { position: fixed; inset: var(--window-controls-h) 0 0; width: 100%; background: var(--bg-panel-solid); }
   .artifact-panel > .artifact-header { min-height: 62px; padding: 12px 16px 12px 62px; }
-  .artifact-viewer > .artifact-pane-top { padding: 9px 0 9px 62px; }
   .artifact-tab-panel > .artifact-header { padding: 12px 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .artifact-panel { animation: none; } .artifact-card { transition: none; } }
@@ -825,8 +803,7 @@
 .artifact-skeleton span:nth-child(2n) { width: 62%; }
 @keyframes artifact-shimmer { to { background-position: -250% 0; } }
 @media (prefers-reduced-motion: reduce) { .artifact-skeleton span { animation: none; } }
-.artifact-version-picker { max-width: 64px; flex-shrink: 0; padding: 3px; font-size: 11px; }
-.artifact-toolbar [hidden], .artifact-version-picker[hidden] { display: none; }
+.artifact-toolbar [hidden] { display: none; }
 .office-grid-wrap { max-height: 65vh; overflow: auto; }
 .office-grid thead th { z-index: 2; }
 .office-grid tr > :first-child { position: sticky; left: 0; z-index: 1; background: var(--bg-panel-solid); }
@@ -877,7 +854,6 @@
   .artifact-thumbnail-rail { flex-direction: row; max-height: 140px; }
   .artifact-thumbnail { width: 100px; }
 }
-@media (max-width: 680px) { .artifact-version-picker { min-height: 44px; } }
 /* Hidden images keep their loading bars visible until decoding completes. */
 .artifact-image-viewport img[hidden] { display: none; }
 .office-grid tbody th { top: auto; }
@@ -886,7 +862,7 @@
    320px without shrinking the model label or the touch targets. */
 @media (max-width: 768px) {
   .input-icon-btn, .sidebar-settings-btn, .sidebar-user-card,
-  .chat-summary-trigger, .artifact-header-controls .btn, .side-chat-send {
+  .chat-summary-trigger, .side-chat-send {
     min-width: 44px; min-height: 44px;
   }
   #chat-send, .forge-composer-send { width: 44px; height: 44px; }

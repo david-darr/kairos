@@ -9,7 +9,7 @@ export function mountSharedDesignCanvas(host, options) {
     entry = { options };
     const delegate = name => (...args) => entry.options[name]?.(...args);
     entry.canvas = mountDesignCanvas(host, { designId: options.designId,
-      onLoaded: delegate('onLoaded'), onSelection: delegate('onSelection'), onComments: delegate('onComments'), onOpenChat: delegate('onOpenChat') });
+      onLoaded: delegate('onLoaded'), onSelection: delegate('onSelection'), onComments: delegate('onComments'), onOpenChat: delegate('onOpenChat'), onState: delegate('onState') });
     canvases.set(options.designId, entry);
   }
   entry.options = options;

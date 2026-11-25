@@ -171,11 +171,11 @@ module.exports = async function checkMediaViewer({ js, win, waitFor, capture, de
     await waitFor(`document.querySelector('${viewer} .media-viewer-name')?.textContent === 'brief.docx' && !!document.querySelector('${viewer} .office-doc')`);
     assert.equal(await js("!!document.querySelector('.chat-layout .artifact-panel')"), false, 'a tap does not open the pane');
     await js(`document.querySelector('${viewer} .media-viewer-pane').click(); true`);
-    await waitFor(`!document.querySelector('${viewer}') && [...document.querySelectorAll('.artifact-tab-label')].some(t => t.textContent === 'brief.docx')`);
+    await waitFor(`!document.querySelector('${viewer}') && document.querySelector('.makes-pane .artifact-tab-panel:not([hidden]) h2')?.textContent === 'brief.docx'`);
     await js("import('/static/js/chatContent.js').then(m => m.closeArtifact())");
     // Ctrl-click still opens a document straight in the pane, without the viewer.
     await js(`[...(${assistant}).querySelectorAll('.artifact-card')].find(c => c.dataset.viewerName === 'budget.xlsx').dispatchEvent(new MouseEvent('click', { ctrlKey: true, bubbles: true, cancelable: true })); true`);
-    await waitFor("[...document.querySelectorAll('.artifact-tab-label')].some(t => t.textContent === 'budget.xlsx')");
+    await waitFor("document.querySelector('.makes-pane .artifact-tab-panel:not([hidden]) h2')?.textContent === 'budget.xlsx'");
     assert.equal(await js(`!!document.querySelector('${viewer}')`), false, 'Ctrl-click skips the viewer');
     await js("import('/static/js/chatContent.js').then(m => m.closeArtifact())");
     // Your attached picture opens with its chat-file details.

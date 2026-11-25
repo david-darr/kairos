@@ -130,7 +130,11 @@ module.exports = async function checkChatForgePatch({ js, win, waitFor, capture,
   })()`);
   assert.ok(Math.abs(switchResult.before - switchResult.after) < 2, 'Selecting a session file keeps the open split steady');
   await assertSettled('Session file selection');
-  await js("document.querySelector('.artifact-card').dispatchEvent(new MouseEvent('click', {ctrlKey:true, bubbles:true, cancelable:true})); document.querySelector('.chat-documents-toggle').click(); document.querySelector('.artifact-tab-label').click()");
+  await js("document.querySelector('.artifact-card').dispatchEvent(new MouseEvent('click', {ctrlKey:true, bubbles:true, cancelable:true})); document.querySelector('.chat-documents-toggle').click()");
+  // The picker replaced the tab strip: switch to an already-open make through it.
+  await js("document.querySelector('.makes-picker-btn').click()");
+  await waitFor("!!document.querySelector('.makes-picker-menu [data-tab-index=\"0\"] .makes-pick')");
+  await js("document.querySelector('.makes-picker-menu [data-tab-index=\"0\"] .makes-pick').click()");
   await assertSettled('Switch already-open documents');
   await capture('patch-documents-open');
   // Rapid reopen cancels the old registration without replacing saved DOM.

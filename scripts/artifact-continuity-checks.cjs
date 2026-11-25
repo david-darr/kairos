@@ -5,7 +5,13 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
   const title = 'A clearer direction for the workspace';
   const click = selector => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const reset = () => js("import('/static/js/chatContent.js').then(m => m.closeArtifact())");
-  const select = index => js(`document.querySelectorAll('.chat-layout .artifact-tab-label')[${index}].click()`);
+  // The Makes pane lists what is open in its picker (the tab strip is gone): pick, count and close go through it.
+  const openPicker = async () => { await js("document.querySelector('.chat-layout .makes-picker-btn').click()"); await waitFor("!!document.querySelector('.makes-picker-menu .makes-row')"); };
+  const select = async index => { await openPicker(); await js(`document.querySelector('.makes-picker-menu [data-tab-index="${index}"] .makes-pick').click()`); await waitFor("!document.querySelector('.makes-picker-menu')"); };
+  const closeTab = async index => {
+    await openPicker(); await js(`document.querySelector('.makes-picker-menu [data-tab-index="${index}"] .makes-pick-close').click()`);
+    await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))"); await waitFor("!document.querySelector('.makes-picker-menu')");
+  };
   const add = async text => {
     await js(`(() => { const button = document.querySelector('${active} .artifact-select'); if (button.getAttribute('aria-pressed') !== 'true') button.click(); })()`);
     await js(`document.querySelector('${active} [data-pick="md:lines=1-1"]').dispatchEvent(new MouseEvent('click', { bubbles:true, cancelable:true }))`);
@@ -13,7 +19,7 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
     await delay(50);
   };
   const send = () => js(`document.querySelector('${active} .artifact-foreign-actions .primary').click()`);
-  const count = () => js("document.querySelectorAll('.chat-layout .artifact-tab-label').length");
+  const count = () => js("Number(document.querySelector('.chat-layout .makes-pane')?.dataset.count || 0)");
   const heading = () => js(`document.querySelector('${active} .artifact-foreign-bar strong').textContent`);
   const assertS2 = async () => assert.equal(await js("document.querySelector('.chat-title').textContent"), 'Planning the week ahead');
   const startWrites = writes.length;
@@ -31,8 +37,8 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
   // The reopen entrance resizes the chat column, so wait for the settled split too.
   await waitFor("!document.querySelector('.chat-layout.pane-opening')");
   await delay(100);
-  await click('.artifact-tab-add');
-  await waitFor("[...document.querySelectorAll('.artifact-open-menu .custom-select-item')].some(n => n.textContent === 'weekly-plan.md')");
+  await click('.chat-layout .makes-picker-btn');
+  await waitFor("[...document.querySelectorAll('.artifact-open-menu .makes-pick strong')].some(n => n.textContent === 'weekly-plan.md')");
   assert.equal(await js("document.querySelector('.artifact-open-menu .custom-select-heading').textContent"), 'This chat');
   await js("document.querySelector('.artifact-open-menu input').value='weekly'; document.querySelector('.artifact-open-menu input').dispatchEvent(new Event('input')); document.querySelector('.artifact-open-menu .custom-select-item').click()");
   await waitFor(`document.querySelector('${active} h2')?.textContent === 'weekly-plan.md' && !!document.querySelector('${active} .artifact-document')`);
@@ -111,8 +117,8 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
     demoState.artifactReviewNewer = true;
     await navigate('home'); liveControls.emit('s1', { done: true });
     await navigate('chat', { sessionId: 's2' });
-    await waitFor(`[...document.querySelectorAll('${active} .artifact-toolbar button')].some(button => button.textContent === 'Newer version' && !button.hidden)`);
-    assert.equal(await js(`document.querySelector('${active} .artifact-toolbar button:not(.artifact-select)').textContent`), 'Newer version');
+    await waitFor(`document.querySelector('${active} .makes-stepper')?.hidden === false && !document.querySelector('${active} .makes-step-next').disabled`);
+    assert.equal(await js(`document.querySelector('${active} .makes-step-label').textContent`), 'v1 of 2', 'the stepper offers the newer version');
     assert.equal(await js(`document.querySelector('${active} .artifact-foreign-actions [role="status"]').textContent`), 'Done');
     await assertS2();
   } finally {
@@ -120,17 +126,17 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
     demoState.artifactReviewNewer = false;
   }
   // Background opens preserve the selected document.
-  await js("document.querySelectorAll('.chat-layout .artifact-tab-close')[1].click()");
+  await closeTab(1);
   await js("document.querySelector('.artifact-card').dispatchEvent(new MouseEvent('click', {ctrlKey:true, bubbles:true, cancelable:true}))");
   assert.equal(await count(), 2);
   assert.equal(await js(`document.querySelector('${active} h2').textContent`), 'project-brief.md', 'Control-click keeps the selected tab');
   // Replacing the visible pane only parks documents; the header restores it.
-  await js("document.querySelectorAll('.chat-layout .artifact-tab-close')[1].click()");
+  await closeTab(1);
   await click('.chat-files-toggle'); await waitFor("!!document.querySelector('.chat-file-row')");
   await js("document.querySelector('.chat-file-row').dispatchEvent(new MouseEvent('auxclick', {button:1, bubbles:true, cancelable:true}))");
   assert.equal(await count(), 2);
   assert.equal(await js(`document.querySelector('${active} h2').textContent`), 'project-brief.md');
-  await js("document.querySelectorAll('.chat-layout .artifact-tab-close')[1].click()");
+  await closeTab(1);
   await click('.chat-files-toggle'); await waitFor("!!document.querySelector('.chat-file-row')");
   await click('.chat-files-group-heading button');
   assert.equal(await count(), 2, 'Open all adds the group without changing the active document');
@@ -155,7 +161,9 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
   await waitFor("[...document.querySelectorAll('.artifact-foreign-bar .meta')].some(n => n.textContent.includes('Not sent: the app closed'))");
   await delay(300);
   assert.equal(writes.slice(queuedWrites).filter(w => w.path === '/api/chat/live').length, 0, 'restored queued comments are not auto-sent');
-  assert.ok(await js("[...document.querySelectorAll('.chat-layout .artifact-tab-label')].some(button => button.textContent === 'shared-notes.txt')"), 'Chat-file uploads survive restart too');
+  await openPicker();
+  assert.ok(await js("[...document.querySelectorAll('.makes-picker-menu .makes-pick strong')].some(name => name.textContent === 'shared-notes.txt')"), 'Chat-file uploads survive restart too');
+  await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))"); await waitFor("!document.querySelector('.makes-picker-menu')");
   assert.equal(await js("[...document.querySelectorAll('.toast')].filter(n => n.textContent.includes('1 saved document removed')).length"), 1);
   demoState.staleArtifacts = [];
   // Moving the parked DOM must keep an HTML iframe's browsing context too.

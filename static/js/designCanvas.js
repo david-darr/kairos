@@ -94,7 +94,7 @@ export function sizeFor(info, w, h) {
 }
 const boardUrl = (id, slug, extra = '') => `/api/designs/${encodeURIComponent(id)}/boards/${encodeURIComponent(slug)}/render${extra}`;
 
-export function mountDesignCanvas(host, { designId, compact = false, onSelection = null, onComments = null, onOpenChat = null, onLoaded = null } = {}) {
+export function mountDesignCanvas(host, { designId, compact = false, onSelection = null, onComments = null, onOpenChat = null, onLoaded = null, onState = null } = {}) {
   const lifetime = new AbortController();
   const signal = lifetime.signal;
   let design = null, comments = [], versions = [], renderAvailable = false;
@@ -123,7 +123,7 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
   for (const [id, label] of [['tokens', 'Tokens'], ['versions', 'Versions'], ['comments', 'Comments']]) {
     panelBtns[id] = el('button', { type: 'button', class: 'btn quiet', text: label, 'aria-pressed': 'false', 'aria-controls': `design-panel-${designId}`, onclick: () => togglePanel(id) });
   }
-  const exportBtn = el('button', { type: 'button', class: 'btn quiet', text: 'Export', 'aria-haspopup': 'menu', onclick: () => openExport(exportBtn) });
+  const exportBtn = el('button', { type: 'button', class: 'btn quiet design-export-btn', text: 'Export', 'aria-haspopup': 'menu', onclick: () => openExport(exportBtn) });
   const addBtn = el('button', { type: 'button', class: 'btn quiet', text: 'Add board', 'aria-haspopup': 'menu', onclick: () => addBoard(addBtn) });
   // Designs made before formats keep their sizes until the person fits them (core/design_formats.py infer).
   const fitFormatBtn = el('button', { type: 'button', class: 'btn quiet design-fit-format', text: 'Fit to format', hidden: true, 'aria-haspopup': 'menu',
@@ -160,6 +160,7 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     build();
     if (first) { view === 'list' ? paintList() : requestAnimationFrame(() => fitAll(false)); onLoaded?.(data); }
     if (panel.dataset.kind) renderPanel(panel.dataset.kind);
+    onState?.();
     return data;
   }
   const openComments = () => comments.filter(c => c.status !== 'resolved');
@@ -456,6 +457,7 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     for (const [name, node] of boardNodes) node.wrap.classList.toggle('selected', name === slug);
     focusBtn.disabled = !order().length;
     if (slug) status.textContent = `${manifest().boards[slug]?.title} selected`;
+    onState?.();
   }
 
   // -- keyboard ----------------------------------------------------------------
@@ -842,8 +844,9 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
       el('button', { type: 'button', class: 'btn primary', text: 'Back to current', onclick: endPreview }));
     setMode('pan'); build(); updateLive();
     if (panel.dataset.kind === 'versions') versionsPanel(sheetContent || panel);
+    onState?.();
   }
-  function endPreview() { preview = null; banner.hidden = true; build(); if (panel.dataset.kind === 'versions') versionsPanel(sheetContent || panel); }
+  function endPreview() { preview = null; banner.hidden = true; build(); if (panel.dataset.kind === 'versions') versionsPanel(sheetContent || panel); onState?.(); }
   async function restore(n) {
     try { await api(`/api/designs/${designId}/versions/${n}/restore`, { method: 'POST' }); toast(`Restored version ${n} as a new version`, 'success'); preview = null; banner.hidden = true; await reloadAll(); }
     catch { /* api shows it. */ }
@@ -1079,6 +1082,10 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     root, ready,
     get design() { return design; },
     reload: reloadAll,
+    // The Makes pane's header drives these (2026-11-25): its Export button, the board its Code view shows, and its version stepper.
+    openExport: anchor => openExport(anchor),
+    board: () => (selected && manifest()?.boards?.[selected] ? selected : order()[0] || null),
+    previewVersion, endPreview, previewState: () => preview?.n || null,
     fit: fitAll, zoomTo, zoomToBoard, openFocus, closeFocus, setMode, setView, togglePanel, addBoard: () => addBoard(addBtn), fitFormat,
     fitBoards: slugs => { fitRect(bounds(slugs), 48, false); autoFit = false; },
     state: () => ({ zoom, tx, ty, mode, view, selected, focus: focus?.slug || null, live: Number(root.dataset.live || 0), preview: preview?.n || null }),

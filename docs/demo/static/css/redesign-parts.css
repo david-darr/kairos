@@ -286,13 +286,7 @@
 .kairos-redesign .browser-pill:hover { color: var(--rd-ink); background: var(--rd-surface-2); }
 .kairos-redesign .browser-pill[hidden] { display: none; }
 
-/* The Documents pane keeps its tabs and per-document header; they take the panel's header look. */
-.kairos-redesign .artifact-viewer .artifact-pane-top { border-color: var(--rd-line); }
-.kairos-redesign .artifact-viewer .artifact-tab.active { background: var(--rd-surface-2); box-shadow: none; }
-.kairos-redesign .artifact-viewer .artifact-tab.active .artifact-tab-label { color: var(--rd-ink); }
-.kairos-redesign .artifact-viewer .artifact-header { border-color: var(--rd-line); }
-.kairos-redesign .artifact-viewer .artifact-header h2 { font: 600 15px/1.3 var(--rd-font-ui); font-style: normal; color: var(--rd-ink); margin: 0 0 2px; }
-.kairos-redesign .artifact-header-controls { display: flex; align-items: center; gap: 6px; flex: none; }
+/* The Makes pane's header is styled in makes-pane.css. */
 .kairos-redesign .browser-toolbar { gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--rd-line); }
 .kairos-redesign .browser-address { height: 34px; padding: 0 14px; border: 1px solid var(--rd-line); border-radius: var(--rd-r-field); background: var(--rd-ground); color: var(--rd-ink); font: 13px var(--rd-font-ui); }
 .kairos-redesign .browser-address:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 1px; }
