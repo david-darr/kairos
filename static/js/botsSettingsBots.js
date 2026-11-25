@@ -26,9 +26,10 @@ export async function mount(host, ctx = {}) {
   showDensity(); desktopWidth.addEventListener('change', showDensity);
   abort.signal.addEventListener('abort', () => desktopWidth.removeEventListener('change', showDensity));
   const toggle = (name, title, hint = '') => SwitchRow({ title, hint, checked: getPref(name) === 'true', onChange: value => { setPref(name, String(value)); status.textContent = 'Saved on this device.'; } });
-  const replay = async (path, name) => {
+  // Literal imports at the call sites, so the website demo's bundle includes them.
+  const replay = async (load, name) => {
     try {
-      const module = await import(path);
+      const module = await load();
       if (dead) return;
       if (name === 'welcome') await module.openWelcome({ force: true, signal: abort.signal });
       else {
@@ -57,8 +58,8 @@ export async function mount(host, ctx = {}) {
     choose('font', 'Chat font', [['inter', 'Inter'], ['system', 'System'], ['serif', 'Serif']]),
     toggle('bubbles', 'Colour user bubbles'), toggle('threads', 'Show threads'), toggle('pins', 'Pinned circles'), densityRow, toggle('runCard', 'Run card'), toggle('universalPins', 'Universal pins', 'In Advanced, pinned bots from every team stay at the top of the sidebar while the rest scrolls.'), toggle('tools', 'Show tool calls'),
   ] }), Card({ label: 'New bots', children: [defaults, h('label', { class: 'bots-row' }, [h('span', { text: 'Thread concurrency' }), concurrency])] }),
-  Card({ label: 'Get started', children: [Button({ label: 'Replay tour', onClick: () => replay('./botsTour.js', 'tour') }),
-    Button({ label: 'Replay welcome', onClick: () => replay('./botsWelcome.js', 'welcome') }),
+  Card({ label: 'Get started', children: [Button({ label: 'Replay tour', onClick: () => replay(() => import('./botsTour.js'), 'tour') }),
+    Button({ label: 'Replay welcome', onClick: () => replay(() => import('./botsWelcome.js'), 'welcome') }),
     Button({ label: 'Check setup', onClick: async () => {
       try { const module = await import('./botsSetupChecklist.js'); if (!dead) { setupHandle?.destroy(); setupHandle = await module.mount(setupHost, { signal: abort.signal }); } }
       catch { if (!dead) status.textContent = 'Setup checklist could not load. Try again.'; }

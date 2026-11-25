@@ -82,7 +82,8 @@ export function mount(host, ctx = {}) {
   // changed address the second time on, because a browser may remember a failed module address.
   function ensureLegacy() {
     if (!ctx.legacy || integ) return Promise.resolve();
-    legacyLoading ||= import(legacyTries++ ? `./settingsIntegrations.js?retry=${legacyTries}` : './settingsIntegrations.js').then(module => {
+    // The first try is a literal import, so the website demo's bundle includes the module (2026-11-25).
+    legacyLoading ||= (legacyTries++ ? import(`./settingsIntegrations.js?retry=${legacyTries}`) : import('./settingsIntegrations.js')).then(module => {
       if (destroyed) return;
       legacyError = '';
       integ = module.createIntegrations({ arrive, closeSettings: ctx.close, onRedraw: () => draw(),
