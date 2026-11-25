@@ -1,5 +1,5 @@
 /* Team surfaces use only the Bots tokens and stay inside Bots mode. */
-[data-app-mode="bots"] .bots-team-map { display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--bots-ink); font: 400 var(--bots-text-row)/1.4 var(--bots-font-sans); background: var(--bots-app); }
+[data-app-mode="bots"] .bots-team-map { display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--bots-ink); font: 400 var(--bots-text-row)/1.4 var(--bots-font-sans); }
 [data-app-mode="bots"] .bots-team-map-head { display: flex; gap: 10px; align-items: center; padding: 16px 20px; flex-wrap: wrap; }
 [data-app-mode="bots"] .bots-team-map-head h1 { flex: 1; margin: 0; font-size: 18px; }
 [data-app-mode="bots"] .bots-team-canvas-host { position: relative; flex: 1; min-height: 250px; overflow: hidden; }

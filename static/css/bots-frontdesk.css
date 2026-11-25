@@ -1,6 +1,6 @@
 /* Front desk, cards and Make. All paint comes from the Bots tokens. */
-[data-app-mode="bots"] .bots-shell.bots-frontdesk { display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto minmax(0,1fr); position:relative; width:100%; height:100%; min-width:0; min-height:0; color:var(--bots-ink); background:var(--bots-app); font-family:var(--bots-font-sans); }
-[data-app-mode="bots"] .fd-header { display:flex; flex:none; align-items:center; gap:16px; padding:16px 24px; background:var(--bots-app); }
+[data-app-mode="bots"] .bots-shell.bots-frontdesk { display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto minmax(0,1fr); position:relative; width:100%; height:100%; min-width:0; min-height:0; color:var(--bots-ink); font-family:var(--bots-font-sans); }
+[data-app-mode="bots"] .fd-header { display:flex; flex:none; align-items:center; gap:16px; padding:16px 24px; }
 [data-app-mode="bots"] .fd-header-main { display:grid; justify-items:start; min-width:0; }
 /* On a bot's page the front desk is embedded (botsFrontDesk.js embedded): the page's hero and switch carry its name and Chat, Tasks and Make. */
 [data-app-mode="bots"] .bots-shell-main .fd-back { display:none; }

@@ -23,10 +23,8 @@
 .acct-add:hover:not(:disabled) { color: var(--text); border-color: var(--text-dim); }
 .acct-add:disabled { opacity: .4; cursor: not-allowed; }
 
-/* Desktop app: in the title bar, at its right end before the window controls. */
-.acct-switcher-titlebar { margin-left: auto; -webkit-app-region: no-drag; }
-.acct-switcher-titlebar .acct-chip { width: 22px; height: 22px; font-size: 10.5px; }
-/* Browser on a desktop: above the account row at the foot of the sidebar. */
+/* A desktop, in the app or a browser: above the profile row at the foot of the sidebar (the title bar that held them in
+   the app is gone, 2026-11-24). The rail hides it (redesign-sidebar.css). */
 .acct-switcher-sidebar { flex-wrap: wrap; padding: 4px 6px 8px; }
 @media (min-width: 769px) { .sidebar-collapsed .acct-switcher-sidebar { flex-direction: column; padding: 4px 0 8px; } }
 /* Phone: a row of its own at the top of the drawer's foot. */
@@ -34,12 +32,12 @@
 .acct-switcher-drawer { flex: 1 0 100%; gap: 10px; padding: 0 6px 6px; }
 .acct-switcher-drawer .acct-chip { width: 34px; height: 34px; font-size: 15px; }
 
-/* Whose account is open, at a glance: its colour on the avatar, the title bar's lower edge (desktop app), a band
-   along the top of the page (browser on a desktop) and a dot on the phone's menu button. */
+/* Whose account is open, at a glance: its colour on the avatar's ring (the profile row at the foot of the sidebar, and
+   the avatar beside each account), a band along the top of the page (browser on a desktop) and a dot on the phone's
+   menu button. The desktop app's title bar, which used to carry a teal line in it, is gone. */
 :root[data-account-color] :is(.sidebar-avatar, .ms-drawer-avatar, .workspace-profile-avatar) {
   box-shadow: 0 0 0 2px var(--sidebar-bg), 0 0 0 4px var(--account-color);
 }
-:root.electron-shell[data-account-color] .titlebar { box-shadow: inset 0 -2px 0 var(--account-color); }
 @media (min-width: 769px) {
   :root[data-account-color]:not(.electron-shell) body::before {
     content: ""; position: fixed; inset: 0 0 auto; height: 3px; z-index: 10050; pointer-events: none; background: var(--account-color);

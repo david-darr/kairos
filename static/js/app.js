@@ -21,7 +21,7 @@ import { phoneRoute, initMobileShell, isPhoneShell } from './mobileShell.js';
 import { hasLeaveGuard, canLeaveView } from './leaveGuard.js';
 
 import { mountForgeRail } from './forgeRail.js';
-import { MODES, FORGE_NAV, BOTS_NAV, TAB_LABELS, restoreMode, modeForTab, homeTabFor } from './appModes.js';
+import { MODES, FORGE_NAV, BOTS_NAV, restoreMode, modeForTab, homeTabFor } from './appModes.js';
 import { createSwitcher } from './appSwitcher.js';
 import { normalizeBotsTarget, notificationTarget, sessionTarget } from './botsNavigation.js';
 import { createWatcher as watchBotInbox, prefs as botNotifyPrefs } from './botNotifications.js';
@@ -227,8 +227,6 @@ async function performSwitch(tabId, options = {}) {
   const viewId = tabId;
   document.documentElement.dataset.view = viewId;
   document.documentElement.toggleAttribute('data-home', !!options.home || tabId === 'home');
-  const titlebarTab = document.getElementById("titlebar-tab");
-  if (titlebarTab) titlebarTab.textContent = TAB_LABELS[tabId] || NAV.find((item) => item.id === tabId)?.label || document.querySelector(`.nav-item[data-tab="${tabId}"]`)?.textContent?.trim() || "";
   document.querySelectorAll(".nav-item").forEach((item) => {
     // The Bots rail marks its own rows: they all share one tab id (botsRail.js).
     if (item.dataset.agentId !== undefined) return;
@@ -394,7 +392,6 @@ async function buildSidebar() {
   forgeAccess = !!(identity?.machine_access || identity?.is_admin);
   if (!modeAllowed(appMode)) rememberMode('kairos');
   if (appMode === 'bots') mountAttention(); else unmountAttention();
-  document.getElementById('titlebar-switcher')?.remove();
   // The apps this person may use, on the root for the phone drawer (mobileSidebar.js), which has no logo menu.
   const modes = allowedModes();
   document.documentElement.dataset.appModes = modes.join(' ');
@@ -404,9 +401,6 @@ async function buildSidebar() {
   brand.firstElementChild.classList.add("brand-wordmark");
   brand.firstElementChild.setAttribute("role", "img");
   brand.firstElementChild.setAttribute("aria-label", "Kairos");
-  // In the desktop app the wordmark lives in the title bar instead.
-  const titlebarBrand = document.getElementById("titlebar-brand");
-  if (titlebarBrand) titlebarBrand.innerHTML = brand.innerHTML;
   // The app switcher (2026-11-17, replacing the Kairos | Forge | Bots switch and the title bar's mode tabs):
   // the KAIROS logo is a button that opens Kairos, Forge and Browse, whichever this person may use. Bots is
   // a mode of Kairos, entered from its tile, so in Bots the logo still shows KAIROS (appSwitcher.js).
@@ -415,23 +409,15 @@ async function buildSidebar() {
   // With one app (Kairos only) the logo is plain, except in Bots, where it is the way back to Kairos Home.
   // Bots keeps the Kairos sidebar on a desktop (2026-11-20), so Home is a row away there; a phone's Bots still needs the logo.
   const menu = apps.length > 1 || (appMode === 'bots' && !desktopSidebar.matches);
-  const switcher = createSwitcher({ modes: apps, current: shownApp, pick: mode => switchMode(mode).then(() => { const back = () => { if (!document.activeElement || document.activeElement === document.body) document.querySelector('#titlebar-switcher, #app-switcher')?.focus({ preventScroll: true }); }; back(); setTimeout(back, 300); }), menu });
+  const switcher = createSwitcher({ modes: apps, current: shownApp, pick: mode => switchMode(mode).then(() => { const back = () => { if (!document.activeElement || document.activeElement === document.body) document.querySelector('#app-switcher')?.focus({ preventScroll: true }); }; back(); setTimeout(back, 300); }), menu });
   brand.replaceChildren(switcher);
-  // Browse draws its own sidebar and hides this one, so its title bar carries the same switcher.
-  const titlebar = document.documentElement.classList.contains('electron-shell') && document.getElementById('titlebar');
-  if (titlebar && appMode === 'browse' && titlebarBrand) {
-    const own = createSwitcher({ modes: apps, current: shownApp, pick: mode => switchMode(mode), compact: true, menu: true, id: 'titlebar-switcher' });
-    own.classList.add('titlebar-switcher');
-    titlebarBrand.after(own);
-  }
   // A development copy (scripts/dev_instance.py) says so on every page, so it
-  // is never mistaken for the real app.
+  // is never mistaken for the real app: a small badge under the name in the sidebar's header.
   api("/api/auth/status").then((status) => {
     if (!status?.instance) return;
     const badge = () => Object.assign(document.createElement("span"), { className: "instance-badge", textContent: status.instance.toUpperCase(),
       title: `Development copy "${status.instance}": its own data, separate from your real Kairos` });
     (brand.querySelector('.rd-brand-name') || brand).append(badge());
-    document.getElementById("titlebar-brand")?.append(badge());
     document.title = `Kairos (${status.instance})`;
   }).catch(() => {});
 
@@ -458,7 +444,8 @@ async function buildSidebar() {
   if (kairosSidebar) items.set('botsHome', { id: 'botsHome', label: 'Bots', svg: ICONS.agents, mark: 'bots' });
   setKnownTabs([...items.values()]);
   // Groups, order and hidden tabs: Settings > Layout (layout.js).
-  // Browse draws its own sidebar (views/browse.js); the app's is hidden there.
+  // Browse is a mode with the normal sidebar (2026-11-24): its own content (address, pins, tabs, tools) is put into #nav
+  // by views/browse.js, so the nav items are none and the view re-adds its part when the sidebar is rebuilt (below).
   const modeNav = kairosSidebar ? null : appMode === 'forge' ? FORGE_NAV : appMode === 'bots' ? BOTS_NAV : appMode === 'browse' ? [] : null;
   const groups = modeNav ? [{ ids: modeNav.map(item => item.id) }] : sidebarLayout([...items.keys()]);
   if (modeNav) for (const item of modeNav) items.set(item.id, { ...item, svg: ICONS[item.icon] });
@@ -508,6 +495,8 @@ async function buildSidebar() {
   });
   await buildSidebarFooter();
   if (desktopNav) document.getElementById("sidebar-footer").prepend(desktopNav.allButton);
+  // The sidebar is whole again: a view that lives in it (Browse) puts its part back into #nav.
+  document.dispatchEvent(new Event('kairos:sidebar-rebuilt'));
   return customTabs.filter((item) => !NAV.some((builtIn) => builtIn.id === item.id));
 }
 

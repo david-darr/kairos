@@ -63,11 +63,11 @@
 <link rel="stylesheet" href="/static/css/account-switcher.css">
 </head>
 <body>
-  <!-- The desktop window's title bar (style.css .titlebar): drag anywhere on
-       it; Windows draws its window controls over the right end in the bar's
-       colour (electron/main.js, appearance.js syncTitleBar). Hidden in a
-       browser tab. -->
-  <header id="titlebar" class="titlebar"><div class="titlebar-brand" id="titlebar-brand"></div><span class="titlebar-tab" id="titlebar-tab"></span></header>
+  <!-- The desktop window's top edge (style.css .window-drag, 2026-11-24): there is no title bar any more. This empty,
+       transparent strip along the top of the window is the part you drag it by (Windows draws its own buttons over the
+       right end). It is the first thing in the page, because a control marked no-drag only cuts a hole in a drag region
+       that comes before it. Hidden in a browser tab. -->
+  <div id="window-drag" class="window-drag" aria-hidden="true"></div>
   <div id="app">
     <!-- Phone navigation is the sliding sidebar (static/js/mobileSidebar.js,
          2026-11-02), built apart from this desktop sidebar. The backdrop

@@ -195,14 +195,17 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
     assert.deepEqual([tab.top, tab.bottom, tab.left], [12, 12, 12], `${name}, browser tab: the panel is 12px from the top, bottom and left edge: ${JSON.stringify(tab)}`);
     await js("document.documentElement.classList.add('electron-shell')"); await delay(300);
     const bar = await gaps();
-    const barRect = await js("(() => { const b = document.getElementById('titlebar').getBoundingClientRect(); const s = document.getElementById('sidebar').getBoundingClientRect(); return { h: b.height, left: Math.round(b.left), sideRight: Math.round(s.right), bg: getComputedStyle(document.getElementById('titlebar')).backgroundColor }; })()");
-    assert.equal(barRect.h, 36, 'the desktop title bar is 36px');
+    // 2026-11-24: the desktop app has no title bar. The page starts at the top of the window, the panel keeps the same 12px
+    // gap as in a browser tab, and the window is dragged by an empty strip along the top edge that never covers a control.
+    const edge = await js("(() => { const s = document.getElementById('window-drag'), r = s.getBoundingClientRect(), a = document.getElementById('app').getBoundingClientRect(), logo = document.getElementById('app-switcher'); return { bar: !!document.getElementById('titlebar'), strip: [Math.round(r.top), Math.round(r.height), getComputedStyle(s).webkitAppRegion, getComputedStyle(s).backgroundColor], appTop: a.top, logoRegion: getComputedStyle(logo).webkitAppRegion }; })()");
+    assert.equal(edge.bar, false, 'there is no title bar');
+    assert.deepEqual(edge.strip, [0, 36, 'drag', 'rgba(0, 0, 0, 0)'], 'a clear 36px drag strip along the top edge');
+    assert.equal(edge.appTop, 0, 'the page starts at the top of the window');
     assert.equal(bar.top, bar.bottom, `${name}, desktop app: the panel's gap to the window top (${bar.top}) equals its gap to the window bottom (${bar.bottom})`);
     assert.deepEqual([bar.top, bar.bottom, bar.left], [12, 12, 12], `${name}: all three gaps are 12px`);
-    assert.ok(barRect.left >= barRect.sideRight, 'the title bar (its drag area) starts where the panel ends, so the panel stays clickable');
-    assert.equal(barRect.bg, 'rgba(0, 0, 0, 0)', 'and is clear over the page background in Night');
-    // The panel's own top is clickable: nothing sits over the logo.
-    assert.equal(await js("(() => { const r = document.getElementById('app-switcher').getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + 8)?.closest('#app-switcher') !== null; })()"), true, 'the logo is not under the title bar');
+    // The panel's own top stays clickable where it reaches into the strip: the logo and the buttons are no-drag.
+    assert.equal(edge.logoRegion, 'no-drag', 'the logo is marked no-drag, so the strip cannot take its clicks');
+    assert.equal(await js("(() => { const r = document.getElementById('app-switcher').getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + 8)?.closest('#app-switcher') !== null; })()"), true, 'the logo is not under the strip');
     // The rail too.
     await js("document.getElementById('sidebar-toggle').click()"); await delay(700);
     const rail2 = await gaps();
@@ -220,7 +223,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
       canvas: !!host.querySelector('canvas'), bodyBg: getComputedStyle(document.body).backgroundColor, appBg: getComputedStyle(document.getElementById('app')).backgroundColor, contentBg: getComputedStyle(document.getElementById('content')).backgroundColor,
       sideZ: getComputedStyle(document.getElementById('sidebar')).zIndex, gutterHit: document.elementsFromPoint(6, innerHeight / 2).map(n => n.id || n.className).join('|') }; })()`);
   assert.equal(ground.position, 'fixed'); assert.notEqual(ground.display, 'none');
-  assert.deepEqual(ground.rect, ground.viewport, 'the background scene covers the whole window, gutters and title bar band included: ' + JSON.stringify(ground));
+  assert.deepEqual(ground.rect, ground.viewport, 'the background scene covers the whole window, gutters and the top edge included: ' + JSON.stringify(ground));
   assert.ok(ground.gutterIn && ground.canvas, 'it reaches behind the panel\'s left, top and bottom gutters and is drawn');
   assert.ok(ground.appBg === 'rgba(0, 0, 0, 0)' && ground.contentBg === 'rgba(0, 0, 0, 0)', 'nothing flat paints over it between the panel and the window edge: ' + ground.appBg + ' ' + ground.contentBg);
   assert.ok(Number(ground.sideZ) > 0, 'the panel stays above it');
@@ -229,7 +232,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   assert.ok(sample >= 1, 'the scene is a canvas');
   await capture('shell-frame-night');
   await js("document.documentElement.classList.add('electron-shell')"); await delay(300);
-  await capture('shell-frame-titlebar-night');
+  await capture('shell-frame-electron-night');
   await js("document.documentElement.classList.remove('electron-shell')"); await delay(200);
 
   // -- Pinned: the grid, Edit mode, drag order, keyboard focus kept across a rebuild ---------------------------------------

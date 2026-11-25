@@ -170,12 +170,16 @@ app.whenReady().then(async () => {
     await js(`document.querySelector('.modal-close-btn')?.click()`);
     ok('My account shows the account colour (his own checked) and the switching PIN');
 
-    // 6. The desktop app's title bar holds the switcher (the class Electron's preload gives the real window).
+    // 6. In the desktop app (the class Electron's preload gives the real window) the switcher is in the sidebar's foot,
+    // beside the profile row, as in a browser: there is no title bar any more (2026-11-24), and the account colour is the
+    // profile avatar's ring.
     await js(`document.documentElement.classList.add('electron-shell'); document.dispatchEvent(new Event('kairos:layout'))`);
-    await waitFor(`!!document.querySelector('#titlebar .acct-switcher-titlebar .acct-chip[aria-pressed=true]')`);
-    assert.equal(await js(`getComputedStyle(document.getElementById('titlebar')).boxShadow.includes('inset')`), true);
-    await shot('desktop-app-titlebar');
-    ok('in the desktop app the switcher sits in the title bar, whose lower edge takes the account colour');
+    await waitFor(`!!document.querySelector('#sidebar-footer .acct-switcher-sidebar .acct-chip[aria-pressed=true]')`);
+    assert.equal(await js(`!document.getElementById('titlebar') && !document.querySelector('.acct-switcher-titlebar')`), true, 'no title bar, so no switcher in one');
+    assert.equal(await js(`(() => { const foot = document.getElementById('sidebar-footer'), strip = foot.querySelector('.acct-switcher-sidebar'), row = foot.querySelector('.sidebar-footer-row'); return !!strip && !!row && !!(strip.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING); })()`), true, 'the strip sits just above the profile row');
+    assert.equal(await js(`getComputedStyle(document.querySelector('#sidebar .sidebar-avatar')).boxShadow.includes('rgb')`), true, 'the profile avatar carries the account colour as its ring');
+    await shot('desktop-app-sidebar-foot');
+    ok('in the desktop app the switcher sits in the sidebar foot beside the profile row, and the account colour is the avatar ring');
 
     // 7. Phone width: the switcher in the drawer, and a PIN on ana.
     await call('/api/auth/account/switch-pin', { method: 'PUT', body: { password: PASS.ana, pin: '2468' }, cookie: ana.cookie });

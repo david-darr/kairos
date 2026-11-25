@@ -20,8 +20,9 @@ function installChatWindows({ ipcMain, BrowserWindow, app, screen, fs, path, bac
       y: Math.max(area.y, Math.min(area.y + area.height - height, bounds.y)),
     } : {};
     const win = new BrowserWindow({ width, height, ...position, minWidth: 760, minHeight: 540,
-      backgroundColor: '#F3EADB', title: 'Kairos · Chat', titleBarStyle: 'hidden', autoHideMenuBar: true, icon: icon(),
-      ...(process.platform === 'win32' ? { titleBarOverlay: { color: '#EFE4D2', symbolColor: '#6B5646', height: 35 } } : {}),
+      // Night's ground and a clear overlay until the page reports its own look (window:title-bar): no top bar (2026-11-24).
+      backgroundColor: '#1B1612', title: 'Kairos · Chat', titleBarStyle: 'hidden', autoHideMenuBar: true, icon: icon(),
+      ...(process.platform === 'win32' ? { titleBarOverlay: { color: '#00000000', symbolColor: '#F2E8D8', height: 35 } } : {}),
       webPreferences: { contextIsolation: true, nodeIntegration: false, preload },
     });
     windows.set(id, win);

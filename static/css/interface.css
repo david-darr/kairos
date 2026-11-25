@@ -22,7 +22,7 @@
 /* The side margin every tab shares (Home included, redesign-home.css). */
 :root { --view-pad-x: 32px; }
 @media (min-width: 769px) {
-  .view { padding: 28px var(--view-pad-x) 36px; }
+  .view { padding: var(--view-pad-top, 28px) var(--view-pad-x) 36px; }
   .view.chat-layout, .view.forge-shell-view { padding: 0; }
 }
 .nav-item { border-radius: 14px; margin-bottom: 3px; }
@@ -220,7 +220,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
 @media (max-width: 768px) {
   .mobile-view-context {
     display: flex; align-items: center; gap: 8px; position: fixed;
-    top: calc(var(--titlebar-h) + 14px + var(--mobile-safe-top));
+    top: calc(var(--window-controls-h) + 14px + var(--mobile-safe-top));
     left: calc(64px + var(--mobile-safe-left)); right: max(16px, var(--mobile-safe-right));
     height: 44px; max-width: 300px; padding: 4px 14px 4px 6px; z-index: 54;
     border: 1px solid var(--ui-line); border-radius: var(--ui-control);
@@ -234,7 +234,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
   .mobile-context-copy { display: grid; flex: 1; gap: 1px; min-width: 0; }
   .mobile-context-copy strong { font-size: 13px; font-weight: 550; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mobile-context-copy > span { font-size: 10px; color: var(--text-faint); line-height: 1.25; }
-  .mobile-menu-btn { top: calc(var(--titlebar-h) + 14px + var(--mobile-safe-top)); border-radius: 50%; border-color: var(--ui-line); background: var(--ui-surface); box-shadow: var(--ui-shadow); backdrop-filter: none; }
+  .mobile-menu-btn { top: calc(var(--window-controls-h) + 14px + var(--mobile-safe-top)); border-radius: 50%; border-color: var(--ui-line); background: var(--ui-surface); box-shadow: var(--ui-shadow); backdrop-filter: none; }
   #sidebar, #chat-sessions { border-radius: 0 28px 28px 0; border-right: 1px solid var(--ui-line); }
   #sidebar.open, #chat-sessions.open { box-shadow: var(--shadow-lifted); }
   .nav-item { min-height: 48px; padding: 12px 14px; }
@@ -522,10 +522,10 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
     padding-left: var(--mobile-safe-left); padding-right: var(--mobile-safe-right);
   }
   #chat-progress-host {
-    top: calc(var(--titlebar-h) + 76px + var(--mobile-safe-top));
+    top: calc(var(--window-controls-h) + 76px + var(--mobile-safe-top));
     right: max(12px, var(--mobile-safe-right));
     max-width: calc(100vw - 24px - var(--mobile-safe-left) - var(--mobile-safe-right));
-    max-height: calc(100dvh - var(--titlebar-h) - 88px - var(--mobile-safe-top) - var(--mobile-safe-bottom));
+    max-height: calc(100dvh - var(--window-controls-h) - 88px - var(--mobile-safe-top) - var(--mobile-safe-bottom));
   }
   /* Drawers own the phone surface while open, including their backdrops. */
   :root.mobile-menu-open #chat-progress-host,
@@ -914,7 +914,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
    page puts its search and face; drop it below the bot's top bar there
    (2026-10-14). */
 @media (min-width: 769px) {
-  :root:has(.agent-conversation-page) #chat-progress-host { top: calc(var(--titlebar-h) + 96px); }
+  :root:has(.agent-conversation-page) #chat-progress-host { top: calc(var(--window-controls-h) + 96px); }
 }
 /* 2026-10-14: the face is a control as well as a portrait; keep its hit area
    at the same 44px minimum as the rest of the phone navigation. */
@@ -932,13 +932,13 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
 
 /* Profile sheet placement (2026-10-15, David: "the right sidebar is too tall
    with the name and character going off screen"). Measured: the sheet began
-   at the window's top edge, so the desktop title bar (36px, z-index 10100)
+   at the window's top edge, so the desktop window's buttons (--window-controls-h, 36px)
    covered the face, and on a phone the status bar did the same. In a short
    window the flex column also squeezed the Details/Library tabs to a sliver
-   (20px on a 390x844 phone). Start below the title bar, keep the safe area,
+   (20px on a 390x844 phone). Start below the window buttons, keep the safe area,
    hold the header rows at their natural height, and fold the face, name,
    "All settings" and close into one compact row. */
-.agent-profile-sheet:not([hidden]) { top: var(--titlebar-h); padding-top: var(--mobile-safe-top); }
+.agent-profile-sheet:not([hidden]) { top: var(--window-controls-h); padding-top: var(--mobile-safe-top); }
 .agent-profile-sheet > .agent-profile-top, .agent-profile-sheet > .agent-profile-tabs { flex: none; }
 .agent-profile-sheet > .agent-profile-top { flex-direction: row; align-items: center; gap: 12px; padding: 16px 16px 0 20px; }
 .agent-profile-sheet .agent-profile-titlebar { display: contents; }
@@ -1000,7 +1000,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
   .agent-conversation-page .agent-live-panels { display: contents; }
   .agent-conversation-page .agent-live-panels > :not(.agent-conversations-home) { display: none; }
   .agent-conversation-page .agent-conversations-home { display: none; }
-  .agent-conversation-page .agent-conversations-home.is-open { position: fixed; z-index: 1100; inset: var(--titlebar-h) 0 0; display: flex;
+  .agent-conversation-page .agent-conversations-home.is-open { position: fixed; z-index: 1100; inset: var(--window-controls-h) 0 0; display: flex;
     flex-direction: column; gap: 10px; box-sizing: border-box; padding: calc(14px + var(--mobile-safe-top)) max(16px, var(--mobile-safe-right))
     calc(16px + var(--mobile-safe-bottom)) max(16px, var(--mobile-safe-left)); background: var(--bg); animation: agent-sheet-rise var(--rd-dur-tab) var(--rd-ease) both; }
   .agent-conversation-page .agent-conversations-home.is-open .agent-conversations-close { display: block; align-self: flex-end; min-height: 44px; font-weight: 600; }
@@ -1013,7 +1013,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
   :root:has(.agent-conversations-open) #mobile-menu-btn { visibility: hidden; }
 
   /* The thread fills the screen under the top bar. */
-  .agent-conversation-page .agent-chat { height: calc(100dvh - var(--titlebar-h) - var(--mobile-safe-top) - var(--mobile-safe-bottom) - 120px); min-height: 380px; gap: 6px; }
+  .agent-conversation-page .agent-chat { height: calc(100dvh - var(--window-controls-h) - var(--mobile-safe-top) - var(--mobile-safe-bottom) - 120px); min-height: 380px; gap: 6px; }
   .agent-conversation-page .agent-chat-main { min-height: 0; }
   .agent-conversation-page .session-chat-messages { gap: 4px; padding: 10px 0; }
   .agent-conversation-page .msg + .msg:not(.user) , .agent-conversation-page .msg.user + .msg:not(.user) { margin-top: 10px; }
@@ -1151,7 +1151,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
   .agents-messenger, .agents-messenger.is-rail-collapsed { display: flex; gap: 0; }
   .agents-messenger-body { flex: 1; }
   .agents-chat-rail { display: none; }
-  .agents-messenger.is-rail-open .agents-chat-rail { display: flex; position: fixed; z-index: 250; top: calc(var(--titlebar-h) + max(16px, var(--mobile-safe-top))); left: 8px; bottom: max(8px, var(--mobile-safe-bottom)); width: min(310px, calc(100vw - 32px)); box-sizing: border-box; background: var(--ui-surface); box-shadow: var(--ui-shadow); align-items: stretch; }
+  .agents-messenger.is-rail-open .agents-chat-rail { display: flex; position: fixed; z-index: 250; top: calc(var(--window-controls-h) + max(16px, var(--mobile-safe-top))); left: 8px; bottom: max(8px, var(--mobile-safe-bottom)); width: min(310px, calc(100vw - 32px)); box-sizing: border-box; background: var(--ui-surface); box-shadow: var(--ui-shadow); align-items: stretch; }
   :root:has(.agents-messenger.is-rail-open) #mobile-menu-btn { visibility: hidden; }
   .is-rail-open .agents-rail-top h2, .is-rail-open .agents-rail-search, .is-rail-open .agents-rail-create, .is-rail-open .agents-rail-copy,
   .is-rail-open .agents-rail-group h3, .is-rail-open .agents-rail-history, .is-rail-open .agents-rail-inbox { display: revert; }

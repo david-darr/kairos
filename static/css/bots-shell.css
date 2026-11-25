@@ -69,8 +69,11 @@
 
 /* -- Pages ---------------------------------------------------------------------- */
 
-[data-app-mode="bots"] .view.bots-home-view { padding: 28px 36px 40px; overflow-y: auto; background: var(--bots-app); }
-[data-app-mode="bots"] .view.bots-shell-view { padding: 0; overflow: hidden; animation: none; background: var(--bots-app); }
+/* 2026-11-24: on a desktop the pages paint no colour of their own: the shared halftone backdrop (appearance.js
+   syncRedesign, redesign.css) shows through, as on Home and Chats. Cards, the popup and the panels keep their own
+   surfaces. A phone keeps the flat Bots ground (the block at the end of Phone below). */
+[data-app-mode="bots"] .view.bots-home-view { padding: 28px 36px 40px; overflow-y: auto; }
+[data-app-mode="bots"] .view.bots-shell-view { padding: 0; overflow: hidden; animation: none; }
 
 /* -- Bots home ------------------------------------------------------------------ */
 /* 2026-11-17 (round 2): the roster is the mock's "Bots list" board: a title and a glass filter on one line, a grid of 20px cards (the bot's
@@ -137,7 +140,7 @@
 /* -- One bot's page ---------------------------------------------------------------- */
 /* 2026-11-17 (round 2): the page itself (the hero, the glass switch, the four sections) is bots-page.css. This file keeps the frame it sits in. */
 
-[data-app-mode="bots"] .bots-shell { display: flex; flex: 1; width: 100%; min-width: 0; height: 100%; min-height: 0; color: var(--bots-ink); font-family: var(--bots-font-sans); background: var(--bots-app); }
+[data-app-mode="bots"] .bots-shell { display: flex; flex: 1; width: 100%; min-width: 0; height: 100%; min-height: 0; color: var(--bots-ink); font-family: var(--bots-font-sans); }
 [data-app-mode="bots"] .bots-shell-main { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 [data-app-mode="bots"] .bots-head-fill { flex: 1; }
 
@@ -147,7 +150,9 @@
 /* -- The panel frame (the sections are botsPanel.js, unit U4) ----------------------------- */
 
 [data-app-mode="bots"] .bots-panel-aside {
-  display: flex; flex-direction: column; flex: none; width: var(--bots-panel-w); min-height: 0; height: 100%;
+  display: flex; flex-direction: column; flex: none; width: var(--bots-panel-w); min-height: 0; height: 100%; box-sizing: border-box;
+  /* In the Windows app the panel's bar (its Close) starts below the window's buttons, which sit over its top right. */
+  padding-top: var(--window-buttons-h);
   background: var(--bots-app); border-left: 1px solid var(--bots-hairline); outline: none;
 }
 [data-app-mode="bots"] .bots-panel-aside[data-mode="advanced"] { width: var(--bots-panel-w-advanced); background: var(--bots-panel); }
@@ -162,6 +167,8 @@
 /* -- Phone ------------------------------------------------------------------------------- */
 
 @media (max-width: 768px) {
+  /* The phone's flat ground (the desktop shows the shared backdrop instead, above). */
+  [data-app-mode="bots"] :is(.view.bots-home-view, .view.bots-shell-view, .bots-shell, .bots-room, .bots-team-map) { background: var(--bots-app); }
   [data-app-mode="bots"] .view.bots-home-view { padding: calc(20px + var(--mobile-safe-top, 0px)) 16px calc(24px); }
   [data-app-mode="bots"] .bots-grid { grid-template-columns: 1fr; }
   [data-app-mode="bots"] .bots-bot-card { min-height: 0; padding: 14px; gap: 8px; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 14px; }

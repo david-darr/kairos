@@ -2,9 +2,15 @@
 // "Kairos Browser - Phase 1 (Build Spec)", U3).
 //
 // Layout from David's references (2026-11-03): a sidebar on the left with the
-// address field, pinned sites, the tab list and a bottom row; the page as a
-// rounded inset beside it. The page itself is a native view owned by the
-// main process (electron/browser-tabs.js), composited ABOVE this HTML, so:
+// address field, pinned sites, the tab list and a row of tools; the page as a
+// rounded inset beside it. Since 2026-11-24 that sidebar is Kairos's own: Browse
+// fills the body of the normal #sidebar (the logo and app switcher, Search and
+// collapse, the profile row with the account switcher and Settings are the
+// app's, as in Forge), and a collapsed sidebar shows the open tabs as icons. A
+// detached Browse window and a window narrower than a desktop (no #sidebar) draw
+// the same content as a panel beside the page instead. The page itself is a
+// native view owned by the main process (electron/browser-tabs.js), composited
+// ABOVE this HTML, so:
 //   - right-click menus use native popups. Suggestions and site info open
 //     inside the sidebar; the find bar, permission prompt and notices are
 //     strips above the page, which shrinks to make room;
@@ -51,8 +57,9 @@ function iconButton(name, label, onClick, { disabled = false, className = "" } =
 }
 
 const bridge = () => (window.jarvis && window.jarvis.browse) || null;
-// The app switcher's menu (2026-11-17) drops from the title bar over the page, so it counts too.
-const OVERLAYS = '.modal-backdrop:not(.hidden), .palette-backdrop:not(.hidden), .rd-modepop.is-on';
+// The app switcher's menu (2026-11-17) drops from the logo over the page, so it counts too, as do the account PIN
+// sheet and the sign-in sheet that adding an account opens (2026-11-24: both are reached from the sidebar's foot).
+const OVERLAYS = '.modal-backdrop:not(.hidden), .palette-backdrop:not(.hidden), .rd-modepop.is-on, dialog.acct-pin-dialog[open], #onboarding-overlay:not(.hidden)';
 const SETTING_NAMES = { camera: "Camera", microphone: "Microphone", "camera+microphone": "Camera and microphone",
   location: "Location", notifications: "Notifications", clipboard: "Read the clipboard", screen: "Screen sharing" };
 // What a site asks for, as the prompt says it: "meet.google.com wants to use your microphone".
@@ -143,7 +150,7 @@ export async function render(container, { detached = false } = {}) {
   ]);
   // Collapsed, the sidebar is a rail of the open tabs' icons (David, 2026-11-04).
   const rail = el("div", { class: "browse-rail", hidden: true });
-  const side = el("nav", { class: "browse-side", "aria-label": "Browser" }, [rail, topBox, addrRow, dropBox, pinsBox, newTabRow, tabsBox, el("span", { class: "browse-grow" }), botWork, bottomBox]);
+  const side = el("div", { class: "browse-side", role: "group", "aria-label": "Browser" }, [rail, topBox, addrRow, dropBox, pinsBox, newTabRow, tabsBox, el("span", { class: "browse-grow" }), botWork, bottomBox]);
   const findCountEl = el("span", { class: "browse-find-count" });
   const findStrip = el("div", { class: "browse-strip browse-find", hidden: true }, [findInput, findCountEl,
     el("button", { type: "button", class: "browse-icon-btn", "aria-label": "Previous match", text: "↑", onclick: () => active() && b.find(active().id, findInput.value, { forward: false, findNext: true }) }),
@@ -169,8 +176,38 @@ export async function render(container, { detached = false } = {}) {
   const viewport = el("div", { class: "browse-viewport" });
   const inner = el("div", { class: "browse-inner" });
   const pageCol = el("section", { class: "browse-page", "aria-label": "Page" }, [strips, viewport, inner]);
-  const root = el("div", { class: "browse" }, [side, pageCol, pinEditorBox]);
+  const root = el("div", { class: "browse" }, [pageCol, pinEditorBox]);
   container.append(root);
+
+  // -- where the sidebar content lives (2026-11-24)
+  // In the app on a desktop it goes into Kairos's #nav, the body of the normal sidebar, the way Forge fills it. The
+  // sidebar is rebuilt whenever the layout, the tabs or the window width change (app.js buildSidebar clears #nav and
+  // then says so), and the content goes back in. A detached Browse window and a narrow window have no such sidebar:
+  // the content is a panel beside the page, with a collapse button of its own.
+  const wide = matchMedia("(min-width: 769px)");
+  const docked = () => !detached && wide.matches && !!document.getElementById("nav");
+  const collapsed = () => (docked() ? document.documentElement.classList.contains("sidebar-collapsed") : sideHidden);
+  function placeSide() {
+    if (destroyed) return;
+    const nav = docked() ? document.getElementById("nav") : null;
+    side.classList.toggle("is-docked", !!nav);
+    if (nav) { if (!nav.contains(side)) nav.append(side); }
+    else if (side.parentElement !== root) root.prepend(side);
+  }
+  placeSide();
+  const onSidebarRebuilt = () => { placeSide(); draw(); };
+  document.addEventListener("kairos:sidebar-rebuilt", onSidebarRebuilt);
+  wide.addEventListener("change", onSidebarRebuilt);
+  // The shared collapse button flips a class on the page; the rail and the full sidebar follow it.
+  let drawnCollapsed = null;
+  const collapseWatch = new MutationObserver(() => { if (docked() && collapsed() !== drawnCollapsed) draw(); });
+  collapseWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  cleanups.push(() => {
+    document.removeEventListener("kairos:sidebar-rebuilt", onSidebarRebuilt);
+    wide.removeEventListener("change", onSidebarRebuilt);
+    collapseWatch.disconnect();
+    side.remove();
+  });
 
   // -- the native view follows the viewport box
   const nativeShown = () => !destroyed && !overlaid && !pinEditorBox.open && !page && !!active() && !!active().url;
@@ -188,7 +225,7 @@ export async function render(container, { detached = false } = {}) {
     const now = !!document.querySelector(OVERLAYS);
     if (now !== overlaid) { overlaid = now; syncBounds(); }
   });
-  overlayWatch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  overlayWatch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "open"] });
   cleanups.push(() => overlayWatch.disconnect());
 
   // -- actions
@@ -437,15 +474,16 @@ export async function render(container, { detached = false } = {}) {
   // -- drawing
   function topRow() {
     const t = active();
+    // Move around the page, then Home and a new window. (The sidebar's own collapse button is the app's, beside Search;
+    // only the panel form has one here.)
     return el("div", { class: "browse-top" }, [
-      iconButton("sidebar", "Collapse sidebar", () => { sideHidden = true; draw(); }),
-      iconButton("home", "Home", goHome),
-      b.newWindow ? iconButton("window", "New window", () => openWindow()) : null,
-      el("span", { class: "browse-spacer" }),
+      docked() ? null : iconButton("sidebar", "Collapse sidebar", () => { sideHidden = true; draw(); }),
       iconButton("back", "Back", () => t && b.back(t.id), { disabled: !t || !t.canGoBack }),
       iconButton("forward", "Forward", () => t && b.forward(t.id), { disabled: !t || !t.canGoForward }),
       t && t.loading ? iconButton("stop", "Stop loading", () => b.stop(t.id)) : iconButton("reload", "Reload", () => t && b.reload(t.id), { disabled: !t || !t.url }),
-      iconButton("download", "Downloads", () => openPage("downloads")),
+      el("span", { class: "browse-spacer" }),
+      iconButton("home", "Home", goHome),
+      b.newWindow ? iconButton("window", "New window", () => openWindow()) : null,
     ]);
   }
 
@@ -667,15 +705,16 @@ export async function render(container, { detached = false } = {}) {
   const botTimer = setInterval(loadBotWork, 10000);
   cleanups.push(() => clearInterval(botTimer));
 
+  // The tools, one small row at the foot of Browse's part of the sidebar (2026-11-24; they were the bottom icon row).
+  // History and Downloads open their pages, Ask Kairos opens the ask strip, Customize opens the look panel and Browser
+  // settings opens its page. Back to Kairos is the logo's app menu now; the profile dot is the profile row's avatar.
   function bottomRow() {
-    return el("div", { class: "browse-bottom" }, [
-      iconButton("kairos", "Back to Kairos", () => openKairos()),
+    return el("div", { class: "browse-bottom", role: "group", "aria-label": "Browse tools" }, [
+      iconButton("history", "History", () => openPage("history")),
+      iconButton("download", "Downloads", () => openPage("downloads")),
       expanded(iconButton("ask", "Ask Kairos", openAsk, { className: "browse-ask-btn" }), askOpen),
-      el("span", { class: "browse-profile-dot", title: "Personal profile", "aria-label": "Personal profile" }),
-      el("span", { class: "browse-spacer" }),
       expanded(iconButton("look", "Customize the browser", () => { lookOpen = !lookOpen; siteOpen = false; draw(); }, { className: "browse-look-btn" }), lookOpen),
       iconButton("settings", "Browser settings", () => openPage("settings"), { className: "browse-settings-btn" }),
-      iconButton("history", "History", () => openPage("history")),
     ]);
   }
 
@@ -713,7 +752,7 @@ export async function render(container, { detached = false } = {}) {
     ]);
   }
 
-  // The collapsed rail: show the sidebar, Home, the open tabs, a new tab.
+  // The collapsed rail: Home, the open tabs, a new tab (and, in the panel form, the button that shows the sidebar).
   function drawRail() {
     const icon = (t) => el("button", { type: "button", class: "browse-rail-tab" + (t.id === activeId && !page ? " active" : "") + (t.pinned ? " pinned" : ""),
       title: t.title || hostOf(t.url) || "New tab", "aria-label": t.title || hostOf(t.url) || "New tab",
@@ -722,14 +761,14 @@ export async function render(container, { detached = false } = {}) {
       oncontextmenu: (e) => openTabMenu(e, t) },
       [t.url ? favicon(t.favicon, t.title || hostOf(t.url)) : el("span", { class: "browse-favicon browse-favicon-letter", "aria-hidden": "true", text: "+" })]);
     const ordered = [...tabs.filter((t) => t.pinned), ...tabs.filter((t) => !t.pinned)];
-    rail.replaceChildren(
-      iconButton("sidebar", "Show sidebar", () => { sideHidden = false; draw(); }, { className: "browse-show-side" }),
+    rail.replaceChildren(...[
+      docked() ? null : iconButton("sidebar", "Show sidebar", () => { sideHidden = false; draw(); }, { className: "browse-show-side" }),
       iconButton("home", "Home", goHome),
       b.newWindow ? iconButton("window", "New window", () => openWindow()) : null,
       el("hr", { class: "browse-divider" }),
       el("div", { class: "browse-rail-tabs", role: "list", "aria-label": "Tabs" }, ordered.map(icon)),
       iconButton("plus", "New tab", newTab),
-    );
+    ].filter(Boolean));
   }
 
   function drawSide() {
@@ -998,10 +1037,12 @@ export async function render(container, { detached = false } = {}) {
     if (destroyed) return;
     // The picker closed some other way (another tab, History, Escape): the share is cancelled.
     if (screenReq && page !== "screen") { const req = screenReq; screenReq = null; b.answerScreen(req.requestId, null, false); }
-    root.classList.toggle("side-hidden", sideHidden);
-    rail.hidden = !sideHidden;
-    for (const box of [topBox, addrRow, dropBox, pinsBox, newTabRow, tabsBox, botWork, bottomBox]) box.hidden = sideHidden;
-    if (sideHidden) drawRail(); else drawSide();
+    placeSide();
+    drawnCollapsed = collapsed();
+    root.classList.toggle("side-hidden", drawnCollapsed && !docked());
+    rail.hidden = !drawnCollapsed;
+    for (const box of [topBox, addrRow, dropBox, pinsBox, newTabRow, tabsBox, botWork, bottomBox]) box.hidden = drawnCollapsed;
+    if (drawnCollapsed) drawRail(); else drawSide();
     applyNow();
     drawStrips();
     const showInner = !!page || !active() || !active().url;

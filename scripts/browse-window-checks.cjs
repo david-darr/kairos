@@ -110,21 +110,23 @@ module.exports = async function checkBrowseWindows({ check, root, host }) {
       assert.deepEqual(await run(detached, "Object.keys(window.jarvis)"), ["browse", "platform", "setTitleBar"]);
       await run(detached, 'import("/static/js/appearance.js").then(({ updateAppearance }) => updateAppearance({ mode: "glass", glassWallpaper: "lagoon" }))');
       const chrome = await run(detached, `(() => {
-        const header = document.querySelector(".titlebar");
+        const strip = document.querySelector("#window-drag");
         const glass = document.querySelector("#app-glass");
         const body = document.querySelector("#browse-window");
         const address = document.querySelector(".browse-address");
         const control = document.querySelector(".browse-top .browse-icon-btn:not(:disabled)");
         return {
-          brand: !!header.querySelector("#browse-wordmark svg.brand-wordmark"),
-          title: header.querySelector(".titlebar-tab").textContent,
-          drag: getComputedStyle(header).webkitAppRegion,
+          // 2026-11-24: no title bar. The window is dragged by an empty strip along the top edge, and a control that reaches
+          // into it stays clickable (no-drag).
+          noTitleBar: !document.querySelector(".titlebar, .titlebar-tab, #browse-wordmark"),
+          drag: getComputedStyle(strip).webkitAppRegion,
+          stripAtTop: strip.getBoundingClientRect().top === 0 && strip.getBoundingClientRect().height > 20,
+          controlClickable: getComputedStyle(control).webkitAppRegion === "no-drag",
           foreground: +getComputedStyle(body).zIndex > +getComputedStyle(glass).zIndex,
-          belowTitle: control.getBoundingClientRect().top >= header.getBoundingClientRect().bottom,
           addressAbovePage: address.getBoundingClientRect().right < document.querySelector(".browse-viewport").getBoundingClientRect().left,
         };
       })()`);
-      assert.deepEqual(chrome, { brand: true, title: "Browse", drag: "drag", foreground: true, belowTitle: true, addressAbovePage: true });
+      assert.deepEqual(chrome, { noTitleBar: true, drag: "drag", stripAtTop: true, controlClickable: true, foreground: true, addressAbovePage: true });
       assert.deepEqual(await run(detached, `window.jarvis.browse.navigate(${initial}, ${JSON.stringify(base + "/wrong-window")})`),
         { ok: false, reason: "That tab is closed." });
       const original = detached.win.webContents.getURL();
