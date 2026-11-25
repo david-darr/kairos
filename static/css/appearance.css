@@ -184,7 +184,6 @@
 :root[data-appearance='glass'][data-glass-desktop='on'] { background: transparent; }
 :root[data-appearance='glass'][data-glass-desktop='on'] .app-glass { background: color-mix(in srgb, var(--bg) calc(var(--glass-window) * 100%), transparent); }
 :root[data-appearance='glass'][data-glass-desktop='on'] .app-glass-bloom { opacity: calc(var(--glass-window) * .75); }
-:root[data-appearance='glass'][data-glass-desktop='on'].electron-shell .titlebar { background: color-mix(in srgb, var(--sidebar-bg) calc(var(--glass-alpha) * 100%), transparent); }
 .appearance-glass-desktop { display: grid; gap: 10px; }
 
 /* Animated (David, 2026-10-28): the art fills the window behind the app (appearance.js #app-art)
@@ -205,7 +204,6 @@
 }
 :root:not([data-appearance='default'])[data-appearance='animated'] #sidebar { background: color-mix(in srgb, var(--sidebar-bg) calc(var(--art-alpha) * 100%), transparent); }
 :root[data-appearance='animated'] :is(.chat-input-bar, .chat-stacked-pane, .rd-history, .rd-all-tabs) { border-color: color-mix(in srgb, var(--text) 18%, transparent); }
-:root[data-appearance='animated'].electron-shell .titlebar { background: color-mix(in srgb, var(--sidebar-bg) calc(var(--art-alpha) * 100%), transparent); }
 .art-animated { background: radial-gradient(circle at 30% 40%, var(--k-gold-hi) 0 4px, transparent 5px), radial-gradient(circle at 70% 60%, var(--k-rose) 0 4px, transparent 5px),
   repeating-linear-gradient(90deg, var(--k-powder) 0 2px, transparent 2px 6px), var(--k-ink-dim); }
 .kairos-redesign[data-appearance='animated'] .appearance-preview-scene { inset: 0; mask-image: none; display: flex; align-items: center; justify-content: center; background: var(--art-stage, var(--bg)); }
@@ -233,6 +231,6 @@
    the Tool Store header, Browse's side panel, the Settings window, the stacked chat panes, the Forge sidebar and tabs, the Bots
    tabs and work sheet) get an opaque colour too (--bg-panel-opaque, which Animated's see-through panel colour never touches). */
 :root[data-solid-chrome="on"] :is(.rd-flyout, .rd-history, .rd-all-tabs, .rd-modepop, .rd-needs, .forge-composer.chat-input-bar, .forge-transcript-composer, .forge-hero-composer,
-  .tool-store-top, .browse-side, .settings-window, .settings-nav, .chat-input-bar, .toast, .palette-panel, .overflow-menu, .model-picker-menu,
+  .tool-store-top, .browse-side:not(.is-docked), .settings-window, .settings-nav, .chat-input-bar, .toast, .palette-panel, .overflow-menu, .model-picker-menu,
   .chat-stacked-pane, .artifact-panel, .forge-shell-sidebar, .forge-tab-strip, #chat-sessions, .fd-tabs, .bots-work-sheet) { background: var(--bg-panel-opaque, var(--bg-panel-solid)) !important; }
-:root[data-solid-chrome="on"] #sidebar, :root[data-solid-chrome="on"] .titlebar { background: var(--sidebar-bg) !important; }
+:root[data-solid-chrome="on"] #sidebar { background: var(--sidebar-bg) !important; }

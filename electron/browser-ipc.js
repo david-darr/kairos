@@ -51,8 +51,10 @@ function installBrowseIpc({ ipcMain, fromAppWindow, getBrowse, resolveBrowse = a
   on("browse:title-bar", (b, color, symbolColor) => {
     const hex = (value) => typeof value === "string" && /^#[\da-f]{6}$/i.test(value);
     const win = b.window();
-    if (process.platform === "win32" && win && !win.isDestroyed() && hex(color) && hex(symbolColor)) {
-      win.setTitleBarOverlay({ color, symbolColor });
+    // The buttons sit on the page's own background, clear in every look; only the symbols take its colour (2026-11-24).
+    if (win && !win.isDestroyed() && hex(color) && hex(symbolColor)) {
+      win.setBackgroundColor(color);
+      if (process.platform === "win32") win.setTitleBarOverlay({ color: "#00000000", symbolColor });
     }
   });
 

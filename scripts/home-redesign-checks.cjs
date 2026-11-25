@@ -239,7 +239,7 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
   await navigate('tasks');
   await waitFor("[...document.querySelectorAll('#view-content h2')].some(n => n.textContent === 'Automations')");
   assert.equal(await js("[...document.querySelectorAll('.layout-label')].filter(n => n.textContent === 'Tasks').length"), 0);
-  assert.equal(await js("document.getElementById('titlebar-tab').textContent"), 'Automations', 'The title bar says Automations');
+  assert.equal(await js("document.getElementById('titlebar-tab')"), null, 'No title bar names the page any more (2026-11-24); the page heading says Automations');
   assert.equal(await js("import('/static/js/layout.js').then(m => m.HOME_SECTIONS.some(s => s.id === 'tasks' && s.label === 'Automations'))"), true, 'The card keeps the tab id and shows its new name');
 
   // ---- the Calendar tab runs Sunday to Saturday too

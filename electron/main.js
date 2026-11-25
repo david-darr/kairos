@@ -465,12 +465,11 @@ async function createWindow() {
     backgroundColor: "#1B1612",
     title: INSTANCE.label,
     titleBarStyle: "hidden",
-    // 35, not --titlebar-h (36): the bar ends in a 1px bottom border, and the
-    // controls must stop above it so the line runs on under them.
-    // Otherwise matches the page's title bar (static/css/style.css);
-    // the colour is that bar's, so the controls sit in it seamlessly.
+    // There is no title bar any more (2026-11-24): the page starts at the top of the window and the Windows buttons
+    // are drawn over it, clear, so they sit on whatever the page paints there. Only their symbols are coloured, in
+    // Night's ink until the page reports its own (window:title-bar), so a Night start shows no old bar.
     ...(process.platform === "win32" ? { titleBarOverlay: {
-      color: "#EFE4D2", symbolColor: "#6B5646", height: 35,
+      color: "#00000000", symbolColor: "#F2E8D8", height: 35,
     } } : {}),
     autoHideMenuBar: true,
     icon: windowIcon(),
@@ -848,14 +847,15 @@ for (const [channel, method] of [
 // The window controls drawn over the page (Windows) follow its Appearance:
 // the page sends its background and text colors whenever they change.
 const HEX = /^#[0-9a-f]{6}$/i;
-// A see-through window keeps a clear background and clear controls; only their symbols recolour.
+// A see-through window keeps a clear background; its controls are clear too, in every look (2026-11-24).
 const seeThroughWindows = new WeakSet();
+// The controls sit on the page's own background, so the overlay is always clear and only the symbols take the look's
+// colour. The window's own background (what shows before the page paints and behind a resize) is the page's ground.
 ipcMain.on("window:title-bar", (event, color, symbolColor) => {
   if (!(fromAppWindow(event) || chatWindows.owns(event)) || !HEX.test(color) || !HEX.test(symbolColor)) return;
   const win = fromAppWindow(event) ? mainWindow : chatWindows.windowFor(event);
-  if (seeThroughWindows.has(win)) { win.setTitleBarOverlay({ color: "#00000000", symbolColor }); return; }
-  win.setBackgroundColor(color);
-  if (process.platform === "win32") win.setTitleBarOverlay({ color, symbolColor });
+  if (!seeThroughWindows.has(win)) win.setBackgroundColor(color);
+  if (process.platform === "win32") win.setTitleBarOverlay({ color: "#00000000", symbolColor });
 });
 // Liquid glass's see-through window (David, 2026-10-28): Windows 11's acrylic shows the desktop
 // behind the app, blurred, wherever the page is transparent. Turning it off leaves the colours to

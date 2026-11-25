@@ -113,12 +113,12 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     await waitFor("!document.querySelector('.panel-dialog')");
     ok(await exists('#bots-panel'), 'Escape closes only the nested dialog and the panel stays');
 
-    // 6. In a short desktop window the panel starts below the title bar and keeps its face.
+    // 6. In a short desktop window the panel keeps clear of the window's buttons (the top 36 px at the right) and keeps its face.
     win.setContentSize(1280, 600);
     await js("document.documentElement.classList.add('electron-shell')");
     await delay(300);
-    ok(await js("(() => { const bar = document.querySelector('.titlebar')?.getBoundingClientRect().bottom || 0, sheet = document.querySelector('#bots-panel').getBoundingClientRect(), face = document.querySelector('#bots-panel .bots-adv-title img, #bots-panel .agent-avatar')?.getBoundingClientRect(); return sheet.top >= bar - 1 && !!face && face.top >= bar && face.bottom <= innerHeight; })()"), 'the panel starts below the title bar and its face is visible');
-    await capture('bots-profile-titlebar');
+    ok(await js("(() => { const bar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--window-controls-h')) || 0, face = document.querySelector('#bots-panel .bots-adv-title img, #bots-panel .agent-avatar')?.getBoundingClientRect(); close = [...document.querySelectorAll('#bots-panel button')].filter(b => b.getClientRects().length).map(b => b.getBoundingClientRect().top); return !!face && face.top >= bar && face.bottom <= innerHeight && Math.min(...close) >= bar; })()"), 'the panel face and every button of it start below the window buttons and are visible');
+    await capture('bots-profile-window-buttons');
     await js("document.documentElement.classList.remove('electron-shell')");
     win.setContentSize(1440, 900);
     await click('#bots-panel .bots-panel-close');

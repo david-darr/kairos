@@ -1,5 +1,6 @@
 // The account switcher (David's ask 2026-11-11, like Google's): every account signed in on this device, as
-// coloured avatars, in the desktop title bar, the browser sidebar and the phone drawer. One click (or
+// coloured avatars, in the sidebar's foot (the desktop app and a browser alike; the desktop title bar that once held
+// them is gone, 2026-11-24) and the phone drawer. One click (or
 // Ctrl+Shift+1..9) opens another account with no password; an account with a PIN asks it first. Adding an account
 // signs it in once with its password (and two-step code). The server decides what this device may reach
 // (routes/auth_routes.py): only accounts signed in on it, from an httponly cookie no page script can read.
@@ -186,13 +187,12 @@ function strip(kind) {
   return host;
 }
 
-// (Re)draws the switcher wherever this page has a place for it. With accounts off there is none.
+// (Re)draws the switcher wherever this page has a place for it: the sidebar's foot, beside the profile row, in every
+// mode and in the desktop app too. With accounts off there is none.
 export function refreshSwitcher() {
   document.querySelectorAll('.acct-switcher').forEach(node => node.remove());
   if (!device.enabled || !device.accounts.length) return;
-  const titlebar = document.documentElement.classList.contains('electron-shell') && document.getElementById('titlebar');
-  if (titlebar) titlebar.append(strip('titlebar'));
-  else document.getElementById('sidebar-footer')?.prepend(strip('sidebar'));
+  document.getElementById('sidebar-footer')?.prepend(strip('sidebar'));
   const drawerFoot = document.querySelector('.ms-drawer-foot');
   if (drawerFoot) drawerFoot.prepend(strip('drawer'));
 }

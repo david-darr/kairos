@@ -23,9 +23,10 @@ function openBrowseWindow(backendOrigin, saved, icon) {
   const url = new URL("/static/browse-window.html", backendOrigin).href;
   const win = new BrowserWindow({
     ...windowBounds(saved), minWidth: 500, minHeight: 360, show: false,
-    title: "Kairos Browse", autoHideMenuBar: true, backgroundColor: "#F3EADB", icon,
+    // Night's ground and a clear overlay until the page reports its own look (browse:title-bar): no top bar (2026-11-24).
+    title: "Kairos Browse", autoHideMenuBar: true, backgroundColor: "#1B1612", icon,
     titleBarStyle: "hidden",
-    ...(process.platform === "win32" ? { titleBarOverlay: { color: "#EFE4D2", symbolColor: "#6B5646", height: 35 } } : {}),
+    ...(process.platform === "win32" ? { titleBarOverlay: { color: "#00000000", symbolColor: "#F2E8D8", height: 35 } } : {}),
     webPreferences: {
       sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false,
       preload: path.join(__dirname, "preload.js"),

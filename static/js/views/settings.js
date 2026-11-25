@@ -524,7 +524,7 @@ function clampToViewport(panel) {
   // Hidden panels have no layout box. Keep their last real size until open.
   if (panel.closest(".modal-backdrop")?.classList.contains("hidden")) return;
   if (!panel.offsetWidth || !panel.offsetHeight) pinInitialRect(panel);
-  const top = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--titlebar-h")) || 0;
+  const top = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-controls-h")) || 0;
   const maxWidth = window.innerWidth;
   const maxHeight = Math.max(0, window.innerHeight - top);
   const width = Math.min(Math.max(panel.offsetWidth, Math.min(MIN_WIDTH, maxWidth)), maxWidth);
@@ -532,7 +532,7 @@ function clampToViewport(panel) {
   panel.style.width = `${width}px`;
   panel.style.height = `${height}px`;
   panel.style.left = `${Math.max(0, Math.min(parseFloat(panel.style.left) || 0, window.innerWidth - width))}px`;
-  // Never under the desktop title bar, which sits above everything.
+  // Never under the desktop window's buttons and drag strip (--window-controls-h, style.css), which sit above everything.
   panel.style.top = `${Math.max(top, Math.min(parseFloat(panel.style.top) || 0, window.innerHeight - height))}px`;
 }
 

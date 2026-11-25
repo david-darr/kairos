@@ -491,27 +491,41 @@ html, body {
 }
 
 .sidebar-header { display: flex; align-items: center; gap: 4px; height: 28px; flex-shrink: 0; margin-bottom: 28px; }
-/* -- the desktop title bar -------------------------------------------------
-   One bar across the window: drag anywhere on it. It sits above every layer,
-   so a dialog's dimming passes underneath and never greys out the Windows
-   controls, which are painted over its right end in the bar's own colour. */
-:root { --titlebar-h: 0px; }
-:root.electron-shell { --titlebar-h: 36px; }
-.titlebar { display: none; }
-:root.electron-shell .titlebar {
-  display: flex; align-items: center; gap: 14px; position: fixed; inset: 0 0 auto; z-index: 10100;
-  height: var(--titlebar-h); padding: 0 152px 0 18px; background: var(--sidebar-bg);
-  border-bottom: 1px solid var(--border); -webkit-app-region: drag; user-select: none;
-}
-:root.electron-shell.platform-mac .titlebar { padding: 0 18px 0 84px; } /* clears the traffic lights */
-.titlebar-brand { display: flex; align-items: center; gap: 8px; color: var(--text); }
-.titlebar-brand .brand-wordmark { height: 12px; width: auto; }
-.titlebar-tab { color: var(--text-faint); font-size: 12px; padding-left: 14px; border-left: 1px solid var(--border); line-height: 14px; }
-.titlebar-tab:empty { display: none; }
-:root.electron-shell #app { margin-top: var(--titlebar-h); height: calc(100% - var(--titlebar-h)); }
-:root.electron-shell #brand { display: none; }
-:root.electron-shell #sidebar { padding-top: 12px; }
-:root.electron-shell .sidebar-header { justify-content: flex-end; margin-bottom: 6px; }
+/* -- the desktop window's top edge (2026-11-24) ------------------------------------------------------------
+   The title bar is gone: the page starts at the top of the window and draws its own background there, with the
+   window's own buttons (Windows) on top of it, clear, in the page's colours (electron/main.js, appearance.js
+   syncTitleBar). What is left is an empty transparent strip along the top edge (#window-drag) that the window is
+   dragged by. --window-controls-h is how tall the window buttons are: the one space the page keeps for them where
+   something sits at the top right (pop-ups, a phone-width window's full-screen panels). The strip is the first
+   thing in the page, so every control that reaches into it is marked no-drag below and keeps working. */
+:root { --window-controls-h: 0px; --window-controls-w: 0px; --window-buttons-h: 0px; }
+:root.electron-shell { --window-controls-h: 36px; }
+/* The Windows buttons, at the top right: how tall and wide the room is that a page keeps clear of them. Macs keep theirs at
+   the top left, so nothing at the right needs room there; the sidebar clears them instead. */
+:root.electron-shell:not(.platform-mac) { --window-buttons-h: 36px; --window-controls-w: 148px; }
+/* A page's own top padding (.view, interface.css): in the Windows app it keeps the page's first row, and a header's buttons
+   at the right, from touching the window's buttons above them (the buttons are 35px tall; the page's top is 40px). */
+:root.electron-shell:not(.platform-mac) { --view-pad-top: 40px; }
+/* The rows that sit at the very top of a full-bleed page and carry buttons at their right end (the chat's header, a bot's
+   top bar) keep the window buttons' width clear: their own buttons stop short of them (Windows app only). */
+:root.electron-shell:not(.platform-mac) :is(.chat-mobile-header, .bots-topbar) { padding-right: var(--window-controls-w); }
+/* ...but not while a pane or panel sits to their right: that column owns the corner and clears the buttons itself (below),
+   so the header keeps its own padding. */
+:root.electron-shell:not(.platform-mac) .chat-layout:has(> .chat-pane-stack > .chat-stacked-pane:not([hidden])) .chat-mobile-header { padding-right: 12px; }
+:root.electron-shell:not(.platform-mac) .bots-shell:has(> .bots-workbench, > .bots-panel-aside) .bots-topbar { padding-right: 0; }
+/* The columns that reach the top right corner start below the Windows buttons: the chat's side panes (a column at 1101px and
+   up, a drawer from 769 to 1100px) and a bot's workbench. */
+:root.electron-shell:not(.platform-mac) .chat-layout > .chat-pane-stack { padding-top: calc(var(--window-buttons-h) + 4px); }
+@media (min-width: 769px) and (max-width: 1100px) { :root.electron-shell:not(.platform-mac) .artifact-panel { padding-top: var(--window-buttons-h); box-sizing: border-box; } }
+:root.electron-shell:not(.platform-mac) .bots-workbench { padding-top: var(--window-buttons-h); box-sizing: border-box; }
+/* A Mac's traffic lights sit at the top left of every window: a chat in its own window (no sidebar) starts its header past them. */
+:root.electron-shell.platform-mac.single-chat-window .chat-mobile-header { padding-left: 78px; }
+.window-drag { display: none; }
+:root.electron-shell .window-drag { display: block; position: fixed; inset: 0 0 auto; height: var(--window-controls-h); -webkit-app-region: drag; user-select: none; }
+/* Anything you can press, type in or read as a pop-up stays clickable where it crosses the strip. */
+:root.electron-shell :is(button, a[href], input, select, textarea, summary, label, [role="button"], [role="tab"], [role="menu"], [role="menuitem"],
+  [role="menuitemradio"], [role="listbox"], [role="option"], [role="slider"], [role="separator"], [role="dialog"], [role="alertdialog"], [contenteditable="true"], dialog,
+  .settings-window, .rd-modepop, .rd-all-tabs, .rd-history, .overflow-menu, .toast) { -webkit-app-region: no-drag; }
 #sidebar-toggle { display: grid; place-items: center; width: 30px; height: 30px; flex-shrink: 0; padding: 0; border: none; border-radius: 7px; background: transparent; color: var(--text-faint); cursor: pointer; }
 #sidebar-toggle:hover { background: var(--surface-2); color: var(--text); }
 .sidebar-toggle-chevron { transform-origin: 14px 12px; transition: transform var(--rd-dur-tab) var(--rd-ease); }
@@ -529,7 +543,7 @@ html, body {
 #brand .brand-wordmark { height: 14px; width: auto; flex-shrink: 0; color: var(--text); overflow: visible; }
 .brand-point { fill: var(--point); }
 /* A development copy of Kairos (app.js buildSidebar). */
-#brand .instance-badge, .titlebar-brand .instance-badge {
+#brand .instance-badge {
   padding: 1px 6px; border-radius: 6px; border: 1px solid var(--accent); color: var(--accent);
   font-size: 10px; font-weight: 600; letter-spacing: .06em;
 }
@@ -997,7 +1011,7 @@ input[type="checkbox"]:checked::after {
 .skeleton-line:nth-child(odd) { width: 82%; }
 /* The history column sits on the chat's own sky behind a wash, and its header
    row matches the conversation's (54 px, one hairline), so the top reads as
-   one band under the title bar. */
+   one band across the top of the chat. */
 #chat-sessions {
   width: 236px; flex-shrink: 0; border-right: 1px solid var(--border);
   background: color-mix(in srgb, var(--sidebar-bg) 74%, transparent); backdrop-filter: blur(8px);
@@ -1542,9 +1556,9 @@ input[type="checkbox"]:checked::after {
    .msg-thinking-dot's own keyframe for a consistent "still working" look
    between the chat view itself and this overlay. */
 #chat-progress-host {
-  position: fixed; top: calc(var(--titlebar-h) + 20px); right: 20px; z-index: 3000;
+  position: fixed; top: calc(var(--window-controls-h) + 20px); right: 20px; z-index: 3000;
   display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
-  max-width: calc(100vw - 40px); max-height: calc(100dvh - var(--titlebar-h) - 40px); overflow-y: auto;
+  max-width: calc(100vw - 40px); max-height: calc(100dvh - var(--window-controls-h) - 40px); overflow-y: auto;
   pointer-events: none;
 }
 #chat-progress-list {
@@ -1998,7 +2012,7 @@ button.dashboard-row:hover { background: var(--surface-2); }
 @media (max-width: 768px) {
   .mobile-menu-btn {
     display: flex; align-items: center; justify-content: center;
-    position: fixed; top: calc(var(--titlebar-h) + 12px + var(--mobile-safe-top)); left: max(12px, var(--mobile-safe-left)); z-index: 60;
+    position: fixed; top: calc(var(--window-controls-h) + 12px + var(--mobile-safe-top)); left: max(12px, var(--mobile-safe-left)); z-index: 60;
     width: 44px; height: 44px; border-radius: 9px;
     background: var(--bg-panel-solid);
     backdrop-filter: blur(14px) saturate(1.5); -webkit-backdrop-filter: blur(14px) saturate(1.5);
@@ -2016,7 +2030,7 @@ button.dashboard-row:hover { background: var(--surface-2); }
   /* Sidebar becomes a slide-out drawer instead of a permanent column. */
   #app { position: relative; }
   #sidebar {
-    position: fixed; inset: var(--titlebar-h) auto 0 0; z-index: 56;
+    position: fixed; inset: var(--window-controls-h) auto 0 0; z-index: 56;
     width: 78vw; max-width: 300px; height: auto;
     transform: translateX(-100%); transition: transform var(--rd-dur-fade) var(--rd-ease), box-shadow var(--rd-dur-fade) var(--rd-ease);
     padding-top: calc(22px + var(--mobile-safe-top));
@@ -2040,7 +2054,7 @@ button.dashboard-row:hover { background: var(--surface-2); }
   .chat-layout { flex-direction: column; }
   .chat-mobile-header { display: flex; }
   #chat-sessions {
-    position: fixed; inset: var(--titlebar-h) auto 0 0; z-index: 56;
+    position: fixed; inset: var(--window-controls-h) auto 0 0; z-index: 56;
     width: 82vw; max-width: 320px; height: auto;
     transform: translateX(-100%); transition: transform var(--rd-dur-fade) var(--rd-ease), box-shadow var(--rd-dur-fade) var(--rd-ease);
     background: var(--bg-panel-solid);
@@ -2158,7 +2172,7 @@ button.dashboard-row:hover { background: var(--surface-2); }
   .settings-content { padding: 18px 16px; }
   .cal-day { min-height: 65px; padding: 4px; }
   .cal-event-pill { font-size: 9px; padding: 2px; }
-  #chat-progress-host { top: calc(var(--titlebar-h) + 68px); right: 12px; max-width: calc(100vw - 24px); max-height: calc(100dvh - var(--titlebar-h) - 80px); }
+  #chat-progress-host { top: calc(var(--window-controls-h) + 68px); right: 12px; max-width: calc(100vw - 24px); max-height: calc(100dvh - var(--window-controls-h) - 80px); }
 }
 
 @media (prefers-reduced-motion: reduce) {

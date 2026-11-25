@@ -28,8 +28,6 @@ export const MODE_BADGES = {};
 // The switch's segments, in order: [mode, label].
 export const MODE_SWITCH = MODES.map(mode => [mode, MODE_LABELS[mode]]);
 
-// Title-bar text for tabs that are not in the Kairos nav.
-export const TAB_LABELS = { forgeShell: 'Forge', botsHome: 'Bots', botsShell: 'Bots', botsAutomations: 'Automations', browse: 'Browse' };
 export const BOTS_TEAM_TABS = { botsRoom: 'Room', botsTeamMap: 'Team map' };
 
 const HOME_TABS = { kairos: 'home', forge: 'forgeHome', bots: 'botsHome', browse: 'browse' };

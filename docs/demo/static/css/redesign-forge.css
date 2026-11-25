@@ -648,3 +648,7 @@
 @media (max-width: 768px) {
   .kairos-redesign .session-chat-permission-pill { display: none; }
 }
+
+/* 2026-11-24: in the Windows app the surface bar's buttons at its right end stop short of the window's own buttons above
+   them (style.css --window-controls-w, 0 elsewhere). */
+:root.electron-shell:not(.platform-mac) .forge-workspace > .forge-surface-bar { padding-right: var(--window-controls-w); }

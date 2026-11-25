@@ -643,7 +643,7 @@ function syncRedesign(root) {
   }).catch(() => { /* the parchment stays */ });
 }
 
-// The desktop window's own controls (electron/preload.js setTitleBar).
+// The desktop window's own controls (electron/preload.js setTitleBar): the page's ground and its symbol colour.
 function syncTitleBar() {
   if (!window.jarvis?.setTitleBar) return;
   const probe = document.createElement('span');
@@ -653,10 +653,12 @@ function syncTitleBar() {
     const [r, g, b] = getComputedStyle(probe).color.match(/\d+/g).map(Number);
     return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
   };
-  // The title bar's own colour: the controls sit inside it (style.css .titlebar). In Night and Color the bar is clear over the
-  // page's background (redesign-sidebar.css), so the controls take the page's ground colour.
-  const clear = document.documentElement.classList.contains('kairos-redesign') && ['night', 'color'].includes(settings.mode);
-  const colors = [hex(clear ? '--bg' : '--sidebar-bg'), hex('--text-dim')];
+  // 2026-11-24: the title bar is gone, so the window's buttons sit on the page's own background in every look. The main
+  // process draws them over it with a clear overlay whatever this says; the first colour is the page's ground, for the
+  // window's own background (what shows before a paint and behind a resize), and only the symbols follow the look.
+  // The symbols take the page's main text colour (not the dim one): Windows tints a hovered button from them, and a dim symbol
+  // on Parchment gives a hover wash too faint to see.
+  const colors = [hex('--bg'), hex('--text')];
   probe.remove();
   window.jarvis.setTitleBar(...colors);
 }

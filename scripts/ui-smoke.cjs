@@ -556,6 +556,13 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['app shell'], errors }, null, 2));
       return;
     }
+    if (process.argv.includes('--chrome-shell-only')) {  // The chrome round (2026-11-24): no top bar, clear window buttons, Bots on the shared backdrop (chrome-shell-checks.cjs).
+      await require('./chrome-shell-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, output, base, fs });
+      assert.deepEqual(errors, [], 'Chrome shell renderer errors');
+      console.log('PASS: chrome shell (no top bar, window buttons, Bots backdrop).');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['chrome shell'], errors }, null, 2));
+      return;
+    }
     if (process.argv.includes('--shell-only')) {  // The round-2 shell: app switcher, marks, sidebar, rail, history popout, tab fades, Solid chrome (shell-checks.cjs).
       await require('./shell-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, output });
       assert.deepEqual(errors, [], 'Shell renderer errors');
@@ -2347,7 +2354,7 @@ app.whenReady().then(async () => {
     await waitFor("!!document.querySelector('#rd-history .rd-history-open')");
     assert.equal(await js("document.querySelector('#chat-sessions').inert"), true, 'Desktop history is the popout, not the in-chat panel');
     assert.equal(await js("document.querySelector('#chat-history-toggle').getAttribute('aria-expanded')"), 'true', 'The history button reports the open popout');
-    assert.ok(await js("document.querySelector('#rd-history').getBoundingClientRect().top >= (document.querySelector('.titlebar')?.getBoundingClientRect().bottom || 0) - 1"), 'The history panel starts below the desktop title bar');
+    assert.ok(await js("(() => { const p = document.querySelector('#rd-history'), r = p.getBoundingClientRect(); return Math.round(r.top) === 12 && Math.round(innerHeight - r.bottom) === 12; })()"), 'The history panel keeps the sidebar\'s 12px gap at the top and bottom (no title bar above it any more, 2026-11-24)');
     assert.equal(await js("getComputedStyle(document.querySelector('.chat-history-close')).display"), 'none', 'Drawer close control stays mobile-only');
     assert.ok(await js("[...document.querySelectorAll('#rd-history .rd-history-filters button')].map(b => b.dataset.filter).join() === 'all,working,needs,pinned'"), 'History filters: All, Working, Needs you, Pinned');
     assert.ok(await js("Number(document.querySelector('#rd-history [data-filter=all] small').textContent) === document.querySelectorAll('#rd-history .rd-history-open').length"), 'All counts every listed chat');
@@ -2696,25 +2703,23 @@ app.whenReady().then(async () => {
       if (tab === "home") await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
       assert.deepEqual(await overflow(), [], "empty " + tab);
     }
-    // The desktop title bar (style.css .titlebar), checked by switching on the
-    // desktop shell's class: it spans the window, names the tab, sits above
-    // Settings' dimming, and the colour sent for the window controls is its own.
+    // The desktop window's top edge (style.css .window-drag, 2026-11-24: the title bar is gone), checked by switching on the
+    // desktop shell's class: the page starts at the top of the window, an empty clear strip along the edge drags the window,
+    // nothing names the page or repeats the wordmark there, and Settings' dimming covers the edge (the window's own buttons
+    // are drawn over the page by the window itself).
     win.setContentSize(1440, 900);
     await js("document.documentElement.classList.add('electron-shell')");
     await navigate("chat");
-    // Since round 2 (2026-11-17) the bar starts where the sidebar panel ends, so the panel can reach up into its strip.
-    const titleBox = await js("(() => { const b = document.getElementById('titlebar').getBoundingClientRect(), s = document.getElementById('sidebar').getBoundingClientRect(); return { top: b.top, height: b.height, left: Math.round(b.left), right: Math.round(b.right), w: innerWidth, side: Math.round(s.right) }; })()");
-    assert.ok(titleBox.top === 0 && titleBox.height === 36 && titleBox.right === titleBox.w && titleBox.left > 0 && Math.abs(titleBox.left - titleBox.side) <= 16, "Title bar runs from the sidebar to the window's edge " + JSON.stringify(titleBox));
-    assert.equal(await js("document.getElementById('titlebar-tab').textContent"), "Chats", "Title bar names the tab");
-    assert.ok(await js("!!document.querySelector('#titlebar-brand .brand-wordmark')"), "Title bar carries the wordmark");
-    assert.ok(await js("document.getElementById('app').getBoundingClientRect().top === 36"), "The app starts below the bar");
+    const edge = await js("(() => { const s = document.getElementById('window-drag'), r = s.getBoundingClientRect(); return { top: r.top, height: r.height, right: r.right, w: innerWidth, region: getComputedStyle(s).webkitAppRegion, bg: getComputedStyle(s).backgroundColor, appTop: document.getElementById('app').getBoundingClientRect().top }; })()");
+    assert.ok(edge.top === 0 && edge.height === 36 && edge.right === edge.w && edge.region === 'drag' && edge.bg === 'rgba(0, 0, 0, 0)', "A clear drag strip runs along the top edge " + JSON.stringify(edge));
+    assert.equal(edge.appTop, 0, "The page starts at the top of the window");
+    assert.equal(await js("!document.getElementById('titlebar') && !document.getElementById('titlebar-tab') && !document.getElementById('titlebar-brand')"), true, "There is no title bar, page name or second wordmark");
     assert.ok(await js("Math.abs(document.querySelector('.project-picker-wrap').getBoundingClientRect().bottom - document.querySelector('.chat-mobile-header').getBoundingClientRect().bottom) < 1.5 || getComputedStyle(document.getElementById('chat-sessions')).width === '0px'"), "Chat history and conversation headers line up");
-    await capture("desktop-titlebar-chat");
+    await capture("desktop-window-chat");
     await js("document.querySelector('.sidebar-settings-btn').click()");
     await waitFor("!!document.querySelector('.modal-backdrop:not(.hidden)')");
-    assert.ok(await js("document.elementFromPoint(innerWidth - 60, 12).closest('#titlebar') !== null"), "Settings' dimming passes under the title bar");
-    assert.ok(await js("(() => { const p = document.createElement('span'); document.body.append(p); p.style.color = 'var(--sidebar-bg)'; const v = getComputedStyle(p).color; p.remove(); return getComputedStyle(document.getElementById('titlebar')).backgroundColor === v; })()"), "The bar is the colour sent for the window controls");
-    await capture("desktop-titlebar-settings");
+    assert.ok(await js("document.elementFromPoint(innerWidth - 60, 12).closest('.modal-backdrop') !== null"), "Settings' dimming covers the top edge too");
+    await capture("desktop-window-settings");
     await js("document.querySelector('.settings-titlebar-btn[title=Close]').click()");
     await js("document.documentElement.classList.remove('electron-shell')");
     // Agent mentions use one renderer in the main, side and embedded chats.

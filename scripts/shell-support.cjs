@@ -4,7 +4,7 @@
 module.exports = {
   // Opens the logo's menu (the sidebar's, or the title bar's in Browse) and picks an app: kairos | forge | browse.
   pickApp: mode => `(async () => {
-    const button = document.querySelector('#titlebar-switcher, #app-switcher:not(.is-static)');
+    const button = document.querySelector('#app-switcher:not(.is-static)');
     button.click();
     for (let i = 0; i < 40 && !document.querySelector('.rd-modepop.is-on .rd-mrow'); i++) await new Promise(r => setTimeout(r, 25));
     document.querySelector('.rd-modepop.is-on .rd-mrow[data-mode="${mode}"]').click();
@@ -17,7 +17,7 @@ module.exports = {
   switchMode: mode => `import('/static/js/app.js').then(m => m.switchMode(${JSON.stringify(mode)}))`,
   // The apps the open menu lists, in order (the menu is built when it opens).
   menuApps: `(async () => {
-    const button = document.querySelector('#titlebar-switcher, #app-switcher:not(.is-static)');
+    const button = document.querySelector('#app-switcher:not(.is-static)');
     button.click();
     for (let i = 0; i < 40 && !document.querySelector('.rd-modepop.is-on .rd-mrow'); i++) await new Promise(r => setTimeout(r, 25));
     const rows = [...document.querySelectorAll('.rd-modepop.is-on .rd-mrow')].map(n => ({ mode: n.dataset.mode, checked: n.getAttribute('aria-checked') === 'true', small: !!n.querySelector('small') && n.querySelectorAll('.rd-mrow-txt small').length }));

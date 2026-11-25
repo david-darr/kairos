@@ -11,10 +11,9 @@
 <link rel="stylesheet" href="/static/css/browse.css">
 </head>
 <body class="browse-window">
-<header class="titlebar">
-  <div class="titlebar-brand" id="browse-wordmark" role="img" aria-label="Kairos"></div>
-  <span class="titlebar-tab">Browse</span>
-</header>
+<!-- No title bar (2026-11-24): the page starts at the top of the window, and this empty strip along its top edge is
+     what the window is dragged by (style.css .window-drag; browseWindow.js adds the electron-shell class it needs). -->
+<div id="window-drag" class="window-drag" aria-hidden="true"></div>
 <main id="browse-window" aria-label="Kairos Browse"></main>
 <script type="module" src="/static/js/browseWindow.js"></script>
 </body>

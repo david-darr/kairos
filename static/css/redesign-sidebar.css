@@ -9,8 +9,8 @@
    spring, menus grow on the bouncy spring, popouts slide in on the sheet spring, rows arrive 25 to 35 ms apart,
    labels fade in 160 ms. Every movement has a reduced-motion rule at the end. */
 
-/* The logo button, the app switcher menu and the title bar's compact switcher are not desktop-width-only: Electron's
-   title bar shows the switcher in Browse at any window width. */
+/* The logo button and the app switcher menu are not desktop-width-only (the title bar that once carried a compact
+   switcher for Browse is gone, 2026-11-24: Browse uses this sidebar). */
 .kairos-redesign .rd-brandbtn {
   display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; margin: 0; padding: 6px 6px 6px 6px; box-sizing: border-box;
   border: 0; border-radius: 18px; background: transparent; color: var(--rd-ink); font: inherit; text-align: left; cursor: pointer;
@@ -64,13 +64,6 @@
 .rd-modepop.is-on .rd-mrow { animation: rd-tile-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet) both; animation-delay: calc(var(--i) * 35ms); }
 @keyframes rd-tile-in { from { opacity: 0; transform: translateY(10px) scale(.92); } }
 
-/* The title bar's own switcher (Browse hides the sidebar, so the logo lives here): a compact form, no purpose line. */
-.titlebar-switcher { -webkit-app-region: no-drag; }
-.kairos-redesign .rd-brandbtn.is-compact { width: auto; padding: 2px 8px 2px 4px; border-radius: 12px; gap: 8px; --rd-press: .97; }
-.kairos-redesign .rd-brandbtn.is-compact .rd-brand-mk { width: 28px; height: 28px; border-radius: 9px; box-shadow: none; }
-.kairos-redesign .rd-brandbtn.is-compact .rd-brand-name { font-size: 12px; letter-spacing: .24em; }
-.kairos-redesign .rd-brandbtn.is-compact .rd-brand-sub { display: none; }
-
 
 @media (min-width: 769px) {
   /* One place for how wide the sidebar is, so popouts beside it follow it on the same spring. On :root, so a page
@@ -88,9 +81,9 @@
 
   /* -- The panel: glass, rounded, a hairline; the width moves on the snappy spring ------------------- */
   .kairos-redesign #sidebar {
-    /* The panel floats with the same gap on its left, bottom and top. The gap above is measured from the top of the
-       window, so in the desktop app (a title bar of --titlebar-h above #app) the panel reaches up into the bar's strip. */
-    box-sizing: border-box; margin: calc(var(--rd-side-gap) - var(--titlebar-h)) 0 var(--rd-side-gap) var(--rd-side-gap); padding: 14px 10px; gap: 0; overflow: hidden;
+    /* The panel floats with the same gap on its left, bottom and top, measured from the window's edge: the desktop app
+       has no title bar above it any more (2026-11-24), so this is the same in the app and in a browser tab. */
+    box-sizing: border-box; margin: var(--rd-side-gap) 0 var(--rd-side-gap) var(--rd-side-gap); padding: 14px 10px; gap: 0; overflow: hidden;
     border: 1px solid var(--rd-line); border-radius: var(--rd-r-panel);
     background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
     font-family: var(--rd-font-ui);
@@ -110,16 +103,11 @@
   .kairos-redesign #sidebar { --rd-ink: var(--text); --rd-ink-dim: var(--text-dim); --rd-ink-faint: var(--text-faint); --rd-focus: var(--accent);
     --rd-wash: color-mix(in srgb, var(--rd-ink) 5%, transparent); --rd-raised: light-dark(var(--rd-surface-solid), color-mix(in srgb, var(--rd-ink) 11%, transparent)); }
   /* The page's own background, the halftone scene included, runs behind the whole window: the strip of gutter around the
-     panel and the title bar's band show it too (redesign.css puts the scene in #content; here it covers the window).
-     The panel (z-index 10) and the title bar sit above it. In the desktop app the bar starts where the panel ends, so the
-     panel can reach up into the bar's strip; in Night and Color looks it is clear too (its controls take the page's ground
-     colour, appearance.js syncTitleBar). */
+     panel and the window's top edge show it too (redesign.css puts the scene in #content; here it covers the window).
+     The panel (z-index 10) sits above it. The window's own buttons sit on it, clear (appearance.js syncTitleBar). */
   .kairos-redesign .kairos-redesign-backdrop { position: fixed; }
-  .kairos-redesign.electron-shell .titlebar { left: calc(var(--rd-side-gap) + var(--rd-side-w)); }
-  .kairos-redesign.electron-shell:is([data-appearance='night'], [data-appearance='color']) .titlebar { background: transparent; border-bottom: 0; }
-  .kairos-redesign.electron-shell:is([data-appearance='night'], [data-appearance='color']) .titlebar-brand { display: none; }
-  .kairos-redesign.electron-shell:is([data-appearance='night'], [data-appearance='color']) .titlebar-tab { padding-left: 0; border-left: 0; }
-  html[data-app-mode="browse"].kairos-redesign.electron-shell .titlebar { left: 0; }
+  /* A Mac's own buttons sit at the top left, over the panel's corner: the panel's content starts below them. */
+  .kairos-redesign.electron-shell.platform-mac #sidebar { padding-top: 38px; }
   .kairos-redesign.sidebar-collapsed #sidebar { padding: 14px 8px; }
   /* Labels fade in 160 ms as the rail opens and closes. */
   .kairos-redesign #sidebar :is(.nav-item > span, .sidebar-user-name, .nav-group-label, .rd-pins-edit, .rd-needs-text, .kbd) { transition: opacity var(--rd-dur-menu) var(--rd-gentle); }
@@ -286,7 +274,7 @@
 
   /* -- Chat history popout: opens beside the sidebar over any tab; the open tab narrows beside it ----- */
   .rd-history {
-    position: fixed; z-index: 2550; top: max(var(--titlebar-h), var(--rd-side-gap)); bottom: var(--rd-side-gap);
+    position: fixed; z-index: 2550; top: var(--rd-side-gap); bottom: var(--rd-side-gap);
     left: calc(var(--rd-side-gap) + var(--rd-side-w) + 8px); box-sizing: border-box; width: 350px; max-width: calc(100vw - var(--rd-side-w) - 40px);
     display: flex; flex-direction: column; gap: 10px; padding: 16px 14px 12px;
     border: 1px solid var(--rd-line); border-radius: var(--rd-r-panel);

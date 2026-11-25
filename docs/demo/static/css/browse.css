@@ -1,27 +1,25 @@
 /* Browse uses the surrounding appearance for the rail and insets the
-   native page beside it. Site controls stay inside the trusted shell. */
+   native page beside it. Site controls stay inside the trusted shell.
 
-/* Browse draws its own sidebar; the app's is hidden in this mode. */
-html[data-app-mode="browse"] #sidebar,
-html[data-app-mode="browse"] #sidebar-toggle { display: none; }
+   2026-11-24: Browse has the normal Kairos sidebar. Its own content (address, pins, tabs, tools) is put into #nav
+   (views/browse.js placeSide), where the rules marked "in the sidebar" below style it with the redesign tokens; a
+   detached Browse window and a window narrower than a desktop have no such sidebar and draw the same content as a
+   panel beside the page, the older rules. */
+
 html[data-app-mode="browse"] #view-content { padding: 0; }
 
 .browse-window { margin: 0; overflow: hidden; }
 /* The appearance layers are positioned at z-index 0. Put the browser chrome
    on the same foreground plane as #app in the primary window. */
-.browse-window #browse-window {
-  position: relative; z-index: 1;
-  margin-top: var(--titlebar-h);
-  height: calc(100dvh - var(--titlebar-h));
-}
+.browse-window #browse-window { position: relative; z-index: 1; height: 100dvh; }
 .browse-view { height: 100%; min-height: 0; }
 .browse {
   --browse-mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
   display: flex; height: 100%; min-height: 0; gap: 10px; padding: 9px; box-sizing: border-box;
 }
 
-/* -- sidebar */
-.browse-side {
+/* -- the sidebar as a panel (a detached window, a narrow window) */
+.browse-side:not(.is-docked) {
   flex: 0 0 260px; min-width: 0; display: flex; flex-direction: column; gap: 9px;
   box-sizing: border-box; padding: 10px; border-radius: 15px;
   background: color-mix(in srgb, var(--sidebar-bg) 82%, transparent);
@@ -159,7 +157,6 @@ html[data-app-mode="browse"] #view-content { padding: 0; }
 .browse-botwork { display: flex; flex-direction: column; gap: 2px; }
 .browse-botwork-row { display: flex; align-items: center; gap: 8px; font: inherit; color: var(--text-dim); background: transparent; border: 1px solid var(--border); border-radius: 8px; padding: 7px 8px; text-align: left; cursor: pointer; }
 .browse-bot-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: 0 0 8px; }
-.browse-profile-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--text-dim); margin: 0 6px; }
 
 /* -- page column */
 .browse-page {
@@ -200,7 +197,7 @@ html[data-app-mode="browse"] #view-content { padding: 0; }
 .browse-empty { color: var(--text-faint); }
 
 @media (prefers-reduced-motion: no-preference) {
-  .browse-side { transition: flex-basis var(--rd-dur-fade) var(--rd-ease); }
+  .browse-side:not(.is-docked) { transition: flex-basis var(--rd-dur-fade) var(--rd-ease); }
 }
 
 /* -- home screen (Speed Dial, browseHome.js) */
@@ -299,7 +296,7 @@ html[data-app-mode="browse"] #view-content { padding: 0; }
 
 /* Chameleon: colours change with the open site; a short fade, none with reduced motion. */
 @media (prefers-reduced-motion: no-preference) {
-  html[data-browse-chameleon] body, html[data-browse-chameleon] .titlebar, html[data-browse-chameleon] .browse-page,
+  html[data-browse-chameleon] body, html[data-browse-chameleon] .browse-page,
   html[data-browse-chameleon] .browse-address-row, html[data-browse-chameleon] .browse-tab {
     transition: background-color var(--rd-dur-sheet) var(--rd-ease), color var(--rd-dur-sheet) var(--rd-ease), border-color var(--rd-dur-sheet) var(--rd-ease);
   }
@@ -339,3 +336,92 @@ html[data-app-mode="browse"] #view-content { padding: 0; }
 .browse-screen-thumb.empty { display: block; }
 .browse-screen-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .browse-screen-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--border); }
+
+/* ===== in the sidebar (2026-11-24) =====================================================================================
+   Browse's part of Kairos's own sidebar: the address field, pins, tabs and tools sit in #nav under the logo, above Search,
+   the profile row and Settings, which are the app's. The panel is the redesign's glass (redesign-sidebar.css), so there
+   is no panel of its own here: just the rows, in the sidebar's ink and the role radii (tile 14, field 18). Only while
+   the content is docked there (.is-docked); the panel form above is untouched. */
+html[data-app-mode="browse"].kairos-redesign nav#nav { gap: 0; padding: 0 2px 4px; margin: 0 -2px; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.browse-side.is-docked {
+  flex: 1 0 auto; display: flex; flex-direction: column; gap: 10px; min-width: 0; box-sizing: border-box;
+  padding: 2px 0 0; font-family: var(--rd-font-ui); font-size: 14px; color: var(--rd-ink);
+}
+.browse-side.is-docked > [hidden], .browse-side.is-docked > div:empty { display: none !important; }
+.browse-side.is-docked .browse-top, .browse-side.is-docked .browse-bottom { gap: 2px; justify-content: space-between; }
+.browse-side.is-docked .browse-top { padding: 0 2px; }
+.browse-side.is-docked .browse-bottom { padding: 8px 2px 0; border-top: 1px solid var(--rd-line); }
+.browse-side.is-docked .browse-icon-btn {
+  width: 34px; min-width: 34px; height: 34px; padding: 0; border-radius: 11px; color: var(--rd-ink-dim); --rd-press: .9;
+}
+.browse-side.is-docked .browse-icon-btn:hover:not(:disabled) { background: var(--rd-wash); color: var(--rd-ink); }
+.browse-side.is-docked .browse-icon-btn[aria-expanded="true"] { background: var(--rd-raised); color: var(--rd-ink); box-shadow: inset 0 0 0 1px var(--rd-line-strong); }
+.browse-side.is-docked .browse-ask-btn { color: var(--accent); }
+.browse-side.is-docked :is(.browse-icon-btn, .browse-tab-main, .browse-pin, .browse-new-tab, .browse-folder-toggle, .browse-botwork-row, .browse-rail-tab):focus-visible {
+  outline: 2px solid var(--rd-focus); outline-offset: -2px;
+}
+.browse-side.is-docked .browse-address-row {
+  min-height: 40px; padding: 0 6px 0 14px; border: 1px solid var(--rd-line); border-radius: var(--rd-r-field); background: var(--rd-surface);
+}
+.browse-side.is-docked .browse-address-row:focus-within, .browse-side.is-docked .browse-address-row.open { border-color: var(--rd-gold); }
+.browse-side.is-docked .browse-address { font-weight: 500; font-size: 14px; }
+.browse-side.is-docked .browse-address::placeholder { color: var(--rd-ink-faint); }
+.browse-side.is-docked :is(.browse-suggest, .browse-site) {
+  background: var(--rd-surface-solid); border: 1px solid var(--rd-line); border-radius: var(--rd-r-card); color: var(--rd-ink);
+}
+.browse-side.is-docked .browse-suggest li { border-radius: 12px; }
+.browse-side.is-docked .browse-suggest li.selected, .browse-side.is-docked .browse-suggest li:hover { background: var(--rd-wash); }
+.browse-side.is-docked :is(.browse-site-label, .browse-side-label) { color: var(--rd-ink-faint); letter-spacing: var(--rd-label-tracking, .06em); }
+.browse-side.is-docked .browse-pins { gap: 6px; }
+.browse-side.is-docked .browse-pin {
+  height: 46px; border: 1px solid var(--rd-line); border-radius: var(--rd-r-tile); background: var(--rd-surface); --rd-press: .94;
+}
+.browse-side.is-docked .browse-pin:hover { background: var(--rd-raised); border-color: var(--rd-line-strong); }
+.browse-side.is-docked .browse-pin.active { background: var(--rd-raised); border-color: var(--rd-gold); box-shadow: inset 0 0 0 1px var(--rd-gold); }
+.browse-side.is-docked .browse-pin-tip { background: var(--rd-surface-solid); border-color: var(--rd-line-strong); border-radius: 12px; color: var(--rd-ink); box-shadow: var(--rd-elev-float); }
+.browse-side.is-docked .browse-pin-tip > span { color: var(--rd-ink-dim); }
+.browse-side.is-docked .browse-folder-toggle { color: var(--rd-ink); border-radius: 12px; }
+.browse-side.is-docked .browse-folder-toggle:hover { background: var(--rd-wash); }
+.browse-side.is-docked .browse-folder-icon { color: var(--rd-gold); }
+.browse-side.is-docked .browse-new-row { border-top: 1px solid var(--rd-line); padding-top: 8px; gap: 4px; }
+.browse-side.is-docked .browse-new-tab { padding: 0 12px; height: 38px; display: flex; align-items: center; border-radius: var(--rd-radius-pill); color: var(--rd-ink-dim); font: 14px var(--rd-font-ui); }
+.browse-side.is-docked .browse-new-tab:hover { background: var(--rd-wash); color: var(--rd-ink); }
+.browse-side.is-docked .browse-tabs { gap: 2px; }
+.browse-side.is-docked .browse-tab { border-radius: 12px; border: 1px solid transparent; }
+.browse-side.is-docked .browse-tab:hover:not(.active) { background: var(--rd-wash); }
+.browse-side.is-docked .browse-tab.active { background: var(--rd-raised); border-color: var(--rd-line); box-shadow: none; }
+.browse-side.is-docked .browse-tab-main { color: var(--rd-ink-dim); padding: 8px 8px; border-radius: 12px; }
+.browse-side.is-docked .browse-tab.active .browse-tab-main { color: var(--rd-ink); }
+.browse-side.is-docked .browse-favicon-letter { background: var(--rd-surface); color: var(--rd-ink-dim); }
+.browse-side.is-docked .browse-divider { border-top-color: var(--rd-line); }
+.browse-side.is-docked .browse-botwork-row { border: 1px solid var(--rd-line); border-radius: 12px; color: var(--rd-ink-dim); }
+.browse-side.is-docked .browse-botwork-row:hover { background: var(--rd-wash); color: var(--rd-ink); }
+.browse-side.is-docked .browse-bot-dot { background: var(--rd-gold); }
+.browse-side.is-docked .browse-look-swatch.active, .browse-side.is-docked .browse-look-choice input:focus-visible { outline-color: var(--rd-gold); }
+.browse-side.is-docked .browse-look-chips .btn.active { background: var(--rd-raised); }
+/* The rail (the shared collapse button): the open tabs as icons on the rail's centre line, 40 px each like the rest of it. */
+.sidebar-collapsed .browse-side.is-docked { align-items: center; gap: 6px; padding-top: 0; }
+.sidebar-collapsed .browse-side.is-docked .browse-rail { width: 100%; gap: 4px; }
+.sidebar-collapsed .browse-side.is-docked .browse-rail .browse-icon-btn { width: 40px; height: 40px; border-radius: 13px; }
+.sidebar-collapsed .browse-side.is-docked .browse-rail-tab { width: 40px; height: 40px; flex-basis: 40px; border-radius: 13px; }
+.sidebar-collapsed .browse-side.is-docked .browse-rail-tab:hover { background: var(--rd-wash); }
+.sidebar-collapsed .browse-side.is-docked .browse-rail-tab.active { background: var(--rd-raised); border-color: var(--rd-line-strong); }
+.sidebar-collapsed .browse-side.is-docked .browse-rail .browse-divider { width: 20px; }
+html[data-app-mode="browse"].kairos-redesign.sidebar-collapsed nav#nav { scrollbar-width: none; margin: 0; padding: 0 0 4px; }
+html[data-app-mode="browse"].kairos-redesign.sidebar-collapsed nav#nav::-webkit-scrollbar { display: none; }
+/* The collapsed rail's hover names are drawn beside the sidebar (sidebar.js), where the page's native view sits above them,
+   so they stay out of Browse. The rail's buttons keep their own titles and labels. */
+html[data-app-mode="browse"] .sidebar-tooltip { display: none; }
+/* The page sits beside the sidebar with the same gap the sidebar keeps from the window's edge. */
+.browse:not(:has(> .browse-side)) { padding: var(--rd-side-gap, 12px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .browse-side.is-docked .browse-icon-btn, .browse-side.is-docked .browse-pin { transition: none; }
+}
+
+/* The window's own buttons (Windows) sit on the page's background, above the page panel, never on it: a strip of the page's
+   prompts, History's close button and the like would otherwise end up under them. So the page panel starts below their
+   height (--window-controls-h, style.css). Macs keep theirs at the left, over the sidebar's corner. */
+:root.electron-shell.platform-mac .browse:has(> .browse-side) { padding-top: var(--window-controls-h); }  /* the traffic lights, over the panel's first row */
+:root.electron-shell:not(.platform-mac) .browse-page { margin-top: calc(var(--window-controls-h) - 9px); }
+:root.electron-shell:not(.platform-mac) .browse:not(:has(> .browse-side)) .browse-page { margin-top: calc(var(--window-controls-h) - var(--rd-side-gap, 12px)); }

@@ -15,6 +15,8 @@
   --bots-attn-w: 380px;
   position: fixed; z-index: 45; top: 0; right: 0; bottom: 0; width: var(--bots-attn-w); max-width: 100vw;
   display: flex; flex-direction: column; min-height: 0;
+  /* In the Windows app the panel's header starts below the window's buttons, which sit over its top right (style.css). */
+  padding-top: var(--window-buttons-h);
   background: var(--bots-panel); color: var(--bots-ink); font: 400 var(--bots-text-row)/1.4 var(--bots-font-sans);
   border-left: 1px solid var(--bots-hairline); box-shadow: var(--bots-shadow-float);
   animation: bots-attn-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet);

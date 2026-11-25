@@ -84,7 +84,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await js(shell.enterBots);
     await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home .bots-grid')");
     assert.equal(await view(), 'botsHome', 'Bots opens on its roster');
-    assert.equal(await js("document.getElementById('titlebar-tab')?.textContent || 'Bots'"), 'Bots');
+    assert.equal(await js("document.getElementById('titlebar-tab')"), null, 'no title bar names the page any more (2026-11-24)');
     assert.equal(await js("document.querySelector('#app-switcher .rd-brand-name').textContent"), 'KAIROS', 'in Bots the logo still shows KAIROS');
     assert.deepEqual((await js(shell.menuApps)).filter(r => r.checked).map(r => r.mode), ['kairos'], 'and KAIROS is the checked row');
     assert.equal(await js("localStorage.getItem('kairos:app-mode')"), 'bots', 'the mode is remembered');

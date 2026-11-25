@@ -19,10 +19,10 @@ module.exports = async function settingsPatchChecks({ js, win, waitFor, delay, c
   await js(`document.querySelector('.settings-titlebar-btn[title="Minimize"]').click()`);
   await delay(250); win.setContentSize(820, 510); await delay(150);
   await js("document.querySelector('.settings-minimized-pill').click()"); await fits('minimized resize restore');
-  await js("document.documentElement.style.setProperty('--titlebar-h','36px')");
+  await js("document.documentElement.style.setProperty('--window-controls-h','36px')");
   win.setContentSize(850, 510); await delay(150); await fits('titlebar reserved');
   assert.ok(await js("document.querySelector('.settings-window').getBoundingClientRect().top >= 36"), 'reserves desktop titlebar');
-  await js("document.documentElement.style.removeProperty('--titlebar-h')");
+  await js("document.documentElement.style.removeProperty('--window-controls-h')");
   const button = await js(`(() => { const b=document.querySelector('.model-setup-start'), row=b.closest('.set-row'), r=b.getBoundingClientRect();
     return { width:r.width, parent:row.clientWidth, inside:!!b.closest('.set-row-control'), height:r.height }; })()`);
   assert.ok(button.inside && button.width < button.parent && button.height < 80, 'model setup is a natural-size padded action');

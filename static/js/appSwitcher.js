@@ -3,7 +3,8 @@
 // mark, its letter-spaced name and a one-line purpose, with a chevron. Click it and a small glass menu grows
 // from the logo (scale .94 to 1 on the bouncy spring, rows arriving 35 ms apart): KAIROS, FORGE, BROWSE, each
 // with its mark in a box, its purpose, a faint watermark of its mark in the row and a check on the current one.
-// It replaces the Kairos | Forge | Bots segmented switch and the title bar's mode tabs (app.js).
+// It replaces the Kairos | Forge | Bots segmented switch and the title bar's mode tabs (app.js). The title bar itself is gone
+// (2026-11-24), so the logo is always this sidebar's: Browse uses the normal Kairos sidebar too.
 //
 // Which apps show is app.js's decision (modeAllowed: Forge needs machine access, Browse is the desktop app's).
 // Bots is not in the menu: it is a mode of Kairos, entered from its pinned tile, All tabs and the needs-you
@@ -26,22 +27,20 @@ export function closeSwitcherMenu(restoreFocus = false) { openMenu?.close(restor
  * @param {string[]} o.modes      the apps to list, in order (kairos, forge, browse)
  * @param {string} o.current      the app shown as current (Bots counts as kairos)
  * @param {(mode: string) => void} o.pick
- * @param {boolean} [o.compact]   the title bar's smaller form
  * @param {boolean} [o.menu]      false: a plain logo with no menu (default: a menu when there is more than one app)
- * @param {string} [o.id]
  */
-export function createSwitcher({ modes, current, pick, compact = false, menu = modes.length > 1, id = 'app-switcher' }) {
+export function createSwitcher({ modes, current, pick, menu = modes.length > 1 }) {
   closeSwitcherMenu();
   const app = APPS[current] || APPS.kairos;
   const many = menu;
-  const button = el(many ? 'button' : 'div', { id, class: `rd-brandbtn rd-press${compact ? ' is-compact' : ''}${many ? '' : ' is-static'}` });
+  const button = el(many ? 'button' : 'div', { id: 'app-switcher', class: `rd-brandbtn rd-press${many ? '' : ' is-static'}` });
   if (many) {
     button.type = 'button';
     button.setAttribute('aria-haspopup', 'menu'); button.setAttribute('aria-expanded', 'false');
     button.setAttribute('aria-label', `Switch app, now ${app.label}`);
   } else { button.setAttribute('role', 'img'); button.setAttribute('aria-label', app.label); }
   const mark = el('span', { class: 'rd-brand-mk', 'aria-hidden': 'true' });
-  mark.append(appMark(current, compact ? 22 : 46));
+  mark.append(appMark(current, 46));
   const text = el('span', { class: 'rd-brand-txt' }, [el('span', { class: 'rd-brand-name', text: app.name }), el('span', { class: 'rd-brand-sub', text: app.purpose })]);
   button.append(mark, text);
   if (many) button.insertAdjacentHTML('beforeend', CHEVRON);

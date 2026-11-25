@@ -546,7 +546,7 @@
 @media (max-width: 680px) { .artifact-panel { width: 100%; inset: 0; } .chat-prose { font-size: 14px; } .chat-input-bar .model-picker-btn { max-width: 105px; font-size: 10px; padding-inline: 4px; } .chat-input-right { gap: 4px; } .artifact-header { padding: 16px; } .msg-actions { opacity: 1; } }
 /* Files and Computer share an opaque phone drawer and the chat header's menu clearance. */
 @media (max-width: 768px) {
-  .artifact-panel { position: fixed; inset: var(--titlebar-h) 0 0; width: 100%; background: var(--bg-panel-solid); }
+  .artifact-panel { position: fixed; inset: var(--window-controls-h) 0 0; width: 100%; background: var(--bg-panel-solid); }
   .artifact-panel > .artifact-header { min-height: 62px; padding: 12px 16px 12px 62px; }
   .artifact-viewer > .artifact-pane-top { padding: 9px 0 9px 62px; }
   .artifact-tab-panel > .artifact-header { padding: 12px 16px; }
