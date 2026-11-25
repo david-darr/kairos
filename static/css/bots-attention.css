@@ -2,8 +2,8 @@
    Inbox, Notifications, Activity and Inspector. Scope: [data-app-mode="bots"]
    only. Reads the --bots-* tokens from bots.css, so Appearance changes carry
    through and scripts/test_kairos_theme.py finds no raw colour here.
-   Widths follow OMB: Inbox 380, Notifications 300, Activity 400, Inspector
-   min(460px, 45vw). A phone gets an 85 dvh sheet from the bottom. */
+   Widths: Inbox 440 (2026-11-24, was OMB's 380; the faces and kind marks need the room), Notifications 300,
+   Activity 400, Inspector min(460px, 45vw). A phone gets an 85 dvh sheet from the bottom. */
 
 [data-app-mode="bots"] .bots-attn-scrim { position: fixed; inset: 0; z-index: 44; background: var(--scrim); animation: bots-fade-in var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
 /* 2026-11-17: exits. botsAttentionHost.js sets data-closing, waits --rd-dur-fade, then hides. */
@@ -19,6 +19,7 @@
   border-left: 1px solid var(--bots-hairline); box-shadow: var(--bots-shadow-float);
   animation: bots-attn-in var(--rd-dur-spring-sheet) var(--rd-spring-sheet);
 }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] { --bots-attn-w: 440px; }
 [data-app-mode="bots"] .bots-attn[data-panel="notifications"] { --bots-attn-w: 300px; }
 [data-app-mode="bots"] .bots-attn[data-panel="activity"] { --bots-attn-w: 400px; }
 [data-app-mode="bots"] .bots-attn[data-panel="inspector"] { --bots-attn-w: min(460px, 45vw); }
@@ -70,7 +71,6 @@
 [data-app-mode="bots"] .bots-attn-age { flex: none; font-size: var(--bots-text-hint); color: var(--bots-ink-tertiary); }
 [data-app-mode="bots"] .bots-attn-subject { font-weight: 500; overflow-wrap: anywhere; }
 [data-app-mode="bots"] .bots-attn-snippet { font-size: var(--bots-text-hint-lg); color: var(--bots-ink-secondary); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
-[data-app-mode="bots"] .bots-attn-kind { flex: none; align-self: center; font-size: var(--bots-text-caps); color: var(--bots-ink-tertiary); }
 [data-app-mode="bots"] .bots-attn-source { font-size: var(--bots-text-caps); color: var(--bots-ink-tertiary); }
 
 [data-app-mode="bots"] .bots-attn-feed-row { display: flex; align-items: center; gap: 2px; }
@@ -111,6 +111,10 @@
   [data-app-mode="bots"] .bots-attn[data-closing] { animation: bots-attn-down var(--rd-dur-fade) var(--rd-gentle) forwards; }
   [data-app-mode="bots"] .bots-attn[data-panel] { --bots-attn-w: 100%; }
   [data-app-mode="bots"] .bots-attn-row, [data-app-mode="bots"] .bots-attn-pin { min-height: 44px; }
+  [data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-bot { min-height: 44px; }
+  [data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-bot:not(.all) { width: 44px; height: 44px; }
+  [data-app-mode="bots"] .bots-attn[data-panel="inbox"] :is(.bots-attn-kinds, .bots-attn-search) { min-height: 44px; }
+  [data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-actions .bots-btn { flex: 1 1 auto; min-height: 44px; }
 }
 @keyframes bots-attn-up { from { transform: translateY(24px); opacity: 0; } }
 @keyframes bots-attn-down { to { transform: translateY(16px); opacity: 0; } }
@@ -118,4 +122,112 @@
 @media (prefers-reduced-motion: reduce) {
   [data-app-mode="bots"] .bots-attn, [data-app-mode="bots"] .bots-attn-scrim { animation: none; }
   [data-app-mode="bots"] .bots-attn-row { transition: none; }
+  [data-app-mode="bots"] .bots-attn-read.arrive { animation: none; }
+  [data-app-mode="bots"] .bots-attn-bot { transition: none; }
 }
+
+/* -- The Inbox, redesigned 2026-11-24 -----------------------------------------------------------------
+   A row is: a dot, the sending bot's face, then the bot's name with a quiet kind mark and the time, the subject and a
+   one-line preview. Scoped to data-panel="inbox" so the Notifications and Inspector rows keep their own look. Colours,
+   radii and motion are tokens only; cards are flat (fill and hairline), the tools bar is glass. */
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-scroll { padding: 0 12px 18px; }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-tools {
+  position: sticky; top: 0; z-index: 2; margin: 0 -12px 6px; padding: 10px 12px 8px; gap: 10px;
+  background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+  border-bottom: 1px solid var(--rd-line);
+}
+[data-app-mode="bots"] .bots-attn-find { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+[data-app-mode="bots"] .bots-attn-find > [hidden], [data-app-mode="bots"] .bots-attn-bots[hidden] { display: none; }
+[data-app-mode="bots"] .bots-attn-find:has(.bots-attn-kinds[hidden]) { grid-template-columns: minmax(0, 1fr); }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] :is(.bots-attn-search, .bots-attn-kinds) {
+  min-height: 36px; padding: 4px 14px; box-sizing: border-box; border-radius: var(--rd-radius-pill);
+  font: 400 var(--bots-text-row)/1.35 var(--bots-font-sans); color: var(--bots-ink);
+  background: var(--bots-control); border: 1px solid var(--bots-control-line);
+}
+[data-app-mode="bots"] .bots-attn-kinds { max-width: 150px; cursor: pointer; }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] :is(.bots-attn-search, .bots-attn-kinds):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 1px; }
+
+/* The bot filter: a row of small faces; the chosen one is ringed in gold. */
+[data-app-mode="bots"] .bots-attn-bots { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 3px 2px; scrollbar-width: none; }
+[data-app-mode="bots"] .bots-attn-bots::-webkit-scrollbar { display: none; }
+[data-app-mode="bots"] .bots-attn-bot {
+  flex: none; display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; margin: 0; cursor: pointer;
+  color: var(--bots-ink-secondary); background: var(--bots-inset); border: 2px solid transparent; border-radius: var(--rd-radius-pill);
+  font: 500 var(--bots-text-hint)/1 var(--bots-font-sans);
+  transition: border-color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), background var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+}
+[data-app-mode="bots"] .bots-attn-bot.all { width: auto; min-width: 36px; padding: 0 12px; }
+[data-app-mode="bots"] .bots-attn-bot:hover { background: var(--bots-raised-hover); }
+[data-app-mode="bots"] .bots-attn-bot:active { transform: scale(.92); }
+[data-app-mode="bots"] .bots-attn-bot[aria-pressed="true"] { border-color: var(--rd-gold); }
+[data-app-mode="bots"] .bots-attn-bot.all[aria-pressed="true"] { color: var(--rd-on-gold); background: var(--rd-gold-fill); border-color: transparent; font-weight: 600; }
+[data-app-mode="bots"] .bots-attn-bot:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+
+/* A bot's face, wherever the Inbox draws one. */
+[data-app-mode="bots"] .bots-attn-face { flex: none; display: inline-grid; place-items: center; border-radius: var(--rd-radius-pill); overflow: hidden; }
+[data-app-mode="bots"] .bots-attn-face .agent-avatar { display: block; width: 100%; height: 100%; }
+[data-app-mode="bots"] .bots-attn-face .agent-avatar > img { display: block; width: 100%; height: 100%; }
+[data-app-mode="bots"] .bots-attn-face-letter { font-weight: 600; color: var(--bots-ink-secondary); background: var(--bots-inset); width: 100%; height: 100%; display: grid; place-items: center; }
+
+/* Day groups */
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-rows { gap: 0; }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-day { margin: 0 0 6px; }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-day-label { margin: 12px 8px 4px; }
+[data-app-mode="bots"] .bots-attn-day-rows { display: flex; flex-direction: column; gap: 2px; }
+
+/* A row */
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-row { position: relative; align-items: center; gap: 10px; padding: 10px 10px 10px 18px; border-radius: var(--rd-r-tile); }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-dot { position: absolute; left: 6px; top: 50%; width: 8px; height: 8px; margin: -4px 0 0; box-sizing: border-box; }
+/* Gold filled: unread. A quiet ring: still waiting on you but already seen. */
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-row.unread .bots-attn-dot { background: var(--rd-gold); }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-row.needs:not(.unread) .bots-attn-dot { border: 1.5px solid var(--bots-ink-tertiary); }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-row-top { justify-content: flex-start; align-items: center; gap: 8px; min-width: 0; }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-sender { flex: 0 1 auto; min-width: 0; font-size: var(--bots-text-hint-lg); font-weight: 600; color: var(--bots-ink); }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-age { margin-left: auto; white-space: nowrap; }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-snippet { display: block; -webkit-line-clamp: unset; white-space: nowrap; text-overflow: ellipsis; }
+[data-app-mode="bots"] .bots-attn-kind {
+  flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px 1px 6px; border-radius: var(--rd-radius-pill);
+  font-size: var(--bots-text-caps); font-weight: 500; color: var(--bots-ink-tertiary); background: var(--bots-inset); white-space: nowrap;
+}
+[data-app-mode="bots"] .bots-attn-kind .bots-icon { opacity: .8; }
+
+/* The empty state */
+[data-app-mode="bots"] .bots-attn-empty { display: grid; justify-items: center; gap: 4px; padding: 44px 24px; text-align: center; }
+[data-app-mode="bots"] .bots-attn-empty-icon { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 8px; color: var(--bots-ink-secondary); background: var(--bots-inset); border-radius: var(--rd-radius-pill); }
+[data-app-mode="bots"] .bots-attn-empty-title { margin: 0; font-size: var(--bots-text-bubble); font-weight: 600; }
+[data-app-mode="bots"] .bots-attn-empty .bots-attn-note { margin: 0; }
+[data-app-mode="bots"] .bots-attn-empty .bots-btn { margin-top: 12px; }
+
+/* Reading one item */
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-read { gap: 14px; padding-top: 12px; }
+[data-app-mode="bots"] .bots-attn-read.arrive { animation: rd-opacity var(--rd-dur-gentle) var(--rd-gentle); }
+[data-app-mode="bots"] .bots-attn-read-head { display: flex; align-items: center; gap: 12px; }
+[data-app-mode="bots"] .bots-attn-read-who { display: grid; gap: 3px; min-width: 0; }
+[data-app-mode="bots"] .bots-attn-read-name { font-size: var(--bots-text-bubble); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-app-mode="bots"] .bots-attn-read-meta { display: flex; align-items: center; gap: 8px; }
+[data-app-mode="bots"] .bots-attn-read-title { font-size: 19px; line-height: 1.3; letter-spacing: -.01em; }
+[data-app-mode="bots"] .bots-attn-body-card { padding: 14px 16px; background: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: var(--rd-r-card); }
+[data-app-mode="bots"] .bots-attn-body-card .bots-attn-body-text { max-width: 62ch; }
+[data-app-mode="bots"] .bots-attn-answer { border-radius: var(--rd-r-tile); }
+
+/* Question fields */
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-question { padding: 12px 14px 14px; background: var(--rd-surface); border-color: var(--rd-line); border-radius: var(--rd-r-card); }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-question legend { padding: 0 6px; font-size: var(--bots-text-row); }
+[data-app-mode="bots"] .bots-attn-option { padding: 6px 8px; border-radius: var(--rd-r-tile); cursor: pointer; }
+[data-app-mode="bots"] .bots-attn-option:hover { background: var(--bots-raised-hover); }
+[data-app-mode="bots"] .bots-attn-option input { accent-color: var(--rd-gold); margin-top: 3px; }
+[data-app-mode="bots"] .bots-attn-option:focus-within { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
+
+/* Buttons: proper capsules, gold for the primary (.bots-btn.primary, bots.css). */
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-actions .bots-btn,
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-questions .bots-btn,
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-replybox .bots-btn { min-height: 38px; padding: 0 18px; }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-questions > .bots-btn { justify-self: start; }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-reply { border-radius: var(--rd-r-field); }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-reply:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 1px; }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-back:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 3px; border-radius: 6px; }
+/* The reading pane is only where focus lands for a screen reader; it is not a control, so it draws no ring (its buttons and fields do). */
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-read:focus-visible { outline: none; }
+/* An empty status line (no error to show) takes no room. */
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-note:empty { display: none; }

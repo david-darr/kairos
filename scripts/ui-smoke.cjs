@@ -1515,7 +1515,7 @@ app.whenReady().then(async () => {
           await waitFor("!!document.querySelector('.bots-attn:not([hidden]) .bots-attn-row[data-id=\"item:i1\"]')");
           assert.ok(await js("document.querySelector('.bots-attn').textContent.includes('Which area should I focus on?')"), label + ' a question is waiting for an answer');
           assert.equal(await js("document.querySelectorAll('.bots-attn [data-action=approve]').length"), 0, label + ' bots run in Auto: nothing to approve');
-          await js("(document.querySelector('.bots-attn [data-value=news]') || document.querySelector('.bots-attn [data-value=\"news\"]')).click()");
+          await js("(document.querySelector('.bots-attn [data-value=all]')).click()");
           await waitFor("document.querySelector('.bots-attn').textContent.includes('Backend Engineer')");
           assert.ok(true, label + ' report body shown');
           await waitFor("document.querySelector('#rd-primary .nav-item[data-tab=botsHome] .nav-badge')?.textContent === '2' || window.innerWidth <= 768");

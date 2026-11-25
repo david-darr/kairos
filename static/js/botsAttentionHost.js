@@ -7,7 +7,7 @@
 //  - The model is plain functions with no DOM (scripts/test_bots_attention_model.cjs):
 //    buckets, filters, ages, navigation targets, question answers, event lines.
 //  - The host mounts the drawer (U4 calls mountAttentionHost once), polls the
-//    counts, and opens a panel. Widths follow OMB: Inbox 380, Notifications 300,
+//    counts, and opens a panel. Widths: Inbox 440 (2026-11-24, was OMB's 380), Notifications 300,
 //    Activity 400, Inspector min(460px,45vw); a phone gets an 85 dvh sheet.
 //
 // Everything comes from /api/bot-attention. The older /api/agents/inbox stays for
@@ -35,6 +35,16 @@ export const KIND_LABELS = {
 };
 export const kindLabel = kind => KIND_LABELS[kind] || 'Update';
 
+// 2026-11-24: the Inbox popup's own filters and kind marks. It shows Needs you, All and Done (News, the reports, is
+// found under All or the Report kind). Each kind has one quiet icon (names from botsIcons.js).
+export const INBOX_SCOPES = [
+  { value: 'needs-you', label: 'Needs you' },
+  { value: 'all', label: 'All' },
+  { value: 'done', label: 'Done' },
+];
+export const KIND_ICONS = { question: 'message-square', approval: 'shield', review: 'eye', report: 'file-text', brief: 'sparkles' };
+export const kindIcon = kind => KIND_ICONS[kind] || 'info';
+
 // The feed's filters: which notification kinds each one shows.
 const PROBLEMS = ['turn-failed', 'routine-failed', 'routine-deferred', 'incident', 'sign-in', 'spend'];
 const ASKS = ['question', 'approval'];
@@ -54,14 +64,27 @@ export function bucketCounts(rows = []) {
   return counts;
 }
 
-// Rows for one bucket, narrowed by a search and a bot. Unread rows lead; the
+// Rows for one bucket ('all' keeps every bucket), narrowed by a search, a bot and a kind. Unread rows lead; the
 // server's order (newest first) holds within each group.
-export function rowsFor(rows = [], { bucket = 'needs-you', query = '', botId = '' } = {}) {
+export function rowsFor(rows = [], { bucket = 'needs-you', query = '', botId = '', kind = '' } = {}) {
   const needle = query.trim().toLowerCase();
-  const kept = rows.filter(row => row.bucket === bucket
+  const kept = rows.filter(row => (bucket === 'all' || row.bucket === bucket)
     && (!botId || row.sender?.id === botId)
+    && (!kind || row.kind === kind)
     && (!needle || [row.subject, row.snippet, row.sender?.name].some(part => text(part).toLowerCase().includes(needle))));
   return [...kept.filter(row => !row.read), ...kept.filter(row => row.read)];
+}
+
+// The Inbox list's three day groups: Today, Yesterday, Earlier (rows keep their order inside each).
+export function dayGroup(at, now = Date.now() / 1000) {
+  const day = value => { const date = new Date(value * 1000); date.setHours(0, 0, 0, 0); return date.getTime(); };
+  const gap = Math.round((day(now) - day(at || 0)) / 86400000);
+  return gap <= 0 ? 'Today' : gap === 1 ? 'Yesterday' : 'Earlier';
+}
+export function groupRows(rows = [], now = Date.now() / 1000) {
+  const groups = ['Today', 'Yesterday', 'Earlier'].map(label => ({ label, rows: [] }));
+  for (const row of rows) groups.find(group => group.label === dayGroup(row.at, now)).rows.push(row);
+  return groups.filter(group => group.rows.length);
 }
 
 export function filterNotifications(rows = [], filter = 'all', botId = '') {

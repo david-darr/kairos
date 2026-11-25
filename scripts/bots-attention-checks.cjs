@@ -36,6 +36,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
 
   const restore = await isolateBotsCheck({ js, demoState });
   let botId = '';
+  const extraBots = [];
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
@@ -88,11 +89,11 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await openPanel('inbox');
     await waitFor(`!!${drawer} && !!document.querySelector('.bots-attn .bots-attn-row')`);
     assert.equal(await js(`${drawer}.getAttribute('role')`), 'dialog');
-    assert.equal(await width(), 380, 'the Inbox is 380 px wide');
-    assert.deepEqual(await js("[...document.querySelectorAll('.bots-attn [role=radio]')].map(n => n.textContent)"), ['Needs you 4', 'News 1', 'Done'], 'sections carry their counts');
+    assert.equal(await width(), 440, 'the Inbox is 440 px wide');
+    assert.deepEqual(await js("[...document.querySelectorAll('.bots-attn [role=radio]')].map(n => n.textContent)"), ['Needs you 4', 'All', 'Done'], 'Needs you carries its count');
     await waitRows('.bots-attn', ['item:q1', 'item:q2', 'review:c1', 'permission:p1'], 'Needs you lists the waiting items, newest first');
-    await tab('news');
-    await waitRows('.bots-attn', ['item:r1'], 'a report is News');
+    await tab('all');
+    await waitRows('.bots-attn', ['item:q1', 'item:q2', 'review:c1', 'item:r1', 'permission:p1'], 'All adds the news (a report), newest first');
     await tab('needs-you');
     await capture?.('desktop-bots-attention-inbox');
 
@@ -175,10 +176,160 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.deepEqual([report.status, state().prefs['item:r1']?.read, state().prefs['item:r1']?.done], ['resolved', true, true], 'opening a report reads it, files it done and closes its source');
     assert.equal(state().responses.length, answered, 'filing a report answers nothing');
     await click('.bots-attn [data-action="back"]');
-    await tab('news');
-    await waitRows('.bots-attn', ['item:r2'], 'the filed report left News; the other is still there');
+    await tab('done');
+    assert.ok((await rowIds('.bots-attn')).includes('item:r1') && !(await rowIds('.bots-attn')).includes('item:r2'), 'the filed report is in Done; the other is not');
+    await tab('all');
+    assert.ok((await rowIds('.bots-attn')).includes('item:r2'), 'the other report is still listed');
     assert.ok((await text('.bots-attn')).includes('3 runs'), 'a repeated routine says how many runs its report covers');
     await closePanel();
+
+    // -- The Inbox look (2026-11-24): the sending bot's face and name on every row, filters, detail and Back, every action --------
+    // Several bots and kinds: the main bot, two more, and Kip (the front desk). Each row must name and draw its own sender.
+    const savedLook = await js("import('/static/js/appearance.js').then(m => { const a = m.getAppearance(); return { mode: a.mode, color: a.color }; })");
+    const night = () => js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'night' }))");
+    const parchment = () => js("import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: 'color', color: '#f3eadb' }))");
+    try {
+      const made2 = await call('/api/agents', 'POST', { name: `Ledger ${Date.now() % 100000}` });
+      const made3 = await call('/api/agents', 'POST', { name: `Scribe ${Date.now() % 100000}` });
+      assert.equal(made2.status, 200); assert.equal(made3.status, 200);
+      extraBots.push(made2.body.id, made3.body.id);
+      const ensured = await call('/api/front-desk/ensure', 'POST', {});
+      assert.equal(ensured.status, 200, 'the fixture has Kip');
+      const kipId = ensured.body.bot_id; extraBots.push(kipId);
+      const names = { [botId]: name, [made2.body.id]: made2.body.name, [made3.body.id]: made3.body.name, [kipId]: ensured.body.agent.name };
+      const dayAt = daysAgo => { const d = new Date(); d.setDate(d.getDate() - daysAgo); d.setHours(12, 0, 0, 0); return d.getTime() / 1000; };
+      const now = Date.now() / 1000;
+      const seedItems = () => [
+        { id: 'item:look-q', kind: 'question', bot: botId, subject: 'Which slot works this week?', body: 'I can hold Tuesday at 3 or Thursday at 10 for the review call. Tell me which suits you and I will send the invite.', at: now - 60, status: 'open', actions: ['reply', 'close'], session: sessionId },
+        { id: 'permission:look-a', kind: 'approval', bot: made2.body.id, subject: 'Allow the invoice export?', body: 'I want to write invoices-2026.csv to your Documents folder.', at: now - 150, status: 'open', actions: ['allow', 'deny'] },
+        { id: 'review:look-r', kind: 'review', bot: made3.body.id, subject: 'Draft of the launch post', body: 'Three short paragraphs and one image. Read it and tell me what to change, or approve it.', at: now - 240, status: 'open', actions: ['approve', 'reply', 'open'] },
+        { id: 'permission:look-k', kind: 'question', bot: kipId, subject: 'Waiting for your response', body: 'A quick one before I route this.', at: dayAt(1), status: 'open', actions: ['respond', 'skip'],
+          questions: [{ question: 'Which format?', header: 'Format', multiSelect: false, options: [{ label: 'PDF', description: 'Fixed layout' }, { label: 'Word', description: 'Editable' }] }] },
+        { id: 'item:look-w', kind: 'report', bot: made3.body.id, subject: 'Weekly numbers', body: 'Signups are up and churn is flat.', at: dayAt(3), status: 'open', actions: ['reply', 'open'], runs: 4 },
+        { id: 'item:look-d', kind: 'question', bot: botId, subject: 'Pick a venue', body: 'Which of the two?', at: dayAt(2), status: 'resolved', actions: [], answer: 'The first', session: sessionId },
+      ];
+      state().items = seedItems();
+      state().prefs = { 'item:look-q': {}, 'item:look-d': { read: true } };
+      state().responses = [];
+      const expected = { 'item:look-q': [botId, 'Question'], 'permission:look-a': [made2.body.id, 'Approval'], 'review:look-r': [made3.body.id, 'Review'],
+        'permission:look-k': [kipId, 'Question'], 'item:look-w': [made3.body.id, 'Report'], 'item:look-d': [botId, 'Question'] };
+      const faceOf = id => js(`(() => { const row = document.querySelector('.bots-attn .bots-attn-row[data-id=${JSON.stringify(id)}]'); if (!row) return null;
+        const img = row.querySelector('.bots-attn-face img'); const spec = row.querySelector('.bots-attn-face [data-avatar-spec]');
+        return { name: row.querySelector('.bots-attn-sender')?.textContent, kind: row.querySelector('.bots-attn-kind')?.textContent, src: img?.src.slice(0, 22) || '', loaded: !!img && img.naturalWidth > 0,
+          color: spec ? JSON.parse(spec.dataset.avatarSpec).color : '', bot: row.dataset.bot, dot: getComputedStyle(row.querySelector('.bots-attn-dot')).backgroundColor }; })()`);
+
+      await openPanel('inbox');
+      await waitFor("document.querySelectorAll('.bots-attn .bots-attn-row').length === 4");
+      assert.equal(await width(), 440, 'the Inbox is 440 px wide');
+      assert.deepEqual(await js("[...document.querySelectorAll('.bots-attn [role=radio]')].map(n => n.textContent)"), ['Needs you 4', 'All', 'Done'], 'Needs you carries its count');
+      await tab('all');
+      await waitRows('.bots-attn', ['item:look-q', 'permission:look-a', 'review:look-r', 'permission:look-k', 'item:look-w', 'item:look-d'], 'All lists every item');
+      assert.deepEqual(await js("[...document.querySelectorAll('.bots-attn .bots-attn-day-label')].map(n => n.textContent)"), ['Today', 'Yesterday', 'Earlier'], 'rows are grouped by day');
+      for (const [id, [bot, kind]] of Object.entries(expected)) {
+        const face = await faceOf(id);
+        assert.equal(face.name, names[bot], `${id} names its sender`);
+        assert.equal(face.kind, kind, `${id} carries its kind`);
+        assert.equal(face.bot, bot, `${id} is matched to its sender id`);
+        assert.ok(face.src.startsWith('data:image/svg+xml'), `${id} draws the bot's mascot`);
+        assert.ok(face.loaded, `${id}'s face loaded`);
+      }
+      assert.equal((await faceOf('permission:look-k')).color, 'ink', 'Kip draws as Kip');
+      assert.notEqual((await faceOf('item:look-q')).color, 'ink', 'a bot draws as its own look');
+      assert.notEqual((await faceOf('item:look-q')).dot, (await faceOf('item:look-d')).dot, 'an unread row has a dot, a read done row has none');
+
+      // Filter by bot, by kind, and back.
+      const botButtons = () => js("[...document.querySelectorAll('.bots-attn .bots-attn-bot')].map(n => n.dataset.bot)");
+      assert.deepEqual((await botButtons()).sort(), ['', botId, made2.body.id, made3.body.id, kipId].sort(), 'a face for each bot with mail, and All');
+      await click(`.bots-attn .bots-attn-bot[data-bot="${made3.body.id}"]`);
+      await waitRows('.bots-attn', ['review:look-r', 'item:look-w'], 'one bot, all its items');
+      assert.equal(await js(`document.querySelector('.bots-attn .bots-attn-bot[data-bot="${made3.body.id}"]').getAttribute('aria-pressed')`), 'true');
+      await js("(() => { const s = document.querySelector('.bots-attn .bots-attn-kinds'); s.value = 'report'; s.dispatchEvent(new Event('change', { bubbles: true })); })()");
+      await waitRows('.bots-attn', ['item:look-w'], 'that bot and one kind');
+      await js("(() => { const s = document.querySelector('.bots-attn .bots-attn-kinds'); s.value = 'approval'; s.dispatchEvent(new Event('change', { bubbles: true })); })()");
+      await waitFor("!!document.querySelector('.bots-attn .bots-attn-empty')");
+      assert.ok((await text('.bots-attn .bots-attn-empty')).includes('Nothing matches'), 'a filter with no match says so');
+      await click('.bots-attn [data-action="clear-filters"]');
+      await waitRows('.bots-attn', ['item:look-q', 'permission:look-a', 'review:look-r', 'permission:look-k', 'item:look-w', 'item:look-d'], 'Clear filters brings everything back');
+      await tab('done');
+      await waitRows('.bots-attn', ['item:look-d'], 'Done');
+      await tab('needs-you');
+      await waitRows('.bots-attn', ['item:look-q', 'permission:look-a', 'review:look-r', 'permission:look-k'], 'Needs you');
+
+      // The list and the detail, in Night and in Parchment.
+      for (const [look, set] of [['night', night], ['parchment', parchment]]) {
+        await set(); await delay(400);
+        await capture?.(`desktop-bots-inbox-list-${look}`);
+        await click('.bots-attn [data-id="permission:look-k"]');
+        await waitFor("!!document.querySelector('.bots-attn .bots-attn-read')");
+        assert.equal(await text('.bots-attn .bots-attn-read-name'), names[kipId], 'the detail names the bot');
+        assert.equal(await js("document.querySelector('.bots-attn .bots-attn-read .bots-attn-face img')?.src.startsWith('data:image/svg+xml')"), true, 'and draws its face');
+        assert.equal(await text('.bots-attn .bots-attn-read .bots-attn-kind'), 'Question');
+        assert.ok(await js("document.querySelectorAll('.bots-attn .bots-attn-question').length === 1 && !!document.querySelector('.bots-attn .bots-attn-actions .bots-btn')"), 'questions are fields, actions are buttons');
+        assert.ok(await js("getComputedStyle(document.querySelector('.bots-attn .bots-attn-read .bots-btn.primary')).backgroundImage.includes('gradient')"), 'the primary button is gold');
+        await delay(350);
+        await capture?.(`desktop-bots-inbox-detail-${look}`);
+        await click('.bots-attn [data-action="back"]');
+        await waitFor("!document.querySelector('.bots-attn .bots-attn-read')");
+        assert.equal(await js('document.activeElement?.dataset?.id'), 'permission:look-k', 'Back returns focus to the row that was open');
+      }
+      await night();
+
+      // Every action still works from the new detail view.
+      const act = async (id, label, action, fillSelector, fillValue) => {
+        await click(`.bots-attn [data-id="${id}"]`);
+        await waitFor("!!document.querySelector('.bots-attn .bots-attn-read')");
+        if (fillSelector) await fill(fillSelector, fillValue);
+        const before = state().responses.length;
+        await clickText('.bots-attn .bots-attn-read', label);
+        for (let i = 0; i < 60 && state().responses.length === before; i++) await delay(50);
+        assert.equal(state().responses.at(-1)?.id, id);
+        assert.equal(state().responses.at(-1)?.action, action, `${label} sent ${action}`);
+        await waitFor("!document.querySelector('.bots-attn .bots-attn-read')");
+      };
+      await act('permission:look-a', 'Deny', 'deny');
+      await act('review:look-r', 'Approve', 'approve');
+      await act('item:look-q', 'Close question', 'close');
+      await act('permission:look-k', 'Skip', 'skip');
+      await tab('done');
+      const filed = await rowIds('.bots-attn');
+      for (const id of ['item:look-q', 'permission:look-a', 'review:look-r', 'permission:look-k', 'item:look-d']) assert.ok(filed.includes(id), `${id} is in Done`);
+      await tab('needs-you');
+      await waitFor("!!document.querySelector('.bots-attn .bots-attn-empty')");
+      assert.ok((await text('.bots-attn .bots-attn-empty')).includes('all caught up'), 'an empty Needs you says so');
+      await capture?.('desktop-bots-inbox-empty-night');
+      // Allow once is the permission's primary (gold) button.
+      state().items.push({ id: 'permission:look-b', kind: 'approval', bot: made2.body.id, subject: 'Allow the export?', body: 'One more.', at: now - 5, status: 'open', actions: ['allow', 'deny'] });
+      await closePanel(); await openPanel('inbox');
+      await waitFor("!!document.querySelector('.bots-attn [data-id=\"permission:look-b\"]')");
+      await act('permission:look-b', 'Allow once', 'allow');
+      await closePanel();
+
+      // The same design in a phone sheet: several bots and kinds, list and detail, in Night and in Parchment.
+      Object.assign(state(), { items: seedItems(), prefs: { 'item:look-q': {}, 'item:look-d': { read: true } }, responses: [], failNext: null });
+      await resize([390, 844]);
+      await openPanel('inbox');
+      await waitFor("document.querySelectorAll('.bots-attn .bots-attn-row').length === 4");
+      await delay(600);
+      assert.equal(await js(`${drawer}.scrollWidth <= ${drawer}.clientWidth + 1`), true, 'no sideways scroll in the Inbox sheet');
+      assert.equal(await js("[...document.querySelectorAll('.bots-attn .bots-attn-row')].every(r => r.getBoundingClientRect().right <= innerWidth && r.querySelector('.bots-attn-face img'))"), true, 'every phone row fits and has its face');
+      for (const [look, set] of [['night', night], ['parchment', parchment]]) {
+        await set(); await delay(400);
+        await capture?.(`phone-bots-inbox-list-${look}`);
+        await click('.bots-attn [data-id="review:look-r"]');
+        await waitFor("!!document.querySelector('.bots-attn .bots-attn-read')");
+        await delay(350);
+        await capture?.(`phone-bots-inbox-detail-${look}`);
+        await click('.bots-attn [data-action="back"]');
+        await waitFor("!document.querySelector('.bots-attn .bots-attn-read')");
+      }
+      await night();
+      await closePanel();
+      await resize(original);
+    } finally {
+      await js(`import('/static/js/appearance.js').then(m => m.updateAppearance(${JSON.stringify(savedLook)}))`).catch(() => {});
+    }
+
+
 
     // -- Notifications ----------------------------------------------------------------------------------------------------
     await openPanel('notifications');
@@ -265,7 +416,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
   } finally {
     try { await closePanel(); } catch { /* the page may be gone */ }
     try { win.setContentSize(original[0], original[1]); await delay(250); } catch { /* window closed */ }
-    if (botId) { try { await call(`/api/agents/${botId}`, 'DELETE'); } catch { /* already removed */ } }
+    for (const id of [botId, ...extraBots]) { if (id) { try { await call(`/api/agents/${id}`, 'DELETE'); } catch { /* already removed */ } } }
     delete demoState.botsAttention;
     await restore();
   }
