@@ -4,21 +4,8 @@
    state keep the layout in interface.css untouched. */
 
 @media (min-width: 769px) {
-  .rd-conversation-menu {
-    position: fixed; z-index: 10010; box-sizing: border-box; width: 240px; max-width: calc(100vw - 16px);
-    max-height: calc(100vh - 16px); overflow-y: auto; padding: 6px;
-    border: 1px solid var(--rd-line, var(--border)); border-radius: 16px;
-    background: var(--rd-surface-solid, var(--bg-panel-solid)); color: var(--rd-ink, var(--text));
-    box-shadow: var(--rd-shadow, var(--shadow-elevated));
-  }
-  .rd-conversation-menu-item {
-    display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 0 10px;
-    border: 0; border-radius: 10px; background: transparent; color: inherit; text-align: left;
-    font: 13px var(--rd-font-ui, sans-serif); cursor: pointer;
-  }
-  .rd-conversation-menu-item:is(:hover, :focus-visible) { background: var(--rd-surface-2, var(--bg-hover)); outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: -2px; }
-  .rd-conversation-menu-item.danger { color: var(--danger); }
-  .rd-conversation-menu-icon { display: inline-flex; justify-content: center; width: 18px; font-size: 18px; }
+  /* The conversation menu is the popup family's (.rd-menu, redesign-parts.css); only its place is here. */
+  .rd-conversation-menu { position: fixed; z-index: 10010; width: 240px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; }
   /* -- Conversations button ------------------------------------------------- */
   .kairos-redesign .chat-mobile-header.rd-chat-header { align-items: center; gap: 14px; }
   .kairos-redesign .rd-chat-header #chat-history-toggle {
@@ -306,19 +293,16 @@
   .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-mobile-header { flex-wrap: wrap; gap: 6px; }
   .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-mobile-header .rd-chat-title { flex-basis: 60px; }
   .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-mobile-header > :is(.chat-documents-toggle, .chat-files-toggle) { display: none; }
-  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-layout > .chat-pane-stack { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 0; padding: 16px 16px 16px 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; animation: none; overflow: hidden; }
-  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-stacked-pane { display: flex; flex-direction: column; position: relative; min-height: 0; min-width: 0; overflow: hidden; border: 1px solid var(--rd-line); border-radius: 20px; background: var(--rd-surface-solid); box-shadow: var(--rd-shadow); animation: chat-side-enter var(--rd-dur-push) var(--rd-ease); transform: none; }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-layout > .chat-pane-stack { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 0; padding: 12px 12px 12px 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; animation: none; overflow: hidden; }
+  /* A stacked pane is a popup-family panel (.rd-panel, redesign-parts.css): the same surface, radius and header as every other panel. */
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-stacked-pane { position: relative; animation: chat-side-enter var(--rd-dur-spring-sheet) var(--rd-spring-sheet) backwards; transform: none; }
   .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-stacked-pane[hidden] { display: none; }
-  .kairos-redesign:is([data-view="chat"], [data-view="home"]) :is(.chat-side-pane-header, .chat-stacked-pane > .artifact-header) { display: flex; align-items: center; flex: 0 0 44px; height: 44px; min-height: 44px; gap: 6px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--rd-line); }
-  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-heading { display: flex; align-items: baseline; gap: 6px; flex: 1; min-width: 0; overflow: hidden; font: 500 13px var(--rd-font-ui); }
-  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-heading strong { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-heading small { color: var(--rd-ink-dim); font: 11px var(--rd-font-ui); white-space: nowrap; }
   .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-design-canvas { flex: 1; display: flex; min-height: 0; min-width: 0; overflow: hidden; }
   .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-design-canvas > .design-canvas { flex: 1; min-height: 0; }
   .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-design-pane > .design-model-host { flex: none; padding: 2px 10px; border-bottom: 1px solid var(--rd-line); }
   .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-background-pane > .bg-tasks-panel { position: static; flex: 1; min-height: 0; max-height: none; padding: 12px; border: 0; border-radius: 0; box-shadow: none; background: transparent; overflow: auto; }
-  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .bg-task-group { margin: 4px; color: var(--rd-ink-dim); font: 500 10px var(--rd-font-ui); text-transform: uppercase; letter-spacing: .16em; }
-  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-background-pane .bg-task-row { border-color: var(--rd-line); border-radius: 14px; background: var(--rd-surface-solid); color: var(--rd-ink); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .bg-task-group { margin: 10px 4px 4px; color: var(--rd-ink-dim); font: 500 var(--rd-label-size) var(--rd-font-ui); text-transform: uppercase; letter-spacing: var(--rd-label-tracking); }
+  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-background-pane .bg-task-row { border-color: var(--rd-line); border-radius: var(--rd-r-tile); background: var(--rd-surface-2); color: var(--rd-ink); }
   .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-resizer::after { inset: 50% auto auto 50%; width: 4px; height: 40px; transform: translate(-50%, -50%); border-radius: var(--rd-radius-pill); background: var(--rd-line-strong); }
   .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-stack-resizer { position: relative; flex: 0 0 10px; cursor: row-resize; touch-action: none; }
   .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-pane-stack-resizer::after { content: ''; position: absolute; left: 50%; top: 3px; width: 40px; height: 4px; transform: translateX(-50%); border-radius: var(--rd-radius-pill); background: var(--rd-line-strong); }
@@ -332,11 +316,6 @@
 }
 @keyframes chat-side-fade { from { opacity: 0; } to { opacity: 1; } }
 @media (min-width: 1101px) {
-  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-stacked-pane .artifact-header { display: flex; align-items: center; flex: 0 0 44px; min-height: 44px; height: 44px; gap: 6px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--rd-line); }
-  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-stacked-pane .artifact-header h2 { font: 500 14px var(--rd-font-ui); }
-  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-stacked-pane .artifact-header :is(.artifact-maximize, [aria-label^="Close"]) { display: inline-grid; place-items: center; width: 30px; min-width: 30px; height: 30px; min-height: 30px; padding: 0; border: 0; border-radius: var(--rd-radius-pill); background: transparent; }
-  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-stacked-pane .artifact-maximize { font-size: 0; }
-  .kairos-redesign:is([data-view="chat"], [data-view="home"]) .chat-stacked-pane .artifact-maximize::before { content: '\26f6'; font: 18px var(--rd-font-ui); }
 }
 @media (max-width: 768px) {
   .chat-pane-stack > .chat-stacked-pane > .artifact-header { min-height: 62px; padding: 12px 16px 12px 62px; }
@@ -575,26 +554,15 @@
   .chat-permission-pill:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
   .chat-permission-pill[data-mode=auto] { border-color: var(--danger); color: var(--danger); }
   .chat-permission-pill > svg:last-child { width: 9px; height: 9px; opacity: .7; }
-  .chat-permission-menu { width: 280px; padding: 6px; }
-  .chat-permission-choice { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; height: auto; padding: 8px 10px; text-align: left; white-space: normal; }
-  .chat-permission-choice small { color: var(--rd-ink-dim); font-size: 11.5px; line-height: 1.35; }
-  .chat-permission-choice[aria-checked=true] { box-shadow: inset 2px 0 0 var(--point); background: var(--rd-surface-2); }
-  .chat-permission-choice:disabled { opacity: .5; cursor: not-allowed; }
-  .chat-permission-menu .chat-permission-notice { margin: 6px 10px 4px; font-size: 11.5px; color: var(--danger); }
-
-  /* The + menu's groups; Open Mic sits in it as an ordinary row. */
-  .overflow-menu-heading { padding: 8px 10px 3px; font: 500 10px var(--rd-font-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--rd-ink-dim); }
-  .overflow-menu-heading:first-child { padding-top: 4px; }
-  #overflow-menu > .chat-openmic-btn { display: flex; align-items: center; gap: 10px; width: 100%; height: auto; min-height: 34px; padding: 6px 10px; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; justify-content: flex-start; }
-  #overflow-menu > .chat-openmic-btn:hover { background: var(--rd-surface-2); }
-  .kairos-redesign #overflow-menu, .kairos-redesign #model-picker-menu, .kairos-redesign .chat-permission-menu { border-radius: 0; }
-  .kairos-redesign #overflow-menu .overflow-menu-item { border-radius: 0; }
+  .chat-permission-menu { width: 300px; }
+  .chat-permission-menu .chat-permission-notice { margin: 6px 10px 4px; font-size: 12px; color: var(--danger); }
+  /* Open Mic sits in the + menu as an ordinary row. */
+  #overflow-menu > .chat-openmic-btn { justify-content: flex-start; height: auto; width: 100%; }
 }
 /* Sharp chrome around a desktop chat: the header's controls and the stacked side panes. */
 @media (min-width: 769px) {
   .kairos-redesign:is([data-view=chat], [data-view=home]) :is(.rd-chat-header #chat-history-toggle, .chat-pane-toolbar, .chat-pane-icon, .chat-new-window, .chat-phone-tools > button,
-    .chat-jump, .chat-stacked-pane, .artifact-header-controls .btn, .chat-question-host .question-card, .bg-tasks-pill, .chat-queue) { border-radius: 0; }
-  .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-stacked-pane { box-shadow: none; border-color: var(--rd-line-strong); }
+    .chat-jump, .chat-question-host .question-card, .bg-tasks-pill, .chat-queue) { border-radius: 0; }
   .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-pane-icon[aria-pressed="true"] { background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
 }
 

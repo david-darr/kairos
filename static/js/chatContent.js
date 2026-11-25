@@ -2,6 +2,8 @@ import { api, el, toast, openOptionMenu, closeOptionMenu } from './api.js';
 import { marked, DOMPurify, hljs } from './vendor/chat-vendor.js';
 import { installDesignAutoOpen } from './designAutoOpen.js';
 import { mountChatPane } from './chatPaneLayout.js';
+import { iconButton } from './popupKit.js';
+import { motionMs } from './motionTokens.js';
 import { desktopPanes } from './chatPaneStack.js';
 import { openChatDesign, designPaneOpen } from './chatDesignPane.js';
 import { mobileOn } from './mobileShared.js';
@@ -298,14 +300,16 @@ export function showArtifactPane(opener) {
   if (!host) return;
   const current = viewer || createViewer(host, null, opener);
   attachViewer(current, host);
-  if (!current.tabs.length) openArtifactMenu(current.plus);
+  // The list opens once the pane has settled: the chat column narrows while it slides in, and any scroll that causes would close the menu.
+  if (!current.tabs.length) setTimeout(() => { if (viewer === current && current.layout && !current.tabs.length) openArtifactMenu(current.plus); }, motionMs('--rd-dur-push', 280) + 80);
   else { ensureRendered(current.active); current.panel.focus({ preventScroll: true }); }
 }
 
 async function openArtifactMenu(anchor) {
   const menu = openOptionMenu(anchor, [{ heading: 'Loading files…' }], () => {});
   const search = el('input', { type: 'search', class: 'documents-menu-search', placeholder: 'Find a file…', 'aria-label': 'Find a file' });
-  menu.prepend(search); menu.classList.add('artifact-open-menu'); menu.setAttribute('aria-label', 'Open a document');
+  search.classList.add('rd-menu-search');
+  menu.prepend(search); menu.classList.add('artifact-open-menu', 'rd-menu'); menu.setAttribute('aria-label', 'Open a document');
   const width = Math.min(360, window.innerWidth - 24);
   menu.style.left = `${Math.max(12, Math.min(anchor.getBoundingClientRect().left, window.innerWidth - width - 12))}px`;
   search.focus();
@@ -472,9 +476,9 @@ function closeTab(current, tab) {
 function createViewer(host, sessionId, opener) {
   const tabs = [];
   const strip = el('div', { class: 'artifact-tabs', role: 'tablist', 'aria-label': 'Open artifacts' });
-  const maximize = el('button', { type: 'button', class: 'btn quiet artifact-maximize', text: 'Maximize',
-    'aria-label': 'Maximize file preview', 'aria-pressed': 'false' });
-  const close = el('button', { type: 'button', class: 'btn quiet', text: '×', 'aria-label': 'Close file preview', onclick: hideArtifact });
+  // The header's two round buttons are the popup family's (popupKit.js): expand and close.
+  const maximize = iconButton({ label: 'Maximize file preview', text: '\u26F6', className: 'artifact-maximize', pressed: false });
+  const close = iconButton({ label: 'Close file preview', icon: 'close', onclick: hideArtifact });
   const panel = el('aside', { class: 'artifact-panel artifact-viewer', role: 'region', tabindex: '-1', 'aria-label': 'File preview' }, [
     el('div', { class: 'artifact-pane-top' }, [strip]),
   ]);
@@ -509,7 +513,7 @@ function createViewer(host, sessionId, opener) {
   attachViewer(current, host);
   maximize.onclick = () => current.layout.setMaximized(!current.layout.isMaximized());
   panel.addEventListener('pane-maximize', event => {
-    maximize.textContent = event.detail ? 'Restore' : 'Maximize';
+    maximize.title = event.detail ? 'Restore chat and file preview' : 'Maximize file preview';
     maximize.setAttribute('aria-label', event.detail ? 'Restore chat and file preview' : 'Maximize file preview');
     maximize.setAttribute('aria-pressed', String(event.detail));
     if (current.layout) { current.maximized = event.detail; savePane(); }

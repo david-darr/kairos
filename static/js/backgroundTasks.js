@@ -2,6 +2,7 @@ import { api } from './api.js';
 import { openMobileSheet } from './mobileSheet.js';
 import { mountChatPane } from './chatPaneLayout.js';
 import { desktopPanes } from './chatPaneStack.js';
+import { panelHead, iconButton } from './popupKit.js';
 
 const kinds = { subagent: 'Subagent', command: 'Command', agent: 'Agent', helper: 'Helper', computer: 'Computer', app_server: 'App server', scheduled: 'Scheduled', task: 'Task' };
 const statuses = { running: 'Running', queued: 'Queued', waiting: 'Waiting on you', scheduled: 'Scheduled', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
@@ -49,25 +50,27 @@ export function mountBackgroundTasks({ host, messages, getSessionId, onOpenCompu
     opened = false; selected = null; request++;
     clearTimeout(detailTimer); detailTimer = null;
     const current = sheet; sheet = null; current?.close();
+    const wasDocked = !!dock;
     if (dock) { const old = dock; dock = null; old.layout.dispose(); old.root.remove(); }
     if (!host.contains(panel)) host.append(panel);
     panel.hidden = true; pill.setAttribute('aria-expanded', 'false');
     syncHidden();
     notify();
-    if (pill.isConnected && !host.hidden) pill.focus({ preventScroll: true });
+    // A docked pane gave focus back to the button that opened it (chatPaneStack.js); only the in-page list returns it to its pill.
+    if (!wasDocked && pill.isConnected && !host.hidden) pill.focus({ preventScroll: true });
   }
   function open(id = null) {
     if (disposed || !sessionId) return;
     opened = true; panel.hidden = false; pill.setAttribute('aria-expanded', 'true'); syncHidden();
     if (!dock && canDock()) {
       const root = node('section', 'chat-background-pane'); root.setAttribute('aria-label', 'Background tasks');
-      const header = node('header', 'chat-side-pane-header');
-      const title = node('span', 'chat-pane-heading', 'Background tasks');
-      const count = node('small', 'chat-background-count'); title.append(count);
-      const expand = button('⛶', () => dock.layout.setMaximized(!dock.layout.isMaximized()), 'chat-pane-icon');
-      expand.setAttribute('aria-label', 'Expand background tasks'); expand.title = 'Expand background tasks';
-      const dismiss = button('×', close, 'chat-pane-icon'); dismiss.setAttribute('aria-label', 'Close background tasks'); dismiss.title = 'Close background tasks';
-      header.append(title, expand, dismiss); root.append(header, panel);
+      // The popup family's header (popupKit.js): the title, a line with the count under it, expand and close.
+      const expand = iconButton({ label: 'Expand background tasks', text: '\u26F6', onclick: () => dock.layout.setMaximized(!dock.layout.isMaximized()) });
+      const head = panelHead({ title: 'Background tasks', sub: `${items.filter(active).length} running`, actions: [expand], onClose: close, closeLabel: 'Close background tasks' });
+      head.head.classList.add('chat-side-pane-header');
+      head.head.querySelector('.rd-panel-heading').classList.add('chat-pane-heading');
+      const count = head.sub; count.classList.add('chat-background-count');
+      root.append(head.head, panel);
       dock = { root, count, layout: mountChatPane(host.closest('.chat-layout'), root, close, { kind: 'background' }) };
       root.addEventListener('pane-maximize', e => { expand.title = e.detail ? 'Restore background tasks' : 'Expand background tasks'; expand.setAttribute('aria-label', expand.title); });
     }

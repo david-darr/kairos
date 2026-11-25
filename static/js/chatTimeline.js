@@ -1,4 +1,4 @@
-import { api, el } from './api.js';
+import { api, el, openPanelDialog } from './api.js';
 import { suppressBrowser, releaseBrowser } from './browserPane.js';
 
 // A small navigation rail over the saved transcript. The summary is requested
@@ -22,14 +22,15 @@ export function mountChatTimeline(main, messages, getSessionId) {
   let candidateCount = 0;
   let markSummaryStale = null;
 
-  const closeSummary = () => {
+  // The dialog is the app's panel dialog (api.js openPanelDialog): title and close, Tab kept inside, Escape and a tap outside close it,
+  // and focus goes back to the Summary button.
+  const closeSummary = () => dialog?.close();
+  const onSummaryClosed = () => {
     if (!dialog) return;
-    dialog.remove();
     dialog = null;
     markSummaryStale = null;
     generation += 1;
     releaseBrowser();
-    if (summaryButton.isConnected) summaryButton.focus();
   };
 
   function renderSummary(state, body, meta, refresh) {
@@ -45,41 +46,18 @@ export function mountChatTimeline(main, messages, getSessionId) {
     const sessionId = getSessionId();
     if (!sessionId || dialog) return;
     const ticket = ++generation;
-    const backdrop = el('div', { class: 'chat-summary-backdrop', role: 'presentation' });
-    const panel = el('section', { class: 'chat-summary-dialog', role: 'dialog',
-      'aria-modal': 'true', 'aria-label': 'Chat summary' });
-    const close = el('button', { type: 'button', class: 'btn quiet', text: 'Close', onclick: closeSummary });
     const body = el('div', { class: 'chat-summary-body', role: 'status', text: 'Loading summary…' });
     const meta = el('p', { class: 'chat-summary-meta' });
-    const refresh = el('button', { type: 'button', class: 'btn quiet', text: 'Generate summary' });
+    const refresh = el('button', { type: 'button', class: 'btn rd-pill rd-pill-primary', text: 'Generate summary' });
     let shownState = null;
     markSummaryStale = messageCount => {
       if (!shownState?.summary || messageCount === shownState.summarized_count) return;
       shownState = { ...shownState, stale: true };
       renderSummary(shownState, body, meta, refresh);
     };
-    const header = el('div', { class: 'chat-summary-header' }, [
-      el('div', {}, [el('span', { class: 'chat-summary-eyebrow', text: 'THIS CONVERSATION' }),
-        el('h2', { text: 'Chat summary' })]), close,
-    ]);
-    panel.append(header, meta, body, el('div', { class: 'chat-summary-footer' }, [refresh]));
-    backdrop.append(panel);
-    backdrop.addEventListener('click', event => { if (event.target === backdrop) closeSummary(); });
-    const onKey = event => {
-      if (event.key === 'Escape') { event.preventDefault(); closeSummary(); }
-      if (event.key !== 'Tab') return;
-      const controls = [close, refresh].filter(button => !button.hidden && !button.disabled);
-      if (event.shiftKey && document.activeElement === controls[0]) {
-        event.preventDefault(); controls.at(-1).focus();
-      } else if (!event.shiftKey && document.activeElement === controls.at(-1)) {
-        event.preventDefault(); controls[0].focus();
-      }
-    };
-    backdrop.addEventListener('keydown', onKey);
-    dialog = backdrop;
     suppressBrowser();
-    document.body.append(backdrop);
-    close.focus();
+    dialog = openPanelDialog({ title: 'Chat summary', opener: summaryButton, className: 'chat-summary-dialog', initialFocus: refresh,
+      body: el('div', { class: 'chat-summary-wrap' }, [meta, body]), footer: el('div', {}, [refresh]), onClose: onSummaryClosed });
 
     const generate = async force => {
       refresh.disabled = true;

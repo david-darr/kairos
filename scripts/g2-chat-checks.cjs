@@ -279,19 +279,21 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   const inserted = await js("document.querySelector('#chat-input').value");
   assert.ok(inserted.startsWith('Summarise:\n\n[Document: ') && inserted.includes('Make the important things easy to find.'), 'the document text is appended to the draft');
   assert.equal(inserted.split('[Document: ').length, 2, 'inserted exactly once');
-  assert.equal(await js("!!document.querySelector('.documents-popover')"), false, 'the picker closes after insertion');
+  // The popup fades out on the menu token before it leaves the page (chat popups round, 2026-11-24).
+  await waitFor("!document.querySelector('.documents-popover')");
   assert.equal(livePosts().length, afterAttachSend, 'inserting a document does not send');
   await js("document.querySelector('#chat-input').value = ''; true");
 
   await plus('Workspace');
-  await waitFor("!document.querySelector('.workspace-path-input').closest('.modal-backdrop').classList.contains('hidden') && document.querySelectorAll('.workspace-row').length > 1");
+  await waitFor("!!document.querySelector('.workspace-path-input')?.closest('.modal-backdrop') && document.querySelectorAll('.workspace-row').length > 1");
   assert.equal(await js("document.querySelector('.workspace-path-input').value"), 'C:\\Users\\Alex\\Documents');
   await js("document.querySelectorAll('.workspace-row')[1].click()");
   await js("[...document.querySelectorAll('.modal-footer button')].find(b => b.textContent === 'Use this folder').click()");
   await delay(300);
   const ws = writes.findLast(w => /\/api\/sessions\/s1\/workspace$/.test(w.path));
   assert.ok(ws && JSON.parse(ws.body).path, 'Use this folder saves the chosen folder to this chat');
-  assert.equal(await js("document.querySelector('.workspace-path-input').closest('.modal-backdrop').classList.contains('hidden')"), true, 'the modal closes after saving');
+  // The workspace picker is the app's panel dialog now (api.js openPanelDialog): closing removes it.
+  assert.equal(await js("!document.querySelector('.workspace-path-input')"), true, 'the modal closes after saving');
   assert.ok(await js("!!document.querySelector('.workspace-pill')"), 'the workspace pill shows the folder');
   await js("document.querySelector('.workspace-pill button').click()");
   await delay(300);

@@ -58,7 +58,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
 .segmented-tab { border-radius: var(--ui-control); padding: 8px 16px; }
 .segmented-tab.active { background: var(--ui-surface); box-shadow: 0 2px 8px rgba(var(--shade-rgb), .07); }
 .custom-select-menu, .model-picker-menu, .overflow-menu, .chat-reference-picker,
-.panel-dialog, .modal-panel, .chat-summary-dialog {
+.panel-dialog, .modal-panel {
   border-radius: 20px; border-color: var(--ui-line); background: var(--ui-surface);
   box-shadow: var(--shadow-elevated);
 }
@@ -530,10 +530,6 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
   /* Drawers own the phone surface while open, including their backdrops. */
   :root.mobile-menu-open #chat-progress-host,
   :root.chat-history-open #chat-progress-host { visibility: hidden; }
-  .chat-summary-backdrop {
-    padding-top: calc(20px + var(--mobile-safe-top)); padding-bottom: calc(20px + var(--mobile-safe-bottom));
-  }
-  .chat-summary-dialog { max-height: min(690px, calc(100dvh - 40px - var(--mobile-safe-top) - var(--mobile-safe-bottom))); }
 }
 @media (prefers-reduced-transparency: reduce) and (max-width: 768px) {
   html::after { background: var(--bg); backdrop-filter: none; -webkit-backdrop-filter: none; }

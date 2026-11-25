@@ -459,7 +459,7 @@
    bottom-anchored fixed surface drops by --ms-below-fold to reach the true
    bottom. The value is 0 everywhere else, so this is a no-op there. */
 @media (max-width: 768px) {
-  :is(.modal-backdrop, .mobile-backdrop, .chat-sessions-backdrop, #chat-sessions, #sidebar, .chat-summary-backdrop,
+  :is(.modal-backdrop, .mobile-backdrop, .chat-sessions-backdrop, #chat-sessions, #sidebar,
     .palette-backdrop, .onboarding-overlay, .screen-capture-dialog, .media-viewer, .agent-profile-backdrop,
     .agent-profile-sheet, .agent-item-sheet, .agents-rail-scrim, .hm-sheet-root, .rd-flyout-scrim, .ts-sheet-backdrop,
     .artifact-panel, .agent-conversations-home.is-open) { bottom: calc(-1 * var(--ms-below-fold, 0px)) !important; }
@@ -670,7 +670,7 @@
    sheets are already in the top layer or above 1400. Each panel clears the
    status bar with its own header. */
 @media (max-width: 768px) {
-  .kairos-redesign :is(.artifact-panel, .hm-sheet-root, .chat-summary-backdrop) { z-index: 1150; }
+  .kairos-redesign :is(.artifact-panel, .hm-sheet-root) { z-index: 1150; }
   .kairos-redesign .agents-rail-scrim { z-index: 1149; }
   .kairos-redesign .agents-messenger.is-rail-open .agents-chat-rail { z-index: 1150; }
   .kairos-redesign .hm-sheet { padding-top: calc(var(--mobile-safe-top, env(safe-area-inset-top, 0px)) + 16px); padding-bottom: calc(28px + var(--mobile-safe-bottom, env(safe-area-inset-bottom, 0px))); }

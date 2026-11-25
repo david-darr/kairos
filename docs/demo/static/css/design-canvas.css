@@ -246,11 +246,12 @@
   .kairos-redesign .design-model-menu .model-picker-item, .kairos-redesign .design-model-menu .model-effort-btn { min-height: 44px; }
   .kairos-redesign .chat-design-pane > .chat-side-pane-header { display: grid; grid-template-columns: minmax(0, 1fr) 46px 46px; gap: 8px; padding: 12px; }
   .kairos-redesign .chat-design-pane .chat-side-pane-header > [aria-hidden],
-  .kairos-redesign .chat-design-pane .chat-side-pane-header > .chat-design-expand { display: none; }
+  .kairos-redesign .chat-design-pane .chat-side-pane-header .chat-design-expand { display: none; }
   .kairos-redesign .chat-design-pane .chat-pane-heading { display: contents; }
   .kairos-redesign .chat-design-pane .chat-pane-heading strong { grid-column: 1; grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: italic 600 32px/46px var(--rd-font-title); }
   .kairos-redesign .chat-design-pane .chat-pane-heading small { grid-column: 1 / -1; grid-row: 2; font: 12px var(--rd-font-ui); }
-  .kairos-redesign .chat-design-pane .chat-pane-icon { grid-row: 1; display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 1px solid var(--rd-line); border-radius: 50%; background: var(--rd-surface-solid); color: var(--rd-ink); font: 24px var(--rd-font-ui); cursor: pointer; }
+  .kairos-redesign .chat-design-pane .rd-icon-btn { grid-row: 1; display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 1px solid var(--rd-line); border-radius: 50%; background: var(--rd-surface-solid); color: var(--rd-ink); font: 24px var(--rd-font-ui); cursor: pointer; }
+  .kairos-redesign .chat-design-pane .rd-panel-actions { display: contents; }
   .kairos-redesign .chat-design-pane .design-model-btn { min-height: 44px; }
   .kairos-redesign .design-page-header .danger { display: none; }
   /* Keep the board pager inside its canvas, below the page header and model picker. */

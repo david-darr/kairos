@@ -1,6 +1,7 @@
 import { mountChatPane } from './chatPaneLayout.js';
 import { el } from './api.js';
 import { mountComputerPanel } from './computerPanel.js';
+import { panelHead } from './popupKit.js';
 
 let pane = null;
 
@@ -19,13 +20,11 @@ export function openChatComputer(sessionId, info, { onDismiss } = {}) {
   closeChatComputer(false);
   const host = document.querySelector('.chat-layout');
   if (!host) return;
-  const body = el('div', { class: 'chat-computer-body' });
-  const close = el('button', { type: 'button', class: 'btn quiet', text: '×',
-    'aria-label': 'Close computer pane', onclick: () => closeChatComputer() });
+  const body = el('div', { class: 'chat-computer-body rd-panel-body' });
+  const head = panelHead({ title: 'Computer', onClose: () => closeChatComputer(), closeLabel: 'Close computer pane' });
+  head.head.classList.add('artifact-header');
   const panel = el('aside', { class: 'artifact-panel chat-computer-pane', role: 'region',
-    'aria-label': 'Computer in this chat' }, [
-    el('header', { class: 'artifact-header' }, [el('h2', { text: 'Computer' }), close]), body,
-  ]);
+    'aria-label': 'Computer in this chat' }, [head.head, body]);
   const onKey = event => {
     if (event.defaultPrevented) return;
     const focusedPane = event.target.closest?.('.chat-stacked-pane');
