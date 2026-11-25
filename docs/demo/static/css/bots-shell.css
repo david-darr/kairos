@@ -72,7 +72,7 @@
 /* 2026-11-24: on a desktop the pages paint no colour of their own: the shared halftone backdrop (appearance.js
    syncRedesign, redesign.css) shows through, as on Home and Chats. Cards, the popup and the panels keep their own
    surfaces. A phone keeps the flat Bots ground (the block at the end of Phone below). */
-[data-app-mode="bots"] .view.bots-home-view { padding: 28px 36px 40px; overflow-y: auto; }
+[data-app-mode="bots"] .view.bots-home-view { padding: var(--view-pad-top, 28px) 36px 40px; overflow-y: auto; }
 [data-app-mode="bots"] .view.bots-shell-view { padding: 0; overflow: hidden; animation: none; }
 
 /* -- Bots home ------------------------------------------------------------------ */

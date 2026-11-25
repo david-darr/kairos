@@ -58,8 +58,9 @@ function iconButton(name, label, onClick, { disabled = false, className = "" } =
 
 const bridge = () => (window.jarvis && window.jarvis.browse) || null;
 // The app switcher's menu (2026-11-17) drops from the logo over the page, so it counts too, as do the account PIN
-// sheet and the sign-in sheet that adding an account opens (2026-11-24: both are reached from the sidebar's foot).
-const OVERLAYS = '.modal-backdrop:not(.hidden), .palette-backdrop:not(.hidden), .rd-modepop.is-on, dialog.acct-pin-dialog[open], #onboarding-overlay:not(.hidden)';
+// sheet and the sign-in sheet that adding an account opens, and the Updates flyout of the "needs you" card (2026-11-24: all
+// are reached from the sidebar, beside which they open over the page area).
+const OVERLAYS = '.modal-backdrop:not(.hidden), .palette-backdrop:not(.hidden), .rd-modepop.is-on, dialog.acct-pin-dialog[open], #onboarding-overlay:not(.hidden), .rd-flyout:not([hidden])';
 const SETTING_NAMES = { camera: "Camera", microphone: "Microphone", "camera+microphone": "Camera and microphone",
   location: "Location", notifications: "Notifications", clipboard: "Read the clipboard", screen: "Screen sharing" };
 // What a site asks for, as the prompt says it: "meet.google.com wants to use your microphone".
@@ -185,7 +186,9 @@ export async function render(container, { detached = false } = {}) {
   // then says so), and the content goes back in. A detached Browse window and a narrow window have no such sidebar:
   // the content is a panel beside the page, with a collapse button of its own.
   const wide = matchMedia("(min-width: 769px)");
-  const docked = () => !detached && wide.matches && !!document.getElementById("nav");
+  // Only in Browse mode: while a switch to another app is under way the sidebar is rebuilt before this view is torn down,
+  // and the content must not appear in that app's sidebar.
+  const docked = () => !detached && wide.matches && document.documentElement.dataset.appMode === "browse" && !!document.getElementById("nav");
   const collapsed = () => (docked() ? document.documentElement.classList.contains("sidebar-collapsed") : sideHidden);
   function placeSide() {
     if (destroyed) return;
@@ -195,7 +198,19 @@ export async function render(container, { detached = false } = {}) {
     else if (side.parentElement !== root) root.prepend(side);
   }
   placeSide();
-  const onSidebarRebuilt = () => { placeSide(); draw(); };
+  // A rebuild empties #nav; the content goes back, and the address field gets its focus back if it had it.
+  const onSidebarRebuilt = () => {
+    if (document.documentElement.dataset.appMode !== "browse") { side.remove(); return; }
+    const typing = rebuildFocus; rebuildFocus = null;
+    placeSide(); draw();
+    if (typing && !destroyed) { address.focus({ preventScroll: true }); try { address.setSelectionRange(typing[0], typing[1]); } catch { /* not a text field right now */ } }
+  };
+  // buildSidebar clears #nav before it announces the rebuild: the field is only noted as focused while the content is in the page,
+  // so a blur caused by the removal itself (the content is already out of the page) keeps the note.
+  let rebuildFocus = null;
+  address.addEventListener("focus", () => { rebuildFocus = [address.selectionStart ?? 0, address.selectionEnd ?? 0]; });
+  address.addEventListener("blur", () => { if (side.isConnected) rebuildFocus = null; });
+
   document.addEventListener("kairos:sidebar-rebuilt", onSidebarRebuilt);
   wide.addEventListener("change", onSidebarRebuilt);
   // The shared collapse button flips a class on the page; the rail and the full sidebar follow it.
@@ -225,7 +240,7 @@ export async function render(container, { detached = false } = {}) {
     const now = !!document.querySelector(OVERLAYS);
     if (now !== overlaid) { overlaid = now; syncBounds(); }
   });
-  overlayWatch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "open"] });
+  overlayWatch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "open", "hidden"] });
   cleanups.push(() => overlayWatch.disconnect());
 
   // -- actions
@@ -707,9 +722,11 @@ export async function render(container, { detached = false } = {}) {
 
   // The tools, one small row at the foot of Browse's part of the sidebar (2026-11-24; they were the bottom icon row).
   // History and Downloads open their pages, Ask Kairos opens the ask strip, Customize opens the look panel and Browser
-  // settings opens its page. Back to Kairos is the logo's app menu now; the profile dot is the profile row's avatar.
+  // settings opens its page. Back to Kairos is the logo's app menu in the app; the profile dot is the profile row's avatar.
   function bottomRow() {
     return el("div", { class: "browse-bottom", role: "group", "aria-label": "Browse tools" }, [
+      // No app menu in the detached window (or the narrow panel), so Back to Kairos stays a button there.
+      docked() ? null : iconButton("kairos", "Back to Kairos", () => openKairos()),
       iconButton("history", "History", () => openPage("history")),
       iconButton("download", "Downloads", () => openPage("downloads")),
       expanded(iconButton("ask", "Ask Kairos", openAsk, { className: "browse-ask-btn" }), askOpen),

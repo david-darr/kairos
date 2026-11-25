@@ -121,12 +121,13 @@ module.exports = async function checkBrowseWindows({ check, root, host }) {
           noTitleBar: !document.querySelector(".titlebar, .titlebar-tab, #browse-wordmark"),
           drag: getComputedStyle(strip).webkitAppRegion,
           stripAtTop: strip.getBoundingClientRect().top === 0 && strip.getBoundingClientRect().height > 20,
+          backToKairos: !!document.querySelector(".browse-bottom [aria-label='Back to Kairos']"),
           controlClickable: getComputedStyle(control).webkitAppRegion === "no-drag",
           foreground: +getComputedStyle(body).zIndex > +getComputedStyle(glass).zIndex,
           addressAbovePage: address.getBoundingClientRect().right < document.querySelector(".browse-viewport").getBoundingClientRect().left,
         };
       })()`);
-      assert.deepEqual(chrome, { noTitleBar: true, drag: "drag", stripAtTop: true, controlClickable: true, foreground: true, addressAbovePage: true });
+      assert.deepEqual(chrome, { noTitleBar: true, drag: "drag", stripAtTop: true, backToKairos: true, controlClickable: true, foreground: true, addressAbovePage: true });
       assert.deepEqual(await run(detached, `window.jarvis.browse.navigate(${initial}, ${JSON.stringify(base + "/wrong-window")})`),
         { ok: false, reason: "That tab is closed." });
       const original = detached.win.webContents.getURL();

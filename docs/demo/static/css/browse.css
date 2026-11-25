@@ -422,5 +422,6 @@ html[data-app-mode="browse"] .sidebar-tooltip { display: none; }
 /* The window's own buttons (Windows) sit on the page's background, above the page panel, never on it: a strip of the page's
    prompts, History's close button and the like would otherwise end up under them. So the page panel starts below their
    height (--window-controls-h, style.css). Macs keep theirs at the left, over the sidebar's corner. */
+:root.electron-shell.platform-mac .browse:has(> .browse-side) { padding-top: var(--window-controls-h); }  /* the traffic lights, over the panel's first row */
 :root.electron-shell:not(.platform-mac) .browse-page { margin-top: calc(var(--window-controls-h) - 9px); }
 :root.electron-shell:not(.platform-mac) .browse:not(:has(> .browse-side)) .browse-page { margin-top: calc(var(--window-controls-h) - var(--rd-side-gap, 12px)); }

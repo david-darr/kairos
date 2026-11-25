@@ -117,7 +117,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     win.setContentSize(1280, 600);
     await js("document.documentElement.classList.add('electron-shell')");
     await delay(300);
-    ok(await js("(() => { const bar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--window-controls-h')) || 0, face = document.querySelector('#bots-panel .bots-adv-title img, #bots-panel .agent-avatar')?.getBoundingClientRect(); return !!face && face.top >= bar && face.bottom <= innerHeight; })()"), 'the panel starts below the window buttons and its face is visible');
+    ok(await js("(() => { const bar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--window-controls-h')) || 0, face = document.querySelector('#bots-panel .bots-adv-title img, #bots-panel .agent-avatar')?.getBoundingClientRect(); close = [...document.querySelectorAll('#bots-panel button')].filter(b => b.getClientRects().length).map(b => b.getBoundingClientRect().top); return !!face && face.top >= bar && face.bottom <= innerHeight && Math.min(...close) >= bar; })()"), 'the panel face and every button of it start below the window buttons and are visible');
     await capture('bots-profile-window-buttons');
     await js("document.documentElement.classList.remove('electron-shell')");
     win.setContentSize(1440, 900);

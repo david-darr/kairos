@@ -2354,7 +2354,7 @@ app.whenReady().then(async () => {
     await waitFor("!!document.querySelector('#rd-history .rd-history-open')");
     assert.equal(await js("document.querySelector('#chat-sessions').inert"), true, 'Desktop history is the popout, not the in-chat panel');
     assert.equal(await js("document.querySelector('#chat-history-toggle').getAttribute('aria-expanded')"), 'true', 'The history button reports the open popout');
-    assert.ok(await js("document.querySelector('#rd-history').getBoundingClientRect().top >= 0"), 'The history panel starts inside the window (there is no desktop title bar any more, 2026-11-24)');
+    assert.ok(await js("(() => { const p = document.querySelector('#rd-history'), r = p.getBoundingClientRect(); return Math.round(r.top) === 12 && Math.round(innerHeight - r.bottom) === 12; })()"), 'The history panel keeps the sidebar\'s 12px gap at the top and bottom (no title bar above it any more, 2026-11-24)');
     assert.equal(await js("getComputedStyle(document.querySelector('.chat-history-close')).display"), 'none', 'Drawer close control stays mobile-only');
     assert.ok(await js("[...document.querySelectorAll('#rd-history .rd-history-filters button')].map(b => b.dataset.filter).join() === 'all,working,needs,pinned'"), 'History filters: All, Working, Needs you, Pinned');
     assert.ok(await js("Number(document.querySelector('#rd-history [data-filter=all] small').textContent) === document.querySelectorAll('#rd-history .rd-history-open').length"), 'All counts every listed chat');

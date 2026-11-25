@@ -72,12 +72,15 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
     body: ${body === undefined ? 'undefined' : JSON.stringify(JSON.stringify(body))} }).then(async r => ({ status: r.status, body: await r.json() }))`);
   const notes = [], symbols = {}, problems = [];
 
-  // What reaches the window buttons' corner (the right 140 px of the top 36 px): any visible control that overlaps it.
+  // What reaches the window buttons' corner (the right 148 px of the top 36 px): any visible control that overlaps it.
   const underButtons = () => js(`(() => {
-    const zone = { left: innerWidth - 140, right: innerWidth, top: 0, bottom: 36 };
+    const zone = { left: innerWidth - 148, right: innerWidth, top: 0, bottom: 36 };
     const hits = [...document.querySelectorAll('#view-content :is(button, a, input, select, textarea, [role=button], h1, h2, h3)')].filter(n => {
       if (!n.getClientRects().length || getComputedStyle(n).visibility === 'hidden') return false;
       const r = n.getBoundingClientRect();
+      // A control that something else covers (a drawer over the chat header) cannot be clicked under the buttons either.
+      const top = document.elementFromPoint(Math.min(Math.max(r.left + r.width / 2, zone.left + 1), innerWidth - 1), Math.max(Math.min(r.top + r.height / 2, 35), 1));
+      if (top && !n.contains(top) && !top.contains(n)) return false;
       return r.width > 0 && r.height > 0 && r.right > zone.left && r.left < zone.right && r.bottom > zone.top && r.top < zone.bottom;
     });
     const name = n => (n.id ? '#' + n.id : n.tagName.toLowerCase()) + '.' + String(n.className).split(' ')[0];
@@ -124,6 +127,26 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
       assert.deepEqual(edge.controls, ['no-drag', 'no-drag', 'no-drag', 'no-drag'], `${name}: the logo, the collapse button, the profile and Search are no-drag`);
     }
 
+    // -- Chat side panes (Files, Browser, Computer ...): the column at 1101px and up, the drawer from 769 to 1100px -----------------
+    await navigate('home'); await waitFor("!!document.querySelector('.chat-pane-toolbar .chat-pane-icon')");
+    for (const [width, kind] of [[1440, 'column'], [1000, 'drawer']]) {
+      win.setContentSize(width, 800); await delay(500);
+      for (const label_ of ['Files', 'Browser', 'Computer']) {
+        const opened = await js(`(() => { const b = document.querySelector('.chat-pane-toolbar .chat-pane-icon[aria-label=${JSON.stringify(label_)}]'); if (!b || b.hidden) return false; if (b.getAttribute('aria-pressed') !== 'true') b.click(); return true; })()`);
+        if (!opened) continue;
+        await delay(700);
+      }
+      await capture(label(`${name}-chat-panes-${kind}`));
+      if (checking) {
+        const shown = await js("document.querySelectorAll('.chat-stacked-pane:not([hidden]), .artifact-panel:not([hidden])').length");
+        assert.ok(shown > 0, `${name}: a chat side pane is open at ${width}px`);
+        const hits = await underButtons();
+        if (hits.length) problems.push(`${name} chat panes at ${width}px: ${JSON.stringify(hits)}`);
+      }
+      await js("document.querySelectorAll('.chat-pane-toolbar .chat-pane-icon[aria-pressed=true]').forEach(b => b.click()); true"); await delay(400);
+    }
+    win.setContentSize(1440, 900); await delay(400);
+
     // -- Bots --------------------------------------------------------------------------------------------------------
     demoState.botsLive = true;
     await win.loadURL(await js('location.origin')); await waitFor("!!document.querySelector('.nc-cards')");
@@ -134,6 +157,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
     await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home .bots-grid')");
     await delay(600); await capture(label(`${name}-bots-home`));
     if (checking) {
+      const homeHits = await underButtons();
+      if (homeHits.length) problems.push(`${name} bots home: ${JSON.stringify(homeHits)}`);
       const painted = await js(`(() => { const out = {}; for (const sel of ['#view-content', '.bots-home-view', '.bots-shell']) { const n = document.querySelector(sel); if (n) out[sel] = getComputedStyle(n).backgroundColor; } return out; })()`);
       assert.equal(painted['#view-content'], 'rgba(0, 0, 0, 0)', `Bots home (${name}) paints no page colour over the shared backdrop`);
       assert.equal(await js("!!document.querySelector('.kairos-redesign-backdrop') && getComputedStyle(document.querySelector('.kairos-redesign-backdrop')).display !== 'none'"), true, `Bots (${name}) shows the shared backdrop`);
@@ -146,6 +171,18 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
       const hits = await underButtons();
       if (hits.length) problems.push(`${name} bot page: ${JSON.stringify(hits)}`);
     }
+    // The bot's workbench (its computer) is a column at the right edge: its header, tabs and Close start below the buttons.
+    demoState.botsWorkbench = { bots: {}, profiles: [], settings: { max_running: 2, idle_minutes: 10 }, counter: 0, log: [] };
+    await js("import('/static/js/botsWorkbenchHost.js').then(m => m.openWorkbench('a1', { tab: 'computer' })).then(() => true)");
+    await waitFor("!!document.querySelector('.bots-workbench-header button')", 8000);
+    await delay(600); await capture(label(`${name}-bots-workbench`));
+    if (checking) {
+      const hits = await underButtons();
+      if (hits.length) problems.push(`${name} bots workbench: ${JSON.stringify(hits)}`);
+      const topbar = await js("(() => { const t = document.querySelector('.bots-topbar'); return t ? getComputedStyle(t).paddingRight : null; })()");
+      if (topbar !== '0px') problems.push(`${name}: the top bar keeps ${topbar} reserved while the workbench owns the corner`);
+    }
+    await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); true"); await delay(500);
     // Inbox (the attention drawer), Create (the new-bot sheet) and the settings panel.
     try {
       await js("import('/static/js/botsAttentionHost.js').then(async host => { host.mountAttentionHost({ notify: false }); host.openAttention('inbox', {}); return true; })");
@@ -155,7 +192,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
         assert.ok(close && close[0] >= 36, `the Inbox drawer's Close is below the window buttons: ${JSON.stringify(close)}`);
       }
       await js("document.querySelector('.bots-attn [aria-label=Close]')?.click(); true"); await delay(700);
-    } catch (error) { if (error.name === 'AssertionError') throw error; notes.push(`${name}: Inbox picture skipped: ${error.message.split('\n')[0]}`); }
+    } catch (error) { throw error; }
     try {
       await js("document.querySelector('.bots-hero-more')?.click(); true"); await delay(500);
       await js("[...document.querySelectorAll('.bots-menu .bots-menu-row')].find(n => n.textContent.includes('All settings'))?.click(); true");
@@ -166,19 +203,19 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
         assert.ok(await js("!!document.querySelector('.bots-panel-aside')"), `${name}: the settings panel is open`);
       }
       await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); true"); await delay(400);
-    } catch (error) { if (error.name === 'AssertionError') throw error; notes.push(`${name}: settings picture skipped: ${error.message.split('\n')[0]}`); }
+    } catch (error) { throw error; }
     try {
       await navigate('botsHome'); await waitFor("!!document.querySelector('.bots-home .bots-grid')");
       await js("[...document.querySelectorAll('.bots-home-actions .bots-btn, .bots-new-card')].find(n => /new bot|make a bot|create/i.test(n.textContent))?.click(); true");
       await delay(1200); await capture(label(`${name}-bots-create`));
       await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); true"); await delay(400);
-    } catch (error) { if (error.name === 'AssertionError') throw error; notes.push(`${name}: create picture skipped: ${error.message.split('\n')[0]}`); }
+    } catch (error) { throw error; }
     // Bots Automations: a page with its own header.
     try {
       await navigate('botsAutomations'); await waitFor("!!document.querySelector('.bots-auto')", 8000);
       await delay(900); await capture(label(`${name}-bots-automations`));
       if (checking) { const hits = await underButtons(); if (hits.length) problems.push(`${name} bots automations: ${JSON.stringify(hits)}`); }
-    } catch (error) { if (error.name === 'AssertionError') throw error; notes.push(`${name}: Automations picture skipped: ${error.message.slice(0, 160)}`); }
+    } catch (error) { throw error; }
     delete demoState.botsLive; delete demoState.botsCore;
     // Forge keeps its own page (its home, then a session): the same window-button clearance applies.
     try {
@@ -191,7 +228,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
       await waitFor("!!document.querySelector('.forge-shell')", 8000);
       await delay(1500); await capture(label(`${name}-forge-shell`));
       if (checking) { const hits = await underButtons(); if (hits.length) problems.push(`${name} forge shell: ${JSON.stringify(hits)}`); }
-    } catch (error) { if (error.name === 'AssertionError') throw error; notes.push(`${name}: Forge picture skipped: ${error.message.slice(0, 160)}`); }
+    } catch (error) { throw error; }
     await js("localStorage.removeItem('kairos:app-mode'); true");
     await win.loadURL(await js('location.origin')); await waitFor("!!document.querySelector('.nc-cards')");
     await js(`document.documentElement.classList.add('electron-shell'); window.__titleBar = []; window.jarvis = Object.assign(window.jarvis || {}, { setTitleBar: (...args) => { window.__titleBar.push(args); } }); true`);
@@ -200,7 +237,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   console.log('Browse page box: ' + JSON.stringify(boxes));
   // The page panel keeps the window buttons' corner (the right 148 px of the top 36) to itself: nothing of the page reaches it.
   if (checking) for (const [name, box] of Object.entries(boxes)) if (!(box.page[1] >= 36 || box.page[2] <= 1440 - 148)) problems.push(`Browse (${name}): the page panel reaches the window buttons: ${JSON.stringify(box)}`);
-  assert.deepEqual(problems, [], 'nothing in a page reaches the window buttons (the right 140 px of the top 36 px): ' + problems.join(' | '));
+  assert.deepEqual(problems, [], 'nothing in a page reaches the window buttons (the right 148 px of the top 36 px): ' + problems.join(' | '));
   if (checking) assert.notEqual(symbols.night, symbols.default, 'the symbols follow the look: light on Night, dark on Parchment');
   console.log(notes.join('\n'));
   await look('night');

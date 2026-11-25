@@ -169,6 +169,16 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
     await until("window.__browseStub.calls().filter(c => c.name === 'setVisible').at(-1)?.args[0] === false");
     await run("const d = document.getElementById('pin-probe'); d.close(); d.remove();");
     await until("window.__browseStub.calls().filter(c => c.name === 'setVisible').at(-1)?.args[0] === true");
+    // The Updates flyout of the sidebar's "needs you" card opens beside the sidebar, over the page area: the native page steps aside.
+    await run("const f = document.querySelector('#rd-flyout'); if (!f) throw new Error('no Updates flyout'); f.hidden = false;");
+    await until("window.__browseStub.calls().filter(c => c.name === 'setVisible').at(-1)?.args[0] === false");
+    await run("document.querySelector('#rd-flyout').hidden = true;");
+    await until("window.__browseStub.calls().filter(c => c.name === 'setVisible').at(-1)?.args[0] === true");
+    // Leaving Browse for another app never leaves Browse's content in that app's sidebar, not even for a frame.
+    await run("document.documentElement.dataset.appMode = 'kairos'; document.dispatchEvent(new Event('kairos:sidebar-rebuilt'));");
+    assert.equal(await run("return !document.querySelector('#nav .browse-side');"), true, 'a rebuild outside Browse takes Browse out of the sidebar');
+    await run("document.documentElement.dataset.appMode = 'browse'; document.dispatchEvent(new Event('kairos:sidebar-rebuilt'));");
+    await until("document.querySelector('#nav > .browse-side.is-docked')");
 
     // Suggestions open inside the sidebar, never over the page.
     await run("const a = document.querySelector('.browse-address'); a.focus(); a.value = 'git'; a.dispatchEvent(new Event('input'));");

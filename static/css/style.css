@@ -509,11 +509,22 @@ html, body {
 /* The rows that sit at the very top of a full-bleed page and carry buttons at their right end (the chat's header, a bot's
    top bar) keep the window buttons' width clear: their own buttons stop short of them (Windows app only). */
 :root.electron-shell:not(.platform-mac) :is(.chat-mobile-header, .bots-topbar) { padding-right: var(--window-controls-w); }
+/* ...but not while a pane or panel sits to their right: that column owns the corner and clears the buttons itself (below),
+   so the header keeps its own padding. */
+:root.electron-shell:not(.platform-mac) .chat-layout:has(> .chat-pane-stack > .chat-stacked-pane:not([hidden])) .chat-mobile-header { padding-right: 12px; }
+:root.electron-shell:not(.platform-mac) .bots-shell:has(> .bots-workbench, > .bots-panel-aside) .bots-topbar { padding-right: 0; }
+/* The columns that reach the top right corner start below the Windows buttons: the chat's side panes (a column at 1101px and
+   up, a drawer from 769 to 1100px) and a bot's workbench. */
+:root.electron-shell:not(.platform-mac) .chat-layout > .chat-pane-stack { padding-top: calc(var(--window-buttons-h) + 4px); }
+@media (min-width: 769px) and (max-width: 1100px) { :root.electron-shell:not(.platform-mac) .artifact-panel { padding-top: var(--window-buttons-h); box-sizing: border-box; } }
+:root.electron-shell:not(.platform-mac) .bots-workbench { padding-top: var(--window-buttons-h); box-sizing: border-box; }
+/* A Mac's traffic lights sit at the top left of every window: a chat in its own window (no sidebar) starts its header past them. */
+:root.electron-shell.platform-mac.single-chat-window .chat-mobile-header { padding-left: 78px; }
 .window-drag { display: none; }
 :root.electron-shell .window-drag { display: block; position: fixed; inset: 0 0 auto; height: var(--window-controls-h); -webkit-app-region: drag; user-select: none; }
 /* Anything you can press, type in or read as a pop-up stays clickable where it crosses the strip. */
 :root.electron-shell :is(button, a[href], input, select, textarea, summary, label, [role="button"], [role="tab"], [role="menu"], [role="menuitem"],
-  [role="menuitemradio"], [role="listbox"], [role="option"], [role="slider"], [role="dialog"], [role="alertdialog"], [contenteditable="true"], dialog,
+  [role="menuitemradio"], [role="listbox"], [role="option"], [role="slider"], [role="separator"], [role="dialog"], [role="alertdialog"], [contenteditable="true"], dialog,
   .settings-window, .rd-modepop, .rd-all-tabs, .rd-history, .overflow-menu, .toast) { -webkit-app-region: no-drag; }
 #sidebar-toggle { display: grid; place-items: center; width: 30px; height: 30px; flex-shrink: 0; padding: 0; border: none; border-radius: 7px; background: transparent; color: var(--text-faint); cursor: pointer; }
 #sidebar-toggle:hover { background: var(--surface-2); color: var(--text); }
