@@ -102,8 +102,10 @@ export function watchAgentHandoffs(messages, getSessionId, onChange = () => {}) 
     if (messages.querySelector(unfinished) || (id && chatStream.getInFlight(id)?.status === 'processing') ||
         Date.now() - lastRun >= 30000) refresh();
   }, 2500);
+  // A finished turn refreshes; the later tick that only drops the finished run from memory
+  // (entry gone, nothing saved changed) does not, or a chat opened then reads its transcript twice.
   const unsubscribe = chatStream.subscribeAll((id, entry) => {
-    if (id === getSessionId() && entry?.status !== 'processing') refresh();
+    if (id === getSessionId() && entry && entry.status !== 'processing') refresh();
   });
   return { refresh, dispose() { disposed = true; clearInterval(timer); unsubscribe(); } };
 }

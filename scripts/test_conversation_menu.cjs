@@ -62,7 +62,8 @@ const key = key => document.dispatch('keydown', { key });
 const tick = () => new Promise(resolve => setImmediate(resolve));
 (async () => {
   let exposed;
-  vm.runInNewContext(read('electron/preload.js'), { require: name => {
+  // The preload reads process.argv to pick the main-window bridge over the detached Browse one.
+  vm.runInNewContext(read('electron/preload.js'), { process: { argv: [], platform: 'win32' }, require: name => {
     assert.equal(name, 'electron');
     return { contextBridge: { exposeInMainWorld(name, api) { assert.equal(name, 'jarvis'); exposed = api; } },
       ipcRenderer: { invoke: async (...args) => { calls.push(args); return { ok: true }; }, on() {}, send() {} } };

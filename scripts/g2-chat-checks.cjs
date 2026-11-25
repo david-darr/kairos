@@ -553,7 +553,11 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   const hiddenReads = tally(mark);
   await js("delete document.hidden; true");
   console.log('EFFICIENCY chat_hidden_8s GETs=' + (reads.length - mark) + ' ' + JSON.stringify(hiddenReads));
-  assert.deepEqual(Object.keys(hiddenReads), [], 'a hidden tab makes no requests: ' + JSON.stringify(hiddenReads));
+  // The one exception is the Bots badge's 30 s inbox read (app.js refreshAgentBadge): it keeps running while hidden
+  // on purpose so bot notifications still arrive (2026-10-14). It lands in this 8 s window only sometimes.
+  const hiddenOwn = Object.fromEntries(Object.entries(hiddenReads).filter(([path]) => path !== '/api/agents/inbox'));
+  assert.ok((hiddenReads['/api/agents/inbox'] || 0) <= 1, 'the hidden Bots badge reads the inbox at most once in 8 s: ' + JSON.stringify(hiddenReads));
+  assert.deepEqual(Object.keys(hiddenOwn), [], 'a hidden tab makes no other requests: ' + JSON.stringify(hiddenReads));
   // api.js read sharing (E2): concurrent identical GETs make one request; a write clears the share; a signal opts out.
   await delay(1200);
   const share = await js(`(async () => { const m = await import('/static/js/api.js'); const real = window.fetch; let n = 0;

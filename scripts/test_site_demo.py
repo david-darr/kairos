@@ -48,6 +48,22 @@ class SiteDemoTests(unittest.TestCase):
         self.assertFalse((REPO / "docs" / "demo" / "sw.js").exists())
         self.assertIn('src="demo/index.html"', (REPO / "docs" / "index.html").read_text(encoding="utf-8"))
 
+    def test_every_late_import_can_be_bundled(self):
+        # The demo is one bundle: esbuild can include a late import(...) only when it names its file in the code.
+        # A path held in a variable is left out, and the page shows "... could not load" (Bots' Notices, 2026-11-25).
+        # The tab loader in app.js is the one exception; build_site_demo.py rewrites it.
+        import re
+        found = []
+        for path in sorted((REPO / "static" / "js").rglob("*.js")):
+            if "vendor" in path.parts:
+                continue
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                for match in re.finditer(r"(?<![\w.$])import\(\s*([^\s)])", line):
+                    if match.group(1) in "'\"`" or build.TAB_IMPORT in line:
+                        continue
+                    found.append(f"{path.relative_to(REPO).as_posix()}:{number}")
+        self.assertEqual(found, [], "name the file in import(...) so the demo bundle includes it")
+
     def test_the_demo_ships_the_same_local_pdf_viewer_and_worker(self):
         for name in ("pdf.mjs", "pdf.worker.mjs"):
             self.assertTrue((REPO / "docs" / "demo" / "static" / "js" / "vendor" / name).exists())

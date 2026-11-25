@@ -1224,7 +1224,8 @@ export async function render(container, tabId, options = {}) {
 
   container.append(sessionsPanel, sessionsBackdrop, main);
   const disposeAnchor = keepReadingPosition(messages);
-  const redesignChat = mountRedesignChat(container);  // redesignChat.js; inert with the preview off
+  // Opening a saved chat: the New chat cards wait until it has landed, so they never load for a screen that is not shown.
+  const redesignChat = mountRedesignChat(container, { deferCards: !!options.sessionId });  // redesignChat.js; inert with the preview off
   // A second chat beside this one (static/js/sideChat.js).
   const disposeSideChat = mountSideChat(container, {
     mainSessionId: () => activeSessionId,
@@ -1449,6 +1450,7 @@ export async function render(container, tabId, options = {}) {
   if (options.openDesign && options.sessionId) openDesignTab(options.sessionId, options.openDesign).catch(() => {});
   // Landed: from here on, gaining or losing messages dissolves the background.
   backdropInstant = false;
+  main.dispatchEvent(new Event('kairos:chat-landed'));  // redesignChatParts.js mounts deferred New chat cards
   backdrop.ready.then(() => options.transitionReady?.());
 
   if (options.mobileDraft !== undefined) {

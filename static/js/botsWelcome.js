@@ -101,8 +101,9 @@ export async function enterBots({ signal } = {}) {
   if (signal?.aborted) return;
   const handles = [];
   await maybeWelcome({ state, signal });
-  for (const [path, name] of [['./botsHints.js', 'Hints'], ['./botsNotices.js', 'Notices']]) {
-    try { const module = await import(path); if (!signal?.aborted) handles.push(module.mount(document.body, { state, signal, save: saveOnboarding })); }
+  // Literal imports, so the website demo's bundle includes both (a path in a variable was left out of docs/demo).
+  for (const [load, name] of [[() => import('./botsHints.js'), 'Hints'], [() => import('./botsNotices.js'), 'Notices']]) {
+    try { const module = await load(); if (!signal?.aborted) handles.push(module.mount(document.body, { state, signal, save: saveOnboarding })); }
     catch { if (!signal?.aborted) document.body.append(h('p', { class: 'bots-onboarding-error', role: 'status', text: `${name} could not load. Reopen Bots to try again.` })); }
   }
   let tourStarted = !!state.tour?.done;
