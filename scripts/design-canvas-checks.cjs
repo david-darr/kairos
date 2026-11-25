@@ -898,7 +898,8 @@ async function makes({ js, waitFor, delay, navigate, win, capture, base, errors,
   // Pick a make from the picker by its name.
   const pick = async name => {
     await click(`${pane} .makes-picker-btn`);
-    await waitFor(`!!document.querySelector('.makes-picker-menu .makes-row')`);
+    try { await waitFor(`!!document.querySelector('.makes-picker-menu .makes-row')`); }
+    catch (error) { throw new Error(error.message + ' ' + JSON.stringify(await js("({ menu: !!document.querySelector('.makes-picker-menu'), html: document.querySelector('.makes-picker-menu')?.innerText.slice(0, 120), inert: !!document.querySelector('.makes-picker-menu')?.closest('[inert]'), expanded: document.querySelector('.makes-picker-btn')?.getAttribute('aria-expanded'), fs: document.querySelector('.makes-pane')?.className })"))); }
     await js(`[...document.querySelectorAll('.makes-picker-menu .makes-pick')].find(b => b.querySelector('strong').textContent === ${JSON.stringify(name)}).click()`);
     await waitFor(`!document.querySelector('.makes-picker-menu')`);
   };
@@ -990,16 +991,81 @@ async function makes({ js, waitFor, delay, navigate, win, capture, base, errors,
         assert.equal(await js(`document.querySelector('${active} .design-banner').hidden`), true, `the latest version is not a preview (${where})`);
 
         // makes-fullscreen: a true overlay over the window; Escape leaves it and focus returns.
-        await click(`${active} .makes-fullscreen-btn`);
+        await js(`(() => { const b = document.querySelector('${active} .makes-fullscreen-btn'); b.focus(); b.click(); })()`);  // a real press focuses the button first
         await waitFor(`document.querySelector('${pane}').classList.contains('makes-fullscreen') && document.querySelector('${pane}').getAnimations().every(a => a.playState !== 'running')`);
         const box = await js(`(() => { const r = document.querySelector('${pane}').getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right), b: Math.round(r.bottom), w: innerWidth, h: innerHeight, parent: document.querySelector('${pane}').parentElement.tagName }; })()`);
         assert.ok(box.l === 0 && box.r === box.w && box.b === box.h && box.parent === 'BODY', `full screen covers the window: ${JSON.stringify(box)} (${where})`);
         assert.ok(await js(`!!document.querySelector('${pane} .design-board')`), `the canvas is still in the full screen pane (${where})`);
         await capture(`makes-fullscreen-${look}-${width}`);
+        // A modal: a dialog, and the page behind it cannot be reached.
+        assert.equal(await js(`document.querySelector('${pane}').getAttribute('role') + ':' + document.querySelector('${pane}').getAttribute('aria-modal')`), 'dialog:true', `full screen is a modal dialog (${where})`);
+        assert.ok(await js("!!document.querySelector('#chat-input').closest('[inert]')"), `the chat composer is inert behind full screen (${where})`);
+        // Picking another make keeps you in full screen and keeps focus inside the pane.
+        await pick('project-brief.md');
+        await waitFor(`!!document.querySelector('${active} .artifact-document')`);
+        assert.ok(await js(`document.querySelector('${pane}').classList.contains('makes-fullscreen') && document.querySelector('${pane}').parentElement.tagName === 'BODY' && document.querySelector('${pane}').contains(document.activeElement)`), `switching makes keeps full screen and focus (${where})`);
+        await pick('Pricing page');
+        await waitFor(`!!document.querySelector('${active} .design-board')`);
+        assert.ok(await js(`document.querySelector('${pane}').classList.contains('makes-fullscreen') && document.querySelector('${pane} .design-canvas') === window.__makesRoot`), `still full screen on the same canvas (${where})`);
         await escape();
         await waitFor(`!document.querySelector('${pane}').classList.contains('makes-fullscreen')`);
+        assert.ok(await js("!document.querySelector('#chat-input').closest('[inert]')"), `the page is live again after full screen (${where})`);
         assert.ok(await js(`document.activeElement === document.querySelector('${pane} .makes-fullscreen-btn')`), `focus returns to the Full screen button (${where})`);
         assert.ok(await js(`document.querySelector('${pane}').parentElement.tagName !== 'BODY' && document.querySelector('${pane} .design-canvas') === window.__makesRoot`), `the pane is back in the chat and the canvas is the same (${where})`);
+
+        // Export from the header: the whole menu is inside the window and its first item can be clicked (it used to open clipped off the top).
+        await click(`${active} .makes-export`);
+        await waitFor("!!document.querySelector('.design-export-menu .design-menu-item')");
+        const menuBox = await js(`(() => { const m = document.querySelector('.design-export-menu'), i = m.querySelector('.design-menu-item'), r = m.getBoundingClientRect(), b = i.getBoundingClientRect();
+          const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+          return { inside: r.top >= 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, hit: hit?.closest('.design-menu-item') === i }; })()`);
+        assert.ok(menuBox.inside && menuBox.hit, `the header Export menu sits inside the window and is clickable: ${JSON.stringify(menuBox)} (${where})`);
+        await capture(`makes-export-${look}-${width}`);
+        await js("document.querySelector('.design-export-menu').remove()");
+
+        // The canvas toolbar is one row at the pane's width, with the rest in a More menu.
+        const rowTops = await js(`[...document.querySelectorAll('${active} .design-toolbar .btn')].filter(b => b.getClientRects().length).map(b => Math.round(b.getBoundingClientRect().top))`);
+        assert.ok(rowTops.length >= 5 && Math.max(...rowTops) - Math.min(...rowTops) < 6, `the design toolbar is one row: ${JSON.stringify(rowTops)} (${where})`);
+        await click(`${active} .design-more-btn`);
+        await waitFor("!!document.querySelector('.design-more-menu')");
+        assert.deepEqual(await js("[...document.querySelectorAll('.design-more-menu .design-menu-item')].map(b => b.textContent.replace(/ \\(\\d+\\)$/, ''))"), ['Add board', 'Fit all boards', 'Focus', 'Tokens', 'Versions', 'Comments'], `More holds the rest (${where})`);
+        await js("[...document.querySelectorAll('.design-more-menu .design-menu-item')].find(b => b.textContent === 'Versions').click()");
+        await waitFor(`!document.querySelector('${active} .design-panel').hidden`);
+        await js(`document.querySelector('${active} .design-canvas').designCanvas.togglePanel('versions')`);
+
+        // H1: Open in Library takes the shared canvas; coming back, the pane takes it again, with its callbacks.
+        await click(`${active} .makes-open-library`);
+        await waitFor(`!!document.querySelector('.design-page[data-design-id="${SID}"] .design-board')`);
+        await navigate('chat', { sessionId: 's1' });
+        if (width <= 1100) await click(".chat-pane-icon[aria-label^='Makes']");
+        await waitFor(`!!document.querySelector('${active} .design-canvas .design-board')`);
+        assert.equal(await js(`document.querySelector('${pane} .design-canvas') === window.__makesRoot`), true, `the pane has its canvas back after Library (${where})`);
+        await js(`(() => { const c = document.querySelector('${active} .design-canvas').designCanvas; c.setMode('select'); c.zoomToBoard('home'); })()`);
+        await waitFor(`!!document.querySelector('${active} .design-board[data-slug="home"] iframe')`);
+        const frame = () => win.webContents.mainFrame.framesInSubtree.filter(f => f !== win.webContents.mainFrame && f.url.includes(`/designs/${SID}/boards/home/render`)).at(-1);
+        for (let i = 0; i < 60 && !(await frame()?.executeJavaScript("document.documentElement.dataset.kdMode").catch(() => null)); i++) await delay(50);
+        await frame().executeJavaScript(`(() => { const t = document.querySelector('h1'), r = t.getBoundingClientRect(); t.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: r.left + 4, clientY: r.top + r.height / 2, view: window })); return 1; })()`);
+        await waitFor("!!document.querySelector('.chat-reference-chip')");
+        await js("document.querySelectorAll('.chat-reference-chip button').forEach(b => b.click()); document.querySelector('.makes-pane .design-canvas').designCanvas.setMode('pan')");
+        await waitFor("!document.querySelector('.chat-reference-chip')");
+
+        // The toolbar button follows deletes and links by event, and the first make opened is counted at once.
+        // (In the full run the Design checks left other designs linked to this chat: hide them all for this one.)
+        const hiddenBefore = Object.entries(designs).map(([id, d]) => [id, d.hidden]);
+        for (const d of Object.values(designs)) d.hidden = true;
+        await js(`document.dispatchEvent(new CustomEvent('kairos:design-changed', { detail: { designId: '${SID}', sessionId: null, listChanged: true, quiet: true } }))`);
+        await close();
+        await waitFor("!document.querySelector('.chat-pane-icon[aria-label^=\"Makes\"]').classList.contains('has-makes')");
+        await open('file', 'project-brief.md');
+        await waitFor("document.querySelector('.chat-pane-icon[aria-label^=\"Makes\"]').title === 'Makes (1 open)'");
+        for (const [id, hidden] of hiddenBefore) designs[id].hidden = hidden;
+        designs[SID].hidden = false;
+        await close();
+        await open('design');
+        await waitFor(`!!document.querySelector('${active} .design-board')`);
+        await open('file', 'project-brief.md'); await delay(600);
+        await pick('Pricing page');
+        await waitFor(`!!document.querySelector('${active} .design-board')`);
 
         // makes-restore: the same make is active after a restart, and Maximize is kept (it is the split's: not below 1100px).
         if (width > 1100) { await click(`${active} .artifact-maximize`); await waitFor("document.querySelector('.chat-layout').classList.contains('pane-maximized')"); }
@@ -1013,6 +1079,18 @@ async function makes({ js, waitFor, delay, navigate, win, capture, base, errors,
         assert.equal(await js("document.querySelector('.chat-layout').classList.contains('pane-maximized')"), width > 1100, `Maximize is kept (${where})`);
         assert.equal(await count(), 2, `both makes come back (${where})`);
         if (width > 1100) await click(`${active} .artifact-maximize`);
+        // A design stacks beside the Computer pane (as the Design pane did) and its auto-open never closes it.
+        if (width > 1100) {
+          await close();
+          await js("import('/static/js/chatComputerPane.js').then(m => m.openChatComputer('s1', { closed_at: 1, title: 'Saved computer' }))");
+          await waitFor("!!document.querySelector('.chat-computer-pane')");
+          await js(`import('/static/js/chatContent.js').then(m => m.openDesignTab('s1', ${JSON.stringify(SID)}, null, { quiet: true }))`);
+          await waitFor(`!!document.querySelector('${pane} .design-board')`);
+          assert.equal(await js("[...document.querySelectorAll('.chat-pane-stack > .chat-stacked-pane')].map(p => p.dataset.paneKind).sort().join()"), 'computer,design', `the design and the Computer pane are stacked (${where})`);
+          await capture(`makes-with-computer-${look}-${width}`);
+          await js("import('/static/js/chatComputerPane.js').then(m => m.closeChatComputer(false))");
+          await close();
+        }
 
         if (overflow) assert.deepEqual(await overflow(), [], `no sideways scroll (${where})`);
         await close();
@@ -1037,7 +1115,8 @@ async function makesShots({ js, waitFor, delay, navigate, win, capture, phase })
   const close = () => js("import('/static/js/chatContent.js').then(m => m.closeArtifact())");
   const openDesign = () => js(`import('/static/js/chatContent.js').then(m => m.openDesignTab('s1', ${JSON.stringify(SID)}, null))`);
   const openFile = () => js("import('/static/js/chatContent.js').then(m => m.openArtifact('s1', '/generated-files/012345abcdef_project-brief.md', 'project-brief.md', null))");
-  const closeDesignPane = () => js("import('/static/js/chatDesignPane.js').then(m => m.closeChatDesign()).catch(() => {})");
+  // Only the build before the Makes pane has a separate Design pane to close (the "before" pictures).
+  const closeDesignPane = () => phase === 'before' ? js("import('/static/js/chatDesignPane.js').then(m => m.closeChatDesign()).catch(() => {})") : null;
   designs[SID].hidden = false;
   try {
     for (const [look, mode] of [['night', 'night'], ['parchment', 'default']]) {
@@ -1058,6 +1137,12 @@ async function makesShots({ js, waitFor, delay, navigate, win, capture, phase })
           await click('.makes-pane .makes-step-prev'); await waitFor("document.querySelector('.makes-step-label').textContent === 'v2 of 3'");
           await delay(500); await capture(`${phase}-${look}-${size}-stepper`);
           await click('.makes-pane .makes-step-next');
+          await click('.makes-pane .makes-export'); await waitFor("!!document.querySelector('.design-export-menu .design-menu-item')");
+          await capture(`${phase}-${look}-${size}-export-menu`);
+          await js("document.querySelector('.design-export-menu').remove()");
+          await click('.makes-pane .design-more-btn'); await waitFor("!!document.querySelector('.design-more-menu')");
+          await capture(`${phase}-${look}-${size}-more-menu`);
+          await js("document.querySelector('.design-more-menu').remove()");
           await click('.makes-pane [aria-label="Code"]'); await waitFor("!!document.querySelector('.makes-design-code .artifact-source')");
           await capture(`${phase}-${look}-${size}-design-code`);
           await click('.makes-pane [aria-label="Preview"]');

@@ -11,10 +11,12 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
   const toolbar = el('div', { class: 'chat-pane-toolbar', role: 'group', 'aria-label': 'Side panes' });
   const buttons = {};
   // The browser pane is the side browser (browserPane.js), tracked there. Makes (designs and files in one pane) is the stack's 'documents' pane.
-  const isOpen = kind => kind === 'browser' ? isBrowserOpen() : paneIsOpen(host, kind === 'makes' ? 'documents' : kind);
+  // The Makes pane is the stack's 'documents' pane, or its 'design' pane while it holds a design (that one stacks beside Browser and Computer).
+  const kindsOf = kind => kind === 'makes' ? ['documents', 'design'] : [kind];
+  const isOpen = kind => kind === 'browser' ? isBrowserOpen() : kindsOf(kind).some(k => paneIsOpen(host, k));
   const toggle = (kind, open) => {
     if (kind === 'browser') { if (isBrowserOpen()) closeBrowser(); else open(); }
-    else if (paneIsOpen(host, kind === 'makes' ? 'documents' : kind)) closePaneKind(host, kind === 'makes' ? 'documents' : kind); else open();
+    else if (isOpen(kind)) kindsOf(kind).forEach(k => closePaneKind(host, k)); else open();
     paint();
   };
   for (const [kind, label, icon, open] of [
@@ -67,11 +69,13 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
   };
   document.addEventListener('kairos:design-changed', changedDesign);
   document.addEventListener('kairos:chat-session', changedDesign);
+  document.addEventListener('kairos:live-snapshot', changedDesign);  // a dropped design packet is made up for by the next snapshot
   for (const event of ['kairos:chat-panes', 'kairos:background-ui', 'kairos:makes-changed']) document.addEventListener(event, paint);
   refresh();
   return () => { disposed = true; revision++; toolbar.remove(); newWindow.remove(); menuItem.remove();
     document.removeEventListener('kairos:design-changed', changedDesign);
     document.removeEventListener('kairos:chat-session', changedDesign);
+    document.removeEventListener('kairos:live-snapshot', changedDesign);
     for (const event of ['kairos:chat-panes', 'kairos:background-ui', 'kairos:makes-changed']) document.removeEventListener(event, paint);
   };
 }

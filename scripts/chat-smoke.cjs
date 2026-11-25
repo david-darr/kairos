@@ -542,7 +542,7 @@ app.whenReady().then(async () => {
     assert.ok(await js("!!document.querySelector('.browser-frame')"), 'web client falls back to an iframe');
     // Always offered, because whether a site refuses framing cannot be
     // detected from JavaScript — the control must not depend on guessing.
-    assert.ok(await js("[...document.querySelectorAll('.browser-toolbar .btn')].some(b=>b.textContent==='Open in new tab')"));
+    assert.ok(await js("[...document.querySelectorAll('.browser-panel button, .browser-panel a')].some(b=>b.textContent==='Open in new tab')"));
     // A bare host becomes https; only http/https are ever accepted.
     await js("{ const f=document.querySelector('.browser-address-form'); f.querySelector('input').value='example.test/docs'; f.requestSubmit(); }");
     await waitFor("document.querySelector('.browser-frame').getAttribute('src')==='https://example.test/docs'");

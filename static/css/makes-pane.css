@@ -72,7 +72,14 @@
 .kairos-redesign .makes-pane .design-toolbar { gap: 4px 6px; padding: 4px 8px; }
 .kairos-redesign .makes-pane .design-toolbar .btn { min-height: 30px; padding: 0 9px; font-size: 12.5px; }
 .kairos-redesign .makes-pane .design-toolbar-start { display: none; }
-.kairos-redesign .makes-pane .design-toolbar-end { flex: 1; justify-content: flex-start; }
+.kairos-redesign .makes-pane .design-toolbar-end { flex: 1; flex-wrap: nowrap; justify-content: flex-end; }
+.design-more-btn { display: none; }
+/* One row at the pane's width: modes, zoom, More. The rest are in the More menu (designCanvas.js openMore). */
+@media (min-width: 769px) {
+  .kairos-redesign .makes-pane .design-toolbar { flex-wrap: nowrap; }
+  .kairos-redesign .makes-pane .design-secondary { display: none; }
+  .kairos-redesign .makes-pane .design-more-btn { display: inline-flex; }
+}
 .kairos-redesign .makes-pane :is(.design-title, .design-system-name, .design-export-btn) { display: none; }
 .kairos-redesign .makes-pane .design-panel { width: 260px; }
 /* Code for a design: the picked board's HTML over the canvas, which keeps its size underneath. */

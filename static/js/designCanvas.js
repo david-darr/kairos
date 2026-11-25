@@ -130,10 +130,13 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     title: 'Put boards made before formats into their nearest natural size', onclick: () => fitFormatMenu(fitFormatBtn) });
   const systemNode = el('span', { class: 'design-system-name meta', text: '' });
   const viewBtn = el('button', { type: 'button', class: 'btn quiet design-view-toggle', text: 'Canvas', onclick: () => { chosenView = true; setView(view === 'list' ? 'canvas' : 'list'); } });
+  // In the Makes pane's narrow width the toolbar keeps one row: these go into a More menu (CSS, makes-pane.css, hides them there).
+  for (const node of [addBtn, fitFormatBtn, fitBtn, focusBtn, panelBtns.tokens, panelBtns.versions, panelBtns.comments]) node.classList.add('design-secondary');
+  const moreBtn = el('button', { type: 'button', class: 'btn quiet design-more-btn', text: 'More', 'aria-haspopup': 'menu', onclick: () => openMore(moreBtn) });
   const toolbar = el('div', { class: 'design-toolbar', role: 'toolbar', 'aria-label': 'Design tools' }, [
     el('div', { class: 'design-toolbar-start' }, [titleNode, systemNode]),
     modeGroup,
-    el('div', { class: 'design-toolbar-end' }, [addBtn, fitFormatBtn, fitBtn, zoomOut, zoomLabel, zoomIn, focusBtn, panelBtns.tokens, panelBtns.versions, panelBtns.comments, exportBtn, viewBtn]),
+    el('div', { class: 'design-toolbar-end' }, [addBtn, fitFormatBtn, fitBtn, zoomOut, zoomLabel, zoomIn, focusBtn, panelBtns.tokens, panelBtns.versions, panelBtns.comments, exportBtn, moreBtn, viewBtn]),
   ]);
   const banner = el('div', { class: 'design-banner', role: 'status', hidden: true });
   const world = el('div', { class: 'design-world' });
@@ -925,6 +928,17 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     if (panel.dataset.kind === 'comments') renderPanel('comments');
   }
 
+  // The toolbar's secondary buttons as one menu (the narrow Makes pane).
+  function openMore(anchor) {
+    const items = [['Add board', () => addBoard(anchor)]];
+    if (!fitFormatBtn.hidden) items.push(['Fit to format', () => fitFormatMenu(anchor)]);
+    items.push(['Fit all boards', () => fitAll()], ['Focus', () => openFocus(selected || order()[0])],
+      ...['tokens', 'versions', 'comments'].map(id => [panelBtns[id].textContent, () => togglePanel(id)]));
+    const menu = el('div', { class: 'design-menu design-more-menu', role: 'menu', 'aria-label': 'More design tools' }, items.map(([text, run]) =>
+      el('button', { type: 'button', role: 'menuitem', class: 'design-menu-item', text, onclick: () => { menu.remove(); run(); } })));
+    showMenu(menu, anchor);
+  }
+
   // -- export and add ---------------------------------------------------------------
   // PowerPoint is editable (native text, shapes, pictures, charts) unless the person wants exact pictures;
   // Word is for document boards and needs no desktop app (core/design_export.py).
@@ -1028,11 +1042,22 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
       toast(result.message?.replace(/^Version \d+: /, '') || 'Fitted to format', 'success');
     } catch { /* api shows the error. */ }
   }
+  // The menu sits in the canvas under its own toolbar button. From a button outside the canvas (the Makes pane's header Export) it is fixed
+  // to the window under that button instead, kept inside the window, with its own scroll if the window is short.
   function showMenu(menu, anchor) {
     root.querySelectorAll('.design-menu').forEach(m => m.remove());
+    document.querySelectorAll('body > .design-menu').forEach(m => m.remove());
     const r = anchor.getBoundingClientRect(), base = root.getBoundingClientRect();
-    menu.style.top = `${r.bottom - base.top + 4}px`; menu.style.left = `${Math.max(8, Math.min(r.left - base.left, base.width - 260))}px`;
-    root.append(menu); menu.querySelector('button:not([disabled])')?.focus();
+    if (root.contains(anchor)) {
+      menu.style.top = `${r.bottom - base.top + 4}px`; menu.style.left = `${Math.max(8, Math.min(r.left - base.left, base.width - 260))}px`;
+      root.append(menu);
+    } else {
+      const top = Math.min(r.bottom + 4, innerHeight - 120);
+      Object.assign(menu.style, { position: 'fixed', zIndex: '1500', top: `${top}px`, left: `${Math.max(8, Math.min(r.right - 260, innerWidth - 268))}px`,
+        maxHeight: `${innerHeight - top - 8}px`, overflowY: 'auto' });
+      document.body.append(menu);
+    }
+    menu.querySelector('button:not([disabled])')?.focus();
     const off = e => { if (!menu.contains(e.target) && e.target !== anchor) { menu.remove(); document.removeEventListener('pointerdown', off, true); } };
     document.addEventListener('pointerdown', off, true);
     menu.addEventListener('keydown', e => { if (e.key === 'Escape') { menu.remove(); anchor.focus(); } });
@@ -1053,7 +1078,7 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
   async function reloadAll() { await load(); reloadBoards(order()); }
   document.addEventListener('kairos:design-changed', async event => {
     const packet = event.detail || {};
-    if (packet.designId !== designId || signal.aborted) return;
+    if (packet.designId !== designId || signal.aborted || packet.listChanged) return;  // listChanged: the design joined or left a chat's list; nothing to redraw
     // A measured height (fit-height): positions only, nothing to announce or reload.
     if (packet.quiet) { await load(); return; }
     await load();
@@ -1092,7 +1117,7 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     clearSelection: () => clearPicked(false),
     // Unsaved here: token knobs not yet saved, or a comment being written.
     hasUnsaved: () => tokenDraft.size > 0 || (!popover.hidden && !!popover.querySelector('textarea')?.value.trim()),
-    dispose() { lifetime.abort(); resize.disconnect(); closeFocus(true); sheet?.close?.(); cancelAnimationFrame(liveFrame); cancelAnimationFrame(paintFrame); root.remove(); },
+    dispose() { document.querySelectorAll('body > .design-menu').forEach(m => m.remove()); lifetime.abort(); resize.disconnect(); closeFocus(true); sheet?.close?.(); cancelAnimationFrame(liveFrame); cancelAnimationFrame(paintFrame); root.remove(); },
   };
   root.designCanvas = controller;  // For the UI checks (scripts/ui-smoke.cjs) and devtools.
   return controller;

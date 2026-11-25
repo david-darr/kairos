@@ -126,11 +126,12 @@ export function makesPickerRow({ name, badge = '', hint = '', active = false, op
     el('span', { class: 'makes-row-text' }, [el('strong', { text: name }), hint ? el('small', { text: hint }) : null].filter(Boolean)),
   ]);
   pick.addEventListener('click', event => { event.stopPropagation(); onPick?.(); });
-  const row = el('div', { class: `makes-row${active ? ' is-active' : ''}`, 'data-open': String(open) }, [pick]);
+  const row = el('div', { class: `makes-row${active ? ' is-active' : ''}`, role: 'presentation', 'data-open': String(open) }, [pick]);
   if (index >= 0) row.dataset.tabIndex = String(index);
   if (open) {
     const close = iconButton({ label: `Close ${name}`, icon: ICON.close, className: 'makes-pick-close', onclick: event => { event.stopPropagation(); onClose?.(row); } });
-    close.tabIndex = -1;
+    close.tabIndex = -1; close.setAttribute('aria-hidden', 'true');  // for the mouse; the keyboard has Delete
+    pick.setAttribute('aria-keyshortcuts', 'Delete');
     row.append(close);
     // Delete closes the row you are on, as it closed a tab before.
     pick.addEventListener('keydown', event => { if (event.key === 'Delete') { event.preventDefault(); event.stopPropagation(); onClose?.(row); } });
@@ -144,7 +145,7 @@ export function makesPickerRow({ name, badge = '', hint = '', active = false, op
  * page) and covers the window; leaving moves it back to where it was. Escape is the caller's: it calls leave() when isOn().
  */
 export function fullscreenPane(panel, { onChange } = {}) {
-  let on = false, home = null, after = null;
+  let on = false, home = null, after = null, opener = null, held = [];
   const move = (parent, ref) => {
     if (parent.moveBefore && panel.isConnected) { try { parent.moveBefore(panel, ref); return; } catch { /* Not movable in place: insert it. */ } }
     parent.insertBefore(panel, ref);
@@ -152,8 +153,14 @@ export function fullscreenPane(panel, { onChange } = {}) {
   const enter = () => {
     if (on) return;
     on = true; home = panel.parentElement; after = panel.nextSibling;
+    opener = document.activeElement;
     move(document.body, null);
     panel.classList.add('makes-fullscreen');
+    // A modal: a dialog the rest of the page cannot reach. Everything else under <body> is inert while it is up (menus and toasts opened
+    // meanwhile are new nodes, so they work), which also keeps Tab inside it.
+    panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true');
+    held = [...document.body.children].filter(node => node !== panel && !node.inert && !node.matches('#toast-host, script, style'));
+    for (const node of held) node.inert = true;
     document.documentElement.classList.add('makes-fullscreen-open');
     onChange?.(true);
   };
@@ -161,9 +168,14 @@ export function fullscreenPane(panel, { onChange } = {}) {
     if (!on) return;
     on = false;
     panel.classList.remove('makes-fullscreen');
+    panel.removeAttribute('role'); panel.removeAttribute('aria-modal');
+    for (const node of held) node.inert = false;
+    held = [];
     document.documentElement.classList.remove('makes-fullscreen-open');
     if (home?.isConnected) move(home, after?.parentElement === home ? after : null);
     home = after = null;
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+    opener = null;
     onChange?.(false);
   };
   return { isOn: () => on, enter, leave, toggle: () => (on ? leave() : enter()) };

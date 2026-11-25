@@ -288,7 +288,7 @@ module.exports.makes = async function makesFiles({ js, win, waitFor, capture, ba
         // makes-fullscreen (file): the pane covers the window; Escape leaves it and focus returns; a second Escape closes the pane as before.
         await open('project-brief.md');
         await waitFor(`!!document.querySelector('${active} .artifact-document')`);
-        await click(`${active} .makes-fullscreen-btn`);
+        await js(`(() => { const b = document.querySelector('${active} .makes-fullscreen-btn'); b.focus(); b.click(); })()`);  // a real press focuses the button first
         await waitFor(`document.querySelector('${pane}').classList.contains('makes-fullscreen') && document.querySelector('${pane}').getAnimations().every(a => a.playState !== 'running')`);
         const box = await js(`(() => { const r = document.querySelector('${pane}').getBoundingClientRect(); return { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom), w: innerWidth, h: innerHeight }; })()`);
         assert.ok(box.l === 0 && box.r === box.w && box.b === box.h, `full screen covers the window: ${JSON.stringify(box)} (${where})`);
@@ -340,8 +340,11 @@ module.exports.makes = async function makesFiles({ js, win, waitFor, capture, ba
     assert.equal(await js("JSON.parse(localStorage.getItem('jarvis:artifact-pane')).open"), false);
     await reload();
     await navigate('chat', { sessionId: 's1' });
-    await delay(400);
-    assert.equal(await js("document.querySelector('.chat-layout').classList.contains('has-pane')"), false, 'a closed pane stays closed after a restart');
+    // It is never drawn at all: the pane is built parked, so it does not slide in and out while the saved makes are checked.
+    for (let i = 0; i < 15; i++) {
+      assert.equal(await js("document.querySelector('.chat-layout').classList.contains('has-pane')"), false, 'a closed pane stays closed after a restart, and never flashes open');
+      await delay(40);
+    }
     await click(".chat-pane-icon[aria-label^='Makes']");
     await waitFor(`!!document.querySelector('${active} .artifact-document')`);
     await close();

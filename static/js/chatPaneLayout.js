@@ -17,8 +17,8 @@ let current = null;
 
 // Every right-hand pane registers here so even rapid opens close the native
 // browser synchronously. The registration owns the divider and its listeners.
-export function mountChatPane(host, panel, close, { onDrag, sharedRoot = false, animate = false, kind } = {}) {
-  if (!sharedRoot && desktopPanes(host)) return mountStackedPane(host, panel, close, { onDrag, kind }, mountChatPane);
+export function mountChatPane(host, panel, close, { onDrag, sharedRoot = false, animate = false, kind, keepNarrow = false } = {}) {
+  if (!sharedRoot && desktopPanes(host)) return mountStackedPane(host, panel, close, { onDrag, kind, keepNarrow }, mountChatPane);
   // A pane that is not stacked (a narrow window's overlay, the stack's own shared root) also gives focus back when it closes.
   const opener = sharedRoot ? null : openerNow();
   // In the redesign a narrow window's overlay is a popup-family panel too (redesign-parts.css), at the width scale: md or lg.

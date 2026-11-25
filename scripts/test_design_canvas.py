@@ -1045,6 +1045,21 @@ class FormatTests(unittest.TestCase):
         packet = next(p for p in heard if p["tool"] == "design_create")
         self.assertEqual(packet["sessionId"], sid, "the chat opens the design beside it on the first event")
 
+    def test_deleting_or_linking_a_design_tells_listeners_so_the_makes_button_follows(self):
+        sid, other = new_chat(), new_chat()
+        design_id, _ = create(sid, boards=[{"title": "One", "format": "app", "orientation": "portrait"}])
+        heard = []
+        design_store.on_change(heard.append)
+        try:
+            design_store.link_chat(design_id, other)
+            design_store.link_chat(design_id, other)  # already linked: nothing new to say
+            design_store.delete(design_id)
+        finally:
+            design_store._listeners.remove(heard.append)
+        self.assertEqual([p["tool"] for p in heard if p.get("listChanged")], ["link", "delete"])
+        self.assertTrue(all(p["quiet"] for p in heard), "never a redraw or an auto-open")
+        self.assertEqual(next(p for p in heard if p["tool"] == "link")["sessionId"], other)
+
     def test_add_board_route_takes_a_format(self):
         app = FastAPI(); app.include_router(design_routes.router)
         client = TestClient(app)

@@ -21,7 +21,7 @@ export function installDesignAutoOpen({ currentSession, openDesign, isOpen, show
   const opened = new Set();  // Designs opened for you this visit: closing one is respected.
   document.addEventListener('kairos:design-changed', event => {
     const packet = event.detail || {};
-    if (packet.quiet || !packet.designId || !packet.sessionId || mobileOn()) return;
+    if (packet.quiet || packet.listChanged || !packet.designId || !packet.sessionId || mobileOn()) return;
     if (packet.sessionId !== currentSession() || opened.has(packet.designId)) return;
     opened.add(packet.designId);
     if (!isOpen(packet.sessionId, packet.designId)) openDesign(packet.sessionId, packet.designId);

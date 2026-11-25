@@ -244,12 +244,16 @@ export function hideArtifact({ navigation = false } = {}) {
   if (current.opener?.isConnected && !navigation) current.opener.focus({ preventScroll: true });
   savePane(); changedMakes();
 }
-function attachViewer(current, host) {
-  if (current.layout && current.panel.closest('.chat-layout') === host) return;
+// `design`: a design is about to open in it. A pane that holds a design stacks beside Browser and Computer (kind 'design', not exclusive),
+// as the Design pane did; a pane of files only is the exclusive 'documents' pane, as before.
+function attachViewer(current, host, { design = false } = {}) {
+  // Full screen puts the panel under <body> on purpose: it is still attached.
+  if (current.layout && (current.fullscreen?.isOn() || current.panel.closest('.chat-layout') === host)) return;
   // mountChatPane closes the prior pane; move the live document only after
   // that registration has released the region.
   current.panel.classList.add('artifact-panel', 'artifact-viewer');
-  current.layout = mountChatPane(host, current.panel, hideArtifact);
+  current.layout = mountChatPane(host, current.panel, hideArtifact, { kind: design || current.tabs.some(isDesign) ? 'design' : 'documents', keepNarrow: true });
+  if (current.active) remountDesign(current.active);
   current.visible = true; current.wanted = true;
   current.layout.setMaximized(current.maximized);
   if (current.active) restoreScroll(current.active);
@@ -274,7 +278,8 @@ export async function mountArtifactPane(host) {
       try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch { /* Invalid or disabled storage. */ }
       const tabs = Array.isArray(saved?.tabs) ? saved.tabs.slice(0, MAX_MAKES).filter(tab => typeof tab?.sessionId === 'string' && typeof tab.name === 'string' && typeof tab.url === 'string' && tab.url.length <= 500 && ARTIFACT_URL.test(tab.url)) : [];
       if (tabs.length && !viewer) {
-        const current = createViewer(host);
+        // A pane that was closed when the app closed is built parked: it never slides in and out.
+        const current = createViewer(host, null, null, { parked: saved.open === false });
         current.maximized = !!saved.maximized;
         if (window.innerWidth <= 1100) hideArtifact({ navigation: true });
         for (const tab of tabs) addTab(current, tab.sessionId, tab.url, tab.name, tab);
@@ -295,8 +300,6 @@ export async function mountArtifactPane(host) {
           activateTab(current, current.tabs.includes(preferred) ? preferred : current.tabs[0]);
           current.layout?.setMaximized(current.maximized);
           if (window.innerWidth <= 1100) hideArtifact({ navigation: true });
-          // The pane was closed (not just left behind) when the app closed: it stays closed.
-          if (saved.open === false) { if (current.layout) hideArtifact(); current.wanted = false; current.visible = false; }
         }
       }
     } finally { restoring = false; }
@@ -312,7 +315,7 @@ export function showArtifactPane(opener) {
   attachViewer(current, host);
   // The list opens once the pane has settled: the chat column narrows while it slides in, and any scroll that causes would close the menu.
   if (!current.tabs.length) setTimeout(() => { if (viewer === current && current.layout && !current.tabs.length) openMakesPicker(current.controls.picker); }, motionMs('--rd-dur-push', 280) + 80);
-  else { ensureRendered(current.active); current.panel.focus({ preventScroll: true }); }
+  else { remountDesign(current.active); ensureRendered(current.active); current.panel.focus({ preventScroll: true }); }
 }
 
 // The make picker: this chat's makes (designs and files), newest first, then the files open from other chats, then every other
@@ -326,19 +329,31 @@ async function openMakesPicker(anchor) {
   gone.observe(document.body, { childList: true });
   const search = el('input', { type: 'search', class: 'documents-menu-search', placeholder: 'Find a make or file…', 'aria-label': 'Find a make or file' });
   search.classList.add('rd-menu-search');
+  // A dialog holding a search box and a list of options (a listbox may hold only options), with the Delete key said out loud.
+  menu.setAttribute('role', 'dialog'); menu.id = 'makes-picker-menu'; anchor.setAttribute('aria-controls', menu.id);
   menu.prepend(search); menu.classList.add('artifact-open-menu', 'makes-picker-menu', 'rd-menu'); menu.setAttribute('aria-label', 'Makes and files');
   const width = Math.min(360, window.innerWidth - 24);
   menu.style.left = `${Math.max(12, Math.min(anchor.getBoundingClientRect().left, window.innerWidth - width - 12))}px`;
   search.focus();
-  const rows = el('div'); menu.append(rows);
+  const rows = el('div', { role: 'listbox', 'aria-label': 'Makes and files' }); menu.append(rows);
+  menu.append(el('p', { class: 'rd-menu-empty makes-picker-hint', text: 'Delete closes the make you are on.' }));
   const origin = context.sessionId;
   const enc = encodeURIComponent;
   const results = await Promise.allSettled([origin ? api(`/api/chat/files?session_id=${enc(origin)}`) : Promise.resolve([]),
-    api('/api/chat/files/library'), origin ? api(`/api/designs?chat=${enc(origin)}`) : Promise.resolve([])]);
+    api('/api/chat/files/library'), origin ? api(`/api/designs?chat=${enc(origin)}`) : Promise.resolve([]),
+    origin ? api(`/api/sessions/${enc(origin)}`) : Promise.resolve(null)]);
   if (!menu.isConnected) return;
   menu.querySelector('.custom-select-heading')?.remove();
   const value = index => results[index].status === 'fulfilled' ? results[index].value : [];
   const local = value(0), groups = value(1), designs = Array.isArray(value(2)) ? value(2) : [];
+  // A generated file's own time is its chat's last update, so "newest" is when the reply that linked it was written.
+  const linkedAt = new Map();
+  for (const message of value(3)?.messages || []) {
+    if (message.role !== 'assistant') continue;
+    for (const url of [...(message.artifact_urls || []), ...[...(message.content || '').matchAll(/!?\[[^\]]*\]\(<?(\/generated-(?:images|files)\/[^\s)>]+)>?\)/g)].map(match => match[1])]) {
+      if (!linkedAt.has(url)) linkedAt.set(url, message.ts || 0);
+    }
+  }
   const badgeOf = name => (name.includes('.') ? name.split('.').pop() : 'file').slice(0, 5).toUpperCase();
   const paint = () => {
     rows.replaceChildren();
@@ -358,24 +373,24 @@ async function openMakesPicker(anchor) {
     const mine = [];
     designs.forEach((design, seq) => mine.push({ sessionId: origin, url: `/designs/${design.id}`, name: design.title || 'Design', badge: 'Design',
       hint: `${typeof design.boards === 'number' ? design.boards : Object.keys(design.boards || {}).length} boards`, time: design.updated || design.created || 0, seq }));
-    local.filter(file => file.exists).forEach((file, seq) => mine.push({ sessionId: origin, url: file.url, name: file.name, badge: badgeOf(file.name), hint: '', time: file.created_at || 0, seq: 1000 + seq }));
+    local.filter(file => file.exists).forEach((file, seq) => mine.push({ sessionId: origin, url: file.url, name: file.name, badge: badgeOf(file.name), hint: '', time: linkedAt.get(file.url) ?? file.created_at ?? 0, seq: 1000 + seq }));
     for (const tab of current.tabs) if (tab.sessionId === origin && !mine.some(entry => entry.url === tab.url)) {
       mine.push({ sessionId: origin, url: tab.url, name: tab.name, badge: tab.badge.textContent, hint: '', time: tab.openedAt, seq: 5000 });
     }
     mine.sort((a, b) => b.time - a.time || b.seq - a.seq);
     const show = list => list.filter(entry => `${entry.name} ${entry.hint} ${entry.group || ''}`.toLowerCase().includes(query));
     const here = show(mine);
-    if (here.length) { rows.append(el('div', { class: 'custom-select-heading', text: 'This chat' })); here.forEach(entry => rows.append(rowFor(entry))); }
+    if (here.length) { rows.append(el('div', { class: 'custom-select-heading', role: 'presentation', text: 'This chat' })); here.forEach(entry => rows.append(rowFor(entry))); }
     const elsewhere = show(current.tabs.filter(tab => tab.sessionId !== origin).map(tab => ({ sessionId: tab.sessionId, url: tab.url, name: tab.name, badge: tab.badge.textContent, hint: `from ${titleFor(tab.sessionId)}`, group: titleFor(tab.sessionId) })));
-    if (elsewhere.length) { rows.append(el('div', { class: 'custom-select-heading', text: 'Open from other chats' })); elsewhere.forEach(entry => rows.append(rowFor(entry))); }
+    if (elsewhere.length) { rows.append(el('div', { class: 'custom-select-heading', role: 'presentation', text: 'Open from other chats' })); elsewhere.forEach(entry => rows.append(rowFor(entry))); }
     for (const group of groups.filter(group => group.session_id !== origin)) {
       const files = show(group.files.filter(file => file.exists && find(group.session_id, file.url) < 0)
         .map(file => ({ sessionId: group.session_id, url: file.url, name: file.name, badge: badgeOf(file.name), hint: '', group: group.title })));
       if (!files.length) continue;
-      rows.append(el('div', { class: 'custom-select-heading', text: group.title }));
+      rows.append(el('div', { class: 'custom-select-heading', role: 'presentation', text: group.title }));
       files.forEach(entry => rows.append(rowFor(entry, -1)));
     }
-    if (!rows.children.length) rows.append(el('div', { class: 'meta', text: results.every(result => result.status === 'rejected') ? 'Could not load files. Try again.' : 'Nothing matches this search.' }));
+    if (!rows.children.length) rows.append(el('div', { class: 'meta', role: 'presentation', text: results.every(result => result.status === 'rejected') ? 'Could not load files. Try again.' : 'Nothing matches this search.' }));
   };
   search.addEventListener('input', paint); paint();
 }
@@ -404,7 +419,7 @@ function activateTab(current, active, focus = false) {
   current.panel.setAttribute('aria-label', `Makes: ${active.name}`);
   active.header.append(current.controls.root);
   restoreScroll(active);
-  if (current.layout) ensureRendered(active);
+  if (current.layout) { remountDesign(active); ensureRendered(active); }
   syncControls(current);
   if (focus) current.controls.picker.focus({ preventScroll: true });
   savePane();
@@ -437,6 +452,15 @@ function ensureRendered(tab) {
   return tab.ready;
 }
 
+// Library moves the shared canvas into its own page when it opens the same design, and hands it back parked with its callbacks cleared.
+// Whenever the make shows again, the pane takes the canvas back and restores its callbacks (mountSharedDesignCanvas does both).
+function remountDesign(tab) {
+  if (!tab?.design || !tab.canvasOptions || tab.design.root.parentElement === tab.content) return;
+  tab.design = mountSharedDesignCanvas(tab.content, tab.canvasOptions);
+  tab.content.viewerRoot = tab.design.root;
+  designChanged(tab);
+}
+
 // A file: its own renderer, with the pane's header owning Preview/Code, Copy and Download.
 function renderFile(tab) {
   return renderArtifact(tab, { download: false, hostViews: true, onMeta: (meta, href) => {
@@ -464,7 +488,8 @@ async function renderDesignTab(tab) {
   const modelHost = el('div', { class: 'design-model-host' });
   tab.container.insertBefore(modelHost, tab.content);
   tab.modelPicker = mountDesignModelPicker(modelHost, { getSession: () => ({ id: tab.sessionId, title: titleFor(tab.sessionId) }) });
-  const canvas = mountSharedDesignCanvas(tab.content, {
+  // The canvas is shared with Library, which takes it when it opens the same design: keep the options to take it back (remountDesign).
+  const canvasOptions = tab.canvasOptions = {
     designId,
     onSelection: toComposer,
     onComments: items => { const main = ownChat(); if (main) items.forEach(item => main.add(item)); else local.addComments(items); },
@@ -474,7 +499,8 @@ async function renderDesignTab(tab) {
       if (viewer?.active === tab) viewer.panel.setAttribute('aria-label', `Makes: ${tab.name}`);
     },
     onState: () => designChanged(tab),
-  });
+  };
+  const canvas = mountSharedDesignCanvas(tab.content, canvasOptions);
   local = mountDesignComposer(tab.content, {
     getSession: () => ({ id: tab.sessionId, title: titleFor(tab.sessionId) }),
     onOpenChat: () => goToChat(tab.sessionId),
@@ -487,7 +513,7 @@ async function renderDesignTab(tab) {
   tab.content.viewerRoot = canvas.root;
   tab.design = canvas;
   tab.modelPicker.update();
-  const dispose = () => { canvas.dispose(); local.dispose(); tab.modelPicker?.dispose(); modelHost.remove(); tab.codeHost?.remove(); tab.design = null; tab.designComposer = null; tab.modelPicker = null; };
+  const dispose = () => { tab.design?.dispose(); tab.canvasOptions = null; local.dispose(); tab.modelPicker?.dispose(); modelHost.remove(); tab.codeHost?.remove(); tab.design = null; tab.designComposer = null; tab.modelPicker = null; };
   tab.controller.signal.addEventListener('abort', dispose, { once: true });
   await canvas.ready;
   designChanged(tab);
@@ -515,14 +541,15 @@ function designVersion(tab) {
   const latest = list.at(-1);
   const now = tab.design.previewState() ?? latest;
   const at = list.indexOf(now);
-  return { label: `v${now} of ${latest}`, canPrev: at > 0 || (at < 0 && now > list[0]), canNext: at >= 0 && at < list.length - 1 };
+  // A version on show that is not in the list (pruned, or the list is a moment behind) still steps to its nearest neighbours.
+  return { label: `v${now} of ${latest}`, canPrev: at > 0 || (at < 0 && list.some(n => n < now)), canNext: at >= 0 ? at < list.length - 1 : list.some(n => n > now) };
 }
 async function stepDesign(tab, delta) {
   const list = tab.designVersions || [];
   const latest = list.at(-1);
   const now = tab.design.previewState() ?? latest;
   const at = list.indexOf(now);
-  const target = list[at + delta];
+  const target = at >= 0 ? list[at + delta] : delta < 0 ? [...list].reverse().find(n => n < now) : list.find(n => n > now);
   if (target === undefined) return;
   if (target === latest) tab.design.endPreview(); else await tab.design.previewVersion(target);
   fadeIn(tab.content);
@@ -614,8 +641,8 @@ installDesignAutoOpen({
   showPlaceholder(sessionId) {
     const host = document.querySelector('.chat-layout');
     if (!host || viewer?.tabs.length) return;
-    const current = viewer || createViewer(host, sessionId, null);
-    attachViewer(current, host);
+    const current = viewer || createViewer(host, sessionId, null, { design: true });
+    attachViewer(current, host, { design: true });
     current.empty.dataset.designPending = sessionId;
     current.empty.querySelector('h2').textContent = 'Design';
     current.empty.querySelector('p').textContent = PENDING_TEXT;
@@ -646,7 +673,7 @@ function closeTab(current, tab) {
 
 const EMPTY_TEXT = 'Use the picker to open a design or a file.';
 
-function createViewer(host, sessionId, opener) {
+function createViewer(host, sessionId, opener, { parked = false, design = false } = {}) {
   const tabs = [];
   let current = null;
   const controls = createMakesControls({
@@ -671,9 +698,12 @@ function createViewer(host, sessionId, opener) {
     // Full screen is the whole window: a maximized pane steps aside while it lasts and comes back after.
     if (on) { current.wasMaximized = !!current.layout?.isMaximized(); if (current.wasMaximized) current.layout.setMaximized(false); }
     else if (current.wasMaximized && current.layout) { current.layout.setMaximized(true); current.wasMaximized = false; }
-    if (!on) controls.fullscreen.focus({ preventScroll: true });
+    if (!on && (!document.activeElement || document.activeElement === document.body)) controls.fullscreen.focus({ preventScroll: true });
   } });
-  attachViewer(current, host);
+  if (parked) {
+    current.layout = null; current.visible = false; current.wanted = false;
+    panel.classList.remove('artifact-panel', 'artifact-viewer'); movePanel(parking(), panel);
+  } else attachViewer(current, host, { design });
   panel.addEventListener('pane-maximize', event => {
     controls.setMaximized(!!event.detail, event.detail ? 'Restore chat and Makes' : 'Maximize Makes');
     if (current.layout) { current.maximized = event.detail; savePane(); }
@@ -765,8 +795,8 @@ async function switchArtifactVersion(current, tab, url) {
 export async function openArtifact(sessionId, url, name, opener, { background = false, quiet = false } = {}) {
   const host = document.querySelector('.chat-layout');
   if (!host) return;
-  const current = viewer || createViewer(host, sessionId, opener);
-  attachViewer(current, host);
+  const current = viewer || createViewer(host, sessionId, opener, { design: DESIGN_URL.test(url) });
+  attachViewer(current, host, { design: DESIGN_URL.test(url) });
   current.opener = opener || current.opener;
   // A design is one live canvas, so it is one make whichever chat opened it.
   const existing = current.tabs.find(tab => tab.url === url && (tab.sessionId === sessionId || DESIGN_URL.test(url)));
@@ -838,6 +868,7 @@ function addTab(current, sessionId, url, name, saved = {}) {
   container.addEventListener('artifact-views', () => { if (current.active === tab) syncControls(current); });
   container.addEventListener('artifact-root', () => { if (current.active === tab) syncControls(current); });
   current.tabs.push(tab); current.panel.append(container);
+  current.panel.dataset.count = String(current.tabs.length);  // before makes-changed: the toolbar reads it
   current.empty.hidden = true;
   container.hidden = true; container.inert = true;
   refreshArtifactVersions(current);
