@@ -21,12 +21,6 @@ const hasDom = typeof document !== 'undefined';
 
 // -- Model --------------------------------------------------------------------
 
-export const BUCKETS = [
-  { value: 'needs-you', label: 'Needs you' },
-  { value: 'news', label: 'News' },
-  { value: 'done', label: 'Done' },
-];
-
 export const KIND_LABELS = {
   question: 'Question', approval: 'Approval', review: 'Review', report: 'Report', done: 'Finished',
   'turn-failed': 'Could not finish', 'routine-failed': 'Routine failed', 'routine-deferred': 'Routine delayed',

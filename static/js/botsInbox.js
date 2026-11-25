@@ -15,6 +15,7 @@
 import { icon } from './botsIcons.js';
 import { Segmented } from './botsUi.js';
 import { agentAvatar } from './agentAvatar.js';
+import { defaultMascot, mascotUrl } from './mascot.js';
 import { getDraft, setDraftField, clearDraft, pruneDrafts } from './questionDraft.js';
 import {
   BASE, INBOX_SCOPES, ACTION_LABELS, bucketCounts, rowsFor, groupRows, dayGroup, formatAge, kindLabel, kindIcon, hasAction, buildAnswers, h, errorText,
@@ -23,10 +24,20 @@ import {
 // A bot's face, drawn from its saved look through the one mascot drawing (agentAvatar.js), in a box of its own size.
 // A bot the client could not list still gets a face from its id (the same seeded look the rail would draw).
 function faceBox(bots, sender, size) {
-  const bot = bots.get(sender?.id) || { id: sender?.id, name: sender?.name };
+  const known = bots.get(sender?.id);
   const box = h('span', { class: 'bots-attn-face', 'aria-hidden': 'true', 'data-bot': sender?.id || '' });
   box.style.width = `${size}px`; box.style.height = `${size}px`;
-  try { box.append(agentAvatar(bot, size)); }
+  try {
+    if (known) box.append(agentAvatar(known, size));
+    else {
+      // A bot the client could not list: its seeded look, drawn directly, so no lookless record is written into the shared
+      // mascot registry (agentAvatar remembers every bot it draws, and the rail reads that).
+      const spec = defaultMascot(sender?.id);
+      const holder = h('span', { class: 'agent-avatar agent-dot-avatar agent-mascot', 'aria-hidden': 'true' }, [h('img', { src: mascotUrl(spec, 'idle'), alt: '' })]);
+      holder.style.width = `${size}px`; holder.style.height = `${size}px`; holder.dataset.avatarSpec = JSON.stringify(spec); holder.dataset.pose = 'idle';
+      box.append(holder);
+    }
+  }
   catch { box.append(h('span', { class: 'bots-attn-face-letter', text: String(sender?.name || 'B').slice(0, 1).toUpperCase() })); }
   return box;
 }
@@ -34,7 +45,8 @@ const kindChip = kind => h('span', { class: 'bots-attn-kind', 'data-kind': kind 
 
 export async function mount(root, ctx) {
   const view = { rows: [], counts: { 'needs-you': 0, news: 0, done: 0 }, scope: 'needs-you', query: '', botId: ctx.args?.agentId || '', kind: '',
-    openId: '', busy: false, error: '', loaded: false, failed: false, focusId: '', arrive: false };
+    openId: '', busy: false, error: '', loaded: false, failed: false, focusId: '', arrive: false, unreadReports: 0 };
+  const missed = new Set();   // senders /api/agents did not list (asked about once, not every poll)
   const bots = new Map();   // id -> the bot, for its face (the same /api/agents the rail reads)
   let disposed = false;
   let listNode = null;      // the list on screen, so a poll updates it in place instead of rebuilding under the pointer
@@ -44,9 +56,18 @@ export async function mount(root, ctx) {
 
   async function load() {
     try {
-      const [data, agents] = await Promise.all([ctx.get(`${BASE}/inbox`), ctx.get('/api/agents').catch(() => null)]);
+      const data = await ctx.get(`${BASE}/inbox`);
       if (disposed) return;
-      if (Array.isArray(agents)) { bots.clear(); for (const bot of agents) if (bot?.id) bots.set(bot.id, bot); }
+      // The bot list is read once, and again only when a sender is not in it (a bot made since), never on every poll.
+      const unknown = (data.rows || []).some(row => row.sender?.id && !bots.has(row.sender.id) && !missed.has(row.sender.id));
+      if (!bots.size || unknown) {
+        const agents = await ctx.get('/api/agents').catch(() => null);
+        if (disposed) return;
+        if (Array.isArray(agents)) { bots.clear(); for (const bot of agents) if (bot?.id) bots.set(bot.id, bot); }
+        for (const row of data.rows || []) if (row.sender?.id && !bots.has(row.sender.id)) missed.add(row.sender.id);
+      }
+      view.unreadReports = Number.isFinite(data.unread_reports) ? data.unread_reports
+        : (data.rows || []).filter(row => row.kind === 'report' && row.status === 'open' && !row.read && !row.done).length;
       const before = current()?.revision;
       view.rows = data.rows || [];
       // Drafts belong to questions still waiting; answered or expired elsewhere, they go.
@@ -74,7 +95,7 @@ export async function mount(root, ctx) {
     else { listNode = listView(); list.replaceChildren(listNode); }
     // Back from a reading view: focus returns to the row that was open (or the first row if it left the list).
     if (view.focusId) {
-      (rowNodes.get(view.focusId) || rowNodes.values().next().value)?.focus?.();
+      (rowNodes.get(view.focusId) || rowNodes.values().next().value || listNode?.fallbackFocus?.())?.focus?.();
       view.focusId = '';
     }
   }
@@ -82,7 +103,9 @@ export async function mount(root, ctx) {
   // -- list --------------------------------------------------------------------
   function listView() {
     const scopeOptions = () => INBOX_SCOPES.map(scope => ({ value: scope.value,
-      label: scope.value === 'needs-you' && view.counts['needs-you'] ? `${scope.label} ${view.counts['needs-you']}` : scope.label }));
+      label: scope.value === 'needs-you' ? (view.counts['needs-you'] ? `${scope.label} ${view.counts['needs-you']}` : scope.label)
+        // New reports are not waiting on you, so they sit under All; its count says how many are unread.
+        : scope.value === 'all' && view.unreadReports ? `${scope.label} ${view.unreadReports}` : scope.label }));
     const tabs = Segmented({ label: 'Inbox sections', value: view.scope, options: scopeOptions(), onChange: value => { view.scope = value; fill(); } });
     tabs.classList.add('bots-attn-tabs');
     const faces = h('div', { class: 'bots-attn-bots', role: 'group', 'aria-label': 'Filter by bot' });
@@ -95,24 +118,27 @@ export async function mount(root, ctx) {
 
     // The bots with something in the inbox, as a row of faces; shown only when there is a choice to make (or one is chosen).
     let facesKey = '';
+    const paintFaces = () => { for (const button of faces.children) button.setAttribute('aria-pressed', (button.getAttribute('data-bot') || '') === view.botId ? 'true' : 'false'); };
     const syncFaces = () => {
       const seen = new Map();
       for (const row of view.rows) if (row.sender?.id && !seen.has(row.sender.id)) seen.set(row.sender.id, row.sender);
       if (view.botId && !seen.has(view.botId)) seen.set(view.botId, { id: view.botId, name: bots.get(view.botId)?.name || 'This bot' });
       const senders = [...seen.values()];
       faces.hidden = senders.length < 2 && !view.botId;
-      const key = `${view.botId}|${senders.map(sender => sender.id).join(',')}`;
-      if (key === facesKey) return;
+      // Only a change in who has mail rebuilds the row; choosing a bot just flips the pressed marks, so focus stays on the button.
+      const key = senders.map(sender => sender.id).join(',');
+      if (key === facesKey) { paintFaces(); return; }
       facesKey = key;
-      const all = h('button', { type: 'button', class: 'bots-attn-bot all', 'aria-pressed': view.botId ? 'false' : 'true', title: 'All bots', 'data-bot': '' }, [h('span', { text: 'All' })]);
-      all.addEventListener('click', () => { view.botId = ''; syncFaces(); fill(); });
+      const all = h('button', { type: 'button', class: 'bots-attn-bot all', 'aria-pressed': 'false', 'aria-label': 'Every bot', title: 'Every bot', 'data-bot': '' }, [h('span', { text: 'Every bot' })]);
+      all.addEventListener('click', () => { view.botId = ''; paintFaces(); fill(); });
       faces.replaceChildren(all, ...senders.map(sender => {
         const button = h('button', { type: 'button', class: 'bots-attn-bot', 'aria-pressed': view.botId === sender.id ? 'true' : 'false',
           'aria-label': sender.name || 'A bot', title: sender.name || 'A bot', 'data-bot': sender.id }, [faceBox(bots, sender, 28)]);
         // Choosing the chosen bot again clears the filter.
-        button.addEventListener('click', () => { view.botId = view.botId === sender.id ? '' : sender.id; syncFaces(); fill(); });
+        button.addEventListener('click', () => { view.botId = view.botId === sender.id ? '' : sender.id; paintFaces(); fill(); });
         return button;
       }));
+      paintFaces();
     };
 
     let kindsKey = '';
@@ -152,11 +178,12 @@ export async function mount(root, ctx) {
       errorNote.textContent = view.error || '';
       errorNote.hidden = !view.error;
       // The Needs you tab carries its count; the other two are plain.
-      const first = [...tabs.children][0];
-      if (first) first.textContent = scopeOptions()[0].label;
+      [...tabs.children].forEach((button, index) => { button.textContent = scopeOptions()[index].label; });
       if (search.value !== view.query) search.value = view.query;
       syncFaces(); syncKinds(); fill();
     };
+    // Where focus goes when the control that had it is gone (Clear filters, or the last row answered): the chosen tab.
+    node.fallbackFocus = () => [...tabs.children].find(button => button.getAttribute('aria-checked') === 'true');
     node.update();
     return node;
   }
@@ -170,7 +197,7 @@ export async function mount(root, ctx) {
       : view.scope === 'done' ? ['archive', 'Nothing done yet', 'Nothing is done yet.']
       : ['message-square', 'Your inbox is empty', 'When a bot needs you or has news, it shows up here.'];
     const clear = filtered && view.loaded ? h('button', { type: 'button', class: 'bots-btn', 'data-action': 'clear-filters', text: 'Clear filters' }) : null;
-    clear?.addEventListener('click', () => { view.query = ''; view.botId = ''; view.kind = ''; listNode?.update(); });
+    clear?.addEventListener('click', () => { view.query = ''; view.botId = ''; view.kind = ''; listNode?.update(); listNode?.fallbackFocus?.()?.focus?.(); });
     return h('div', { class: 'bots-attn-empty', role: 'status' }, [h('span', { class: 'bots-attn-empty-icon', 'aria-hidden': 'true' }, [icon(glyph, { size: 22 })]),
       h('p', { class: 'bots-attn-empty-title', text: title }), hint ? h('p', { class: 'bots-attn-note', text: hint }) : null, clear]);
   }
@@ -209,6 +236,7 @@ export async function mount(root, ctx) {
         try {
           await ctx.post(`${BASE}/inbox/${encodeURIComponent(row.id)}/done`, { expected_revision: row.revision });
           Object.assign(row, { read: true, done: true, status: 'resolved', bucket: 'done', actions: [] });
+          view.unreadReports = Math.max(0, view.unreadReports - 1);
           document.dispatchEvent?.(new CustomEvent('jarvis:agents-changed'));   // Home and the sidebar read it again now
           break;
         } catch (error) {
@@ -280,7 +308,7 @@ export async function mount(root, ctx) {
       button(row.kind === 'review' ? 'Request changes' : 'Send reply', () => {
         if (!reply.value.trim()) { view.error = 'Write a reply first.'; status.textContent = view.error; status.className = 'bots-attn-note error'; status.setAttribute('role', 'alert'); return; }
         act('reply', { text: reply.value });
-      }, actions.length ? '' : 'primary')]) : null;   // one gold button: the reply is primary only when nothing else (Approve) is
+      }, hasAction(row, 'approve') || hasAction(row, 'allow') ? '' : 'primary')]) : null;   // one gold button: the reply is primary only when nothing else (Approve) is
 
     const back = h('button', { type: 'button', class: 'bots-back', 'data-action': 'back' }, [icon('arrow-left', { size: 14 }), 'Inbox']);
     back.addEventListener('click', () => { view.focusId = row.id; view.openId = ''; view.error = ''; draw(); });

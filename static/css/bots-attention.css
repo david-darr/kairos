@@ -206,7 +206,7 @@
 [data-app-mode="bots"] .bots-attn-read-who { display: grid; gap: 3px; min-width: 0; }
 [data-app-mode="bots"] .bots-attn-read-name { font-size: var(--bots-text-bubble); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-app-mode="bots"] .bots-attn-read-meta { display: flex; align-items: center; gap: 8px; }
-[data-app-mode="bots"] .bots-attn-read-title { font-size: 19px; line-height: 1.3; letter-spacing: -.01em; }
+[data-app-mode="bots"] .bots-attn-read-title { font-size: 1.25em; line-height: 1.3; letter-spacing: -.01em; }
 [data-app-mode="bots"] .bots-attn-body-card { padding: 14px 16px; background: var(--rd-surface); border: 1px solid var(--rd-line); border-radius: var(--rd-r-card); }
 [data-app-mode="bots"] .bots-attn-body-card .bots-attn-body-text { max-width: 62ch; }
 [data-app-mode="bots"] .bots-attn-answer { border-radius: var(--rd-r-tile); }
@@ -226,8 +226,8 @@
 [data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-questions > .bots-btn { justify-self: start; }
 [data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-reply { border-radius: var(--rd-r-field); }
 [data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-reply:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 1px; }
-[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-back:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 3px; border-radius: 6px; }
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-back:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 3px; border-radius: var(--rd-r-tile); }
 /* The reading pane is only where focus lands for a screen reader; it is not a control, so it draws no ring (its buttons and fields do). */
 [data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-read:focus-visible { outline: none; }
-/* An empty status line (no error to show) takes no room. */
-[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-note:empty { display: none; }
+/* An empty status line (no error to show) takes no room but stays in the accessibility tree, so its live region still announces. */
+[data-app-mode="bots"] .bots-attn[data-panel="inbox"] .bots-attn-note:empty { margin: 0; min-height: 0; }

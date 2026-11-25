@@ -90,7 +90,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await waitFor(`!!${drawer} && !!document.querySelector('.bots-attn .bots-attn-row')`);
     assert.equal(await js(`${drawer}.getAttribute('role')`), 'dialog');
     assert.equal(await width(), 440, 'the Inbox is 440 px wide');
-    assert.deepEqual(await js("[...document.querySelectorAll('.bots-attn [role=radio]')].map(n => n.textContent)"), ['Needs you 4', 'All', 'Done'], 'Needs you carries its count');
+    assert.deepEqual(await js("[...document.querySelectorAll('.bots-attn [role=radio]')].map(n => n.textContent)"), ['Needs you 4', 'All 1', 'Done'], 'Needs you carries its count and All the unread reports');
     await waitRows('.bots-attn', ['item:q1', 'item:q2', 'review:c1', 'permission:p1'], 'Needs you lists the waiting items, newest first');
     await tab('all');
     await waitRows('.bots-attn', ['item:q1', 'item:q2', 'review:c1', 'item:r1', 'permission:p1'], 'All adds the news (a report), newest first');
@@ -221,7 +221,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
       await openPanel('inbox');
       await waitFor("document.querySelectorAll('.bots-attn .bots-attn-row').length === 4");
       assert.equal(await width(), 440, 'the Inbox is 440 px wide');
-      assert.deepEqual(await js("[...document.querySelectorAll('.bots-attn [role=radio]')].map(n => n.textContent)"), ['Needs you 4', 'All', 'Done'], 'Needs you carries its count');
+      assert.deepEqual(await js("[...document.querySelectorAll('.bots-attn [role=radio]')].map(n => n.textContent)"), ['Needs you 4', 'All 1', 'Done'], 'Needs you carries its count and All the unread reports');
       await tab('all');
       await waitRows('.bots-attn', ['item:look-q', 'permission:look-a', 'review:look-r', 'permission:look-k', 'item:look-w', 'item:look-d'], 'All lists every item');
       assert.deepEqual(await js("[...document.querySelectorAll('.bots-attn .bots-attn-day-label')].map(n => n.textContent)"), ['Today', 'Yesterday', 'Earlier'], 'rows are grouped by day');

@@ -98,7 +98,7 @@ const posts = ctx => ctx.calls.filter(c => c[0] === 'POST');
     const ctx = makeCtx([row('item:1', 'needs-you', { read: true }), row('item:2', 'needs-you'), row('item:3', 'news', { kind: 'report', actions: ['reply', 'open'] }), row('item:4', 'done')]);
     const view = await Inbox.mount(root, ctx);
     const tabs = root.filter(n => n.attrs.role === 'radio').map(text);
-    assert.deepEqual(tabs, ['Needs you 2', 'All', 'Done']);
+    assert.deepEqual(tabs, ['Needs you 2', 'All 1', 'Done'], 'Needs you counts what waits; All counts the unread reports');
     assert.deepEqual(root.filter(n => n.has('bots-attn-row')).map(n => n.attrs['data-id']), ['item:2', 'item:1'], 'unread first');
     assert.deepEqual(ctx.counts.at(-1), { inbox: 2 });
     root.find(n => n.attrs['data-value'] === 'all').click();
@@ -375,11 +375,13 @@ const posts = ctx => ctx.calls.filter(c => c[0] === 'POST');
     await Inbox.mount(root, withBots(makeCtx(mixed())));
     root.find(n => n.attrs['data-value'] === 'all').click();
     const faces = root.filter(n => n.has('bots-attn-bot'));
-    assert.deepEqual(faces.map(n => n.attrs['aria-label'] || n.textContent), ['All', 'Scout', 'Archivist', 'Kip']);
+    assert.deepEqual(faces.map(n => n.attrs['aria-label'] || n.textContent), ['Every bot', 'Scout', 'Archivist', 'Kip']);
     const pick = name => root.find(n => n.has('bots-attn-bot') && n.attrs['aria-label'] === name);
-    pick('Archivist').click();
+    const archivist = pick('Archivist');
+    archivist.focus(); archivist.click();
     assert.deepEqual(rowsOf(root), ['item:2', 'item:5']);
     assert.equal(pick('Archivist').attrs['aria-pressed'], 'true');
+    assert.ok(root.all().includes(archivist) && Node.focused === archivist, 'choosing a bot keeps the same button, and focus on it');
     pick('Archivist').click();
     assert.equal(rowsOf(root).length, 5, 'choosing the chosen bot again clears it');
     pick('Kip').click();
@@ -404,6 +406,50 @@ const posts = ctx => ctx.calls.filter(c => c[0] === 'POST');
     root.find(n => n.attrs['data-action'] === 'clear-filters').click();
     assert.deepEqual(rowsOf(root), ['item:9']);
     assert.equal(search.value, '');
+  });
+
+  await named('a plain question has a gold Send reply; with an Approve beside it the reply is not gold', async () => {
+    const root = new Node('div');
+    await Inbox.mount(root, makeCtx([row('item:1', 'needs-you'), row('review:1', 'needs-you', { kind: 'review', actions: ['approve', 'reply', 'open'] })]));
+    rowNode(root, 'item:1').click(); await tick();
+    assert.ok(button(root, 'Send reply').has('primary'), 'the reply is the primary on a question');
+    root.find(n => n.attrs['data-action'] === 'back').click();
+    rowNode(root, 'review:1').click(); await tick();
+    assert.ok(button(root, 'Approve').has('primary') && !button(root, 'Request changes').has('primary'), 'one gold button');
+  });
+
+  await named('the All tab counts unread reports (the server count wins); filing one lowers it; the bot list is read once', async () => {
+    const root = new Node('div');
+    const ctx = withBots(makeCtx([row('item:q', 'needs-you'), report('item:r1'), report('item:r2')]));
+    const get = ctx.get; let agentReads = 0;
+    ctx.get = async url => { if (url === '/api/agents') agentReads += 1; const out = await get(url); return url.endsWith('/inbox') ? { ...out, unread_reports: 5 } : out; };
+    const view = await Inbox.mount(root, ctx);
+    const tabs = () => root.filter(n => n.attrs.role === 'radio').map(text);
+    assert.deepEqual(tabs(), ['Needs you 1', 'All 5', 'Done']);
+    await view.refresh(); await view.refresh();
+    assert.equal(agentReads, 1, 'polling does not refetch the bots');
+    root.find(n => n.attrs['data-value'] === 'all').click();
+    rowNode(root, 'item:r1').click(); await tick(); await tick();
+    root.find(n => n.attrs['data-action'] === 'back').click();
+    assert.equal(tabs()[1], 'All 4', 'opening a report files it, so one fewer is unread');
+  });
+
+  await named('Clear filters and an emptied list leave focus on the chosen tab, not the page', async () => {
+    const root = new Node('div');
+    await Inbox.mount(root, withBots(makeCtx([row('item:9', 'done', { read: true })])));
+    root.find(n => n.attrs['data-value'] === 'all').click();
+    const search = root.find(n => n.attrs.type === 'search');
+    search.value = 'zzz'; search.fire('input');
+    root.find(n => n.attrs['data-action'] === 'clear-filters').click();
+    assert.equal(Node.focused?.attrs['data-value'], 'all', 'focus is on the checked tab');
+  });
+
+  await named('a bot the list lacks is drawn without writing a record into the mascot registry', async () => {
+    const root = new Node('div');
+    const ctx = makeCtx([row('item:1', 'needs-you', { sender: { id: 'ghost', name: 'Ghost' } })]);
+    await Inbox.mount(root, ctx);
+    const face = rowNode(root, 'item:1').find(n => n.has('bots-attn-face'));
+    assert.ok(face.find(n => n.tag === 'img') && face.find(n => n.attrs['data-avatarSpec']), 'it still has a seeded face');
   });
 
   await named('opening shows the bot face, name, kind and time with the body, and Back keeps focus on the row', async () => {
