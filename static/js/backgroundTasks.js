@@ -57,7 +57,9 @@ export function mountBackgroundTasks({ host, messages, getSessionId, onOpenCompu
     syncHidden();
     notify();
     // A docked pane gave focus back to the button that opened it (chatPaneStack.js); only the in-page list returns it to its pill.
-    if (!wasDocked && pill.isConnected && !host.hidden) pill.focus({ preventScroll: true });
+    // When nothing focusable opened the pane (it opened by itself or from a script), focus would be left nowhere: the pill takes it.
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if ((!wasDocked || lost) && pill.isConnected && !host.hidden) pill.focus({ preventScroll: true });
   }
   function open(id = null) {
     if (disposed || !sessionId) return;

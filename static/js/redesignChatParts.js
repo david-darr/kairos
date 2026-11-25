@@ -30,7 +30,7 @@ export function workingChats(sessions, open) {
 
 // Presentation outside #chat-messages: it must stay empty on New so the
 // controller's figure/sky choice and reading-position anchor remain intact.
-export function mountChatParts(container) {
+export function mountChatParts(container, { deferCards = false } = {}) {
   const main = container.querySelector('#chat-main');
   const list = container.querySelector('#sessions-list');
   const panel = container.querySelector('#chat-sessions');
@@ -43,15 +43,22 @@ export function mountChatParts(container) {
   const idleLayout = el('div', { class: 'rd-chat-idle-layout' });
   // The cards under the composer (homeCards.js): the New chat screen's "At a glance" board. The phone's
   // launch page draws its own below its composer (mobileShell.js).
-  let cards = null, cardsHost = null;
+  // Opening a saved chat (deferCards), the cards wait for `kairos:chat-landed` and mount only if the chat
+  // is still empty then, so they read nothing for a start screen nobody sees.
+  let cards = null, cardsHost = null, landed = !deferCards;
+  const mountCards = () => {
+    if (cards || !cardsHost) return;
+    cards = mountHomeCards({ host: cardsHost });
+    cardsHost.addEventListener('nc:drawn', () => idleLayout.classList.toggle('has-board', !cardsHost.classList.contains('is-empty')));
+  };
   if (dock) {
     dock.before(idleLayout);
     idleLayout.append(idle, dock);
     if (!mobileOn()) {
       cardsHost = el('div', { class: 'nc-host', role: 'region', 'aria-label': 'At a glance' });
+      cardsHost.hidden = !landed;  // an empty, deferred host takes no room under the composer
       idleLayout.append(cardsHost);
-      cards = mountHomeCards({ host: cardsHost });
-      cardsHost.addEventListener('nc:drawn', () => idleLayout.classList.toggle('has-board', !cardsHost.classList.contains('is-empty')));
+      if (landed) mountCards();
     }
   }
   const disposeConversations = mountConversations(container);
@@ -60,7 +67,8 @@ export function mountChatParts(container) {
   const sync = () => {
     const empty = main.classList.contains('is-empty');
     idle.hidden = !empty;
-    if (cards && empty !== wasEmpty) { if (empty) cards.show(); else if (cardsHost) cardsHost.hidden = true; }
+    if (empty && landed && !cards) { if (cardsHost) cardsHost.hidden = false; mountCards(); }
+    else if (cards && empty !== wasEmpty) { if (empty) cards.show(); else if (cardsHost) cardsHost.hidden = true; }
     wasEmpty = empty;
     const busy = chatStream.listInFlight().some(entry => entry.status === 'processing');
     idle.querySelector('p').textContent = busy ? 'Start something new while your other work continues.' : 'Kip is resting until you need it.';
@@ -69,13 +77,15 @@ export function mountChatParts(container) {
   // The first message is about to land: the cards and the greeting drop away (homeCards.js leave()).
   const onLeave = event => { cards?.leave({ greeting: idle, signal: event.detail }); };
   main.addEventListener('kairos:chat-leave', onLeave);
+  const onLanded = () => { landed = true; sync(); };
+  if (!landed) main.addEventListener('kairos:chat-landed', onLanded, { once: true });
   const state = new MutationObserver(sync); state.observe(main, { attributes: true, attributeFilter: ['class'] });
   const detach = chatStream.subscribeAll(sync);
   document.addEventListener('kairos:appearance', sync);
   sync();
   return () => {
     disposeConversations(); state.disconnect(); detach();
-    main.removeEventListener('kairos:chat-leave', onLeave); cards?.dispose();
+    main.removeEventListener('kairos:chat-leave', onLeave); main.removeEventListener('kairos:chat-landed', onLanded); cards?.dispose();
     document.removeEventListener('kairos:appearance', sync);
     if (dock) idleLayout.before(dock);
     idleLayout.remove();

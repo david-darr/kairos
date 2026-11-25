@@ -14,8 +14,8 @@ import { mountChatParts } from './redesignChatParts.js';
 
 const ICON_LIST = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.3A8 8 0 1 1 21 12z"/><path d="M8.5 10h7M8.5 13.5h4.5"/></svg>';
 
-export function mountRedesignChat(container) {
-  const disposeParts = mountChatParts(container);
+export function mountRedesignChat(container, options = {}) {
+  const disposeParts = mountChatParts(container, options);
   const desktop = matchMedia("(min-width: 769px)");
   const header = container.querySelector(".chat-mobile-header");
   const toggle = container.querySelector("#chat-history-toggle");
