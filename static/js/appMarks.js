@@ -8,13 +8,12 @@
 //           pods; the balls take turns pulsing. Bots is a mode of Kairos, so its mark sits on the sidebar's Bots row.
 // The iPhone frames every mascot in a 108 box, 10 down from the 140 box's centre, so marks sit centred:
 // viewBox "16 26 108 108" (Mascot.swift). Colours are tokens (--k-forge-*, --k-browse-* in kairos-theme.css);
-// the movement is css/app-marks.css and stops under reduced motion, the moon's SMIL path included.
+// the movement is css/app-marks.css and stops under reduced motion, the moon's orbit included.
 import { createMascot } from './mascot.js';
 
 export const MARK_FRAME = '16 26 108 108';
 const SIZE_OF_FRAME = 108;
 let uid = 0;
-const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // What each app is, in the switcher and on the All tabs tiles.
 export const APPS = {
@@ -45,10 +44,14 @@ export function forgeMarkup(size = 44, { live = true, frame = MARK_FRAME } = {})
 </svg>`;
 }
 
-/** The Browse mark as SVG markup. Not live, or under reduced motion, the moon rests on its path. */
+/** The Browse mark as SVG markup. Not live, or under reduced motion, the moon rests on its path.
+ *  2026-11-29 (David: the Browse logo did not animate): the moon's orbit was a SMIL animateMotion, the only SMIL in the
+ *  marks. SMIL runs on its own clock, and after the sidebar's look or width changed (Night, the 64 px rail) the moon
+ *  stayed at the start of its path while every CSS loop beside it kept going (shell-speed-checks.cjs measures it).
+ *  The orbit is now a CSS motion path (app-marks.css), on the same clock as the globe, and reduced motion is one
+ *  media rule instead of a build-time choice plus a listener. */
 export function browseMarkup(size = 44, { live = true, frame = MARK_FRAME } = {}) {
   const id = 'kmb' + (++uid);
-  const moves = live && !reduced();
   return `<svg class="k-mark-svg k-mark-browse${live ? ' is-live' : ''}" viewBox="${frame}" width="${size}" height="${size}" aria-hidden="true" focusable="false">
   <defs><radialGradient id="${id}g" cx=".38" cy=".32" r=".8"><stop offset="0" style="stop-color:var(--k-browse-hi)"/><stop offset=".55" style="stop-color:var(--k-browse-mid)"/><stop offset="1" style="stop-color:var(--k-browse-lo)"/></radialGradient>
   <clipPath id="${id}c"><circle cx="70" cy="76" r="44"/></clipPath></defs>
@@ -59,7 +62,7 @@ export function browseMarkup(size = 44, { live = true, frame = MARK_FRAME } = {}
     <ellipse class="k-mark-mer m1" cx="70" cy="76" rx="44" ry="44"/><ellipse class="k-mark-mer m2" cx="70" cy="76" rx="44" ry="44"/>
     <path d="M26 76 H114"/><ellipse cx="70" cy="76" rx="44" ry="15" stroke-opacity=".2"/></g>
    <g class="k-mark-gaze" style="fill:var(--k-mark-eye)">${EYES}</g></g>
-  <circle class="k-mark-moon" r="8.5" style="fill:var(--point);stroke:var(--bg)" stroke-width="2.5" cx="${moves ? 0 : 112}" cy="${moves ? 0 : 44}">${moves ? `<animateMotion dur="6s" repeatCount="indefinite" path="${ORBIT}"/>` : ''}</circle>
+  <circle class="k-mark-moon" r="8.5" style="fill:var(--point);stroke:var(--bg)${live ? `;offset-path:path('${ORBIT}')` : ''}" stroke-width="2.5"/>
 </svg>`;
 }
 
@@ -111,11 +114,4 @@ export function appMark(mode, size = 44, { live = true } = {}) {
   if (mode === 'browse') return html(browseMarkup(size, { live }));
   if (mode === 'bots') return html(botsMarkup(size, { live }));
   return kipMark(size, live);
-}
-
-// Reduced motion turns on while a mark is on screen: the moon stops where it is.
-if (typeof matchMedia === 'function') {
-  matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', event => {
-    for (const svg of document.querySelectorAll('svg.k-mark-browse')) { if (event.matches) svg.pauseAnimations?.(); else svg.unpauseAnimations?.(); }
-  });
 }

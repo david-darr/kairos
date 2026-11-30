@@ -1,8 +1,7 @@
 /* The marks of the apps behind the logo (2026-11-17; static/js/appMarks.js, from the desktop redesign mock).
    Forge: a gold Hex whose flame flickers from its base while sparks rise and fade. Browse: a globe whose
    meridians turn, with a gold moon orbiting on a dotted path and eyes that scan. Both blink and breathe
-   like Kip. Colours are tokens (kairos-theme.css). Every loop stops under reduced motion; the moon's SMIL path
-   is not drawn then (appMarks.js). */
+   like Kip. Colours are tokens (kairos-theme.css). Every loop stops under reduced motion, the moon's orbit too. */
 
 .k-mark-svg { display: block; flex: none; overflow: visible; }
 .k-mark-kip { position: relative; }
@@ -45,6 +44,13 @@
 .k-mark-svg.is-live .k-mark-gaze { animation: k-mark-scan 4.2s ease-in-out infinite; }
 @keyframes k-mark-scan { 0%, 12% { transform: translateX(0); } 25%, 42% { transform: translateX(-5px); } 58%, 78% { transform: translateX(5px); } 92%, 100% { transform: translateX(0); } }
 
+/* The moon orbits on the dotted path: a CSS motion path, so it is on the same clock as the meridians. The path itself
+   is written once, in appMarks.js (ORBIT, set inline on a live moon, so it is the very ellipse that is drawn dotted).
+   At rest (a watermark, reduced motion) it sits at --k-moon-rest. */
+.k-mark-moon { --k-moon-rest: translate(112px, 44px); transform-box: view-box; transform-origin: 0 0; transform: var(--k-moon-rest); }
+.k-mark-svg.is-live .k-mark-moon { transform: none; offset-anchor: 0 0; offset-rotate: 0deg; animation: k-mark-orbit 6s linear infinite; }
+@keyframes k-mark-orbit { from { offset-distance: 0%; } to { offset-distance: 100%; } }
+
 /* Bots: the two antenna balls take turns pulsing; the heads breathe out of step. */
 .k-mark-ball { transform-box: fill-box; transform-origin: center; }
 .k-mark-svg.is-live .k-mark-ball { animation: k-mark-ping 2.4s ease-in-out infinite; }
@@ -57,6 +63,7 @@ kairos-mascot[data-still], kairos-mascot[data-still] * { animation: none !import
 
 @media (prefers-reduced-motion: reduce) {
   .k-mark-svg :is(.k-mark-body, .k-mark-eye, .k-mark-flame, .k-mark-spark, .k-mark-mer, .k-mark-gaze, .k-mark-ball) { animation: none !important; }
+  .k-mark-svg.is-live .k-mark-moon { animation: none !important; offset-path: none !important; transform: var(--k-moon-rest); }
   /* Sparks are a movement; at rest they are not drawn. The meridians rest at their drawn widths. */
   .k-mark-spark { display: none; }
 }
