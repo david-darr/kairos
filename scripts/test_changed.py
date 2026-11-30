@@ -45,8 +45,8 @@ if "worktrees" in ROOT.parts:
 
 # Changes to these run every test of their kind: they are how those tests run. (This runner itself is checked
 # with --list on past commits; changing it runs nothing extra.)
-UI_TOOLING = ["scripts/ui-smoke.cjs", "scripts/run-electron-test.cjs", "scripts/electron-exit.cjs", "demo/fixtures.js",
-              "scripts/bots-check-support.cjs"]
+UI_TOOLING = ["scripts/ui-smoke.cjs", "scripts/ui-smoke-parts.cjs", "scripts/run-electron-test.cjs", "scripts/electron-exit.cjs",
+              "demo/fixtures.js", "scripts/bots-check-support.cjs"]
 PY_TOOLING = ["scripts/tab_test_support.py", "scripts/test_data_support.py"]
 
 
@@ -553,7 +553,8 @@ def main():
             plan += [(u, ["ui-smoke", units[u]]) for u in ui if u in units]
             plan += [(s, [s]) for s in other]
             for name, cmd in plan:
-                code, out, secs = electron(cmd)
+                # The full ui-smoke runs its three parts one after another (ui-smoke-parts.cjs, each with its own limit).
+                code, out, secs = electron(cmd, 4500) if cmd == ["ui-smoke"] else electron(cmd)
                 print(f"{'ok  ' if code == 0 else 'FAIL'} {name:44} {secs:6}s", flush=True)
                 if code != 0:
                     failures.append((name, out[-1500:]))

@@ -1,4 +1,4 @@
-// Run: node scripts/run-electron-test.cjs scripts/ui-smoke.cjs
+// Run: node scripts/run-electron-test.cjs scripts/ui-smoke.cjs   (the full run: parts 1, 2 and 3; --part N for one)
 // Isolated renderer checks. All API responses are synthetic, all writes stay
 // in this process, and no request can reach the running JARVIS backend.
 const { scriptSrc } = require('./app-page-policy.cjs');
@@ -19,6 +19,10 @@ const baselineFiles = layoutBefore ? new Map([
   'static/js/views/agents.js', 'static/js/agentChat.js', 'static/js/sessionChat.js',
   'static/js/permissionPrompt.js', 'static/js/routinesPanel.js', 'static/js/agentProfile.js', 'static/css/interface.css',
 ].map(file => [path.join(root, file), fs.readFileSync(path.join(root, '.scratch-layout', 'baseline', file))])) : new Map();
+// 2026-11-30: the full run is three parts, each its own Electron process (scripts/ui-smoke-parts.cjs). --part N runs
+// part N alone; with no --part (Electron started on this file directly) all three run in this one process.
+const part = require('./ui-smoke-parts.cjs').partOf(process.argv);
+const inPart = n => !part || part === n;
 const updateDocImages = process.argv.includes("--update-doc-images");
 const updateChatImage = process.argv.includes("--update-chat-image");
 let unavailable = false;
@@ -296,7 +300,8 @@ app.whenReady().then(async () => {
   // scripts/test_changed.py to pick the checks a change touches. The app serves .js and .css uncached
   // (core/middleware.py), so every load is a request here, page reloads and dynamic imports included.
   const coverageFile = process.argv.find(arg => arg.startsWith('--record-coverage='))?.slice('--record-coverage='.length);
-  const covered = new Set();
+  // A split full run's later parts add to the file the earlier parts wrote.
+  const covered = new Set(part > 1 && coverageFile && fs.existsSync(coverageFile) ? JSON.parse(fs.readFileSync(coverageFile, 'utf8')) : []);
   const cover = url => {
     if (!coverageFile) return;
     const file = decodeURIComponent(new URL(url).pathname).replace(/^\//, '');
@@ -775,6 +780,17 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['g2 chat'], errors }, null, 2));
       return;
     }
+    // The full run, in three parts (2026-11-30, scripts/ui-smoke-parts.cjs). The blocks below are not indented, to keep
+    // merges with other work on this file clean; each ends at its "End of part" line. scripts/test_smoke_parts.cjs checks
+    // every check module is in exactly one part. Each part ends with partDone: no renderer errors, and its result.json.
+    const checksDone = [];
+    const partDone = (n, checks) => {
+      assert.deepEqual(errors, [], `Part ${n} renderer errors`);
+      checksDone.push(...checks);
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, part: part || 'all', checks: checksDone, docImagesUpdated: updateDocImages, errors, writes }, null, 2));
+      if (part) console.log(`Part ${n} of the full run: no renderer errors.`);
+    };
+    if (inPart(1)) {  // ==== Part 1 of the full run: chat references and popups, Home cards, appearance, artifacts, Settings, Forge, sidebar, every tab, conversation, layout
     await require('./chat-reference-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes });
     if (process.argv.includes('--chat-references-only')) {
       assert.deepEqual(errors, []);
@@ -2759,6 +2775,19 @@ app.whenReady().then(async () => {
     await navigate("chat");
     assert.ok(await js("document.querySelector('#chat-main').classList.contains('is-empty')"));
     assert.equal(await js("document.querySelector('#brand .instance-badge')"), null, "the real app shows no instance badge");
+    // Explicit opt-in only: these are actual renderer captures with synthetic
+    // data. Neither the live backend nor personal screenshots are a source. Every one of them is taken in part 1.
+    if (updateChatImage && !updateDocImages) fs.copyFileSync(path.join(output, 'desktop-conversation.png'), path.join(root, 'docs', 'img', 'chat.png'));
+    if (updateDocImages) {
+      const mapping = { home: "desktop-home", chat: "desktop-conversation", "chat-new": "desktop-chat-minimal", tasks: "desktop-tasks", vault: "desktop-vault", calendar: "desktop-calendar", notes: "desktop-notes", settings: "desktop-settings", library: "desktop-library", "sidebar-collapsed": "desktop-sidebar-collapsed" };
+      for (const [name, source] of Object.entries(mapping)) fs.copyFileSync(path.join(output, source + ".png"), path.join(root, "docs", "img", name + ".png"));
+    }
+    // Part 2 checks the outside requests from its own start (at the website); this covers part 1's.
+    assert.deepEqual([...new Set(outside.filter(u => !u.startsWith("https://api.github.com/repos/david-darr/kairos/releases/latest")))], [], "No outside requests but GitHub's release data (part 1)");
+    partDone(1, ["artifact split/resize/persistence, maximize/Escape, retained tabs/renderers and overlays", "10 tabs desktop/mobile", "52px icon rail layout and animation", "sidebar persistence, keyboard, tooltips, mobile override", "vault search/read", "Settings and usable mobile forms", "Home chat link and model menu", "beam/core reduced motion", "centered new-chat composer", "independent history persistence, draft retention and mobile focus", "new-chat landing does not write data", "mocked note completion", "delayed navigation", "Agents roster, status, inbox, tabs and upkeep Undo"]);
+    }  // ==== End of part 1
+
+    if (inPart(2)) {  // ==== Part 2 of the full run: empty and dev states, builders, agent mentions, website and demo, Agents, Design and Makes, phone, app shell, Browse, shell speed
     demoState.empty = true;
     // The empty pass plays a development copy: its name on every page.
     await win.loadURL(base);
@@ -2907,13 +2936,6 @@ app.whenReady().then(async () => {
     await waitFor("document.querySelector('[data-card=usage] .nc-note')?.textContent === 'Could not load model usage.'");
     await capture("desktop-status-unavailable");
     assert.deepEqual(errors, [], "Renderer errors");
-    // Explicit opt-in only: these are actual renderer captures with synthetic
-    // data. Neither the live backend nor personal screenshots are a source.
-    if (updateChatImage && !updateDocImages) fs.copyFileSync(path.join(output, 'desktop-conversation.png'), path.join(root, 'docs', 'img', 'chat.png'));
-    if (updateDocImages) {
-      const mapping = { home: "desktop-home", chat: "desktop-conversation", "chat-new": "desktop-chat-minimal", tasks: "desktop-tasks", vault: "desktop-vault", calendar: "desktop-calendar", notes: "desktop-notes", settings: "desktop-settings", library: "desktop-library", "sidebar-collapsed": "desktop-sidebar-collapsed" };
-      for (const [name, source] of Object.entries(mapping)) fs.copyFileSync(path.join(output, source + ".png"), path.join(root, "docs", "img", name + ".png"));
-    }
     for (const [label, width, height] of [["desktop",1440,900],["mobile",390,844]]) {
       win.setContentSize(width, height);
       await win.loadURL(base + "/docs/");
@@ -3118,6 +3140,12 @@ app.whenReady().then(async () => {
     await win.loadURL(base);
     await waitFor("!!document.querySelector('.nc-cards')");
     await require('./shell-speed-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, output, base, fs });
+    // The main checks' summary (parts 1 and 2), printed once where the one-process run printed it, before its Bots checks moved to part 3.
+    console.log("PASS: app desktop/mobile and icon rail, Forge sessions/composer/review, persistence/keyboard/tooltips, reduced motion, vault/chat/Settings, empty/error states, website layouts/links/images/previews.");
+    partDone(2, ["10 empty views and unavailable status", "website desktop/mobile layouts, anchors, images, five preview states, live halftone and fallback, release-driven downloads, phone menu, FAQ, 404 and reduced motion", "site demo from disk", "Agents profile and draft retention", "Agent birth and turns: 12 cases", "Agent appearance and reduced motion", `UI-3 conversation layout: ${agentLayout.checks} assertions`]);
+    }  // ==== End of part 2
+
+    if (inPart(3)) {  // ==== Part 3 of the full run: every Bots check
     // Every Bots check (scripts/bots-*-checks.cjs), each from a fresh page and the plain demo, leaving it as it found it.
     for (const file of botsChecks) {
       win.setContentSize(1440, 900);
@@ -3127,10 +3155,9 @@ app.whenReady().then(async () => {
       finally { delete demoState.botsLive; delete demoState.botsCore; }
       console.log('PASS: ' + file);
     }
-    assert.deepEqual(errors, [], 'Agents birth and turn renderer errors');
-    console.log("PASS: app desktop/mobile and icon rail, Forge sessions/composer/review, persistence/keyboard/tooltips, reduced motion, vault/chat/Settings, empty/error states, website layouts/links/images/previews.");
+    partDone(3, botsChecks);
+    }  // ==== End of part 3
     console.log("Screenshots: " + output);
-    fs.writeFileSync(path.join(output, "result.json"), JSON.stringify({ passed: true, checks: ["artifact split/resize/persistence, maximize/Escape, retained tabs/renderers and overlays", "10 tabs desktop/mobile", "52px icon rail layout and animation", "sidebar persistence, keyboard, tooltips, mobile override", "vault search/read", "Settings and usable mobile forms", "Home chat link and model menu", "beam/core reduced motion", "centered new-chat composer", "independent history persistence, draft retention and mobile focus", "new-chat landing does not write data", "mocked note completion", "delayed navigation", "10 empty views and unavailable status", "website desktop/mobile layouts, anchors, images, five preview states, live halftone and fallback, release-driven downloads, phone menu, FAQ, 404 and reduced motion", "site demo from disk", "Agents profile and draft retention", "Agents roster, status, inbox, tabs and upkeep Undo", "Agent birth and turns: 12 cases", "Agent appearance and reduced motion", `UI-3 conversation layout: ${agentLayout.checks} assertions`], docImagesUpdated: updateDocImages, errors, writes }, null, 2));
   } catch (error) {
     await capture("failure").catch(() => {});
     fs.writeFileSync(path.join(output, "result.json"), JSON.stringify({ passed: false, failure: error.stack, actual: error.actual, expected: error.expected, errors }, null, 2));
