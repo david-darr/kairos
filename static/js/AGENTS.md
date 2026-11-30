@@ -24,6 +24,9 @@ per tab (`views/chat.js`, `views/settings.js`, `views/tool-store.js` and so on).
   view drawn above the HTML, so anything shown over it must hide it.
 - `vendor/`: third-party bundles, built by `scripts/build-chat-vendor.cjs` and
   `scripts/build-forge-vendor.cjs`. Do not edit by hand.
+- The Makes pane: `makesPane.js` (the header), `makesViewer.js` (an app, document, diagram or code) and
+  `makesBridge.js` (an app's only door out of its sandboxed frame). The libraries an app may load live in
+  `static/vendor/makes/`, built by `scripts/build-makes-vendor.cjs`.
 
 ## Rules
 

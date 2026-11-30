@@ -7,7 +7,7 @@ import { openBrowser, closeBrowser, isBrowserOpen } from './browserPane.js';
 const ICON_GLOBE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
 
 export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTasks, getComputer, openComputer, menu }) {
-  let session = null, designs = 0, disposed = false, revision = 0;
+  let session = null, designs = 0, makes = 0, disposed = false, revision = 0;
   const toolbar = el('div', { class: 'chat-pane-toolbar', role: 'group', 'aria-label': 'Side panes' });
   const buttons = {};
   // The browser pane is the side browser (browserPane.js), tracked there. Makes (designs and files in one pane) is the stack's 'documents' pane.
@@ -42,38 +42,44 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
     for (const [kind, button] of Object.entries(buttons)) button.setAttribute('aria-pressed', String(isOpen(kind)));
     // The Makes button says there is something in it: this chat has a design, or a make is open.
     const open = Number(document.querySelector('.makes-pane')?.dataset.count || 0);
-    buttons.makes.classList.toggle('has-makes', designs > 0 || open > 0);
-    buttons.makes.title = open ? `Makes (${open} open)` : designs ? `Makes (${designs} design${designs === 1 ? '' : 's'} in this chat)` : 'Makes';
+    buttons.makes.classList.toggle('has-makes', designs > 0 || makes > 0 || open > 0);
+    const made = designs + makes;
+    buttons.makes.title = open ? `Makes (${open} open)` : made ? `Makes (${made} in this chat)` : 'Makes';
     buttons.background.classList.toggle('has-running', bg.count > 0);
     buttons.background.setAttribute('aria-label', `Background tasks${bg.count ? `, ${bg.count} running` : ''}`);
     newWindow.hidden = menuItem.hidden = !window.jarvis?.openChatWindow || !getSessionId() || matchMedia('(max-width: 768px)').matches;
   }
-  // Event-driven (2026-11-25): a chat's designs are read when the chat changes and when a design in it changes, not every second.
+  // Event-driven (2026-11-25): a chat's designs (and, since Makes unit B, its apps, documents, diagrams and code) are read when the
+  // chat changes and when one of them changes, not every second.
   async function refresh(force = false) {
     const sid = getSessionId();
     if (sid !== session || force) {
       const changed = sid !== session; session = sid; const request = ++revision;
-      if (changed) designs = 0;
+      if (changed) designs = makes = 0;
       if (sid) {
-        const found = await api(`/api/designs?chat=${encodeURIComponent(sid)}`).catch(() => []);
+        const [found, made] = await Promise.all([api(`/api/designs?chat=${encodeURIComponent(sid)}`).catch(() => []),
+          api(`/api/makes?chat=${encodeURIComponent(sid)}`).catch(() => [])]);
         if (disposed || request !== revision || getSessionId() !== sid) return;
         designs = Array.isArray(found) ? found.length : 0;
+        makes = Array.isArray(made) ? made.length : 0;
       }
     }
     if (!disposed) paint();
   }
   const changedDesign = event => {
     const sid = event.detail?.sessionId;
-    if (event.type === 'kairos:design-changed' && sid && sid !== getSessionId()) return;
+    if ((event.type === 'kairos:design-changed' || event.type === 'kairos:make-changed') && sid && sid !== getSessionId()) return;
     refresh(true);
   };
   document.addEventListener('kairos:design-changed', changedDesign);
+  document.addEventListener('kairos:make-changed', changedDesign);
   document.addEventListener('kairos:chat-session', changedDesign);
   document.addEventListener('kairos:live-snapshot', changedDesign);  // a dropped design packet is made up for by the next snapshot
   for (const event of ['kairos:chat-panes', 'kairos:background-ui', 'kairos:makes-changed']) document.addEventListener(event, paint);
   refresh();
   return () => { disposed = true; revision++; toolbar.remove(); newWindow.remove(); menuItem.remove();
     document.removeEventListener('kairos:design-changed', changedDesign);
+    document.removeEventListener('kairos:make-changed', changedDesign);
     document.removeEventListener('kairos:chat-session', changedDesign);
     document.removeEventListener('kairos:live-snapshot', changedDesign);
     for (const event of ['kairos:chat-panes', 'kairos:background-ui', 'kairos:makes-changed']) document.removeEventListener(event, paint);

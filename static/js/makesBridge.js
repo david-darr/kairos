@@ -1,0 +1,98 @@
+// The host bridge between an app a chat made (a "make", in a sandboxed frame) and Kairos (Makes unit B, 2026-11-29).
+// Spec: design-flow-spec section 5. JSON-RPC 2.0 over postMessage, like the Bots app bridge (botsAppBridge.js), whose
+// limits and checks it reuses. The page lives in an iframe with sandbox="allow-scripts allow-forms" (never with
+// allow-same-origin), served by routes/make_routes.py under core/chat_makes.py's policy: no cookies, no storage, no
+// network, no popups, no window.jarvis. This file is the only door, and it opens on very little:
+//
+//   page -> host:  ui/ready, ui/error {kind, message, where}, ui/message {text}, ui/open-link {url}
+//   host -> page:  ui/theme {vars}
+//
+// ui/error feeds the pane's "Try fixing"; ui/message puts a line in the composer (the person sends it, or not: an app
+// never calls the model, decision D5); ui/open-link offers a link that opens only after a click in Kairos.
+// Pure parts load in plain Node; the DOM is touched only by createMakesBridge.
+import { makeLimiter, httpLink, messageBytes, BRIDGE_LIMITS } from './botsAppBridge.js';
+
+export const SANDBOX = 'allow-scripts allow-forms';
+export const MAKES_LIMITS = { errors: [{ count: 20, ms: 60_000 }], errorChars: 1000, whereChars: 300 };
+
+// The script the page runs first: window.kairos {send, open, theme} and the error reporter. The text between the markers
+// is the only copy: core/chat_makes.py reads it from this file to build the page the frame route serves.
+export const SHIM_TEMPLATE = String.raw`/*SHIM-START*/(function(){var C=__CHANNEL__,n=0,sent=0;
+function post(method,params,notify){var m={jsonrpc:'2.0',method:method,params:params,channel:C};if(!notify)m.id=++n;try{parent.postMessage(m,'*');}catch(e){}}
+function report(kind,message,where){if(sent>=10)return;sent++;post('ui/error',{kind:kind,message:String(message||'Unknown error').slice(0,1000),where:String(where||'').slice(0,300)},true);}
+function place(e){var f=String(e.filename||'');f=f.indexOf('/api/makes/')>=0?'':f.replace(/^.*\//,'');return (f?f+' ':'')+(e.lineno?'line '+e.lineno:'')+(e.colno?':'+e.colno:'');}
+window.addEventListener('error',function(e){var t=e.target;if(t&&t!==window&&t.tagName){report('load','Could not load '+(t.src||t.href||t.tagName.toLowerCase()),'');return;}report('error',e.message||(e.error&&e.error.message),place(e));},true);
+window.addEventListener('unhandledrejection',function(e){var r=e.reason;report('promise','Unhandled promise rejection: '+(r&&r.message?r.message:String(r)),'');});
+document.addEventListener('securitypolicyviolation',function(e){report('blocked','The app sandbox blocked '+e.effectiveDirective+(e.blockedURI?' '+e.blockedURI:''),'');});
+var api={send:function(t){post('ui/message',{text:String(t)});},open:function(u){post('ui/open-link',{url:String(u)});},theme:{}};
+try{Object.defineProperty(window,'kairos',{value:api,configurable:false,writable:false});}catch(e){window.kairos=api;}
+window.addEventListener('message',function(e){if(e.source!==parent)return;var d=e.data||{};
+if(d.method==='ui/theme'&&d.params){api.theme=d.params;var s=document.documentElement.style;for(var k in d.params){if(k.indexOf('--k-')===0)s.setProperty(k,d.params[k]);}if(d.params.scheme)s.colorScheme=d.params.scheme;}});
+if(document.readyState==='complete')post('ui/ready',{},true);else window.addEventListener('load',function(){post('ui/ready',{},true);});
+})();/*SHIM-END*/`;
+export function pageShim(channel) {
+  return SHIM_TEMPLATE.replace('/*SHIM-START*/', '').replace('/*SHIM-END*/', '').replace('__CHANNEL__', JSON.stringify(String(channel).replace(/[^A-Za-z0-9_-]/g, '')));
+}
+
+// Where the sandboxed frame loads an app's page from (routes/make_routes.py frame).
+export function frameUrl(makeId, version, channel) {
+  return `/api/makes/${encodeURIComponent(makeId)}/frame?v=${encodeURIComponent(version)}&channel=${encodeURIComponent(channel)}`;
+}
+export const newChannel = () => `m${Math.random().toString(36).slice(2, 12)}`;
+
+// An error as the page reported it, cut to plain bounded text: it is the app's, so it is data, never markup.
+export function cleanError(params) {
+  const kind = ['error', 'promise', 'load', 'blocked'].includes(params?.kind) ? params.kind : 'error';
+  const message = String(params?.message ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ').trim().slice(0, MAKES_LIMITS.errorChars) || 'Unknown error';
+  const where = String(params?.where ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, MAKES_LIMITS.whereChars);
+  return { kind, message, where };
+}
+
+// Host side. `getWindow()` returns the frame's contentWindow; only messages whose source is that window, on this
+// channel, are heard. Returns {handle(event), post(method, params), destroy()}.
+export function createMakesBridge({ getWindow, channel, clock, onReady, onError, onMessage, onOpen } = {}) {
+  const limits = { message: makeLimiter(BRIDGE_LIMITS.message, clock), openLink: makeLimiter(BRIDGE_LIMITS.openLink, clock),
+    rpc: makeLimiter(BRIDGE_LIMITS.rpc, clock), errors: makeLimiter(MAKES_LIMITS.errors, clock) };
+  let alive = true;
+  const reply = (id, payload) => { if (id === undefined || !alive) return; try { getWindow()?.postMessage({ jsonrpc: '2.0', id, ...payload }, '*'); } catch { /* the frame is gone */ } };
+  const refuse = (id, code, message) => reply(id, { error: { code, message } });
+  async function handle(event) {
+    if (!alive) return false;
+    const win = getWindow?.();
+    if (!win || event.source !== win) return false;
+    const data = event.data;
+    if (!data || typeof data !== 'object' || data.jsonrpc !== '2.0' || typeof data.method !== 'string') return false;
+    if (channel && data.channel !== channel) return false;
+    if (messageBytes(data) > BRIDGE_LIMITS.maxBytes) { refuse(data.id, -32600, 'That message is too large.'); return true; }
+    const params = data.params && typeof data.params === 'object' ? data.params : {};
+    const id = data.id;
+    try {
+      switch (data.method) {
+        case 'ui/ready': onReady?.(); break;
+        case 'ui/error': if (limits.errors.allow()) onError?.(cleanError(params)); break;
+        case 'ui/message':
+          if (typeof params.text !== 'string' || !params.text.trim()) return refuse(id, -32602, 'There is nothing to send.'), true;
+          if (!limits.rpc.allow() || !limits.message.allow()) return refuse(id, -32000, 'That app is sending too fast.'), true;
+          onMessage?.(params.text.replace(/\u0000/g, '').slice(0, 4000));
+          reply(id, { result: { ok: true, drafted: true } });
+          break;
+        case 'ui/open-link': {
+          const href = httpLink(params.url);
+          if (!href) return refuse(id, -32602, 'Only http and https links can be opened.'), true;
+          if (!limits.openLink.allow()) return refuse(id, -32000, 'That app is opening links too fast.'), true;
+          onOpen?.(href);
+          reply(id, { result: { ok: true, pending: true } });
+          break;
+        }
+        default: refuse(id, -32601, 'That call is not supported.');
+      }
+    } catch (error) { refuse(id, -32000, String(error?.message || 'That did not go through.').slice(0, 200)); }
+    return true;
+  }
+  return {
+    handle,
+    post(method, params) { if (alive) try { getWindow()?.postMessage({ jsonrpc: '2.0', method, params }, '*'); } catch { /* gone */ } },
+    destroy() { alive = false; },
+    limits,
+  };
+}

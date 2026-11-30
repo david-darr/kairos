@@ -393,6 +393,7 @@ app.include_router(content_trash_routes.router)
 app.include_router(design_routes.router)
 app.include_router(design_routes.systems_router)
 app.include_router(design_routes.render_router)
+from routes import make_routes; app.include_router(make_routes.router)  # Makes: a chat's apps, documents, diagrams and code (unit B)
 from routes import library_routes; app.include_router(library_routes.router)  # shared library (Multi-Account phase 5)
 from routes import content_studio_routes; app.include_router(content_studio_routes.router)  # Content Studio team: scoring record, pipeline, approvals
 app.include_router(content_studio_routes.worker_router)  # the desktop app's page-read worker (per-launch render token)

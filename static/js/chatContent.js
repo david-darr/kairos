@@ -9,12 +9,14 @@ import { mountDesignModelPicker } from './designModelPicker.js';
 import { renderArtifact, loadingSkeleton, renderSource } from './artifactViewer.js';
 import { mountArtifactReview } from './artifactReview.js';
 import { mountForeignReview } from './artifactForeignReview.js';
-import { reviewsChanged } from './artifactReview.js';
+import { reviewsChanged, reviewComposer } from './artifactReview.js';
+import { mountMake, MAKE_URL, MAKE_BADGES } from './makesViewer.js';
+import { mobileOn } from './mobileShared.js';
 import { inlineMedia, fileCard, arrangeMedia, addSourceCards } from './mediaInline.js';
 import { mediaKind, isInlineMedia, contentURL } from './mediaItems.js';
 
 const GENERATED = /^\/generated-(?:images|files)\/[^/?#]+$/;
-const ARTIFACT_URL = /^(?:\/generated-(?:images|files)\/[^/?#]+|\/chat-files\/[a-f0-9]{24}|\/designs\/[a-f0-9]{12})$/;
+const ARTIFACT_URL = /^(?:\/generated-(?:images|files)\/[^/?#]+|\/chat-files\/[a-f0-9]{24}|\/designs\/[a-f0-9]{12}|\/makes\/[a-f0-9]{12})$/;
 // A design opens as a Design tab in this pane (designCanvas.js).
 const DESIGN_URL = /^\/designs\/([a-f0-9]{12})$/;
 const VIDEO_URL = /^\/videos\/([a-f0-9]{12})$/;
@@ -136,6 +138,20 @@ export function renderMessageBody(body, text, sessionId, rich = true, { live = f
       ]);
       api(`/api/designs/${designId}`).then(d => { detail.textContent = `${d.title} · ${d.boards ? Object.keys(d.boards).length : 0} boards · Open`; }).catch(() => { detail.textContent = 'Design · no longer available'; });
       node.replaceWith(card);
+    } else if (node.tagName === 'A' && MAKE_URL.test(url) && sessionId) {
+      // A make (an app, document, diagram or code, core/chat_makes.py) opens in the Makes pane beside the chat.
+      const title = (label || 'Make').replace(/^Make:\s*/, '');
+      const icon = el('span', { class: 'artifact-icon', text: 'MAKE' });
+      const detail = el('span', { text: 'Open beside the chat' });
+      const card = el('button', { type: 'button', class: 'artifact-card make-card-link', 'aria-label': `Open ${title}`, onclick: () => openArtifact(sessionId, url, title, card) }, [
+        icon, el('span', { class: 'artifact-info' }, [el('strong', { text: title }), detail]),
+        el('span', { class: 'artifact-arrow', text: '↗', 'aria-hidden': 'true' }),
+      ]);
+      api(`/api/makes/${url.match(MAKE_URL)[1]}`).then(m => {
+        icon.textContent = (MAKE_BADGES[m.type] || 'Make').slice(0, 4).toUpperCase();
+        detail.textContent = `${MAKE_BADGES[m.type] || 'Make'} · v${m.latest} · Open beside the chat`;
+      }).catch(() => { detail.textContent = 'No longer available'; });
+      node.replaceWith(card);
     } else if (node.tagName === 'IMG' && remoteImage && /^https?:\/\//i.test(url)) {
       node.replaceWith(remoteImage(url, label || ''));
     } else if (node.tagName === 'IMG') {
@@ -186,6 +202,8 @@ const titleFor = id => context.sessions.find(session => session.id === id)?.titl
 const goToChat = id => import('./views/chat.js').then(module => module.openSessionById(id));
 const changedMakes = () => document.dispatchEvent(new CustomEvent('kairos:makes-changed'));
 const isDesign = tab => DESIGN_URL.test(tab.url);
+// A make: an app, document, diagram or code with stored versions (Makes unit B, 2026-11-29; makesViewer.js draws it).
+const isMake = tab => MAKE_URL.test(tab.url);
 
 // Saved state, version 2: the same shape as before plus `v` and `open` (was the pane showing when the app closed). Older saves have neither;
 // they are read as they were and the pane shows, as it always did.
@@ -290,6 +308,7 @@ export async function mountArtifactPane(host) {
         await Promise.all(current.tabs.slice().map(async tab => {
           try {
             if (isDesign(tab)) await api(`/api/designs/${tab.url.match(DESIGN_URL)[1]}`);
+            else if (isMake(tab)) await api(`/api/makes/${tab.url.match(MAKE_URL)[1]}`);
             else await api(`/api/chat/artifacts?${new URLSearchParams({ session_id: tab.sessionId, url: tab.url })}`);
             if (current.tabs.includes(tab)) tab.foreignReview.resume();
           }
@@ -341,11 +360,13 @@ async function openMakesPicker(anchor) {
   const enc = encodeURIComponent;
   const results = await Promise.allSettled([origin ? api(`/api/chat/files?session_id=${enc(origin)}`) : Promise.resolve([]),
     api('/api/chat/files/library'), origin ? api(`/api/designs?chat=${enc(origin)}`) : Promise.resolve([]),
-    origin ? api(`/api/sessions/${enc(origin)}`) : Promise.resolve(null)]);
+    origin ? api(`/api/sessions/${enc(origin)}`) : Promise.resolve(null),
+    origin ? api(`/api/makes?chat=${enc(origin)}`) : Promise.resolve([])]);
   if (!menu.isConnected) return;
   menu.querySelector('.custom-select-heading')?.remove();
   const value = index => results[index].status === 'fulfilled' ? results[index].value : [];
   const local = value(0), groups = value(1), designs = Array.isArray(value(2)) ? value(2) : [];
+  const makes = Array.isArray(value(4)) ? value(4) : [];
   // A generated file's own time is its chat's last update, so "newest" is when the reply that linked it was written.
   const linkedAt = new Map();
   for (const message of value(3)?.messages || []) {
@@ -373,6 +394,8 @@ async function openMakesPicker(anchor) {
     const mine = [];
     designs.forEach((design, seq) => mine.push({ sessionId: origin, url: `/designs/${design.id}`, name: design.title || 'Design', badge: 'Design',
       hint: `${typeof design.boards === 'number' ? design.boards : Object.keys(design.boards || {}).length} boards`, time: design.updated || design.created || 0, seq }));
+    makes.forEach((make, seq) => mine.push({ sessionId: origin, url: `/makes/${make.id}`, name: make.title || 'Make', badge: MAKE_BADGES[make.type] || 'Make',
+      hint: `v${make.latest}`, time: make.updated || make.created || 0, seq: 500 + seq }));
     local.filter(file => file.exists).forEach((file, seq) => mine.push({ sessionId: origin, url: file.url, name: file.name, badge: badgeOf(file.name), hint: '', time: linkedAt.get(file.url) ?? file.created_at ?? 0, seq: 1000 + seq }));
     for (const tab of current.tabs) if (tab.sessionId === origin && !mine.some(entry => entry.url === tab.url)) {
       mine.push({ sessionId: origin, url: tab.url, name: tab.name, badge: tab.badge.textContent, hint: '', time: tab.openedAt, seq: 5000 });
@@ -434,7 +457,7 @@ function syncControls(current) {
   if (!tab) return;
   const design = isDesign(tab);
   controls.setView(design ? (tab.design ? (tab.code ? 'code' : 'preview') : null) : tab.content.views?.mode || null);
-  controls.setVersion(design ? designVersion(tab) : fileVersion(tab));
+  controls.setVersion(design ? designVersion(tab) : isMake(tab) ? tab.make?.version() || null : fileVersion(tab));
   controls.setCopy(design ? !!tab.design : !!tab.content.copyText);
   controls.setDownload(design ? (tab.design ? 'export' : null) : tab.download || null);
 }
@@ -448,8 +471,53 @@ function restoreScroll(tab) {
 }
 
 function ensureRendered(tab) {
-  if (!tab.ready) tab.ready = isDesign(tab) ? renderDesignTab(tab) : renderFile(tab);
+  if (!tab.ready) tab.ready = isDesign(tab) ? renderDesignTab(tab) : isMake(tab) ? renderMakeTab(tab) : renderFile(tab);
   return tab.ready;
+}
+
+// A make: its versions are stored (core/chat_makes.py), so the stepper walks them; an app runs in its sandboxed frame.
+function renderMakeTab(tab) {
+  const make = mountMake(tab, {
+    onChange: () => { if (viewer?.active === tab) syncControls(viewer); },
+    onGone: error => tab.onError?.(error),
+    fixError: report => fixMakeError(tab, report),
+    draft: (line, meta) => draftFromMake(tab, line, meta),
+  });
+  return make.ready;
+}
+
+// "Try fixing": the app's error goes to its chat as a make_error reference. The server re-reads the make and fences the
+// error text (it came from the app's page) before the model sees it (core/chat_makes.py resolve_reference). Beside its own
+// chat it goes through the composer, so it shows like any message; a draft the person was typing is never sent with it.
+async function fixMakeError(tab, { make, version, error }) {
+  const reference = { kind: 'make_error', make_id: make.id, version, error: error.slice(0, 4000), label: `${make.title} v${version}` };
+  const composer = reviewComposer();
+  if (composer && composer.sessionId() === tab.sessionId && context.sessionId === tab.sessionId) {
+    if (!composer.add(reference)) return false;
+    const input = document.getElementById('chat-input');
+    if (input && input.value.trim()) {
+      toast('The error is in your message. Press Send when it is ready.');
+      return true;
+    }
+    if (input) { input.value = 'This app hit an error. Please fix it.'; input.dispatchEvent(new Event('input', { bubbles: true })); }
+    document.getElementById('chat-send')?.click();
+    return true;
+  }
+  const { startTurn, getInFlight } = await import('./chatStream.js');
+  if (getInFlight(tab.sessionId)?.status === 'processing') { toast('That chat is still replying. Try again when it is done.'); return false; }
+  try { startTurn(tab.sessionId, titleFor(tab.sessionId), 'This app hit an error. Please fix it.', [], [reference]); }
+  catch (problem) { toast(problem.message, 'error'); return false; }
+  toast(`Sent to ${titleFor(tab.sessionId)}.`, 'success');
+  return true;
+}
+
+// A line an app sends (window.kairos.send) goes into the composer of its chat, never straight to the model (decision D5).
+function draftFromMake(tab, line, meta) {
+  const input = document.getElementById('chat-input');
+  const text = `From the app "${meta?.title || 'App'}": ${line}`;
+  if (!input || context.sessionId !== tab.sessionId) { toast(text.slice(0, 160)); return; }
+  input.value = input.value.trim() ? `${input.value}\n${text}` : text;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 // Library moves the shared canvas into its own page when it opens the same design, and hands it back parked with its callbacks cleared.
@@ -615,6 +683,7 @@ function fileVersion(tab) {
 }
 async function stepVersion(current, tab, delta) {
   if (isDesign(tab)) { await stepDesign(tab, delta); return; }
+  if (isMake(tab)) { await tab.make?.step(delta); syncControls(current); return; }
   const versions = tab.versions || [];
   const target = versions[Math.max(0, versions.indexOf(tab.url)) + delta];
   if (target) await switchArtifactVersion(current, tab, target);
@@ -654,6 +723,21 @@ installDesignAutoOpen({
     viewer.empty.querySelector('p').textContent = EMPTY_TEXT;
     if (!viewer.tabs.length) hideArtifact();
   },
+});
+
+// A make opens as soon as it exists, like a design (Makes unit B): the first make_changed for a make of the chat on screen opens it
+// in the pane without taking focus from the composer; later versions redraw it in place (it follows the latest when you were on it).
+// A make you closed is not opened again this visit. A phone keeps the conversation full screen; the card opens the make there.
+const openedMakes = new Set();
+document.addEventListener('kairos:make-changed', event => {
+  const packet = event.detail || {};
+  if (!packet.makeId || !/^[a-f0-9]{12}$/.test(packet.makeId)) return;
+  const url = `/makes/${packet.makeId}`;
+  for (const tab of viewer?.tabs || []) if (tab.url === url) tab.make?.refresh(packet).catch(() => {});
+  if (!packet.sessionId || packet.sessionId !== context.sessionId || !document.querySelector('.chat-layout') || mobileOn()) return;
+  if (openedMakes.has(packet.makeId) || viewer?.tabs.some(tab => tab.url === url)) { openedMakes.add(packet.makeId); return; }
+  openedMakes.add(packet.makeId);
+  openArtifact(packet.sessionId, url, packet.title || 'Make', null, { quiet: true }).catch(() => {});
 });
 
 function closeTab(current, tab) {
@@ -744,7 +828,7 @@ function refreshArtifactVersions(current) {
     }
   }
   for (const tab of current.tabs) {
-    if (isDesign(tab)) continue;
+    if (isDesign(tab) || isMake(tab)) continue;
     const source = tab.sessionId === context.sessionId && messages?.dataset.sessionId === tab.sessionId ? urls : current.transcripts.get(tab.sessionId) || [];
     const name = tab.url.startsWith('/chat-files/') ? tab.content.artifact?.filename || tab.name : originalArtifactName(tab.url);
     const versions = source.filter(url => originalArtifactName(url) === name);
@@ -813,7 +897,7 @@ export async function openArtifact(sessionId, url, name, opener, { background = 
   await tab.ready;
 }
 
-const badgeFor = (name, url) => DESIGN_URL.test(url) ? 'Design' : (name.includes('.') ? name.split('.').pop() : 'file').slice(0, 5).toUpperCase();
+const badgeFor = (name, url) => DESIGN_URL.test(url) ? 'Design' : MAKE_URL.test(url) ? 'Make' : (name.includes('.') ? name.split('.').pop() : 'file').slice(0, 5).toUpperCase();
 
 function addTab(current, sessionId, url, name, saved = {}) {
   const comments = (Array.isArray(saved.comments) ? saved.comments : []).slice(0, 10).filter(item =>
@@ -829,9 +913,10 @@ function addTab(current, sessionId, url, name, saved = {}) {
     status: interrupted ? 'Not sent: the app closed before these could send. Press Send.' : '' };
   if (GENERATED.test(url)) name = name.replace(/^[a-f0-9]{12}_/, '');
   else if (DESIGN_URL.test(url)) name = name.replace(/^Design: /, '');
+  else if (MAKE_URL.test(url)) name = name.replace(/^Make: /, '');
   const id = `artifact-tab-${++nextTabId}`;
   const controller = new AbortController();
-  const detail = el('span', { class: 'artifact-detail', text: DESIGN_URL.test(url) ? 'Design' : 'Document preview' });
+  const detail = el('span', { class: 'artifact-detail', text: DESIGN_URL.test(url) ? 'Design' : MAKE_URL.test(url) ? 'Make' : 'Document preview' });
   const content = el('div', { class: 'artifact-preview', 'aria-live': 'polite' });
   loadingSkeleton(content);
   // A hidden or parked make loses its scroll offset (display: none), so keep
@@ -863,7 +948,8 @@ function addTab(current, sessionId, url, name, saved = {}) {
       fetchOriginVersions(current, sessionId, true);
     },
   }, saved);
-  tab.review = DESIGN_URL.test(url) ? null : mountArtifactReview(tab);
+  // Picking lines to comment on is for files; a make is changed by asking in the chat (or Try fixing).
+  tab.review = DESIGN_URL.test(url) || MAKE_URL.test(url) ? null : mountArtifactReview(tab);
   // The renderer says when its views (Preview/Code) or Copy change; the header follows.
   container.addEventListener('artifact-views', () => { if (current.active === tab) syncControls(current); });
   container.addEventListener('artifact-root', () => { if (current.active === tab) syncControls(current); });

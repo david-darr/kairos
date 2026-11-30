@@ -1039,6 +1039,8 @@
     if (url.pathname === '/api/addons') return state.a13Addons ?? [];
     // The Design canvas: no designs in the demo (its boards are live frames from the backend).
     if (url.pathname === '/api/designs') return [];
+    // A chat's makes (apps, documents, diagrams, code): none in the demo (an app runs in a frame the backend serves).
+    if (url.pathname === '/api/makes') return [];
     if (url.pathname === '/api/designs/render-status') return { available: false, message: 'Needs the Kairos desktop app' };
     if (url.pathname === '/api/design-systems') return [{ id: 'kairos', name: 'Kairos', builtin: true }];
     if (url.pathname === '/api/store/catalog') return communityCatalog();

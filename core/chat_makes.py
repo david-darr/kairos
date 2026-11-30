@@ -1,0 +1,471 @@
+"""Makes: the apps, documents, diagrams and code a chat makes, kept with their versions (Makes unit B, 2026-11-29).
+
+Spec: design-flow-spec, section 4 unit B and section 5 (security), with David's decisions D2 (fully offline), D4 (app
+storage is unit D, so none yet) and D5 (apps cannot call the model).
+
+    <account>/makes/<id>/make.json     the make: {id, session_id, owner, type, title, language, created, updated,
+                                       latest, versions: [{n, at, by, bytes, name, pinned}]}
+    <account>/makes/<id>/v/<n>.txt     each kept version's content
+
+A make belongs to the chat that made it (session_id) and to that chat's owner. Models reach it through the tools in
+core/make_tools.py, which pass the chat from the trusted tool context, never from their arguments; people reach it
+through routes/make_routes.py, which check the signed-in owner. Every change is a new version (50 kept; a named
+version is pinned and never pruned, and the latest is always kept), and tells listeners, which announce
+`make_changed` on the chat's live feed.
+
+An app runs in an iframe sandboxed `allow-scripts allow-forms` with no same-origin right, served by the frame route
+with the policy below in its header (sandbox too, so the address opened on its own is still sandboxed). It loads
+scripts only from Kairos's own vendored folder (React, ReactDOM, Sucrase for JSX, KairosChart), connects nowhere,
+opens no frames, has no storage (its origin is opaque) and holds no secret or personal data: the page is exactly the
+model's HTML with Kairos's head placed first. Its only way out is the host bridge (static/js/makesBridge.js): an error
+report, a line put in the composer (never sent by itself), and a link offered after a click.
+"""
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import shutil
+import threading
+import time
+from pathlib import Path
+from typing import Callable, Optional
+
+from core import accounts
+from core.atomic_io import read_json, write_json_atomic
+from core.constants import STATIC_DIR
+
+MAKES_DIR = None  # test override; normally the current account's makes folder
+TYPES = ("app", "document", "diagram", "code")
+TYPE_NAMES = {"app": "App", "document": "Document", "diagram": "Diagram", "code": "Code"}
+MAX_BYTES = 256 * 1024
+MAX_TITLE = 80
+MAX_NAME = 60
+VERSIONS_KEPT = 50
+MAX_EDITS = 20
+MAX_ERROR_CHARS = 4000
+MAKE_ID = re.compile(r"[a-f0-9]{12}")
+LANGUAGE = re.compile(r"[a-z0-9][a-z0-9+#.-]{0,19}")
+SANDBOX = "allow-scripts allow-forms"
+VENDOR = "/static/vendor/makes/"
+VENDOR_DIR = Path(STATIC_DIR) / "vendor" / "makes"
+LIBS = {"react": "react.production.min.js", "react-dom": "react-dom.production.min.js", "jsx": "sucrase.min.js",
+        "runtime": "makes-runtime.js", "chart": "kairos-chart.js"}
+_SHIM_FILE = Path(STATIC_DIR) / "js" / "makesBridge.js"
+CHANNEL = re.compile(r"^[A-Za-z0-9_-]{4,40}$")
+
+_locks: dict[str, threading.RLock] = {}
+_locks_guard = threading.Lock()
+_listeners: list[Callable[[dict], None]] = []
+
+
+class MakeError(ValueError):
+    """A refused change: the text says why and what is valid. Nothing was saved."""
+
+
+def makes_dir() -> str:
+    return MAKES_DIR or accounts.path("makes")
+
+
+def on_change(listener: Callable[[dict], None]) -> None:
+    _listeners.append(listener)
+
+
+def _lock(make_id: str) -> threading.RLock:
+    with _locks_guard:
+        return _locks.setdefault(make_id, threading.RLock())
+
+
+def _folder(make_id: str) -> Path:
+    if not isinstance(make_id, str) or not MAKE_ID.fullmatch(make_id):
+        raise LookupError("No such make.")
+    return Path(makes_dir(), make_id)
+
+
+def _now() -> float:
+    return round(time.time(), 3)
+
+
+# -- validation -----------------------------------------------------------------------------------------------
+
+def _title(value) -> str:
+    text = " ".join(str(value or "").split())[:MAX_TITLE]
+    return text or "Untitled"
+
+
+def _type(value) -> str:
+    kind = str(value or "").strip().lower()
+    if kind not in TYPES:
+        raise MakeError(f"type is one of {', '.join(TYPES)}.")
+    return kind
+
+
+def _language(value, kind: str) -> Optional[str]:
+    if kind != "code" or value in (None, ""):
+        return None
+    text = str(value).strip().lower()
+    if not LANGUAGE.fullmatch(text):
+        raise MakeError("language is a short name such as python, javascript or sql.")
+    return text
+
+
+def validate_content(kind: str, content) -> str:
+    if not isinstance(content, str) or not content.strip():
+        raise MakeError("content is empty: pass the whole " + ("HTML document" if kind == "app" else "text") + ".")
+    if "\x00" in content:
+        raise MakeError("content holds a null character.")
+    size = len(content.encode("utf-8", "replace"))
+    if size > MAX_BYTES:
+        raise MakeError(f"A make is limited to {MAX_BYTES // 1024} KB (this one is {size // 1024} KB). Make it smaller.")
+    if kind == "diagram" and not re.match(r"\s*(<\?xml[^>]*>\s*)?(<!--.*?-->\s*)*<svg[\s>]", content, re.S | re.I):
+        raise MakeError("A diagram is one SVG document: content starts with <svg.")
+    return content
+
+
+def lint(kind: str, content: str) -> list[str]:
+    """What will not work in an app's sandbox, said before the person finds out."""
+    if kind != "app":
+        return []
+    notes = []
+    external = sorted(set(re.findall(r"""<(?:script|link|img|iframe)\b[^>]*?\b(?:src|href)\s*=\s*["']?(https?:)?//([^/"'\s>]+)""", content, re.I)))
+    if external:
+        hosts = ", ".join(sorted({host for _, host in external})[:5])
+        notes.append(f"It loads files from {hosts}: apps run offline, so these will not load. Use the libraries Kairos "
+                     f"serves ({VENDOR}react.production.min.js, react-dom.production.min.js, kairos-chart.js, or "
+                     "<script type=\"text/jsx\"> for JSX) and inline everything else.")
+    if re.search(r"\b(localStorage|sessionStorage|indexedDB)\b", content):
+        notes.append("It uses browser storage, which apps do not have yet (accessing it throws). Keep state in memory.")
+    if re.search(r"\b(fetch|XMLHttpRequest|WebSocket|EventSource)\s*\(", content) or "new WebSocket" in content:
+        notes.append("It tries to connect to the network, which an app cannot do. Put the data in the page.")
+    if re.search(r"\b(alert|confirm|prompt)\s*\(", content):
+        notes.append("alert, confirm and prompt do nothing in an app's sandbox. Show messages in the page instead.")
+    return notes
+
+
+# -- reading ------------------------------------------------------------------------------------------------------
+
+def exists(make_id: str) -> bool:
+    try:
+        return (_folder(make_id) / "make.json").is_file()
+    except LookupError:
+        return False
+
+
+def get(make_id: str) -> dict:
+    data = read_json(str(_folder(make_id) / "make.json"), None)
+    if not isinstance(data, dict):
+        raise LookupError("No such make.")
+    return data
+
+
+def content(make_id: str, n: Optional[int] = None) -> str:
+    data = get(make_id)
+    n = data["latest"] if n is None else n
+    if not any(v["n"] == n for v in data["versions"]):
+        raise LookupError(f"Version {n} of this make is not kept. Kept versions: "
+                          + ", ".join(str(v["n"]) for v in data["versions"][-12:]) + ".")
+    return (_folder(make_id) / "v" / f"{int(n)}.txt").read_text(encoding="utf-8")
+
+
+def summary(data: dict) -> dict:
+    return {"id": data["id"], "session_id": data.get("session_id"), "type": data["type"], "title": data["title"],
+            "language": data.get("language"), "created": data["created"], "updated": data["updated"],
+            "latest": data["latest"], "url": f"/makes/{data['id']}",
+            "versions": [{k: v.get(k) for k in ("n", "at", "by", "bytes", "name", "pinned")} for v in data["versions"]]}
+
+
+def list_all() -> list[dict]:
+    root = Path(makes_dir())
+    if not root.is_dir():
+        return []
+    out = []
+    for folder in root.iterdir():
+        if folder.is_dir() and MAKE_ID.fullmatch(folder.name):
+            data = read_json(str(folder / "make.json"), None)
+            if isinstance(data, dict):
+                out.append(data)
+    return sorted(out, key=lambda d: d.get("updated") or 0, reverse=True)
+
+
+def for_session(session_id: Optional[str]) -> list[dict]:
+    """A chat's makes, the most recently changed first."""
+    if not session_id:
+        return []
+    return [d for d in list_all() if d.get("session_id") == session_id]
+
+
+def require_chat(make_id: str, session_id: Optional[str]) -> dict:
+    """The make, when this chat made it. A chat never reads or changes another chat's make."""
+    data = get(make_id)
+    if not session_id or data.get("session_id") != session_id:
+        raise LookupError("No such make in this chat.")
+    return data
+
+
+def require_user(make_id: str, user: Optional[str], is_admin: bool) -> dict:
+    """The make, when this person owns it (an admin reaches every make, as with designs)."""
+    data = get(make_id)
+    if user is None or (data.get("owner") != user and not is_admin):
+        raise LookupError("No such make.")
+    return data
+
+
+# -- changing -----------------------------------------------------------------------------------------------------
+
+def _write_version(folder: Path, n: int, text: str) -> None:
+    (folder / "v").mkdir(parents=True, exist_ok=True)
+    path = folder / "v" / f"{n}.txt"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+
+
+def _prune(folder: Path, data: dict) -> None:
+    """Keep the latest version, every named (pinned) one and the newest others, VERSIONS_KEPT in all."""
+    versions = data["versions"]
+    if len(versions) <= VERSIONS_KEPT:
+        return
+    keep = {v["n"] for v in versions if v.get("pinned")} | {data["latest"]}
+    for v in reversed(versions):
+        if len(keep) >= VERSIONS_KEPT:
+            break
+        keep.add(v["n"])
+    for v in versions:
+        if v["n"] not in keep:
+            (folder / "v" / f"{v['n']}.txt").unlink(missing_ok=True)
+    data["versions"] = [v for v in versions if v["n"] in keep]
+
+
+def _announce(data: dict, by: str) -> None:
+    packet = {"makeId": data["id"], "sessionId": data.get("session_id"), "version": data["latest"], "makeType": data["type"],
+              "title": data["title"], "by": by}
+    for listener in list(_listeners):
+        try:
+            listener(packet)
+        except Exception:
+            pass
+
+
+def create(session_id: str, owner: str, kind, title, text, *, by: str, language=None) -> tuple[dict, list[str]]:
+    if not session_id:
+        raise MakeError("A make belongs to a chat; this call has none.")
+    kind = _type(kind)
+    text = validate_content(kind, text)
+    make_id = secrets.token_hex(6)
+    folder = _folder(make_id)
+    now = _now()
+    data = {"id": make_id, "session_id": session_id, "owner": owner, "type": kind, "title": _title(title),
+            "language": _language(language, kind), "created": now, "updated": now, "latest": 1,
+            "versions": [{"n": 1, "at": now, "by": str(by)[:60], "bytes": len(text.encode("utf-8")), "name": None, "pinned": False}]}
+    with _lock(make_id):
+        folder.mkdir(parents=True, exist_ok=False)
+        _write_version(folder, 1, text)
+        write_json_atomic(str(folder / "make.json"), data)
+    _announce(data, by)
+    return data, lint(kind, text)
+
+
+def apply_edits(text: str, edits) -> str:
+    """find/replace edits, applied in order; each `find` must match the text exactly once. All or nothing."""
+    if isinstance(edits, str):
+        try:
+            edits = json.loads(edits)
+        except ValueError:
+            raise MakeError("edits is a list of {find, replace}.") from None
+    if isinstance(edits, dict):
+        edits = [edits]
+    if not isinstance(edits, list) or not edits:
+        raise MakeError("edits is a list of {find, replace}.")
+    if len(edits) > MAX_EDITS:
+        raise MakeError(f"At most {MAX_EDITS} edits in one call.")
+    for number, edit in enumerate(edits, 1):
+        find = edit.get("find") if isinstance(edit, dict) else None
+        replace = edit.get("replace", "") if isinstance(edit, dict) else None
+        if not isinstance(find, str) or not find or not isinstance(replace, str):
+            raise MakeError(f"Edit {number}: each edit is {{find, replace}} with find the exact text to change.")
+        count = text.count(find)
+        if count != 1:
+            raise MakeError(f"Edit {number}: find matched {count} times; it must match exactly once. Copy the text "
+                            "exactly from make_read and add a little of the text around it." if count else
+                            f"Edit {number}: find was not found. Copy the text exactly from make_read (it is case and "
+                            "space sensitive).")
+        text = text.replace(find, replace, 1)
+    return text
+
+
+def update(make_id: str, session_id: Optional[str], *, text=None, edits=None, title=None, by: str) -> dict:
+    """A new version from whole content or find/replace edits. Returns {make, version, notes, unchanged}."""
+    with _lock(make_id):
+        data = require_chat(make_id, session_id)
+        if text is None and edits is None and title is None:
+            raise MakeError("Pass content (the whole new version) or edits ({find, replace} list), or a new title.")
+        if text is not None and edits is not None:
+            raise MakeError("Pass content or edits, not both.")
+        current = content(make_id)
+        new = apply_edits(current, edits) if edits is not None else current if text is None else text
+        new = validate_content(data["type"], new)
+        new_title = _title(title) if title else data["title"]
+        if new == current and new_title == data["title"]:
+            return {"make": data, "version": data["latest"], "notes": [], "unchanged": True}
+        folder = _folder(make_id)
+        n = data["latest"] + 1
+        now = _now()
+        _write_version(folder, n, new)
+        data["versions"].append({"n": n, "at": now, "by": str(by)[:60], "bytes": len(new.encode("utf-8")), "name": None, "pinned": False})
+        data.update(latest=n, updated=now, title=new_title)
+        _prune(folder, data)
+        write_json_atomic(str(folder / "make.json"), data)
+    _announce(data, by)
+    return {"make": data, "version": n, "notes": lint(data["type"], new), "unchanged": False}
+
+
+def name_version(make_id: str, n: int, name: Optional[str]) -> dict:
+    """Name a version (it is then pinned and never pruned), or clear its name with None."""
+    with _lock(make_id):
+        data = get(make_id)
+        version = next((v for v in data["versions"] if v["n"] == n), None)
+        if version is None:
+            raise LookupError(f"Version {n} of this make is not kept.")
+        clean = " ".join(str(name or "").split())[:MAX_NAME] or None
+        version.update(name=clean, pinned=bool(clean))
+        write_json_atomic(str(_folder(make_id) / "make.json"), data)
+    return data
+
+
+def delete(make_id: str) -> None:
+    with _lock(make_id):
+        shutil.rmtree(_folder(make_id), ignore_errors=True)
+
+
+# -- the app's frame ----------------------------------------------------------------------------------------------
+
+def csp(origin: str) -> str:
+    """The policy an app's page carries, in its header. Scripts: inline ones (the app's own) and Kairos's vendored
+    folder only; styles inline; pictures, fonts and media only from data: and blob: URLs; no connections, frames,
+    workers, plugins, base changes or form posts. `origin` is Kairos's own (the frame's opaque origin is not)."""
+    vendor = f"{origin}{VENDOR}"
+    return ("default-src 'none'; "
+            f"script-src 'unsafe-inline' {vendor}; "
+            "style-src 'unsafe-inline'; "
+            "img-src data: blob:; font-src data:; media-src data: blob:; "
+            "connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; "
+            "manifest-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+
+
+def frame_header(origin: str) -> str:
+    """The header policy: the page's policy plus `sandbox`, so the frame's address opened on its own is sandboxed too."""
+    return csp(origin) + "; sandbox " + SANDBOX
+
+
+def shim(channel: str) -> str:
+    """The bridge script the page runs first (window.kairos). The text lives once, in static/js/makesBridge.js
+    between its SHIM markers; the browser's tests and this server read the same copy."""
+    if not CHANNEL.match(channel or ""):
+        raise MakeError("That channel is not valid.")
+    source = _SHIM_FILE.read_text(encoding="utf-8")
+    start = source.index("/*SHIM-START*/") + len("/*SHIM-START*/")
+    text = source[start:source.index("/*SHIM-END*/")]
+    return text.replace("__CHANNEL__", json.dumps(channel)).replace("</script", "<\\/script")
+
+
+# The look an app starts with: the pane's theme (the bridge sets the --k-* variables) under the app's own styles.
+BASE_STYLE = (":root{color-scheme:light dark}html,body{min-height:100%}"
+              "body{margin:0;background:var(--k-bg,Canvas);color:var(--k-text,CanvasText);"
+              "font-family:var(--k-font-sans,system-ui,sans-serif)}")
+JSX_SCRIPT = re.compile(r"""<script\b[^>]*\btype\s*=\s*["']?text/(?:jsx|babel|tsx)\b""", re.I)
+
+
+def libraries(html: str) -> list[str]:
+    """The vendored scripts Kairos adds to an app's head: React, ReactDOM and the JSX runtime when the page has a
+    <script type="text/jsx">, KairosChart when it names it. A page that already loads one keeps its own tag."""
+    wanted = []
+    uses_jsx = bool(JSX_SCRIPT.search(html))
+    if uses_jsx or re.search(r"\bReact(DOM)?\.", html):
+        wanted += ["react", "react-dom"]
+    if uses_jsx:
+        wanted += ["jsx", "runtime"]
+    if "KairosChart" in html:
+        wanted.append("chart")
+    return [LIBS[name] for name in wanted if LIBS[name] not in html]
+
+
+def frame_document(html: str, origin: str, channel: str) -> str:
+    """The page the frame loads: the app's HTML with Kairos's head first (the policy as a meta tag too, the bridge,
+    the base look and any vendored libraries it needs). Nothing else is added: no data, no token, no secret."""
+    policy = csp(origin).replace("&", "&amp;").replace('"', "&quot;")
+    scripts = "".join(f'<script src="{origin}{VENDOR}{name}"></script>' for name in libraries(html))
+    head = ('<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + policy + '">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            "<style>" + BASE_STYLE + "</style><script>" + shim(channel) + "</script>" + scripts)
+    head_tag = re.search(r"<head(?=[\s>])[^>]*>", html, re.I)
+    if head_tag:
+        return html[:head_tag.end()] + head + html[head_tag.end():]
+    html_tag = re.search(r"<html(?=[\s>])[^>]*>", html, re.I)
+    if html_tag:
+        return html[:html_tag.end()] + "<head>" + head + "</head>" + html[html_tag.end():]
+    return "<!doctype html><html><head>" + head + "</head><body>" + html + "</body></html>"
+
+
+def vendor_problems() -> list[str]:
+    """The vendored files against VENDORED.txt: a listed file missing or changed, or a file that is not listed."""
+    import hashlib
+    listing = (VENDOR_DIR / "VENDORED.txt").read_text(encoding="utf-8")
+    wanted = dict(re.findall(r"^\s+(\S+)\s+[\d,]+\s+sha256 ([0-9a-f]{64})\s*$", listing, re.M))
+    problems = []
+    for rel, digest in wanted.items():
+        path = VENDOR_DIR / rel
+        if not path.is_file():
+            problems.append(f"{rel} is missing.")
+        elif hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            problems.append(f"{rel} does not match its recorded hash.")
+    for path in VENDOR_DIR.rglob("*"):
+        rel = path.relative_to(VENDOR_DIR).as_posix()
+        if path.is_file() and rel != "VENDORED.txt" and rel not in wanted:
+            problems.append(f"{rel} is in the vendored folder but not listed in VENDORED.txt.")
+    return problems
+
+
+# -- "Try fixing": an app's error, sent to its chat --------------------------------------------------------------
+
+FIX_INSTRUCTION = ("Fix it with make_update on this make id, with find/replace edits where you can, so the fix is a new "
+                   "version. Do not create a new make.")
+
+
+def validate_reference(reference: dict) -> dict:
+    """The `make_error` composer reference: which make and version, and the error text the app reported."""
+    make_id, version, error = reference.get("make_id"), reference.get("version"), reference.get("error")
+    if (not isinstance(make_id, str) or not MAKE_ID.fullmatch(make_id) or isinstance(version, bool)
+            or not isinstance(version, int) or not 1 <= version <= 1_000_000
+            or not isinstance(error, str) or not error.strip() or len(error) > MAX_ERROR_CHARS):
+        raise ValueError("Invalid app error")
+    label = reference.get("label") if isinstance(reference.get("label"), str) else "App error"
+    return {"kind": "make_error", "make_id": make_id, "version": version, "error": error.strip(), "label": label[:200]}
+
+
+def resolve_reference(session_id: str, reference: dict) -> str:
+    """The model's view of an app's error: the make named by id, title and version, the error fenced as untrusted
+    (it came from the app's page), and what to do."""
+    from core.untrusted import wrap_untrusted
+    ref = validate_reference(reference)
+    try:
+        data = require_chat(ref["make_id"], session_id)
+    except LookupError:
+        raise ValueError("An app error is no longer available: its make is not in this chat.") from None
+    title = re.sub(r"[\s\"`]+", " ", data["title"]).strip()[:80]
+    latest = f" (the latest is version {data['latest']})" if data["latest"] != ref["version"] else ""
+    return (f"The app make {data['id']} (\"{title}\", version {ref['version']}{latest}) reported this error while it ran "
+            "in the Makes pane:\n" + wrap_untrusted("an error reported by an app's page", ref["error"]) + "\n"
+            + "".join(f"Note: {hint}\n" for hint in sandbox_hints(ref["error"])) + FIX_INSTRUCTION)
+
+
+def sandbox_hints(error: str) -> list[str]:
+    """Kairos's own notes on errors an app's sandbox causes (not the app's words), so a fix works with the sandbox."""
+    hints = []
+    if re.search(r"localStorage|sessionStorage|indexedDB|SecurityError", error):
+        hints.append("Apps have no storage: keep state in memory (browser storage throws in the sandbox).")
+    if re.search(r"connect-src|fetch|XMLHttpRequest|WebSocket", error):
+        hints.append("Apps cannot reach the network: put the data in the page.")
+    if re.search(r"script-src|Could not load https?:", error):
+        hints.append(f"Apps load scripts only from Kairos ({VENDOR}): React and ReactDOM, <script type=\"text/jsx\">, "
+                     "and kairos-chart.js. Inline anything else.")
+    return hints

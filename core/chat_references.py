@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from core import attachments, artifact_comments, chat_artifacts, chat_files, design_comments, memory_tools, office_preview
+from core import attachments, artifact_comments, chat_artifacts, chat_files, chat_makes, design_comments, memory_tools, office_preview
 from core.session_manager import session_manager
 from core.untrusted import wrap_untrusted
 from services import documents_service, skills_service
@@ -15,6 +15,7 @@ from services.task_service import task_service
 MAX_REFERENCES = 5
 MAX_ITEM_CHARS = 8_000
 MAX_TOTAL_CHARS = 24_000
+MAX_MAKE_ERRORS = 3  # "Try fixing" in the Makes pane: an app's error, sent to its chat (core/chat_makes.py)
 TEXT_EXTENSIONS = chat_artifacts.TEXT_EXTENSIONS
 
 
@@ -22,6 +23,7 @@ def metadata(references: list[dict]) -> list[dict]:
     """Save only the fields needed to reselect a reference on edit/regenerate."""
     saved = [artifact_comments.validate(ref) if ref.get("kind") == "artifact_comment" else
              design_comments.validate(ref) if ref.get("kind") == "design_comment" else
+             chat_makes.validate_reference(ref) if ref.get("kind") == "make_error" else
              {"kind": ref["kind"], "id": ref["id"], "session_id": ref.get("session_id"),
              "label": (ref.get("label") if isinstance(ref.get("label"), str) else "Reference")[:500]}
             for ref in references]
@@ -268,6 +270,10 @@ def resolve(session_id: str, references: list[dict] | None, is_admin: bool = Fal
     if design_refs > design_comments.MAX_COMMENTS:
         raise ValueError("Select at most 10 design comments")
     comments += design_refs
+    make_errors = sum(ref.get("kind") == "make_error" for ref in references)
+    if make_errors > MAX_MAKE_ERRORS:
+        raise ValueError(f"Send at most {MAX_MAKE_ERRORS} app errors")
+    comments += make_errors
     if len(references) - comments > MAX_REFERENCES:
         raise ValueError(f"Select at most {MAX_REFERENCES} references")
     parts = []
@@ -285,6 +291,9 @@ def resolve(session_id: str, references: list[dict] | None, is_admin: bool = Fal
             continue
         if kind == "design_comment":
             parts.append(design_comments.resolve(session_id, reference))
+            continue
+        if kind == "make_error":
+            parts.append(chat_makes.resolve_reference(session_id, reference))
             continue
         if kind not in ("file", "note", "chat", "agent", "skill", "tool", "automation", "document", "folder"):
             raise ValueError("Invalid reference type")

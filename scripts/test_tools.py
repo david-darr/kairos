@@ -72,6 +72,9 @@ CLAUDE_APPROVED_BEFORE = {f"mcp__hive_mind__{name}" for name in (
     # Reviewed 2026-11-10 (test bar): the publishing dashboard added in 0762b45a, each post's state, schedule, live link and
     # next action, fenced as data; services/content_studio/publishing.dashboard() writes nothing. Preparing and posting still ask.
     'content_studio_publishing '
+    # Reviewed 2026-11-29 (Makes unit B): make_read reads only a make the calling chat made (core/make_tools.py), fenced as
+    # data, like design_read. make_create and make_update are writes and still ask.
+    'make_read '
     # Reviewed 2026-11-14 (Flat People build spec, unit 4b): the general style list, any chat's read of the account's style
     # packs, their briefs and what they could not match, fenced as data. Proposing a style and rendering its sample are writes
     # and still ask; approving a style or a character is the person's alone.
