@@ -70,13 +70,29 @@ HOLD_LINE = "A request is waiting. Answer it with 1-9 or esc, or type your answe
 
 class DraftBuffer(Buffer):
     """The composer's buffer. Emptying it in code (reset) fires no text-changed event, so it says so itself: a draft
-    typed after that begins afresh (re-review R-H1)."""
+    typed after that begins afresh (re-review R-H1). A message recalled from history (up and down) was not typed
+    under the box on screen, so it says that too: `recalling` is set while it lands (re-review 2 R2-M1)."""
     on_reset = None
+    recalling = False
 
     def reset(self, *args, **kwargs):
         super().reset(*args, **kwargs)
         if self.on_reset:
             self.on_reset()
+
+    def history_backward(self, *args, **kwargs):
+        self.recalling = True
+        try:
+            super().history_backward(*args, **kwargs)
+        finally:
+            self.recalling = False
+
+    def history_forward(self, *args, **kwargs):
+        self.recalling = True
+        try:
+            super().history_forward(*args, **kwargs)
+        finally:
+            self.recalling = False
 
 
 def clock(ts: float | None) -> str:
@@ -302,6 +318,20 @@ class KairosApp:
         return task
 
     @property
+    def active(self) -> str | None:
+        return self._active
+
+    @active.setter
+    def active(self, session_id: str | None) -> None:
+        """The tab on screen. A box waiting in a tab is only seen when its tab comes on screen, so the one-second
+        rule counts from then (re-review 2 R2-L1): a key pressed on switching to it is never read as its answer."""
+        changed = session_id != getattr(self, "_active", None)
+        self._active = session_id
+        view = self.views.get(session_id) if changed and session_id else None
+        if view is not None and view.__dict__.get("modal") is not None:
+            view.__dict__["modal_at"] = time.monotonic()
+
+    @property
     def view(self) -> SessionView | None:
         return self.views.get(self.active) if self.active else None
 
@@ -320,7 +350,9 @@ class KairosApp:
     def set_modal(self, view: SessionView, request: dict | None, note: str = "") -> None:
         shown = view.__dict__.get("modal")
         if request is not None and (shown is None or shown.get("id") != request.get("id")):
-            view.__dict__["modal_at"] = time.monotonic()   # when this box came on screen (re-review R-H1)
+            # When this box came on screen (re-review R-H1). In a tab that is not on screen, switching to the tab
+            # starts it again (the `active` setter, R2-L1).
+            view.__dict__["modal_at"] = time.monotonic()
         view.__dict__["modal"] = request
         view.__dict__["modal_note"] = note
 
@@ -341,7 +373,12 @@ class KairosApp:
         before, self.draft_seen = self.draft_seen, text
         if not text.strip():
             self.draft_card = NO_DRAFT
-        elif not before.strip():
+        elif self.buffer.recalling:
+            self.draft_card = None   # a recalled message was not typed under the box: it never answers one (R2-M1)
+        elif not before.strip() or (text[0] != before[0] and text[-1] != before[-1]):
+            # A draft begins in an empty box, or when one change replaced all of the old text (it kept neither its
+            # first nor its last character: select all, then type). A fresh draft may bind to the box on screen, so
+            # "type your answer again" holds (re-review 2 R2-L2).
             self.draft_card = self.card_for_draft()
         elif self.draft_card is NO_DRAFT:
             self.draft_card = None
@@ -1423,8 +1460,10 @@ class KairosApp:
                 return False
             self.hold(view, text, binding, str(error), "danger")
             return True
-        if result.get("turn_id") and not result.get("text_control"):
-            # The reply ended first and these were not a yes or no: Kairos sent them on as an ordinary message.
+        if result.get("turn_id"):
+            # The reply ended first and these were not a yes or no: Kairos sent them on as an ordinary message, or
+            # applied them as a header command (permission or model), whose own line comes in from the feed
+            # (re-review R-L2, re-review 2 R2-L3). Either way it is sent, never queued to go again.
             mine = next((item for item in reversed(view.items) if isinstance(item, UserItem) and item.from_app
                          and item.text == clean(text)), None)
             if mine is not None:

@@ -531,8 +531,9 @@ async function answerApprovalInWords(sessionId, text, approvalId) {
     return { done: false, line: String(error.message || error).replace(/^\d+: /, '') };
   }
   // The turn ended before the words arrived and they were not a yes or no: the server took them as an ordinary
-  // message (re-review R-L2), and the chat shows that turn from the live stream as it does one sent elsewhere.
-  if (result?.turn_id && !result.text_control) return { done: true, line: '' };
+  // message (re-review R-L2), or applied them as a header command (permission or model, re-review 2 R2-L3). Either
+  // way it started a turn, and the chat shows it from the live stream, the command with its own line.
+  if (result?.turn_id) return { done: true, line: '' };
   const control = result?.text_control || {};
   return { done: control.outcome === 'allow' || control.outcome === 'deny', line: control.line || 'Nothing was run.' };
 }
@@ -548,22 +549,40 @@ function hideChatApproval() {
 // records the card visible in this chat then (or none). Enter answers only if that same card still shows; any other
 // draft is held in the box while a card waits, neither answered nor sent. A failed send keeps its binding.
 // `draftCard`: undefined, no draft; null, begun with no card (or text that came in without being typed); an id.
+// Text put in the box by code (a queue Edit, history recall, the mic: any `input` event that is synthetic or that no
+// real `beforeinput` announced) was not typed under the card: the draft it leaves is unbound and can never answer a
+// card (re-review 2 R2-M1), until the person empties the box or replaces all of it by typing. A keystroke or paste
+// that replaces the whole draft (select all, then type) begins a fresh one, which may bind to the card on screen
+// (R2-L2), so "type your answer again" holds.
+// -- draft binding (scripts/test_composer_draft.cjs runs this block) --
 const DRAFT_SETTLE_MS = 1000;   // a card must have been on screen this long to bind a draft begun under it
 const HOLD_LINE = 'A request is waiting. Answer it with the buttons, or type your answer again.';
-let draftCard, draftSeen = '', draftBefore = null;
+let draftCard, draftSeen = '', draftBefore = null, draftReplacesAll = false;
 function cardForDraft() {
   const shown = visiblePermission();
   return shown && shown.sessionId === activeSessionId && Date.now() - shown.shownAt >= DRAFT_SETTLE_MS ? shown.id : null;
 }
-function noteDraft(value) {
+function noteDraft(value, typed = false) {
   const before = draftBefore ?? draftSeen;
-  draftBefore = null;
+  const fresh = !before.trim() || (typed && draftReplacesAll);
+  draftBefore = null; draftReplacesAll = false;
   if (!value.trim()) draftCard = undefined;
-  else if (!before.trim()) draftCard = cardForDraft();
+  else if (!typed) draftCard = null;   // code changed the box: whatever it holds now was not typed under the card
+  else if (fresh) draftCard = cardForDraft();
   else if (draftCard === undefined) draftCard = null;
   draftSeen = value;
 }
-function resetDraft(value = '') { draftCard = value.trim() ? null : undefined; draftSeen = value; draftBefore = null; }
+function resetDraft(value = '') { draftCard = value.trim() ? null : undefined; draftSeen = value; draftBefore = null; draftReplacesAll = false; }
+// The composer's `beforeinput`: the text just before a real keystroke, paste, drop or dictation, and whether it
+// replaces all of it.
+function draftBeforeInput(input, event) {
+  draftBefore = input.value;
+  draftReplacesAll = !!input.value.trim() && /^insert/.test(event.inputType || '')
+    && input.selectionStart === 0 && input.selectionEnd === input.value.length;
+}
+// The composer's `input`: typed only when the browser made it (isTrusted) and a `beforeinput` announced it.
+function draftInput(input, event) { noteDraft(input.value, !!event?.isTrusted && draftBefore !== null); }
+// -- end draft binding --
 let activeProjectFilter = null; // David's ask 2026-09-12 — null = "All Chats"
 let stagedAttachments = []; // [{id, filename}]
 let activeWebCapture = null;
@@ -1438,7 +1457,7 @@ export async function render(container, tabId, options = {}) {
   const setComposer = (text) => {
     draftBefore = input.value;
     input.value = text;
-    noteDraft(text);  // a recalled message is a draft like a typed one (re-review R-H1)
+    noteDraft(text);  // a recalled message was not typed under a card: it never binds to one (re-review 2 R2-M1)
     fitComposer();
     input.setSelectionRange(text.length, text.length);
   };
@@ -1467,10 +1486,10 @@ export async function render(container, tabId, options = {}) {
   });
   // The text just before a real keystroke, paste or drop: it tells a draft that begins in an emptied box from one
   // that goes on, even when code emptied the box without saying so (re-review R-H1).
-  input.addEventListener("beforeinput", () => { draftBefore = input.value; });
-  input.addEventListener("input", () => {
+  input.addEventListener("beforeinput", event => draftBeforeInput(input, event));
+  input.addEventListener("input", event => {
     historyIndex = -1;
-    noteDraft(input.value);
+    draftInput(input, event);
     fitComposer();
   });
   input.addEventListener("paste", async event => {

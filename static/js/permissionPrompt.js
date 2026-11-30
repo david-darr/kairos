@@ -25,6 +25,16 @@ document.addEventListener('kairos:permission-closed', event => {
   dismissPermissionPrompt();
 });
 
+// The one-second rule (re-review R-H1) counts from when the person can actually see the card (re-review 2 R2-L1): a
+// card that arrived while the window was hidden, minimised or behind another app starts its clock again when the
+// window is shown or focused, so a key pressed on coming back is never read as an answer to it.
+// (Restarting it on hiding too is harmless: showing again restarts it once more.)
+function restartShownClock() {
+  if (open?.isConnected) open.dataset.shownAt = String(Date.now());
+}
+document.addEventListener('visibilitychange', restartShownClock);
+window.addEventListener('focus', event => { if (event.target === window) restartShownClock(); });
+
 export function dismissPermissionPrompt(requestId = null) {
   dismissQuestionPrompt(requestId);
   if (requestId && open?.dataset.requestId !== requestId) return;
@@ -35,7 +45,8 @@ export function dismissPermissionPrompt(requestId = null) {
 
 /** The approval card on screen right now, as {id, sessionId, shownAt}, or null. A typed "yes" names this card and
  *  no other (services/chat_text_controls.py, security review H2, 2026-11-30). `shownAt` (ms) is when this card was
- *  last put on screen: a draft only binds to a card that was there before the draft began (re-review R-H1). */
+ *  last put on screen, or when its window was last shown or focused: a draft only binds to a card that was there
+ *  before the draft began (re-review R-H1, R2-L1). */
 export function visiblePermission() {
   if (!open?.isConnected || !open.open || open.dataset.answered === 'true') return null;
   return { id: open.dataset.requestId, sessionId: open.dataset.sessionId || null, shownAt: Number(open.dataset.shownAt) || 0 };
@@ -196,6 +207,7 @@ export function showPermissionPrompt(request, onAnswered, options = {}) {
   dialog.addEventListener('focusout', event => { if (!dialog.contains(event.relatedTarget)) hadFocus = false; });
 
   open = dialog;
+  // Put on screen now; a window that is hidden or not in front restarts this when it comes back (R2-L1).
   dialog.dataset.shownAt = String(Date.now());
   mount.append(dialog);
   if (inline) dialog.show();

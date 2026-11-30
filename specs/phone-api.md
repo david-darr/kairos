@@ -255,7 +255,9 @@ Security review rules (2026-11-30), which the phone must follow to use the rest:
     `line` names the one that is, and `waiting_id` is its id), `gone` (nothing waits any more) or `ambiguous` (two
     wait at once).
   - Once the turn has ended, a "yes" or "no" with `approval_id` is `gone` (it is never sent to the model as a new
-    prompt); any other words are an ordinary message and answer `{turn_id}` like any send (re-review R-L2).
+    prompt); any other words are an ordinary message and answer `{turn_id}` like any send (re-review R-L2). A header
+    command (permission or model) is applied as usual and answers `{turn_id, text_control: {kind: "permission" or
+    "model", ...}}`: it was applied, not refused (re-review 2 R2-L3).
   - Without `approval_id`, "yes" or "no" gets `409` ("this app did not say which approval it was showing") and any
     other message gets the usual `409` busy. Nothing is approved.
   - Only the chat's owner can answer (`403` otherwise).
@@ -271,7 +273,16 @@ never answers in words. To answer in words:
 1. **Bind the draft when it begins** (re-review R-H1, the same rule as the desktop composer and the terminal). When
    the composer goes from empty to non-empty, record the id of the approval card showing in this chat at that moment,
    if it has been on screen for at least one second, else none. Keep that record until the composer is empty again;
-   a send that fails and leaves the text in the box keeps it. Then, in `ChatStore.send`, while `run?.request` is an
+   a send that fails and leaves the text in the box keeps it.
+   - **The second counts from when the person can see the card** (re-review 2 R2-L1): the app is in the foreground
+     (`scenePhase == .active`) with this chat and its card on screen. A card that arrived while the app was in the
+     background, or while another screen covered the chat, starts its second again when the app comes back to the
+     foreground with the card showing.
+   - **Only typed text begins a bound draft** (re-review 2 R2-M1). Text the app put in the box itself (a queued
+     message brought back to edit, a restored draft, a recalled message, the app's own mic filling the box) begins
+     an unbound draft: it can never answer a card.
+   - **Replacing all of the text begins a fresh draft** (R2-L2): select all, then type or paste. It is bound by the
+     same rule as a draft begun in an empty box, so "type your answer again" works without clearing the box first. Then, in `ChatStore.send`, while `run?.request` is an
    approval (`kind == .approval`, channel `.permission`) and is showing:
    - if the draft's recorded card is that same `run.request.id` and the text is plain (no staged files), send it now
      instead of queueing: `POST /api/chat/live` with `session_id`, `message`, `approval_id` (the recorded id),
@@ -283,9 +294,11 @@ never answers in words. To answer in words:
    or a "yes" written for card A after card B replaced it, would then approve a card nobody read.
 2. Decode the answer with `turn_id` optional and an optional `text_control {kind, outcome, line, waiting_id?}`
    (`ChatStartDTO` today requires `turn_id`). `allow` or `deny`: clear the composer; the card clears from the live
-   stream (`permission` becomes null). A `turn_id` with no `text_control` (the turn ended first; R-L2): the message
-   went out as an ordinary one, so clear the composer. Any other outcome: keep the text in the composer and show
-   `line` as the notice. A `409` keeps the text and shows its `detail`.
+   stream (`permission` becomes null). Any answer with a `turn_id` (the turn ended first) was sent: with no
+   `text_control` it went out as an ordinary message (R-L2); with a `text_control` of kind `permission` or `model`
+   the header command was applied, and its own line arrives on the live stream (R2-L3). Clear the composer and show
+   no error. Any other outcome: keep the text in the composer and show `line` as the notice. A `409` keeps the text
+   and shows its `detail`.
 3. Dictated text the person did not review before it was sent must go with `origin: "voice"`.
 4. A line whose `text_control.confirm == "auto"` gets a "Switch to Full access" button that posts
    `POST /api/sessions/{id}/permission-mode {"mode": "auto"}` (re-review R-L1):

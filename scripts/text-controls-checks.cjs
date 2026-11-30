@@ -16,6 +16,14 @@
 //   written for card A after card B replaced it, and a kept "yes" after a failed send all stay in the box, and none
 //   is sent; typed again, the answer names the card on screen (step 4b);
 // - R-L1: a Full access offer ends after its window and is never offered again from history (step 5b).
+// And the re-review of 3b959bf4 ("Re-review 2"):
+// - R2-M1: a queued "continue" brought back with Edit while a card shows is held, never sent as its answer (step 4c);
+// - R2-L1: the one second counts again from when the window comes back into focus (step 4c);
+// - R2-L2: selecting all of a held draft and typing over it begins a fresh draft that answers the card (steps 4b, 4c);
+// - R2-L3: a header command that arrives after its turn ended on the server shows as applied, not as an error
+//   (step 5c).
+// Every step types as a person does (webContents.insertText: real beforeinput and input events); only emptying the
+// box is done in code.
 //
 // backend() is this check's stand-in for the server's side, answering only while demoState.textControls is set:
 // the same packets services/chat_live.text_control_turn sends (started, the line as a chunk, an update with the
@@ -28,14 +36,18 @@ const LOOKS = { night: { mode: 'night' }, parchment: { mode: 'default' } };
 const CONFIRM_LINE = 'Full access lets tools in this chat run without asking. To switch, confirm with Switch to Full access, or pick it in the permission control.';
 const HOLD_LINE = 'A request is waiting. Answer it with the buttons, or type your answer again.';
 let hooks = null;   // the stand-in server's own levers, for the checks: replace the waiting card (another window answered it)
+// The stand-in's yes words: the server's (core/text_controls.py _ALLOW) include "continue" and "ok".
+const ALLOW_WORDS = ['yes', 'approve', 'go ahead', 'continue', 'ok'];
 
 const askFor = (counter, title, command) => ({ kind: 'permission', id: `tc-req-${counter}`, tool: 'Bash', target: command, title, description: '',
   arguments: { command }, expires_at: Date.now() / 1000 + 120,
   choices: [{ id: 'once', label: 'Allow once', behavior: 'allow', scope: 'once' }, { id: 'reject', label: 'Reject', behavior: 'deny', scope: 'once' }] });
 
 function backend({ state, liveRuns, liveBroadcast, liveChange, liveChunk, liveFinish }) {
-  let counter = 0;
+  let counter = 0, turnEndedFirst = false;
   hooks = {
+    // The next send that names a card arrives after the turn ended on the server, before the page heard (R2-L3).
+    endTurnFirst: () => { turnEndedFirst = true; },
     // Card A is answered elsewhere and card B opens in its place, as a model's next tool call asks.
     nextCard: id => { const card = askFor(`${++counter}b`, 'Run rm -rf build', 'rm -rf build'); liveChange(id, { permission: card }); return card.id; },
     // The model's turn ends after a card was answered with its button.
@@ -66,10 +78,12 @@ function backend({ state, liveRuns, liveBroadcast, liveChange, liveChunk, liveFi
       if (/^\/api\/permissions\/[^/]+\/answer$/.test(path)) { state.textControls.buttonAnswers.push(body.choice); return { ok: true }; }
       if (path !== '/api/chat/live') return undefined;
       const words = String(body.message || '').trim().toLowerCase().replace(/[.!]+$/, '');
-      const run = liveRuns[id];
+      const endedFirst = turnEndedFirst && !!body.approval_id;
+      if (endedFirst) turnEndedFirst = false;
+      const run = endedFirst ? null : liveRuns[id];
       if (run?.status === 'processing') {
         if (!run.permission) return undefined;
-        const answer = ['yes', 'approve', 'go ahead'].includes(words) ? 'allow' : ['no', 'deny', 'stop'].includes(words) ? 'deny' : null;
+        const answer = ALLOW_WORDS.includes(words) ? 'allow' : ['no', 'deny', 'stop'].includes(words) ? 'deny' : null;
         if (!answer) return { text_control: { kind: 'approval', outcome: 'not_an_answer', line: 'An approval is waiting, so nothing was run. Say yes or no, or use the buttons.' } };
         if (body.approval_id !== run.permission.id) {
           return { text_control: { kind: 'approval', outcome: 'stale', line: `The approval you answered is no longer waiting. Another one is: ${run.permission.title}. Nothing was run. Read it, then answer it.` } };
@@ -118,10 +132,16 @@ function backend({ state, liveRuns, liveBroadcast, liveChange, liveChunk, liveFi
 async function run({ js, win, waitFor, delay, navigate, capture, demoState, writes, liveRuns }) {
   const lookBefore = await js("import('/static/js/appearance.js').then(m => JSON.stringify(m.getAppearance()))");
   // Enter sends on a wide window; a phone's Return is a new line, so there the Send button sends, as a person does.
-  const type = async (text) => js(`(() => { const i = document.getElementById('chat-input'); i.focus(); i.value = ${JSON.stringify(text)};
-    i.dispatchEvent(new Event('input', { bubbles: true }));
+  // `draft` empties the box in code, then types the words as a person does (real beforeinput and input events),
+  // without sending; `overwrite` selects all of the box and types over it.
+  const draft = async text => {
+    await js("(() => { const i = document.getElementById('chat-input'); i.focus(); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()");
+    if (text) await win.webContents.insertText(text);
+  };
+  const overwrite = async text => { await js("(() => { const i = document.getElementById('chat-input'); i.focus(); i.select(); return true; })()"); await win.webContents.insertText(text); };
+  const type = async (text) => { await draft(text); await js(`(() => { const i = document.getElementById('chat-input');
     if (innerWidth <= 768) document.getElementById('chat-send').click();
-    else i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return true; })()`);
+    else i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return true; })()`); };
   const sent = (start, words) => writes.slice(start).filter(w => w.path === '/api/chat/live' && JSON.parse(w.body).message === words);
   const answersWritten = start => writes.slice(start).filter(w => /^\/api\/permissions\/[^/]+\/answer$/.test(w.path));
   const openCard = "document.querySelector('.permission-dialog[open]')";
@@ -129,8 +149,6 @@ async function run({ js, win, waitFor, delay, navigate, capture, demoState, writ
   // and writes again, which begins a new draft. A card is read for a moment (READ_MS) before anyone types an answer:
   // a draft begun the instant a card appears is not an answer to it.
   const READ_MS = 1100;
-  const draft = text => js(`(() => { const i = document.getElementById('chat-input'); i.focus(); i.value = ${JSON.stringify(text)};
-    i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
   const enter = () => js("(() => { document.getElementById('chat-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return true; })()");
   const retype = async text => { await draft(''); await draft(text); await enter(); };
   const toasted = words => `[...document.querySelectorAll('#toast-host .toast')].some(t => t.textContent.includes(${JSON.stringify(words)}))`;
@@ -258,9 +276,11 @@ async function run({ js, win, waitFor, delay, navigate, capture, demoState, writ
       assert.deepEqual(demoState.textControls.answers, ['allow', 'deny'], `${look}: nothing was approved`);
       await capture(`${look}-text-controls-held`);
       const slowCard = await js(`${openCard}.dataset.requestId`);
-      await retype('yes');   // the person reads the card and answers it
+      // The person reads the card, selects all of the held words and types the answer over them (R2-L2): a fresh
+      // draft, so the hold line's "type your answer again" works without emptying the box first.
+      await overwrite('yes'); await enter();
       await waitFor(`!${openCard}`);
-      assert.equal(JSON.parse(sent(start, 'yes')[0].body).approval_id, slowCard, `${look}: typed again, the answer names the card`);
+      assert.equal(JSON.parse(sent(start, 'yes')[0].body).approval_id, slowCard, `${look}: typed over, the answer names the card (R2-L2)`);
       await waitFor(idle);
       // Scenario 2: "yes" written for card A; another window answers A and card B opens in its place before Enter.
       await type('List the folder');
@@ -309,6 +329,48 @@ async function run({ js, win, waitFor, delay, navigate, capture, demoState, writ
       await waitFor(idle);
       await draft('');
 
+      // 4c. Re-review 2. R2-M1: a "continue" queued for after the reply, brought back with Edit while a card shows,
+      // is held: text put in the box by code never answers a card. On 3b959bf4 Enter approved the card with it.
+      await type('list the folder slowly');
+      await waitFor("document.getElementById('chat-send')?.dataset.mode === 'stop'");
+      await type('continue');   // no card yet: it queues, meaning "carry on after this reply"
+      await waitFor("document.querySelector('.chat-queue')?.hidden === false");
+      assert.equal(await js(`!!${openCard}`), false, `${look}: "continue" was queued before any card`);
+      await waitFor(`!!${openCard}`);
+      await delay(READ_MS);
+      await js("document.querySelector('.chat-queue .chat-queue-edit').click()");
+      assert.equal(await js("document.getElementById('chat-input').value"), 'continue', `${look}: Edit put the queued words back in the box`);
+      await clearToasts(); start = writes.length;
+      await enter();
+      await heldInBox('continue', 'a queued "continue" brought back with Edit');
+      assert.equal(sent(start, 'continue').length, 0, `${look}: the edited "continue" was not sent as the card's answer (R2-M1)`);
+      assert.ok(await js(`!!${openCard}`), `${look}: the card still waits`);
+      assert.deepEqual(demoState.textControls.answers, ['allow', 'deny', 'allow', 'deny'], `${look}: nothing was approved by the edited words`);
+      const editCard = await js(`${openCard}.dataset.requestId`);
+      await overwrite('no'); await enter();   // typed over, under the card: a real answer (R2-L2)
+      await waitFor(`!${openCard}`);
+      assert.equal(JSON.parse(sent(start, 'no')[0].body).approval_id, editCard, `${look}: the typed answer named the card`);
+      await waitFor(idle);
+      // R2-L1: a card that waited while the window was behind another app is seen only when the window comes back,
+      // so a key pressed at once is not its answer. On 3b959bf4 the card had "shown" all along and "ok" approved it.
+      await type('List the folder');
+      await waitFor(`!!${openCard}`);
+      await delay(READ_MS);
+      await js("window.dispatchEvent(new Event('focus'))");   // the window comes back to the front
+      await clearToasts(); start = writes.length;
+      await draft('ok'); await enter();
+      await heldInBox('ok', 'a key pressed as the window came back');
+      assert.equal(sent(start, 'ok').length, 0, `${look}: "ok" typed on coming back answered nothing (R2-L1)`);
+      assert.ok(await js(`!!${openCard}`), `${look}: the card still waits`);
+      await delay(READ_MS);
+      const focusCard = await js(`${openCard}.dataset.requestId`);
+      await overwrite('no'); await enter();
+      await waitFor(`!${openCard}`);
+      assert.equal(JSON.parse(sent(start, 'no')[0].body).approval_id, focusCard, `${look}: a second later, the typed answer named the card`);
+      assert.deepEqual(demoState.textControls.answers, ['allow', 'deny', 'allow', 'deny', 'deny', 'deny'], `${look}: only the typed answers answered`);
+      await waitFor(idle);
+      await draft('');
+
       // 5. A reopened chat shows the lines from its history; only the newest can still act.
       await navigate('home'); await navigate('chat', { sessionId: SESSION });
       await waitFor(`document.querySelectorAll('#chat-messages .msg-text-control').length === 2`);
@@ -333,6 +395,23 @@ async function run({ js, win, waitFor, delay, navigate, capture, demoState, writ
       assert.equal(await js("document.querySelectorAll('#chat-messages .msg-text-control-confirm').length"), 0, `${look}: a reopened chat offers no Full access button`);
       assert.equal(await js("document.querySelectorAll('#chat-messages .msg-text-control-ended').length"), 2, `${look}: both offers read as ended`);
 
+      // 5c. Re-review 2 R2-L3: a header command typed under a card, which reaches the server after the turn ended there,
+      // is applied as an ordinary command. The page shows it as applied (its own line), not as an error.
+      await type('List the folder');
+      await waitFor(`!!${openCard}`);
+      await delay(READ_MS);
+      const modelLines = "[...document.querySelectorAll('#chat-messages .msg-text-control-text')].filter(n => n.textContent === 'Model changed to Workspace Fast on Codex.').length";
+      const linesBefore = await js(modelLines);
+      hooks.endTurnFirst();
+      await clearToasts(); start = writes.length;
+      await draft('use workspace fast'); await enter();
+      await waitFor(`${modelLines} === ${linesBefore + 1}`);
+      assert.ok(JSON.parse(sent(start, 'use workspace fast')[0].body).approval_id, `${look}: the command went with the card's id`);
+      await waitFor("document.getElementById('chat-input').value === ''");
+      await delay(300);
+      assert.equal(await js("document.querySelectorAll('#toast-host .toast.error').length"), 0, `${look}: the applied command shows no error (R2-L3)`);
+      await waitFor(idle);
+
       // 6. The phone layout: the same words set the same control, and the sheet takes a typed "yes", naming its card.
       win.setContentSize(390, 844); await delay(300);
       await navigate('chat', { sessionId: SESSION });
@@ -350,7 +429,7 @@ async function run({ js, win, waitFor, delay, navigate, capture, demoState, writ
       await js(`(() => { const d = ${openCard}; const f = d.querySelector('.permission-typed-input'); f.value = 'yes'; d.querySelector('.permission-typed').requestSubmit(); })()`);
       await waitFor(`!${openCard}`);
       assert.equal(JSON.parse(sent(start, 'yes')[0].body).approval_id, phoneCard, `${look} phone: the sheet's answer named its card`);
-      assert.deepEqual(demoState.textControls.answers, ['allow', 'deny', 'allow', 'deny', 'allow'], `${look} phone: "yes" in the sheet approved it`);
+      assert.deepEqual(demoState.textControls.answers, ['allow', 'deny', 'allow', 'deny', 'deny', 'deny', 'allow'], `${look} phone: "yes" in the sheet approved it`);
       assert.equal(answersWritten(start).length, 0, `${look} phone: no card button was pressed`);
       await waitFor("[...document.querySelectorAll('#chat-messages .msg.assistant .msg-body')].some(n => n.textContent.includes('Listed three files.'))");
       win.setContentSize(1440, 900); await delay(200);

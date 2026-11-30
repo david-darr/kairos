@@ -779,6 +779,73 @@ class TerminalDraftBinding(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.conn.posts, [], "a key pressed as the box appeared is not an answer to it")
 
 
+    # -- the re-review of 3b959bf4 (text-controls-review.md, "Re-review 2"). Each fails on 3b959bf4. --
+
+    async def test_r2_m1_a_message_recalled_from_history_never_answers_the_box(self):
+        self.type("yes")
+        self.app.buffer.reset(append_to_history=True)   # sent earlier, so it is in the composer's history
+        self.app.buffer.load_history_if_not_yet_loaded()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        self.show(self.CARD_A)
+        self.app.buffer.history_backward()              # up: the old "yes" comes back, put there by code
+        self.assertEqual(self.app.buffer.text, "yes")
+        await self.app.submit()
+        self.assertEqual(self.conn.posts, [], "a recalled message is not an answer to the box")
+        self.assertEqual(self.app.buffer.text, "yes")
+        self.assertIn("A request is waiting", self.app.notice)
+
+    async def test_r2_l1_a_box_in_another_tab_counts_from_when_its_tab_comes_on_screen(self):
+        from kairos_cli.model import ReplyItem, SessionView
+        other = SessionView({"id": "s2", "title": "Other", "model_endpoint_id": "m1", "permission_mode": "base"})
+        other.items = [ReplyItem(turn_id="t9", ts=0.0)]
+        self.app.views["s2"], self.app.tabs = other, ["s1", "s2"]
+        self.app.active = "s2"                          # the person is in the other tab
+        self.app.set_modal(self.view, self.CARD_A)      # tab s1's tool asks, off screen
+        self.view.__dict__["modal_at"] = time.monotonic() - 600   # and waits there ten minutes
+        self.app.cycle(-1)                              # back to s1: the box is on screen from now
+        self.type("ok")                                 # typed at once
+        await self.app.submit()
+        self.assertEqual(self.conn.posts, [], "a key pressed on switching to the tab is not the box's answer")
+        self.assertEqual(self.app.buffer.text, "ok")
+        self.view.__dict__["modal_at"] = time.monotonic() - 5   # a few seconds later
+        self.type("ok")
+        await self.app.submit()
+        self.assertEqual(self.answered_ids(), ["card-a"])
+
+    async def test_r2_l2_typing_over_a_held_draft_begins_a_fresh_one(self):
+        self.type("continu")
+        self.show(self.CARD_A)
+        self.app.buffer.text = "continue"
+        await self.app.submit()
+        self.assertEqual(self.conn.posts, [], "held")
+        self.app.buffer.text = "y"                      # all of it replaced in one change, then typed on
+        self.app.buffer.text = "ye"
+        self.app.buffer.text = "yes"
+        await self.app.submit()
+        self.assertEqual(self.answered_ids(), ["card-a"], "the hold line's \"type your answer again\" works")
+
+    async def test_r2_l2_an_ordinary_edit_of_a_held_draft_keeps_it_held(self):
+        self.type("go")
+        self.show(self.CARD_A)
+        self.app.buffer.text = "go ahead"
+        await self.app.submit()
+        self.app.buffer.text = "go ahead now"
+        await self.app.submit()
+        self.assertEqual(self.conn.posts, [])
+
+    async def test_r2_l3_a_header_command_after_the_turn_ended_is_sent_not_queued(self):
+        self.show(self.CARD_A)
+        self.type("switch to supervised")
+        self.conn.answers.append({"turn_id": "t2", "text_control": {"kind": "permission", "changed": True,
+                                                                    "mode": "base", "line": "Permission set to Supervised."}})
+        await self.app.submit()
+        self.assertEqual(len(self.conn.posts), 1)
+        self.assertEqual(self.view.queued, [], "applied, so never queued to go again")
+        self.assertEqual(self.app.buffer.text, "")
+        self.assertNotIn("A request is waiting", self.app.notice)
+
+
 class ClientWiring(unittest.TestCase):
     """The page's side of H2, H3, M2 and M3, read from the source. The behaviour itself is proven in the real page
     by ui-smoke --text-controls-only (scripts/text-controls-checks.cjs), at desktop and phone width."""
@@ -803,7 +870,7 @@ class ClientWiring(unittest.TestCase):
         self.assertIn("draftCard !== cardNow) { toast(HOLD_LINE, 'error'); return; }", send)
         self.assertIn("answerApprovalInWords(activeSessionId, draft, cardNow)", send)
         self.assertIn('input.addEventListener("beforeinput"', self.chat)
-        self.assertIn("noteDraft(input.value)", self.chat)
+        self.assertIn("draftInput(input, event)", self.chat)
         self.assertIn("shownAt", self.prompt)
 
     def test_r_l1_the_offer_is_never_drawn_from_history_and_expires(self):
@@ -811,6 +878,29 @@ class ClientWiring(unittest.TestCase):
         self.assertIn("{ live: index === lastControl }", history, "history lines are drawn without the offer")
         self.assertIn("{ live: current, offer: current }", self.chat)
         self.assertIn("control.confirm_seconds", self.chat)
+
+    def test_r2_m1_only_a_real_keystroke_begins_a_bound_draft(self):
+        block = self.chat.split("// -- draft binding", 1)[1].split("// -- end draft binding --", 1)[0]
+        self.assertIn("!!event?.isTrusted && draftBefore !== null", block)
+        self.assertIn("else if (!typed) draftCard = null;", block)
+        self.assertIn('input.addEventListener("input", event => {', self.chat)
+        self.assertIn("draftInput(input, event);", self.chat)
+
+    def test_r2_l1_the_card_clock_restarts_when_the_window_comes_back(self):
+        self.assertIn("document.addEventListener('visibilitychange', restartShownClock);", self.prompt)
+        self.assertIn("window.addEventListener('focus', event => { if (event.target === window) restartShownClock(); });", self.prompt)
+
+    def test_r2_l3_a_send_that_started_a_turn_is_done(self):
+        answer = self.chat.split("async function answerApprovalInWords", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("if (result?.turn_id) return { done: true, line: '' };", answer)
+
+    def test_r2_the_iphone_recipe_says_so(self):
+        spec = (ROOT / "specs/phone-api.md").read_text(encoding="utf-8")
+        self.assertIn("**The second counts from when the person can see the card** (re-review 2 R2-L1)", spec)
+        self.assertIn("`scenePhase == .active`", spec)
+        self.assertIn("**Only typed text begins a bound draft** (re-review 2 R2-M1)", spec)
+        self.assertIn("**Replacing all of the text begins a fresh draft** (R2-L2)", spec)
+        self.assertIn("the header command was applied, and its own line arrives on the live stream (R2-L3)", spec)
 
     def test_m2_open_mic_sends_as_voice(self):
         voice = self.chat.split("function sendVoiceTurn", 1)[1].split("\n}\n", 1)[0]
