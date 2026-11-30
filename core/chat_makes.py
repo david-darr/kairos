@@ -468,6 +468,9 @@ def libraries(html: str, origin: str = "") -> list[str]:
     return [LIBS[name] for name in wanted if LIBS[name] not in loaded]
 
 
+DNS_PREFETCH_OFF = '<meta http-equiv="x-dns-prefetch-control" content="off">'
+
+
 def frame_document(html: str, origin: str, channel: str) -> str:
     """The page the frame loads: Kairos's head at the very start (the policy as a meta tag too, the bridge, the base look
     and any vendored libraries the page needs), then the app's HTML exactly as the model wrote it. The head is placed
@@ -477,7 +480,10 @@ def frame_document(html: str, origin: str, channel: str) -> str:
     # The meta copy leaves out frame-ancestors, which only a header can carry (the browser ignores it in a meta tag, noisily).
     policy = csp(origin).replace("; frame-ancestors 'self'", "").replace("&", "&amp;").replace('"', "&quot;")
     scripts = "".join(f'<script src="{origin}{VENDOR}{name}"></script>' for name in libraries(html, origin))
-    head = ('<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + policy + '">'
+    # DNS prefetch off before anything else (re-review 2 R1): once off it cannot be turned back on, and it stops a link's
+    # href being looked up. <link rel=dns-prefetch> ignores it; the desktop shell turns that off in the guest's renderers
+    # (electron/makesFrameGuard.js GUEST_ARGUMENTS). The frame route sends X-DNS-Prefetch-Control: off as well.
+    head = (DNS_PREFETCH_OFF + '<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + policy + '">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             "<style>" + BASE_STYLE + "</style><script>" + shim(channel) + "</script>" + scripts)
     return "<!doctype html><html><head>" + head + "</head>" + html

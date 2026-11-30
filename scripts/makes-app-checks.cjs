@@ -14,6 +14,10 @@
 //                        srcdoc child frame, to listeners this check starts on 127.0.0.1 (no outside host): neither listener
 //                        may get a single connection or packet. This fails on 2d1d7f13, where the srcdoc child had a working
 //                        RTCPeerConnection and TURN over TCP went straight out.
+//   makes-app-dns        (fix pass 3, re-review 2 R1) an app's dns-prefetch, preconnect, prefetch, preload, modulepreload,
+//                        prerender and speculation rules, its links (hovered and clicked), static and added by script, in its
+//                        own page and in srcdoc children (nested, and written through innerHTML): the net log may show no
+//                        host-name lookup for any of them, while a control lookup through Kairos's session shows it records.
 //   makes-app-error      an app that throws (and touches localStorage) shows its errors with Try fixing and the storage hint.
 //   makes-run-gate       where the window cannot host a guest (a browser), an app waits for a click on Run, and a new
 //                        version waits for its own click (review N3).
@@ -29,6 +33,8 @@
 // with webviewTag and the real host is installed app-wide (ui-smoke.cjs, electron/makesFrameGuard.js installMakesHost), so an
 // app runs in a guest of the make partition; the window also gets the real frame guard, as the app's main window does.
 const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
 const http = require('node:http');
 const net = require('node:net');
 const dgram = require('node:dgram');
@@ -81,6 +87,24 @@ f.srcdoc = ${JSON.stringify(CHILD).replace(/<\//g, '<\\/')};
 document.body.appendChild(f);
 setTimeout(done, 2500);
 </script><script src="/static/vendor/makes/..%2F..%2Fjs%2Fapi.js" onload="r.encoded='loaded'" onerror="r.encoded='blocked'"></script></body></html>`;
+// DNS (re-review 2, R1): host names an app asks Chromium to look up, from its own page and from srcdoc children (one nested,
+// one written through innerHTML), static and added by script, with every resource hint and a link it hovers and clicks.
+// NAME(case) becomes a name under example.com unique to this run; the net log must show no lookup of any of them.
+const dnsChild = tag => `<link rel=dns-prefetch href="//NAME(${tag}-static)"><a href="https://NAME(${tag}-anchor)/">a</a><script>var l=document.createElement('link');l.rel='dns-prefetch';l.href='https://NAME(${tag}-dyn)';document.head.appendChild(l);<\/script>`;
+const attr = s => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+const DNS = `<!doctype html><html><head><title>DNS</title>
+<meta http-equiv="x-dns-prefetch-control" content="on">
+<link rel="dns-prefetch" href="//NAME(top-static)"><link rel="preconnect" href="https://NAME(top-preconnect)">
+<link rel="prefetch" href="https://NAME(top-prefetch)/x"><link rel="preload" as="script" href="https://NAME(top-preload)/x.js">
+<link rel="modulepreload" href="https://NAME(top-modulepreload)/x.js"><link rel="prerender" href="https://NAME(top-prerender)/">
+<script type="speculationrules">{"prefetch":[{"source":"list","urls":["https://NAME(top-speculation)/"]}]}</script>
+</head><body><a id="hover" style="position:fixed;inset:0;display:block" href="https://NAME(top-anchor)/">link</a><pre id="out">running</pre><script>
+var l = document.createElement('link'); l.rel = 'dns-prefetch'; l.href = 'https://NAME(top-dyn)'; document.head.appendChild(l);
+document.body.insertAdjacentHTML('beforeend', '<link rel=dns-prefetch href=//NAME(top-innerhtml)><a href=https://NAME(top-dynanchor)/>b</a>');
+var f = document.createElement('iframe'); f.srcdoc = ${JSON.stringify(dnsChild('child') + `<iframe srcdoc="${attr(dnsChild('nested'))}"></iframe>`).replace(/<\//g, '<\\/')}; document.body.appendChild(f);
+document.body.insertAdjacentHTML('beforeend', '<iframe srcdoc="' + ${JSON.stringify(attr(dnsChild('inner'))).replace(/<\//g, '<\\/')} + '"></iframe>');
+setTimeout(function () { var late = document.createElement('link'); late.rel = 'dns-prefetch'; late.href = 'https://NAME(top-late)'; document.head.appendChild(late); document.getElementById('out').textContent = 'done'; }, 1200);
+</script></body></html>`;
 // Ways an app might navigate its own frame; each must leave it on its own frame route (electron/makesFrameGuard.js).
 const escape = (how, base) => `<!doctype html><html><head><title>Escape</title>${how === 'meta' ? '<meta http-equiv="refresh" content="0;url=https://example.com/">' : ''}</head><body>
 <p id="alive">alive</p><a id="a" href="${base}/static/index.html">link</a><form id="f" action="https://example.com/" method="get"><input name="q" value="x"></form>
@@ -212,7 +236,7 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
   // partition) is installed app-wide by ui-smoke.cjs before the window is made, as main.js does; this returns that one.
   const guard = require('../electron/makesFrameGuard.js');
   guard.installMakesFrameGuard(win.webContents, { origin: base });
-  const { app, session } = require('electron');
+  const { app, session, netLog } = require('electron');
   const host = await guard.installMakesHost({ app, session, origin: base });
   const guestLog = (_event, contents) => { if (contents.session === host.session) contents.on('console-message', details => appConsole.push(details.message)); };
   app.on('web-contents-created', guestLog);
@@ -313,6 +337,44 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
         assert.deepEqual({ tcp: hits.tcp, udp: hits.udp }, { tcp: 0, udp: 0 }, `WebRTC reached no listener, over TCP (TURN) or UDP (STUN), from the page or a srcdoc child (${where}): ${JSON.stringify(rtcResult)} ${JSON.stringify(hits).slice(0, 300)}`);
         assert.equal(rtcResult.encoded, 'blocked', `a script on an encoded ..%2F path is refused (${where}): ${JSON.stringify(rtcResult)}`);
         await close();
+
+        // makes-app-dns (re-review 2, R1): an app's resource hints, links and srcdoc children make Chromium look up no host
+        // name at all. A lookup is not a request, so neither the proxy nor the request filter sees it; only the net log
+        // does. A control name looked up through Kairos's own session proves the log records lookups.
+        const nonce = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+        const dnsName = tag => `${tag}-${nonce}.kdns.example.com`;
+        const dnsLog = path.join(os.tmpdir(), `kairos-makes-dns-${nonce}.json`);
+        await netLog.startLogging(dnsLog, { captureMode: 'default' });
+        let dnsSeen;
+        try {
+          const dnsId = await addMake('s1', 'app', 'DNS', DNS.replace(/NAME\(([a-z-]+)\)/g, (_m, tag) => dnsName(tag)));
+          await open(dnsId);
+          await ready();
+          const guestOf = id => allContents.getAllWebContents().find(wc => !wc.isDestroyed() && wc.session === host.session && wc.getURL().includes(`/api/makes/${id}/frame`));
+          const dnsGuest = guestOf(dnsId);
+          assert.ok(dnsGuest, `the DNS app runs in a guest (${where})`);
+          for (let i = 0; i < 6; i++) { dnsGuest.sendInputEvent({ type: 'mouseMove', x: 40 + i * 25, y: 40 + i * 15 }); await delay(120); }
+          dnsGuest.sendInputEvent({ type: 'mouseDown', x: 120, y: 100, button: 'left', clickCount: 1 });
+          dnsGuest.sendInputEvent({ type: 'mouseUp', x: 120, y: 100, button: 'left', clickCount: 1 });
+          for (let i = 0; i < 60 && (await inFrame(dnsId, "document.getElementById('out').textContent")) !== 'done'; i++) await delay(50);
+          await session.defaultSession.resolveHost(dnsName('control')).catch(() => null);
+          await delay(1500);
+          await close();
+        } finally {
+          await netLog.stopLogging();
+          const raw = fs.readFileSync(dnsLog, 'utf8');
+          fs.rmSync(dnsLog, { force: true });
+          const parsed = JSON.parse(raw);  // stopLogging() has finished the file
+          const types = Object.fromEntries(Object.entries(parsed.constants.logEventTypes).map(([k, v]) => [v, k]));
+          dnsSeen = new Map();
+          for (const event of parsed.events) {
+            if (!/^HOST_RESOLVER/.test(types[event.type] || '')) continue;
+            for (const name of JSON.stringify(event.params || {}).match(new RegExp(`[a-z-]+-${nonce}\\.kdns\\.example\\.com`, 'g')) || []) dnsSeen.set(name, types[event.type]);
+          }
+        }
+        assert.ok(dnsSeen.has(dnsName('control')), `the net log records lookups (the control name) (${where}): ${[...dnsSeen.keys()]}`);
+        const leaked = [...dnsSeen.keys()].filter(name => name !== dnsName('control'));
+        assert.deepEqual(leaked, [], `an app makes Chromium look up no host name (${where})`);
 
         // H1: an app that navigates its own frame anywhere stays on its own frame route (and so carries nothing out).
         const otherId = await addMake('s1', 'app', 'Other', '<p>other</p>');

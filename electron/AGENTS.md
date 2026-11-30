@@ -17,7 +17,8 @@ the page a narrow bridge.
   `desktop-log.js`, and the `screen-grab-*` files (Quick Entry and capture).
 - Packaging: `afterPack.js`, `installer.nsh`, `package.json`.
 - `makesFrameGuard.js` and `makes-guest-preload.js`: an app a chat made runs in a
-  `<webview>` guest of its own session, which reaches nothing and has no WebRTC.
+  `<webview>` guest of its own session, which reaches nothing and has no WebRTC
+  and no DNS prefetch.
 
 ## Rules
 

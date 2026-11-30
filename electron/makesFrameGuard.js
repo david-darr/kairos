@@ -1,5 +1,5 @@
 // Runs an app a chat made (a "make") in the desktop shell (Makes unit B; fix pass 2026-11-29, review H1; fix pass 2
-// 2026-11-30, review N1 and N6).
+// 2026-11-30, review N1 and N6; fix pass 3 2026-11-30, re-review 2 R1).
 //
 // An app's page carries a policy with connect-src 'none' and a sandbox without same-origin, but neither stops WebRTC: a
 // child frame the app creates (srcdoc above all) gets a fresh RTCPeerConnection, and TURN over TCP goes straight out
@@ -16,7 +16,8 @@
 //       * no permissions, no downloads, no popups, and the navigation guard below on every frame;
 //       * webPreferences forced at attach time (will-attach-webview): sandbox, contextIsolation, no Node, no nested
 //         webviews, and electron/makes-guest-preload.js in every frame, which removes WebRTC before the page's code
-//         runs (so not even the DNS lookup of a TURN host name happens) and gives the page its bridge to the pane.
+//         runs (so not even the DNS lookup of a TURN host name happens) and gives the page its bridge to the pane;
+//       * no DNS prefetch in the guest's renderers (GUEST_ARGUMENTS), so no <link rel=dns-prefetch> sends a name out.
 //   - A frame that shows /api/makes/<id>/frame (or sits inside one) may navigate only to that same make's frame route
 //     on the backend's origin; everything else is refused (will-navigate, will-frame-navigate, will-redirect). This
 //     guard is also installed on the Kairos windows themselves (installMakesFrameGuard), for any app frame there.
@@ -112,6 +113,16 @@ function guardGuest(webContents, origin) {
   return { check };
 }
 
+// No DNS prefetch in a make guest's renderers (re-review 2 R1, fix pass 3, 2026-11-30). A <link rel="dns-prefetch"> (static
+// or added by script, in the app's page or in a srcdoc child) makes the browser look the name up with the system resolver:
+// not a request, so neither the policy, the dead-end proxy nor the request filter sees it, and the name itself carries data
+// to whoever runs that domain's name server. Blink's own setting turns it off for every frame in the process; the guest's
+// renderers are the only processes that get it (additionalArguments), so Kairos's windows and Browse are untouched.
+// Measured on Electron 43 with the net log: x-dns-prefetch-control alone stops only a link's href (the frame route sends
+// it too, core/chat_makes.py); this setting alone stops every <link rel=dns-prefetch> in every frame, also after the
+// guest's preferences are recomputed (a theme or zoom change). Together no app-chosen name is looked up.
+const GUEST_ARGUMENTS = ['--blink-settings=dnsPrefetchingEnabled=false'];
+
 // Forced on every make guest, whatever the page asked for.
 function guestPreferences(webPreferences) {
   for (const key of Object.keys(webPreferences)) delete webPreferences[key];
@@ -119,6 +130,7 @@ function guestPreferences(webPreferences) {
     preload: GUEST_PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInWorker: false,
     nodeIntegrationInSubFrames: true, webviewTag: false, webSecurity: true, allowRunningInsecureContent: false,
     plugins: false, experimentalFeatures: false, javascript: true, spellcheck: false, partition: PARTITION,
+    additionalArguments: [...GUEST_ARGUMENTS],
   });
 }
 
@@ -176,5 +188,5 @@ async function mirrorCookies(from, to, origin) {
   });
 }
 
-module.exports = { MAKE_FRAME, PARTITION, GUEST_PRELOAD, WEBRTC_POLICY, makeFrameId, enclosingMake, allowed, installMakesFrameGuard,
+module.exports = { MAKE_FRAME, PARTITION, GUEST_PRELOAD, GUEST_ARGUMENTS, WEBRTC_POLICY, makeFrameId, enclosingMake, allowed, installMakesFrameGuard,
   guestRequestAllowed, proxyConfig, guardGuest, guestPreferences, attachCheck, installMakesHost, mirrorCookies };

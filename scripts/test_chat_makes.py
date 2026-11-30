@@ -162,17 +162,41 @@ class StoreTests(unittest.TestCase):
 
     def test_two_updates_at_once_both_land(self):
         """N4: one lock from reading the current version to writing the next, so two close updates never both build on
-        the same version (the second would silently drop the first's change)."""
+        the same version (the second would silently drop the first's change).
+
+        The interleaving is forced, not left to timing (re-review 2, R2): update A starts first and is inside its edit
+        before update B starts. Whenever A asks for the make's lock a second time in one update (code that lets go
+        between reading and writing), it first waits until B has worked out its own edit, so B provably reads the
+        version A read. With one lock A never asks twice, B waits for A, and both changes land."""
         import threading
-        import time as _time
         sid = new_chat()
         data, _ = chat_makes.create(sid, SINGLE_USER, "app", "Tip", TIP, by="Model")
-        real = chat_makes.apply_edits
+        real_edits, real_lock = chat_makes.apply_edits, chat_makes._lock
+        a_editing, b_edited = threading.Event(), threading.Event()
+        entries = {}
 
-        def slow(text, edits):
-            out = real(text, edits)
-            _time.sleep(0.3)  # the window in which the other update used to read the same version
+        def edits(text, edit_list):
+            name = threading.current_thread().name
+            if name == "A":
+                a_editing.set()
+            out = real_edits(text, edit_list)
+            if name == "B":
+                b_edited.set()
             return out
+
+        class Gate:
+            def __init__(self, lock):
+                self.lock = lock
+
+            def __enter__(self):
+                name = threading.current_thread().name
+                entries[name] = entries.get(name, 0) + 1
+                if name == "A" and entries[name] > 1:
+                    b_edited.wait(5)  # A let go of the lock mid-update: B gets in and reads the same version
+                return self.lock.__enter__()
+
+            def __exit__(self, *exc):
+                return self.lock.__exit__(*exc)
         errors = []
 
         def change(find, replace):
@@ -180,13 +204,14 @@ class StoreTests(unittest.TestCase):
                 chat_makes.update(data["id"], sid, edits=[{"find": find, "replace": replace}], by="Model")
             except Exception as error:  # noqa: BLE001 - reported below
                 errors.append(error)
-        with patch.object(chat_makes, "apply_edits", slow):
-            threads = [threading.Thread(target=change, args=("Bill ", "Amount ")), threading.Thread(target=change, args=("Tip %", "Tip percent"))]
-            for thread in threads:
-                thread.start()
-                _time.sleep(0.05)
-            for thread in threads:
-                thread.join()
+        with patch.object(chat_makes, "apply_edits", edits), patch.object(chat_makes, "_lock", lambda make_id: Gate(real_lock(make_id))):
+            a = threading.Thread(target=change, args=("Bill ", "Amount "), name="A")
+            b = threading.Thread(target=change, args=("Tip %", "Tip percent"), name="B")
+            a.start()
+            self.assertTrue(a_editing.wait(5), "update A reached its edit")
+            b.start()
+            a.join(10)
+            b.join(10)
         self.assertEqual(errors, [])
         final = chat_makes.content(data["id"])
         self.assertEqual(chat_makes.get(data["id"])["latest"], 3)
@@ -435,6 +460,7 @@ class FrameTests(unittest.TestCase):
         self.assertFalse([src for src in script_src.split()[1:] if src.endswith("/")], script_src)
         self.assertEqual(response.headers["x-frame-options"], "SAMEORIGIN")
         self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(response.headers["x-dns-prefetch-control"], "off", "R1: the frame route turns DNS prefetch off")
         self.assertNotIn("x-kairos-design-render", response.headers)
 
     def test_the_middleware_keeps_an_own_policy_only_on_the_frame_path(self):
@@ -446,7 +472,9 @@ class FrameTests(unittest.TestCase):
     def test_the_page_is_kairos_head_then_the_models_html_and_nothing_else(self):
         page = self.frame().text
         head, rest = page.split("</head>", 1)
-        self.assertTrue(head.startswith("<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\""), head[:120])
+        # R1: DNS prefetch is off before anything else in the page (it cannot be turned back on after), then the policy.
+        self.assertTrue(head.startswith('<!doctype html><html><head><meta http-equiv="x-dns-prefetch-control" content="off">'
+                                        '<meta charset="utf-8"><meta http-equiv="Content-Security-Policy"'), head[:160])
         self.assertIn('"chan1234"', head, "the bridge is first, on its channel")
         self.assertEqual(rest, TIP, "after Kairos's head comes the model's page, byte for byte")
         # Nothing of the person's: the head is built only from the policy, the bridge shim, the base look and library tags.
@@ -455,7 +483,7 @@ class FrameTests(unittest.TestCase):
         # L2: a "<head>" in a comment or a string before the real one cannot move Kairos's head into it.
         tricky = '<!-- put styles in <head> --><script>var s = "<head>";</script><html><head><title>T</title></head><body>x</body></html>'
         built = chat_makes.frame_document(tricky, "http://x", "chan1234")
-        self.assertTrue(built.startswith("<!doctype html><html><head><meta charset"))
+        self.assertTrue(built.startswith("<!doctype html><html><head>" + chat_makes.DNS_PREFETCH_OFF + "<meta charset"))
         self.assertLess(built.index("chan1234"), built.index("<!-- put styles"))
         self.assertFalse("react.production.min.js\"></script>" in page, "a page without JSX gets no React")
         jsx = chat_makes.frame_document('<div id="root"></div><script type="text/jsx">ReactDOM.createRoot(root).render(<b>Hi</b>)</script>',
@@ -553,16 +581,19 @@ class StaticTests(unittest.TestCase):
                         create.index("new BrowserWindow("))
         self.assertIn("webviewTag: true", create)
         self.assertIn("preload, webviewTag: true }", windows)
-        # N6: no window claims a guard by a fixed flag; the viewer asks the window (a working <webview>), not the preload.
-        preload = (REPO / "electron" / "preload.js").read_text(encoding="utf-8")
-        viewer = (REPO / "static" / "js" / "makesViewer.js").read_text(encoding="utf-8")
-        self.assertNotIn("makesFrameGuard", preload)
-        self.assertNotIn("__kairosMakesFrameGuard", viewer)
-        self.assertNotIn("jarvis?.makesFrameGuard", viewer)
-        self.assertIn("state.allowRun === n", viewer, "N3: a click on Run is for its version only")
         import subprocess
         result = subprocess.run(["node", str(REPO / "scripts" / "test_makes_frame_guard.cjs")], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_the_run_gate_by_behaviour(self):
+        """N3 and N6 by behaviour, not text (re-review 2, R3): scripts/test_makes_viewer_gate.cjs runs the real
+        makesViewer.js on a fake page. In a browser a click on Run is for its version only; a window with the real
+        preload bridge and even the old guard flags, but no working <webview>, still waits for Run; a working <webview>
+        runs each version at once in the make partition."""
+        import subprocess
+        result = subprocess.run(["node", str(REPO / "scripts" / "test_makes_viewer_gate.cjs")], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS: makes viewer gate", result.stdout)
 
     def test_the_viewer_never_gives_an_app_same_origin(self):
         viewer = (REPO / "static" / "js" / "makesViewer.js").read_text(encoding="utf-8")

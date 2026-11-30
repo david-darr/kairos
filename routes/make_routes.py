@@ -140,4 +140,4 @@ async def frame(make_id: str, request: Request, channel: str = Query(pattern=r"^
     page = chat_makes.frame_document(html, origin, channel)
     return HTMLResponse(page, headers={"Content-Security-Policy": chat_makes.frame_header(origin), "X-Kairos-Design-Render": "1",
                                        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
-                                       "Referrer-Policy": "no-referrer"})
+                                       "Referrer-Policy": "no-referrer", "X-DNS-Prefetch-Control": "off"})

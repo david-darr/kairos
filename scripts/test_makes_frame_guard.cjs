@@ -70,11 +70,15 @@ for (const name of ['will-navigate', 'will-frame-navigate', 'will-redirect']) {
 
 // Attaching: only in the partition, only for a make's frame route; the preferences are forced, whatever was asked.
 const attach = attachCheck(origin);
-const prefs = { preload: 'C:/evil.js', nodeIntegration: true, contextIsolation: false, sandbox: false, webviewTag: true, partition: 'persist:x' };
+const prefs = { preload: 'C:/evil.js', nodeIntegration: true, contextIsolation: false, sandbox: false, webviewTag: true, partition: 'persist:x',
+  additionalArguments: ['--blink-settings=dnsPrefetchingEnabled=true'] };
 assert.equal(fire({ handlers: { a: (event) => attach(event, prefs, { partition: PARTITION, src: route(id) }) } }, 'a', {}), false);
 assert.deepEqual(prefs, guestPreferences({}));
 assert.equal(prefs.preload, GUEST_PRELOAD);
 assert.ok(prefs.sandbox && prefs.contextIsolation && !prefs.nodeIntegration && !prefs.webviewTag && prefs.nodeIntegrationInSubFrames && prefs.partition === PARTITION);
+// R1: the guest's renderers get no DNS prefetch, whatever arguments the page asked for (makes-app-dns proves it with the net log).
+assert.deepEqual(prefs.additionalArguments, ['--blink-settings=dnsPrefetchingEnabled=false']);
+assert.deepEqual(guard.GUEST_ARGUMENTS, ['--blink-settings=dnsPrefetchingEnabled=false']);
 for (const params of [{ partition: 'persist:other', src: route(id) }, { partition: PARTITION, src: 'https://example.com/' }, { partition: PARTITION, src: `${origin}/` }, {}]) {
   assert.equal(fire({ handlers: { a: (event) => attach(event, {}, params) } }, 'a', {}), true, `refused: ${JSON.stringify(params)}`);
 }
