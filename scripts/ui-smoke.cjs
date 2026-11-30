@@ -575,6 +575,13 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['chrome shell'], errors }, null, 2));
       return;
     }
+    if (process.argv.includes('--shell-speed-only')) {  // Tab switch speed and the Browse logo (2026-11-29, shell-speed-checks.cjs).
+      await require('./shell-speed-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, output, base, fs });
+      assert.deepEqual(errors, [], 'Shell speed renderer errors');
+      console.log('PASS: shell speed (tab switches under budget, Browse logo animates).');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['shell speed'], errors }, null, 2));
+      return;
+    }
     if (process.argv.includes('--shell-only')) {  // The round-2 shell: app switcher, marks, sidebar, rail, history popout, tab fades, Solid chrome (shell-checks.cjs).
       await require('./shell-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, output });
       assert.deepEqual(errors, [], 'Shell renderer errors');
@@ -3071,6 +3078,11 @@ app.whenReady().then(async () => {
     await win.loadURL(base);
     await waitFor("!!document.querySelector('.nc-cards')");
     console.log(`PASS: Browse mode screen (${await require('./browse-ui-checks.cjs')({ js, base, output, fs })} steps).`);
+    // Tab switches under budget and the Browse logo moving (2026-11-29, shell-speed-checks.cjs).
+    win.setContentSize(1440, 900);
+    await win.loadURL(base);
+    await waitFor("!!document.querySelector('.nc-cards')");
+    await require('./shell-speed-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, output, base, fs });
     // Every Bots check (scripts/bots-*-checks.cjs), each from a fresh page and the plain demo, leaving it as it found it.
     for (const file of botsChecks) {
       win.setContentSize(1440, 900);

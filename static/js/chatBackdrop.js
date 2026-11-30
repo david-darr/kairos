@@ -26,6 +26,20 @@ function sceneFocus(name) { return halftoneFocus(name) || SCENES[name].defaultFo
 // below redraw instead of serving something stale.
 function sourceKey(name) { const focus = sceneFocus(name); return `${halftoneSource(name)} ${halftoneVersion(name)} ${focus.x},${focus.y}`; }
 
+// 2026-11-29 (David: tab changes feel slow): the first draw of a scene in a new palette (a first visit after a look
+// change) takes 100-200 ms on the main thread. It used to run while the tab was changing, so the click showed
+// nothing for that long. It now waits for the tab fade to end; the page's own colour is there meanwhile and
+// the dots arrive right after (a visit with the scene already drawn is unchanged: it comes from the cache).
+function afterTabFade() {
+  const root = document.documentElement;
+  if (!root.classList.contains("tab-fade")) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => { clearInterval(watch); clearTimeout(limit); resolve(); };
+    const watch = setInterval(() => { if (!root.classList.contains("tab-fade")) done(); }, 30);
+    const limit = setTimeout(done, 500);
+  });
+}
+
 async function sceneCanvas(name, W, H) {
   const palette = halftonePalette();
   const key = `${name} ${W}x${H} ${JSON.stringify(palette)} ${sourceKey(name)} ${backgroundEffectKey()}`;
@@ -33,6 +47,8 @@ async function sceneCanvas(name, W, H) {
   const scene = SCENES[name];
   const focus = sceneFocus(name);
   const img = await loadDitherImage(halftoneSource(name), halftoneVersion(name));
+  if (document.hidden) throw new Error('Backdrop paused');
+  await afterTabFade();
   if (document.hidden) throw new Error('Backdrop paused');
   const canvas = document.createElement("canvas");
   const ms = drawSceneDither(canvas, img, W, H, { cell: scene.cell, focusX: focus.x, focusY: focus.y, palette });

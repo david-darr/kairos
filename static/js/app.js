@@ -21,7 +21,7 @@ import { phoneRoute, initMobileShell, isPhoneShell } from './mobileShell.js';
 import { hasLeaveGuard, canLeaveView } from './leaveGuard.js';
 
 import { mountForgeRail } from './forgeRail.js';
-import { MODES, FORGE_NAV, BOTS_NAV, restoreMode, modeForTab, homeTabFor } from './appModes.js';
+import { MODES, FORGE_NAV, BOTS_NAV, BOTS_TEAM_TABS, restoreMode, modeForTab, homeTabFor } from './appModes.js';
 import { createSwitcher } from './appSwitcher.js';
 import { normalizeBotsTarget, notificationTarget, sessionTarget } from './botsNavigation.js';
 import { createWatcher as watchBotInbox, prefs as botNotifyPrefs } from './botNotifications.js';
@@ -90,11 +90,15 @@ export async function switchMode(mode) {
   if (!modeAllowed(mode)) return;
   rememberMode(MODES.includes(mode) ? mode : 'kairos');
   const requested = navigationRequests;
-  await buildSidebar();
-  // A screen asked for while the sidebar was rebuilding (a chat link, a notification, a quick click) is where
-  // the person is going: the mode's home must not land on top of it afterwards (2026-11-10).
-  if (requested !== navigationRequests) return;
-  return switchTab(homeTabFor(appMode));
+  // 2026-11-29 (David: tab changes feel slow): the mode's home no longer waits for the sidebar rebuild (auth and
+  // custom-tab fetches, 100 ms and more). Both start together; the page fades in while the sidebar fills.
+  const built = buildSidebar();
+  // A screen asked for in the same instant (a chat link, a notification, a quick click) is where the person
+  // is going: the mode's home must not land on top of it (2026-11-10).
+  if (requested !== navigationRequests) { await built; return; }
+  const shown = switchTab(homeTabFor(appMode));
+  await built;
+  return shown;
 }
 
 const modules = {};
@@ -184,6 +188,11 @@ function switchTabNow(tabId, options) {
 // fades in as "Loading" and fills as it arrives. Changing to the same tab (a chat opening another chat) is
 // not a tab change and does not fade.
 let fadeRun = 0;
+// The fade waits for the new tab's first draw, but never longer than this (2026-11-29: was 220 ms; the new tab
+// is on screen within about 100 ms of the click, and a slow one fades in as "Loading" and fills as it arrives).
+const FIRST_DRAW_WAIT = 80;
+let pendingSidebar = null;   // the sidebar rebuild a mode change started (performSwitch); switches resolve once it is done
+const isBuiltInTab = id => [...NAV, ...FORGE_NAV, ...BOTS_NAV].some(item => item.id === id) || ['forgeShell', 'botsShell', 'botsAutomations', 'browse'].includes(id) || Object.hasOwn(BOTS_TEAM_TABS, id);
 function fadeSwitch(tabId, options) {
   const root = document.documentElement;
   root.classList.add("tab-fade");
@@ -192,9 +201,9 @@ function fadeSwitch(tabId, options) {
     let transition;
     try {
       transition = document.startViewTransition(() => {
-        const run = performSwitch(tabId, options);
-        run.then(resolve, resolve);
-        return Promise.race([run, new Promise((r) => setTimeout(r, 220))]);
+        const run = performSwitchNow(tabId, options);
+        run.then(() => pendingSidebar).then(resolve, resolve);
+        return Promise.race([run, new Promise((r) => setTimeout(r, FIRST_DRAW_WAIT))]);
       });
     } catch (_) { root.classList.remove("tab-fade"); performSwitch(tabId, options).then(resolve, resolve); return; }
     transition.ready.catch(() => {});
@@ -202,10 +211,19 @@ function fadeSwitch(tabId, options) {
   });
 }
 
-async function performSwitch(tabId, options = {}) {
+// A switch is done when the page is drawn and any sidebar rebuild it started has finished.
+const performSwitch = (tabId, options) => performSwitchNow(tabId, options).then(() => pendingSidebar);
+
+async function performSwitchNow(tabId, options = {}) {
   const mode = SHARED_TABS.has(tabId) ? appMode : modeForTab(tabId);
   if (!modeAllowed(mode)) return;
-  if (mode !== appMode) { rememberMode(mode); await buildSidebar(); }
+  // 2026-11-29: the sidebar rebuild runs beside the page instead of before it. Only a tab that comes from the
+  // sidebar rebuild itself (an installed one: its view URL arrives with the custom-tabs fetch) has to wait for it.
+  if (mode !== appMode) {
+    rememberMode(mode);
+    pendingSidebar = buildSidebar().catch(() => {});
+    if (!isBuiltInTab(tabId)) await pendingSidebar;
+  }
   const version = ++navigationVersion;
   // The side browser's chrome lives in the Chat view's DOM, but in the
   // desktop app the page itself is a NATIVE view owned by the main process.

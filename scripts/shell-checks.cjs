@@ -57,19 +57,19 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
     await new Promise(r => setTimeout(r, 150));
     const name = (n, sel) => getComputedStyle(n.querySelector(sel)).animationName;
     const out = { frame: [forge, browse].map(n => n.getAttribute('viewBox')), flame: name(forge, '.k-mark-flame'), spark: name(forge, '.k-mark-spark'), blink: name(forge, '.k-mark-eye'), breathe: name(forge, '.k-mark-body'),
-      spin: name(browse, '.k-mark-mer'), scan: name(browse, '.k-mark-gaze'), moon: !!browse.querySelector('animateMotion'), restMoon: !still.querySelector('animateMotion'), stillFlat: name(still, '.k-mark-mer'),
+      spin: name(browse, '.k-mark-mer'), scan: name(browse, '.k-mark-gaze'), moon: name(browse, '.k-mark-moon'), restMoon: name(still, '.k-mark-moon'), stillFlat: name(still, '.k-mark-mer'),
       gold: getComputedStyle(forge.querySelector('stop')).stopColor, powder: getComputedStyle(browse.querySelector('stop')).stopColor };
     host.remove(); return out; })()`);
   assert.deepEqual(marks.frame, ['16 26 108 108', '16 26 108 108'], 'the iPhone framing, so marks sit centred');
   assert.deepEqual([marks.flame, marks.spark, marks.blink, marks.breathe, marks.spin, marks.scan], ['k-mark-flicker', 'k-mark-spark', 'k-mark-blink', 'k-mark-breathe', 'k-mark-spin', 'k-mark-scan'], 'every loop runs on a live mark');
-  assert.ok(marks.moon && marks.restMoon && marks.stillFlat === 'none', 'the moon orbits on a live mark and rests on a still one; a still mark runs nothing');
+  assert.ok(marks.moon === 'k-mark-orbit' && marks.restMoon === 'none' && marks.stillFlat === 'none', 'the moon orbits on a live mark and rests on a still one; a still mark runs nothing');
   assert.notEqual(marks.gold, marks.powder); assert.ok(/^rgb\(/.test(marks.gold), 'colours come from the --k-forge-* and --k-browse-* tokens');
   await reduced(true); await delay(150);
   const calm = await js(`(async () => {
     const m = await import('/static/js/appMarks.js'), host = document.createElement('div'); document.body.append(host);
     const forge = m.appMark('forge', 50), browse = m.appMark('browse', 50); host.append(forge, browse); await new Promise(r => setTimeout(r, 100));
     const n = (el, sel) => getComputedStyle(el.querySelector(sel)).animationName;
-    const out = [n(forge, '.k-mark-flame'), n(forge, '.k-mark-eye'), n(forge, '.k-mark-body'), n(browse, '.k-mark-mer'), n(browse, '.k-mark-gaze'), !!browse.querySelector('animateMotion'), getComputedStyle(forge.querySelector('.k-mark-spark')).display];
+    const out = [n(forge, '.k-mark-flame'), n(forge, '.k-mark-eye'), n(forge, '.k-mark-body'), n(browse, '.k-mark-mer'), n(browse, '.k-mark-gaze'), n(browse, '.k-mark-moon'), getComputedStyle(forge.querySelector('.k-mark-spark')).display];
     host.remove(); return out; })()`);
   assert.deepEqual(calm, ['none', 'none', 'none', 'none', 'none', false, 'none'], 'reduced motion stops every loop, the moon\'s SMIL path included (it is drawn at rest)');
   await reduced(false);
@@ -371,8 +371,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
     await m.switchTab('library'); await new Promise(r => setTimeout(r, 500)); clearInterval(watch); await m.switchTab('home'); await new Promise(r => setTimeout(r, 500));
     return [...seen]; })()`);
   const motion = await fade();
-  assert.ok(motion.some(x => x.startsWith('::view-transition-old(kairos-tab):rd-tab-out:240') && x.includes('cubic-bezier(0.42, 0, 0.58, 1)')), `the old tab fades out and scales to .985 on the gentle curve: ${JSON.stringify(motion)}`);
-  assert.ok(motion.some(x => x.startsWith('::view-transition-new(kairos-tab):rd-tab-in:240')), 'the new one fades in');
+  assert.ok(motion.some(x => x.startsWith('::view-transition-old(kairos-tab):rd-tab-out:120') && x.includes('cubic-bezier(0.2, 0.8, 0.2, 1)')), `the old tab fades out and scales to .985 on the quick ease-out (2026-11-29, was 240 ms gentle): ${JSON.stringify(motion)}`);
+  assert.ok(motion.some(x => x.startsWith('::view-transition-new(kairos-tab):rd-tab-in:120')), 'the new one fades in');
   assert.equal(await js("document.documentElement.classList.contains('tab-fade')"), false, 'and the transition ends cleanly');
   await reduced(true);
   const calmMotion = await fade();

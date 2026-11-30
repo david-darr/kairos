@@ -54,7 +54,7 @@ module.exports = async function browseChecks({ js, base, output, fs }) {
 
     // Layout (2026-11-24): Browse uses the normal Kairos sidebar, filling its body; one blank tab shows the new tab page.
     assert.equal(await run("return document.documentElement.dataset.appMode;"), 'browse');
-    assert.equal(await run("return getComputedStyle(document.querySelector('#sidebar')).display !== 'none' && document.querySelector('#sidebar').getBoundingClientRect().width;"), 232, 'the normal sidebar, 232px wide, as in Kairos and Forge');
+    assert.equal(await run("return getComputedStyle(document.querySelector('#sidebar')).display !== 'none' && Math.round(document.querySelector('#sidebar').getBoundingClientRect().width);"), 232, 'the normal sidebar, 232px wide, as in Kairos and Forge');  // rounded (2026-11-29): the page no longer waits for the sidebar rebuild, so its width spring can still be in its last fraction of a pixel
     assert.equal(await run("return document.querySelector('#nav > .browse-side.is-docked') !== null && !document.querySelector('.browse > .browse-side') && !document.getElementById('titlebar-switcher');"), true, 'Browse is in the sidebar body, and the separate strip and the compact switcher are gone');
     assert.equal(await run("return document.querySelector('#app-switcher .rd-brand-name').textContent;"), 'BROWSE', 'the sidebar header carries the logo and the app switcher, showing Browse');
     assert.equal(await run("return getComputedStyle(document.querySelector('#app-switcher')).webkitAppRegion;"), 'no-drag', 'the switcher is clickable, not a drag area');

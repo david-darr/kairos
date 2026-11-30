@@ -209,14 +209,20 @@
 }
 
 /* Tab change (2026-11-17, the mock's tab curve; app.js fadeSwitch): the old tab fades out and settles to .985 while
-   the new one fades in from .985, on the gentle curve in 240 ms. Only #view-content is captured; the rest of the
-   page stays put. Reduced motion: a plain, shorter fade with no scale. */
+   the new one fades in from .985. 2026-11-29 (David: "a little slow"): 120 ms (--rd-dur-tap) on the quick ease-out
+   (--rd-ease) instead of 240 ms on the symmetric gentle curve, whose first third showed almost nothing: the new
+   tab is half visible about 40 ms after it has drawn. Only #view-content is captured; the rest of the page stays
+   put. Reduced motion: a plain fade with no scale. */
 :root.tab-fade #view-content { view-transition-name: kairos-tab; }
 :root.tab-fade::view-transition { pointer-events: none; }
 :root.tab-fade::view-transition-old(root), :root.tab-fade::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
-:root.tab-fade::view-transition-group(kairos-tab) { animation-duration: var(--rd-dur-gentle); animation-timing-function: var(--rd-gentle); }
-:root.tab-fade::view-transition-old(kairos-tab) { animation: rd-tab-out var(--rd-dur-gentle) var(--rd-gentle) both; mix-blend-mode: normal; }
-:root.tab-fade::view-transition-new(kairos-tab) { animation: rd-tab-in var(--rd-dur-gentle) var(--rd-gentle) both; mix-blend-mode: normal; }
+/* The page behind is not captured as its own change, but the browser still runs its default 250 ms group animation, and a view
+   transition is not finished until every one of its animations is: that held the old picture over the live page for 130 ms
+   after the fade had ended (2026-11-29). */
+:root.tab-fade::view-transition-group(root) { animation: none; }
+:root.tab-fade::view-transition-group(kairos-tab) { animation-duration: var(--rd-dur-tap); animation-timing-function: var(--rd-ease); }
+:root.tab-fade::view-transition-old(kairos-tab) { animation: rd-tab-out var(--rd-dur-tap) var(--rd-ease) both; mix-blend-mode: normal; }
+:root.tab-fade::view-transition-new(kairos-tab) { animation: rd-tab-in var(--rd-dur-tap) var(--rd-ease) both; mix-blend-mode: normal; }
 @keyframes rd-tab-out { to { opacity: 0; transform: scale(.985); } }
 @keyframes rd-tab-in { from { opacity: 0; transform: scale(.985); } }
 @media (prefers-reduced-motion: reduce) {
