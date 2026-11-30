@@ -2013,6 +2013,8 @@ async def _roblox_assets(args, ctx):
 
 # The Design canvas's tools register themselves into this table.
 from core import design_tools, image_tools, video_tools  # noqa: E402,F401
+# The Makes tools (apps, documents, diagrams and code beside a chat; Makes unit B, 2026-11-29), for every model.
+from core import make_tools  # noqa: E402,F401
 
 
 # -- Bots resource tools, registered through guarded imports (Bots Phase 2 U4) ------------------

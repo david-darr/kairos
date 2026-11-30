@@ -117,18 +117,23 @@ def linked_work_context(session_id: str) -> str:
     recent = lambda rows: sorted(rows, key=lambda r: r.get("updated") or r.get("created") or 0, reverse=True)[:LINKED_MAX]
     videos = recent(video_store.videos_for_chat(session_id))
     designs = recent(design_store.designs_for_chat(session_id))
-    if not videos and not designs:
+    from core import chat_makes  # a chat's apps, documents, diagrams and code (Makes unit B, 2026-11-29)
+    makes = chat_makes.for_session(session_id)[:LINKED_MAX]
+    if not videos and not designs and not makes:
         return ""
     items = [f'video {v["id"]} "{_label(v.get("title"))}" (version {v.get("version", 1)})' for v in videos]
     items += [f'design {d["id"]} "{_label(d.get("title"))}"' for d in designs]
+    items += [f'{m["type"]} make {m["id"]} "{_label(m.get("title"))}" (version {m.get("latest", 1)})' for m in makes]
     tools = []
     if videos:
         tools.append("for a video, video_outline, then video_edit or video_add_image, video_preview and video_render")
     if designs:
         tools.append("for a design, design_edit or design_add_board")
+    if makes:
+        tools.append("for a make, make_read then make_update with find/replace edits")
     return ("\n\n[Linked work] This chat already has: " + "; ".join(items) + ". When the user asks to change, extend "
             "or redo it, change that one in place (" + "; ".join(tools) + "), passing its id. Do not build a separate "
-            "video or design with the shell, scripts or files, and make a new one only when the user asks for a new one.")
+            "video, design or make with the shell, scripts or files, and make a new one only when the user asks for a new one.")
 
 
 def design_mode_context(session_id: str) -> str:

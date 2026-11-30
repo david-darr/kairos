@@ -5,6 +5,7 @@ const { scriptSrc } = require('./app-page-policy.cjs');
 const { app, BrowserWindow, session } = require("electron");
 const { exitAfterFlush } = require('./electron-exit.cjs');
 const designChecks = require('./design-canvas-checks.cjs');
+const makesApps = require('./makes-app-checks.cjs');  // Makes unit B: a chat's apps, documents, diagrams and code
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -41,6 +42,8 @@ const botsAnswer = (call) => { if (!demoState.botsLive) return undefined; for (c
 const computerImage = fs.readFileSync(path.join(root, 'static', 'img', 'computer-fixture.jpg')).toString('base64');
 demoState.computerImage = computerImage;
 const errors = [];
+// What a make's sandboxed frame logs (its own errors, the policy refusing what it tried) is the app's, not Kairos's: kept apart.
+const appConsole = [];
 const liveRuns = {};
 const liveClients = new Set();
 let liveCounter = 0;
@@ -79,6 +82,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname.startsWith("/api/")) {
     if (req.method === 'GET') reads.push({ path: url.pathname, query: Object.fromEntries(url.searchParams) });
     if (designChecks.serve(url, req, res)) return;  // The Design canvas (design-canvas-checks.cjs).
+    if (makesApps.serve(url, req, res)) return;  // A chat's makes and an app's sandboxed frame (makes-app-checks.cjs).
     // A chat's background tasks (static/js/backgroundTasks.js): none in the demo.
     if (/^\/api\/chat\/background\/[^/]+$/.test(url.pathname)) {
       res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ items: [], notes: [] })); return;
@@ -179,6 +183,7 @@ const server = http.createServer(async (req, res) => {
           if ((demoState.liveHoldIds || []).includes(id)) return;
           if (id === 'patch-progress') return;
           if (demoState.artifactHold && id === 's1') return;
+          if (await makesApps.turn(id, parsed, { liveChunk, liveFinish, liveBroadcast })) return;  // makes-flow's scripted model
           if (demoState.computerTurn) {
             liveChange(id, { runId: 'r-computer' });
             const send = (kind, detail) => liveEvent(id, 'tool_event', {
@@ -305,9 +310,17 @@ app.whenReady().then(async () => {
     if (details.url === "https://api.github.com/repos/david-darr/kairos/releases/latest") return cb({ redirectURL: base + "/__github-latest" });
     cb({ cancel: true });
   });
-  const win = new BrowserWindow({ width: 1440, height: 900, show: false, useContentSize: true, webPreferences: { offscreen: true, contextIsolation: true, nodeIntegration: false } });
+  // Makes unit B (fix pass 2, review N1): as in the desktop app, apps run in <webview> guests of their own guarded session,
+  // set up app-wide before the window loads (electron/makesFrameGuard.js); the window has webviewTag only for them.
+  await require('../electron/makesFrameGuard.js').installMakesHost({ app, session, origin: base, onRequest: details => { if (details.url.startsWith(base + '/')) cover(details.url); } });
+  const win = new BrowserWindow({ width: 1440, height: 900, show: false, useContentSize: true, webPreferences: { offscreen: true, contextIsolation: true, nodeIntegration: false, webviewTag: true } });
   let lastCapture = 'startup';
   win.webContents.on("console-message", (details) => {
+    if (details.frame?.url?.includes('/api/makes/')) { appConsole.push(details.message); return; }
+    // Electron 43 logs this from its own <webview> code whenever a webview leaves the page (a make's app closing or
+    // changing version), whatever the page does first (measured 2026-11-30: removing, blanking or hiding it first all log it).
+    // It is Electron's, not Kairos's, so it is kept apart like an app's own console. Exactly that line, nothing wider.
+    if (/^Uncaught Error: Invalid guestInstanceId: \d+$/.test(details.message)) { appConsole.push(details.message); return; }
     if (details.level === 'error' || /ResizeObserver/i.test(details.message))
       errors.push(/ResizeObserver/i.test(details.message) ? `${details.message} after ${lastCapture} (${details.sourceId}:${details.lineNumber})` : details.message);
   });
@@ -431,9 +444,10 @@ app.whenReady().then(async () => {
     if (process.argv.includes('--makes-only')) {  // The Makes pane alone: one pane for a chat's designs and files (artifact-pane-checks.cjs makes, design-canvas-checks.cjs makes).
       await require('./artifact-pane-checks.cjs').makes({ js, win, waitFor, capture, base, delay, navigate, errors });
       await designChecks.makes({ js, waitFor, delay, navigate, win, capture, base, errors, overflow });
+      await makesApps.run({ js, win, waitFor, capture, delay, navigate, errors, writes, liveBroadcast, appConsole, base });
       assert.deepEqual(errors, [], 'Makes pane renderer errors');
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['makes pane'], errors }, null, 2));
-      console.log('PASS: makes pane (one pane, picker, Preview/Code, stepper, full screen, restore; Night and Parchment, desktop and 1100px).'); console.log('Screenshots: ' + output); return;
+      console.log('PASS: makes pane (one pane, picker, Preview/Code, stepper, full screen, restore; apps in their sandbox, isolation, Try fixing, auto-open, the scripted tip-calculator flow; Night and Parchment, desktop and 1100px).'); console.log('Screenshots: ' + output); return;
     }
     if (process.argv.includes('--makes-shots')) {  // Pictures of the Makes pane for the report (the same script runs on the build before it, with MAKES_PHASE=before).
       await designChecks.makesShots({ js, waitFor, delay, navigate, win, capture, base, phase: process.env.MAKES_PHASE || 'after' });
@@ -3057,6 +3071,8 @@ app.whenReady().then(async () => {
     console.log('PASS: design canvas.');
     await designChecks.makes({ js, waitFor, delay, navigate, win, capture, base, errors, overflow });
     console.log('PASS: makes pane.');
+    await makesApps.run({ js, win, waitFor, capture, delay, navigate, errors, writes, liveBroadcast, appConsole, base });
+    console.log('PASS: makes apps.');
     const agentLayout = await require('./agents-layout-checks.cjs')({ js, waitFor, delay, navigate, win, capture, writes, demoState, base, inbox:calendarFixtures.agentInbox });
     await require('./mobile-shell-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes, overflow, demoState });
     console.log('PASS: phone shell.');

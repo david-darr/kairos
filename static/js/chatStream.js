@@ -100,6 +100,11 @@ function _packet(packet) {
     if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('kairos:design-changed', { detail: packet }));
     return;
   }
+  // A chat's app, document, diagram or code got a version (core/chat_makes.py): the Makes pane opens or redraws it (chatContent.js).
+  if (packet.type === 'make_changed') {
+    if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('kairos:make-changed', { detail: packet }));
+    return;
+  }
   // Bots runtime frames (queue changes, turn lifecycle: U1's `bot.*` types) belong to the Bots conversation
   // that is open on that session. They never touch a live turn's text, so they are only handed on.
   if (['bot_card', 'bot_automation_change'].includes(packet.type)) {

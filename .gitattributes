@@ -9,3 +9,6 @@ scripts/fixtures/kairos_cli/** -text
 # static/vendor/three: hashes in its VENDORED.txt (core/three_vendor.check); the site demo's copy too.
 static/vendor/three/** -text
 docs/demo/static/vendor/three/** -text
+# static/vendor/makes: hashes in its VENDORED.txt (core/chat_makes.vendor_problems); the site demo's copy too.
+static/vendor/makes/** -text
+docs/demo/static/vendor/makes/** -text

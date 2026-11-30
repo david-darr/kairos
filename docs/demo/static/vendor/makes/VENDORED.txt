@@ -1,0 +1,31 @@
+The libraries a chat's app (a "make") may load, served from Kairos itself (Makes unit B, D2 fully offline, 2026-11-29).
+Built by scripts/build-makes-vendor.cjs; the frame policy (core/chat_makes.py csp) allows scripts from this folder only.
+
+Packages:
+  react 18.3.1 MIT (UMD production build, unchanged)
+  react-dom 18.3.1 MIT (UMD production build, unchanged)
+  @jridgewell/gen-mapping 0.3.13 MIT (bundled into sucrase.min.js)
+  @jridgewell/resolve-uri 3.1.2 MIT (bundled into sucrase.min.js)
+  @jridgewell/sourcemap-codec 1.5.5 MIT (bundled into sucrase.min.js)
+  @jridgewell/trace-mapping 0.3.31 MIT (bundled into sucrase.min.js)
+  lines-and-columns 1.2.4 MIT (bundled into sucrase.min.js)
+  sucrase 3.35.1 MIT (transform() bundled into sucrase.min.js with esbuild)
+  ts-interface-checker 0.1.13 Apache-2.0 (bundled into sucrase.min.js)
+  makes-runtime.js: Kairos, runs <script type="text/jsx"> through Sucrase
+  kairos-chart.js: Kairos, small SVG bar, line and pie charts (no chart library was available offline)
+
+Files (name, bytes, sha256):
+  react.production.min.js 10,751 sha256 d949f1c3687aedadcedac85261865f29b17cd273997e7f6b2bfc53b2f9d4c4dd
+  react-dom.production.min.js 131,835 sha256 35f4f974f4b2bcd44da73963347f8952e341f83909e4498227d4e26b98f66f0d
+  sucrase.min.js 295,353 sha256 db6ae845cc38656b67d72c892480181112ba2ed7bf1c9b81e689d990025f5c80
+  makes-runtime.js 3,219 sha256 c78e6b4d947765d18a44b26bff5f4c7703feb866e16606e6c57f1f14523dd6d5
+  kairos-chart.js 8,342 sha256 8dd852e120ab08ff3e932b88e0d5b48bfcb98fce81a02606d7bb62a05058151f
+  licenses/react.txt 1,086 sha256 52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85
+  licenses/react-dom.txt 1,086 sha256 52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85
+  licenses/@jridgewell__gen-mapping.txt 1,080 sha256 769d154fbde32a915af110b1123650bc79f4cbe675acc66e005265bf069c6c6c
+  licenses/@jridgewell__resolve-uri.txt 1,079 sha256 b8778b155bfde5a28b023a558753c0fa058a52bb9de35c343c250be1bbcdedab
+  licenses/@jridgewell__sourcemap-codec.txt 1,080 sha256 769d154fbde32a915af110b1123650bc79f4cbe675acc66e005265bf069c6c6c
+  licenses/@jridgewell__trace-mapping.txt 1,080 sha256 769d154fbde32a915af110b1123650bc79f4cbe675acc66e005265bf069c6c6c
+  licenses/lines-and-columns.txt 1,080 sha256 456fe85ad3e71db9523313cf7437b0f90c392d8a48c869908e46716b26d2cf53
+  licenses/sucrase.txt 1,106 sha256 c43b99fc682391ced47fee2bf964bc387ab5e65ba7b626b39cd6d1facd24e6a5
+  licenses/ts-interface-checker.txt 11,357 sha256 b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1

@@ -23,7 +23,8 @@ function installChatWindows({ ipcMain, BrowserWindow, app, screen, fs, path, bac
       // Night's ground and a clear overlay until the page reports its own look (window:title-bar): no top bar (2026-11-24).
       backgroundColor: '#1B1612', title: 'Kairos · Chat', titleBarStyle: 'hidden', autoHideMenuBar: true, icon: icon(),
       ...(process.platform === 'win32' ? { titleBarOverlay: { color: '#00000000', symbolColor: '#F2E8D8', height: 35 } } : {}),
-      webPreferences: { contextIsolation: true, nodeIntegration: false, preload },
+      // webviewTag: the Makes pane's app guests (makesFrameGuard.js forces their partition and preferences, app-wide).
+      webPreferences: { contextIsolation: true, nodeIntegration: false, preload, webviewTag: true },
     });
     windows.set(id, win);
     const browser = createBrowser?.();
@@ -37,6 +38,8 @@ function installChatWindows({ ipcMain, BrowserWindow, app, screen, fs, path, bac
     url.searchParams.set('window', 'chat'); url.searchParams.set('session', id);
     const guard = (event, destination) => { try { const parsed = new URL(destination); if (parsed.origin === url.origin && parsed.pathname === '/') return; } catch { /* Deny. */ } event.preventDefault(); };
     win.webContents.on('will-navigate', guard); win.webContents.on('will-redirect', guard);
+    // A popped-out chat shows the Makes pane too: its apps stay on their frame routes (makesFrameGuard.js).
+    require('./makesFrameGuard').installMakesFrameGuard(win.webContents, { origin: url.origin });
     win.on('close', () => {
       saved = { ...saved, [id]: win.getNormalBounds() };
       try { fs.writeFileSync(target(), JSON.stringify(saved)); } catch { /* Best effort. */ }

@@ -455,6 +455,10 @@ function updateTrayMenu() {
 }
 
 async function createWindow() {
+  // Apps a chat made run in <webview> guests of their own session, which reaches nothing and has no WebRTC (Makes unit B
+  // fix pass 2, review N1): set up app-wide, once, before any window loads. The guest borrows only the sign-in cookies
+  // for the backend, kept in step, because the frame route serves only the signed-in owner.
+  await require("./makesFrameGuard").installMakesHost({ app, session, origin: new URL(BACKEND_URL).origin, cookiesFrom: session.defaultSession });
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -477,6 +481,9 @@ async function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       preload: path.join(__dirname, "preload.js"),
+      // Only for the Makes pane's app guests: every <webview> must attach in the make partition, showing a make's frame
+      // route, with its preferences forced by the main process (makesFrameGuard.js attachCheck); any other is refused.
+      webviewTag: true,
     },
   });
 
@@ -484,6 +491,8 @@ async function createWindow() {
   // A named instance keeps its name in the taskbar whatever the page calls itself.
   if (INSTANCE.name) win.on("page-title-updated", (event) => event.preventDefault());
   sideBrowser.attach(win, { backendOrigin: new URL(BACKEND_URL).origin });
+  // An app a chat made stays on its own frame route, and WebRTC cannot reach out (makesFrameGuard.js, Makes unit B).
+  require("./makesFrameGuard").installMakesFrameGuard(win.webContents, { origin: new URL(BACKEND_URL).origin });
   textMenu.attach(win);
   // Browse (Kairos Browser Phase 1, browser-browse.js): the person's tabbed
   // browser, one profile per Kairos account (browser-profiles.js). It is
