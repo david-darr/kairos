@@ -122,7 +122,7 @@ def engine_available() -> bool:
 def status() -> dict:
     from core import speech_acceleration, speech_optional, turn_detect, vc_runtime
     return {
-        # Windows without the Microsoft Visual C++ runtime: Settings > Speech shows one line saying to install it.
+        # Windows without the Microsoft Visual C++ runtime: Settings > Models and voice > Speech and voice shows one line saying to install it.
         "vc_runtime": vc_runtime.status(),
         # Optional ONNX downloads (Smart Turn, Kokoro): honest per-item state, nothing auto-downloads.
         "optional": speech_optional.status(),

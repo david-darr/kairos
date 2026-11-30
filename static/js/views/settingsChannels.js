@@ -1,7 +1,7 @@
 import { api, el, customSelect, toast, confirmDialog } from "../api.js";
 import { group, row, field, toggle, pill, note, empty, badge, hueFor } from "../settingsKit.js";
 
-// Settings > Channels (redesigned 2026-10-05): Discord bots and every other
+// Settings > Connections > Channels and connectors (redesigned 2026-10-05): Discord bots and every other
 // messaging connector (core/connectors) in one list, one row each with its
 // live state. A row opens that channel's own page; "Add a channel" opens a
 // picker of platform tiles instead of an 18-item dropdown. Each platform's

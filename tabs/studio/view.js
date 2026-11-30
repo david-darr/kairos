@@ -1083,7 +1083,7 @@ async function editor(host, id, looks, back, parentDisposed) {
     const since = review.since?.changes || [];
     sinceHost.replaceChildren(el('summary', { text: since.length ? `Your changes since Kairos's last turn (${since.length})` : "Your changes since Kairos's last turn" }),
       since.length ? changeList(since) : el('p', { class: 'meta', text: review.since?.since ? 'None. Kairos sees the video as it left it.' : 'Kairos has not changed this video from here yet.' }));
-    askConnection.textContent = review.connection ? `Uses your model connection: ${review.connection}.` : 'Add a model connection in Settings > Models to ask Kairos here.';
+    askConnection.textContent = review.connection ? `Uses your model connection: ${review.connection}.` : 'Add a model connection in Settings > Models and voice > Models and connections to ask Kairos here.';
   }
   async function afterReview() { await loadReview(); if (disposed) return; drawComments(); drawRuns(); drawPins(true); refreshTimeline(); }
   // A run that changed the video: load the new version; the editor's own Undo steps back over it too.
@@ -1363,7 +1363,7 @@ async function editor(host, id, looks, back, parentDisposed) {
       try { await takeProject(await write(endpoint + '/narrate', {})); toast('Narrated.'); }
       catch (error) { status.textContent = error.message; } finally { narrate.disabled = false; }
     }, { class: 'btn', title: 'Speak any lines not spoken yet and find each word\'s time' });
-    return group('Captions', [field('Caption style', style, 'narration.caption_style', 'Word styles use your speech model from Settings > Speech, on this computer.'), status,
+    return group('Captions', [field('Caption style', style, 'narration.caption_style', 'Word styles use your speech model from Settings > Models and voice > Speech and voice, on this computer.'), status,
       narration.caption_style && narration.caption_style !== 'line' ? el('div', { class: 'studio-actions' }, [narrate]) : null].filter(Boolean), { 'data-group': 'captions' });
   }
   // The project's cast: characters pinned to a version. A scene can only show characters cast here.

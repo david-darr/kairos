@@ -2162,7 +2162,7 @@ button.dashboard-row:hover { background: var(--surface-2); }
   .msg-thinking-text { color: var(--text-dim); background: none; }
 }
 
-/* -- Settings > Speech (David's ask 2026-09-15) ------------------------- */
+/* -- Settings > Models and voice > Speech and voice (David's ask 2026-09-15) ------------------------- */
 .speech-model-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .speech-model-actions .meta { font-variant-numeric: tabular-nums; min-width: 38px; text-align: right; }
 /* The one Voice choice (2026-11-10, voiceEnginesSetup.js voiceChoice) and More options. */

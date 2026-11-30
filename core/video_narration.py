@@ -57,7 +57,7 @@ def _ready(voice):
     ok, reason = kokoro_voice.ready()
     if not ok:
         raise NarrationUnavailable(f"Narration needs the Kokoro voice, which is not ready: {reason}. "
-                                   "Set it up in Settings > Speech, then narrate again.")
+                                   "Set it up in Settings > Models and voice > Speech and voice, then narrate again.")
     names = {v["id"] for v in kokoro_voice.voices()}
     if names and voice not in names:
         raise NarrationUnavailable(f"narration.voice: Kokoro has no voice {voice}. Choose one of: " + ", ".join(sorted(names)) + ".")

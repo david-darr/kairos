@@ -51,7 +51,7 @@ PRODUCED_LABELS = {"topics": "Topics", "picks": "Picks", "scripts": "Scripts", "
                    "prepared": "Posts prepared", "posts": "Posts", "formats": "Format cards", "files": "Files",
                    "handoffs": "Hand-offs", "replies": "Conversations it replied in", "cards": "Cards it worked"}
 OUTCOME = {"finished": "Finished", "failed": "Failed", "stopped": "Stopped"}
-FIX = {"auth": "Sign in to its model again in Settings > Models.",
+FIX = {"auth": "Sign in to its model again in Settings > Models and voice > Models and connections.",
        "rate_limit": "The model's limit was reached. Wait for it to reset, or pick another model in its Model settings.",
        "overload": "The model's service was busy. Run it again in a few minutes.",
        "overflow": "The conversation got too long for the model. Start a new conversation, or pick a model with a larger window.",

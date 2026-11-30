@@ -60,7 +60,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   await tick(); assert.equal(nodes.length, 1, 'playback starts while the response is open');
   send({ done: true }); packets.close(); await tick(); nodes[0].onended(); await tick();
   assert.deepEqual(pcmErrors, []); reader.destroy();
-  // A bot with no voice of its own follows the Voice in Settings > Speech: its engine when ready (voice_id null, the
+  // A bot with no voice of its own follows the Voice in Settings > Models and voice > Speech and voice: its engine when ready (voice_id null, the
   // server picks the engine's first voice), else the device voice; a 409 (no engine yet) falls back to the device voice.
   for (const [catalog, status, expectEngine] of [[{ models: ['kokoro'], voices: [{ id: 'af' }] }, 200, true], [{ models: [], voices: [], error: 'Kokoro is not downloaded' }, 200, false], [{ models: ['kokoro'], voices: [{ id: 'af' }] }, 409, false]]) {
     const posted = [], said = [];

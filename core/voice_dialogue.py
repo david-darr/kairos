@@ -79,7 +79,7 @@ class Conversation:
     def __init__(self, endpoint_id, model_override=None):
         endpoint = model_endpoints.get_endpoint(endpoint_id)
         if not endpoint or endpoint.get('kind') not in ('api', 'local'):
-            raise ValueError('Choose a conversation model connection. Add one in Settings > Models.')
+            raise ValueError('Choose a conversation model connection. Add one in Settings > Models and voice > Models and connections.')
         self.base, model, self.key, capacity = model_endpoints.resolve_runtime(endpoint_id)
         self.model = model_override or model
         if not self.model:

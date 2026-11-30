@@ -1,4 +1,4 @@
-"""Settings > Channels + task-delivery target list (David's ask 2026-08-31)."""
+"""Settings > Connections > Channels and connectors + task-delivery target list (David's ask 2026-08-31)."""
 from fastapi import APIRouter, Depends
 
 from core.channels import registry as channel_registry

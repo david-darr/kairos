@@ -6,7 +6,7 @@ import { group, row, note, pill, toggle } from '../settingsKit.js';
 
 const errorText = (error) => String((error && error.message) || 'That could not be saved.').replace(/^\d+: /, '');
 
-export const LOCKED_PHONE_NOTE = 'What reaches a locked phone: only a real phone call (Settings > Phone) rings like a call. '
+export const LOCKED_PHONE_NOTE = 'What reaches a locked phone: only a real phone call (Settings > Connections > Phone lines) rings like a call. '
   + 'A Kairos ring on a phone is a notification, not a call screen, and on iPhone it is a plain banner. Telegram, WhatsApp, '
   + 'Discord, iMessage, Signal and texts arrive as those apps\' own notifications. Nothing works when this computer is off '
   + 'or asleep: every message and call starts here.';

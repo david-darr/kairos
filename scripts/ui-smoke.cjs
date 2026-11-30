@@ -700,6 +700,13 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['settings access'], errors }, null, 2));
       return;
     }
+    if (process.argv.includes('--settings-desk-only')) {  // the Settings window laid out like the phone app, in both looks at two widths (settings-desk-checks.cjs)
+      try { await require('./settings-desk-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, overflow, errors }); }
+      finally { delete demoState.botsLive; }
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['settings desk'], errors }, null, 2));
+      console.log('PASS: Settings desk (grouped list, every section, every control, both looks, two widths).');
+      return;
+    }
     if (process.argv.includes('--a14-settings-only')) {  // A14 Settings panels save/revert/reset (settings-panels-checks.cjs); not in the default run.
       await require('./settings-panels-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, writes, base });
       assert.deepEqual(errors, [], 'a14 settings renderer errors');
@@ -846,6 +853,10 @@ app.whenReady().then(async () => {
       } } });
     await require('./media-viewer-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState });
     await require('./settings-patch-checks.cjs')({ js, win, waitFor, delay, capture });
+    // The Settings window laid out like the phone app, in both looks at two widths (2026-11-29). It changes the demo's admin and Bots flags, so they are put back.
+    { const before = { isAdmin: demoState.isAdmin, botsLive: demoState.botsLive };
+      try { await require('./settings-desk-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, overflow, errors, quick: true }); }
+      finally { demoState.isAdmin = before.isAdmin; if (before.botsLive === undefined) delete demoState.botsLive; else demoState.botsLive = before.botsLive; } }
     await js("(async () => { const overlay=document.getElementById('onboarding-overlay'); overlay.classList.remove('hidden'); await import('/static/js/onboarding.js').then(m => m.run(overlay, () => {})); })()");
     assert.equal(await js("document.querySelector('.onboarding-card h2').textContent"), 'Not more time. The right time.');
     await capture('desktop-onboarding');
@@ -1869,7 +1880,7 @@ app.whenReady().then(async () => {
           // Durable work (roadmap phase 4): a running task offers Stop, a late
           // run says so, and a given-up delivery can be sent again.
           assert.ok(await js("[...document.querySelectorAll('#tasks-list button')].some(b => b.textContent === 'Stop')"), label + " a running task offers Stop");
-          assert.ok(await js("document.getElementById('tasks-list').textContent.includes('was given up — check Settings > Channels')"), label + " a given-up delivery is said on the last run");
+          assert.ok(await js("document.getElementById('tasks-list').textContent.includes('was given up — check Settings > Connections > Channels and connectors')"), label + " a given-up delivery is said on the last run");
           assert.ok(await js("[...document.querySelectorAll('#tasks-list .run-delivery button')].some(b => b.textContent === 'Send again')"), label + " and can be sent again");
           assert.ok(await js("[...document.querySelectorAll('#tasks-list .run-meta')].some(n => n.textContent.includes('late: due'))"), label + " a late run says so");
           await js("document.querySelector('#tasks-list .run-history-panel').open = true; document.getElementById('tasks-list').scrollIntoView()");
@@ -1944,7 +1955,7 @@ app.whenReady().then(async () => {
       // -- grouped nav + keyword search (David's ask 2026-09-15).
       assert.deepEqual(
         await js("[...document.querySelectorAll('.settings-nav-group')].filter(g=>!g.hidden).map(g=>g.textContent)"),
-        await js("document.documentElement.classList.contains('kairos-redesign')") ? ["General", "Models", "Connections", "Agents", "Bots", "Your data", "Access", "Advanced"] : ["Models", "Connections", "Workspace", "Personal", "Administration"],
+        await js("document.documentElement.classList.contains('kairos-redesign')") ? ["You", "General", "Models and voice", "Connections", "Bots", "Your data", "Access", "Administration"] : ["Models", "Connections", "Workspace", "Personal", "Administration"],
         label + " settings groups",
       );
       assert.ok(!(await js("document.querySelector('[data-section=custom-tabs]')")), "Tabs are managed in the Tool Store");
@@ -2117,7 +2128,7 @@ app.whenReady().then(async () => {
       assert.equal(await js("document.querySelector('.settings-nav-item:not([hidden])').dataset.section"), "account");
       // An emptied group takes its heading with it rather than leaving a
       // stray label over nothing.
-      assert.deepEqual(await js("[...document.querySelectorAll('.settings-nav-group')].filter(g=>!g.hidden).map(g=>g.textContent)"), await js("document.documentElement.classList.contains('kairos-redesign')") ? ["Access"] : ["Personal"]);
+      assert.deepEqual(await js("[...document.querySelectorAll('.settings-nav-group')].filter(g=>!g.hidden).map(g=>g.textContent)"), await js("document.documentElement.classList.contains('kairos-redesign')") ? ["You"] : ["Personal"]);
       await js("{ const s=document.querySelector('.settings-search'); s.value='tailscale'; s.dispatchEvent(new Event('input')); }");
       await waitFor("document.querySelector('.settings-nav-item:not([hidden])').dataset.section==='remote'");
       await js("{ const s=document.querySelector('.settings-search'); s.value=''; s.dispatchEvent(new Event('input')); }");
@@ -2238,7 +2249,7 @@ app.whenReady().then(async () => {
         await waitFor("document.querySelector('.settings-mobile-title').textContent === 'My phone'");
         await capture("mobile-channel-subpage");
         await js("document.querySelector('.settings-mobile-back').click()");
-        await waitFor("document.querySelector('.settings-mobile-title').textContent === 'Channels' && document.querySelectorAll('.channel-row').length === 2");
+        await waitFor("document.querySelector('.settings-mobile-title').textContent === 'Channels and connectors' && document.querySelectorAll('.channel-row').length === 2");
         await js("document.querySelector('.settings-mobile-back').click()");
         await waitFor("document.querySelector('#view-content.settings-mobile-page')?.dataset.mobileView === 'list'");
       }

@@ -200,7 +200,7 @@ class Catalog(Base):
 
     def test_missing_vc_runtime_is_one_plain_line(self):
         # beta.1 gap: onnxruntime, whisper.cpp and llama.cpp need MSVCP140/MSVCP140_1 from Microsoft's Visual C++
-        # runtime. Without it Settings > Speech must say how to fix it, not show a DLL traceback.
+        # runtime. Without it Settings > Models and voice > Speech and voice must say how to fix it, not show a DLL traceback.
         from core import llamacpp_engine, speech, vc_runtime
         self.install('smart-turn')
         self.install('kokoro')

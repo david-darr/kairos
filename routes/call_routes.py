@@ -114,7 +114,7 @@ async def realtime(socket: WebSocket, ident: str):
         if not first.get('consent'):raise ValueError('Enable paid realtime voice explicitly before starting this call.')
         if call['ended'] or call.get('room_id'):raise ValueError('Realtime voice is not available for this call.')
         if first.get('endpoint_id') not in {c['id'] for c in realtime_session.choices()}:
-            raise ValueError('Add an API connection with a key for OpenAI (Realtime or GPT-Live), xAI or Google in Settings > Models.')
+            raise ValueError('Add an API connection with a key for OpenAI (Realtime or GPT-Live), xAI or Google in Settings > Models and voice > Models and connections.')
         session=realtime_session.RealtimeSession(call,first['endpoint_id'],str(first.get('voice') or ''),sink)
         await session.start()
         while True:

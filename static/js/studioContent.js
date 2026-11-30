@@ -1278,7 +1278,7 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     const name = textInput('Name', { maxlength: '60', placeholder: 'Optional. For example, Calm space explainer' });
     const status = el('p', { class: 'set-error', role: 'alert' });
     const body = el('div', { class: 'sc-dialog' }, [
-      note('A model from your Settings > Models turns the brief into the pack\'s look, scenes, pacing and sound. The brief stays with the pack. Use your own characters and words, never another channel\'s.'),
+      note('A model from your Settings > Models and voice > Models and connections turns the brief into the pack\'s look, scenes, pacing and sound. The brief stays with the pack. Use your own characters and words, never another channel\'s.'),
       group({}, [row({ title: 'Brief', control: brief, stack: true }), row({ title: 'Name', control: name, stack: true })]), status]);
     const make = btn('Make pack', async () => {
       status.textContent = '';

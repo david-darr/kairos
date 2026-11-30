@@ -49,7 +49,7 @@ DEFAULT_LOCAL_NUM_CTX = 16384  # real incident, 2026-09-01: a local model loaded
 # 4096 until 2026-10-06, when JARVIS's own instructions and tool list were
 # measured at about 5,000 tokens: more than the whole window. 16,384 is about
 # the most a 27-32B model's cache (about 4 GB) adds while staying on a 24 GB
-# GPU. Connections already saved keep their value; Settings > Added Models
+# GPU. Connections already saved keep their value; Settings > Models and voice > Models and connections
 # notes one under 8,192.
 
 

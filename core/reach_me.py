@@ -55,7 +55,7 @@ def _file(account: Optional[str] = None, create: bool = True) -> str:
 
 
 def _legacy_call_order(account: Optional[str]) -> list:
-    """Before Reach me, one ring preference chose app, Discord or phone (Settings > Channels > Discord)."""
+    """Before Reach me, one ring preference chose app, Discord or phone (Settings > Connections > Channels and connectors > Discord)."""
     from core import settings as settings_store
     try:
         with accounts.as_account(account or accounts.effective_account()):

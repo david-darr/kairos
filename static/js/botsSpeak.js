@@ -55,7 +55,7 @@ export function createBlockQueue({ prepare, play, stop = () => {}, onError = () 
   };
 }
 
-// Reading a bot's replies aloud follows the Voice in Settings > Speech: the bot's own voice when it has one, else the
+// Reading a bot's replies aloud follows the Voice in Settings > Models and voice > Speech and voice: the bot's own voice when it has one, else the
 // Voice's engine (Kokoro for Kairos Voice, ElevenLabs, Voicebox) when it is ready, else the device voice. A block the
 // engine cannot speak (no engine yet) is read by the device voice instead of failing.
 export function createReadAloud({ voiceId = '', onError = () => {}, request: ask = api } = {}) {

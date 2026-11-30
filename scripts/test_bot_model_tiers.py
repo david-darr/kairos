@@ -69,7 +69,7 @@ class Resolution(unittest.TestCase):
     def test_nothing_connected_picks_nothing(self):
         self.assertIsNone(tiers.resolve("strong", []))
         plan = tiers.plan([{"key": "bot-1", "name": "P", "model_tier": "strong"}], [])
-        self.assertIn("Settings > Models", plan["rows"][0]["note"])
+        self.assertIn("Settings > Models and voice > Models and connections", plan["rows"][0]["note"])
         self.assertFalse(plan["connected"])
 
     def test_never_an_unconnected_provider_for_any_set(self):

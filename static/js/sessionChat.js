@@ -87,7 +87,7 @@ export async function mountSessionChat(host, options = {}) {
           mic.setAttribute('aria-label', 'Dictate a message');
         } else {
           const speech = await getSpeechStatus();
-          if (!speech?.engine_available || !speech.active_model) throw new Error('Set up speech recognition in Settings > Speech.');
+          if (!speech?.engine_available || !speech.active_model) throw new Error('Set up speech recognition in Settings > Models and voice > Speech and voice.');
           const active = createRecorder(); await active.start();
           if (disposed) { active.cancel(); return; }
           recorder = active; mic.setAttribute('aria-label', 'Stop recording and transcribe');

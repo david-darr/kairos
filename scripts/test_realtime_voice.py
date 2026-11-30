@@ -474,7 +474,7 @@ class BrowserRouteTests(RealtimeCase):
         socket = FakeWS()
         socket.say(type="start", endpoint_id=plain, voice="", consent=True)
         await self.run_route(socket)
-        self.assertIn("Settings > Models", socket.of("error")[0]["message"])
+        self.assertIn("Settings > Models and voice > Models and connections", socket.of("error")[0]["message"])
 
     async def test_the_browser_report_of_played_audio_truncates(self):
         mock = await self.provider("openai")

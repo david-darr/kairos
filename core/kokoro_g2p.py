@@ -24,10 +24,10 @@ import threading
 logger = logging.getLogger(__name__)
 
 SPACY_MODEL = "en_core_web_sm"
-# Python modules Kokoro's phonemes need (core/speech_optional.py names them in Settings > Speech when one is missing).
+# Python modules Kokoro's phonemes need (core/speech_optional.py names them in Settings > Models and voice > Speech and voice when one is missing).
 MODULES = ("misaki", "spacy", SPACY_MODEL, "num2words")
 
-# The account's Pronunciations (core/pronunciations.py, Settings > Speech > More options): `(word, british) -> phonemes
+# The account's Pronunciations (core/pronunciations.py, Settings > Models and voice > Speech and voice > More options): `(word, british) -> phonemes
 # or None`, asked for every word before misaki's own reading. A test can replace it.
 def LEXICON(word, british):
     from core import pronunciations

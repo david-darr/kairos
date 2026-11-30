@@ -1,4 +1,4 @@
-"""GPT-Live in one step: an OpenAI API key pasted in Settings > Speech, checked and saved as an ordinary API connection.
+"""GPT-Live in one step: an OpenAI API key pasted in Settings > Models and voice > Speech and voice, checked and saved as an ordinary API connection.
 
 A connection at api.openai.com with a key is offered as GPT-Live by services/realtime_session.choices() (live_capable),
 so saving it here is all GPT-Live needs. The person creates the key themselves (Kairos never signs up for anything);

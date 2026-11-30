@@ -296,7 +296,7 @@ def collect(store, now=None, spend=None) -> list:
     if unknown and unknown.startswith("The spend could not"):
         found.append({"key": f"spend_unknown:{time.strftime('%Y-%m-%d', time.gmtime(now))}", "kind": "spend_unknown",
                       "text": "Kairos could not check the team's spend, so nothing is approved or posted until it can. "
-                              "Open Settings > Usage to check the cap."})
+                              "Open Settings > Bots > Usage and spend to check the cap."})
     taps = tiktok_taps(store)
     if taps:
         ids = ",".join(str(p["id"]) for p in taps)

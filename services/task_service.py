@@ -268,7 +268,7 @@ class TaskService:
             # the registered action/prompt-builder instead of the static
             # `prompt` field above, which is just a human-readable label here.
             "builtin_action": builtin_action,
-            # Settings > Channels delivery target (David's ask 2026-08-31) —
+            # Settings > Connections > Channels and connectors delivery target (David's ask 2026-08-31) —
             # None means "Tasks tab only," matching existing behavior exactly.
             "deliver_to_channel": deliver_to_channel,
             # The model endpoint this runs on (core/model_endpoints.py); None

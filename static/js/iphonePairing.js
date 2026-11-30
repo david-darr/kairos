@@ -1,4 +1,4 @@
-// "Pair the iPhone app", the last part of Settings > Remote Access (specs/phone-api.md).
+// "Pair the iPhone app", the last part of Settings > Connections > Remote access (specs/phone-api.md).
 //
 // A phone is paired once: this page makes a six-digit code, the person types the address and the code into the
 // Kairos iPhone app, and the app is then signed in to this account without a password ever being typed on the

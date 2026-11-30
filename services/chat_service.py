@@ -475,7 +475,7 @@ def validate_image_attachments(session_id: str, attachment_ids: list[str] | None
     if not endpoint:
         raise ValueError("Choose a model before sending an image.")
     if endpoint["kind"] in ("local", "api") and not endpoint.get("supports_images", False):
-        raise ValueError("This model is not marked as accepting images. Enable image input for it in Settings > Models, or choose a vision model.")
+        raise ValueError("This model is not marked as accepting images. Enable image input for it in Settings > Models and voice > Models and connections, or choose a vision model.")
     return images
 
 
@@ -1262,7 +1262,7 @@ _ahead: dict[str, dict] = {}  # session id -> {"task": the summary being written
 
 def _auto_due(session_id: str) -> Optional[tuple[dict, dict]]:
     """(endpoint, context reading) when this chat compacts itself now: a local or API chat over
-    AUTO_COMPACT_PERCENT of its window with auto-compaction on (Settings > Added Models). Else None."""
+    AUTO_COMPACT_PERCENT of its window with auto-compaction on (Settings > Models and voice > Models and connections). Else None."""
     from core import settings as settings_store
     if not settings_store.get_setting("auto_compact"):
         return None
@@ -1372,7 +1372,7 @@ async def _apply_ready_summary(session_id: str, endpoint: dict, state: dict, job
 
 async def _compact_if_nearly_full(session_id: str) -> bool:
     """Compact a local/API chat near a full window as the next message goes
-    in, without making that message wait (Settings > Added Models; on by
+    in, without making that message wait (Settings > Models and voice > Models and connections; on by
     default). Nothing is deleted and nothing is added to the transcript: only
     what is sent to the model shrinks. A compaction that fails or has nothing
     new to fold never blocks the message.

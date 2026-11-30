@@ -1064,7 +1064,7 @@ class NarrationTrackTests(unittest.TestCase):
             with self.assertRaises(video_narration.NarrationUnavailable) as caught:
                 video_narration.prepare(p["id"])
         self.assertIn("Kokoro is not downloaded", str(caught.exception))
-        self.assertIn("Settings > Speech", str(caught.exception))
+        self.assertIn("Settings > Models and voice > Speech and voice", str(caught.exception))
         with patch.object(kokoro_voice, "ready", return_value=(True, None)), \
                 patch.object(kokoro_voice, "voices", return_value=[{"id": "bm_george", "name": "bm_george"}]):
             with self.assertRaises(video_narration.NarrationUnavailable) as caught:

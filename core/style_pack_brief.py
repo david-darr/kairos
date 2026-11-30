@@ -169,7 +169,7 @@ def _endpoint(endpoint_id=None):
     for endpoint in model_endpoints.list_endpoints():
         if endpoint.get("kind") not in ("codex_cli", "antigravity_cli"):
             return model_endpoints.get_endpoint(endpoint["id"]) or endpoint
-    raise LookupError("Turning a brief into a pack needs a model connection. Add one in Settings > Models, or duplicate a pack and edit it.")
+    raise LookupError("Turning a brief into a pack needs a model connection. Add one in Settings > Models and voice > Models and connections, or duplicate a pack and edit it.")
 
 
 async def ask_model(brief: str, endpoint_id=None) -> str:

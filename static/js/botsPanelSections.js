@@ -315,7 +315,7 @@ function deliverySection(ctx) {
     const select = ctx.ui.customSelect({ 'aria-label': 'Report to' }, [h('option', { value: '', text: 'In the app only' }), ...facts.channels.map(c => h('option', { value: c.id, text: c.label }))]);
     select.value = facts.chosen;
     select.addEventListener('change', () => ctx.update({ deliver_to_channel: select.value || null }));
-    const rows = facts.channels.length ? facts.channels.map(c => fact(c.label, c.configured ? 'Connected' : 'Not connected yet')) : [note('No channels are connected. Reports stay in the app. Connect one in Settings, under Channels.')];
+    const rows = facts.channels.length ? facts.channels.map(c => fact(c.label, c.configured ? 'Connected' : 'Not connected yet')) : [note('No channels are connected. Reports stay in the app. Connect one in Settings > Connections > Channels and connectors.')];
     return h('div', {}, [
       Card({ children: [h('div', { class: 'bots-row' }, [h('span', { class: 'bots-row-main' }, [h('span', { class: 'bots-row-title', text: 'Tell me on' }),
         h('span', { class: 'bots-row-hint', text: 'Where its reports and questions reach you.' })]), select])] }),
@@ -503,7 +503,7 @@ function accessBasics(ctx) {
     const draw = () => {
       body.replaceChildren();
       const all = ctx.state.agent.integration_ids === null || ctx.state.agent.integration_ids === undefined;
-      body.append(SwitchRow({ title: 'Every connected tool server', hint: servers.length ? 'Turn off to pick which ones this bot may use.' : 'None are connected yet. Add one in Settings, under Integrations.',
+      body.append(SwitchRow({ title: 'Every connected tool server', hint: servers.length ? 'Turn off to pick which ones this bot may use.' : 'None are connected yet. Add one in Settings > Connections > Integrations.',
         checked: all, onChange: v => { ctx.update({ integration_ids: v ? null : servers.map(s => s.id) }); draw(); } }));
       if (!all) for (const s of servers) body.append(SwitchRow({ title: s.name, checked: ctx.state.agent.integration_ids.includes(s.id),
         onChange: v => { const set = new Set(ctx.state.agent.integration_ids); if (v) set.add(s.id); else set.delete(s.id); ctx.update({ integration_ids: [...set] }); } }));
@@ -627,8 +627,8 @@ function voiceSection(ctx) {
       return h('div', {}, [
         Card({ children: [
           SwitchRow({ title: 'Speak its replies', hint: facts.hasVoices ? 'It reads each reply aloud in its voice.' : 'Saved. It speaks once a voice is connected.', checked: !!ctx.state.agent.speak_replies, onChange: v => ctx.update({ speak_replies: v }) }),
-          h('div', { class: 'bots-row' }, [h('span', { class: 'bots-row-main' }, [h('span', { class: 'bots-row-title', text: 'Voice' }), h('span', { class: 'bots-row-hint', text: facts.hasVoices ? 'Default voice uses the Voice in Settings > Speech. Pick one to give this bot its own voice for spoken replies and calls.' : 'It speaks with the device voice until the Voice in Settings > Speech is ready.' })]), voice]),
-          h('div', { class: 'bots-row bots-stack-row' }, [mode, h('span', { class: 'bots-row-hint', text: facts.realtimeAvailable ? `Same as Settings follows the Voice in Settings > Speech; Local or Realtime overrides it for this bot only. Local runs speech, thinking and voice on your setup. Realtime is a speech-to-speech model on your own key (OpenAI Realtime${facts.liveAvailable ? ', GPT-Live' : ''}, Grok or Gemini): the quickest, cleanest back-and-forth, billed per minute. Real work still goes to this bot.` : 'Same as Settings follows the Voice in Settings > Speech; Local or Realtime overrides it for this bot only. Realtime needs an OpenAI, xAI or Google API connection with a key. A free Gemini key works: choose Realtime to set one up.' })])] }),
+          h('div', { class: 'bots-row' }, [h('span', { class: 'bots-row-main' }, [h('span', { class: 'bots-row-title', text: 'Voice' }), h('span', { class: 'bots-row-hint', text: facts.hasVoices ? 'Default voice uses the Voice in Settings > Models and voice > Speech and voice. Pick one to give this bot its own voice for spoken replies and calls.' : 'It speaks with the device voice until the Voice in Settings > Models and voice > Speech and voice is ready.' })]), voice]),
+          h('div', { class: 'bots-row bots-stack-row' }, [mode, h('span', { class: 'bots-row-hint', text: facts.realtimeAvailable ? `Same as Settings follows the Voice in Settings > Models and voice > Speech and voice; Local or Realtime overrides it for this bot only. Local runs speech, thinking and voice on your setup. Realtime is a speech-to-speech model on your own key (OpenAI Realtime${facts.liveAvailable ? ', GPT-Live' : ''}, Grok or Gemini): the quickest, cleanest back-and-forth, billed per minute. Real work still goes to this bot.` : 'Same as Settings follows the Voice in Settings > Models and voice > Speech and voice; Local or Realtime overrides it for this bot only. Realtime needs an OpenAI, xAI or Google API connection with a key. A free Gemini key works: choose Realtime to set one up.' })])] }),
       ]);
     }, 'Voice settings'),
   ]);

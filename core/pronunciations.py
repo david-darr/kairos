@@ -1,4 +1,4 @@
-"""Pronunciations: words Kairos Voice (Kokoro) should say a certain way, per account (Settings > Speech > More options).
+"""Pronunciations: words Kairos Voice (Kokoro) should say a certain way, per account (Settings > Models and voice > Speech and voice > More options).
 
 misaki reads rare names wrong (Siobhan, Saoirse, Nguyen) and "Kairos" as "KY-ross". Each entry is a word and how to say
 it, written as a respelling ("shi-VAWN": syllables split by hyphens or spaces, the stressed one in capitals) or, for

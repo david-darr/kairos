@@ -913,7 +913,7 @@ export async function render(container) {
           await api(BASE + "/sources", { method: "POST", body: JSON.stringify({ kind, connection_id, folder: kind === "email" ? folder.value : "INBOX",
             conversations: scope.value.split(",").map((v) => v.trim()).filter(Boolean) }) });
           await load(); toast("Source added", "success");
-        }), el("p", { class: "meta", text: "Connect accounts through Email or Settings > Channels, or add a document to Library, then select it here." })]));
+        }), el("p", { class: "meta", text: "Connect accounts through Email or Settings > Connections > Channels and connectors, or add a document to Library, then select it here." })]));
     } else content.append(el("p", { class: "meta", text: "An administrator manages shared connection access. You can still create and manage your own follow-ups." }));
     for (const source of data.sources) {
       content.append(el("div", { class: "glass card crm-source" }, [el("div", {}, [el("strong", { text: source.label }),

@@ -208,7 +208,7 @@ def plan(bots: list, endpoints: Optional[list] = None) -> dict:
         rows.append({"key": bot["key"], "name": bot.get("name"), "role": bot.get("role") or "", "tier": tier,
                      "tier_label": LABELS[tier], "tier_blurb": BLURBS[tier], "choice": choice,
                      "value": encode(choice) if choice else "", "note": (choice or {}).get("note") or
-                     ("" if choice else "No model is connected yet. Add one in Settings > Models; the bot uses it then.")})
+                     ("" if choice else "No model is connected yet. Add one in Settings > Models and voice > Models and connections; the bot uses it then.")})
         tiers.append(tier_of_choice(choice) or tier)
     return {"rows": rows, "options": options(endpoints) if rows else [], "cost": cost_line(tiers),
             "weights": WEIGHT, "connected": bool(endpoints)}

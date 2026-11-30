@@ -1,0 +1,148 @@
+/* Settings, laid out like the phone app's Settings (2026-11-29, David: "clean up the desktop settings window to be laid out
+   cleaner and more similar to the mobile app"). Loaded last, so it wins over settings.css, redesign-settings.css and the
+   older looks without raising specificity wars.
+
+   What it does, desktop width only (769px and up; the phone list and pages keep their own look):
+   - the left list is the phone app's list: one rounded card per group, a small gold-tinted icon, the title, an optional value
+     and a chevron on every row, a hairline between rows that starts after the icon, and an upper-case label over each card;
+   - the page on the right opens like a phone page: a large title, one line of description, then grouped cards with roomier
+     rows (15px titles, 13px detail), the same radii by role as the app (--rd-r-group, --rd-r-field) and one field height;
+   - the one primary action in a page is the gold button (set elsewhere: .btn.primary); this file never adds a second gold.
+   Colours are tokens only, motion is the --rd-* tokens, every control keeps a 2px focus ring. */
+
+/* The search field's magnifier. The icon is drawn inside the wrapper buildNav() adds; the phone list has no icon. */
+.settings-search-wrap { position: relative; }
+.settings-search-icon { display: none; }
+
+/* The top card (Your account) has no label on screen, as on the phone, at every width; its heading stays for screen readers and the search. */
+.kairos-redesign .settings-nav .settings-nav-group[data-group="you"] {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+
+.kairos-redesign .settings-nav-list > .settings-nav-group[data-group="you"] + .settings-nav-block { margin-top: 14px; }
+
+@media (min-width: 769px) {
+  /* -- the list ------------------------------------------------------------------------------ */
+  /* A little wider than before (1100px to 1200px) so the page keeps its three-column Appearance board beside the roomier list. */
+  .kairos-redesign .settings-window { width: 1200px; }
+  .kairos-redesign .settings-window .settings-nav { width: clamp(236px, 26%, 296px); padding: 26px 14px 28px 22px; overflow-y: auto; }
+  .kairos-redesign .settings-window .rd-settings-title { margin-bottom: 16px; }
+  .kairos-redesign .settings-window .settings-search-wrap { margin: 0 0 4px; }
+  .kairos-redesign .settings-window .settings-search-icon {
+    display: grid; place-items: center; position: absolute; left: 14px; top: 0; bottom: 0; width: 18px; color: var(--rd-ink-faint); pointer-events: none;
+  }
+  .kairos-redesign .settings-window .settings-search-icon svg { width: 16px; height: 16px; }
+  /* The search pill. style.css (0,4,1) and redesign.css (0,6,1) both size and round every input, so this rule carries an id-weight
+     :not(#_), the way the phone rules do; without it the height and the pill radius lost and only the left padding applied. */
+  .kairos-redesign .settings-window .settings-search-wrap > .settings-search:not(#_) {
+    min-height: 46px; margin: 0; padding: 0 16px 0 40px; font-size: 15px; border-radius: var(--rd-radius-pill);
+    background-color: var(--rd-surface-solid); border: 1px solid var(--rd-line);
+  }
+  .kairos-redesign .settings-window .settings-search-wrap > .settings-search:not(#_):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; box-shadow: none; }
+
+  /* The label over each card: the phone's SectionLabel. */
+  .kairos-redesign .settings-window .settings-nav-group {
+    display: block; padding: 22px 8px 8px; font-size: var(--rd-label-size); font-weight: 500; letter-spacing: var(--rd-label-tracking);
+    text-transform: uppercase; color: var(--rd-ink-dim);
+  }
+  .kairos-redesign .settings-window .settings-nav-list > .settings-nav-group:first-child { padding-top: 14px; }
+
+  .kairos-redesign .settings-window .settings-nav-block {
+    display: block; overflow: hidden; border: 1px solid var(--rd-line); border-radius: var(--rd-r-group); background: var(--rd-surface-solid);
+  }
+  .kairos-redesign .settings-window .settings-nav-block[hidden] { display: none; }
+
+  /* The row: icon, title, value, chevron. 52px at least, like the phone. */
+  .kairos-redesign .settings-window .settings-nav .settings-nav-item {
+    position: relative; display: flex; align-items: center; gap: 11px; width: 100%; min-height: 52px; margin: 0; padding: 8px 12px 8px 14px;
+    border: 0; border-radius: 0; box-shadow: none; font-size: 14.5px; font-weight: 400; color: var(--rd-ink); background-color: transparent;
+    transition: background-color var(--rd-dur-tap) var(--rd-ease);
+  }
+  .kairos-redesign .settings-window .settings-nav .settings-nav-item:not([hidden]) ~ .settings-nav-item:not([hidden]) {
+    background-image: linear-gradient(var(--rd-line), var(--rd-line)); background-repeat: no-repeat;
+    background-size: calc(100% - 51px) 1px; background-position: right top;
+  }
+  .kairos-redesign .settings-window .settings-nav .settings-nav-item:first-child { border-radius: var(--rd-r-group) var(--rd-r-group) 0 0; }
+  .kairos-redesign .settings-window .settings-nav .settings-nav-item:last-child { border-radius: 0 0 var(--rd-r-group) var(--rd-r-group); }
+  .kairos-redesign .settings-window .settings-nav .settings-nav-item:only-child { border-radius: var(--rd-r-group); }
+  .kairos-redesign .settings-window .settings-nav .settings-nav-item:hover { background-color: rgba(var(--ink-rgb), .04); color: var(--rd-ink); }
+  .kairos-redesign .settings-window .settings-nav .settings-nav-item.active { background-color: var(--rd-surface-2); color: var(--rd-ink); font-weight: 600; box-shadow: none; }
+  .kairos-redesign .settings-window .settings-nav .settings-nav-item:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -3px; }
+  .kairos-redesign .settings-window .settings-nav-icon { display: grid; place-items: center; flex: 0 0 26px; width: 26px; height: 26px; color: var(--rd-gold); }
+  .kairos-redesign .settings-window .settings-nav-icon svg { display: block; width: 19px; height: 19px; opacity: 1; }
+  /* A long name wraps to a second line rather than being cut off (Channels and connectors, Models and connections). */
+  .kairos-redesign .settings-window .settings-nav-label { flex: 1 1 auto; min-width: min-content; text-align: left; line-height: 1.25; overflow-wrap: break-word; }
+  .kairos-redesign .settings-window .settings-nav-value {
+    display: block; flex: 0 0 auto; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--rd-ink-faint);
+  }
+  /* A row with no value yet (Appearance and Your account always carry the span, so a change can be written into it) takes no room. */
+  .kairos-redesign .settings-window .settings-nav-value:empty { display: none; }
+  /* The chevron, drawn with two borders so it follows the text colour in both looks. */
+  .kairos-redesign .settings-window .settings-nav-item::after {
+    content: ""; flex: none; width: 7px; height: 7px; margin: 0 2px 0 2px; border-top: 1.6px solid var(--rd-ink-faint); border-right: 1.6px solid var(--rd-ink-faint);
+    transform: rotate(45deg);
+  }
+  .kairos-redesign .settings-window .settings-nav-item.active::after { border-color: var(--rd-ink); }
+
+  /* Administration folds (the button sits over its heading, as before); the heading's own label stays on the left. */
+  .kairos-redesign .settings-window .settings-nav-group:has(> .settings-nav-fold) { position: relative; margin-top: 0; border-top: 0; padding-top: 22px; }
+  .kairos-redesign .settings-window .settings-nav-fold { inset: 14px 0 0 0; padding: 0 8px; }
+
+  /* -- the page ------------------------------------------------------------------------------ */
+  .kairos-redesign .settings-window .set-page { max-width: 940px; padding: 34px 36px 56px 30px; }
+  .kairos-redesign .settings-window .set-header { margin-bottom: 28px; }
+  .kairos-redesign .settings-window .set-page .set-title { font-size: 30px; font-weight: 600; line-height: 1.15; }
+  .kairos-redesign .settings-window .set-description { margin-top: 8px; font-size: 15px; line-height: 1.5; color: var(--rd-ink-dim); }
+  .kairos-redesign .settings-window .set-scope { margin-top: 12px; }
+  .kairos-redesign .settings-window .set-section { margin-bottom: 30px; }
+  /* A group's label sits over its card, like the nav's. Its description follows in the phone's footnote size. */
+  .kairos-redesign .settings-window .set-section-head { padding: 0 8px 8px; align-items: flex-end; }
+  .kairos-redesign .settings-window .set-section-title {
+    font-size: var(--rd-label-size); font-weight: 500; letter-spacing: var(--rd-label-tracking); text-transform: uppercase; color: var(--rd-ink-dim);
+  }
+  .kairos-redesign .settings-window .set-section-description { margin-top: 4px; font-size: 13.5px; line-height: 1.5; text-transform: none; letter-spacing: 0; color: var(--rd-ink-faint); }
+  .kairos-redesign .settings-window .set-group { border: 1px solid var(--rd-line); border-radius: var(--rd-r-group); background: var(--rd-surface-solid); box-shadow: none; }
+  .kairos-redesign .settings-window .set-row { gap: 6px 22px; padding: 14px 18px; min-height: 56px; }
+  .kairos-redesign .settings-window .set-row-title { font-size: 15px; font-weight: 400; }
+  .kairos-redesign .settings-window .set-row-description { margin-top: 3px; font-size: 13px; line-height: 1.5; color: var(--rd-ink-faint); }
+  .kairos-redesign .settings-window .set-row-actions { padding: 14px 18px; }
+  .kairos-redesign .settings-window .set-row.is-link:hover { background-color: rgba(var(--ink-rgb), .04); }
+  .kairos-redesign .settings-window .set-note { margin: 12px 8px 0; font-size: 13.5px; }
+  .kairos-redesign .settings-window .set-empty { padding: 20px 18px; font-size: 14px; }
+
+  /* One field: the same height and radius for the text boxes, selects and the custom select that Settings builds itself (the kit's
+     rows, the model forms, Logs, Runs). Scoped on purpose (2026-11-30, review H1): the Bots pages mounted into Settings
+     (.bots-settings-host: Integrations, Keys, Usage and spend, ...) draw their own fields, so a search pill inside a pill, a catalog
+     search and the spend-cap box keep the Bots look and their own single focus ring. */
+  .kairos-redesign .settings-window .set-page :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]), textarea, select):not(.bots-settings-host *),
+  .kairos-redesign .settings-window .set-page .custom-select-btn:not(.bots-settings-host *) {
+    min-height: 40px; border-radius: var(--rd-r-tile); background-color: var(--rd-ground); border: 1px solid var(--rd-line-strong); font-size: 14px;
+  }
+  .kairos-redesign .settings-window .set-page textarea:not(.bots-settings-host *):not(#_) { min-height: 84px; }
+  .kairos-redesign .settings-window .set-page :is(input, textarea, select, .custom-select-btn):focus-visible:not(.bots-settings-host *) { outline: 2px solid var(--rd-focus); outline-offset: 1px; box-shadow: none; }
+  .kairos-redesign .settings-window .set-header .btn,
+  .kairos-redesign .settings-window .set-section .btn,
+  .kairos-redesign .settings-window .set-row .btn { min-height: 36px; padding: 0 16px; font-size: 13.5px; border-radius: var(--rd-radius-pill); }
+  .kairos-redesign .settings-window .set-header .btn { min-height: 40px; }
+  .kairos-redesign .settings-window .set-page :is(.btn, .set-switch, .set-row.is-link, summary, a):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+  .kairos-redesign .settings-window .set-row.is-link:focus-visible { outline-offset: -3px; }
+  .kairos-redesign .settings-window .set-pill { padding: 3px 10px; font-size: 12px; }
+  /* Usage and spend repeats its own heading under the page title; the page title already says it. */
+  .kairos-redesign .settings-window .bots-settings-host .bots-usage[data-section="usage"] > h2:first-child { display: none; }
+}
+
+/* The Bots pages mounted into Settings keep the Bots look for their own fields (2026-11-30, review H1). The shared field rules in style.css
+   and redesign.css out-rank the Bots rules (0,6,1 against 0,2,0), so on Integrations the search drew a filled box inside its pill with a
+   second focus ring, and the catalog search lost its pill. These rules put the Bots look back, at id weight, for those two only; the pill
+   around the first one keeps the single ring (bots-connections.css). */
+.kairos-redesign .settings-window .bots-settings-host .bots-conn-search:not(#_) {
+  min-height: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; outline: none;
+}
+.kairos-redesign .settings-window .bots-settings-host .mcp-catalog-search:not(#_) {
+  min-height: 38px; background: var(--rd-glass-tint); border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); box-shadow: none;
+}
+.kairos-redesign .settings-window .bots-settings-host .mcp-catalog-search:not(#_):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 1px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .kairos-redesign .settings-window .settings-nav .settings-nav-item { transition: none; }
+}

@@ -1,4 +1,4 @@
-"""The one Voice choice (Settings > Speech) and its engines, against MOCK servers on 127.0.0.1 only (a small HTTP server
+"""The one Voice choice (Settings > Models and voice > Speech and voice) and its engines, against MOCK servers on 127.0.0.1 only (a small HTTP server
 per test that speaks just enough of each API). Nothing reaches ElevenLabs, OpenAI or any real Voicebox.
 
 Proves our side: keys sealed per account and never shown; ElevenLabs' streaming text-to-speech with xi-api-key and

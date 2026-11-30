@@ -121,7 +121,7 @@ class AntigravityBrain(CodexBrain):
             raise ValueError(refusal)
         executable = antigravity_cli.find_antigravity()
         if not executable:
-            raise RuntimeError('Antigravity CLI (agy) was not found. Install it, sign in, and recheck Settings > Models.')
+            raise RuntimeError('Antigravity CLI (agy) was not found. Install it, sign in, and recheck Settings > Models and voice > Models and connections.')
         args = self._build_args(executable)
         prompt = self._prompt(user_text)
         token = tool_access.issue(self.session_id, self.is_admin, self.agent_id, self.model,

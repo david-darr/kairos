@@ -74,7 +74,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, writes, 
     await delay(60);
   };
   const reopen = async (id) => { await close(); await open(id); };
-  // Screenshots of Settings > Speech with every disclosure open, page by page (KAIROS_SPEECH_SHOT=<folder prefix>), for
+  // Screenshots of Settings > Models and voice > Speech and voice with every disclosure open, page by page (KAIROS_SPEECH_SHOT=<folder prefix>), for
   // before/after reviews of the panel's layout. The disclosures are closed again afterwards, so the checks are unchanged.
   // HD voice on an NVIDIA card (core/hd_voice.py), through the page-side stub: the quality choice appears under Kairos
   // Voice; picking HD shows one consent step with the size and saves nothing; the download shows progress; once

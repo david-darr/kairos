@@ -1,4 +1,4 @@
-"""Remote access over Tailscale — Settings > Remote Access, and the
+"""Remote access over Tailscale — Settings > Connections > Remote access, and the
 onboarding step (David's ask 2026-09-03). See core/remote_access.py.
 
 Admin-gated: turning this on exposes the app to every device on the user's

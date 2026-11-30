@@ -232,7 +232,7 @@ async def delegate(jobs, ctx) -> str:
         return f"Not run: {e}."
     endpoint = helper_endpoint()
     if endpoint is None:
-        return ("Not run: helpers are off. Choose a local or API model for them in Settings > Added Models > "
+        return ("Not run: helpers are off. Choose a local or API model for them in Settings > Models and voice > Models and connections > "
                 "Helpers. Do the work yourself for now.")
     parent = parent_key(ctx)
     current = runs.current_for(ctx.session_id)

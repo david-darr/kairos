@@ -300,8 +300,8 @@ async function offerFallback(session, failedIndex, card) {
   alternatives.sort((a, b) => Number(a.kind === source?.kind) - Number(b.kind === source?.kind));
   if (!alternatives.length) {
     choices.append(el('span', { class: 'meta', text: needsImages
-      ? 'No other image-capable model is configured. Add one in Settings > Models.'
-      : 'No other model is configured. Add one in Settings > Models.' }));
+      ? 'No other image-capable model is configured. Add one in Settings > Models and voice > Models and connections.'
+      : 'No other model is configured. Add one in Settings > Models and voice > Models and connections.' }));
     return;
   }
   // Best first by recent success and speed (unit 7); the person still chooses.
@@ -1912,7 +1912,7 @@ function wireMic(micBtn, input) {
       return;
     }
     if (!status.active_model) {
-      toast('No speech model downloaded yet. Add one in Settings > Speech.', 'error');
+      toast('No speech model downloaded yet. Add one in Settings > Models and voice > Speech and voice.', 'error');
       return;
     }
     const active = createRecorder({ onLevel: level => micBtn.style.setProperty('--mic-level', level.toFixed(2)) });
@@ -1997,7 +1997,7 @@ async function setOpenMic(active, button) {
     const status = await getSpeechStatus();
     if (!status?.engine_available || !status?.active_model) {
       toast(status?.engine_available
-        ? 'No speech model downloaded yet. Add one in Settings > Speech.'
+        ? 'No speech model downloaded yet. Add one in Settings > Models and voice > Speech and voice.'
         : 'Speech recognition is not available in this build.', 'error');
       return;
     }

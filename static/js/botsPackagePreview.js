@@ -30,7 +30,7 @@ export function renderPreview(preview, { onChange = () => {}, selectable = true 
       cost.textContent = percent >= 100 ? 'Estimated cost: the same as every bot on a strong model.' : `Estimated cost: about ${percent}% of running every bot on a strong model. An estimate, not a quote.`;
     };
     const box = el('section', { class: 'bots-package-models', 'aria-label': 'Models' }, [el('h4', { text: 'Models' }),
-      el('p', { class: 'bots-lifecycle-note', text: plan.connected ? 'Each bot gets a model sized to its role, from the models you have connected. Change any before adding.' : 'No model is connected yet. Add one in Settings > Models; the bots use it then.' })]);
+      el('p', { class: 'bots-lifecycle-note', text: plan.connected ? 'Each bot gets a model sized to its role, from the models you have connected. Change any before adding.' : 'No model is connected yet. Add one in Settings > Models and voice > Models and connections; the bots use it then.' })]);
     for (const row of plan.rows) {
       const select = el('select', { 'aria-label': `Model for ${row.name}`, disabled: !row.value }, (plan.options || []).map(o => el('option', { value: o.value, text: o.label })));
       if (row.value) select.value = row.value;

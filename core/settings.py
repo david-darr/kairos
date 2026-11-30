@@ -94,7 +94,7 @@ DEFAULTS: dict[str, Any] = {
     # writes it any more; "When a bot calls you" reads and sets Reach me's first call way.
     "ring_preference": "app",
     # Where native push for paired iPhones is sent: the Kairos push relay's address (core/phone_push.py). None:
-    # no phone push is queued or sent. Set in Settings > Remote Access by an admin; this whole Kairos shares it.
+    # no phone push is queued or sent. Set in Settings > Connections > Remote access by an admin; this whole Kairos shares it.
     "phone_push_relay_url": None,
 }
 
