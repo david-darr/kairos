@@ -159,10 +159,6 @@ const appBridge = {
 
   browse: browseBridge(),
 
-  // This shell keeps an app a chat made on its own frame route (electron/makesFrameGuard.js), so the Makes pane may
-  // run it at once; a browser without that guard asks for a click first (static/js/makesViewer.js).
-  makesFrameGuard: true,
-
   // Side browser (David's ask 2026-09-15). Controls only: nothing here can
   // read page content, and the main process re-validates every URL anyway
   // (electron/browser.js's safeUrl) rather than trusting this side.

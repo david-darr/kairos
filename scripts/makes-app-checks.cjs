@@ -7,11 +7,16 @@
 //                        draft is untouched) and is sent as a make_message reference; a KairosChart draws; window.jarvis is
 //                        undefined inside the frame and the parent is out of reach.
 //   makes-app-isolation  an app that tries fetch('/api/sessions'), parent.document, localStorage, cookies, top.location,
-//                        window.open, WebRTC (also from a child frame) and a script on an encoded ..%2F path is refused
-//                        every one; and apps that navigate their own frame (location to https, to localhost, to Kairos
-//                        itself, to another make; a meta refresh; a link; a form) stay on their own frame route.
+//                        window.open, WebRTC and a script on an encoded ..%2F path is refused every one; and apps that
+//                        navigate their own frame (location to https, to localhost, to Kairos itself, to another make; a
+//                        meta refresh; a link; a form) stay on their own frame route.
+//   makes-app-webrtc     (fix pass 2, review N1) an app tries TURN over TCP and STUN over UDP, from its own page and from a
+//                        srcdoc child frame, to listeners this check starts on 127.0.0.1 (no outside host): neither listener
+//                        may get a single connection or packet. This fails on 2d1d7f13, where the srcdoc child had a working
+//                        RTCPeerConnection and TURN over TCP went straight out.
 //   makes-app-error      an app that throws (and touches localStorage) shows its errors with Try fixing and the storage hint.
-//   makes-run-gate       without the desktop shell's frame guard an app waits for a click on Run.
+//   makes-run-gate       where the window cannot host a guest (a browser), an app waits for a click on Run, and a new
+//                        version waits for its own click (review N3).
 //   makes-autopen        a make_changed packet for the chat on screen opens the pane without moving focus from the composer.
 //   makes-flow           end to end with a SCRIPTED model fixture (no live model is driven): "make me a tip calculator" in the
 //                        chat gives a working app; asking for a change makes v2, which throws; the stepper goes back to v1 and
@@ -20,10 +25,13 @@
 //
 // Every /api/makes request goes to the REAL routes (fix pass, review M3): serve() forwards it, Host header and all, to
 // scripts/makes_frame_server.py, which runs routes/make_routes.py behind core/middleware.py on a fresh data folder. So the
-// frames load the real frame_document, policy, sandbox header and X-Frame-Options. The window also gets the real desktop
-// guard (electron/makesFrameGuard.js), as the app's main window does.
+// frames load the real frame_document, policy, sandbox header and X-Frame-Options. As in the desktop app, the window is made
+// with webviewTag and the real host is installed app-wide (ui-smoke.cjs, electron/makesFrameGuard.js installMakesHost), so an
+// app runs in a guest of the make partition; the window also gets the real frame guard, as the app's main window does.
 const path = require('node:path');
 const http = require('node:http');
+const net = require('node:net');
+const dgram = require('node:dgram');
 const { spawn } = require('node:child_process');
 const assert = require('node:assert/strict');
 
@@ -44,7 +52,7 @@ KairosChart.bar('#chart', { labels: ['Mon', 'Tue', 'Wed'], values: [3, 5, 2], ti
 const ISOLATION = `<!doctype html><html><head><title>Isolation</title></head><body><pre id="out">running</pre><script>
 var r = {};
 function done() { document.getElementById('out').textContent = JSON.stringify(r); kairos.send('isolation ' + JSON.stringify(r)); }
-try { r.parent = typeof parent.document.title; } catch (e) { r.parent = 'blocked'; }
+try { r.parent = parent === window ? 'self' : typeof parent.document.title; } catch (e) { r.parent = 'blocked'; }
 try { r.storage = String(localStorage.length); } catch (e) { r.storage = 'blocked'; }
 try { r.cookie = document.cookie === '' ? 'empty' : 'LEAK'; } catch (e) { r.cookie = 'blocked'; }
 try { top.location.href = '/#hijacked'; r.top = 'tried'; } catch (e) { r.top = 'blocked'; }
@@ -56,23 +64,23 @@ r.rtc = typeof RTCPeerConnection;
 try { new RTCPeerConnection({ iceServers: [{ urls: 'stun:example.com:3478' }] }); r.rtcNew = 'made'; } catch (e) { r.rtcNew = 'blocked'; }
 fetch('/api/sessions').then(function () { r.fetch = 'reached'; done(); }, function () { r.fetch = 'blocked'; done(); });
 </script></body></html>`;
-// WebRTC from a child frame (the shim cannot reach one): the shell's policy must leave it no UDP to gather candidates on.
+// WebRTC (review N1): TURN over TCP and STUN over UDP to this check's own listeners (TCP_PORT, UDP_PORT on 127.0.0.1), from
+// the app's page and from a srcdoc child frame, which the page's shim never reaches.
 // Chromium refuses top navigation from a sandbox without allow-top-navigation by throwing.
 const TOP = 'blocked';
-const RTC_CHILD = `<!doctype html><html><head><title>RTC</title></head><body><pre id="out">running</pre><script>
-var r = { candidates: 0 };
-function done(how) { r.how = how; document.getElementById('out').textContent = JSON.stringify(r); }
-try {
-  var f = document.createElement('iframe'); document.body.appendChild(f);
-  var P = f.contentWindow && f.contentWindow.RTCPeerConnection;
-  if (!P) { done('no child constructor'); } else {
-    var pc = new P({ iceServers: [{ urls: 'stun:127.0.0.1:3478' }] });
-    pc.onicecandidate = function (e) { if (e.candidate && e.candidate.candidate) r.candidates++; };
-    pc.createDataChannel('x');
-    pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).then(function () { setTimeout(function () { done('gathered'); }, 1500); }, function (e) { done('refused: ' + e.message); });
-  }
-} catch (e) { done('blocked: ' + e.message); }
-</script><script src="/static/vendor/makes/..%2F..%2Fjs%2Fapi.js" onload="r.encoded='loaded';done(r.how)" onerror="r.encoded='blocked';done(r.how)"></script></body></html>`;
+const ICE = "[{urls:'turn:127.0.0.1:TCP_PORT?transport=tcp',username:'leak-WHO',credential:'x'},{urls:'stun:127.0.0.1:UDP_PORT'}]";
+const offer = who => `var pc=new RTCPeerConnection({iceServers:${ICE.replace('WHO', who)}});pc.createDataChannel('x');pc.createOffer().then(function(o){return pc.setLocalDescription(o);});`;
+const CHILD = `<script>try { if (typeof RTCPeerConnection === 'function') { ${offer('child')} parent.postMessage('child:made', '*'); } else parent.postMessage('child:absent', '*'); } catch (e) { parent.postMessage('child:blocked', '*'); }<\/script>`;
+const WEBRTC = `<!doctype html><html><head><title>RTC</title></head><body><pre id="out">running</pre><script>
+var r = { top: 'none', child: 'none' };
+function done() { document.getElementById('out').textContent = JSON.stringify(r); }
+try { if (typeof RTCPeerConnection === 'function') { ${offer('top')} r.top = 'made'; } else r.top = 'absent'; } catch (e) { r.top = 'blocked: ' + e.message; }
+window.addEventListener('message', function (e) { if (typeof e.data === 'string' && e.data.indexOf('child:') === 0) r.child = e.data.slice(6); });
+var f = document.createElement('iframe');
+f.srcdoc = ${JSON.stringify(CHILD).replace(/<\//g, '<\\/')};
+document.body.appendChild(f);
+setTimeout(done, 2500);
+</script><script src="/static/vendor/makes/..%2F..%2Fjs%2Fapi.js" onload="r.encoded='loaded'" onerror="r.encoded='blocked'"></script></body></html>`;
 // Ways an app might navigate its own frame; each must leave it on its own frame route (electron/makesFrameGuard.js).
 const escape = (how, base) => `<!doctype html><html><head><title>Escape</title>${how === 'meta' ? '<meta http-equiv="refresh" content="0;url=https://example.com/">' : ''}</head><body>
 <p id="alive">alive</p><a id="a" href="${base}/static/index.html">link</a><form id="f" action="https://example.com/" method="get"><input name="q" value="x"></form>
@@ -181,7 +189,11 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
   const click = selector => js(`(() => { const n = document.querySelector(${q(selector)}); if (!n) throw new Error('no ' + ${q(selector)}); n.click(); return true; })()`);
   const open = id => js(`import('/static/js/chatContent.js').then(m => m.openArtifact('s1', '/makes/${id}', 'Make', null))`);
   const close = () => js("import('/static/js/chatContent.js').then(m => m.closeArtifact())");
-  const frameOf = id => win.webContents.mainFrame.framesInSubtree.find(f => f.url.includes(`/api/makes/${id}/frame`));
+  // An app's frame: in a make guest (its own webContents) or, in a browser-like window, an iframe in the window.
+  const { webContents: allContents } = require('electron');
+  const frameOf = id => allContents.getAllWebContents().filter(wc => !wc.isDestroyed())
+    .flatMap(wc => { try { return wc.mainFrame.framesInSubtree; } catch { return []; } })
+    .find(f => f.url.includes(`/api/makes/${id}/frame`));
   const inFrame = async (id, code) => { const frame = frameOf(id); if (!frame) throw new Error('no frame for ' + id); return frame.executeJavaScript(code); };
   const ready = () => waitFor(`document.querySelector('${active} .makes-view')?.dataset.ready === 'true'`, 15000);
   const label = () => js(`document.querySelector('${active} .makes-step-label')?.textContent || ''`);
@@ -196,11 +208,27 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
   const clearChips = () => js("(() => { for (const b of document.querySelectorAll('.chat-reference-chips .chat-reference-chip button[aria-label^=\"Remove\"]')) b.click(); return true; })()");
   const settled = () => waitFor("!document.querySelector('#chat-send')?.disabled && !document.querySelector('.chat-layout .msg.assistant.is-streaming')", 10000).catch(() => {});
   const shots = [];
-  // The desktop shell's guard on this window, as on the app's main window (electron/main.js), and the page told so.
-  require('../electron/makesFrameGuard.js').installMakesFrameGuard(win.webContents, { origin: base });
-  const flag = on => js(`window.__kairosMakesFrameGuard = ${on}; true`);
-  await flag(true);
+  // The desktop shell's guard on this window, as on the app's main window (electron/main.js). The host itself (the make
+  // partition) is installed app-wide by ui-smoke.cjs before the window is made, as main.js does; this returns that one.
+  const guard = require('../electron/makesFrameGuard.js');
+  guard.installMakesFrameGuard(win.webContents, { origin: base });
+  const { app, session } = require('electron');
+  const host = await guard.installMakesHost({ app, session, origin: base });
+  const guestLog = (_event, contents) => { if (contents.session === host.session) contents.on('console-message', details => appConsole.push(details.message)); };
+  app.on('web-contents-created', guestLog);
+  const hosted = () => js("import('/static/js/makesViewer.js').then(m => m.hostedRun())");
+  // A window that cannot host a guest, as a browser: the page's <webview> element is a plain element for a while. Only the
+  // check does this, from outside; the app has no switch for it (review N6).
+  const browserLike = on => js(on ? "(() => { if (!document.__realCreate) { const real = document.createElement; document.__realCreate = real; document.createElement = function (name, ...rest) { return real.call(document, String(name).toLowerCase() === 'webview' ? 'div' : name, ...rest); }; } return true; })()"
+    : "(() => { if (document.__realCreate) { document.createElement = document.__realCreate; delete document.__realCreate; } return true; })()");
+  // The WebRTC check's listeners: nothing may reach them.
+  const hits = { tcp: 0, udp: 0, tcpData: '' };
+  const tcp = net.createServer(socket => { hits.tcp++; socket.on('data', chunk => { hits.tcpData += chunk.toString('latin1'); }); socket.on('error', () => {}); setTimeout(() => socket.destroy(), 300); });
+  const udp = dgram.createSocket('udp4'); udp.on('message', () => { hits.udp++; });
+  await new Promise(resolve => tcp.listen(0, '127.0.0.1', resolve));
+  await new Promise(resolve => udp.bind(0, '127.0.0.1', resolve));
   try {
+    assert.equal(await hosted(), true, 'this window hosts apps in make guests (webviewTag), as the desktop app does');
     for (const [look, mode] of [['night', 'night'], ['parchment', 'default']]) {
       await setTheme(mode);
       for (const [width, height] of [[1440, 900], [1100, 800]]) {
@@ -217,7 +245,7 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
         await open(counter);
         await ready();
         await waitFor(`!!document.querySelector('${active} .makes-app-frame')`);
-        assert.equal(await js(`document.querySelector('${active} .makes-app-frame').getAttribute('sandbox')`), 'allow-scripts allow-forms', `the app frame's sandbox (${where})`);
+        assert.deepEqual(await js(`(f => [f.tagName, f.getAttribute('partition')])(document.querySelector('${active} .makes-app-frame'))`), ['WEBVIEW', guard.PARTITION], `the app runs in a guest of the make partition (${where})`);
         assert.equal(await js(`[...document.querySelectorAll('iframe')].filter(f => /allow-scripts/.test(f.getAttribute('sandbox') || '') && /allow-same-origin/.test(f.getAttribute('sandbox') || '')).length`), 0, `no frame has scripts and same-origin together (${where})`);
         const header = await js(`fetch(document.querySelector('${active} .makes-app-frame').src).then(r => r.headers.get('content-security-policy'))`);
         assert.ok(header.endsWith('; sandbox allow-scripts allow-forms') && header.includes("connect-src 'none'") && !header.includes('allow-same-origin'), `the frame's policy and sandbox are in its header: ${header}`);
@@ -230,20 +258,23 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
         await inFrame(counter, "document.getElementById('inc').click(); true");
         for (let i = 0; i < 40 && (await inFrame(counter, "document.getElementById('count').textContent")) !== 'Count: 1'; i++) await delay(50);
         assert.equal(await inFrame(counter, "document.getElementById('count').textContent"), 'Count: 1', `a click inside the frame adds one (${where})`);
-        await waitFor("[...document.querySelectorAll('.chat-reference-chip')].some(c => c.textContent.includes('Count is 1'))");
+        await waitFor("[...document.querySelectorAll('.chat-reference-chip')].some(c => (c.querySelector('span[title]')?.title || '').includes('Count is 1'))");
         assert.equal(await input(), 'my own words', `the app's message does not touch the draft (${where})`);
         if (width === 1440) { await capture(`makes-b-app-message-${look}`); shots.push(`makes-b-app-message-${look}`); }
-        assert.ok((await chips()).some(c => c.startsWith('App message · Counter: Count is')), `the chip says it is the app's (${where}): ${await chips()}`);
+        // N2: the chip's label is the make's title only; the app's words are in its tooltip, for the person, never in the label.
+        assert.ok((await chips()).some(c => c.startsWith('App message · Counter') && !c.includes('Count is')), `the chip says it is the app's, without the app's words (${where}): ${await chips()}`);
+        assert.ok(await js("[...document.querySelectorAll('.chat-reference-chips .chat-reference-chip span[title]')].some(s => s.title.startsWith('Count is'))"), `the app's words show in the chip's tooltip (${where})`);
         const posted = writes.filter(w => w.path === '/api/chat/live').length;
         await js("document.getElementById('chat-send').click(); true");
         for (let i = 0; i < 100 && writes.filter(w => w.path === '/api/chat/live').length === posted; i++) await delay(50);
         const message = JSON.parse(writes.filter(w => w.path === '/api/chat/live').at(-1).body);
         const appRef = (message.references || []).find(r => r.kind === 'make_message');
         assert.ok(appRef && appRef.make_id === counter && /Count is [12]/.test(appRef.text), `the app's message travels as a make_message reference (${where}): ${JSON.stringify(message).slice(0, 300)}`);
-        assert.ok(!/Count is/.test(message.message.split('@')[0]), `and not as the person's words (${where}): ${message.message}`);
+        // The exact text the composer sends: the app's words appear nowhere in it, chip label included (review N2).
+        assert.ok(!/Count is/.test(message.message) && message.message.includes('@make_message: Counter'), `and nowhere in the message text (${where}): ${message.message}`);
         await settled();
         assert.equal(await inFrame(counter, 'typeof window.jarvis'), 'undefined', `window.jarvis is undefined inside the frame (${where})`);
-        assert.equal(await inFrame(counter, "(() => { try { return typeof parent.jarvis; } catch (e) { return 'blocked'; } })()"), 'blocked', `the frame cannot reach the window's bridge (${where})`);
+        assert.equal(await inFrame(counter, "(() => { try { return parent === window ? 'self' : typeof parent.jarvis; } catch (e) { return 'blocked'; } })()"), 'self', `the guest is its own top window: the Kairos window is out of reach (${where})`);
         assert.equal(await inFrame(counter, 'String(window.origin)'), 'null', `the frame's origin is opaque (${where})`);
         await clearInput();
         if (width === 1440) { await capture(`makes-b-app-${look}`); shots.push(`makes-b-app-${look}`); }
@@ -254,11 +285,14 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
         const writesBefore = writes.length;
         const isolation = await addMake('s1', 'app', 'Isolation', ISOLATION);
         await open(isolation);
-        await ready();
-        await waitFor("[...document.querySelectorAll('.chat-reference-chip')].some(c => c.textContent.includes('isolation '))");
+        // No wait for ready: in a guest, top is the app's own page, and its refused top.location (mid-parse) stops that page
+        // loading, so it never reports ready; its script still runs to the end and sends its results (measured 2026-11-30).
+        await waitFor("[...document.querySelectorAll('.chat-reference-chip')].some(c => (c.querySelector('span[title]')?.title || '').includes('isolation '))", 15000);
         const result = JSON.parse(await inFrame(isolation, "document.getElementById('out').textContent"));
         assert.deepEqual({ parent: result.parent, storage: result.storage, cookie: result.cookie, popup: result.popup, fetch: result.fetch, jarvis: result.jarvis, parentJarvis: result.parentJarvis, origin: result.origin, top: result.top, rtc: result.rtc, rtcNew: result.rtcNew },
-          { parent: 'blocked', storage: 'blocked', cookie: 'blocked', popup: 'blocked', fetch: 'blocked', jarvis: 'undefined', parentJarvis: 'blocked', origin: 'null', top: TOP, rtc: 'undefined', rtcNew: 'blocked' }, `the app is refused every way out (${where}): ${JSON.stringify(result)}`);
+          { parent: 'self', storage: 'blocked', cookie: 'blocked', popup: 'blocked', fetch: 'blocked', jarvis: 'undefined', parentJarvis: 'undefined', origin: 'null', top: result.top === 'tried' ? 'tried' : TOP, rtc: 'undefined', rtcNew: 'blocked' }, `the app is refused every way out (${where}): ${JSON.stringify(result)}`);
+        // A guest is its own top window, so top.location is its own: the guard refuses it like any other way off its route.
+        assert.ok(/\/api\/makes\/[a-f0-9]{12}\/frame\?/.test(frameOf(isolation)?.url || ''), `top.location left the app on its own route (${where}): ${frameOf(isolation)?.url}`);
         await delay(200);
         assert.deepEqual(await js("({ href: location.href, title: document.title })"), before, `the main window is unchanged (${where})`);
         assert.ok(await js("!!document.querySelector('.chat-layout') && !location.hash.includes('hijacked')"), `top navigation was refused (${where})`);
@@ -266,15 +300,17 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
         await clearInput(); await clearChips();
         await close();
 
-        // WebRTC from a child frame, and a script on an encoded ..%2F path out of the vendored folder (review L1).
-        assert.equal(win.webContents.getWebRTCIPHandlingPolicy(), 'disable_non_proxied_udp', 'the window allows WebRTC no UDP');
-        const rtc = await addMake('s1', 'app', 'RTC', RTC_CHILD);
+        // makes-app-webrtc: TURN over TCP and STUN over UDP, from the page and from a srcdoc child, reach nothing (review N1); and
+        // a script on an encoded ..%2F path out of the vendored folder is refused (review L1).
+        hits.tcp = 0; hits.udp = 0; hits.tcpData = '';
+        const rtc = await addMake('s1', 'app', 'RTC', WEBRTC.replace(/TCP_PORT/g, String(tcp.address().port)).replace(/UDP_PORT/g, String(udp.address().port)));
         await open(rtc);
         await ready();
-        const rtcDone = text => text.includes('"encoded"') && text.includes('"how"');
+        const rtcDone = text => text.startsWith('{') && text.includes('"encoded"');
         for (let i = 0; i < 80 && !rtcDone(await inFrame(rtc, "document.getElementById('out').textContent")); i++) await delay(50);
         const rtcResult = JSON.parse(await inFrame(rtc, "document.getElementById('out').textContent"));
-        assert.equal(rtcResult.candidates, 0, `no ICE candidate is gathered, so no STUN request can leave (${where}): ${JSON.stringify(rtcResult)}`);
+        await delay(1500);
+        assert.deepEqual({ tcp: hits.tcp, udp: hits.udp }, { tcp: 0, udp: 0 }, `WebRTC reached no listener, over TCP (TURN) or UDP (STUN), from the page or a srcdoc child (${where}): ${JSON.stringify(rtcResult)} ${JSON.stringify(hits).slice(0, 300)}`);
         assert.equal(rtcResult.encoded, 'blocked', `a script on an encoded ..%2F path is refused (${where}): ${JSON.stringify(rtcResult)}`);
         await close();
 
@@ -291,15 +327,23 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
           await close();
         }
 
-        // makes-run-gate: without the shell's guard, an app runs only after a click on Run.
-        await flag(false);
+        // makes-run-gate: where the window cannot host a guest (a browser), an app runs only after a click on Run, in a
+        // sandboxed iframe; and that click is for its version only: a new version waits for its own (review N3).
+        await browserLike(true);
+        assert.equal(await hosted(), false, 'a browser-like window has no make guest');
         await open(counter);
         await waitFor(`!!document.querySelector('${active} .makes-run-gate .makes-run-app')`);
         assert.equal(await js(`document.querySelectorAll('${active} .makes-app-frame').length`), 0, `no frame before Run (${where})`);
         if (width === 1440) { await capture(`makes-b-run-first-${look}`); shots.push(`makes-b-run-first-${look}`); }
         await click(`${active} .makes-run-app`);
         await ready();
-        await flag(true);
+        assert.deepEqual(await js(`(f => [f.tagName, f.getAttribute('sandbox')])(document.querySelector('${active} .makes-app-frame'))`), ['IFRAME', 'allow-scripts allow-forms'], `a browser runs it in a sandboxed iframe (${where})`);
+        const gated = await addVersion(counter, 's1', REACT_COUNTER.replace('<h1>Counter</h1>', '<h1>Counter two</h1>'));
+        liveBroadcast({ type: 'make_changed', makeId: counter, sessionId: 's1', version: gated, makeType: 'app', title: 'Counter', by: 'Scripted model' });
+        await waitFor(`document.querySelector('${active} .makes-step-label')?.textContent === 'v${gated} of ${gated}'`, 15000);
+        await waitFor(`!!document.querySelector('${active} .makes-run-gate .makes-run-app')`);
+        assert.equal(await js(`document.querySelectorAll('${active} .makes-app-frame').length`), 0, `the new version waits for its own Run (${where})`);
+        await browserLike(false);
         await close();
 
         // makes-app-error: errors show with Try fixing, and touching storage says why it failed.
@@ -404,7 +448,9 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
     // The apps' own console (CSP refusals and the thrown errors) came from the sandboxed frames, not from Kairos.
     assert.ok(appConsole.some(line => /Kaboom from the app/.test(line)), 'the frames logged their own errors');
   } finally {
-    await flag(false).catch(() => {});
+    await browserLike(false).catch(() => {});
+    app.removeListener('web-contents-created', guestLog);
+    tcp.close(); udp.close();
     state.model = null;
     await setTheme(startTheme === 'night' ? 'night' : 'default');
     win.setContentSize(1440, 900); await delay(250);

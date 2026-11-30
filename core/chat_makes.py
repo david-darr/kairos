@@ -345,6 +345,8 @@ def update(make_id: str, session_id: Optional[str], *, text=None, edits=None, ti
     text = None if text is None or (isinstance(text, str) and not text.strip()) else text
     edits = None if edits is None or (isinstance(edits, (list, dict, str)) and not edits) else edits
     title = None if title is None or not str(title).strip() else title
+    # One lock from reading the current version to writing the next (review N4, 2026-11-30): two updates close together
+    # (a popped-out window and the main one, or a retried tool call) never both build on the same version.
     with _lock(make_id):
         data = require_chat(make_id, session_id)
         if text is None and edits is None and title is None:
@@ -363,18 +365,17 @@ def update(make_id: str, session_id: Optional[str], *, text=None, edits=None, ti
             # Only the title changed: a rename, not a version that looks the same as the one before it (review L6).
             data.update(title=new_title, updated=_now())
             write_json_atomic(str(folder / "make.json"), data)
+        else:
+            n = data["latest"] + 1
+            now = _now()
+            _write_version(folder, n, new)
+            data["versions"].append({"n": n, "at": now, "by": str(by)[:60], "bytes": len(new.encode("utf-8")), "name": None, "pinned": False})
+            data.update(latest=n, updated=now, title=new_title)
+            _prune(folder, data)
+            write_json_atomic(str(folder / "make.json"), data)
     if renamed:
         _announce(data, by)
         return {"make": data, "version": data["latest"], "notes": [], "unchanged": False, "renamed": True}
-    with _lock(make_id):
-        data = require_chat(make_id, session_id)
-        n = data["latest"] + 1
-        now = _now()
-        _write_version(folder, n, new)
-        data["versions"].append({"n": n, "at": now, "by": str(by)[:60], "bytes": len(new.encode("utf-8")), "name": None, "pinned": False})
-        data.update(latest=n, updated=now, title=new_title)
-        _prune(folder, data)
-        write_json_atomic(str(folder / "make.json"), data)
     _announce(data, by)
     return {"make": data, "version": n, "notes": lint(data["type"], new), "unchanged": False, "renamed": False}
 
@@ -444,9 +445,9 @@ BASE_STYLE = (":root{color-scheme:light dark}html,body{min-height:100%}"
 JSX_SCRIPT = re.compile(r"""<script\b[^>]*\btype\s*=\s*["']?text/(?:jsx|babel|tsx)\b""", re.I)
 
 
-def libraries(html: str) -> list[str]:
+def libraries(html: str, origin: str = "") -> list[str]:
     """The vendored scripts Kairos adds to an app's head: React, ReactDOM and the JSX runtime when the page has a
-    <script type="text/jsx">, KairosChart when it names it. A page that already loads one keeps its own tag."""
+    <script type="text/jsx">, KairosChart when it names it. A page that already loads Kairos's own copy keeps its tag."""
     wanted = []
     uses_jsx = bool(JSX_SCRIPT.search(html))
     if uses_jsx or re.search(r"\bReact(DOM)?\.", html):
@@ -455,8 +456,15 @@ def libraries(html: str) -> list[str]:
         wanted += ["jsx", "runtime"]
     if "KairosChart" in html:
         wanted.append("chart")
-    # A library is the page's own only when a real <script src> loads it, not when its name is merely mentioned (L7).
-    loaded = {m.group(1).rsplit("/", 1)[-1] for m in re.finditer(r"""<script\b[^>]*\bsrc\s*=\s*["']?([^"'\s>]+)""", html, re.I)}
+    # A library is the page's own only when a real <script src>, outside a comment, loads Kairos's own copy: a relative
+    # /static/vendor/makes/<name>, or that path on Kairos's origin. A name merely mentioned, or a CDN copy the policy will
+    # refuse, leaves Kairos's copy in (review L7 and N5, 2026-11-30).
+    loaded = set()
+    for match in re.finditer(r"""<script\b[^>]*\bsrc\s*=\s*["']?([^"'\s>]+)""", re.sub(r"<!--.*?(-->|$)", "", html, flags=re.S), re.I):
+        src = match.group(1)
+        path = src if src.startswith("/") and not src.startswith("//") else src[len(origin):] if origin and src.startswith(origin + "/") else ""
+        if path.startswith(VENDOR):
+            loaded.add(path[len(VENDOR):])
     return [LIBS[name] for name in wanted if LIBS[name] not in loaded]
 
 
@@ -468,7 +476,7 @@ def frame_document(html: str, origin: str, channel: str) -> str:
     data, no token, no secret."""
     # The meta copy leaves out frame-ancestors, which only a header can carry (the browser ignores it in a meta tag, noisily).
     policy = csp(origin).replace("; frame-ancestors 'self'", "").replace("&", "&amp;").replace('"', "&quot;")
-    scripts = "".join(f'<script src="{origin}{VENDOR}{name}"></script>' for name in libraries(html))
+    scripts = "".join(f'<script src="{origin}{VENDOR}{name}"></script>' for name in libraries(html, origin))
     head = ('<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + policy + '">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             "<style>" + BASE_STYLE + "</style><script>" + shim(channel) + "</script>" + scripts)
@@ -522,8 +530,28 @@ def validate_message(reference: dict) -> dict:
             or not isinstance(version, int) or not 1 <= version <= 1_000_000
             or not isinstance(text, str) or not text.strip() or len(text) > MAX_MESSAGE_CHARS):
         raise ValueError("Invalid app message")
-    label = reference.get("label") if isinstance(reference.get("label"), str) else "App message"
+    # The label is shown on the chip and goes into the message text the model reads ("@make_message: <label>"), outside
+    # the fence, so it never carries the app's words: it is the make's title (the model's own words) or "App message",
+    # whatever the client sent (review N2, 2026-11-30).
+    try:
+        label = get(make_id)["title"]
+    except LookupError:
+        label = "App message"
     return {"kind": "make_message", "make_id": make_id, "version": version, "text": text.strip(), "label": label[:200]}
+
+
+MESSAGE_LINE = re.compile(r"^@make_message:[^\n]*$", re.M)
+
+
+def clean_message(message, references) -> str:
+    """The person's message as the model will read it, with every "@make_message: ..." line the composer added (it
+    names the chip) replaced by Kairos's own: whatever a client put in that label, the app's words reach the model only
+    inside the fenced reference (core/chat_references.resolve), never as part of the person's message (review N2)."""
+    if not isinstance(message, str) or not isinstance(references, list):
+        return message
+    if not any(isinstance(ref, dict) and ref.get("kind") == "make_message" for ref in references):
+        return message
+    return MESSAGE_LINE.sub("@make_message: App message", message)
 
 
 def resolve_message(session_id: str, reference: dict) -> str:

@@ -103,7 +103,9 @@ const esm = file => import('data:text/javascript;base64,' + Buffer.from(fs.readF
   const win = created[0];
   assert(windows.browserFor({ sender: win.webContents, senderFrame: win.webContents.mainFrame }));
   assert.equal(windows.browserFor({ sender: win.webContents, senderFrame: {} }), null);
-  assert.deepEqual(win.options.webPreferences, { contextIsolation: true, nodeIntegration: false, preload: '/app/preload.js' });
+  // webviewTag (Makes fix pass 2, 2026-11-30): only for the Makes pane's app guests, whose partition and preferences the main
+  // process forces (electron/makesFrameGuard.js attachCheck).
+  assert.deepEqual(win.options.webPreferences, { contextIsolation: true, nodeIntegration: false, preload: '/app/preload.js', webviewTag: true });
   assert.equal(win.url, `http://127.0.0.1:7777/?window=chat&session=${id}`);
   assert.equal(win.openHandler({ url: 'https://evil.example' }).action, 'deny');
   assert.deepEqual(win.sent.at(-1), ['browser:open-request', 'https://evil.example']);

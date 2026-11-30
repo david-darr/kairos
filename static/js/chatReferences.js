@@ -95,7 +95,11 @@ export function mountChatReferences(input, inputTop, getSessionId) {
       } else if (item.kind === 'design_comment') {
         chip.classList.add('design-select-chip'); label.textContent = `${KINDS[item.kind]} · ${item.label}`;
         label.title = item.comment || 'Selected on the design; say in your message what to change.';
-      } else label.textContent = `${KINDS[item.kind]} · ${item.label}`;
+      } else {
+        label.textContent = `${KINDS[item.kind]} · ${item.label}`;
+        // An app's message: its words show here for the person, never in the label the message text carries (review N2).
+        if (item.kind === 'make_message') label.title = item.text;
+      }
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = '×';

@@ -10,8 +10,10 @@
 // ui/error feeds the pane's "Try fixing"; ui/message becomes an "app message" chip in the composer, sent (if the person
 // sends it) as a make_message reference the server fences as the app's text, never as the person's own words (review
 // M1; an app never calls the model, decision D5); ui/open-link offers a link that opens only after a click in Kairos.
-// The shim also removes WebRTC from the page before the app's code runs; the desktop shell refuses non-proxied UDP
-// for the whole window and keeps the frame on its own route (electron/makesFrameGuard.js, review H1).
+// The shim also removes WebRTC from the page before the app's code runs, but nothing rests on that: in the desktop shell
+// the app runs in a <webview> whose session reaches nothing and whose every frame has WebRTC removed by the main
+// process's preload (electron/makesFrameGuard.js, review N1). There the page posts through window.__kairosHost (that
+// preload's bridge to the pane) instead of parent.postMessage, and the pane's messages come back as window messages.
 // Pure parts load in plain Node; the DOM is touched only by createMakesBridge.
 import { makeLimiter, httpLink, messageBytes, BRIDGE_LIMITS } from './botsAppBridge.js';
 
@@ -21,7 +23,8 @@ export const MAKES_LIMITS = { errors: [{ count: 20, ms: 60_000 }], errorChars: 1
 // The script the page runs first: window.kairos {send, open, theme} and the error reporter. The text between the markers
 // is the only copy: core/chat_makes.py reads it from this file to build the page the frame route serves.
 export const SHIM_TEMPLATE = String.raw`/*SHIM-START*/(function(){var C=__CHANNEL__,n=0,sent=0;
-function post(method,params,notify){var m={jsonrpc:'2.0',method:method,params:params,channel:C};if(!notify)m.id=++n;try{parent.postMessage(m,'*');}catch(e){}}
+var H=window.__kairosHost;
+function post(method,params,notify){var m={jsonrpc:'2.0',method:method,params:params,channel:C};if(!notify)m.id=++n;try{if(H)H.post(m);else parent.postMessage(m,'*');}catch(e){}}
 function report(kind,message,where){if(sent>=10)return;sent++;post('ui/error',{kind:kind,message:String(message||'Unknown error').slice(0,1000),where:String(where||'').slice(0,300)},true);}
 function place(e){var f=String(e.filename||'');f=f.indexOf('/api/makes/')>=0?'':f.replace(/^.*\//,'');return (f?f+' ':'')+(e.lineno?'line '+e.lineno:'')+(e.colno?':'+e.colno:'');}
 window.addEventListener('error',function(e){var t=e.target;if(t&&t!==window&&t.tagName){report('load','Could not load '+(t.src||t.href||t.tagName.toLowerCase()),'');return;}report('error',e.message||(e.error&&e.error.message),place(e));},true);

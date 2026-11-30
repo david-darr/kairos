@@ -6,8 +6,10 @@
 //   tab.download {href, filename}   that version as a file
 //   tab.make.version() / step(d)    the stepper, over the stored versions
 //
-// An app runs in <iframe sandbox="allow-scripts allow-forms">, never with allow-same-origin, loading the frame route
-// whose header carries its policy and sandbox (routes/make_routes.py). Its only door is makesBridge.js: an error the
+// An app loads the frame route, whose header carries its policy and sandbox (routes/make_routes.py). In the desktop shell
+// it runs in a <webview> in its own session, which the main process holds to its frame route and gives no network and
+// no WebRTC (electron/makesFrameGuard.js, review N1, 2026-11-30); elsewhere in <iframe sandbox="allow-scripts
+// allow-forms">, never with allow-same-origin, after a click on Run for each version. Its only door is makesBridge.js: an error the
 // app throws shows here with "Try fixing" (sent to the chat as an app_error reference, fenced by the server); a line it
 // sends goes into the composer for the person to send or not; a link it offers opens only after a click here.
 // A document is Markdown (the same renderer as files), a diagram an SVG shown through <img> (its scripts never run),
@@ -22,9 +24,13 @@ export const MAKE_URL = /^\/makes\/([a-f0-9]{12})$/;
 export const MAKE_BADGES = { app: 'App', document: 'Doc', diagram: 'Diagram', code: 'Code' };
 const SOURCE_LANGUAGE = { app: 'html', document: 'markdown', diagram: 'xml' };
 const MAX_ERRORS = 5;
-// The desktop shell keeps an app on its own frame route (preload's makesFrameGuard); the UI checks install the same guard
-// on their window and say so with the second flag.
-const guarded = () => window.jarvis?.makesFrameGuard === true || window.__kairosMakesFrameGuard === true;
+// Can this window run an app in its own guarded session? Only a window the desktop shell made with webviewTag has a working
+// <webview> element (a plain browser has none), and the main process guards every guest in the make partition whatever
+// window holds it: a fact about the window, not a flag the page or the preload sets (review N6, 2026-11-30).
+export const MAKE_PARTITION = 'kairos-makes';
+export function hostedRun() {
+  try { return typeof document.createElement('webview').getWebContentsId === 'function'; } catch { return false; }
+}
 const START_MS = 15_000;
 
 // A short plain-language hint for what an app's sandbox does not allow, shown under its error.
@@ -44,7 +50,7 @@ export function mountMake(tab, hooks = {}) {
   const makeId = tab.url.match(MAKE_URL)[1];
   const content = tab.content;
   const state = { meta: null, n: null, mode: 'preview', texts: new Map(), errors: [], fixed: false, frame: null, bridge: null, listener: null,
-    observer: null, ready: false, timer: 0, blobUrl: '', ticket: 0, disposed: false };
+    observer: null, ready: false, timer: 0, blobUrl: '', ticket: 0, disposed: false, allowRun: 0 };
   const preview = el('div', { class: 'makes-view' });
   const code = el('div', { class: 'makes-code', hidden: true });
   const notices = el('div', { class: 'makes-notices' });
@@ -139,7 +145,8 @@ export function mountMake(tab, hooks = {}) {
     tab.download = { href: `/api/makes/${makeId}/download?v=${n}`, filename: `${meta.title.replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 60) || 'make'}-v${n}.${ext}` };
     content.copyText = () => state.texts.get(state.n) || '';
     clearError();
-    if (meta.type === 'app') { if (guarded() || state.allowRun) mountFrame(n); else showRunGate(n); }
+    // In a browser, a click on Run lets that version run, and only that one: a later version waits for its own click (N3).
+    if (meta.type === 'app') { if (hostedRun() || state.allowRun === n) mountFrame(n); else showRunGate(n); }
     else if (meta.type === 'document') renderMarkdown(preview, body);
     else if (meta.type === 'diagram') showDiagram(body);
     else renderSource(preview, body, meta.language || 'text');
@@ -165,35 +172,54 @@ export function mountMake(tab, hooks = {}) {
   function mountFrame(n) {
     teardownFrame();
     const channel = newChannel();
-    const frame = el('iframe', { class: 'makes-app-frame', sandbox: SANDBOX, title: state.meta.title, referrerpolicy: 'no-referrer', allow: '' });
+    const hosted = hostedRun();
+    let frame, target;
+    if (hosted) {
+      // The desktop shell: a guest in the make partition. Its bridge messages arrive as ipc-message events (the guest's
+      // preload, electron/makes-guest-preload.js) and the pane's go back through send(); the bridge sees `target` as the
+      // frame's window, so its checks are the same as for an iframe.
+      frame = document.createElement('webview');
+      frame.className = 'makes-app-frame';
+      frame.setAttribute('partition', MAKE_PARTITION);
+      frame.setAttribute('title', state.meta.title);
+      target = { postMessage: message => { try { frame.send('makes', message); } catch { /* not attached yet, or gone */ } } };
+      frame.addEventListener('ipc-message', event => { if (event.channel === 'makes') state.bridge?.handle({ source: target, data: event.args?.[0] }); });
+    } else {
+      frame = el('iframe', { class: 'makes-app-frame', sandbox: SANDBOX, title: state.meta.title, referrerpolicy: 'no-referrer', allow: '' });
+    }
     const stage = el('div', { class: 'makes-app-stage is-loading' }, [frame]);
     state.frame = frame;
     state.bridge = createMakesBridge({
-      getWindow: () => frame.contentWindow, channel,
+      getWindow: () => hosted ? target : frame.contentWindow, channel,
       onReady: () => { state.ready = true; stage.classList.remove('is-loading'); state.bridge?.post('ui/theme', resolveTheme()); preview.dataset.ready = 'true'; },
       onError: error => addError(error, n),
       onMessage: line => { if (hooks.draft?.(line, state.meta, n)) say('The app offered a message: it is in your composer as an App message, marked as the app’s.'); },
       onOpen: url => offerLink(url),
     });
-    state.listener = event => state.bridge?.handle(event);
-    window.addEventListener('message', state.listener);
+    if (!hosted) {
+      state.listener = event => state.bridge?.handle(event);
+      window.addEventListener('message', state.listener);
+    }
     preview.dataset.ready = 'false';
+    // The page comes from the server with its policy and sandbox in the header; an iframe's own sandbox matches it. A
+    // guest's address is absolute and set before it attaches, so the main process sees which make it shows.
+    if (hosted) frame.setAttribute('src', new URL(frameUrl(makeId, n, channel), location.origin).href);
     preview.replaceChildren(stage);
-    // The page comes from the server with its policy and sandbox in the header; the frame's own sandbox matches it.
-    frame.src = frameUrl(makeId, n, channel);
+    if (!hosted) frame.src = frameUrl(makeId, n, channel);
     state.observer = new MutationObserver(() => state.bridge?.post('ui/theme', resolveTheme()));
     state.observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-appearance', 'style'] });
     state.timer = setTimeout(() => { if (!state.ready && state.frame === frame) addError({ kind: 'load', message: 'The app did not start within 15 seconds.', where: '' }, n); }, START_MS);
   }
 
-  // Outside the desktop app nothing keeps an app's frame on its own route (electron/makesFrameGuard.js does that in the
-  // shell), so a browser runs an app only after a click, and says why (review H1).
+  // Outside the desktop app nothing keeps an app's frame on its own route or off the network (electron/makesFrameGuard.js
+  // does that in the shell), so a browser runs an app only after a click, and says why (review H1). The click is for this
+  // version only (review N3, 2026-11-30): a new version the model makes later waits for its own.
   function showRunGate(n) {
     teardownFrame();
     preview.dataset.ready = 'false';
-    const run = el('button', { type: 'button', class: 'btn makes-run-app', text: 'Run app', onclick: () => { state.allowRun = true; mountFrame(n); } });
+    const run = el('button', { type: 'button', class: 'btn makes-run-app', text: 'Run app', onclick: () => { state.allowRun = n; mountFrame(n); } });
     preview.replaceChildren(el('div', { class: 'makes-run-gate' }, [
-      el('p', { text: 'In a browser, Kairos cannot stop an app from opening other pages inside its frame, so it waits for you. Run it if you trust what it does.' }),
+      el('p', { text: 'In a browser, Kairos cannot keep an app off the network or stop it opening other pages inside its frame, so it waits for you. Run it if you trust what it does. Each new version asks again.' }),
       run]));
   }
 

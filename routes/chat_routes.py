@@ -8,9 +8,9 @@ import json
 
 from fastapi import APIRouter, Depends, UploadFile, HTTPException, Request
 from fastapi.responses import StreamingResponse, FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
-from core import bot_chat_store, attachments, chat_artifacts, chat_files, chat_references, cli_access, office_preview
+from core import bot_chat_store, attachments, chat_artifacts, chat_files, chat_makes, chat_references, cli_access, office_preview
 from core.auth import auth_manager
 from core.middleware import require_user, get_current_user, phone_device
 from services import chat_live, chat_service
@@ -117,6 +117,14 @@ class ChatRequest(BaseModel):
     attachment_ids: list[str] = []
     references: list[dict] = []
     request_id: str | None = None
+
+    @model_validator(mode="after")
+    def _app_text_stays_fenced(self):
+        # Makes (review N2, 2026-11-30): the composer names each chip in the message ("@make_message: <label>"). An app's
+        # message chip's label is replaced by Kairos's own here, for every send path, so the app's words reach the model
+        # only in the fenced reference, never as the person's message.
+        self.message = chat_makes.clean_message(self.message, self.references)
+        return self
 
 
 class ChatResponse(BaseModel):

@@ -34,7 +34,7 @@ const AREAS = [
   { name: 'Agents (bot conversations, call, village)', runs: [['ui-smoke', '--agents-call-only'], ['ui-smoke', '--agents-ecosystem-only'], ['ui-smoke', '--agents-messenger-only'], ['ui-smoke', '--agents-layout-only'], ['ui-smoke', '--agents-birth-only'], ['ui-smoke', '--agents-profile-only'], ['ui-smoke', '--agents-phone-only']],
     files: [/^static\/js\/(agent[A-Z]|agentsMessenger|ecosystem|views\/agents|sessionChat|permissionPrompt|routinesPanel|call[A-Z])/, /^static\/css\/(agent-ecosystem|agents-messages|redesign-agents)\.css$/, /^scripts\/(agents-.+-checks|ecosystem-model-checks)\.cjs$/] },
   { name: 'Design canvas', runs: [['ui-smoke', '--design-only'], ['ui-smoke', '--makes-only']],
-    files: [/^static\/js\/(design[A-Z]|sharedDesignCanvas|makes[A-Z]|views\/design)/, /^static\/css\/(design-canvas|makes-pane)\.css$/, /^static\/vendor\/makes\//, /^scripts\/(design-canvas|makes-app)-checks\.cjs$/] },
+    files: [/^static\/js\/(design[A-Z]|sharedDesignCanvas|makes[A-Z]|views\/design)/, /^static\/css\/(design-canvas|makes-pane)\.css$/, /^static\/vendor\/makes\//, /^scripts\/(design-canvas|makes-app)-checks\.cjs$/, /^scripts\/makes_frame_server\.py$/, /^electron\/(makesFrameGuard|makes-guest-preload)\.js$/] },
   { name: 'Mascot', runs: [['ui-smoke', '--mascot-only']],
     files: [/^static\/js\/mascot\.js$/, /^static\/css\/mascot\.css$/, /^scripts\/mascot-checks\.cjs$/] },
   { name: 'Kip, appearance and Home', runs: [['ui-smoke', '--g1-only'], ['ui-smoke', '--agents-appearance-only']],

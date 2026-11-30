@@ -16,6 +16,8 @@ the page a narrow bridge.
 - `chat-windows.js`, `forgePreview.js`, `designRender.js`, `launch-flags.js`,
   `desktop-log.js`, and the `screen-grab-*` files (Quick Entry and capture).
 - Packaging: `afterPack.js`, `installer.nsh`, `package.json`.
+- `makesFrameGuard.js` and `makes-guest-preload.js`: an app a chat made runs in a
+  `<webview>` guest of its own session, which reaches nothing and has no WebRTC.
 
 ## Rules
 

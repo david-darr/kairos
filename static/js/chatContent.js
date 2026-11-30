@@ -515,15 +515,15 @@ async function fixMakeError(tab, { make, version, error }) {
 // draft as their own words (review M1, 2026-11-29): it becomes an "App message" chip in the composer of its chat. If the
 // person sends it, it travels as a make_message reference that the server re-reads against the chat's own make and
 // fences as the app's text (core/chat_makes.py resolve_message), and the turn is tainted. The draft is not touched.
-// Returns whether the chip was added.
+// The chip's label is the make's title only, never the app's words: the label goes into the message text the model reads
+// (review N2, 2026-11-30); the app's line shows in the chip's tooltip. Returns whether the chip was added.
 function draftFromMake(tab, line, meta, version) {
   const composer = reviewComposer();
   if (!composer || composer.sessionId() !== tab.sessionId || context.sessionId !== tab.sessionId || !meta) {
     toast(`The app "${meta?.title || 'App'}" sent a message. Open its chat to add it to yours.`);
     return false;
   }
-  return composer.add({ kind: 'make_message', make_id: meta.id, version, text: line.slice(0, 4000),
-    label: `${meta.title}: ${line.replace(/\s+/g, ' ').slice(0, 60)}` });
+  return composer.add({ kind: 'make_message', make_id: meta.id, version, text: line.slice(0, 4000), label: meta.title });
 }
 
 // Library moves the shared canvas into its own page when it opens the same design, and hands it back parked with its callbacks cleared.

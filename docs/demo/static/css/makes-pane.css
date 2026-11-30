@@ -97,6 +97,8 @@
   transition: opacity var(--rd-dur-fade) var(--rd-ease);
 }
 .kairos-redesign .makes-pane .makes-app-stage.is-loading .makes-app-frame { opacity: 0; }
+/* In the desktop shell an app is a <webview> guest (fix pass 2, review N1): its inner frame fills it only as a flex box. */
+.kairos-redesign .makes-pane webview.makes-app-frame { display: flex; }
 .kairos-redesign .makes-pane .makes-notices { display: flex; flex-direction: column; gap: 8px; flex: none; padding: 10px 16px 0; }
 .kairos-redesign .makes-pane .makes-notices:not(:has(> :not([hidden]))) { display: none; }
 .kairos-redesign .makes-pane .makes-notices > [hidden] { display: none; }

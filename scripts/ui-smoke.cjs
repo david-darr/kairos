@@ -310,10 +310,17 @@ app.whenReady().then(async () => {
     if (details.url === "https://api.github.com/repos/david-darr/kairos/releases/latest") return cb({ redirectURL: base + "/__github-latest" });
     cb({ cancel: true });
   });
-  const win = new BrowserWindow({ width: 1440, height: 900, show: false, useContentSize: true, webPreferences: { offscreen: true, contextIsolation: true, nodeIntegration: false } });
+  // Makes unit B (fix pass 2, review N1): as in the desktop app, apps run in <webview> guests of their own guarded session,
+  // set up app-wide before the window loads (electron/makesFrameGuard.js); the window has webviewTag only for them.
+  await require('../electron/makesFrameGuard.js').installMakesHost({ app, session, origin: base, onRequest: details => { if (details.url.startsWith(base + '/')) cover(details.url); } });
+  const win = new BrowserWindow({ width: 1440, height: 900, show: false, useContentSize: true, webPreferences: { offscreen: true, contextIsolation: true, nodeIntegration: false, webviewTag: true } });
   let lastCapture = 'startup';
   win.webContents.on("console-message", (details) => {
     if (details.frame?.url?.includes('/api/makes/')) { appConsole.push(details.message); return; }
+    // Electron 43 logs this from its own <webview> code whenever a webview leaves the page (a make's app closing or
+    // changing version), whatever the page does first (measured 2026-11-30: removing, blanking or hiding it first all log it).
+    // It is Electron's, not Kairos's, so it is kept apart like an app's own console. Exactly that line, nothing wider.
+    if (/^Uncaught Error: Invalid guestInstanceId: \d+$/.test(details.message)) { appConsole.push(details.message); return; }
     if (details.level === 'error' || /ResizeObserver/i.test(details.message))
       errors.push(/ResizeObserver/i.test(details.message) ? `${details.message} after ${lastCapture} (${details.sourceId}:${details.lineNumber})` : details.message);
   });
