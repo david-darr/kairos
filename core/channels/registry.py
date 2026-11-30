@@ -1,4 +1,4 @@
-"""Channel registry — Settings > Channels (David's ask 2026-08-31: rename
+"""Channel registry — Settings > Connections > Channels and connectors (David's ask 2026-08-31: rename
 Discord's Settings section to "Channels" and make it a real place to add
 secondary comms channels, not a Discord-only panel). Discord is the only
 real channel today (core/channels/discord_channel.py); this registry exists

@@ -1,5 +1,5 @@
 // Open Mic in realtime mode (build spec 6b): when the chat's bot is set to Realtime (or left on "Same as Settings" while
-// the Voice in Settings > Speech is GPT-Live) and has a realtime connection, Open Mic
+// the Voice in Settings > Models and voice > Speech and voice is GPT-Live) and has a realtime connection, Open Mic
 // is a realtime native call held on this chat instead of the local listen / transcribe / answer loop. Same hand-off as a
 // call: real work goes to the bot's own model and tools and is spoken when done; the call summary lands in this chat.
 // Returns null (use the local Open Mic) whenever any of that is not in place.
@@ -18,7 +18,7 @@ export async function createRealtimeOpenMic(sessionId, { onState, onError } = {}
       api('/api/agent-calls/realtime-settings', { toast: false }).catch(() => null),
       api('/api/voice-engines', { toast: false }).catch(() => null)]);
   } catch { return null; }
-  // Same rule as a call (callDefaults.js pickCallMode): the bot's own mode, else the Voice in Settings > Speech.
+  // Same rule as a call (callDefaults.js pickCallMode): the bot's own mode, else the Voice in Settings > Models and voice > Speech and voice.
   const mode = pickCallMode(agent || {}, choices, false, setting?.choice || '');
   if (mode.mode !== 'realtime') return null;
   const own = prefs?.bots?.[agent.id] || {};

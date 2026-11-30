@@ -1,5 +1,5 @@
 """The account's Voice: the one place every speaker goes through (calls, Open Mic, bots reading aloud, voice notes,
-phone calls to the person and to others, Discord voice). Settings > Speech offers one choice (Locked shape,
+phone calls to the person and to others, Discord voice). Settings > Models and voice > Speech and voice offers one choice (Locked shape,
 David 2026-11-10): Kairos Voice (the default: Kokoro on this computer, or the device voice until Kokoro is ready),
 GPT-Live (a realtime call mode; anything read aloud uses Kairos Voice), ElevenLabs (the person's own key,
 core/elevenlabs_voice.py), and under More options a Voicebox the person runs (core/voicebox_voice.py) or another local
@@ -94,7 +94,7 @@ def set_choice(value, url=''):
     if value not in CHOICES: raise ValueError('Unknown voice.')
     if value == 'elevenlabs':
         from core import voice_keys
-        if not voice_keys.has('elevenlabs'): raise ValueError('Save an ElevenLabs key in Settings > Speech first.')
+        if not voice_keys.has('elevenlabs'): raise ValueError('Save an ElevenLabs key in Settings > Models and voice > Speech and voice first.')
     changes = {'choice': value, 'notice': ''}
     if value == 'voicebox':
         from core import voicebox_voice
@@ -150,7 +150,7 @@ def configure(url, protocol):
     if protocol == 'kokoro':
         from core import kokoro_voice
         ok, reason = kokoro_voice.ready()
-        if not ok: raise ValueError(f'Kokoro is not ready yet. {reason}. Use Settings > Speech, or keep the device voice.')
+        if not ok: raise ValueError(f'Kokoro is not ready yet. {reason}. Use Settings > Models and voice > Speech and voice, or keep the device voice.')
         return set_choice('kairos')
     return set_choice(protocol, url)
 
@@ -164,7 +164,7 @@ async def _compatible_catalog(config):
     engines = [str(m['id']) for m in models.json().get('data',[])[:150] if isinstance(m, dict) and m.get('id')]
     if voices.status_code in (404, 405):
         if not typed:
-            return {**config, 'voices':[], 'models':engines, 'error':'This voice server does not list its voices. Type a voice name in Settings > Speech > More options.'}
+            return {**config, 'voices':[], 'models':engines, 'error':'This voice server does not list its voices. Type a voice name in Settings > Models and voice > Speech and voice > More options.'}
         return {**config, 'voices':typed, 'models':engines}
     voices.raise_for_status()
     raw = voices.json(); values = raw.get('voices',raw.get('data',[])) if isinstance(raw,dict) else raw
@@ -194,7 +194,7 @@ async def catalog():
     if config.get('protocol') == 'elevenlabs':
         from core import elevenlabs_voice, voice_keys
         key = voice_keys.get('elevenlabs')
-        if not key: return {**config, 'voices':[], 'models':[], 'error':'No ElevenLabs key is saved. Add one in Settings > Speech.'}
+        if not key: return {**config, 'voices':[], 'models':[], 'error':'No ElevenLabs key is saved. Add one in Settings > Models and voice > Speech and voice.'}
         try: found = await elevenlabs_voice.voices(key)
         except elevenlabs_voice.ElevenLabsError as error: return {**config, 'voices':[], 'models':[], 'error':str(error)}
         return {**config, 'voices':found, 'models':list(elevenlabs_voice.MODELS)}
@@ -269,7 +269,7 @@ async def _engine(config, text, model, voice):
     if config.get('protocol') == 'elevenlabs':
         from core import elevenlabs_voice, voice_keys
         key = voice_keys.get('elevenlabs')
-        if not key: raise ValueError('No ElevenLabs key is saved. Add one in Settings > Speech.')
+        if not key: raise ValueError('No ElevenLabs key is saved. Add one in Settings > Models and voice > Speech and voice.')
         async for item in elevenlabs_voice.stream(text, model, voice, key): yield item
         return
     if config.get('protocol') == 'kokoro':

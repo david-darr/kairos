@@ -296,7 +296,7 @@ async function refresh(list) {
       if (run) {
         if (run.outcome === "stopped") toast(`${task.name} was stopped`, "success");
         else if (run.error) toast(`${task.name} failed: ${run.error}`, "error");
-        else if (run.delivered === false) toast(`${task.name} ran, but delivery failed — check Settings > Channels`, "error");
+        else if (run.delivered === false) toast(`${task.name} ran, but delivery failed — check Settings > Connections > Channels and connectors`, "error");
         else if (run.delivered === true) toast(`${task.name} ran and delivered`, "success");
         else if (run.delivery) toast(`${task.name} ran; delivery didn't go through yet and will be tried again`, "error");
         else toast(`${task.name} ran`, "success");
@@ -325,7 +325,7 @@ async function refresh(list) {
     }, { danger: true });
 
     // Delivery target (David's ask 2026-08-31: task output sent to a
-    // Settings > Channels destination instead of only sitting here).
+    // Settings > Connections > Channels and connectors destination instead of only sitting here).
     const deliverySelect = customSelect({ style: "font-size:11.5px;" }, [
       el("option", { value: "", text: "Automations tab only" }),
       ...channels.map((c) => el("option", { value: c.id, text: `${c.label}${c.configured ? "" : " (not configured)"}` })),
@@ -406,7 +406,7 @@ async function refresh(list) {
           runsHost.append(el("div", {
             class: "meta",
             style: `margin-top:4px;color:${state.error ? "var(--danger)" : "var(--text-dim)"};`,
-            text: state.error ? `${state.text[0].toUpperCase()}${state.text.slice(1)} — check Settings > Channels.`
+            text: state.error ? `${state.text[0].toUpperCase()}${state.text.slice(1)} — check Settings > Connections > Channels and connectors.`
               : `${state.text[0].toUpperCase()}${state.text.slice(1)}.`,
           }));
         }

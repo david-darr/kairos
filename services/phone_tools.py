@@ -163,7 +163,7 @@ TOOLS = [
                      "calling on their behalf, that the call is transcribed, and the topic. During the call you talk with the "
                      "other party yourself and can ask the person a question; they watch a live transcript. The tool returns "
                      "once the call is placed; the summary arrives in this conversation when it ends. Needs Calls to other "
-                     "people turned on in Settings > Phone. A few calls a day, between 8 am and 9 pm, never to numbers that "
+                     "people turned on in Settings > Connections > Phone lines. A few calls a day, between 8 am and 9 pm, never to numbers that "
                      "asked not to be called. Not for marketing.")},
     {"name": "notify_me_by_text", "effect": "external", "handler": tool_text, "schema": _MESSAGE,
      "description": ("Send an SMS text to the person's own mobile number, only when they asked for a text message "

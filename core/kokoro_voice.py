@@ -14,7 +14,7 @@ A voice whose id starts with "b" (bf_emma, bm_george) is read with British Engli
 Where it runs: the best execution provider this machine has (core/onnx_providers.py: DirectML on Windows, Core ML on
 macOS, else the processor). If the graphics provider fails to load, or fails while speaking, the same sentence is
 spoken again on the processor and the processor is used for the rest of the session; `device()` says which is in use
-and why, for Settings > Speech.
+and why, for Settings > Models and voice > Speech and voice.
 """
 import logging
 import threading
@@ -72,7 +72,7 @@ def _give_up_on(provider: str, error: Exception) -> None:
 
 
 def device() -> dict:
-    """Which provider Kokoro uses (or will use once loaded), in words for Settings > Speech."""
+    """Which provider Kokoro uses (or will use once loaded), in words for Settings > Models and voice > Speech and voice."""
     if ENGINE_FACTORY is not None:
         provider, loaded = onnx_providers.CPU, _engine is not None
     else:

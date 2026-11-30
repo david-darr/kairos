@@ -833,7 +833,7 @@ app.whenReady().then(async () => {
     await require('./settings-patch-checks.cjs')({ js, win, waitFor, delay, capture });
     // The Settings window laid out like the phone app, in both looks at two widths (2026-11-29). It changes the demo's admin and Bots flags, so they are put back.
     { const before = { isAdmin: demoState.isAdmin, botsLive: demoState.botsLive };
-      try { await require('./settings-desk-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, overflow, errors }); }
+      try { await require('./settings-desk-checks.cjs')({ js, win, waitFor, delay, navigate, capture, demoState, overflow, errors, quick: true }); }
       finally { demoState.isAdmin = before.isAdmin; if (before.botsLive === undefined) delete demoState.botsLive; else demoState.botsLive = before.botsLive; } }
     await js("(async () => { const overlay=document.getElementById('onboarding-overlay'); overlay.classList.remove('hidden'); await import('/static/js/onboarding.js').then(m => m.run(overlay, () => {})); })()");
     assert.equal(await js("document.querySelector('.onboarding-card h2').textContent"), 'Not more time. The right time.');
@@ -1858,7 +1858,7 @@ app.whenReady().then(async () => {
           // Durable work (roadmap phase 4): a running task offers Stop, a late
           // run says so, and a given-up delivery can be sent again.
           assert.ok(await js("[...document.querySelectorAll('#tasks-list button')].some(b => b.textContent === 'Stop')"), label + " a running task offers Stop");
-          assert.ok(await js("document.getElementById('tasks-list').textContent.includes('was given up — check Settings > Channels')"), label + " a given-up delivery is said on the last run");
+          assert.ok(await js("document.getElementById('tasks-list').textContent.includes('was given up — check Settings > Connections > Channels and connectors')"), label + " a given-up delivery is said on the last run");
           assert.ok(await js("[...document.querySelectorAll('#tasks-list .run-delivery button')].some(b => b.textContent === 'Send again')"), label + " and can be sent again");
           assert.ok(await js("[...document.querySelectorAll('#tasks-list .run-meta')].some(n => n.textContent.includes('late: due'))"), label + " a late run says so");
           await js("document.querySelector('#tasks-list .run-history-panel').open = true; document.getElementById('tasks-list').scrollIntoView()");

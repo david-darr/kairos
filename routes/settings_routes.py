@@ -142,7 +142,7 @@ async def set_computer_steps(body: SetComputerStepsRequest, user: str = Depends(
 
 @router.post("/auto-compact")
 async def set_auto_compact(body: SetAutoCompactRequest, user: str = Depends(require_user)) -> dict:
-    """Settings > Added Models: compact local and API chats near a full
+    """Settings > Models and voice > Models and connections: compact local and API chats near a full
     window (services/chat_service.py _compact_if_nearly_full)."""
     settings_store.update_settings(auto_compact=body.enabled)
     return {"ok": True, "auto_compact": body.enabled}
@@ -154,7 +154,7 @@ class SetHelpersRequest(BaseModel):
 
 @router.post("/helpers")
 async def set_helpers(body: SetHelpersRequest, user: str = Depends(require_user)) -> dict:
-    """Settings > Added Models > Helpers: the model helpers run on
+    """Settings > Models and voice > Models and connections > Helpers: the model helpers run on
     (core/helpers.py). Never Claude or Codex: their own tools can't be
     limited to reading."""
     from core import helpers, model_endpoints

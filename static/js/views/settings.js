@@ -340,13 +340,18 @@ export async function openSettingsWindow(section) {
   cachedStatus = await api("/api/auth/status");
   if (version !== openVersion) return;
   const modal = getModal();
+  // Remember what had the keys, so closing hands them back (a keyboard user opened Settings from somewhere).
+  if (modal.classList.contains("hidden")) opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   modal.classList.remove("hidden");
+  markDialog(true);
   hidePageBehind();
   try {
     const panel = modal.querySelector(".settings-window");
     pinInitialRect(panel);
     clampToViewport(panel);
     buildNav();
+    // Keys start inside the window, on the open page's row (a ring shows only if the keyboard opened it).
+    modal.querySelector(".settings-nav-item.active")?.focus({ preventScroll: true });
     await selectSection(activeSectionId);
   } catch (error) {
     closeSettingsWindow();
@@ -397,8 +402,7 @@ export async function renderMobilePage(container, section, onExit) {
       barTitle.textContent = "Settings";
       this.subBack = null;
       content.replaceChildren();
-      const themeValue = nav.querySelector('[data-section="appearance"] .settings-nav-value');
-      if (themeValue) themeValue.textContent = appearanceName() || '';
+      refreshNavValues();
       if (mobileOn()) {
         nav.scrollTop = this.listScroll;
         // Only coming back from a page returns focus to its row; a fresh list shows no focus ring.
@@ -427,19 +431,42 @@ export async function renderMobilePage(container, section, onExit) {
 function closeSettingsWindow() {
   openVersion++;
   dropBotResource();
+  const had = modalEl && !modalEl.classList.contains("hidden") && modalEl.contains(document.activeElement);
   if (modalEl) modalEl.classList.add("hidden");
+  markDialog(false);
   restorePageBehind();
+  returnFocus(had);
+}
+
+// The window is a dialog only while it is on screen: the Bots notice and welcome lanes wait while any [role=dialog] is not [hidden],
+// and a closed Settings window (hidden by class, still in the page) must not hold them back.
+function markDialog(on) {
+  const panel = modalEl?.querySelector(".settings-window");
+  if (!panel) return;
+  if (on) { panel.setAttribute("role", "dialog"); panel.setAttribute("aria-modal", "true"); }
+  else { panel.removeAttribute("role"); panel.removeAttribute("aria-modal"); }
+}
+
+// Focus goes back to what opened Settings, when it is still there; if the keys were not inside the window (a mouse user), nothing moves.
+let opener = null;
+function returnFocus(wasInside) {
+  const target = opener;
+  opener = null;
+  if (wasInside && target?.isConnected) target.focus({ preventScroll: true });
 }
 
 function minimizeSettingsWindow() {
   openVersion++;
+  const had = modalEl && !modalEl.classList.contains("hidden") && modalEl.contains(document.activeElement);
   if (modalEl) modalEl.classList.add("hidden");
+  markDialog(false);
   // Minimized leaves only a small pill on screen, so the page behind is
   // meant to be visible again — same as closing, from the pane's side.
   restorePageBehind();
+  returnFocus(had);
   if (pillEl) return;
   pillEl = el("div", { class: "glass bracket settings-minimized-pill", onclick: () => {
-    pillEl.remove(); pillEl = null; modalEl.classList.remove("hidden"); hidePageBehind();
+    pillEl.remove(); pillEl = null; opener = document.activeElement instanceof HTMLElement ? document.activeElement : null; modalEl.classList.remove("hidden"); markDialog(true); hidePageBehind();
     const panel = modalEl.querySelector(".settings-window");
     pinInitialRect(panel); clampToViewport(panel);
   } }, [
@@ -463,7 +490,7 @@ function getModal() {
   const content = el("div", { class: "settings-content", id: "settings-content" });
   const body = el("div", { class: "settings-body" }, [nav, content]);
 
-  const panel = el("div", { class: "glass settings-window" }, [titlebar, body]);
+  const panel = el("div", { class: "glass settings-window", "aria-label": "Settings" }, [titlebar, body]);
   const backdrop = el("div", { class: "modal-backdrop hidden" }, [panel]);
   backdrop.addEventListener("click", (e) => { if (e.target === backdrop) closeSettingsWindow(); });
   panel.addEventListener("click", (e) => e.stopPropagation());
@@ -605,6 +632,22 @@ function attachResizeHandles(panel) {
   }
 }
 
+// The value a row shows before its chevron (the phone's rows do the same).
+function navValue(id) {
+  if (id === 'appearance') return appearanceName() || '';
+  if (id === 'account') return cachedStatus?.auth_enabled ? cachedStatus.username || '' : 'Sign-in off';
+  return '';
+}
+// The theme named on the Appearance row follows a change made on the page beside it (the Appearance page fires this event on every
+// change), so the list never says "Night" next to a Parchment window.
+function refreshNavValues() {
+  for (const id of ['appearance', 'account']) {
+    const node = document.querySelector(`#settings-nav [data-section="${id}"] .settings-nav-value`);
+    if (node) node.textContent = navValue(id);
+  }
+}
+document.addEventListener('kairos:appearance', refreshNavValues);
+
 // Which sections this user can actually reach. One place, so the nav, the
 // search, and selectSection() can never disagree about it.
 function visibleSections() {
@@ -651,8 +694,11 @@ function buildNav() {
     fold.setAttribute("aria-expanded", String(!collapsed));
   };
   for (const group of visibleSections()) {
-    const heading = el("div", { class: "settings-nav-group", text: group.label });
-    const block = el("div", { class: "settings-nav-block" });
+    // The label over each card is a level-2 heading and the card is a group named by it, so a screen reader hears "Models and voice,
+    // group" and not loose text. The unlabelled top card (Your account) names itself, so its hidden heading is left out of the tree.
+    const heading = el("div", { class: "settings-nav-group", id: `settings-group-${group.id}`, role: "heading", "aria-level": "2", text: group.label });
+    const block = el("div", { class: "settings-nav-block", id: `settings-block-${group.id}` });
+    if (group.id === "you") heading.setAttribute("aria-hidden", "true"); else { block.setAttribute("role", "group"); block.setAttribute("aria-labelledby", heading.id); }
     heading.dataset.group = block.dataset.group = group.id;
     navList.append(heading, block);
     // Redesign preview: Administration can fold. The button has no text and
@@ -661,6 +707,7 @@ function buildNav() {
     if (group.id === "administration") {
       const fold = el("button", { type: "button", class: "settings-nav-fold", "aria-expanded": "true", "aria-label": "Administration pages" });
       fold.dataset.count = String(group.sections.length);
+      fold.setAttribute("aria-controls", block.id);
       fold.addEventListener("click", () => setFold(fold, block, block.dataset.collapsed !== "true"));
       heading.append(fold);
       folds.push({ fold, block });
@@ -674,9 +721,10 @@ function buildNav() {
         class: "settings-nav-item" + (sec.id === activeSectionId ? " active" : ""),
         onclick: () => selectSection(sec.id),
       }, [icon, el("span", { class: 'settings-nav-label', text: sec.label })]);
-      // A row's saved value sits before its chevron, as on the phone: the theme, and who is signed in.
-      const value = sec.id === 'appearance' ? appearanceName() : sec.id === 'account' && cachedStatus.auth_enabled ? cachedStatus.username : '';
-      if (value) item.append(el('span', { class: 'settings-nav-value', text: value }));
+      if (sec.id === activeSectionId) item.setAttribute("aria-current", "page");
+      // A row's saved value sits before its chevron, as on the phone: the theme, who is signed in, or that sign-in is off. The span
+      // is always there for those two rows (empty spans take no room) so a change of look can be written into it (refreshNavValues).
+      if (sec.id === 'appearance' || sec.id === 'account') item.append(el('span', { class: 'settings-nav-value', text: navValue(sec.id) }));
       // data-section rather than matching on text: two groups could hold
       // panels with the same label.
       item.dataset.section = sec.id;
@@ -717,7 +765,11 @@ async function selectSection(id) {
   if (!section) return;
   activeSectionId = section.id;
   const mine = ++renderVersion;
-  document.querySelectorAll(".settings-nav-item").forEach((n) => n.classList.toggle("active", n.dataset.section === section.id));
+  document.querySelectorAll(".settings-nav-item").forEach((n) => {
+    const on = n.dataset.section === section.id;
+    n.classList.toggle("active", on);
+    if (on) n.setAttribute("aria-current", "page"); else n.removeAttribute("aria-current");
+  });
   const content = document.getElementById("settings-content");
   const headerSlot = el("div", { class: "set-header-slot" });
   const body = el("div", { class: "set-body" });

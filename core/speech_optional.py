@@ -1,7 +1,7 @@
 """Optional speech models that ride on the ONNX runtime: Smart Turn (end of turn by meaning) and Kokoro (neural voice).
 
 Nothing here downloads on its own. A file is fetched only when an administrator presses its Download button in
-Settings > Speech, and only if the catalog entry carries a pinned https URL AND a pinned SHA-256 for every file. The
+Settings > Models and voice > Speech and voice, and only if the catalog entry carries a pinned https URL AND a pinned SHA-256 for every file. The
 bytes are hashed while they stream; a mismatch deletes the partial file and nothing is installed. An entry whose URL or
 hash is still `None` refuses to download ("not pinned in this build") before any network call is made.
 

@@ -451,7 +451,7 @@ def endpoint(endpoint_id=None):
     for ep in model_endpoints.list_endpoints():
         if ep.get("kind") not in ("codex_cli", "antigravity_cli"):
             return model_endpoints.get_endpoint(ep["id"]) or ep
-    raise LookupError("Ask Kairos needs a model connection. Add one in Settings > Models.")
+    raise LookupError("Ask Kairos needs a model connection. Add one in Settings > Models and voice > Models and connections.")
 
 
 async def ask_model(text, endpoint_id=None) -> str:

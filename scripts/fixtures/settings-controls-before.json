@@ -1,5 +1,5 @@
 {
- "recordedFrom": "dev f0e07fd1, admin, 1440x900, Parchment",
+ "recordedFrom": "dev f0e07fd1, admin, 1440x900, Parchment; every page waited for until stable and over its floor; authControls with sign-in on",
  "sections": [
   "appearance",
   "layout",
@@ -703,7 +703,120 @@
     "visible": true
    }
   ],
-  "speech": [],
+  "speech": [
+   {
+    "key": "input:radio speech-voice-choice",
+    "visible": true
+   },
+   {
+    "key": "input:radio speech-voice-choice",
+    "visible": true
+   },
+   {
+    "key": "input:radio speech-voice-choice",
+    "visible": true
+   },
+   {
+    "key": "select Microphone",
+    "visible": true
+   },
+   {
+    "key": "summary More options",
+    "visible": true
+   },
+   {
+    "key": "button Download · # MB",
+    "visible": true
+   },
+   {
+    "key": "button Preview",
+    "visible": true
+   },
+   {
+    "key": "select Voice",
+    "visible": true
+   },
+   {
+    "key": "select Voice provider",
+    "visible": true
+   },
+   {
+    "key": "select Neural voice engine",
+    "visible": true
+   },
+   {
+    "key": "select Neural voice profile",
+    "visible": true
+   },
+   {
+    "key": "button Add a word",
+    "visible": true
+   },
+   {
+    "key": "button Save pronunciations",
+    "visible": true
+   },
+   {
+    "key": "button Download",
+    "visible": true
+   },
+   {
+    "key": "button Download · # MB",
+    "visible": true
+   },
+   {
+    "key": "summary Set up",
+    "visible": true
+   },
+   {
+    "key": "a Voicebox on GitHub",
+    "visible": true
+   },
+   {
+    "key": "input:url Voicebox address",
+    "visible": true
+   },
+   {
+    "key": "button Check",
+    "visible": true
+   },
+   {
+    "key": "button Check and use",
+    "visible": true
+   },
+   {
+    "key": "summary Set up",
+    "visible": true
+   },
+   {
+    "key": "input:url Voice server address",
+    "visible": true
+   },
+   {
+    "key": "input:text Voice names",
+    "visible": true
+   },
+   {
+    "key": "button Use this server",
+    "visible": true
+   },
+   {
+    "key": "summary Set up",
+    "visible": true
+   },
+   {
+    "key": "a Open Google AI Studio",
+    "visible": true
+   },
+   {
+    "key": "input:password Gemini API key",
+    "visible": true
+   },
+   {
+    "key": "button Check and connect",
+    "visible": true
+   }
+  ],
   "shortcuts": [],
   "phone": [
    {
@@ -1918,5 +2031,135 @@
   "forge": [],
   "runs": [],
   "logs": []
+ },
+ "authControls": {
+  "account": [
+   {
+    "key": "input:password ",
+    "visible": true
+   },
+   {
+    "key": "input:password ",
+    "visible": true
+   },
+   {
+    "key": "button Change password",
+    "visible": true
+   },
+   {
+    "key": "button teal",
+    "visible": true
+   },
+   {
+    "key": "button blue",
+    "visible": true
+   },
+   {
+    "key": "button plum",
+    "visible": true
+   },
+   {
+    "key": "button red",
+    "visible": true
+   },
+   {
+    "key": "button amber",
+    "visible": true
+   },
+   {
+    "key": "button green",
+    "visible": true
+   },
+   {
+    "key": "button slate",
+    "visible": true
+   },
+   {
+    "key": "button orange",
+    "visible": true
+   },
+   {
+    "key": "input:password Your password",
+    "visible": true
+   },
+   {
+    "key": "input:password # to # digits",
+    "visible": true
+   },
+   {
+    "key": "button Remove PIN",
+    "visible": false
+   },
+   {
+    "key": "button Save PIN",
+    "visible": true
+   },
+   {
+    "key": "input:text #-digit code",
+    "visible": false
+   },
+   {
+    "key": "button Confirm",
+    "visible": false
+   },
+   {
+    "key": "button Enable",
+    "visible": true
+   },
+   {
+    "key": "button Disable",
+    "visible": true
+   }
+  ],
+  "users": [
+   {
+    "key": "button Make member",
+    "visible": true
+   },
+   {
+    "key": "button Delete",
+    "visible": true
+   },
+   {
+    "key": "input:password New password for Sam",
+    "visible": false
+   },
+   {
+    "key": "button Set password",
+    "visible": false
+   },
+   {
+    "key": "button Sam can use this computer",
+    "visible": true
+   },
+   {
+    "key": "button Reset password",
+    "visible": true
+   },
+   {
+    "key": "button Make admin",
+    "visible": true
+   },
+   {
+    "key": "button Delete",
+    "visible": true
+   },
+   {
+    "key": "input:text ",
+    "visible": true
+   },
+   {
+    "key": "input:password ",
+    "visible": true
+   },
+   {
+    "key": "button Admin",
+    "visible": true
+   },
+   {
+    "key": "button Add user",
+    "visible": true
+   }
+  ]
  }
 }

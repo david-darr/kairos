@@ -173,7 +173,7 @@ def start_pairing(username: str, now: Optional[float] = None) -> tuple[str, floa
     """A new code for this account, replacing any it had. Answers (code, expires_at as unix seconds)."""
     now = time.time() if now is None else now
     if not auth_enabled() or auth_manager.account_id(username) is None:
-        raise PairError(400, "Pairing a phone needs a Kairos login. Set one up in Settings, Remote access.")
+        raise PairError(400, "Pairing a phone needs a Kairos login. Set one up in Settings > Connections > Remote access.")
     with _lock:
         _expire_codes(now)
         if len(_owned(username)) >= MAX_DEVICES_PER_ACCOUNT:

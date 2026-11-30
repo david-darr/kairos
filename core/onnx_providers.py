@@ -24,7 +24,7 @@ CPU = "CPUExecutionProvider"
 DML = "DmlExecutionProvider"
 COREML = "CoreMLExecutionProvider"
 
-# What Settings > Speech says, in plain words.
+# What Settings > Models and voice > Speech and voice says, in plain words.
 LABELS = {
     DML: "the graphics card (DirectML)",
     COREML: "Apple's Core ML (graphics and Neural Engine)",

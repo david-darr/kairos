@@ -1,7 +1,7 @@
 """A bot talking with the person by voice in a Discord voice channel.
 
 Discord bots cannot place a one-to-one call, but a bot can join a voice channel in a server it is in. So "call me" can
-mean: the bot joins the voice channel the person set for it (Settings > Channels > the Discord bot, off by default),
+mean: the bot joins the voice channel the person set for it (Settings > Connections > Channels and connectors > the Discord bot, off by default),
 DMs a link, and talks there. The channel is a public-ish room, so the safety rules are strict:
 
 - Only the Discord account linked to the Kairos account (the Discord bot's allowed user) is ever heard or answered.

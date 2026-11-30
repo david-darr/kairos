@@ -1,4 +1,4 @@
-"""Settings > Channels > Connectors (core/connectors). Managing connectors
+"""Settings > Connections > Channels and connectors > Connectors (core/connectors). Managing connectors
 is each account's own (it sees and edits only the connectors it made): a connector can let messages reach
 that account's Kairos and agents, and what they start runs as an admin chat only for an admin.
 The webhook endpoint is public by necessity and trusts nothing until the

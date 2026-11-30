@@ -136,7 +136,7 @@ export function el(tag, attrs = {}, children = []) {
       // string content -- setAttribute("disabled", false) still writes
       // disabled="false", which every browser treats as disabled. That
       // silently made `disabled: !allReady`-style props permanently true
-      // regardless of the actual condition (Settings > Remote Access'
+      // regardless of the actual condition (Settings > Connections > Remote access'
       // "Turn on remote access" button, found stuck grayed-out on a fully
       // ready install; cookbook.js's "Use in Chat" button has the same
       // pattern and was very likely broken the same way, just unnoticed).

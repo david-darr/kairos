@@ -4,7 +4,7 @@ import { isSpeechOutputSupported, whenVoicesReady, resolveVoice, getPreferredVoi
 import { group, row, pill } from '../settingsKit.js';
 import { voiceSettings } from '../callVoice.js';
 
-// Settings > Workspace > Speech (David's ask 2026-09-15). Since 2026-11-10 (Locked shape) the main path is one plain
+// Settings > Models and voice > Speech and voice (David's ask 2026-09-15). Since 2026-11-10 (Locked shape) the main path is one plain
 // Voice choice (voiceEnginesSetup.js) and the microphone. More options was reorganised the same day (David: "clean up
 // the extended voice settings") into a few named groups, each with a one-line purpose:
 //   Voice quality and voice  - the Standard voice download (Kokoro), HD voice on an NVIDIA card, the fallback device

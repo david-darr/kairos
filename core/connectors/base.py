@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class Field:
-    """One setting a platform needs, shown in Settings > Channels."""
+    """One setting a platform needs, shown in Settings > Connections > Channels and connectors."""
     key: str
     label: str
     secret: bool = False

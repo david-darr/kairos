@@ -1,4 +1,4 @@
-"""Settings > Speech > Voice: the one Voice choice that every speaker follows (core/call_voices.py), and the setup each
+"""Settings > Models and voice > Speech and voice > Voice: the one Voice choice that every speaker follows (core/call_voices.py), and the setup each
 choice needs. Kairos Voice needs nothing. GPT-Live needs an OpenAI key (one step here, core/openai_key.py). ElevenLabs
 needs its key (sealed per account, core/voice_keys.py, never returned). Under More options an admin can connect a
 Voicebox or another voice server on this computer (they reach host-only services, like the other local voice servers).
@@ -162,7 +162,7 @@ async def save_openai(body: Key, user: str = Depends(require_user)):
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
     if not _gpt_live():
-        raise HTTPException(422, "The key was saved, but GPT-Live is not offered on it. Check the connection in Settings > Models.")
+        raise HTTPException(422, "The key was saved, but GPT-Live is not offered on it. Check the connection in Settings > Models and voice > Models and connections.")
     call_voices.set_choice("gpt_live")
     return _state()
 

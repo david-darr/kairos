@@ -428,7 +428,7 @@ function toolServers(ctx) {
   const draw = () => {
     body.replaceChildren();
     const all = ctx.draft.integration_ids === null;
-    body.append(SwitchRow({ title: 'Every connected tool server', hint: servers.length ? 'Turn off to pick which ones this bot may use.' : 'None are connected yet. Add one in Settings, under Integrations.',
+    body.append(SwitchRow({ title: 'Every connected tool server', hint: servers.length ? 'Turn off to pick which ones this bot may use.' : 'None are connected yet. Add one in Settings > Connections > Integrations.',
       checked: all, onChange: v => { ctx.draft.integration_ids = v ? null : servers.map(s => s.id); draw(); ctx.touch(); } }));
     if (!all) for (const s of servers) body.append(SwitchRow({ title: s.name, checked: ctx.draft.integration_ids.includes(s.id),
       onChange: v => { const set = new Set(ctx.draft.integration_ids); if (v) set.add(s.id); else set.delete(s.id); ctx.draft.integration_ids = [...set]; ctx.touch(); } }));

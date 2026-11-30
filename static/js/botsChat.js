@@ -452,7 +452,7 @@ export async function mountBotsChat(host, options) {
       return;
     }
     const speech = await getSpeechStatus();
-    if (!speech?.engine_available || !speech.active_model) throw new Error('Set up speech recognition in Settings > Speech.');
+    if (!speech?.engine_available || !speech.active_model) throw new Error('Set up speech recognition in Settings > Models and voice > Speech and voice.');
     const recorder = createRecorder(); await recorder.start();
     if (disposed) { recorder.cancel(); return; }
     dictation.recorder = recorder; setActive(true);

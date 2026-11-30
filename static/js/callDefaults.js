@@ -60,7 +60,7 @@ export function pickSpeechModel(speech, savedModel = '') {
 }
 
 // Call mode. A bot's own Local or Realtime (its panel) wins. A bot left on "Same as Settings" ("turns", the default)
-// follows the account's Voice (Settings > Speech, GET /api/voice-engines): GPT-Live there means a GPT-Live call, anything
+// follows the account's Voice (Settings > Models and voice > Speech and voice, GET /api/voice-engines): GPT-Live there means a GPT-Live call, anything
 // else a local call. "live" is the older GPT-Live mode, now a realtime choice. Realtime with no realtime connection, or
 // in a group call, falls back to Local and says so. Returns { mode, fellBack, source: 'bot' | 'voice', endpoint }; endpoint
 // is the GPT-Live choice's id when GPT-Live was asked for and is there, else null (the bot's own realtime choice applies).

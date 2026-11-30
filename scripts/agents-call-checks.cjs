@@ -437,7 +437,7 @@ module.exports = async ({js,waitFor,delay,navigate,win,capture,writes,demoState,
   assert.equal(await js('window.__callTest.callTurns.length'),lateTurns,'Hangup during call creation cannot submit a late voice turn');
   assert.equal(await js('window.__callTest.opened'),lateOpened,'Late call creation cannot reopen the microphone');
   assert.ok(await js('Object.values(window.__callTest.calls).every(c=>c.ended)'),'Every call record is finalized after cancellation or navigation');
-  // The Voice in Settings > Speech comes before "Local if unset": GPT-Live there makes one tap a GPT-Live call, with the
+  // The Voice in Settings > Models and voice > Speech and voice comes before "Local if unset": GPT-Live there makes one tap a GPT-Live call, with the
   // choice in Settings as the paid consent (no Continue step), on the GPT-Live connection.
   if (await js("!!document.querySelector('.agent-call')?.open")) { await js("document.querySelector('.agent-call [data-call=hangup]')?.click();true"); await waitFor("!document.querySelector('.agent-call').open"); }
   await js(`(()=>{const t=window.__callTest;t.voiceChoice='gpt_live';t.realtime=[{id:'rt:fast',name:'OpenAI',provider:'openai',label:'OpenAI Realtime',voices:['cedar'],default_voice:'cedar',price_per_minute:0.06,model:'gpt-realtime',free_tier:false},{id:'live:fast',name:'OpenAI',provider:'openai_live',label:'GPT-Live',voices:['marin'],default_voice:'marin',price_per_minute:0.05,model:'gpt-live-1',free_tier:false}];

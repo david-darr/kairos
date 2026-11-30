@@ -34,7 +34,7 @@ async def speak(text: str, voice_id=None) -> tuple:
                     if rate and len(pcm) > rate * 2 * MAX_SECONDS:
                         raise VoiceUnavailable("The voice message would be longer than two minutes.")
     except bot_voice.VoiceError as error:
-        raise VoiceUnavailable(f"{error}. Set a voice up in Settings > Speech.") from None
+        raise VoiceUnavailable(f"{error}. Set a voice up in Settings > Models and voice > Speech and voice.") from None
     except VoiceUnavailable:
         raise
     except Exception as error:

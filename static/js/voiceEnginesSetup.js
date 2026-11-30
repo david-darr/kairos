@@ -1,4 +1,4 @@
-// Settings > Speech > Voice (routes/voice_engine_routes.py): one Voice choice that every speaker follows: calls, Open
+// Settings > Models and voice > Speech and voice > Voice (routes/voice_engine_routes.py): one Voice choice that every speaker follows: calls, Open
 // Mic, replies read aloud, voice notes, phone calls and Discord voice (Locked shape, David 2026-11-10). Kairos Voice is the
 // default. GPT-Live and ElevenLabs set up inline with the person's own key; keys are checked first, then kept sealed in
 // the account and never come back to the page. Voicebox and another voice server on this computer are under More options.

@@ -1,4 +1,4 @@
-"""Pronunciations (Settings > Speech > More options): a word and how to say it, per account, applied before misaki.
+"""Pronunciations (Settings > Models and voice > Speech and voice > More options): a word and how to say it, per account, applied before misaki.
 
 Run: python scripts/test_pronunciations.py   (needs misaki and spaCy's small English model, as Kokoro does)
 """

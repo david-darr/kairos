@@ -63,7 +63,7 @@ _mcp_check: dict = {"task": None, "last": 0.0}
 
 
 def _deliver(task: dict, output: str) -> Optional[str]:
-    """Settings > Channels delivery (David's ask 2026-08-31: task output
+    """Settings > Connections > Channels and connectors delivery (David's ask 2026-08-31: task output
     sent to a comms channel, not just left sitting on the Tasks tab). Only
     for a successful run with real output — a failed run's error stays on
     the Tasks tab rather than DMing a stack trace. Queued in the outbox

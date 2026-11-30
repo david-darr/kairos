@@ -127,7 +127,7 @@ def _discord_dm_ready() -> tuple:
     from core.channels import discord_channel
     mine = [b for b in discord_bots_store.list_bots() if discord_bots_store.mine(b)]
     if not mine:
-        return False, "No Discord bot is set up (Settings > Channels)."
+        return False, "No Discord bot is set up (Settings > Connections > Channels and connectors)."
     if not any(b.get("allowed_user_id") for b in mine):
         return False, "Your Discord bot has no allowed user to DM."
     if not any(b["id"] in discord_channel._clients for b in mine if b.get("allowed_user_id")):
@@ -148,12 +148,12 @@ def message_status(account: Optional[str] = None) -> list:
                 target, sms = phone_calls.text_target(account)
                 ready = bool(target)
                 detail = (f"Texts {target} through {'your SMS connector' if sms else 'your Phone connection'}." if target
-                          else "No Phone connection or SMS connector (Settings > Phone or Channels).")
+                          else "No Phone connection or SMS connector (Settings > Connections > Phone lines or Channels).")
             else:
                 record, target = _connector(CONNECTOR_KINDS[channel])
                 ready = bool(record)
                 detail = (f"Sends to {target} through \"{record['name']}\"." if record else
-                          f"No {settings.MESSAGE_LABELS[channel]} channel with a place to notify you (Settings > Channels).")
+                          f"No {settings.MESSAGE_LABELS[channel]} channel with a place to notify you (Settings > Connections > Channels and connectors).")
                 if channel == "whatsapp" and record:
                     template = ((record.get("settings") or {}).get("template_name") or "").strip()
                     detail += (f" Outside the 24-hour window it sends your template \"{template}\"." if template else
@@ -174,10 +174,10 @@ def _phone_ready(account: str) -> bool:
 def _telegram_voice_ready() -> tuple:
     record, _ = _connector("telegram")
     if not record:
-        return False, "No Telegram channel with a place to notify you (Settings > Channels)."
+        return False, "No Telegram channel with a place to notify you (Settings > Connections > Channels and connectors)."
     from core import call_voices, ffmpeg_tools
     if not call_voices.configuration().get("url"):
-        return False, "Voice messages need a voice set up in Settings > Speech."
+        return False, "Voice messages need a voice set up in Settings > Models and voice > Speech and voice."
     if not ffmpeg_tools.find():
         return False, "Voice messages need FFmpeg, which isn't installed."
     return True, "Sends a voice message in the bot's voice. Telegram bots cannot place calls."
@@ -191,7 +191,7 @@ def call_status(account: Optional[str] = None) -> list:
             if channel == "phone":
                 ready = _phone_ready(account)
                 detail = ("Rings your mobile like any call, even when it is locked." if ready else
-                          "Needs a Phone connection with a public address (Settings > Phone).")
+                          "Needs a Phone connection with a public address (Settings > Connections > Phone lines).")
             elif channel == "app":
                 ready, detail = True, ("Rings any open Kairos window. On a phone it is a notification, not a call "
                                        "screen, and only if Kairos notifications are on.")

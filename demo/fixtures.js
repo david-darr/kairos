@@ -294,7 +294,7 @@
     const labels = { app: "In the Kairos app", telegram: "Telegram", discord: "Discord DM", whatsapp: "WhatsApp", imessage: "iMessage (BlueBubbles)", signal: "Signal", sms: "SMS text" };
     const callLabels = { phone: "Phone call", app: "Ring in the Kairos app", discord: "Discord voice channel", telegram: "Telegram voice message" };
     return { ...r, quiet_now: false,
-      message_channels: Object.entries(labels).map(([id, label]) => ({ id, label, ready: !!ready[id], detail: ready[id] || `No ${label} channel is set up (Settings > Channels).` })),
+      message_channels: Object.entries(labels).map(([id, label]) => ({ id, label, ready: !!ready[id], detail: ready[id] || `No ${label} channel is set up (Settings > Connections > Channels and connectors).` })),
       call_channels: Object.entries(callLabels).map(([id, label]) => ({ id, label, ready: id === "app" || id === "telegram",
         detail: id === "app" ? "Rings any open Kairos window. On a phone it is a notification, not a call screen." : id === "telegram" ? "Sends a voice message in the bot's voice. Telegram bots cannot place calls." : "Not set up." })) };
   }
@@ -1143,8 +1143,15 @@
       return { session_id: id, lines: ['> kairos-garden dev', 'Local: http://127.0.0.1:5173/', 'Ready in 240 ms', 'GET / 200'] };
     }
     // The account switcher (accountSwitcher.js): accounts are off in the demo, so there is none to show.
-    if (route === "/api/auth/device-accounts") return { enabled: false, accounts: [], max: 9, colors: [] };
-    if (route === "/api/auth/status") return { auth_enabled: false, setup_required: false, username: "Alex", is_admin: state.isAdmin !== false, instance: state.empty ? "dev" : "" };
+    // state.authOn (off unless a check sets it; scripts/settings-desk-checks.cjs) draws the signed-in side of Settings: Your account and Users.
+    if (route === "/api/auth/device-accounts") return state.authOn
+      ? { enabled: true, accounts: [{ username: "Alex", color: "blue", expired: false }], max: 9, colors: ["teal", "blue", "plum", "red", "amber", "green", "slate", "orange"] }
+      : { enabled: false, accounts: [], max: 9, colors: [] };
+    if (route === "/api/auth/status") return { auth_enabled: !!state.authOn, setup_required: false, username: "Alex", is_admin: state.isAdmin !== false, instance: state.empty ? "dev" : "",
+      ...(state.authOn ? { totp_enabled: false, color: "blue", switch_pin: false, machine_access: true } : {}) };
+    if (route === "/api/auth/users") return state.authOn ? [
+      { username: "Alex", is_admin: true, machine_access: true, totp_enabled: false },
+      { username: "Sam", is_admin: false, machine_access: false, totp_enabled: true }] : [];
     if (route === '/api/forge/terminal/settings') return { forge_terminal_remote: !!state.forgeTerminalRemote };
     if (route === '/api/forge/root') return { path: state.forgeRoot || 'C:\\Users\\Alex\\Documents\\Kairos Projects' };
     if (route === '/api/forge/projects') return list(forgeProjects.map(p => ({ ...p, git: forgeProjectSummary(p.id) })));
@@ -1433,7 +1440,7 @@
     if (route === "/api/notifications") return { devices: [] };
     if (route === "/api/rings/pending") return { rings: [], outbound: 0 };
     if (route === "/api/reach-me") return reachMe();
-    // Settings > Phone (phone calls): not set up in the demo.
+    // Settings > Connections > Phone lines (phone calls): not set up in the demo.
     if (route === "/api/phone") return { connection: { configured: false }, fields: { twilio: ["account_sid", "auth_token"], telnyx: ["api_key", "public_key", "connection_id"] } };
     if (route === "/api/agent-calls/choices") return [];
     // Calls to other people (build spec step 9): none in the demo.
@@ -1441,7 +1448,7 @@
     if (route === "/api/phone/outbound") return { calls: [], blocked: [] };
     // Free realtime voice (a Gemini key): not set up in the demo.
     if (route === "/api/models/free-voice") return { configured: false, endpoint_id: null, model: null, key_page: "https://aistudio.google.com/apikey" };
-    // The Voice (Settings > Speech): Kairos Voice, the default; no OpenAI or ElevenLabs key and no Voicebox in the demo.
+    // The Voice (Settings > Models and voice > Speech and voice): Kairos Voice, the default; no OpenAI or ElevenLabs key and no Voicebox in the demo.
     // HD voice is offered only on a PC with a capable NVIDIA card; the demo is not one, so it shows nothing for it.
     const hdVoice = { offered: false, nvidia: false, reason: "", card: null, installed: false, ready: false, not_ready_reason: "HD voice is not installed", state: "not_installed",
       progress: {}, partial_bytes: 0, runtime_bytes: 2901762237, models_bytes: 4328212420, download_bytes: 7229974657, disk_bytes: 9038212420, default_voice: "iris", running: false, sources: [],
@@ -1611,7 +1618,7 @@
             { at: now - 400, event: "tool.before", outcome: "ok", detail: "" }] },
         { id: "h2", name: "Post agent reports", enabled: false, event: "agent.inbox", action: "webhook", tool_pattern: "", agent_id: null,
           source: "any", config: { url: "https://hooks.example.test/jarvis", secret: true }, created_at: now - 8000, last_run_at: null, log: [] }] };
-    // Settings > Channels (settingsChannels.js): one two-way connector with a
+    // Settings > Connections > Channels and connectors (settingsChannels.js): one two-way connector with a
     // problem, one send-only.
     if (route === "/api/settings/discord-bots") return [];
     if (route === "/api/connectors/kinds") return [

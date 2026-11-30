@@ -1,7 +1,7 @@
 """Word timings for captions (Content Studio Editor step 7, core/video_align.py).
 
 The matching and boundary maths are checked with heard words given directly (no model). The accuracy check needs
-this computer's Kokoro voice and a whisper.cpp model (Settings > Speech); it is skipped without them. Its narration
+this computer's Kokoro voice and a whisper.cpp model (Settings > Models and voice > Speech and voice); it is skipped without them. Its narration
 has known word times: each word (or phrase) is spoken on its own by Kokoro and the pieces are joined with measured
 gaps, so where every word starts is known exactly. Folders: KAIROS_TEST_KOKORO (default: the dev app's ONNX folder)
 and KAIROS_TEST_WHISPER (default: the dev app's speech_models folder).
@@ -65,10 +65,10 @@ class MatchingTests(unittest.TestCase):
             out = video_align.for_beat("Look up on a clear day.", audio, RATE, .25)
         self.assertNotIn("words", out)
         self.assertEqual(out["align"]["confidence"], 0)
-        with unittest.mock.patch.object(video_align, "heard", side_effect=video_align.AlignUnavailable("Word captions need local speech recognition: no speech model is downloaded (Settings > Speech).")):
+        with unittest.mock.patch.object(video_align, "heard", side_effect=video_align.AlignUnavailable("Word captions need local speech recognition: no speech model is downloaded (Settings > Models and voice > Speech and voice).")):
             out = video_align.for_beat("Look up.", audio, RATE, .25)
         self.assertEqual(out["align"]["method"], "none")
-        self.assertIn("Settings > Speech", out["align"]["note"])
+        self.assertIn("Settings > Models and voice > Speech and voice", out["align"]["note"])
 
 
 def _ready():

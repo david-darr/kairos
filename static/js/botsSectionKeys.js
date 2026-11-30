@@ -3,7 +3,7 @@
 //
 // Keys are write-only: a saved key shows as "Saved, ends 1234" and never comes back. Typing a new value replaces it.
 // Test sends the key (the typed one, or the saved one) to its provider and shows only a status word and a fixed sentence.
-// AI and Helper rows are the model connections set up under Settings > Models: listed and tested here, changed there.
+// AI and Helper rows are the model connections set up under Settings > Models and voice > Models and connections: listed and tested here, changed there.
 // Below the keys, the helper model and the quiet-time settings for the memory work (resource settings, per owner).
 import { api, el } from './api.js';
 import { Card, Button, PageHeader, loadBotsCss } from './botsUi.js';
@@ -88,7 +88,7 @@ export function mount(host, ctx = {}) {
     const node = el('div', { class: 'bots-conn-key', 'data-key': row.id }, [
       el('div', { class: 'bots-conn-main static' }, [el('span', { class: 'bots-row-title', text: row.label }), el('span', { class: 'bots-row-hint', text: `${keyState(row)}${row.hint ? ' · ' + row.hint : ''}` })]),
     ]);
-    if (managed) node.append(el('span', { class: 'bots-row-hint', text: 'Change it in Settings > Models.' }));
+    if (managed) node.append(el('span', { class: 'bots-row-hint', text: 'Change it in Settings > Models and voice > Models and connections.' }));
     else {
       const input = row.secret === false ? textInput('', { 'aria-label': row.label, placeholder: row.has_value ? 'Type to replace' : 'Value' }) : secretInput({ 'aria-label': row.label, placeholder: row.has_value ? 'Saved. Type to replace.' : 'Paste the key' });
       input.value = typed.get(row.id) || '';

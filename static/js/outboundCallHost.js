@@ -158,7 +158,7 @@ export function createOutboundCallHost({ document: doc = document, api: request 
     // The ring poll's word on calls going: above zero, or unknown (an older server), read now unless a read is due.
     nudge(count) { if (stopped || busy || timer) return; if (count === undefined || count > 0) poll(); },
     stop() { stopped = true; clearTimer(timer); timer = null; for (const id of [...panels.keys()]) remove(id); },
-    // Settings > Phone opens a past or live call here.
+    // Settings > Connections > Phone lines opens a past or live call here.
     async show(id) {
       dismissed.delete(id);
       const call = await request(`/api/phone/outbound/${id}`, { toast: false });

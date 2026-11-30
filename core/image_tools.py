@@ -11,7 +11,7 @@ from core.tool_registry import ALL, EXTERNAL, WRITE, _object, _str, register
 from core.untrusted import wrap_untrusted
 
 NAMES = frozenset({"image_generate", "image_search", "image_treat", "image_pattern"})
-NO_CONNECTION = ("No image generation is connected (Settings > Connections > Image generation). Use image_search for an openly licensed photo, "
+NO_CONNECTION = ("No image generation is connected (Settings > Models and voice > Image generation). Use image_search for an openly licensed photo, "
                  "image_treat on the person's own photo, or image_pattern for a texture in the look.")
 _ID = _str("Design id; optional when this chat has one design")
 _VIDEO = _str("Video id, to save the picture into that video; optional when this chat has one video and no design")

@@ -18,7 +18,7 @@ export function mountMobileDictation(composer, input, footer) {
       } else {
         const status = await getSpeechStatus();
         if (disposed) return;
-        if (!status?.engine_available || !status.active_model) throw new Error('Set up speech recognition in Settings > Speech.');
+        if (!status?.engine_available || !status.active_model) throw new Error('Set up speech recognition in Settings > Models and voice > Speech and voice.');
         const active = createRecorder({ onLevel: level => mic.style.setProperty('--mic-level', String(level)) });
         await active.start();
         if (disposed) { active.cancel(); return; }

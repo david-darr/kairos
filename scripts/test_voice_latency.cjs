@@ -579,7 +579,7 @@ const load = async (file, prefix = '') => import('data:text/javascript;base64,' 
       await micB.start(); os.cap.onSpeechStart(); os.cap.onSegment({ wav: 1 }, { endpoint_ms: 900 }, quiet); await wait(150);
       assert.deepEqual(spoken, ['Plain voice.', 'Second line.'], 'with no neural voice chosen the OS voice speaks the sentences'); assert.equal(streams.length, 0);
       micB.stop();
-      // Nothing chosen for Open Mic: it follows the Voice in Settings > Speech (its engine when ready, else the device voice).
+      // Nothing chosen for Open Mic: it follows the Voice in Settings > Models and voice > Speech and voice (its engine when ready, else the device voice).
       store.delete('kairos:neural-voice:openmic');
       await om.primeOpenMicVoice(async path => (assert.equal(path, '/api/agent-calls/voices'), { protocol: 'kokoro', models: ['kokoro'], voices: [{ id: 'af_heart' }] }));
       assert.deepEqual(om.openMicVoiceSelection(), { provider: 'neural', model: 'kokoro', voice: 'af_heart' }, 'Open Mic follows the Voice: Kokoro for Kairos Voice');
