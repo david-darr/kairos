@@ -15,6 +15,7 @@ if (!SUITES.includes(suite)) {
 // data/electron.lock in the main checkout, shared by every worktree. Wait while
 // another run holds it; remove it only if this process made it (2026-11-05).
 const fs = require('node:fs');
+const { PARTS, isFullRun, partOf } = require('./ui-smoke-parts.cjs');
 function lockPath() {
   try {
     const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: __dirname, encoding: 'utf8' }).trim();
@@ -24,7 +25,9 @@ function lockPath() {
 let heldLock = null;
 // The owner's process id is in owner.json. A lock without one (made by an older copy of
 // this runner in another worktree, or a crash between the two steps) counts as stale only
-// after 35 minutes, longer than the longest run's 30-minute timeout.
+// after 35 minutes: longer than an older runner's 30-minute ui-smoke limit and than the
+// longest ui-smoke part's own limit (scripts/ui-smoke-parts.cjs). A split full run holds
+// the lock for all its parts, but it writes owner.json, so its age never counts.
 function lockIsStale(lock) {
   try {
     const { pid } = JSON.parse(fs.readFileSync(path.join(lock, 'owner.json'), 'utf8'));
@@ -61,6 +64,7 @@ function runSuite(name, args) {
     require('node:fs').accessSync(path.join(__dirname, '..', 'tabs', 'crm', 'view.css'));
   }
   const electronBinary = process.env.JARVIS_ELECTRON_BINARY || require('../electron/node_modules/electron');
+  const part = name === 'ui-smoke' ? partOf(args) : null;
   const result = spawnSync(electronBinary,
     [path.join(__dirname, name + '.cjs'), ...args],
     // 2026-10-14: UI-3 adds appearance captures and real control checks to an
@@ -68,10 +72,31 @@ function runSuite(name, args) {
     // 2026-10-21: the phone checks now walk every tab, popup and two device classes; ui-smoke runs them too.
     // 2026-11-03: the full suite now takes about 20 minutes (1,216 s measured on
     // Electron 43.8.3, and it outgrew 15 on stock 43.7.0 as well). David: raise it to 30.
+    // 2026-11-30: the full suite reached the 30 minutes, so it runs in three parts (runFullUiSmoke below), each with
+    // its own limit (ui-smoke-parts.cjs, about twice its measured time). Any other ui-smoke run keeps the 30 minutes.
     // 2026-11-10: video-render-smoke --long-form renders a 3 to 5 minute video twice over (a stop and a resume): up to an hour.
-    { stdio: 'inherit', windowsHide: true, timeout: name === 'ui-smoke' ? 1800000 : name === 'video-render-smoke' && args.includes('--long-form') ? 3600000 : 420000 });
+    { stdio: 'inherit', windowsHide: true, timeout: part ? PARTS.find(p => p.part === part).limit * 60000 : name === 'ui-smoke' ? 1800000 : name === 'video-render-smoke' && args.includes('--long-form') ? 3600000 : 420000 });
   if (result.error) console.error(result.error.message);
   return result.status ?? 1;
+}
+
+// The full ui-smoke (no --*-only, --changed, --list or --part): its parts one at a time, never side by side (timing
+// checks such as shell-speed-checks.cjs measure frames), under one lock for the whole sequence so no other run slips
+// in between. A failed part does not stop the next, so one run shows every failing part. Exit 1 if any part failed.
+function runFullUiSmoke(args) {
+  takeLock();
+  const results = [];
+  for (const { part, name } of PARTS) {
+    console.log(`\n== ui-smoke part ${part} of ${PARTS.length}: ${name}`);
+    const started = Date.now();
+    const status = runSuite('ui-smoke', [...args, '--part', String(part)]);
+    results.push({ part, status, seconds: Math.round((Date.now() - started) / 1000) });
+  }
+  console.log('');
+  for (const { part, status, seconds } of results) {
+    console.log(`ui-smoke part ${part}: ${status === 0 ? 'PASS' : 'FAIL'} in ${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`);
+  }
+  return results.every(r => r.status === 0) ? 0 : 1;
 }
 
 // 2026-11-05 (David: "Yes, make it"): `ui-smoke --changed` runs only the checks for
@@ -99,7 +124,7 @@ if (suite === 'ui-smoke' && (args.includes('--changed') || args.includes('--list
   }
   if (result.full.length) {
     console.log('Full run, because these are shared or not mapped to an area yet: ' + result.full.join(', '));
-    process.exit(runSuite('ui-smoke', args.filter(a => a !== '--changed' && a !== '--dry' && !a.startsWith('--base='))));
+    process.exit(runFullUiSmoke(args.filter(a => a !== '--changed' && a !== '--dry' && !a.startsWith('--base='))));
   }
   if (!result.runs.length) {
     console.log('No screen files changed, so no UI checks to run.' + (result.skipped.length ? ' (Covered by other tests: ' + result.skipped.length + ' file(s).)' : ''));
@@ -114,4 +139,4 @@ if (suite === 'ui-smoke' && (args.includes('--changed') || args.includes('--list
   console.log(failed.length ? `\nFAILED: ${failed.join('; ')}` : `\nPASS: ${result.runs.length} check run(s) for ${result.areas.join(', ')}.`);
   process.exit(failed.length ? 1 : 0);
 }
-process.exit(runSuite(suite, args));
+process.exit(suite === 'ui-smoke' && isFullRun(args) ? runFullUiSmoke(args) : runSuite(suite, args));
