@@ -315,7 +315,7 @@ export function mountAvatarEditor(host, { agent, draft = false, ctx } = {}) {
     // App Settings sits outside the Bots shell, so this goes through the app's navigator, not ctx.navigate.
     const navigate = target => document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: target }));
     const make = el('details', { class: 'bots-avatar-make' }, [el('summary', { text: 'Make a picture' }),
-      el('p', { class: 'bots-hint', text: 'Picture generation uses the image connection in Settings > Connections > Image generation.' }),
+      el('p', { class: 'bots-hint', text: 'Picture generation uses the image connection in Settings > Models and voice > Image generation.' }),
       button('Image generation settings', () => navigate({ tab: 'settings', section: 'images' }), { name: 'image-settings' }),
       state.provider === null ? el('p', { class: 'bots-hint', text: 'Checking...' })
         : state.provider.configured ? el('div', {}, [generateForm(), el('p', { class: 'bots-hint', text: `Using ${PROVIDER_KINDS.find(p => p.value === state.provider.kind)?.label || 'your image service'}, ${state.provider.model}.` })])

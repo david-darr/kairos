@@ -111,9 +111,9 @@ const SECTION_GROUPS = [
       { id: "add-models", label: "Add Models", render: renderAddModelsPanel,
         description: "Kairos ships with no default model. Add at least one, then pick it from the model menu above the chat box.",
         keywords: ["provider", "api key", "openai", "anthropic", "claude", "codex", "ollama", "local model", "endpoint", "base url", "openrouter", "gemini"] },
-      { id: "added-models", label: "Added Models", render: renderAddedModelsPanel,
+      { id: "added-models", label: "Models and connections", render: renderAddedModelsPanel,
         description: "The model connections you have added. Test checks that each one answers.",
-        keywords: ["manage", "remove model", "delete model", "test connection", "endpoints", "context"] },
+        keywords: ["added models", "models", "manage", "remove model", "delete model", "test connection", "endpoints", "context"] },
     ],
   },
   {
@@ -121,10 +121,10 @@ const SECTION_GROUPS = [
       // One page for what used to be "Integrations" and "Connected apps" (2026-11-17). The old ids still open it (SECTION_ALIASES).
       // Everyone gets the apps and bot tool servers; admins also get the chat and calendar half (API services, calendars,
       // contacts, tool servers for chats, the catalog), which was an admin-only page.
-      { id: "connections", label: "Connections", render: renderConnectionsPanel,
+      { id: "connections", label: "Integrations", render: renderConnectionsPanel,
         description: "The apps, calendars, contacts and tool servers your bots and chats can use. Add one from the Add menu, or paste a link, a setup command or a config block. Admins also manage their calendars, contacts and API services here.",
         keywords: ["calendar", "email", "mcp", "connector", "tools", "caldav", "ical", "calendar feed", "google", "api service", "integrations", "integration", "connected apps",
-          "bots", "apps", "server", "account", "alias", "tool server", "paste", "import", "highlevel", "x research", "whop", "sign in", "github", "token", "contacts", "carddav", "catalog"] },
+          "bots", "apps", "server", "account", "alias", "tool server", "paste", "import", "highlevel", "x research", "whop", "sign in", "github", "token", "contacts", "carddav", "catalog", "connections"] },
       { id: "images", label: "Image generation", admin: true,
         render: async (body) => (await import("../imageConnection.js")).renderImageConnection(body),
         description: "Make pictures for designs with your own OpenAI, xAI or compatible image key.",
@@ -140,25 +140,25 @@ const SECTION_GROUPS = [
       { id: "bot-skill-library", label: "Skill library", render: (body) => renderBotResource(body, () => import("../botsSectionSkillLibrary.js")),
         description: "Reviewed procedures you can share with your bots.", keywords: ["bots", "skills", "library", "reviewed"] },
       // Bots Phase 6: usage and spend, run-detail housekeeping, and the bots' computers.
-      { id: "bots", label: "Bots", render: (body) => renderBotResource(body, () => import("../botsSettingsBots.js")),
-        description: "Interface, conversations, voice, and getting started.", keywords: ["bots", "simple", "advanced", "send key", "chat width", "tool calls", "tour", "welcome"] },
-      { id: "bot-voice", label: "Bot voice", render: (body) => renderBotResource(body, () => import("../botsCallBar.js"), "mountLiveSettings"),
-        description: "Live call voice, typed replies, and idle time.", keywords: ["bots", "voice", "calls", "live", "idle", "speech"] },
-      { id: "bot-usage", label: "Bot usage", render: (body) => renderBotResource(body, () => import("../botsSettingsUsage.js")),
+      { id: "bots", label: "Bot preferences", render: (body) => renderBotResource(body, () => import("../botsSettingsBots.js")),
+        description: "Interface, conversations, voice, and getting started.", keywords: ["bots", "preferences", "simple", "advanced", "send key", "chat width", "tool calls", "tour", "welcome"] },
+      { id: "bot-voice", label: "Bot call voice", render: (body) => renderBotResource(body, () => import("../botsCallBar.js"), "mountLiveSettings"),
+        description: "Live call voice, typed replies, and idle time.", keywords: ["bots", "bot voice", "voice", "calls", "live", "idle", "speech"] },
+      { id: "bot-usage", label: "Usage and spend", render: (body) => renderBotResource(body, () => import("../botsSettingsUsage.js")),
         description: "What your bots used and cost, a monthly spend cap, and plan meters.",
-        keywords: ["bots", "usage", "spend", "cost", "budget", "cap", "tokens", "plan", "traces"] },
-      { id: "bot-housekeeping", label: "Bot housekeeping", render: (body) => renderBotResource(body, () => import("../botsSettingsUsage.js"), "mountHousekeeping"),
-        description: "How long your bots' run details are kept.", keywords: ["bots", "retention", "housekeeping", "runs", "prune"] },
-      { id: "bot-templates", label: "Bot templates", render: (body) => renderBotResource(body, () => import("../botsTemplates.js")),
+        keywords: ["bots", "bot usage", "usage", "spend", "cost", "budget", "cap", "tokens", "plan", "traces"] },
+      { id: "bot-housekeeping", label: "Housekeeping", render: (body) => renderBotResource(body, () => import("../botsSettingsUsage.js"), "mountHousekeeping"),
+        description: "How long your bots' run details are kept.", keywords: ["bots", "bot housekeeping", "retention", "housekeeping", "runs", "prune"] },
+      { id: "bot-templates", label: "Templates", render: (body) => renderBotResource(body, () => import("../botsTemplates.js")),
         description: "Team templates, sharing your bots as a package, and importing one.",
-        keywords: ["bots", "templates", "team", "package", "import", "export", "share", "backup"] },
+        keywords: ["bots", "bot templates", "templates", "team", "package", "import", "export", "share", "backup"] },
       { id: "bot-computers", label: "Bot computers", render: (body) => renderBotResource(body, () => import("../botsSettingsComputers.js")),
         description: "Your bots' computers and the limits they run within.", keywords: ["bots", "computers", "desktop", "browser", "limits"] },
-      { id: "channels", label: "Channels", render: renderChannelsPanel,
+      { id: "channels", label: "Channels and connectors", render: renderChannelsPanel,
         description: "Reach Kairos and your agents from Discord, Telegram, Slack and other apps, and choose where task results and notifications go.",
         keywords: ["discord", "bot", "token", "telegram", "slack", "signal", "imessage", "email", "sms", "whatsapp", "matrix",
-                   "mattermost", "irc", "line", "teams", "google chat", "ntfy", "webhook", "connector", "channel override", "announcements", "dm"] },
-      { id: "remote", label: "Remote Access", render: renderRemotePanel,
+                   "mattermost", "irc", "line", "teams", "google chat", "ntfy", "webhook", "connector", "channels", "channel override", "announcements", "dm"] },
+      { id: "remote", label: "Remote access", render: renderRemotePanel,
         description: "Reach this Kairos from your phone or another computer over Tailscale, a private network between your own devices. Nothing is exposed to the public internet.",
         keywords: ["tailscale", "remote", "phone", "iphone", "pair", "pairing code", "https", "certificate", "tunnel", "sign in", "account login", "url"] },
     ],
@@ -170,9 +170,9 @@ const SECTION_GROUPS = [
       { id: "vault", label: "Vault", render: renderVaultPanel,
         description: "The notes folder Kairos reads and writes as its memory.",
         keywords: ["obsidian", "notes folder", "memory", "path", "sync", "location"] },
-      { id: "speech", label: "Speech", render: renderSpeechPanel,
+      { id: "speech", label: "Speech and voice", render: renderSpeechPanel,
         description: "Dictate messages by voice. Audio is transcribed on this machine and never uploaded.",
-        keywords: ["voice", "dictation", "microphone", "mic", "transcribe", "whisper", "speech to text", "open mic"] },
+        keywords: ["speech", "voice / speech", "voice", "dictation", "microphone", "mic", "transcribe", "whisper", "speech to text", "open mic"] },
     ],
   },
   {
@@ -186,10 +186,10 @@ const SECTION_GROUPS = [
       { id: "layout", label: "Layout", render: renderLayoutPanel,
         description: "The order of your sidebar and Home, and what they show. Saved for you on this device only.",
         keywords: ["sidebar", "tabs", "order", "reorder", "hide", "home", "panels", "arrange", "navigation"] },
-      { id: "account", label: "Account", render: renderAccountPanel,
+      { id: "account", label: "Your account", render: renderAccountPanel,
         description: "Your sign-in, password and two-factor authentication.",
-        keywords: ["password", "2fa", "two factor", "totp", "authenticator", "username", "sign out", "security"] },
-      { id: "phone", label: "Phone", render: renderPhonePanel,
+        keywords: ["account", "password", "2fa", "two factor", "totp", "authenticator", "username", "sign out", "security"] },
+      { id: "phone", label: "Phone lines", render: renderPhonePanel,
         description: "Call a bot from your own mobile, and let your bots call or text you, through your own Twilio or Telnyx number.",
         keywords: ["phone", "call", "calls", "sms", "text", "twilio", "telnyx", "number", "mobile", "voice call", "kip"] },
       { id: "reach-me", label: "Reach me", render: (body) => import("./settingsReachMe.js").then(m => m.renderReachMePanel(body)),
@@ -205,9 +205,9 @@ const SECTION_GROUPS = [
       { id: "computer-use", label: "Computer use", render: renderComputerUsePanel,
         description: "Chats and agents can browse in a contained browser on this computer. Buying, sending, posting, passwords and payment are always done by the person.",
         keywords: ["browser", "computer", "take over", "docker", "profiles", "logins", "agent desktop", "libreoffice"] },
-      { id: "agent-tools", label: "Agent Tools", render: renderAgentToolsPanel,
+      { id: "agent-tools", label: "Agent tools", render: renderAgentToolsPanel,
         description: "Tools every chat may use. Open chats pick up a change on their next message.",
-        keywords: ["bash", "shell", "disabled tools", "allowed tools", "capabilities"] },
+        keywords: ["agent tools", "bash", "shell", "disabled tools", "allowed tools", "capabilities"] },
       { id: "permissions", label: "Permissions", render: renderPermissionsPanel,
         description: "What models may do without asking again. Anything not listed is asked for when it comes up.",
         keywords: ["permission", "allow", "always allow", "approval", "grant", "revoke", "prompt", "asked"] },
@@ -217,9 +217,9 @@ const SECTION_GROUPS = [
       { id: "users", label: "Users", render: renderUsersPanel,
         description: "Who can sign in to this Kairos, and who is an admin.",
         keywords: ["accounts", "add user", "roles", "admin", "people"] },
-      { id: "system", label: "System", render: renderSystemPanel,
+      { id: "system", label: "Backups and system", render: renderSystemPanel,
         description: "Health, backups, and permanent resets.",
-        keywords: ["backup", "export", "import", "diagnostics", "health", "reset", "wipe", "danger"] },
+        keywords: ["system", "backup", "export", "import", "diagnostics", "health", "reset", "wipe", "danger"] },
       { id: "logs", label: "Logs", render: renderLogsPanel,
         description: "What Kairos has been doing. Errors keeps only warnings and errors; Desktop is the app window itself. Pick a chat to see only its turns.",
         keywords: ["log", "logs", "errors", "debug", "troubleshoot", "crash", "backend", "desktop", "warnings"] },
@@ -618,19 +618,19 @@ function visibleSections() {
   // Regroup only after applying both group and section authorization gates.
   // The original section objects retain their renderers, keywords and deep links.
   const sections = new Map(groups.flatMap(group => group.sections).map(section => [section.id, section]));
-  for (const [id, label] of [['added-models', 'Models and connections'], ['speech', 'Voice / Speech'], ['system', 'Backups and system']]) {
-    const section = sections.get(id);
-    if (section) sections.set(id, { ...section, label, keywords: [...section.keywords, section.label.toLowerCase()] });
-  }
+  // The list follows the phone app's Settings (2026-11-29, David: "more similar to the mobile app"): the same groups in the same
+  // order with the same names (kairos-ios YouView.swift YouIndex.groups). Desktop-only pages sit where the phone would put them:
+  // Add Models under Models and connections, Phone lines with the other lines, Shortcuts with General (a member can open it,
+  // and the phone's Administration group is for admins). "You" is the phone's unlabelled first card (Your account).
   return [
-    ['general', 'General', ['appearance', 'layout', 'notifications', 'speech', 'shortcuts', 'phone', 'reach-me']],
-    ['models', 'Models', ['added-models', 'add-models']],
-    ['connections', 'Connections', ['connections', 'images', 'channels', 'remote']],
-    ['agents', 'Agents', ['agent-tools', 'permissions', 'hooks', 'computer-use']],
-    ['bots', 'Bots', ['bots', 'bot-voice', 'bot-keys', 'bot-logins', 'bot-about-you', 'bot-skill-library', 'bot-computers', 'bot-templates', 'bot-usage', 'bot-housekeeping']],
-    ['your-data', 'Your data', ['vault', 'file-checkpoints', 'sandbox-changes', 'system']],
-    ['access', 'Access', ['account', 'users']],
-    ['advanced', 'Advanced', ['forge', 'runs', 'logs']],
+    ['you', 'You', ['account']],
+    ['general', 'General', ['appearance', 'layout', 'notifications', 'reach-me', 'shortcuts']],
+    ['models', 'Models and voice', ['added-models', 'add-models', 'speech', 'bot-voice', 'images']],
+    ['connections', 'Connections', ['channels', 'connections', 'remote', 'phone']],
+    ['bots', 'Bots', ['bots', 'bot-keys', 'bot-logins', 'bot-about-you', 'bot-skill-library', 'bot-usage', 'bot-housekeeping', 'bot-templates', 'bot-computers']],
+    ['your-data', 'Your data', ['vault']],
+    ['access', 'Access', ['permissions', 'agent-tools', 'computer-use', 'forge']],
+    ['administration', 'Administration', ['users', 'logs', 'runs', 'sandbox-changes', 'file-checkpoints', 'hooks', 'system']],
   ].map(([id, label, ids]) => ({ id, label, sections: ids.map(id => sections.get(id)).filter(Boolean) }))
     .filter(group => group.sections.length);
 }
@@ -640,7 +640,10 @@ function buildNav() {
   nav.innerHTML = "";
   const search = el("input", { class: "settings-search", type: "search", placeholder: "Search settings", "aria-label": "Find settings" });
   const navList = el("div", { class: "settings-nav-list" });
-  nav.append(el('h1', { class: 'rd-settings-title', text: 'Settings' }), search, navList);
+  // The magnifier is drawn only at desktop width (settings-desk.css); the phone list has none.
+  const searchIcon = el('span', { class: 'settings-search-icon', 'aria-hidden': 'true' });
+  searchIcon.innerHTML = ICONS.search;
+  nav.append(el('h1', { class: 'rd-settings-title', text: 'Settings' }), el('div', { class: 'settings-search-wrap' }, [searchIcon, search]), navList);
 
   const entries = [], folds = [];
   const setFold = (fold, block, collapsed) => {
@@ -650,12 +653,13 @@ function buildNav() {
   for (const group of visibleSections()) {
     const heading = el("div", { class: "settings-nav-group", text: group.label });
     const block = el("div", { class: "settings-nav-block" });
+    heading.dataset.group = block.dataset.group = group.id;
     navList.append(heading, block);
-    // Redesign preview: Advanced can fold. The button has no text and
+    // Redesign preview: Administration can fold. The button has no text and
     // stays display:none until redesign-settings.css shows it, so with the
     // switch off nothing about the nav changes.
-    if (group.id === "advanced") {
-      const fold = el("button", { type: "button", class: "settings-nav-fold", "aria-expanded": "true", "aria-label": "Advanced pages" });
+    if (group.id === "administration") {
+      const fold = el("button", { type: "button", class: "settings-nav-fold", "aria-expanded": "true", "aria-label": "Administration pages" });
       fold.dataset.count = String(group.sections.length);
       fold.addEventListener("click", () => setFold(fold, block, block.dataset.collapsed !== "true"));
       heading.append(fold);
@@ -670,10 +674,9 @@ function buildNav() {
         class: "settings-nav-item" + (sec.id === activeSectionId ? " active" : ""),
         onclick: () => selectSection(sec.id),
       }, [icon, el("span", { class: 'settings-nav-label', text: sec.label })]);
-      if (sec.id === 'appearance') {
-        const value = appearanceName();
-        if (value) item.append(el('span', { class: 'settings-nav-value', text: value }));
-      }
+      // A row's saved value sits before its chevron, as on the phone: the theme, and who is signed in.
+      const value = sec.id === 'appearance' ? appearanceName() : sec.id === 'account' && cachedStatus.auth_enabled ? cachedStatus.username : '';
+      if (value) item.append(el('span', { class: 'settings-nav-value', text: value }));
       // data-section rather than matching on text: two groups could hold
       // panels with the same label.
       item.dataset.section = sec.id;

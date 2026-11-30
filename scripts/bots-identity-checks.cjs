@@ -308,7 +308,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     // ================= Generate: the saved connection, and a late result that must not win =====================================
     await click(`${card('identity')} .bots-avatar-make summary`);
     assert.equal(await exists(`${card('identity')} input[type=password]`), false, 'the avatar editor has no key field');
-    assert.ok((await text(`${card('identity')} .bots-avatar-make`)).includes('Settings > Connections > Image generation.'), 'the shared connection is explained');
+    assert.ok((await text(`${card('identity')} .bots-avatar-make`)).includes('Settings > Models and voice > Image generation.'), 'the shared connection is explained');
     // The check's own navigation spy (installed at the start) records every jarvis:navigate in window.__nav.
     const navBefore = await js('window.__nav.length');
     await click(`${card('identity')} [data-action=image-settings]`);

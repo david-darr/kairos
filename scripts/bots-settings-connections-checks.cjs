@@ -67,7 +67,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     assert.equal(await js("document.querySelector('.settings-nav-item.active')?.dataset.section"), 'connections', 'the old Integrations id lands on Connections');
     const nav = await js("[...document.querySelectorAll('.settings-nav-item')].map(n => n.dataset.section)");
     assert.ok(nav.includes('connections') && !nav.includes('integrations') && !nav.includes('bot-apps'), 'one Connections entry, no second page for the same job');
-    assert.equal(await text('.set-title'), 'Connections');
+    assert.equal(await text('.set-title'), 'Integrations');  // named like the phone app's page (Settings desk, 2026-11-29)
     await open('bot-apps');
     await ready();
     assert.equal(await js("document.querySelector('.settings-nav-item.active')?.dataset.section"), 'connections', 'the old Connected apps id lands on Connections');

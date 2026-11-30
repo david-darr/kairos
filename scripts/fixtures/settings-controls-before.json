@@ -1,0 +1,1922 @@
+{
+ "recordedFrom": "dev f0e07fd1, admin, 1440x900, Parchment",
+ "sections": [
+  "appearance",
+  "layout",
+  "notifications",
+  "speech",
+  "shortcuts",
+  "phone",
+  "reach-me",
+  "added-models",
+  "add-models",
+  "connections",
+  "images",
+  "channels",
+  "remote",
+  "agent-tools",
+  "permissions",
+  "hooks",
+  "computer-use",
+  "bots",
+  "bot-voice",
+  "bot-keys",
+  "bot-logins",
+  "bot-about-you",
+  "bot-skill-library",
+  "bot-computers",
+  "bot-templates",
+  "bot-usage",
+  "bot-housekeeping",
+  "vault",
+  "file-checkpoints",
+  "sandbox-changes",
+  "system",
+  "account",
+  "users",
+  "forge",
+  "runs",
+  "logs"
+ ],
+ "labels": {
+  "appearance": "Appearance",
+  "layout": "Layout",
+  "notifications": "Notifications",
+  "speech": "Voice / Speech",
+  "shortcuts": "Shortcuts",
+  "phone": "Phone",
+  "reach-me": "Reach me",
+  "added-models": "Models and connections",
+  "add-models": "Add Models",
+  "connections": "Connections",
+  "images": "Image generation",
+  "channels": "Channels",
+  "remote": "Remote Access",
+  "agent-tools": "Agent Tools",
+  "permissions": "Permissions",
+  "hooks": "Hooks",
+  "computer-use": "Computer use",
+  "bots": "Bots",
+  "bot-voice": "Bot voice",
+  "bot-keys": "Keys",
+  "bot-logins": "Signed-in sites",
+  "bot-about-you": "About you",
+  "bot-skill-library": "Skill library",
+  "bot-computers": "Bot computers",
+  "bot-templates": "Bot templates",
+  "bot-usage": "Bot usage",
+  "bot-housekeeping": "Bot housekeeping",
+  "vault": "Vault",
+  "file-checkpoints": "File checkpoints",
+  "sandbox-changes": "Sandbox changes",
+  "system": "Backups and system",
+  "account": "Account",
+  "users": "Users",
+  "forge": "Forge",
+  "runs": "Runs",
+  "logs": "Logs"
+ },
+ "controls": {
+  "appearance": [
+   {
+    "key": "button Reset appearance",
+    "visible": true
+   },
+   {
+    "key": "button NightWarm and dark",
+    "visible": true
+   },
+   {
+    "key": "button KairosParchment & bistre",
+    "visible": true
+   },
+   {
+    "key": "button ColorA clean canvas",
+    "visible": true
+   },
+   {
+    "key": "button ImageYour perspective",
+    "visible": true
+   },
+   {
+    "key": "button FlowColor in motion",
+    "visible": true
+   },
+   {
+    "key": "button Liquid glassA see-through window",
+    "visible": true
+   },
+   {
+    "key": "button AnimatedArt sets the colours",
+    "visible": true
+   },
+   {
+    "key": "button Parchment",
+    "visible": false
+   },
+   {
+    "key": "button Linen",
+    "visible": false
+   },
+   {
+    "key": "button Stone",
+    "visible": false
+   },
+   {
+    "key": "button Clay",
+    "visible": false
+   },
+   {
+    "key": "button Plum",
+    "visible": false
+   },
+   {
+    "key": "button Ocean",
+    "visible": false
+   },
+   {
+    "key": "button Forest",
+    "visible": false
+   },
+   {
+    "key": "button Graphite",
+    "visible": false
+   },
+   {
+    "key": "button Espresso",
+    "visible": false
+   },
+   {
+    "key": "input:color Custom base color",
+    "visible": false
+   },
+   {
+    "key": "button | AaPlainText on the backdrop",
+    "visible": true
+   },
+   {
+    "key": "button [ Aa ]CardsEach message in a card",
+    "visible": true
+   },
+   {
+    "key": "button AaStandardBubbles and prose",
+    "visible": true
+   },
+   {
+    "key": "button ❯ _TerminalMonospace prompt lines",
+    "visible": true
+   },
+   {
+    "key": "button Lagoon",
+    "visible": false
+   },
+   {
+    "key": "button Dusk",
+    "visible": false
+   },
+   {
+    "key": "button Parchment",
+    "visible": false
+   },
+   {
+    "key": "input:range ",
+    "visible": false
+   },
+   {
+    "key": "input:range ",
+    "visible": false
+   },
+   {
+    "key": "button See through to the desktop",
+    "visible": false
+   },
+   {
+    "key": "input:range ",
+    "visible": false
+   },
+   {
+    "key": "input:search Search art",
+    "visible": false
+   },
+   {
+    "key": "select Art",
+    "visible": false
+   },
+   {
+    "key": "input:file ",
+    "visible": false
+   },
+   {
+    "key": "button Remove",
+    "visible": false
+   },
+   {
+    "key": "button As made",
+    "visible": false
+   },
+   {
+    "key": "button Halftone dots",
+    "visible": false
+   },
+   {
+    "key": "button ASCII",
+    "visible": false
+   },
+   {
+    "key": "button Dithered",
+    "visible": false
+   },
+   {
+    "key": "button Blocks",
+    "visible": false
+   },
+   {
+    "key": "input:range ",
+    "visible": false
+   },
+   {
+    "key": "button Animate art",
+    "visible": false
+   },
+   {
+    "key": "a ASCII Magic",
+    "visible": false
+   },
+   {
+    "key": "button Halftone backgrounds",
+    "visible": true
+   },
+   {
+    "key": "button Set the focus point for Home",
+    "visible": true
+   },
+   {
+    "key": "input:file ",
+    "visible": true
+   },
+   {
+    "key": "button Reset",
+    "visible": false
+   },
+   {
+    "key": "button Set the focus point for New chat",
+    "visible": true
+   },
+   {
+    "key": "input:file ",
+    "visible": true
+   },
+   {
+    "key": "button Reset",
+    "visible": false
+   },
+   {
+    "key": "button Set the focus point for Conversation",
+    "visible": true
+   },
+   {
+    "key": "input:file ",
+    "visible": true
+   },
+   {
+    "key": "button Reset",
+    "visible": false
+   },
+   {
+    "key": "input:radio background-effect",
+    "visible": true
+   },
+   {
+    "key": "input:radio background-effect",
+    "visible": true
+   },
+   {
+    "key": "input:radio background-effect",
+    "visible": true
+   },
+   {
+    "key": "input:radio background-effect",
+    "visible": true
+   },
+   {
+    "key": "input:radio background-effect",
+    "visible": true
+   },
+   {
+    "key": "input:range ",
+    "visible": true
+   },
+   {
+    "key": "select Original paletteTheme accentPicture colours",
+    "visible": true
+   },
+   {
+    "key": "button Animate effect",
+    "visible": true
+   },
+   {
+    "key": "input:file ",
+    "visible": false
+   },
+   {
+    "key": "button Remove image",
+    "visible": false
+   },
+   {
+    "key": "input:range Tint",
+    "visible": false
+   },
+   {
+    "key": "input:range Distortion",
+    "visible": false
+   },
+   {
+    "key": "input:range Swirl",
+    "visible": false
+   },
+   {
+    "key": "input:range Grain mixer",
+    "visible": false
+   },
+   {
+    "key": "input:range Grain overlay",
+    "visible": false
+   },
+   {
+    "key": "input:checkbox ",
+    "visible": false
+   },
+   {
+    "key": "button zzFlat",
+    "visible": true
+   },
+   {
+    "key": "button zzHalftone",
+    "visible": true
+   },
+   {
+    "key": "button zzPixel",
+    "visible": true
+   },
+   {
+    "key": "button Hidden",
+    "visible": true
+   },
+   {
+    "key": "button Solid chrome",
+    "visible": true
+   },
+   {
+    "key": "button Show above other windows",
+    "visible": true
+   },
+   {
+    "key": "select ",
+    "visible": true
+   },
+   {
+    "key": "select Top centreLeftRight",
+    "visible": true
+   },
+   {
+    "key": "input:range ",
+    "visible": true
+   },
+   {
+    "key": "button Fold to a sliver",
+    "visible": true
+   }
+  ],
+  "layout": [
+   {
+    "key": "select Add a tab to the top",
+    "visible": true
+   },
+   {
+    "key": "button Move Notes up",
+    "visible": true
+   },
+   {
+    "key": "button Move Notes down",
+    "visible": true
+   },
+   {
+    "key": "button Unpin Notes",
+    "visible": true
+   },
+   {
+    "key": "button Move Library up",
+    "visible": true
+   },
+   {
+    "key": "button Move Library down",
+    "visible": true
+   },
+   {
+    "key": "button Unpin Library",
+    "visible": true
+   },
+   {
+    "key": "button Move Calendar up",
+    "visible": true
+   },
+   {
+    "key": "button Move Calendar down",
+    "visible": true
+   },
+   {
+    "key": "button Unpin Calendar",
+    "visible": true
+   },
+   {
+    "key": "button Move Email up",
+    "visible": true
+   },
+   {
+    "key": "button Move Email down",
+    "visible": true
+   },
+   {
+    "key": "button Unpin Email",
+    "visible": true
+   },
+   {
+    "key": "button Move Automations up",
+    "visible": true
+   },
+   {
+    "key": "button Move Automations down",
+    "visible": true
+   },
+   {
+    "key": "button Unpin Automations",
+    "visible": true
+   },
+   {
+    "key": "select Pin a tab",
+    "visible": true
+   },
+   {
+    "key": "button Reset sidebar",
+    "visible": true
+   },
+   {
+    "key": "button Move Home up",
+    "visible": true
+   },
+   {
+    "key": "button Move Home down",
+    "visible": true
+   },
+   {
+    "key": "button Show Home",
+    "visible": true
+   },
+   {
+    "key": "button Move Chats up",
+    "visible": true
+   },
+   {
+    "key": "button Move Chats down",
+    "visible": true
+   },
+   {
+    "key": "button Show Chats",
+    "visible": true
+   },
+   {
+    "key": "button Move Notes up",
+    "visible": true
+   },
+   {
+    "key": "button Move Notes down",
+    "visible": true
+   },
+   {
+    "key": "button Show Notes",
+    "visible": true
+   },
+   {
+    "key": "button Move Library up",
+    "visible": true
+   },
+   {
+    "key": "button Move Library down",
+    "visible": true
+   },
+   {
+    "key": "button Show Library",
+    "visible": true
+   },
+   {
+    "key": "button Move Calendar up",
+    "visible": true
+   },
+   {
+    "key": "button Move Calendar down",
+    "visible": true
+   },
+   {
+    "key": "button Show Calendar",
+    "visible": true
+   },
+   {
+    "key": "button Move Email up",
+    "visible": true
+   },
+   {
+    "key": "button Move Email down",
+    "visible": true
+   },
+   {
+    "key": "button Show Email",
+    "visible": true
+   },
+   {
+    "key": "button Move Automations up",
+    "visible": true
+   },
+   {
+    "key": "button Move Automations down",
+    "visible": true
+   },
+   {
+    "key": "button Show Automations",
+    "visible": true
+   },
+   {
+    "key": "button Move Tool Store up",
+    "visible": true
+   },
+   {
+    "key": "button Move Tool Store down",
+    "visible": true
+   },
+   {
+    "key": "button Show Tool Store",
+    "visible": true
+   },
+   {
+    "key": "button Move Cookbook up",
+    "visible": true
+   },
+   {
+    "key": "button Move Cookbook down",
+    "visible": true
+   },
+   {
+    "key": "button Show Cookbook",
+    "visible": true
+   },
+   {
+    "key": "button Move School up",
+    "visible": true
+   },
+   {
+    "key": "button Move School down",
+    "visible": true
+   },
+   {
+    "key": "button Show School",
+    "visible": true
+   },
+   {
+    "key": "button Move Bots up",
+    "visible": true
+   },
+   {
+    "key": "button Move Bots down",
+    "visible": true
+   },
+   {
+    "key": "button Show Bots",
+    "visible": true
+   },
+   {
+    "key": "button Reset Home",
+    "visible": true
+   },
+   {
+    "key": "button Move Model usage up",
+    "visible": true
+   },
+   {
+    "key": "button Move Model usage down",
+    "visible": true
+   },
+   {
+    "key": "button Show Model usage",
+    "visible": true
+   },
+   {
+    "key": "button Move Calendar up",
+    "visible": true
+   },
+   {
+    "key": "button Move Calendar down",
+    "visible": true
+   },
+   {
+    "key": "button Show Calendar",
+    "visible": true
+   },
+   {
+    "key": "button Move Vault up",
+    "visible": true
+   },
+   {
+    "key": "button Move Vault down",
+    "visible": true
+   },
+   {
+    "key": "button Show Vault",
+    "visible": true
+   },
+   {
+    "key": "button Move Notes up",
+    "visible": true
+   },
+   {
+    "key": "button Move Notes down",
+    "visible": true
+   },
+   {
+    "key": "button Show Notes",
+    "visible": true
+   },
+   {
+    "key": "button Move Library up",
+    "visible": true
+   },
+   {
+    "key": "button Move Library down",
+    "visible": true
+   },
+   {
+    "key": "button Show Library",
+    "visible": true
+   },
+   {
+    "key": "button Move Mail up",
+    "visible": true
+   },
+   {
+    "key": "button Move Mail down",
+    "visible": true
+   },
+   {
+    "key": "button Show Mail",
+    "visible": true
+   },
+   {
+    "key": "button Move Automations up",
+    "visible": true
+   },
+   {
+    "key": "button Move Automations down",
+    "visible": true
+   },
+   {
+    "key": "button Show Automations",
+    "visible": true
+   }
+  ],
+  "notifications": [
+   {
+    "key": "button Bot notifications",
+    "visible": true
+   },
+   {
+    "key": "button Needs you",
+    "visible": true
+   },
+   {
+    "key": "button Results",
+    "visible": true
+   },
+   {
+    "key": "button Replies",
+    "visible": true
+   },
+   {
+    "key": "button Problems",
+    "visible": true
+   }
+  ],
+  "speech": [],
+  "shortcuts": [],
+  "phone": [
+   {
+    "key": "select Provider",
+    "visible": true
+   },
+   {
+    "key": "button Phone on",
+    "visible": true
+   },
+   {
+    "key": "input:text account_sid",
+    "visible": true
+   },
+   {
+    "key": "input:password auth_token",
+    "visible": true
+   },
+   {
+    "key": "input:text number",
+    "visible": true
+   },
+   {
+    "key": "input:text user_number",
+    "visible": true
+   },
+   {
+    "key": "input:text public_url",
+    "visible": true
+   },
+   {
+    "key": "input:password pin",
+    "visible": true
+   },
+   {
+    "key": "button Ask for the PIN on incoming calls",
+    "visible": true
+   },
+   {
+    "key": "select Bot that answers",
+    "visible": true
+   },
+   {
+    "key": "select Conversation model",
+    "visible": true
+   },
+   {
+    "key": "button Let bots call other people",
+    "visible": true
+   },
+   {
+    "key": "input:text caller_name",
+    "visible": true
+   },
+   {
+    "key": "input:text Number to block",
+    "visible": true
+   },
+   {
+    "key": "button Block",
+    "visible": true
+   },
+   {
+    "key": "button Save",
+    "visible": true
+   }
+  ],
+  "reach-me": [
+   {
+    "key": "button Bots may reach me",
+    "visible": true
+   },
+   {
+    "key": "button Move In the Kairos app up",
+    "visible": true
+   },
+   {
+    "key": "button Move In the Kairos app down",
+    "visible": true
+   },
+   {
+    "key": "button Use In the Kairos app",
+    "visible": true
+   },
+   {
+    "key": "button Move Telegram up",
+    "visible": true
+   },
+   {
+    "key": "button Move Telegram down",
+    "visible": true
+   },
+   {
+    "key": "button Use Telegram",
+    "visible": true
+   },
+   {
+    "key": "button Move Discord DM up",
+    "visible": true
+   },
+   {
+    "key": "button Move Discord DM down",
+    "visible": true
+   },
+   {
+    "key": "button Use Discord DM",
+    "visible": true
+   },
+   {
+    "key": "button Move WhatsApp up",
+    "visible": true
+   },
+   {
+    "key": "button Move WhatsApp down",
+    "visible": true
+   },
+   {
+    "key": "button Use WhatsApp",
+    "visible": true
+   },
+   {
+    "key": "button Move iMessage (BlueBubbles) up",
+    "visible": true
+   },
+   {
+    "key": "button Move iMessage (BlueBubbles) down",
+    "visible": true
+   },
+   {
+    "key": "button Use iMessage (BlueBubbles)",
+    "visible": true
+   },
+   {
+    "key": "button Move Signal up",
+    "visible": true
+   },
+   {
+    "key": "button Move Signal down",
+    "visible": true
+   },
+   {
+    "key": "button Use Signal",
+    "visible": true
+   },
+   {
+    "key": "button Move SMS text up",
+    "visible": true
+   },
+   {
+    "key": "button Move SMS text down",
+    "visible": true
+   },
+   {
+    "key": "button Use SMS text",
+    "visible": true
+   },
+   {
+    "key": "button Move Phone call up",
+    "visible": true
+   },
+   {
+    "key": "button Move Phone call down",
+    "visible": true
+   },
+   {
+    "key": "button Use Phone call",
+    "visible": true
+   },
+   {
+    "key": "button Move Ring in the Kairos app up",
+    "visible": true
+   },
+   {
+    "key": "button Move Ring in the Kairos app down",
+    "visible": true
+   },
+   {
+    "key": "button Use Ring in the Kairos app",
+    "visible": true
+   },
+   {
+    "key": "button Move Discord voice channel up",
+    "visible": true
+   },
+   {
+    "key": "button Move Discord voice channel down",
+    "visible": true
+   },
+   {
+    "key": "button Use Discord voice channel",
+    "visible": true
+   },
+   {
+    "key": "button Move Telegram voice message up",
+    "visible": true
+   },
+   {
+    "key": "button Move Telegram voice message down",
+    "visible": true
+   },
+   {
+    "key": "button Use Telegram voice message",
+    "visible": true
+   },
+   {
+    "key": "button Quiet hours",
+    "visible": true
+   },
+   {
+    "key": "input:time Quiet hours start",
+    "visible": true
+   },
+   {
+    "key": "input:time Quiet hours end",
+    "visible": true
+   },
+   {
+    "key": "select Scout: messages",
+    "visible": true
+   },
+   {
+    "key": "select Scout: calls",
+    "visible": true
+   },
+   {
+    "key": "select Archivist: messages",
+    "visible": true
+   },
+   {
+    "key": "select Archivist: calls",
+    "visible": true
+   }
+  ],
+  "added-models": [
+   {
+    "key": "button Test all",
+    "visible": true
+   },
+   {
+    "key": "button Test",
+    "visible": true
+   },
+   {
+    "key": "button Remove",
+    "visible": true
+   },
+   {
+    "key": "button Test",
+    "visible": true
+   },
+   {
+    "key": "button Remove",
+    "visible": true
+   },
+   {
+    "key": "button Local workspace accepts images",
+    "visible": true
+   },
+   {
+    "key": "button Test",
+    "visible": true
+   },
+   {
+    "key": "button Remove",
+    "visible": true
+   },
+   {
+    "key": "button Compact local and API chats automatically",
+    "visible": true
+   },
+   {
+    "key": "button Automatic: Local workspace",
+    "visible": true
+   }
+  ],
+  "add-models": [
+   {
+    "key": "button Help me set up a model",
+    "visible": true
+   },
+   {
+    "key": "input:text Claude",
+    "visible": true
+   },
+   {
+    "key": "input:text claude-sonnet-#-#",
+    "visible": true
+   },
+   {
+    "key": "button Add",
+    "visible": true
+   },
+   {
+    "key": "input:text Codex",
+    "visible": true
+   },
+   {
+    "key": "input:text gpt-#-codex",
+    "visible": true
+   },
+   {
+    "key": "button Add",
+    "visible": true
+   },
+   {
+    "key": "button Connect / Recheck",
+    "visible": true
+   },
+   {
+    "key": "input:text Local Ollama",
+    "visible": true
+   },
+   {
+    "key": "input:text http://localhost:#/v#",
+    "visible": true
+   },
+   {
+    "key": "input:text Model id",
+    "visible": true
+   },
+   {
+    "key": "input:number #",
+    "visible": true
+   },
+   {
+    "key": "button Accepts images",
+    "visible": true
+   },
+   {
+    "key": "button Add",
+    "visible": true
+   },
+   {
+    "key": "button Custom URL",
+    "visible": true
+   },
+   {
+    "key": "input:text OpenRouter",
+    "visible": true
+   },
+   {
+    "key": "input:text https://api.openrouter.ai/v#",
+    "visible": true
+   },
+   {
+    "key": "input:text Model id",
+    "visible": true
+   },
+   {
+    "key": "input:password API key",
+    "visible": true
+   },
+   {
+    "key": "button Accepts images",
+    "visible": true
+   },
+   {
+    "key": "button Add",
+    "visible": true
+   }
+  ],
+  "connections": [
+   {
+    "key": "button Retry",
+    "visible": true
+   },
+   {
+    "key": "input:search Search connections",
+    "visible": true
+   },
+   {
+    "key": "button Add",
+    "visible": true
+   },
+   {
+    "key": "button Tool server (paste a link or command)Tool servers could not ",
+    "visible": false
+   },
+   {
+    "key": "button Advanced tool server (token, http address)",
+    "visible": false
+   },
+   {
+    "key": "button API service",
+    "visible": false
+   },
+   {
+    "key": "button CalDAV calendar",
+    "visible": false
+   },
+   {
+    "key": "button iCal feed",
+    "visible": false
+   },
+   {
+    "key": "button Contacts (CardDAV)",
+    "visible": false
+   },
+   {
+    "key": "button Email (IMAP/SMTP)",
+    "visible": false
+   },
+   {
+    "key": "button All",
+    "visible": true
+   },
+   {
+    "key": "button Connected",
+    "visible": true
+   },
+   {
+    "key": "button Not connected",
+    "visible": true
+   },
+   {
+    "key": "button Tool servers",
+    "visible": true
+   },
+   {
+    "key": "input:password GitHub personal access token",
+    "visible": false
+   },
+   {
+    "key": "button Connect",
+    "visible": true
+   },
+   {
+    "key": "button Sign in again",
+    "visible": true
+   },
+   {
+    "key": "button Sign out",
+    "visible": true
+   },
+   {
+    "key": "button Remove",
+    "visible": true
+   },
+   {
+    "key": "button Sign in",
+    "visible": true
+   },
+   {
+    "key": "button Remove",
+    "visible": true
+   },
+   {
+    "key": "button Remove",
+    "visible": true
+   },
+   {
+    "key": "summary Browse the MCP catalog (# servers)",
+    "visible": true
+   },
+   {
+    "key": "input:search Search catalog servers",
+    "visible": true
+   },
+   {
+    "key": "a Documentation",
+    "visible": true
+   },
+   {
+    "key": "button Add",
+    "visible": true
+   },
+   {
+    "key": "a Documentation",
+    "visible": true
+   },
+   {
+    "key": "button Add and sign in",
+    "visible": true
+   }
+  ],
+  "images": [
+   {
+    "key": "select OpenAIxAICompatible server",
+    "visible": true
+   },
+   {
+    "key": "input:password Paste the key",
+    "visible": true
+   },
+   {
+    "key": "input:url ",
+    "visible": false
+   },
+   {
+    "key": "input:text ",
+    "visible": true
+   },
+   {
+    "key": "input:number ",
+    "visible": true
+   },
+   {
+    "key": "button Save",
+    "visible": true
+   }
+  ],
+  "channels": [
+   {
+    "key": "button Add a channel",
+    "visible": true
+   },
+   {
+    "key": "div TMy phoneTelegram · # allowed sender(s)Checking the bot toke",
+    "visible": true
+   },
+   {
+    "key": "button My phone on",
+    "visible": true
+   },
+   {
+    "key": "div NPushesntfy (push notifications) · send onlyReady›",
+    "visible": true
+   },
+   {
+    "key": "button Pushes on",
+    "visible": true
+   }
+  ],
+  "remote": [
+   {
+    "key": "button Allow",
+    "visible": true
+   },
+   {
+    "key": "input:text Username",
+    "visible": true
+   },
+   {
+    "key": "input:password # or more characters",
+    "visible": true
+   },
+   {
+    "key": "button Create account",
+    "visible": true
+   },
+   {
+    "key": "button Copy",
+    "visible": true
+   },
+   {
+    "key": "input:number ",
+    "visible": true
+   },
+   {
+    "key": "button Refresh",
+    "visible": true
+   },
+   {
+    "key": "button Turn on remote access",
+    "visible": true
+   }
+  ],
+  "agent-tools": [
+   {
+    "key": "button Save",
+    "visible": true
+   },
+   {
+    "key": "button Bash",
+    "visible": true
+   },
+   {
+    "key": "button Read",
+    "visible": true
+   },
+   {
+    "key": "button Write",
+    "visible": true
+   },
+   {
+    "key": "button WebFetch",
+    "visible": true
+   },
+   {
+    "key": "textarea ",
+    "visible": true
+   },
+   {
+    "key": "button Save extra tools",
+    "visible": true
+   }
+  ],
+  "permissions": [
+   {
+    "key": "button Revoke",
+    "visible": true
+   },
+   {
+    "key": "button Revoke",
+    "visible": true
+   },
+   {
+    "key": "summary Recent decisions",
+    "visible": true
+   }
+  ],
+  "hooks": [
+   {
+    "key": "button Pause all",
+    "visible": true
+   },
+   {
+    "key": "button Add a hook",
+    "visible": true
+   },
+   {
+    "key": "div >Guard deletesBefore a tool runs · run a command · last run ",
+    "visible": true
+   },
+   {
+    "key": "button Guard deletes on",
+    "visible": true
+   },
+   {
+    "key": "div WPost agent reportsAn agent sent a report or a question · po",
+    "visible": true
+   },
+   {
+    "key": "button Post agent reports on",
+    "visible": true
+   }
+  ],
+  "computer-use": [
+   {
+    "key": "button Computer use",
+    "visible": true
+   },
+   {
+    "key": "button Allow non-admins",
+    "visible": true
+   },
+   {
+    "key": "button Agent desktop",
+    "visible": true
+   },
+   {
+    "key": "button Let the computer like, follow and react for you",
+    "visible": true
+   },
+   {
+    "key": "button Keep computer steps for # days",
+    "visible": true
+   },
+   {
+    "key": "button Delete",
+    "visible": true
+   },
+   {
+    "key": "button Stop",
+    "visible": true
+   },
+   {
+    "key": "button Stop",
+    "visible": true
+   }
+  ],
+  "bots": [
+   {
+    "key": "select Interface",
+    "visible": true
+   },
+   {
+    "key": "select Send key",
+    "visible": true
+   },
+   {
+    "key": "select Chat width",
+    "visible": true
+   },
+   {
+    "key": "select Chat font",
+    "visible": true
+   },
+   {
+    "key": "button ",
+    "visible": true
+   },
+   {
+    "key": "button ",
+    "visible": true
+   },
+   {
+    "key": "button ",
+    "visible": true
+   },
+   {
+    "key": "select Sidebar density",
+    "visible": false
+   },
+   {
+    "key": "button ",
+    "visible": true
+   },
+   {
+    "key": "button ",
+    "visible": true
+   },
+   {
+    "key": "button ",
+    "visible": true
+   },
+   {
+    "key": "button New bot defaults",
+    "visible": true
+   },
+   {
+    "key": "select Thread concurrency",
+    "visible": true
+   },
+   {
+    "key": "button Replay tour",
+    "visible": true
+   },
+   {
+    "key": "button Replay welcome",
+    "visible": true
+   },
+   {
+    "key": "button Check setup",
+    "visible": true
+   }
+  ],
+  "bot-voice": [
+   {
+    "key": "select Live voice",
+    "visible": true
+   },
+   {
+    "key": "input:checkbox Read typed replies",
+    "visible": true
+   },
+   {
+    "key": "input:number Idle minutes",
+    "visible": true
+   },
+   {
+    "key": "button Save",
+    "visible": true
+   }
+  ],
+  "bot-keys": [
+   {
+    "key": "input:password GitHub token",
+    "visible": true
+   },
+   {
+    "key": "button Save",
+    "visible": true
+   },
+   {
+    "key": "button Test",
+    "visible": true
+   },
+   {
+    "key": "input:password Exa key",
+    "visible": true
+   },
+   {
+    "key": "button Save",
+    "visible": true
+   },
+   {
+    "key": "button Test",
+    "visible": true
+   },
+   {
+    "key": "input:password ElevenLabs key",
+    "visible": true
+   },
+   {
+    "key": "button Save",
+    "visible": true
+   },
+   {
+    "key": "button Test",
+    "visible": true
+   },
+   {
+    "key": "input:password Browserbase key",
+    "visible": true
+   },
+   {
+    "key": "button Save",
+    "visible": true
+   },
+   {
+    "key": "button Test",
+    "visible": true
+   },
+   {
+    "key": "input:password X bearer token",
+    "visible": true
+   },
+   {
+    "key": "button Save",
+    "visible": true
+   },
+   {
+    "key": "button Test",
+    "visible": true
+   },
+   {
+    "key": "input:text HighLevel location id",
+    "visible": true
+   },
+   {
+    "key": "button Save",
+    "visible": true
+   },
+   {
+    "key": "select Helper model",
+    "visible": true
+   },
+   {
+    "key": "input:text #:#",
+    "visible": true
+   },
+   {
+    "key": "input:text ",
+    "visible": true
+   },
+   {
+    "key": "select Room memory",
+    "visible": true
+   },
+   {
+    "key": "button Save",
+    "visible": true
+   }
+  ],
+  "bot-logins": [
+   {
+    "key": "button Add a login",
+    "visible": true
+   }
+  ],
+  "bot-about-you": [
+   {
+    "key": "textarea About you",
+    "visible": true
+   },
+   {
+    "key": "button Retry",
+    "visible": false
+   }
+  ],
+  "bot-skill-library": [
+   {
+    "key": "input:search Search skills",
+    "visible": true
+   },
+   {
+    "key": "input:text owner/repo",
+    "visible": true
+   },
+   {
+    "key": "button Import",
+    "visible": true
+   },
+   {
+    "key": "textarea ",
+    "visible": true
+   },
+   {
+    "key": "button Add pasted skill",
+    "visible": true
+   }
+  ],
+  "bot-computers": [
+   {
+    "key": "button Check again",
+    "visible": true
+   },
+   {
+    "key": "input:number Running computers",
+    "visible": true
+   },
+   {
+    "key": "input:number Idle minutes",
+    "visible": true
+   },
+   {
+    "key": "button Save",
+    "visible": true
+   }
+  ],
+  "bot-templates": [
+   {
+    "key": "button Explore",
+    "visible": true
+   },
+   {
+    "key": "button Import",
+    "visible": true
+   },
+   {
+    "key": "button From folder",
+    "visible": true
+   },
+   {
+    "key": "button Share",
+    "visible": true
+   },
+   {
+    "key": "button Preview Research desk",
+    "visible": true
+   },
+   {
+    "key": "button Preview Inbox and calendar",
+    "visible": true
+   },
+   {
+    "key": "button Preview Small business",
+    "visible": true
+   },
+   {
+    "key": "button Preview Content Studio",
+    "visible": true
+   },
+   {
+    "key": "button Juno",
+    "visible": true
+   },
+   {
+    "key": "button Compass",
+    "visible": true
+   },
+   {
+    "key": "button Pantry",
+    "visible": true
+   },
+   {
+    "key": "button Harbor",
+    "visible": true
+   },
+   {
+    "key": "button Brief",
+    "visible": true
+   },
+   {
+    "key": "button Lookout",
+    "visible": true
+   },
+   {
+    "key": "button Cairn",
+    "visible": true
+   },
+   {
+    "key": "button Ferry",
+    "visible": true
+   },
+   {
+    "key": "button Inkwell",
+    "visible": true
+   },
+   {
+    "key": "button Plain",
+    "visible": true
+   },
+   {
+    "key": "button Orchard",
+    "visible": true
+   },
+   {
+    "key": "button Wayfarer",
+    "visible": true
+   },
+   {
+    "key": "button Loom",
+    "visible": true
+   },
+   {
+    "key": "button Tally",
+    "visible": true
+   },
+   {
+    "key": "button Trellis",
+    "visible": true
+   }
+  ],
+  "bot-usage": [
+   {
+    "key": "input:number Monthly cap in USD",
+    "visible": true
+   },
+   {
+    "key": "button Save cap",
+    "visible": true
+   },
+   {
+    "key": "summary Price overrides",
+    "visible": true
+   },
+   {
+    "key": "textarea Price overrides",
+    "visible": true
+   },
+   {
+    "key": "button Save prices",
+    "visible": true
+   },
+   {
+    "key": "select Usage period",
+    "visible": true
+   },
+   {
+    "key": "select Group usage by",
+    "visible": true
+   },
+   {
+    "key": "button Refresh plan",
+    "visible": true
+   }
+  ],
+  "bot-housekeeping": [
+   {
+    "key": "input:number Trace retention days",
+    "visible": true
+   },
+   {
+    "key": "input:number Trace size cap in MB",
+    "visible": true
+   },
+   {
+    "key": "button Save housekeeping",
+    "visible": true
+   }
+  ],
+  "vault": [
+   {
+    "key": "button Choose folder…",
+    "visible": true
+   },
+   {
+    "key": "button Sync now",
+    "visible": true
+   }
+  ],
+  "file-checkpoints": [],
+  "sandbox-changes": [
+   {
+    "key": "button Show diff",
+    "visible": true
+   },
+   {
+    "key": "button Apply",
+    "visible": true
+   },
+   {
+    "key": "button Discard",
+    "visible": true
+   },
+   {
+    "key": "button Show diff",
+    "visible": true
+   },
+   {
+    "key": "button Apply",
+    "visible": true
+   },
+   {
+    "key": "button Discard",
+    "visible": true
+   }
+  ],
+  "system": [
+   {
+    "key": "button Include saved passwords and keys",
+    "visible": true
+   },
+   {
+    "key": "button Back up",
+    "visible": true
+   },
+   {
+    "key": "input:file ",
+    "visible": false
+   },
+   {
+    "key": "button Restore…",
+    "visible": true
+   },
+   {
+    "key": "button Export",
+    "visible": true
+   },
+   {
+    "key": "input:file ",
+    "visible": false
+   },
+   {
+    "key": "button Import…",
+    "visible": true
+   },
+   {
+    "key": "button Wipe chats",
+    "visible": true
+   },
+   {
+    "key": "button Wipe notes",
+    "visible": true
+   },
+   {
+    "key": "button Wipe tasks",
+    "visible": true
+   },
+   {
+    "key": "button Wipe skills",
+    "visible": true
+   }
+  ],
+  "account": [],
+  "users": [],
+  "forge": [
+   {
+    "key": "input:text Forge root folder",
+    "visible": true
+   },
+   {
+    "key": "button Save folder",
+    "visible": true
+   },
+   {
+    "key": "button Allow the terminal over Remote Access",
+    "visible": true
+   }
+  ],
+  "runs": [
+   {
+    "key": "button Every run",
+    "visible": true
+   },
+   {
+    "key": "button Steps",
+    "visible": true
+   },
+   {
+    "key": "button Steps",
+    "visible": true
+   }
+  ],
+  "logs": [
+   {
+    "key": "button Backend (# KB)",
+    "visible": true
+   },
+   {
+    "key": "button All levels",
+    "visible": true
+   },
+   {
+    "key": "button Every area",
+    "visible": true
+   },
+   {
+    "key": "button Any time",
+    "visible": true
+   },
+   {
+    "key": "button Any chat or task",
+    "visible": true
+   },
+   {
+    "key": "input:search Search text",
+    "visible": true
+   },
+   {
+    "key": "button Follow",
+    "visible": true
+   }
+  ]
+ },
+ "clipped": {
+  "appearance": [],
+  "layout": [],
+  "notifications": [],
+  "speech": [],
+  "shortcuts": [],
+  "phone": [],
+  "reach-me": [],
+  "added-models": [],
+  "add-models": [],
+  "connections": [],
+  "images": [],
+  "channels": [],
+  "remote": [],
+  "agent-tools": [],
+  "permissions": [],
+  "hooks": [],
+  "computer-use": [],
+  "bots": [],
+  "bot-voice": [],
+  "bot-keys": [],
+  "bot-logins": [],
+  "bot-about-you": [],
+  "bot-skill-library": [],
+  "bot-computers": [],
+  "bot-templates": [],
+  "bot-usage": [],
+  "bot-housekeeping": [],
+  "vault": [],
+  "file-checkpoints": [],
+  "sandbox-changes": [],
+  "system": [],
+  "account": [],
+  "users": [],
+  "forge": [],
+  "runs": [],
+  "logs": []
+ }
+}
