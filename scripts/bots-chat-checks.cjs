@@ -299,6 +299,20 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     assert.ok((await text('.bots-file-chip')).includes('att-'), 'the sent message shows its file');
     reply(sid, 'Got the file.');
     await waitFor("!document.querySelector('.bots-live')");
+    // A sent video or audio file is a playable tile that streams through the chat's artifact route, not the pictures-only route.
+    store().root().nextUpload = { name: 'clip.webm', mime: 'video/webm' };
+    await attach('clip.webm', 'video-bytes');
+    await waitFor("!!document.querySelector('.bots-staged.ready')");
+    await key(INPUT, 'Enter');
+    await waitFor("!!document.querySelector('.bots-gallery-media video')");
+    const video = await js("(() => { const v = document.querySelector('.bots-gallery-media video'); return { src: v.getAttribute('src'), controls: v.controls }; })()");
+    assert.ok(video.src.startsWith(`/api/chat/artifacts/content?session_id=${encodeURIComponent(sid)}&url=%2Fchat-files%2F`), `the video plays through the artifact route (${video.src})`);
+    assert.ok(!video.src.includes('/api/chat/images/'), 'a video is never asked of the pictures-only route');
+    assert.equal(video.controls, true, 'the video has controls');
+    await waitFor("document.querySelector('.bots-gallery-media video')?.readyState >= 1");
+    assert.ok(await js("document.querySelector('.bots-gallery-media video').duration > 0"), 'the video loads and has a length');
+    reply(sid, 'Nice clip.');
+    await waitFor("!document.querySelector('.bots-live')");
     store().root().uploads = false;
 
     // -- Find reaches another version and lands on it --------------------------------------------------------------

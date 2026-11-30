@@ -11,6 +11,7 @@ makes them actually reachable by the Claude Agent SDK's cwd-scoped file
 tools, regardless of whether a workspace is set.
 """
 import contextlib
+import filecmp
 import os
 import shutil
 import uuid
@@ -260,6 +261,40 @@ def openai_image_content(text: str, attachment_ids: list[str]) -> list[dict]:
     return parts
 
 
+def _same_bytes(a: str, b: str) -> bool:
+    try:
+        return os.path.getsize(a) == os.path.getsize(b) and filecmp.cmp(a, b, shallow=False)
+    except OSError:
+        return False
+
+
+def _free_name(dest_dir: str, filename: str, src: str, claimed: set[str]) -> str:
+    """The name a staged file gets in the chat's attachments folder. Two files
+    called Photo.jpg must not overwrite each other, so a name that holds a
+    different file (or that another attachment of this turn already took) gets
+    a short readable suffix: Photo (2).jpg. A file already there with the same
+    bytes is the same attachment sent again (a retried turn), so it keeps its
+    name. A scanned or oversized PDF is replaced by its page files, so a name
+    whose pages are in the folder counts as taken too."""
+    stem, ext = os.path.splitext(filename)
+    existing = {n.lower() for n in os.listdir(dest_dir)}
+    number = 1
+    while True:
+        candidate = filename if number == 1 else f"{stem} ({number}){ext}"
+        number += 1
+        if candidate.lower() in claimed:
+            continue
+        path = os.path.join(dest_dir, candidate)
+        if os.path.exists(path):
+            if _same_bytes(src, path):
+                return candidate
+            continue
+        cand_stem = os.path.splitext(candidate)[0].lower()
+        if ext.lower() == ".pdf" and any(n.startswith(cand_stem + "_page") for n in existing):
+            continue
+        return candidate
+
+
 def resolve_for_turn(attachment_ids: list[str], session_id: str, cwd: str) -> tuple[list[str], list[str]]:
     """Copy staged attachments into <cwd>/.attachments/<session_id>/ so the
     agent's cwd-scoped file tools can read them, and return their filenames
@@ -272,13 +307,17 @@ def resolve_for_turn(attachment_ids: list[str], session_id: str, cwd: str) -> tu
     dest_dir = os.path.join(cwd, ".attachments", session_id)
     os.makedirs(dest_dir, exist_ok=True)
     names, warnings = [], []
+    claimed: set[str] = set()  # names this turn has already handed out
     for attachment_id in attachment_ids:
         src = _find_staged_path(attachment_id)
         if not src:
             continue
         filename = os.path.basename(src).split("_", 1)[1] if "_" in os.path.basename(src) else os.path.basename(src)
+        filename = _free_name(dest_dir, filename, src, claimed)
+        claimed.add(filename.lower())
         dest = os.path.join(dest_dir, filename)
-        shutil.copyfile(src, dest)
+        if not os.path.exists(dest):
+            shutil.copyfile(src, dest)
         split_names, warning = _split_scanned_pdf(dest)
         if warning:
             warnings.append(warning)

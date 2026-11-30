@@ -2,8 +2,9 @@
 // composer, and the gallery and preview under a sent message.
 //
 // Uploads use the app's existing staging (POST /api/chat/attachments) and the
-// existing exact-session file read (/api/chat/images/<session>/<id>). Nothing
-// persists a blob URL, and every one made here is revoked on dispose.
+// existing exact-session file read (/api/chat/images/<session>/<id>) for pictures
+// and the artifact route (/api/chat/artifacts/content) for video and audio. Every
+// preview blob URL made here is revoked on dispose.
 import { h } from './botsMessageActions.js';
 import { icon } from './botsIcons.js';
 
@@ -76,16 +77,26 @@ export function galleryItems(attachments, { expanded = false, beneath = false } 
   const limit = galleryLimit(beneath);
   return { shown: expanded ? all : all.slice(0, limit), hidden: expanded ? 0 : Math.max(0, all.length - limit) };
 }
-export const kindOf = att => IMAGE_MIME.includes(att.mime) || (!att.mime && isImageName(att.name)) ? 'image'
-  : MEDIA_MIME.includes(att.mime) ? (att.mime.startsWith('video/') ? 'video' : 'audio') : 'file';
+const VIDEO_EXT = /\.(mp4|m4v|webm|mov)$/i, AUDIO_EXT = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac)$/i;
+export const attName = att => att?.name || att?.filename || '';
+export const kindOf = att => {
+  const name = attName(att), mime = att.mime || '';
+  if (IMAGE_MIME.includes(mime) || (!mime && isImageName(name))) return 'image';
+  if (mime.startsWith('video/') || (!mime && VIDEO_EXT.test(name))) return 'video';
+  if (mime.startsWith('audio/') || (!mime && AUDIO_EXT.test(name))) return 'audio';
+  return 'file';
+};
 // The aspect ratio of a thumbnail is clamped so a tall or wide image keeps the row tidy.
 export const clampAspect = ratio => Math.min(2.4, Math.max(0.6, Number.isFinite(ratio) && ratio > 0 ? ratio : 4 / 3));
 export const fileUrl = (sessionId, att) => `/api/chat/images/${encodeURIComponent(sessionId)}/${encodeURIComponent(att.id)}`;
+// Video and audio are not pictures, so /api/chat/images refuses them. They play through the artifact route, which
+// serves only a file recorded for this chat (its /chat-files/ link), with its real type and byte ranges.
+export const mediaUrl = (sessionId, att) => att?.url && String(att.url).startsWith('/chat-files/')
+  ? `/api/chat/artifacts/content?session_id=${encodeURIComponent(sessionId)}&url=${encodeURIComponent(att.url)}` : '';
 
-export function attachmentGallery(attachments, { sessionId, beneath = false, load = url => fetch(url) } = {}) {
+export function attachmentGallery(attachments, { sessionId, beneath = false } = {}) {
   if (!Array.isArray(attachments) || !attachments.length) return null;
   const root = h('div', { class: 'bots-gallery' });
-  const blobs = new Set();
   let expanded = false;
   const preview = start => openPreview(attachments.filter(a => kindOf(a) === 'image'), attachments.filter(a => kindOf(a) === 'image').indexOf(start), sessionId);
   const draw = () => {
@@ -93,31 +104,18 @@ export function attachmentGallery(attachments, { sessionId, beneath = false, loa
     root.replaceChildren(...shown.map(att => tile(att)), ...(hidden ? [h('button', { type: 'button', class: 'bots-btn bots-gallery-more', text: `${hidden} more`, onclick: () => { expanded = true; draw(); } })] : []));
   };
   function tile(att) {
-    const kind = kindOf(att), label = att.name || 'Attachment';
+    const kind = kindOf(att), label = attName(att) || 'Attachment';
     if (kind === 'image' && sessionId && att.id) {
       const img = h('img', { src: fileUrl(sessionId, att), alt: label, loading: 'lazy', decoding: 'async' });
       img.addEventListener('load', () => { img.parentElement.style.aspectRatio = String(clampAspect(img.naturalWidth / img.naturalHeight)); });
       return h('button', { type: 'button', class: 'bots-gallery-image', 'aria-label': `Open ${label}`, onclick: () => preview(att) }, [img]);
     }
-    if ((kind === 'video' || kind === 'audio') && sessionId && att.id) {
-      const slot = h('div', { class: 'bots-gallery-media' });
-      const play = h('button', { type: 'button', class: 'bots-btn', text: `Load ${kind}: ${label}`, onclick: async () => {
-        play.disabled = true;
-        try {
-          const res = await load(fileUrl(sessionId, att));
-          if (!res.ok) throw new Error(`Could not load (${res.status})`);
-          const blob = await res.blob();
-          if (!MEDIA_MIME.includes(blob.type) || blob.size > FILE_MAX) throw new Error('That file cannot be played here.');
-          const url = URL.createObjectURL(blob); blobs.add(url);
-          slot.replaceChildren(h(kind, { src: url, controls: true, 'aria-label': label }));
-        } catch (problem) { play.disabled = false; play.textContent = problem.message || 'Could not load'; }
-      } });
-      slot.append(play); return slot;
+    if ((kind === 'video' || kind === 'audio') && sessionId && mediaUrl(sessionId, att)) {
+      return h('div', { class: 'bots-gallery-media' }, [h(kind, { src: mediaUrl(sessionId, att), controls: true, preload: 'metadata', 'aria-label': label })]);
     }
     return h('span', { class: 'bots-file-chip' }, [icon('paperclip', { size: 14 }), h('span', { class: 'bots-file-name', text: label }), att.size ? h('span', { class: 'bots-file-size', text: formatSize(att.size) }) : null]);
   }
   draw();
-  root.dispose = () => { for (const url of blobs) URL.revokeObjectURL(url); blobs.clear(); };
   return root;
 }
 
@@ -126,7 +124,7 @@ export function attachmentGallery(attachments, { sessionId, beneath = false, loa
 export function openPreview(images, start, sessionId) {
   if (!images.length || start < 0) return null;
   const opener = document.activeElement;
-  const items = images.map(att => ({ kind: 'image', name: att.name || 'Attachment', src: fileUrl(sessionId, att), url: '', sessionId: '' }));
+  const items = images.map(att => ({ kind: 'image', name: attName(att) || 'Attachment', src: fileUrl(sessionId, att), url: '', sessionId: '' }));
   const viewer = import('./mediaViewer.js').then(m => m.openMediaViewer(items, start, { opener }));
   return { close: () => viewer.then(v => v?.close()) };
 }

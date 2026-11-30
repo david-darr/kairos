@@ -206,6 +206,9 @@ const load = file => import(pathToFileURL(path.join(__dirname, '..', 'static', '
   assert.equal(F.galleryItems(new Array(9).fill({}), { expanded: true }).hidden, 0);
   assert.equal(F.clampAspect(10), 2.4); assert.equal(F.clampAspect(0.1), 0.6); assert.equal(F.clampAspect(NaN), 4 / 3);
   assert.equal(F.kindOf({ mime: 'image/webp' }), 'image'); assert.equal(F.kindOf({ mime: 'video/mp4' }), 'video'); assert.equal(F.kindOf({ mime: 'application/zip' }), 'file'); assert.equal(F.kindOf({ name: 'a.PNG' }), 'image');
+  assert.equal(F.kindOf({ filename: 'clip.MOV' }), 'video'); assert.equal(F.kindOf({ name: 'a.m4a' }), 'audio'); assert.equal(F.kindOf({ filename: 'x.pdf' }), 'file');
+  assert.equal(F.mediaUrl('s 1', { url: '/chat-files/abc' }), '/api/chat/artifacts/content?session_id=s%201&url=%2Fchat-files%2Fabc');
+  assert.equal(F.mediaUrl('s', { url: 'https://evil/x.mp4' }), '', 'only the chat-files link is ever used'); assert.equal(F.mediaUrl('s', {}), '');
   assert.equal(F.fileUrl('s 1', { id: 'a/b' }), '/api/chat/images/s%201/a%2Fb');
 
   // The uploader: ready state, a retry on a transient failure, failures kept visible, submission blocked while uploading.

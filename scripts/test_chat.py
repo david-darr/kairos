@@ -763,6 +763,60 @@ class ChatTests(unittest.TestCase):
         body = res.json()
         self.assertRegex(body["url"], r"^/chat-files/[a-f0-9]{24}$")
 
+    def send_attachments(self, *files):
+        """Stage files and send them the way a chat turn does: record each in the chat, copy into its folder."""
+        ids = [client.post('/api/chat/attachments', files={"file": (name, body)}).json()["id"] for name, body in files]
+        extra = chat_service._user_message_extra(None, ids)
+        session_manager.append_message(self.sid, "user", "look", extra=extra)
+        text = chat_service._apply_attachments(self.sid, "look", ids)
+        return ids, extra["attachments"], text
+
+    def test_sent_video_plays_through_its_chat_file_link_and_nothing_else(self):
+        """A video or audio file sent in a chat is served (type, byte ranges) through its recorded /chat-files/
+        link to the chat's owner only; a path that is no attachment of the chat is refused, and the
+        pictures-only route still refuses a video."""
+        from services import bot_chat_service
+        clip = bytes(range(256)) * 8
+        ids, sent, _ = self.send_attachments(("Clip.mp4", clip), ("tone.wav", clip))
+        for entry, mime in zip(sent, ("video/mp4", "audio/wav")):
+            params = {"session_id": self.sid, "url": entry["url"]}
+            full = client.get('/api/chat/artifacts/content', params=params)
+            self.assertEqual((full.status_code, full.headers['content-type'], full.content), (200, mime, clip))
+            part = client.get('/api/chat/artifacts/content', params=params, headers={"Range": "bytes=10-19"})
+            self.assertEqual((part.status_code, part.content), (206, clip[10:20]))
+            other = session_manager.create_session()["id"]
+            self.assertEqual(client.get('/api/chat/artifacts/content', params={"session_id": other, "url": entry["url"]}).status_code, 404, "another chat cannot read it")
+        # Not an attachment of this chat: an unrecorded file id, a path, a remote link, a file of another kind.
+        for url in ("/chat-files/" + "0" * 24, "/chat-files/../../secret.mp4", "/chat-files/" + "a" * 23, "https://example.test/clip.mp4",
+                    "C:/Windows/win.ini", "/generated-files/clip.mp4"):
+            self.assertIn(client.get('/api/chat/artifacts/content', params={"session_id": self.sid, "url": url}).status_code, (400, 404), url)
+        # The pictures-only route never serves a video.
+        self.assertEqual(client.get(f'/api/chat/images/{self.sid}/{ids[0]}').status_code, 404)
+        # The page is told each file's name and type (and still has its filename and link).
+        row = session_manager.get_session(self.sid)["messages"][-1]
+        shown = bot_chat_service._with_media_fields(row["attachments"])
+        self.assertEqual([(a["name"], a["mime"], a["url"] == e["url"], a["filename"]) for a, e in zip(shown, sent)],
+                         [("Clip.mp4", "video/mp4", True, "Clip.mp4"), ("tone.wav", "audio/wav", True, "tone.wav")])
+
+    def test_same_named_attachments_are_all_kept_and_all_seen_by_the_turn(self):
+        """Two files called Photo.jpg (two phones, an older page, the composer) must not overwrite each other."""
+        ids, sent, text = self.send_attachments(("Photo.jpg", b"first"), ("Photo.jpg", b"second"))
+        folder = self.root / ".attachments" / self.sid
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["Photo (2).jpg", "Photo.jpg"])
+        self.assertEqual((folder / "Photo.jpg").read_bytes(), b"first")
+        self.assertEqual((folder / "Photo (2).jpg").read_bytes(), b"second")
+        for name in ("Photo.jpg", "Photo (2).jpg"):
+            self.assertIn(f".attachments/{self.sid}/{name}".replace("/", os.sep), text.replace("/", os.sep))
+        # A later turn with another Photo.jpg keeps the earlier two, and a retried turn reuses its own copy.
+        later, _, _ = self.send_attachments(("photo.JPG", b"third"))
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["Photo (2).jpg", "Photo.jpg", "photo (3).JPG"], "compared without case")
+        names, _ = attachments.resolve_for_turn(ids + later, self.sid, str(self.root))
+        self.assertEqual([Path(n).name for n in names], ["Photo.jpg", "Photo (2).jpg", "photo (3).JPG"])
+        self.assertEqual(len(list(folder.iterdir())), 3, "a retry adds no copies")
+        # The same file sent twice in one message is still two entries, none lost.
+        twice, _, _ = self.send_attachments(("Same.txt", b"x"), ("Same.txt", b"x"))
+        self.assertEqual(len([p for p in folder.iterdir() if p.name.startswith("Same")]), 2)
+
     def test_existing_session_link_and_missing_file(self):
         path = self.root / 'legacy.txt'; path.write_text('legacy')
         url = image_gen.register_generated_file(str(path))["url"]

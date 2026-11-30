@@ -222,7 +222,9 @@
     'icon.svg': { kind: 'text', body: '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect width="120" height="80" rx="12" fill="#815e1e"/><circle cx="40" cy="40" r="18" fill="#f4ead8"/></svg>' },
     'example.py': { kind: 'text', body: 'focus = "the work that matters"\nprint(focus)\n' },
   };
-  const mediaChatFiles = { '/chat-files/aaaaaaaaaaaaaaaaaaaaaaaa': 'harbor.png', '/chat-files/bbbbbbbbbbbbbbbbbbbbbbbb': 'skyline.png', '/chat-files/cccccccccccccccccccccccc': 'reference.pdf' };
+  const mediaChatFiles = { '/chat-files/aaaaaaaaaaaaaaaaaaaaaaaa': 'harbor.png', '/chat-files/bbbbbbbbbbbbbbbbbbbbbbbb': 'skyline.png', '/chat-files/cccccccccccccccccccccccc': 'reference.pdf',
+    // A video sent in a Bots chat (scripts/bots-chat-checks.cjs).
+    '/chat-files/dddddddddddddddddddddddd': 'clip.webm' };
   const artifactName = url => {
     const target = url.searchParams.get('url') || '';
     return target === sharedFileURL ? 'shared-notes.txt' : mediaChatFiles[target] || target.split('/').pop().replace(/^[a-f0-9]{12}_/, '');

@@ -697,6 +697,7 @@
 .session-attachment { border: 1px solid var(--border); padding: 5px 8px; font-size: 11px; max-width: 100%; }
 .session-attachment span { overflow-wrap: anywhere; }
 .session-attachment img { width: 54px; height: 54px; object-fit: contain; }
+.session-attachment video, .session-attachment audio { max-width: min(100%, 320px); }
 .session-attachment-history { margin-top: 8px; }
 .side-chat-send[data-mode='stop'] { color: var(--danger); }
 .side-chat-drop-hint {

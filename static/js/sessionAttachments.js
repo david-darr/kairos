@@ -54,9 +54,17 @@ export function mountSessionAttachments(host, composer, input) {
 }
 
 export function attachmentHistory(items, sessionId) {
-  return el('div', { class: 'session-attachment-history' }, items.map(item => el('span', { class: 'session-attachment' }, [
-    /\.(png|jpe?g|gif|webp)$/i.test(item.name || '') && sessionId
-      ? el('img', { src: `/api/chat/images/${encodeURIComponent(sessionId)}/${encodeURIComponent(item.id)}`, alt: item.name, loading: 'lazy' }) : null,
-    el('span', { text: item.name || 'Reference file' }),
-  ])));
+  return el('div', { class: 'session-attachment-history' }, items.map(item => {
+    const name = item.name || item.filename || '';
+    const kind = /\.(mp4|m4v|webm|mov)$/i.test(name) ? 'video' : /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac)$/i.test(name) ? 'audio' : '';
+    // Video and audio play through the artifact route (the chat's own recorded /chat-files/ link); /api/chat/images is for pictures.
+    const play = kind && sessionId && String(item.url || '').startsWith('/chat-files/')
+      ? el(kind, { src: `/api/chat/artifacts/content?session_id=${encodeURIComponent(sessionId)}&url=${encodeURIComponent(item.url)}`, controls: true, preload: 'metadata', 'aria-label': name }) : null;
+    return el('span', { class: 'session-attachment' }, [
+      /\.(png|jpe?g|gif|webp)$/i.test(name) && sessionId
+        ? el('img', { src: `/api/chat/images/${encodeURIComponent(sessionId)}/${encodeURIComponent(item.id)}`, alt: name, loading: 'lazy' }) : null,
+      play,
+      el('span', { text: name || 'Reference file' }),
+    ]);
+  }));
 }
