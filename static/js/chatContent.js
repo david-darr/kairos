@@ -2,12 +2,11 @@ import { api, el, toast, openOptionMenu, closeOptionMenu } from './api.js';
 import { marked, DOMPurify, hljs } from './vendor/chat-vendor.js';
 import { installDesignAutoOpen } from './designAutoOpen.js';
 import { mountChatPane } from './chatPaneLayout.js';
-import { iconButton } from './popupKit.js';
 import { motionMs } from './motionTokens.js';
-import { desktopPanes } from './chatPaneStack.js';
-import { openChatDesign, designPaneOpen } from './chatDesignPane.js';
-import { mobileOn } from './mobileShared.js';
-import { renderArtifact, loadingSkeleton } from './artifactViewer.js';
+import { createMakesControls, makesPickerRow, fullscreenPane, fadeIn } from './makesPane.js';
+import { mountSharedDesignCanvas } from './sharedDesignCanvas.js';
+import { mountDesignModelPicker } from './designModelPicker.js';
+import { renderArtifact, loadingSkeleton, renderSource } from './artifactViewer.js';
 import { mountArtifactReview } from './artifactReview.js';
 import { mountForeignReview } from './artifactForeignReview.js';
 import { reviewsChanged } from './artifactReview.js';
@@ -171,22 +170,32 @@ export function renderMessageBody(body, text, sessionId, rich = true, { live = f
   body.replaceChildren(fragment);
 }
 
+// The Makes pane (2026-11-25, Makes unit A). One pane beside a chat holds everything the chat makes: designs and files. It replaces the
+// Design pane (chatDesignPane.js, retired) and the Documents pane's tab strip. What is open is a list of makes; a picker in the header
+// switches between them, and the rest of the header (Preview/Code, the version stepper, Copy, Download/Export, Maximize, Full screen,
+// Close) belongs to the make that is showing. Each make keeps its own live DOM while another shows, so switching never rebuilds a design
+// canvas or a file renderer. makesPane.js draws the shared header; the saved state keeps its old key (jarvis:artifact-pane).
 let viewer = null;
 let nextTabId = 0;
 let restored = false;
 let restoring = false;
 let context = { sessionId: null, sessions: [] };
 const STORAGE_KEY = 'jarvis:artifact-pane';
+const MAX_MAKES = 20;
 const titleFor = id => context.sessions.find(session => session.id === id)?.title || 'another chat';
 const goToChat = id => import('./views/chat.js').then(module => module.openSessionById(id));
+const changedMakes = () => document.dispatchEvent(new CustomEvent('kairos:makes-changed'));
+const isDesign = tab => DESIGN_URL.test(tab.url);
 
+// Saved state, version 2: the same shape as before plus `v` and `open` (was the pane showing when the app closed). Older saves have neither;
+// they are read as they were and the pane shows, as it always did.
 function savePane() {
   if (!restored || restoring) return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ tabs: (viewer?.tabs || []).slice(0, 20).map(tab => ({
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ v: 2, tabs: (viewer?.tabs || []).slice(0, MAX_MAKES).map(tab => ({
       sessionId: tab.sessionId, url: tab.url, name: tab.name,
       comments: tab.foreign.comments, note: tab.foreign.note, queued: tab.foreign.queued,
-    })), active: Math.max(0, viewer?.tabs.indexOf(viewer.active) ?? 0), maximized: !!viewer?.maximized }));
+    })), active: Math.max(0, viewer?.tabs.indexOf(viewer.active) ?? 0), maximized: !!viewer?.maximized, open: viewer ? viewer.wanted !== false : false }));
   } catch { /* Device storage is optional. */ }
 }
 
@@ -220,6 +229,8 @@ export function hideArtifact({ navigation = false } = {}) {
   if (!viewer) return;
   closeOptionMenu();
   const current = viewer;
+  // A pane that is full screen goes back to its place first, so parking moves it from where the layout expects it.
+  current.fullscreen?.leave();
   current.maximized = current.layout?.isMaximized() ?? current.maximized;
   const layout = current.layout; current.layout = null;
   // Park first: disposing the last stacked pane removes the shared root, which would detach the panel
@@ -228,17 +239,22 @@ export function hideArtifact({ navigation = false } = {}) {
   layout?.dispose();
   current.messageObserver?.disconnect();
   current.visible = !navigation ? false : current.visible && window.innerWidth > 1100;
+  if (!navigation) current.wanted = false;
   current.panel.classList.remove('artifact-panel', 'artifact-viewer');
   if (current.opener?.isConnected && !navigation) current.opener.focus({ preventScroll: true });
-  savePane();
+  savePane(); changedMakes();
 }
-function attachViewer(current, host) {
-  if (current.layout && current.panel.closest('.chat-layout') === host) return;
+// `design`: a design is about to open in it. A pane that holds a design stacks beside Browser and Computer (kind 'design', not exclusive),
+// as the Design pane did; a pane of files only is the exclusive 'documents' pane, as before.
+function attachViewer(current, host, { design = false } = {}) {
+  // Full screen puts the panel under <body> on purpose: it is still attached.
+  if (current.layout && (current.fullscreen?.isOn() || current.panel.closest('.chat-layout') === host)) return;
   // mountChatPane closes the prior pane; move the live document only after
   // that registration has released the region.
   current.panel.classList.add('artifact-panel', 'artifact-viewer');
-  current.layout = mountChatPane(host, current.panel, hideArtifact);
-  current.visible = true;
+  current.layout = mountChatPane(host, current.panel, hideArtifact, { kind: design || current.tabs.some(isDesign) ? 'design' : 'documents', keepNarrow: true });
+  if (current.active) remountDesign(current.active);
+  current.visible = true; current.wanted = true;
   current.layout.setMaximized(current.maximized);
   if (current.active) restoreScroll(current.active);
   const messages = host.querySelector('#chat-messages');
@@ -250,6 +266,7 @@ function attachViewer(current, host) {
     });
     current.messageObserver.observe(messages, { childList: true, subtree: true, characterData: true });
   }
+  changedMakes();
 }
 
 export async function mountArtifactPane(host) {
@@ -259,24 +276,20 @@ export async function mountArtifactPane(host) {
     try {
       let saved;
       try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch { /* Invalid or disabled storage. */ }
-      let tabs = Array.isArray(saved?.tabs) ? saved.tabs.slice(0, 20).filter(tab => typeof tab?.sessionId === 'string' && typeof tab.name === 'string' && typeof tab.url === 'string' && tab.url.length <= 500 && ARTIFACT_URL.test(tab.url)) : [];
-      if (desktopPanes(host) || mobileOn()) {
-        const design = tabs.find(tab => DESIGN_URL.test(tab.url));
-        tabs = tabs.filter(tab => !DESIGN_URL.test(tab.url));
-        if (design && design.sessionId === context.sessionId) await openChatDesign(design.sessionId, design.url.match(DESIGN_URL)[1]);
-      }
+      const tabs = Array.isArray(saved?.tabs) ? saved.tabs.slice(0, MAX_MAKES).filter(tab => typeof tab?.sessionId === 'string' && typeof tab.name === 'string' && typeof tab.url === 'string' && tab.url.length <= 500 && ARTIFACT_URL.test(tab.url)) : [];
       if (tabs.length && !viewer) {
-        const current = createViewer(host);
+        // A pane that was closed when the app closed is built parked: it never slides in and out.
+        const current = createViewer(host, null, null, { parked: saved.open === false });
         current.maximized = !!saved.maximized;
         if (window.innerWidth <= 1100) hideArtifact({ navigation: true });
         for (const tab of tabs) addTab(current, tab.sessionId, tab.url, tab.name, tab);
         const preferred = current.tabs[Math.min(Math.max(0, Math.floor(Number(saved.active) || 0)), current.tabs.length - 1)];
-        // Metadata validates all saved tabs in one batch; inactive renderers
-        // remain lazy. Transient failures retain the tab for a later retry.
+        // Metadata validates all saved makes in one batch; inactive renderers
+        // remain lazy. Transient failures retain the make for a later retry.
         let removed = 0;
         await Promise.all(current.tabs.slice().map(async tab => {
           try {
-            if (DESIGN_URL.test(tab.url)) await api(`/api/designs/${tab.url.match(DESIGN_URL)[1]}`);
+            if (isDesign(tab)) await api(`/api/designs/${tab.url.match(DESIGN_URL)[1]}`);
             else await api(`/api/chat/artifacts?${new URLSearchParams({ session_id: tab.sessionId, url: tab.url })}`);
             if (current.tabs.includes(tab)) tab.foreignReview.resume();
           }
@@ -301,37 +314,83 @@ export function showArtifactPane(opener) {
   const current = viewer || createViewer(host, null, opener);
   attachViewer(current, host);
   // The list opens once the pane has settled: the chat column narrows while it slides in, and any scroll that causes would close the menu.
-  if (!current.tabs.length) setTimeout(() => { if (viewer === current && current.layout && !current.tabs.length) openArtifactMenu(current.plus); }, motionMs('--rd-dur-push', 280) + 80);
-  else { ensureRendered(current.active); current.panel.focus({ preventScroll: true }); }
+  if (!current.tabs.length) setTimeout(() => { if (viewer === current && current.layout && !current.tabs.length) openMakesPicker(current.controls.picker); }, motionMs('--rd-dur-push', 280) + 80);
+  else { remountDesign(current.active); ensureRendered(current.active); current.panel.focus({ preventScroll: true }); }
 }
 
-async function openArtifactMenu(anchor) {
-  const menu = openOptionMenu(anchor, [{ heading: 'Loading files…' }], () => {});
-  const search = el('input', { type: 'search', class: 'documents-menu-search', placeholder: 'Find a file…', 'aria-label': 'Find a file' });
+// The make picker: this chat's makes (designs and files), newest first, then the files open from other chats, then every other
+// chat's files. A make that is open shows a close button; the rest open when picked. The 20-make cap holds, as 20 tabs did.
+async function openMakesPicker(anchor) {
+  const current = viewer;
+  if (!current) return;
+  const menu = openOptionMenu(anchor, [{ heading: 'Loading…' }], () => {});
+  anchor.setAttribute('aria-expanded', 'true');
+  const gone = new MutationObserver(() => { if (!menu.isConnected) { anchor.setAttribute('aria-expanded', 'false'); gone.disconnect(); } });
+  gone.observe(document.body, { childList: true });
+  const search = el('input', { type: 'search', class: 'documents-menu-search', placeholder: 'Find a make or file…', 'aria-label': 'Find a make or file' });
   search.classList.add('rd-menu-search');
-  menu.prepend(search); menu.classList.add('artifact-open-menu', 'rd-menu'); menu.setAttribute('aria-label', 'Open a document');
+  // A dialog holding a search box and a list of options (a listbox may hold only options), with the Delete key said out loud.
+  menu.setAttribute('role', 'dialog'); menu.id = 'makes-picker-menu'; anchor.setAttribute('aria-controls', menu.id);
+  menu.prepend(search); menu.classList.add('artifact-open-menu', 'makes-picker-menu', 'rd-menu'); menu.setAttribute('aria-label', 'Makes and files');
   const width = Math.min(360, window.innerWidth - 24);
   menu.style.left = `${Math.max(12, Math.min(anchor.getBoundingClientRect().left, window.innerWidth - width - 12))}px`;
   search.focus();
-  const rows = el('div'); menu.append(rows);
+  const rows = el('div', { role: 'listbox', 'aria-label': 'Makes and files' }); menu.append(rows);
+  menu.append(el('p', { class: 'rd-menu-empty makes-picker-hint', text: 'Delete closes the make you are on.' }));
   const origin = context.sessionId;
-  const results = await Promise.allSettled([origin ? api(`/api/chat/files?session_id=${encodeURIComponent(origin)}`) : Promise.resolve([]), api('/api/chat/files/library')]);
+  const enc = encodeURIComponent;
+  const results = await Promise.allSettled([origin ? api(`/api/chat/files?session_id=${enc(origin)}`) : Promise.resolve([]),
+    api('/api/chat/files/library'), origin ? api(`/api/designs?chat=${enc(origin)}`) : Promise.resolve([]),
+    origin ? api(`/api/sessions/${enc(origin)}`) : Promise.resolve(null)]);
   if (!menu.isConnected) return;
   menu.querySelector('.custom-select-heading')?.remove();
-  const local = results[0].status === 'fulfilled' ? results[0].value : [];
-  const groups = results[1].status === 'fulfilled' ? results[1].value : [];
+  const value = index => results[index].status === 'fulfilled' ? results[index].value : [];
+  const local = value(0), groups = value(1), designs = Array.isArray(value(2)) ? value(2) : [];
+  // A generated file's own time is its chat's last update, so "newest" is when the reply that linked it was written.
+  const linkedAt = new Map();
+  for (const message of value(3)?.messages || []) {
+    if (message.role !== 'assistant') continue;
+    for (const url of [...(message.artifact_urls || []), ...[...(message.content || '').matchAll(/!?\[[^\]]*\]\(<?(\/generated-(?:images|files)\/[^\s)>]+)>?\)/g)].map(match => match[1])]) {
+      if (!linkedAt.has(url)) linkedAt.set(url, message.ts || 0);
+    }
+  }
+  const badgeOf = name => (name.includes('.') ? name.split('.').pop() : 'file').slice(0, 5).toUpperCase();
   const paint = () => {
     rows.replaceChildren();
     const query = search.value.toLowerCase().trim();
-    for (const group of [{ session_id: origin, title: 'This chat', files: local }, ...groups.filter(group => group.session_id !== origin)]) {
-      const files = group.files.filter(file => file.exists && `${file.name} ${group.title}`.toLowerCase().includes(query));
-      if (!files.length) continue;
-      rows.append(el('div', { class: 'custom-select-heading', text: group.title }));
-      for (const file of files) rows.append(el('button', { type: 'button', role: 'option', class: 'custom-select-item', text: file.name, onclick: () => {
-        closeOptionMenu(); openArtifact(group.session_id, file.url, file.name, anchor);
-      } }));
+    const find = (sessionId, url) => current.tabs.findIndex(tab => tab.url === url && (tab.sessionId === sessionId || DESIGN_URL.test(url)));
+    const rowFor = (entry, index = find(entry.sessionId, entry.url)) => {
+      const tab = current.tabs[index];
+      return makesPickerRow({ name: entry.name, badge: entry.badge, hint: entry.hint, active: !!tab && tab === current.active, open: !!tab, index,
+        onPick: () => { closeOptionMenu(); anchor.focus({ preventScroll: true, focusVisible: false }); openArtifact(entry.sessionId, entry.url, entry.name, anchor); },
+        onClose: () => {
+          if (tab && current.tabs.includes(tab)) closeTab(current, tab);
+          if (viewer !== current) { closeOptionMenu(); return; }
+          paint(); search.focus({ preventScroll: true });
+        } });
+    };
+    // This chat's makes: designs and files, newest first. Anything open for this chat that the lists do not know is added.
+    const mine = [];
+    designs.forEach((design, seq) => mine.push({ sessionId: origin, url: `/designs/${design.id}`, name: design.title || 'Design', badge: 'Design',
+      hint: `${typeof design.boards === 'number' ? design.boards : Object.keys(design.boards || {}).length} boards`, time: design.updated || design.created || 0, seq }));
+    local.filter(file => file.exists).forEach((file, seq) => mine.push({ sessionId: origin, url: file.url, name: file.name, badge: badgeOf(file.name), hint: '', time: linkedAt.get(file.url) ?? file.created_at ?? 0, seq: 1000 + seq }));
+    for (const tab of current.tabs) if (tab.sessionId === origin && !mine.some(entry => entry.url === tab.url)) {
+      mine.push({ sessionId: origin, url: tab.url, name: tab.name, badge: tab.badge.textContent, hint: '', time: tab.openedAt, seq: 5000 });
     }
-    if (!rows.children.length) rows.append(el('div', { class: 'meta', text: results.every(result => result.status === 'rejected') ? 'Could not load files. Try again.' : 'No files match this search.' }));
+    mine.sort((a, b) => b.time - a.time || b.seq - a.seq);
+    const show = list => list.filter(entry => `${entry.name} ${entry.hint} ${entry.group || ''}`.toLowerCase().includes(query));
+    const here = show(mine);
+    if (here.length) { rows.append(el('div', { class: 'custom-select-heading', role: 'presentation', text: 'This chat' })); here.forEach(entry => rows.append(rowFor(entry))); }
+    const elsewhere = show(current.tabs.filter(tab => tab.sessionId !== origin).map(tab => ({ sessionId: tab.sessionId, url: tab.url, name: tab.name, badge: tab.badge.textContent, hint: `from ${titleFor(tab.sessionId)}`, group: titleFor(tab.sessionId) })));
+    if (elsewhere.length) { rows.append(el('div', { class: 'custom-select-heading', role: 'presentation', text: 'Open from other chats' })); elsewhere.forEach(entry => rows.append(rowFor(entry))); }
+    for (const group of groups.filter(group => group.session_id !== origin)) {
+      const files = show(group.files.filter(file => file.exists && find(group.session_id, file.url) < 0)
+        .map(file => ({ sessionId: group.session_id, url: file.url, name: file.name, badge: badgeOf(file.name), hint: '', group: group.title })));
+      if (!files.length) continue;
+      rows.append(el('div', { class: 'custom-select-heading', role: 'presentation', text: group.title }));
+      files.forEach(entry => rows.append(rowFor(entry, -1)));
+    }
+    if (!rows.children.length) rows.append(el('div', { class: 'meta', role: 'presentation', text: results.every(result => result.status === 'rejected') ? 'Could not load files. Try again.' : 'Nothing matches this search.' }));
   };
   search.addEventListener('input', paint); paint();
 }
@@ -340,34 +399,44 @@ export function closeArtifact() {
   if (!viewer) return;
   const current = viewer;
   viewer = null;
+  current.fullscreen?.leave();
   for (const tab of current.tabs) { tab.foreignReview.dispose(); tab.review?.dispose(); tab.controller.abort(); }
   current.layout?.dispose(); current.panel.remove();
-  current.disposePhoneChrome?.();
   current.messageObserver?.disconnect();
   cancelAnimationFrame(current.versionFrame);
   document.removeEventListener('keydown', current.onKey);
   if (current.opener?.isConnected) current.opener.focus({ preventScroll: true });
-  savePane();
+  savePane(); changedMakes();
 }
 
 function activateTab(current, active, focus = false) {
   current.active = active;
   for (const tab of current.tabs) {
     const selected = tab === active;
-    tab.button.setAttribute('aria-selected', String(selected));
-    tab.button.tabIndex = selected ? 0 : -1;
-    tab.row.classList.toggle('active', selected);
     tab.container.hidden = !selected;
     tab.container.inert = !selected;
   }
-  current.panel.setAttribute('aria-label', `File preview: ${active.name}`);
-  active.header.append(current.controls);
-  current.syncPhoneChrome?.();
+  current.panel.setAttribute('aria-label', `Makes: ${active.name}`);
+  active.header.append(current.controls.root);
   restoreScroll(active);
-  if (current.layout) ensureRendered(active);
-  if (focus) active.button.focus({ preventScroll: true });
-  active.row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (current.layout) { remountDesign(active); ensureRendered(active); }
+  syncControls(current);
+  if (focus) current.controls.picker.focus({ preventScroll: true });
   savePane();
+}
+
+// The shared header shows what the make that is showing can do: Preview/Code, a version stepper, Copy, Download or Export.
+function syncControls(current) {
+  const tab = current.active;
+  const controls = current.controls;
+  controls.setCount(current.tabs.length);
+  current.panel.dataset.count = String(current.tabs.length);
+  if (!tab) return;
+  const design = isDesign(tab);
+  controls.setView(design ? (tab.design ? (tab.code ? 'code' : 'preview') : null) : tab.content.views?.mode || null);
+  controls.setVersion(design ? designVersion(tab) : fileVersion(tab));
+  controls.setCopy(design ? !!tab.design : !!tab.content.copyText);
+  controls.setDownload(design ? (tab.design ? 'export' : null) : tab.download || null);
 }
 
 // Synchronous, right as the tab becomes visible: restoring a frame later
@@ -379,16 +448,33 @@ function restoreScroll(tab) {
 }
 
 function ensureRendered(tab) {
-  if (!tab.ready) tab.ready = DESIGN_URL.test(tab.url) ? renderDesignTab(tab) : renderArtifact(tab);
+  if (!tab.ready) tab.ready = isDesign(tab) ? renderDesignTab(tab) : renderFile(tab);
   return tab.ready;
 }
 
-// A design in the Documents pane: the canvas, compact. Selections become chips
-// in this chat's composer when the design belongs to this chat; otherwise they
-// go to the tab's own composer, which sends to the design's linked chat.
+// Library moves the shared canvas into its own page when it opens the same design, and hands it back parked with its callbacks cleared.
+// Whenever the make shows again, the pane takes the canvas back and restores its callbacks (mountSharedDesignCanvas does both).
+function remountDesign(tab) {
+  if (!tab?.design || !tab.canvasOptions || tab.design.root.parentElement === tab.content) return;
+  tab.design = mountSharedDesignCanvas(tab.content, tab.canvasOptions);
+  tab.content.viewerRoot = tab.design.root;
+  designChanged(tab);
+}
+
+// A file: its own renderer, with the pane's header owning Preview/Code, Copy and Download.
+function renderFile(tab) {
+  return renderArtifact(tab, { download: false, hostViews: true, onMeta: (meta, href) => {
+    tab.badge.textContent = (meta.extension || badgeFor(tab.name, tab.url)).slice(0, 5).toUpperCase();
+    tab.download = { href, filename: meta.filename };
+    if (viewer?.active === tab) syncControls(viewer);
+  } });
+}
+
+// A design: the shared canvas (one live canvas across Chat and Library, parked when another make shows), with its model menu above it.
+// Selections become chips in this chat's composer when the design belongs to this chat; otherwise they go to the make's own composer,
+// which sends to the design's linked chat.
 async function renderDesignTab(tab) {
-  const [{ mountDesignCanvas }, { mountDesignComposer }, { reviewComposer }] = await Promise.all([
-    import('./designCanvas.js'), import('./designComposer.js'), import('./artifactReview.js')]);
+  const [{ mountDesignComposer }, { reviewComposer }] = await Promise.all([import('./designComposer.js'), import('./artifactReview.js')]);
   tab.content.replaceChildren();
   tab.content.classList.add('design-pane-content');
   const designId = tab.url.match(DESIGN_URL)[1];
@@ -399,12 +485,22 @@ async function renderDesignTab(tab) {
     if (main) { if (item) main.add(item, previous); return; }
     local.setSelection(item, previous);
   };
-  const canvas = mountDesignCanvas(tab.content, {
-    designId, compact: true,
+  const modelHost = el('div', { class: 'design-model-host' });
+  tab.container.insertBefore(modelHost, tab.content);
+  tab.modelPicker = mountDesignModelPicker(modelHost, { getSession: () => ({ id: tab.sessionId, title: titleFor(tab.sessionId) }) });
+  // The canvas is shared with Library, which takes it when it opens the same design: keep the options to take it back (remountDesign).
+  const canvasOptions = tab.canvasOptions = {
+    designId,
     onSelection: toComposer,
     onComments: items => { const main = ownChat(); if (main) items.forEach(item => main.add(item)); else local.addComments(items); },
-    onLoaded: data => { tab.detail.textContent = `Design · ${Object.keys(data.boards).length} boards · v${data.version}`; },
-  });
+    onLoaded: data => {
+      tab.detail.textContent = `Design · ${Object.keys(data.boards || {}).length} boards · v${data.version}`;
+      tab.title.textContent = data.title; tab.name = data.title;
+      if (viewer?.active === tab) viewer.panel.setAttribute('aria-label', `Makes: ${tab.name}`);
+    },
+    onState: () => designChanged(tab),
+  };
+  const canvas = mountSharedDesignCanvas(tab.content, canvasOptions);
   local = mountDesignComposer(tab.content, {
     getSession: () => ({ id: tab.sessionId, title: titleFor(tab.sessionId) }),
     onOpenChat: () => goToChat(tab.sessionId),
@@ -412,42 +508,141 @@ async function renderDesignTab(tab) {
   local.root.classList.add('design-pane-composer');
   // Beside its own chat, the chat's composer takes the chips; elsewhere this one does.
   tab.designComposer = local; local.root.hidden = context.sessionId === tab.sessionId;
-  tab.actions.append(el('button', { type: 'button', class: 'btn quiet', text: 'Open in Library', onclick: () =>
-    document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'library', section: 'designs', designId } })) }));
+  modelHost.append(el('button', { type: 'button', class: 'btn quiet makes-open-library', text: 'Open in Library', style: 'margin-left:auto',
+    onclick: () => document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'library', section: 'designs', designId } })) }));
   tab.content.viewerRoot = canvas.root;
   tab.design = canvas;
-  const dispose = () => { canvas.dispose(); local.dispose(); };
+  tab.modelPicker.update();
+  const dispose = () => { tab.design?.dispose(); tab.canvasOptions = null; local.dispose(); tab.modelPicker?.dispose(); modelHost.remove(); tab.codeHost?.remove(); tab.design = null; tab.designComposer = null; tab.modelPicker = null; };
   tab.controller.signal.addEventListener('abort', dispose, { once: true });
   await canvas.ready;
+  designChanged(tab);
   return canvas.root;
 }
 
-export async function openDesignTab(sessionId, designId, opener, options = {}) {
-  const host = document.querySelector('.chat-layout');
-  if (host && (desktopPanes(host) || mobileOn())) {
-    // Mount the design beside the placeholder first and drop the placeholder after, so the shared root never
-    // empties: tearing it down would reflow the chat at full width and the browser's scroll anchoring would
-    // move the reader before the width observer could restore their place.
-    const opening = openChatDesign(sessionId, designId);
-    if (viewer?.empty.dataset.designPending) hideArtifact();
-    return opening;
+// The canvas reported a change (it loaded, a board was picked, a version is being previewed): refresh what the header shows.
+function designChanged(tab) {
+  if (!tab.design) return;
+  const version = tab.design.design?.version;
+  if (version && tab.versionsFor !== version) { tab.versionsFor = version; refreshDesignVersions(tab); }
+  if (tab.code) refreshDesignCode(tab);
+  if (viewer?.active === tab) syncControls(viewer);
+}
+async function refreshDesignVersions(tab) {
+  const designId = tab.url.match(DESIGN_URL)[1];
+  const list = await api(`/api/designs/${designId}/versions`).catch(() => null);
+  if (!Array.isArray(list) || !viewer?.tabs.includes(tab)) return;
+  tab.designVersions = list.map(entry => entry.n).filter(Number.isFinite).sort((a, b) => a - b);
+  if (viewer.active === tab) syncControls(viewer);
+}
+function designVersion(tab) {
+  const list = tab.designVersions || [];
+  if (!tab.design || list.length < 2) return null;
+  const latest = list.at(-1);
+  const now = tab.design.previewState() ?? latest;
+  const at = list.indexOf(now);
+  // A version on show that is not in the list (pruned, or the list is a moment behind) still steps to its nearest neighbours.
+  return { label: `v${now} of ${latest}`, canPrev: at > 0 || (at < 0 && list.some(n => n < now)), canNext: at >= 0 ? at < list.length - 1 : list.some(n => n > now) };
+}
+async function stepDesign(tab, delta) {
+  const list = tab.designVersions || [];
+  const latest = list.at(-1);
+  const now = tab.design.previewState() ?? latest;
+  const at = list.indexOf(now);
+  const target = at >= 0 ? list[at + delta] : delta < 0 ? [...list].reverse().find(n => n < now) : list.find(n => n > now);
+  if (target === undefined) return;
+  if (target === latest) tab.design.endPreview(); else await tab.design.previewVersion(target);
+  fadeIn(tab.content);
+  designChanged(tab);
+}
+
+// Code for a design shows the HTML of the board that is picked (the first one when none is), at the version on show.
+async function setDesignCode(tab, on) {
+  if (!tab.design || !!tab.code === on) return;
+  tab.code = on;
+  if (on && !tab.codeHost) {
+    tab.codeHost = el('div', { class: 'artifact-preview makes-design-code', role: 'region', 'aria-label': 'Board source', tabindex: '0' });
+    tab.content.append(tab.codeHost);
   }
+  if (tab.codeHost) tab.codeHost.hidden = !on;
+  tab.design.root.inert = on;
+  tab.content.classList.toggle('is-code', on);
+  if (on) { loadingSkeleton(tab.codeHost); await refreshDesignCode(tab); fadeIn(tab.codeHost); }
+  if (viewer?.active === tab) syncControls(viewer);
+}
+async function designHtml(tab) {
+  const designId = tab.url.match(DESIGN_URL)[1];
+  const slug = tab.design?.board();
+  if (!slug) return null;
+  const version = tab.design.previewState();
+  const data = await api(`/api/designs/${designId}/boards/${encodeURIComponent(slug)}/html${version ? `?v=${version}` : ''}`, { signal: tab.controller.signal });
+  return { slug, html: typeof data?.html === 'string' ? data.html : '' };
+}
+async function refreshDesignCode(tab) {
+  if (!tab.code || !tab.codeHost) return;
+  const ticket = tab.codeTicket = (tab.codeTicket || 0) + 1;
+  try {
+    const result = await designHtml(tab);
+    if (ticket !== tab.codeTicket || !tab.code) return;
+    if (!result) { const note = el('p', { class: 'office-note', text: 'This design has no boards yet.' }); tab.codeHost.replaceChildren(note); return; }
+    renderSource(tab.codeHost, result.html, 'html');
+    tab.codeHost.dataset.board = result.slug;
+  } catch (error) {
+    if (ticket === tab.codeTicket && error.name !== 'AbortError') tab.codeHost.replaceChildren(el('p', { class: 'office-note', text: 'The board source could not be loaded.' }));
+  }
+}
+
+// Preview / Code, for whichever make is showing.
+async function setView(current, tab, mode) {
+  if (isDesign(tab)) await setDesignCode(tab, mode === 'code');
+  else if (tab.content.views?.can[mode]) { tab.content.views.set(mode); fadeIn(tab.content); }
+  if (current.active === tab) syncControls(current);
+}
+
+async function copyMake(tab) {
+  try {
+    if (isDesign(tab)) { const result = await designHtml(tab); if (result) copyText(result.html); return; }
+    const text = await tab.content.copyText?.();
+    if (typeof text === 'string') copyText(text);
+  } catch { toast('Could not copy this make.', 'error'); }
+}
+
+function fileVersion(tab) {
+  const versions = tab.versions || [];
+  if (versions.length < 2) return null;
+  const at = Math.max(0, versions.indexOf(tab.url));
+  return { label: `v${at + 1} of ${versions.length}`, canPrev: at > 0, canNext: at < versions.length - 1 };
+}
+async function stepVersion(current, tab, delta) {
+  if (isDesign(tab)) { await stepDesign(tab, delta); return; }
+  const versions = tab.versions || [];
+  const target = versions[Math.max(0, versions.indexOf(tab.url)) + delta];
+  if (target) await switchArtifactVersion(current, tab, target);
+}
+
+export async function openDesignTab(sessionId, designId, opener, options = {}) {
   let title = 'Design';
   try { title = (await api(`/api/designs/${designId}`)).title || title; } catch { toast('That design is no longer available.', 'error'); return; }
+  // A design the model is making replaces the "starting the design" placeholder rather than sitting beside it.
+  const placeholder = viewer?.empty.dataset.designPending;
   await openArtifact(sessionId, `/designs/${designId}`, title, opener, options);
+  if (placeholder && viewer?.empty.dataset.designPending === placeholder) {
+    delete viewer.empty.dataset.designPending;
+    viewer.empty.querySelector('h2').textContent = 'Makes'; viewer.empty.querySelector('p').textContent = EMPTY_TEXT;
+  }
 }
 
 // The pane opens with the design as soon as it exists (designAutoOpen.js).
 const PENDING_TEXT = 'Starting the design. Its boards appear here as the model makes them.';
 installDesignAutoOpen({
   currentSession: () => document.querySelector('.chat-layout') ? context.sessionId : null,
-  isOpen: (sessionId, designId) => designPaneOpen(sessionId, designId) || !!viewer?.tabs.some(tab => tab.url === `/designs/${designId}`),
+  isOpen: (sessionId, designId) => !!viewer?.tabs.some(tab => tab.url === `/designs/${designId}`),
   openDesign: (sessionId, designId) => openDesignTab(sessionId, designId, null, { quiet: true }).catch(() => {}),
   showPlaceholder(sessionId) {
     const host = document.querySelector('.chat-layout');
     if (!host || viewer?.tabs.length) return;
-    const current = viewer || createViewer(host, sessionId, null);
-    attachViewer(current, host);
+    const current = viewer || createViewer(host, sessionId, null, { design: true });
+    attachViewer(current, host, { design: true });
     current.empty.dataset.designPending = sessionId;
     current.empty.querySelector('h2').textContent = 'Design';
     current.empty.querySelector('p').textContent = PENDING_TEXT;
@@ -455,8 +650,8 @@ installDesignAutoOpen({
   clearPlaceholder(sessionId) {
     if (viewer?.empty.dataset.designPending !== sessionId) return;
     delete viewer.empty.dataset.designPending;
-    viewer.empty.querySelector('h2').textContent = 'Documents';
-    viewer.empty.querySelector('p').textContent = 'Use + to open a document.';
+    viewer.empty.querySelector('h2').textContent = 'Makes';
+    viewer.empty.querySelector('p').textContent = EMPTY_TEXT;
     if (!viewer.tabs.length) hideArtifact();
   },
 });
@@ -464,62 +659,61 @@ installDesignAutoOpen({
 function closeTab(current, tab) {
   const index = current.tabs.indexOf(tab);
   if (index < 0) return;
-  const hadFocus = tab.row.contains(document.activeElement) || tab.container.contains(document.activeElement);
-  tab.foreignReview.dispose(); tab.review?.dispose(); tab.controller.abort(); tab.container.remove(); tab.row.remove();
+  const hadFocus = tab.container.contains(document.activeElement);
+  tab.foreignReview.dispose(); tab.review?.dispose(); tab.controller.abort();
+  // The controls live in the make's header: take them out before it goes, or they go with it.
+  if (current.active === tab) current.empty.querySelector('.artifact-header').append(current.controls.root);
+  tab.container.remove();
   current.tabs.splice(index, 1);
   if (!current.tabs.length) { current.active = null; closeArtifact(); return; }
   if (current.active === tab) activateTab(current, current.tabs[Math.min(index, current.tabs.length - 1)], hadFocus);
-  else if (hadFocus) current.active.button.focus({ preventScroll: true });
-  savePane();
+  else { syncControls(current); if (hadFocus) current.controls.picker.focus({ preventScroll: true }); }
+  savePane(); changedMakes();
 }
 
-function createViewer(host, sessionId, opener) {
+const EMPTY_TEXT = 'Use the picker to open a design or a file.';
+
+function createViewer(host, sessionId, opener, { parked = false, design = false } = {}) {
   const tabs = [];
-  const strip = el('div', { class: 'artifact-tabs', role: 'tablist', 'aria-label': 'Open artifacts' });
-  // The header's two round buttons are the popup family's (popupKit.js): expand and close.
-  const maximize = iconButton({ label: 'Maximize file preview', text: '\u26F6', className: 'artifact-maximize', pressed: false });
-  const close = iconButton({ label: 'Close file preview', icon: 'close', onclick: hideArtifact });
-  const panel = el('aside', { class: 'artifact-panel artifact-viewer', role: 'region', tabindex: '-1', 'aria-label': 'File preview' }, [
-    el('div', { class: 'artifact-pane-top' }, [strip]),
-  ]);
-  // Each tab has its own header, toolbar and preview body. The shared header
-  // controls sit next to its title when the tab is activated.
-  const controls = el('div', { class: 'artifact-header-controls' }, [maximize, close]);
-  const plus = el('button', { type: 'button', class: 'btn quiet artifact-tab-add', text: '+', 'aria-label': 'Open another document', onclick: () => openArtifactMenu(plus) });
-  strip.append(plus);
+  let current = null;
+  const controls = createMakesControls({
+    onPicker: anchor => (anchor.getAttribute('aria-expanded') === 'true' ? closeOptionMenu() : openMakesPicker(anchor)),
+    onView: mode => { if (current.active) setView(current, current.active, mode); },
+    onStep: delta => { if (current.active) stepVersion(current, current.active, delta); },
+    onCopy: () => { if (current.active) copyMake(current.active); },
+    onExport: anchor => current.active?.design?.openExport(anchor),
+    onMaximize: () => current.layout?.setMaximized(!current.layout.isMaximized()),
+    onFullscreen: () => current.fullscreen.toggle(),
+    onClose: () => hideArtifact(),
+  });
+  const panel = el('aside', { class: 'artifact-panel artifact-viewer makes-pane', role: 'region', tabindex: '-1', 'aria-label': 'Makes' });
   const empty = el('div', { class: 'artifact-empty' }, [
-    el('header', { class: 'artifact-header' }, [el('h2', { text: 'Documents' }), controls]),
-    el('p', { class: 'meta', text: 'Use + to open a document.' }),
+    el('header', { class: 'artifact-header makes-head' }, [el('div', { class: 'makes-title' }, [el('h2', { text: 'Makes' })]), controls.root]),
+    el('p', { class: 'meta', text: EMPTY_TEXT }),
   ]);
   panel.append(empty);
-  const current = { panel, strip, tabs, opener, controls, plus, empty, visible: true, maximized: false, transcripts: new Map(), completedEntries: new Map() };
-  // On phones the document title precedes its tabs, as on ChatDocument.
-  // Move the live strip so selection, keyboard navigation and downloads keep
-  // their existing controllers. Restore its desktop home on resize/Classic.
-  const stripHome = panel.firstElementChild;
-  const phone = matchMedia('(max-width: 768px)');
-  current.syncPhoneChrome = () => {
-    const on = phone.matches;
-    const active = current.active;
-    if (on && active) active.header.after(stripHome);
-    else if (stripHome.parentElement !== panel) panel.prepend(stripHome);
-  };
-  phone.addEventListener('change', current.syncPhoneChrome);
-  document.addEventListener('kairos:appearance', current.syncPhoneChrome);
-  current.disposePhoneChrome = () => {
-    phone.removeEventListener('change', current.syncPhoneChrome);
-    document.removeEventListener('kairos:appearance', current.syncPhoneChrome);
-  };
-  attachViewer(current, host);
-  maximize.onclick = () => current.layout.setMaximized(!current.layout.isMaximized());
+  current = { panel, tabs, opener, controls, empty, visible: true, wanted: true, maximized: false, transcripts: new Map(), completedEntries: new Map() };
+  current.fullscreen = fullscreenPane(panel, { onChange: on => {
+    controls.setFullscreen(on);
+    // Full screen is the whole window: a maximized pane steps aside while it lasts and comes back after.
+    if (on) { current.wasMaximized = !!current.layout?.isMaximized(); if (current.wasMaximized) current.layout.setMaximized(false); }
+    else if (current.wasMaximized && current.layout) { current.layout.setMaximized(true); current.wasMaximized = false; }
+    if (!on && (!document.activeElement || document.activeElement === document.body)) controls.fullscreen.focus({ preventScroll: true });
+  } });
+  if (parked) {
+    current.layout = null; current.visible = false; current.wanted = false;
+    panel.classList.remove('artifact-panel', 'artifact-viewer'); movePanel(parking(), panel);
+  } else attachViewer(current, host, { design });
   panel.addEventListener('pane-maximize', event => {
-    maximize.title = event.detail ? 'Restore chat and file preview' : 'Maximize file preview';
-    maximize.setAttribute('aria-label', event.detail ? 'Restore chat and file preview' : 'Maximize file preview');
-    maximize.setAttribute('aria-pressed', String(event.detail));
+    controls.setMaximized(!!event.detail, event.detail ? 'Restore chat and Makes' : 'Maximize Makes');
     if (current.layout) { current.maximized = event.detail; savePane(); }
   });
   current.onKey = event => {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
+    if (current.fullscreen.isOn()) { event.preventDefault(); current.fullscreen.leave(); return; }
+    // Escape inside a design (its canvas, its model menu, its composer) is that part's own: it leaves a mode, a menu or a field.
+    // The pane's Close button closes the pane, as it did for the Design pane.
+    if (event.target.closest?.('.design-canvas, .design-model-menu, .design-composer')) return;
     const focusedPane = event.target.closest?.('.chat-stacked-pane');
     if (focusedPane && focusedPane !== current.panel) return;
     if (!current.layout || !current.panel.isConnected) return;
@@ -550,17 +744,14 @@ function refreshArtifactVersions(current) {
     }
   }
   for (const tab of current.tabs) {
+    if (isDesign(tab)) continue;
     const source = tab.sessionId === context.sessionId && messages?.dataset.sessionId === tab.sessionId ? urls : current.transcripts.get(tab.sessionId) || [];
     const name = tab.url.startsWith('/chat-files/') ? tab.content.artifact?.filename || tab.name : originalArtifactName(tab.url);
     const versions = source.filter(url => originalArtifactName(url) === name);
     if (!versions.includes(tab.url)) versions.unshift(tab.url);
-    const changed = !tab.versions || tab.versions.length !== versions.length || tab.versions.some((url, index) => url !== versions[index]);
     tab.versions = versions;
-    tab.versionPicker.hidden = versions.length < 2;
-    if (changed) tab.versionPicker.replaceChildren(...versions.map((url, index) => el('option', { value: url, text: `v${index + 1}` })));
-    tab.versionPicker.value = tab.url;
-    tab.newer.hidden = versions.indexOf(tab.url) >= versions.length - 1;
   }
+  if (current.active) syncControls(current);
 }
 
 async function fetchOriginVersions(current, sessionId, force = false) {
@@ -589,33 +780,40 @@ async function switchArtifactVersion(current, tab, url) {
   if (existing) { activateTab(current, existing, true); refreshArtifactVersions(current); return; }
   tab.controller.abort(); tab.content._disposeRenderer?.();
   tab.controller = new AbortController(); tab.url = url; tab.content.viewerRoot = null;
-  tab.actions.replaceChildren(tab.newer);
+  tab.content.views = null; tab.content.copyText = null; tab.download = null;
+  tab.actions.replaceChildren();
   tab.container.dispatchEvent(new CustomEvent('artifact-version', { bubbles: true, detail: { url } }));
   refreshArtifactVersions(current);
-  tab.ready = renderArtifact(tab);
+  tab.ready = renderFile(tab);
   savePane();
   await tab.ready;
+  // The new version fades in on the shared fade token.
+  fadeIn(tab.content);
+  if (current.active === tab) syncControls(current);
 }
 
 export async function openArtifact(sessionId, url, name, opener, { background = false, quiet = false } = {}) {
   const host = document.querySelector('.chat-layout');
   if (!host) return;
-  const current = viewer || createViewer(host, sessionId, opener);
-  attachViewer(current, host);
+  const current = viewer || createViewer(host, sessionId, opener, { design: DESIGN_URL.test(url) });
+  attachViewer(current, host, { design: DESIGN_URL.test(url) });
   current.opener = opener || current.opener;
-  const existing = current.tabs.find(tab => tab.url === url && tab.sessionId === sessionId);
+  // A design is one live canvas, so it is one make whichever chat opened it.
+  const existing = current.tabs.find(tab => tab.url === url && (tab.sessionId === sessionId || DESIGN_URL.test(url)));
   if (existing) { if (!background) activateTab(current, existing, !quiet); await existing.ready; return; }
-  if (current.tabs.length >= 20) { toast('Keep at most 20 documents open. Close a tab to open another.'); return; }
+  if (current.tabs.length >= MAX_MAKES) { toast('Keep at most 20 makes open. Close one to open another.'); return; }
   const tab = addTab(current, sessionId, url, name);
   tab.foreignReview.resume();
   if (!background || !current.active) {
     activateTab(current, tab);
     // Opened for you (a design as it is made) keeps your focus where it is.
-    if (!quiet) current.controls.querySelector('[aria-label="Close file preview"]').focus({ preventScroll: true });
+    if (!quiet) current.controls.close.focus({ preventScroll: true });
   }
   savePane();
   await tab.ready;
 }
+
+const badgeFor = (name, url) => DESIGN_URL.test(url) ? 'Design' : (name.includes('.') ? name.split('.').pop() : 'file').slice(0, 5).toUpperCase();
 
 function addTab(current, sessionId, url, name, saved = {}) {
   const comments = (Array.isArray(saved.comments) ? saved.comments : []).slice(0, 10).filter(item =>
@@ -630,27 +828,23 @@ function addTab(current, sessionId, url, name, saved = {}) {
   saved = { comments, note: typeof saved.note === 'string' ? saved.note.slice(0, 16000) : '', queued: false,
     status: interrupted ? 'Not sent: the app closed before these could send. Press Send.' : '' };
   if (GENERATED.test(url)) name = name.replace(/^[a-f0-9]{12}_/, '');
-  else if (DESIGN_URL.test(url) && !/^Design/.test(name)) name = `Design: ${name}`;
+  else if (DESIGN_URL.test(url)) name = name.replace(/^Design: /, '');
   const id = `artifact-tab-${++nextTabId}`;
   const controller = new AbortController();
-  const detail = el('span', { class: 'artifact-detail', text: 'Document preview' });
+  const detail = el('span', { class: 'artifact-detail', text: DESIGN_URL.test(url) ? 'Design' : 'Document preview' });
   const content = el('div', { class: 'artifact-preview', 'aria-live': 'polite' });
   loadingSkeleton(content);
-  // A hidden or parked tab loses its scroll offset (display: none), so keep
-  // the last one seen while visible and put it back when the tab shows again.
+  // A hidden or parked make loses its scroll offset (display: none), so keep
+  // the last one seen while visible and put it back when the make shows again.
   let scroll = 0;
   content.addEventListener('scroll', () => { if (content.offsetParent) scroll = content.scrollTop; }, { passive: true });
   const actions = el('div', { class: 'artifact-toolbar' });
   const origin = el('button', { type: 'button', class: 'btn quiet artifact-origin', text: `from ${titleFor(sessionId)}`, hidden: sessionId === context.sessionId, onclick: () => goToChat(sessionId) });
-  const header = el('header', { class: 'artifact-header' }, [el('div', {}, [el('h2', { text: name }), origin, detail])]);
-  const container = el('div', { class: 'artifact-tab-panel', id: `${id}-panel`, role: 'tabpanel', 'aria-labelledby': id }, [header, actions, content]);
-  const button = el('button', { type: 'button', class: 'artifact-tab-label', id, role: 'tab',
-    text: name, title: name, 'aria-controls': container.id });
-  const close = el('button', { type: 'button', class: 'artifact-tab-close', text: '×', 'aria-label': `Close ${name}` });
-  const row = el('div', { class: 'artifact-tab', role: 'presentation' }, [button, close]);
-  const versionPicker = el('select', { class: 'artifact-version-picker', 'aria-label': `Version of ${name}`, hidden: true });
-  const newer = el('button', { type: 'button', class: 'btn quiet', text: 'Newer version', hidden: true });
-  const tab = { sessionId, url, name, controller, container, content, actions, detail, header, button, row, versionPicker, newer, origin, scrollOffset: () => scroll };
+  const title = el('h2', { text: name });
+  const badge = el('span', { class: 'makes-badge', text: badgeFor(name, url) });
+  const header = el('header', { class: 'artifact-header makes-head' }, [el('div', { class: 'makes-title' }, [el('div', { class: 'makes-title-line' }, [title, badge]), origin, detail])]);
+  const container = el('div', { class: 'artifact-tab-panel', id: `${id}-panel`, role: 'region', 'aria-label': name }, [header, actions, content]);
+  const tab = { sessionId, url, name, controller, container, content, actions, detail, header, title, badge, origin, openedAt: Date.now() / 1000, scrollOffset: () => scroll };
   tab.onError = error => {
     if (!/^(400|404):/.test(error.message) || !current.tabs.includes(tab)) return;
     closeTab(current, tab);
@@ -670,28 +864,16 @@ function addTab(current, sessionId, url, name, saved = {}) {
     },
   }, saved);
   tab.review = DESIGN_URL.test(url) ? null : mountArtifactReview(tab);
-  row.insertBefore(versionPicker, close); actions.append(newer);
-  versionPicker.onchange = () => switchArtifactVersion(current, tab, versionPicker.value);
-  newer.onclick = () => switchArtifactVersion(current, tab, tab.versions.at(-1));
-  button.onclick = () => activateTab(current, tab);
-  close.onclick = () => closeTab(current, tab);
-  row.addEventListener('mousedown', event => { if (event.button === 1) event.preventDefault(); });
-  row.addEventListener('auxclick', event => {
-    if (event.button === 1) { event.preventDefault(); closeTab(current, tab); }
-  });
-  button.addEventListener('keydown', event => {
-    if (event.key === 'Delete') { event.preventDefault(); close.click(); return; }
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const index = current.tabs.indexOf(tab), count = current.tabs.length;
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + count) % count;
-    activateTab(current, current.tabs[next], true);
-  });
-  current.tabs.push(tab); current.strip.insertBefore(row, current.plus); current.panel.append(container);
+  // The renderer says when its views (Preview/Code) or Copy change; the header follows.
+  container.addEventListener('artifact-views', () => { if (current.active === tab) syncControls(current); });
+  container.addEventListener('artifact-root', () => { if (current.active === tab) syncControls(current); });
+  current.tabs.push(tab); current.panel.append(container);
+  current.panel.dataset.count = String(current.tabs.length);  // before makes-changed: the toolbar reads it
   current.empty.hidden = true;
   container.hidden = true; container.inert = true;
   refreshArtifactVersions(current);
   if (!current.transcripts.has(sessionId)) fetchOriginVersions(current, sessionId);
+  changedMakes();
   return tab;
 }
 

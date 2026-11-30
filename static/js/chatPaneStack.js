@@ -50,8 +50,8 @@ export function mountStackedPane(host, panel, close, options, mount) {
       if (window.innerWidth > 1100) return;
       stack.expanded = null;
       // Existing documents/computer become their usual overlay at narrow
-      // widths. New Design/task openings use the phone's original UI.
-      for (const e of [...entries]) if (['design', 'background'].includes(e.kind)) e.close();
+      // widths. New Design/task openings use the phone's original UI. (The Makes pane asks to stay: keepNarrow.)
+      for (const e of [...entries]) if (['design', 'background'].includes(e.kind) && !e.keepNarrow) e.close();
       if (entries.length) paintStack(stack);
     };
     window.addEventListener('resize', stack.breakpoint);
@@ -72,7 +72,7 @@ export function mountStackedPane(host, panel, close, options, mount) {
   panel.dataset.paneKind = kind;
   panel.dataset.size ||= panel.classList.contains('chat-files-panel') ? 'md' : PANE_SIZE[kind] || 'lg';
   panel.classList.add('chat-stacked-pane', 'rd-panel');
-  const entry = { panel, close, kind, onDrag: options.onDrag };
+  const entry = { panel, close, kind, onDrag: options.onDrag, keepNarrow: !!options.keepNarrow };
   stack.entries.push(entry); stack.state.show(kind); move(stack.root, panel);
   const paint = () => paintStack(stack);
   const layout = entry.layout = {

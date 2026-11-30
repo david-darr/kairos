@@ -428,6 +428,18 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['design canvas'], errors }, null, 2));
       console.log('PASS: design canvas.'); console.log('Screenshots: ' + output); return;
     }
+    if (process.argv.includes('--makes-only')) {  // The Makes pane alone: one pane for a chat's designs and files (artifact-pane-checks.cjs makes, design-canvas-checks.cjs makes).
+      await require('./artifact-pane-checks.cjs').makes({ js, win, waitFor, capture, base, delay, navigate, errors });
+      await designChecks.makes({ js, waitFor, delay, navigate, win, capture, base, errors, overflow });
+      assert.deepEqual(errors, [], 'Makes pane renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['makes pane'], errors }, null, 2));
+      console.log('PASS: makes pane (one pane, picker, Preview/Code, stepper, full screen, restore; Night and Parchment, desktop and 1100px).'); console.log('Screenshots: ' + output); return;
+    }
+    if (process.argv.includes('--makes-shots')) {  // Pictures of the Makes pane for the report (the same script runs on the build before it, with MAKES_PHASE=before).
+      await designChecks.makesShots({ js, waitFor, delay, navigate, win, capture, base, phase: process.env.MAKES_PHASE || 'after' });
+      assert.deepEqual(errors, [], 'Makes pictures renderer errors');
+      console.log('Screenshots: ' + output); return;
+    }
     if (process.argv.includes('--browse-only')) {  // Browse mode's screen alone (browse-ui-checks.cjs, Kairos Browser Phase 1).
       const count = await require('./browse-ui-checks.cjs')({ js, base, output, fs });
       assert.deepEqual(errors, [], 'Browse check renderer errors');
@@ -800,6 +812,7 @@ app.whenReady().then(async () => {
     await require('./appearance-migration-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate });
     await mascotOff();  // appearance checks reset Appearance to its defaults
     await require('./artifact-pane-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate });
+    await require('./artifact-pane-checks.cjs').makes({ js, win, waitFor, capture, base, delay, navigate, errors });
     await require('./artifact-viewer-checks.cjs')({ js, win, waitFor, capture, delay, navigate });
     await require('./artifact-review-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes });
     await require('./artifact-continuity-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate, writes, demoState, reads,
@@ -3042,6 +3055,8 @@ app.whenReady().then(async () => {
     // Every bot surface on a phone: no sideways scroll, 44px targets.
     await designChecks.run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, overflow, liveRuns, liveFinish, writes });
     console.log('PASS: design canvas.');
+    await designChecks.makes({ js, waitFor, delay, navigate, win, capture, base, errors, overflow });
+    console.log('PASS: makes pane.');
     const agentLayout = await require('./agents-layout-checks.cjs')({ js, waitFor, delay, navigate, win, capture, writes, demoState, base, inbox:calendarFixtures.agentInbox });
     await require('./mobile-shell-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes, overflow, demoState });
     console.log('PASS: phone shell.');

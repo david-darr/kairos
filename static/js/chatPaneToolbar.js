@@ -1,27 +1,27 @@
 import { api, el } from './api.js';
 import { paneIsOpen, closePaneKind } from './chatPaneStack.js';
-import { openDesignTab, showArtifactPane } from './chatContent.js';
-import { closeChatDesign, closeForeignChatDesign } from './chatDesignPane.js';
+import { showArtifactPane } from './chatContent.js';
 import { ICONS } from './icons.js';
 import { openBrowser, closeBrowser, isBrowserOpen } from './browserPane.js';
 
 const ICON_GLOBE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
 
 export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTasks, getComputer, openComputer, menu }) {
-  let session = null, design = null, disposed = false, revision = 0;
+  let session = null, designs = 0, disposed = false, revision = 0;
   const toolbar = el('div', { class: 'chat-pane-toolbar', role: 'group', 'aria-label': 'Side panes' });
   const buttons = {};
-  // The browser pane is the side browser (browserPane.js), tracked there.
-  const isOpen = kind => kind === 'browser' ? isBrowserOpen() : paneIsOpen(host, kind);
+  // The browser pane is the side browser (browserPane.js), tracked there. Makes (designs and files in one pane) is the stack's 'documents' pane.
+  // The Makes pane is the stack's 'documents' pane, or its 'design' pane while it holds a design (that one stacks beside Browser and Computer).
+  const kindsOf = kind => kind === 'makes' ? ['documents', 'design'] : [kind];
+  const isOpen = kind => kind === 'browser' ? isBrowserOpen() : kindsOf(kind).some(k => paneIsOpen(host, k));
   const toggle = (kind, open) => {
     if (kind === 'browser') { if (isBrowserOpen()) closeBrowser(); else open(); }
-    else if (paneIsOpen(host, kind)) closePaneKind(host, kind); else open();
+    else if (isOpen(kind)) kindsOf(kind).forEach(k => closePaneKind(host, k)); else open();
     paint();
   };
   for (const [kind, label, icon, open] of [
-    ['design', 'Design', ICONS.design, () => { if (design) openDesignTab(getSessionId(), design.id); }],
+    ['makes', 'Makes', ICONS.library, () => showArtifactPane(buttons.makes)],
     ['background', 'Background tasks', ICONS.tasks, () => backgroundTasks.toggle()],
-    ['documents', 'Documents', ICONS.library, () => showArtifactPane(buttons.documents)],
     ['browser', 'Browser', ICON_GLOBE, () => openBrowser('')],
     ['computer', 'Computer', ICONS.computer, openComputer],
   ]) {
@@ -38,33 +38,44 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
   header.insertBefore(toolbar, header.querySelector('.chat-phone-tools')); header.insertBefore(newWindow, header.querySelector('.chat-phone-tools'));
   function paint() {
     const bg = backgroundTasks.getState();
-    buttons.design.hidden = !design; buttons.background.hidden = !bg.available; buttons.computer.hidden = !getComputer();
+    buttons.background.hidden = !bg.available; buttons.computer.hidden = !getComputer();
     for (const [kind, button] of Object.entries(buttons)) button.setAttribute('aria-pressed', String(isOpen(kind)));
+    // The Makes button says there is something in it: this chat has a design, or a make is open.
+    const open = Number(document.querySelector('.makes-pane')?.dataset.count || 0);
+    buttons.makes.classList.toggle('has-makes', designs > 0 || open > 0);
+    buttons.makes.title = open ? `Makes (${open} open)` : designs ? `Makes (${designs} design${designs === 1 ? '' : 's'} in this chat)` : 'Makes';
     buttons.background.classList.toggle('has-running', bg.count > 0);
     buttons.background.setAttribute('aria-label', `Background tasks${bg.count ? `, ${bg.count} running` : ''}`);
     newWindow.hidden = menuItem.hidden = !window.jarvis?.openChatWindow || !getSessionId() || matchMedia('(max-width: 768px)').matches;
   }
+  // Event-driven (2026-11-25): a chat's designs are read when the chat changes and when a design in it changes, not every second.
   async function refresh(force = false) {
     const sid = getSessionId();
     if (sid !== session || force) {
       const changed = sid !== session; session = sid; const request = ++revision;
-      if (changed) { design = null; closeForeignChatDesign(sid); }
+      if (changed) designs = 0;
       if (sid) {
-        const designs = await api(`/api/designs?chat=${encodeURIComponent(sid)}`).catch(() => []);
+        const found = await api(`/api/designs?chat=${encodeURIComponent(sid)}`).catch(() => []);
         if (disposed || request !== revision || getSessionId() !== sid) return;
-        design = Array.isArray(designs) ? designs[0] : null;
+        designs = Array.isArray(found) ? found.length : 0;
       }
     }
     if (!disposed) paint();
   }
-  const changedDesign = () => refresh(true);
+  const changedDesign = event => {
+    const sid = event.detail?.sessionId;
+    if (event.type === 'kairos:design-changed' && sid && sid !== getSessionId()) return;
+    refresh(true);
+  };
   document.addEventListener('kairos:design-changed', changedDesign);
   document.addEventListener('kairos:chat-session', changedDesign);
-  for (const event of ['kairos:chat-panes', 'kairos:background-ui']) document.addEventListener(event, paint);
-  const timer = setInterval(() => { if (!document.hidden) refresh(); }, 1000); refresh();
-  return () => { disposed = true; revision++; clearInterval(timer); closeChatDesign(); toolbar.remove(); newWindow.remove(); menuItem.remove();
+  document.addEventListener('kairos:live-snapshot', changedDesign);  // a dropped design packet is made up for by the next snapshot
+  for (const event of ['kairos:chat-panes', 'kairos:background-ui', 'kairos:makes-changed']) document.addEventListener(event, paint);
+  refresh();
+  return () => { disposed = true; revision++; toolbar.remove(); newWindow.remove(); menuItem.remove();
     document.removeEventListener('kairos:design-changed', changedDesign);
     document.removeEventListener('kairos:chat-session', changedDesign);
-    for (const event of ['kairos:chat-panes', 'kairos:background-ui']) document.removeEventListener(event, paint);
+    document.removeEventListener('kairos:live-snapshot', changedDesign);
+    for (const event of ['kairos:chat-panes', 'kairos:background-ui', 'kairos:makes-changed']) document.removeEventListener(event, paint);
   };
 }

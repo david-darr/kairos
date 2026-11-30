@@ -369,7 +369,7 @@
   .kairos-redesign :is(.question-card, .chat-code-block, .chat-table-wrap, .artifact-card) { border-radius: var(--rd-r-card); }
   .kairos-redesign :is(#chat-model-search, .rd-model-search, .question-free input, .question-item input[type=text], .palette-input-row) { border-radius: var(--rd-r-field); }
   .kairos-redesign :is(.permission-args, .permission-args pre, .permission-target, .question-option, .chat-code-header button,
-    .artifact-icon, .artifact-tab, .palette-item, .model-effort-btn) { border-radius: var(--rd-r-tile); }
+    .artifact-icon, .palette-item, .model-effort-btn) { border-radius: var(--rd-r-tile); }
   /* Menus that are not the chat's (the sidebar footer's, the Bots connections, the Forge and session-chat model menus) keep their rows and active marker. */
   .kairos-redesign :is(.model-picker-item, .overflow-menu-item):not(.rd-menu-row, .rd-menu *) { border-radius: var(--rd-r-tile); }
   .kairos-redesign .model-picker-item.active:not(.rd-menu *) { box-shadow: inset 2px 0 0 var(--point); }

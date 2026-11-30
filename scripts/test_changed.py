@@ -64,20 +64,22 @@ UI_FLAGS = {"design": "--design-only", "google": "--google-only", "g3": "--g3-on
             "g6": "--g6-only", "a13-detail": "--a13-detail-only", "g7": "--g7-only", "a14-settings": "--a14-settings-only",
             "mobile": "--mobile-only", "mobile-shell": "--mobile-shell-only", "g2": "--g2-only",
             "chat-references": "--chat-references-only", "desktop-layout": "--desktop-layout-only", "home": "--home-only",
-            "media-viewer": "--media-viewer-only"}
+            "media-viewer": "--media-viewer-only", "makes": "--makes-only"}
 # Plain-language words for the units named after Part 2 groups, so file names can match them.
 UNIT_WORDS = {"g1": "kip appearance home mascot", "g2": "chat composer attachments voice dictation artifact panes",
               "g3": "agents phone appearance village", "g4": "notes email", "g4-calendar": "calendar", "g5": "library documents vault",
               "g6": "tasks toolstore tool store cookbook", "g7": "settings", "g8": "admin settings users", "g10": "forge",
               "a13-detail": "toolstore tool store", "a14-settings": "settings", "interface": "interface composer drawers",
               "interface-details": "interface", "mobile-chrome": "mobile", "desktop-layout": "notes vault tasks",
-              "media-viewer": "chat media viewer images video audio attachments artifact"}
+              "media-viewer": "chat media viewer images video audio attachments artifact",
+              "makes": "makes pane design designs files artifact chat"}
 SYNONYMS = {"agents": "bots", "agent": "bots", "bot": "bots", "frontdesk": "fdbot fdwork frontdesk kip", "kip": "frontdesk mascot",
             "redesign": "", "views": ""}
 
 # The other Electron suites (run-electron-test.cjs names) and the files they exercise.
 ELECTRON_SUITES = {
-    "chat-smoke": ["static/js/views/chat.js", "static/js/chat*.js", "static/css/chat.css", "static/css/redesign-chat.css", "static/js/artifact*.js"],
+    "chat-smoke": ["static/js/views/chat.js", "static/js/chat*.js", "static/css/chat.css", "static/css/redesign-chat.css", "static/js/artifact*.js",
+                   "static/js/makesPane.js", "static/css/makes-pane.css"],
     "chat-scroll-checks": ["static/js/views/chat.js", "static/js/chatScrollAnchor.js", "static/js/chatTimeline.js", "static/js/forgeTranscript.js",
                            "static/js/sessionChat.js", "static/js/sideChat.js", "static/css/chat.css", "scripts/cli_backend_fixture.py"],
     "chat-speed-checks": ["static/js/views/chat.js", "static/js/chatScrollAnchor.js", "static/js/botsComposer.js", "static/js/sessionChat.js",
@@ -283,7 +285,7 @@ STALE = {}
 # the release gate then covers every area. A new unit is flag-only until it is listed here, so the gate errs toward
 # running more, never less.
 IN_DEFAULT_RUN = {"design", "google", "mascot", "agents-layout", "agents-birth", "agents-phone", "agents-profile",
-                  "agents-appearance", "app-shell", "g4-calendar", "home", "media-viewer", "chat-references", "mobile-shell"}
+                  "agents-appearance", "app-shell", "g4-calendar", "home", "media-viewer", "chat-references", "mobile-shell", "makes"}
 
 
 def ui_units():
@@ -447,14 +449,17 @@ def bg_tasks(extra, timeout):
             harness.kill()
 
 
-def refresh_coverage(units):
-    out = {}
+def refresh_coverage(units, only=None):
+    """Re-record every unit, or just the named ones (and _boot) into the existing map."""
+    out = json.loads(COVERAGE.read_text(encoding="utf-8")) if only and COVERAGE.exists() else {}
     tmp = ROOT / "data" / "ui-coverage"
     tmp.mkdir(parents=True, exist_ok=True)
     if not take_lock():
         sys.exit("The Electron lock stayed taken for an hour.")
     try:
         for name, flag in [("_boot", "--boot-only"), *units.items()]:
+            if only and name not in only:
+                continue
             file = tmp / f"{name}.json"
             file.unlink(missing_ok=True)
             code, text, secs = electron(["ui-smoke", flag, f"--record-coverage={file}"])
@@ -475,11 +480,12 @@ def main():
     parser.add_argument("--list", action="store_true", help="show the choice and run nothing")
     parser.add_argument("--full", action="store_true", help="run everything")
     parser.add_argument("--refresh-coverage", action="store_true", help="re-record which files each ui-smoke unit loads")
+    parser.add_argument("--only", help="with --refresh-coverage: re-record only these units (comma separated)")
     parser.add_argument("--no-ui", action="store_true", help="skip Electron suites")
     args = parser.parse_args()
     units = ui_units()
     if args.refresh_coverage:
-        return refresh_coverage(units)
+        return refresh_coverage(units, set(args.only.split(",")) if args.only else None)
     coverage = json.loads(COVERAGE.read_text(encoding="utf-8")) if COVERAGE.exists() else {}
     changed = (sorted(f for f in git('show', '--name-only', '--format=', args.commit).split() if not f.startswith(('docs/demo/', 'data/')))
                if args.commit else changed_files(args.base))

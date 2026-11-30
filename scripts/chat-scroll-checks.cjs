@@ -160,12 +160,12 @@ async function checkViewport(label, a, b, plain, other) {
     assert.ok(Math.abs(top-lineBefore)<=4, label + ': document ' + action + ' preserves text line');
   };
   await js("(async () => { const card = document.querySelector('#chat-messages .artifact-card'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
-  await waitFor("!!document.querySelector('[aria-label=\"Close file preview\"]')");
+  await waitFor("!!document.querySelector('[aria-label=\"Close Makes\"]')");
   await delay(900);
   assert.ok(Math.abs(await offset()-before)<=4, label + ': document opening preserves anchor');
   await checkLine('opening');
   await capture(label + '-document-open');
-  await js("document.querySelector('[aria-label=\"Close file preview\"]').click()");
+  await js("document.querySelector('[aria-label=\"Close Makes\"]').click()");
   await delay(900);
   assert.ok(Math.abs(await offset()-before)<=4, label + ': document closing preserves anchor');
   await checkLine('closing');
@@ -176,7 +176,7 @@ async function checkViewport(label, a, b, plain, other) {
   await js("(async () => { const card = [...document.querySelectorAll('#chat-messages .artifact-card')].at(-1); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
   await delay(900);
   assert.ok(await js("(() => { const n=document.querySelector('#chat-messages'); return n.scrollHeight-n.scrollTop-n.clientHeight<=2; })()"), label + ': bottom stays pinned');
-  await js("document.querySelector('[aria-label=\"Close file preview\"]').click()");
+  await js("document.querySelector('[aria-label=\"Close Makes\"]').click()");
   await delay(900);
   checks.push(label + ': document open/close preserves card, text line and bottom pin');
 }

@@ -401,7 +401,14 @@ export function renderHTML(content, actions, text, name, controller) {
   resize();
   return exposeRoot(content, root);
 }
-async function renderTextFile(content, actions, meta, contentURL, controller) {
+// hostViews (the Makes pane, 2026-11-25): the pane's header owns Preview/Code and Copy, so this renderer registers what they
+// need on `content` (views, copyText) instead of drawing its own buttons. The media viewer has no such header and keeps its buttons.
+function offerViews(content, modes, initial = 'preview') {
+  const views = content.views = { mode: initial, can: modes, set(mode) { if (!modes[mode]) return; views.mode = mode; modes[mode](); content.dispatchEvent(new CustomEvent('artifact-views', { bubbles: true })); } };
+  content.dispatchEvent(new CustomEvent('artifact-views', { bubbles: true }));
+  return views;
+}
+async function renderTextFile(content, actions, meta, contentURL, controller, hostViews = false) {
   const res = await fetch(contentURL, { signal: controller.signal });
   if (!res.ok) throw new Error(`${res.status}: The file could not be loaded`);
   const text = await res.text();
@@ -409,6 +416,11 @@ async function renderTextFile(content, actions, meta, contentURL, controller) {
   const source = () => renderSource(content, text, meta.extension);
   const svg = meta.extension === 'svg';
   const preview = () => meta.kind === 'html' ? renderHTML(content, actions, text, meta.filename, controller) : meta.kind === 'markdown' ? renderMarkdown(content, text) : svg ? renderSVG(content, text, meta.filename, controller) : source();
+  if (hostViews) {
+    content.copyText = () => text;
+    if (meta.kind !== 'text' || svg) offerViews(content, { preview, code: source });
+    return preview();
+  }
   if (meta.kind !== 'text' || svg) {
     const previewBtn = button('Preview', () => { preview(); previewBtn.setAttribute('aria-pressed', 'true'); sourceBtn.setAttribute('aria-pressed', 'false'); });
     const sourceBtn = button('Source', () => { source(); previewBtn.setAttribute('aria-pressed', 'false'); sourceBtn.setAttribute('aria-pressed', 'true'); });
@@ -451,12 +463,12 @@ export function renderCSV(content, actions, data, contentURL, controller) {
   gridBtn.setAttribute('aria-pressed', 'true'); rawBtn.setAttribute('aria-pressed', 'false'); actions.append(gridBtn, rawBtn);
   return grid();
 }
-async function renderOffice(content, actions, query, contentURL, controller) {
+async function renderOffice(content, actions, query, contentURL, controller, hostViews = false) {
   const data = await api(`/api/chat/artifacts/office?${query}`, { signal: controller.signal });
   if (controller.signal.aborted) return;
   content.artifact.kind = data.kind;
   const text = officeText(data);
-  if (text) actions.append(button('Copy', () => copyText(text)));
+  if (text) { if (hostViews) content.copyText = () => text; else actions.append(button('Copy', () => copyText(text))); }
   if (data.kind === 'xlsx') return renderSheets(content, actions, data);
   if (data.kind === 'docx') return renderDoc(content, data);
   if (data.kind === 'pptx') return renderDeck(content, actions, data, controller);
@@ -465,8 +477,9 @@ async function renderOffice(content, actions, query, contentURL, controller) {
   return exposeRoot(content, root);
 }
 
-// download: false when the host shows its own Save (the media viewer).
-export async function renderArtifact({ sessionId, url, controller, content, actions, detail, onError }, { download = true, wheelZoom = false } = {}) {
+// download: false when the host shows its own Save (the media viewer, the Makes pane). hostViews: the host draws Preview/Code and Copy
+// (the Makes pane). onMeta(meta): called once the file's details are known, so the host can show its type and Download.
+export async function renderArtifact({ sessionId, url, controller, content, actions, detail, onError }, { download = true, wheelZoom = false, hostViews = false, onMeta = null } = {}) {
   const query = new URLSearchParams({ session_id: sessionId, url }), contentURL = `/api/chat/artifacts/content?${query}`;
   loadingSkeleton(content);
   try {
@@ -474,12 +487,13 @@ export async function renderArtifact({ sessionId, url, controller, content, acti
     if (controller.signal.aborted) return;
     detail.textContent = `${meta.extension.toUpperCase() || 'FILE'} · ${fileSize(meta.size)}`;
     content.artifact = { sessionId, url, ...meta };
+    onMeta?.(content.artifact, `${contentURL}&download=true`);
     if (download) actions.append(el('a', { class: 'btn', text: 'Download', href: `${contentURL}&download=true`, download: meta.filename }));
     if (meta.kind === 'image') renderImage(content, actions, meta, contentURL, controller, onError, { wheelZoom });
     else if (meta.kind === 'video' || meta.kind === 'audio') renderMedia(content, meta, contentURL, controller);
     else if (meta.kind === 'pdf') { const root = await renderPDF(content, actions, contentURL, meta.filename, controller, { artifacts: true }); if (root && !controller.signal.aborted) exposeRoot(content, root); }
-    else if (meta.kind === 'office') await renderOffice(content, actions, query, contentURL, controller);
-    else if (['text', 'markdown', 'html'].includes(meta.kind)) await renderTextFile(content, actions, meta, contentURL, controller);
+    else if (meta.kind === 'office') await renderOffice(content, actions, query, contentURL, controller, hostViews);
+    else if (['text', 'markdown', 'html'].includes(meta.kind)) await renderTextFile(content, actions, meta, contentURL, controller, hostViews);
     else { const root = el('div', { class: 'artifact-fallback' }, [el('h3', { text: 'Your file is ready' }), el('p', { text: 'This format or file size has no in-app preview. Download the original to open it in its own application.' })]); content.replaceChildren(root); exposeRoot(content, root); }
     return content.viewerRoot;
   } catch (error) {

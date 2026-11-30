@@ -942,7 +942,7 @@ export async function render(container, tabId, options = {}) {
   const filesBtn = el("button", { type: "button", class: "input-icon-btn chat-files-toggle",
     title: "Files in this chat", "aria-label": "Files in this chat",
     onclick: () => activeSessionId ? openChatFiles(activeSessionId) : toast("Open a chat to see its files", "error") });
-  const documentsBtn = el("button", { type: "button", class: "btn quiet chat-documents-toggle", text: "Documents", "aria-label": "Documents", onclick: () => showArtifactPane(documentsBtn) });
+  const documentsBtn = el("button", { type: "button", class: "btn quiet chat-documents-toggle", text: "Makes", "aria-label": "Makes", onclick: () => showArtifactPane(documentsBtn) });
   filesBtn.insertAdjacentHTML("beforeend", ICON_DOC);
   mobileHeader.append(filesBtn);
   mobileHeader.append(documentsBtn);

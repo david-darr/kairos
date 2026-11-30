@@ -641,19 +641,35 @@ def duplicate(design_id: str, *, owner: Optional[str], by: str, version: Optiona
     return change(new_id, edit, by=by, tool="duplicate")["manifest"]
 
 
+def _list_changed(design_id: str, session_id: Optional[str], what: str) -> None:
+    """A design joined or left a chat's list without a version: tell listeners (the chat's Makes button) so they re-read the list.
+    `listChanged` marks it for the canvas and auto-open, which have nothing to redraw or open."""
+    packet = {"designId": design_id, "version": 0, "boards": [], "changed": {}, "by": "", "tool": what, "summary": what,
+              "sessionId": session_id, "manifestChanged": False, "addressed": [], "quiet": True, "listChanged": True}
+    for listener in list(_listeners):
+        try:
+            listener(packet)
+        except Exception:
+            pass
+
+
 def delete(design_id: str) -> None:
     with _lock(design_id):
         shutil.rmtree(_folder(design_id), ignore_errors=True)
+    _list_changed(design_id, None, "delete")
 
 
 def link_chat(design_id: str, session_id: str) -> dict:
     with _lock(design_id):
         data = manifest(design_id)
-        if session_id not in data.setdefault("chat_ids", []):
+        added = session_id not in data.setdefault("chat_ids", [])
+        if added:
             data["chat_ids"].append(session_id)
             data["chat_ids"] = data["chat_ids"][-20:]
             write_json_atomic(str(_folder(design_id) / "design.json"), data)
-        return data
+    if added:
+        _list_changed(design_id, session_id, "link")
+    return data
 
 
 # -- assets ---------------------------------------------------------------------

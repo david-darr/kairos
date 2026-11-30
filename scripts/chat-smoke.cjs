@@ -355,10 +355,10 @@ app.whenReady().then(async () => {
     // The popout opens over the header button, so it closes from its own × (or Escape, or outside).
     await click('#rd-history [aria-label="Close chat history"]');
     await waitFor("!document.querySelector('#rd-history') && document.querySelector('#chat-sessions').inert && document.querySelector('#chat-history-toggle').getAttribute('aria-expanded') === 'false'");
-    // Header pane toggles (desktop redesign): Documents and Browser always, Design, Background tasks
+    // Header pane toggles (desktop redesign): Makes (designs and files in one pane) and Browser always, Background tasks
     // and Computer only when there is something to open; each reflects its pane being open.
     const paneButtons = () => js("[...document.querySelectorAll('.chat-pane-toolbar .chat-pane-icon')].filter(b => !b.hidden).map(b => b.getAttribute('aria-label') + ':' + b.getAttribute('aria-pressed'))");
-    assert.ok((await paneButtons()).includes('Documents:false') && (await paneButtons()).includes('Browser:false'), 'Documents and Browser toggles show in the header');
+    assert.ok((await paneButtons()).includes('Makes:false') && (await paneButtons()).includes('Browser:false'), 'Makes and Browser toggles show in the header: ' + JSON.stringify(await paneButtons()));
     await js("document.querySelector('.chat-pane-icon[aria-label=Browser]').click()");
     await waitFor("document.querySelector('.chat-pane-icon[aria-label=Browser]').getAttribute('aria-pressed') === 'true'");
     await js("document.querySelector('.chat-pane-icon[aria-label=Browser]').click()");
@@ -542,7 +542,7 @@ app.whenReady().then(async () => {
     assert.ok(await js("!!document.querySelector('.browser-frame')"), 'web client falls back to an iframe');
     // Always offered, because whether a site refuses framing cannot be
     // detected from JavaScript — the control must not depend on guessing.
-    assert.ok(await js("[...document.querySelectorAll('.browser-toolbar .btn')].some(b=>b.textContent==='Open in new tab')"));
+    assert.ok(await js("[...document.querySelectorAll('.browser-panel button, .browser-panel a')].some(b=>b.textContent==='Open in new tab')"));
     // A bare host becomes https; only http/https are ever accepted.
     await js("{ const f=document.querySelector('.browser-address-form'); f.querySelector('input').value='example.test/docs'; f.requestSubmit(); }");
     await waitFor("document.querySelector('.browser-frame').getAttribute('src')==='https://example.test/docs'");
@@ -555,7 +555,7 @@ app.whenReady().then(async () => {
     await js("(async () => { const card = document.querySelector('.artifact-card'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("!!document.querySelector('.artifact-panel:not(.browser-panel)')");
     assert.equal(await js("document.querySelectorAll('.browser-panel').length"), 0, 'opening a file preview closes the browser');
-    await js("document.querySelector('[aria-label=\"Close file preview\"]').click()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click()");
     await js("document.querySelector('#overflow-plus-btn').click(); [...document.querySelectorAll('.overflow-menu-item')].find(b=>b.textContent.includes('Browse the web')).click()");
     await waitFor("!!document.querySelector('.browser-panel')");
     await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
@@ -570,10 +570,10 @@ app.whenReady().then(async () => {
     await js("(async () => { const card = document.querySelector('.artifact-card'); card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("!!document.querySelector('.artifact-tab-panel:not([hidden]) .artifact-document h1')");
     await capture('desktop-artifact');
-    await js("[...document.querySelectorAll('.artifact-tab-panel:not([hidden]) .artifact-toolbar button')].find(b=>b.textContent==='Source').click()");
+    await js("document.querySelector('.artifact-tab-panel:not([hidden]) [aria-label=\"Code\"]').click()");
     // Source view is line-numbered now; read the code text without the numbers.
     assert.ok(await js("[...document.querySelectorAll('.artifact-tab-panel:not([hidden]) .artifact-source .artifact-line')].map(l => l.lastChild.textContent).join('\\n').startsWith('# Project brief')"));
-    await js("document.querySelector('[aria-label=\"Close file preview\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[1]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[1]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("!!document.querySelector('.artifact-tab-panel:not([hidden]) .artifact-frame')");
     // Same-origin so Select mode can read the static DOM; never scripts.
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .artifact-frame').getAttribute('sandbox')"), 'allow-same-origin');
@@ -583,13 +583,13 @@ app.whenReady().then(async () => {
     // Card 7 is the macro-enabled .docm — deliberately never previewed, so
     // the download-only fallback still has a real subject now that .docx is
     // a structured preview.
-    await js("document.querySelector('[aria-label=\"Close file preview\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[7]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[7]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("!!document.querySelector('.artifact-fallback')");
-    assert.ok(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .artifact-toolbar a').href.includes('download=true')"));
+    assert.ok(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .makes-download').href.includes('download=true')"));
 
     // -- Office previews (David's ask 2026-09-15). Every string below comes
     // from the document, so these also confirm content is inserted as text.
-    await js("document.querySelector('[aria-label=\"Close file preview\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[2]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[2]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("!!document.querySelector('.artifact-tab-panel:not([hidden]) .office-doc')");
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .office-doc h1').textContent"), 'Project brief');
     // Reading order: the table sits between the two paragraphs, not after
@@ -598,7 +598,7 @@ app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .office-grid th').textContent"), 'Area');
     await capture('desktop-office-docx');
 
-    await js("document.querySelector('[aria-label=\"Close file preview\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[4]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[4]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("document.querySelectorAll('.artifact-tab-panel:not([hidden]) .office-tab').length===2");
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .office-tab.active').textContent"), 'Budget');
     // Sheets carry column letters and row numbers; read cell A1 itself.
@@ -610,7 +610,7 @@ app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .office-tab.active').textContent"), 'Notes');
     await capture('desktop-office-xlsx');
 
-    await js("document.querySelector('[aria-label=\"Close file preview\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[5]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[5]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     await waitFor("!!document.querySelector('.artifact-tab-panel:not([hidden]) .office-slide')");
     assert.equal(await js("document.querySelector('.artifact-tab-panel:not([hidden]) .office-slide [data-pick=\"pptx:slide=1;shape=2\"]').textContent"), 'Quarterly review');
     assert.equal(await js("document.querySelectorAll('.artifact-tab-panel:not([hidden]) .office-slide [data-pick]').length"), 3);
@@ -622,7 +622,7 @@ app.whenReady().then(async () => {
     assert.ok(await js("!!document.querySelector('.artifact-tab-panel:not([hidden]) .office-slide .office-grid')"), 'slide tables render');
     await capture('desktop-office-pptx');
 
-    await js("document.querySelector('[aria-label=\"Close file preview\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[6]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
+    await js("document.querySelector('[aria-label=\"Close Makes\"]').click(); true"); await js("(async () => { const card = document.querySelectorAll('.artifact-card')[6]; card.click(); for (let i = 0; i < 600 && !document.querySelector('.media-viewer-pane:not([hidden])'); i++) await new Promise(r => setTimeout(r, 25)); const pane = document.querySelector('.media-viewer-pane:not([hidden])'); if (!pane) throw new Error('the viewer did not offer Open beside chat'); pane.click(); return true; })()");
     // Wait for the CSV's own cell: the deck's slide table is also an .office-grid until its tab gives way.
     await waitFor("!!document.querySelector('.artifact-tab-panel:not([hidden]) .office-grid td[data-pick$=\"cell=A2\"]')");
     // Parsed server-side precisely so a quoted separator survives (row 1 is the header row, so A2).
