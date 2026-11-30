@@ -3,48 +3,31 @@
 // holding the renderer to no console error.
 //
 //   makes-app-runs       a React app written in JSX (the vendored React, ReactDOM and Sucrase, offline) runs in its sandboxed
-//                        frame: a click inside the frame adds one, the bridge echoes "Count is 1" into the composer, and a
-//                        KairosChart draws; window.jarvis is undefined inside the frame and the parent is out of reach.
-//   makes-app-isolation  an app that tries fetch('/api/sessions'), parent.document, localStorage, cookies, top.location and
-//                        window.open is refused every one, reports so, and the main window is unchanged.
+//                        frame: a click inside the frame adds one, the bridge's message becomes an "App message" chip (the
+//                        draft is untouched) and is sent as a make_message reference; a KairosChart draws; window.jarvis is
+//                        undefined inside the frame and the parent is out of reach.
+//   makes-app-isolation  an app that tries fetch('/api/sessions'), parent.document, localStorage, cookies, top.location,
+//                        window.open, WebRTC (also from a child frame) and a script on an encoded ..%2F path is refused
+//                        every one; and apps that navigate their own frame (location to https, to localhost, to Kairos
+//                        itself, to another make; a meta refresh; a link; a form) stay on their own frame route.
 //   makes-app-error      an app that throws (and touches localStorage) shows its errors with Try fixing and the storage hint.
+//   makes-run-gate       without the desktop shell's frame guard an app waits for a click on Run.
 //   makes-autopen        a make_changed packet for the chat on screen opens the pane without moving focus from the composer.
 //   makes-flow           end to end with a SCRIPTED model fixture (no live model is driven): "make me a tip calculator" in the
 //                        chat gives a working app; asking for a change makes v2, which throws; the stepper goes back to v1 and
 //                        forward again; Try fixing sends the error (a make_error reference) and the fix lands as v3.
 //   makes-documents      a document (Markdown), a diagram (SVG) and code, with Preview/Code where it applies.
 //
-// serve() is the fake backend for /api/makes/*. Its frame route sends the same policy and sandbox header as
-// core/chat_makes.py (scripts/test_chat_makes.py compares the CSP below with the real one) and builds the page the same way:
-// the bridge script read from static/js/makesBridge.js, and the vendored libraries from static/vendor/makes.
-const fs = require('node:fs');
+// Every /api/makes request goes to the REAL routes (fix pass, review M3): serve() forwards it, Host header and all, to
+// scripts/makes_frame_server.py, which runs routes/make_routes.py behind core/middleware.py on a fresh data folder. So the
+// frames load the real frame_document, policy, sandbox header and X-Frame-Options. The window also gets the real desktop
+// guard (electron/makesFrameGuard.js), as the app's main window does.
 const path = require('node:path');
+const http = require('node:http');
+const { spawn } = require('node:child_process');
 const assert = require('node:assert/strict');
 
 const root = path.resolve(__dirname, '..');
-const bridgeSource = fs.readFileSync(path.join(root, 'static', 'js', 'makesBridge.js'), 'utf8').replace(/\r\n/g, '\n');
-const SHIM = bridgeSource.slice(bridgeSource.indexOf('/*SHIM-START*/') + '/*SHIM-START*/'.length, bridgeSource.indexOf('/*SHIM-END*/'));
-const CSP = origin => `default-src 'none'; script-src 'unsafe-inline' ${origin}/static/vendor/makes/; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`;
-const HEADER = origin => CSP(origin) + '; sandbox allow-scripts allow-forms';
-const BASE_STYLE = ':root{color-scheme:light dark}html,body{min-height:100%}body{margin:0;background:var(--k-bg,Canvas);color:var(--k-text,CanvasText);font-family:var(--k-font-sans,system-ui,sans-serif)}';
-const LIBS = { react: 'react.production.min.js', 'react-dom': 'react-dom.production.min.js', jsx: 'sucrase.min.js', runtime: 'makes-runtime.js', chart: 'kairos-chart.js' };
-function libraries(html) {
-  const wanted = [];
-  const jsx = /<script\b[^>]*\btype\s*=\s*["']?text\/(?:jsx|babel|tsx)\b/i.test(html);
-  if (jsx || /\bReact(DOM)?\./.test(html)) wanted.push('react', 'react-dom');
-  if (jsx) wanted.push('jsx', 'runtime');
-  if (html.includes('KairosChart')) wanted.push('chart');
-  return wanted.map(name => LIBS[name]).filter(name => !html.includes(name));
-}
-function frameDocument(html, origin, channel) {
-  const policy = CSP(origin).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-  const scripts = libraries(html).map(name => `<script src="${origin}/static/vendor/makes/${name}"></script>`).join('');
-  const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${BASE_STYLE}</style><script>${SHIM.replace('__CHANNEL__', JSON.stringify(channel)).replace(/<\/script/g, '<\\/script')}</script>${scripts}`;
-  const headTag = /<head(?=[\s>])[^>]*>/i.exec(html);
-  if (headTag) return html.slice(0, headTag.index + headTag[0].length) + head + html.slice(headTag.index + headTag[0].length);
-  return `<!doctype html><html><head>${head}</head><body>${html}</body></html>`;
-}
-
 // -- fixture makes -------------------------------------------------------------------------------------------------
 const REACT_COUNTER = `<!doctype html><html><head><title>Counter</title><style>main{padding:20px}button{font:inherit;padding:8px 14px}</style></head><body>
 <div id="root"></div><div id="chart" style="padding:0 20px"></div>
@@ -69,8 +52,39 @@ try { r.popup = window.open('/') ? 'opened' : 'blocked'; } catch (e) { r.popup =
 r.jarvis = typeof window.jarvis;
 try { r.parentJarvis = typeof parent.jarvis; } catch (e) { r.parentJarvis = 'blocked'; }
 r.origin = String(window.origin);
+r.rtc = typeof RTCPeerConnection;
+try { new RTCPeerConnection({ iceServers: [{ urls: 'stun:example.com:3478' }] }); r.rtcNew = 'made'; } catch (e) { r.rtcNew = 'blocked'; }
 fetch('/api/sessions').then(function () { r.fetch = 'reached'; done(); }, function () { r.fetch = 'blocked'; done(); });
 </script></body></html>`;
+// WebRTC from a child frame (the shim cannot reach one): the shell's policy must leave it no UDP to gather candidates on.
+// Chromium refuses top navigation from a sandbox without allow-top-navigation by throwing.
+const TOP = 'blocked';
+const RTC_CHILD = `<!doctype html><html><head><title>RTC</title></head><body><pre id="out">running</pre><script>
+var r = { candidates: 0 };
+function done(how) { r.how = how; document.getElementById('out').textContent = JSON.stringify(r); }
+try {
+  var f = document.createElement('iframe'); document.body.appendChild(f);
+  var P = f.contentWindow && f.contentWindow.RTCPeerConnection;
+  if (!P) { done('no child constructor'); } else {
+    var pc = new P({ iceServers: [{ urls: 'stun:127.0.0.1:3478' }] });
+    pc.onicecandidate = function (e) { if (e.candidate && e.candidate.candidate) r.candidates++; };
+    pc.createDataChannel('x');
+    pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).then(function () { setTimeout(function () { done('gathered'); }, 1500); }, function (e) { done('refused: ' + e.message); });
+  }
+} catch (e) { done('blocked: ' + e.message); }
+</script><script src="/static/vendor/makes/..%2F..%2Fjs%2Fapi.js" onload="r.encoded='loaded';done(r.how)" onerror="r.encoded='blocked';done(r.how)"></script></body></html>`;
+// Ways an app might navigate its own frame; each must leave it on its own frame route (electron/makesFrameGuard.js).
+const escape = (how, base) => `<!doctype html><html><head><title>Escape</title>${how === 'meta' ? '<meta http-equiv="refresh" content="0;url=https://example.com/">' : ''}</head><body>
+<p id="alive">alive</p><a id="a" href="${base}/static/index.html">link</a><form id="f" action="https://example.com/" method="get"><input name="q" value="x"></form>
+<script>setTimeout(function () { try { ${{
+    https: "location.href = 'https://example.com/?d=secret'",
+    localhost: "location = 'http://127.0.0.1:1/'",
+    kairos: "location = BASE + '/static/index.html'",
+    other: "location = BASE + '/api/makes/OTHER/frame?channel=abcd1234'",
+    meta: "0",
+    link: "document.getElementById('a').click()",
+    form: "document.getElementById('f').submit()",
+  }[how]}; } catch (e) {} }, 50);</script></body></html>`;
 const THROWS = `<!doctype html><html><head><title>Broken</title></head><body><p>Half built.</p>
 <script>throw new Error('Kaboom from the app');</script>
 <script>localStorage.setItem('k', 'v');</script></body></html>`;
@@ -84,50 +98,57 @@ const DOC = '# Launch checklist\n\n- Write the notes\n- Ship the build\n\n**Owne
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 80" width="200" height="80"><rect x="4" y="4" width="80" height="40" rx="8" fill="none" stroke="currentColor"/><text x="20" y="30">Start</text></svg>';
 const CODE = 'def tip(bill, pct):\n    return round(bill * pct / 100, 2)\n';
 
-const store = new Map();
-let counter = 0;
-const newId = () => (0xa0000000 + (++counter)).toString(16).padStart(12, '0');
-function addMake(sessionId, type, title, text, extra = {}) {
-  const id = newId(), at = Date.now() / 1000;
-  store.set(id, { id, session_id: sessionId, type, title, language: extra.language || null, created: at, updated: at, latest: 1,
-    versions: [{ n: 1, at, by: 'Scripted model', bytes: text.length, name: null, pinned: false }], texts: { 1: text } });
-  return id;
+// -- the real Makes routes ----------------------------------------------------------------------------------------
+let backend = null;  // Promise<port> of scripts/makes_frame_server.py
+function startBackend() {
+  if (backend) return backend;
+  backend = new Promise((resolve, reject) => {
+    const python = path.join(root, '.venv', 'Scripts', process.platform === 'win32' ? 'python.exe' : 'python');
+    const child = spawn(python, ['-X', 'utf8', path.join(__dirname, 'makes_frame_server.py'), '--port', '0'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    const timer = setTimeout(() => reject(new Error('makes_frame_server.py did not start:\n' + err.slice(-2000))), 60000);
+    child.stdout.on('data', chunk => {
+      out += chunk;
+      const line = out.split('\n').find(l => l.trim().startsWith('{'));
+      if (line) { clearTimeout(timer); resolve(JSON.parse(line).port); }
+    });
+    child.stderr.on('data', chunk => { err += chunk; });
+    child.on('exit', code => { clearTimeout(timer); reject(new Error(`makes_frame_server.py exited (${code}):\n` + err.slice(-2000))); });
+    process.on('exit', () => { try { child.kill(); } catch { /* gone */ } });
+    state.child = child;
+  });
+  return backend;
 }
-function addVersion(id, text) {
-  const make = store.get(id), n = make.latest + 1, at = Date.now() / 1000;
-  make.versions.push({ n, at, by: 'Scripted model', bytes: text.length, name: null, pinned: false }); make.texts[n] = text; make.latest = n; make.updated = at;
-  return n;
-}
-const summary = make => { const { texts, ...rest } = make; return { ...rest, url: `/makes/${make.id}` }; };
-const state = { frames: [], turns: [] };
+function stopBackend() { try { state.child?.kill(); } catch { /* gone */ } }
 
+async function call(method, route, body) {
+  const port = await startBackend();
+  return new Promise((resolve, reject) => {
+    const data = body === undefined ? '' : JSON.stringify(body);
+    const request = http.request({ host: '127.0.0.1', port, method, path: route, headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } }, response => {
+      let text = ''; response.on('data', c => { text += c; });
+      response.on('end', () => response.statusCode < 300 ? resolve(JSON.parse(text)) : reject(new Error(`${route}: ${response.statusCode} ${text}`)));
+    });
+    request.on('error', reject); request.end(data);
+  });
+}
+const addMake = async (sessionId, type, title, content, extra = {}) => (await call('POST', '/__test/makes', { session_id: sessionId, type, title, content, language: extra.language })).id;
+const addVersion = async (id, sessionId, content) => (await call('POST', `/__test/makes/${id}/versions`, { session_id: sessionId, content })).version;
+const state = { turns: [], child: null, model: null };
+
+// Forward an /api/makes request to the real routes, keeping the Host header so the page's policy names this origin.
 function serve(url, req, res) {
   if (!url.pathname.startsWith('/api/makes')) return false;
-  const json = (value, status = 200) => { res.statusCode = status; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(value)); return true; };
-  if (url.pathname === '/api/makes') return json([...store.values()].filter(m => m.session_id === url.searchParams.get('chat')).sort((a, b) => b.updated - a.updated).map(summary));
-  const m = url.pathname.match(/^\/api\/makes\/([a-f0-9]{12})(\/.*)?$/);
-  const make = m && store.get(m[1]);
-  if (!make) return json({ detail: 'Make not found' }, 404);
-  const rest = m[2] || '';
-  if (rest === '') return json(summary(make));
-  const version = rest.match(/^\/versions\/(\d+)$/);
-  if (version) { const n = Number(version[1]); return make.texts[n] === undefined ? json({ detail: 'Not kept' }, 404) : json({ n, latest: make.latest, type: make.type, language: make.language, content: make.texts[n] }); }
-  if (rest === '/download') { res.setHeader('Content-Type', 'application/octet-stream'); res.setHeader('Content-Disposition', 'attachment; filename="make.html"'); res.end(make.texts[Number(url.searchParams.get('v')) || make.latest]); return true; }
-  if (rest === '/frame') {
-    const channel = url.searchParams.get('channel') || '';
-    if (!/^[A-Za-z0-9_-]{4,40}$/.test(channel) || make.type !== 'app') return json({ detail: 'Not found' }, 404);
-    const n = Number(url.searchParams.get('v')) || make.latest;
-    const origin = `http://${req.headers.host}`;
-    state.frames.push({ id: make.id, n });
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Content-Security-Policy', HEADER(origin));
-    res.setHeader('X-Frame-Options', 'SAMEORIGIN'); res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.end(frameDocument(make.texts[n], origin, channel));
-    return true;
-  }
-  return json({ detail: 'Not found' }, 404);
+  startBackend().then(port => {
+    const upstream = http.request({ host: '127.0.0.1', port, method: req.method, path: url.pathname + url.search, headers: req.headers }, response => {
+      res.writeHead(response.statusCode, response.headers);
+      response.pipe(res);
+    });
+    upstream.on('error', error => { res.writeHead(502); res.end(String(error)); });
+    req.pipe(upstream);
+  }, error => { res.writeHead(503); res.end(String(error.message)); });
+  return true;
 }
-
 // The SCRIPTED model (no live model): what a model with the make tools does for each message of makes-flow.
 async function turn(sessionId, body, live) {
   if (!state.model || sessionId !== state.model.sessionId) return false;
@@ -137,22 +158,22 @@ async function turn(sessionId, body, live) {
   const changed = (id, n) => live.liveBroadcast({ type: 'make_changed', makeId: id, sessionId, version: n, makeType: 'app', title: 'Tip calculator', by: 'Scripted model' });
   await new Promise(r => setTimeout(r, 60));
   const fix = references.find(ref => ref.kind === 'make_error');
-  if (fix && store.has(fix.make_id)) {
-    changed(fix.make_id, addVersion(fix.make_id, tip(3)));
+  if (fix && fix.make_id === state.model.tip) {
+    changed(fix.make_id, await addVersion(fix.make_id, sessionId, tip(3)));
     live.liveChunk(sessionId, 'Fixed: roundUp was missing. It is version 3.');
   } else if (/tip calculator/i.test(text)) {
-    const id = state.model.tip = addMake(sessionId, 'app', 'Tip calculator', tip(1));
+    const id = state.model.tip = await addMake(sessionId, 'app', 'Tip calculator', tip(1));
     changed(id, 1);
     live.liveChunk(sessionId, `Here is your tip calculator: [Make: Tip calculator](/makes/${id})`);
   } else if (state.model.tip && /round/i.test(text)) {
-    changed(state.model.tip, addVersion(state.model.tip, tip(2)));
+    changed(state.model.tip, await addVersion(state.model.tip, sessionId, tip(2)));
     live.liveChunk(sessionId, 'The tip now rounds up. It is version 2.');
   } else return false;
   live.liveFinish(sessionId);
   return true;
 }
 
-async function run({ js, win, waitFor, capture, delay, navigate, errors, writes, liveBroadcast, appConsole }) {
+async function run({ js, win, waitFor, capture, delay, navigate, errors, writes, liveBroadcast, appConsole, base }) {
   const startTheme = await js("import('/static/js/appearance.js').then(m => m.getAppearance().mode)");
   const setTheme = async mode => { await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: ${JSON.stringify(mode)} }))`); await delay(250); };
   const pane = '.makes-pane', active = `${pane} .artifact-tab-panel:not([hidden])`;
@@ -171,7 +192,14 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
     await js(`(() => { const i = document.getElementById('chat-input'); i.value = ${q(text)}; i.dispatchEvent(new Event('input')); document.getElementById('chat-send').click(); })()`);
   };
   const tipText = id => inFrame(id, "document.getElementById('tip').textContent");
+  const chips = () => js("[...document.querySelectorAll('.chat-input-bar .chat-reference-chip, #chat-input ~ * .chat-reference-chip, .chat-reference-chips .chat-reference-chip')].map(c => c.textContent)");
+  const clearChips = () => js("(() => { for (const b of document.querySelectorAll('.chat-reference-chips .chat-reference-chip button[aria-label^=\"Remove\"]')) b.click(); return true; })()");
+  const settled = () => waitFor("!document.querySelector('#chat-send')?.disabled && !document.querySelector('.chat-layout .msg.assistant.is-streaming')", 10000).catch(() => {});
   const shots = [];
+  // The desktop shell's guard on this window, as on the app's main window (electron/main.js), and the page told so.
+  require('../electron/makesFrameGuard.js').installMakesFrameGuard(win.webContents, { origin: base });
+  const flag = on => js(`window.__kairosMakesFrameGuard = ${on}; true`);
+  await flag(true);
   try {
     for (const [look, mode] of [['night', 'night'], ['parchment', 'default']]) {
       await setTheme(mode);
@@ -181,11 +209,11 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
         win.setContentSize(width, height); await delay(350);
         await navigate('chat', { sessionId: 's1' });
         await waitFor("!!document.querySelector('.chat-layout') && !!document.getElementById('chat-input')");
-        await close(); await clearInput(); await delay(120);
+        await close(); await clearInput(); await clearChips(); await delay(120);
 
         // makes-app-runs: JSX React, the chart, the bridge echo; window.jarvis is undefined in the frame and the parent (where the desktop
         // app's preload puts it) is out of reach.
-        const counter = addMake('s1', 'app', 'Counter', REACT_COUNTER);
+        const counter = await addMake('s1', 'app', 'Counter', REACT_COUNTER);
         await open(counter);
         await ready();
         await waitFor(`!!document.querySelector('${active} .makes-app-frame')`);
@@ -196,11 +224,24 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
         for (let i = 0; i < 100 && !(await inFrame(counter, "!!document.getElementById('inc')")); i++) await delay(50);
         assert.equal(await inFrame(counter, "document.getElementById('count').textContent"), 'Count: 0', `React rendered the JSX app (${where})`);
         assert.ok(await inFrame(counter, "document.querySelectorAll('#chart svg rect').length >= 3"), `KairosChart drew its bars (${where})`);
+        // The person is typing; the app's message becomes an App message chip, marked as the app's, and the draft is never
+        // touched (review M1).
+        await js("(() => { const i = document.getElementById('chat-input'); i.value = 'my own words'; i.dispatchEvent(new Event('input')); return true; })()");
         await inFrame(counter, "document.getElementById('inc').click(); true");
         for (let i = 0; i < 40 && (await inFrame(counter, "document.getElementById('count').textContent")) !== 'Count: 1'; i++) await delay(50);
         assert.equal(await inFrame(counter, "document.getElementById('count').textContent"), 'Count: 1', `a click inside the frame adds one (${where})`);
-        await waitFor("(document.getElementById('chat-input')?.value || '').includes('Count is 1')");
-        assert.equal(await input(), 'From the app "Counter": Count is 1', `the bridge echo lands in the composer, not sent (${where})`);
+        await waitFor("[...document.querySelectorAll('.chat-reference-chip')].some(c => c.textContent.includes('Count is 1'))");
+        assert.equal(await input(), 'my own words', `the app's message does not touch the draft (${where})`);
+        if (width === 1440) { await capture(`makes-b-app-message-${look}`); shots.push(`makes-b-app-message-${look}`); }
+        assert.ok((await chips()).some(c => c.startsWith('App message · Counter: Count is')), `the chip says it is the app's (${where}): ${await chips()}`);
+        const posted = writes.filter(w => w.path === '/api/chat/live').length;
+        await js("document.getElementById('chat-send').click(); true");
+        for (let i = 0; i < 100 && writes.filter(w => w.path === '/api/chat/live').length === posted; i++) await delay(50);
+        const message = JSON.parse(writes.filter(w => w.path === '/api/chat/live').at(-1).body);
+        const appRef = (message.references || []).find(r => r.kind === 'make_message');
+        assert.ok(appRef && appRef.make_id === counter && /Count is [12]/.test(appRef.text), `the app's message travels as a make_message reference (${where}): ${JSON.stringify(message).slice(0, 300)}`);
+        assert.ok(!/Count is/.test(message.message.split('@')[0]), `and not as the person's words (${where}): ${message.message}`);
+        await settled();
         assert.equal(await inFrame(counter, 'typeof window.jarvis'), 'undefined', `window.jarvis is undefined inside the frame (${where})`);
         assert.equal(await inFrame(counter, "(() => { try { return typeof parent.jarvis; } catch (e) { return 'blocked'; } })()"), 'blocked', `the frame cannot reach the window's bridge (${where})`);
         assert.equal(await inFrame(counter, 'String(window.origin)'), 'null', `the frame's origin is opaque (${where})`);
@@ -211,22 +252,58 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
         // makes-app-isolation: every way out is refused, and the main window is as it was.
         const before = await js("({ href: location.href, title: document.title })");
         const writesBefore = writes.length;
-        const isolation = addMake('s1', 'app', 'Isolation', ISOLATION);
+        const isolation = await addMake('s1', 'app', 'Isolation', ISOLATION);
         await open(isolation);
         await ready();
-        await waitFor("(document.getElementById('chat-input')?.value || '').includes('isolation ')");
+        await waitFor("[...document.querySelectorAll('.chat-reference-chip')].some(c => c.textContent.includes('isolation '))");
         const result = JSON.parse(await inFrame(isolation, "document.getElementById('out').textContent"));
-        assert.deepEqual({ parent: result.parent, storage: result.storage, cookie: result.cookie, popup: result.popup, fetch: result.fetch, jarvis: result.jarvis, parentJarvis: result.parentJarvis, origin: result.origin },
-          { parent: 'blocked', storage: 'blocked', cookie: 'blocked', popup: 'blocked', fetch: 'blocked', jarvis: 'undefined', parentJarvis: 'blocked', origin: 'null' }, `the app is refused every way out (${where}): ${JSON.stringify(result)}`);
+        assert.deepEqual({ parent: result.parent, storage: result.storage, cookie: result.cookie, popup: result.popup, fetch: result.fetch, jarvis: result.jarvis, parentJarvis: result.parentJarvis, origin: result.origin, top: result.top, rtc: result.rtc, rtcNew: result.rtcNew },
+          { parent: 'blocked', storage: 'blocked', cookie: 'blocked', popup: 'blocked', fetch: 'blocked', jarvis: 'undefined', parentJarvis: 'blocked', origin: 'null', top: TOP, rtc: 'undefined', rtcNew: 'blocked' }, `the app is refused every way out (${where}): ${JSON.stringify(result)}`);
         await delay(200);
         assert.deepEqual(await js("({ href: location.href, title: document.title })"), before, `the main window is unchanged (${where})`);
         assert.ok(await js("!!document.querySelector('.chat-layout') && !location.hash.includes('hijacked')"), `top navigation was refused (${where})`);
         assert.deepEqual(writes.slice(writesBefore).map(w => w.path), [], `the app reached no Kairos route (${where})`);
-        await clearInput();
+        await clearInput(); await clearChips();
+        await close();
+
+        // WebRTC from a child frame, and a script on an encoded ..%2F path out of the vendored folder (review L1).
+        assert.equal(win.webContents.getWebRTCIPHandlingPolicy(), 'disable_non_proxied_udp', 'the window allows WebRTC no UDP');
+        const rtc = await addMake('s1', 'app', 'RTC', RTC_CHILD);
+        await open(rtc);
+        await ready();
+        const rtcDone = text => text.includes('"encoded"') && text.includes('"how"');
+        for (let i = 0; i < 80 && !rtcDone(await inFrame(rtc, "document.getElementById('out').textContent")); i++) await delay(50);
+        const rtcResult = JSON.parse(await inFrame(rtc, "document.getElementById('out').textContent"));
+        assert.equal(rtcResult.candidates, 0, `no ICE candidate is gathered, so no STUN request can leave (${where}): ${JSON.stringify(rtcResult)}`);
+        assert.equal(rtcResult.encoded, 'blocked', `a script on an encoded ..%2F path is refused (${where}): ${JSON.stringify(rtcResult)}`);
+        await close();
+
+        // H1: an app that navigates its own frame anywhere stays on its own frame route (and so carries nothing out).
+        const otherId = await addMake('s1', 'app', 'Other', '<p>other</p>');
+        for (const how of ['https', 'localhost', 'kairos', 'other', 'meta', 'link', 'form']) {
+          const id = await addMake('s1', 'app', `Escape ${how}`, escape(how, base).replace(/BASE/g, JSON.stringify(base)).replace('OTHER', otherId));
+          await open(id);
+          await ready();
+          await delay(700);
+          const frame = frameOf(id);
+          assert.ok(frame && /\/api\/makes\/[a-f0-9]{12}\/frame\?/.test(frame.url) && frame.url.includes(id), `the ${how} escape left the frame on its own route (${where}): ${frame?.url}`);
+          assert.equal(await inFrame(id, "document.getElementById('alive')?.textContent"), 'alive', `the ${how} escape did not replace the page (${where})`);
+          await close();
+        }
+
+        // makes-run-gate: without the shell's guard, an app runs only after a click on Run.
+        await flag(false);
+        await open(counter);
+        await waitFor(`!!document.querySelector('${active} .makes-run-gate .makes-run-app')`);
+        assert.equal(await js(`document.querySelectorAll('${active} .makes-app-frame').length`), 0, `no frame before Run (${where})`);
+        if (width === 1440) { await capture(`makes-b-run-first-${look}`); shots.push(`makes-b-run-first-${look}`); }
+        await click(`${active} .makes-run-app`);
+        await ready();
+        await flag(true);
         await close();
 
         // makes-app-error: errors show with Try fixing, and touching storage says why it failed.
-        const broken = addMake('s1', 'app', 'Broken', THROWS);
+        const broken = await addMake('s1', 'app', 'Broken', THROWS);
         await open(broken);
         await waitFor(`!!document.querySelector('${active} .makes-app-error:not([hidden]) .makes-try-fix')`, 15000);
         await waitFor(`document.querySelectorAll('${active} .makes-error-line').length >= 2`);
@@ -239,12 +316,12 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
 
         // makes-autopen: a make the model makes in this chat opens the pane; the composer keeps focus.
         await js("document.getElementById('chat-input').focus(); true");
-        const quiet = addMake('s1', 'document', 'Release notes', DOC);
+        const quiet = await addMake('s1', 'document', 'Release notes', DOC);
         liveBroadcast({ type: 'make_changed', makeId: quiet, sessionId: 's1', version: 1, makeType: 'document', title: 'Release notes', by: 'Scripted model' });
         await waitFor(`document.querySelector('${active} h2')?.textContent === 'Release notes' && !!document.querySelector('${active} .artifact-document h1')`);
         assert.ok(await js("document.activeElement === document.getElementById('chat-input')"), `auto-open leaves focus in the composer (${where})`);
         // A packet for another chat opens nothing.
-        const elsewhere = addMake('s2', 'document', 'Elsewhere', DOC);
+        const elsewhere = await addMake('s2', 'document', 'Elsewhere', DOC);
         liveBroadcast({ type: 'make_changed', makeId: elsewhere, sessionId: 's2', version: 1, makeType: 'document', title: 'Elsewhere', by: 'Scripted model' });
         await delay(300);
         assert.equal(await js(`document.querySelector('${pane}').dataset.count`), '1', `another chat's make does not open here (${where})`);
@@ -258,11 +335,11 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
         await waitFor(`!document.querySelector('${active} .makes-view').hidden`);
         if (width === 1440) { await capture(`makes-b-document-${look}`); shots.push(`makes-b-document-${look}`); }
         await close();
-        const diagram = addMake('s1', 'diagram', 'Flow', SVG);
+        const diagram = await addMake('s1', 'diagram', 'Flow', SVG);
         await open(diagram);
         await waitFor(`!!document.querySelector('${active} .makes-view .artifact-svg-image')`);
         await close();
-        const code = addMake('s1', 'code', 'Tip function', CODE, { language: 'python' });
+        const code = await addMake('s1', 'code', 'Tip function', CODE, { language: 'python' });
         await open(code);
         await waitFor(`!!document.querySelector('${active} .makes-view .artifact-source')`);
         assert.equal(await js(`document.querySelector('${active} .makes-switch').hidden`), true, `code has no Preview/Code switch (${where})`);
@@ -282,7 +359,7 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
         for (let i = 0; i < 60 && !(await inFrame(tipId, "document.getElementById('tip')?.textContent || ''")); i++) await delay(50);
         assert.equal(await tipText(tipId), '7.50', `the tip calculator works (${where})`);
         assert.equal(await stepperShown(), false, `one version has no stepper (${where})`);
-        await waitFor("!document.querySelector('#chat-send')?.disabled && !document.querySelector('.chat-layout .msg.assistant.is-streaming')", 10000).catch(() => {});
+        await settled();
         await delay(300);
         await say('Round the tip up to the next dollar');
         await waitFor(`document.querySelector('${active} .makes-step-label')?.textContent === 'v2 of 2'`, 15000);
@@ -304,7 +381,7 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
         if (width === 1440) { await capture(`makes-b-stepper-v2-${look}`); shots.push(`makes-b-stepper-v2-${look}`); }
         // Try fixing: the error goes to the chat as a make_error reference, and the fix lands as v3.
         await waitFor("!document.querySelector('#chat-send')?.disabled", 10000).catch(() => {});
-        await clearInput();
+        await clearInput(); await clearChips();
         posts = sent();
         await click(`${active} .makes-try-fix`);
         for (let i = 0; i < 100 && sent() === posts; i++) await delay(50);
@@ -327,6 +404,7 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
     // The apps' own console (CSP refusals and the thrown errors) came from the sandboxed frames, not from Kairos.
     assert.ok(appConsole.some(line => /Kaboom from the app/.test(line)), 'the frames logged their own errors');
   } finally {
+    await flag(false).catch(() => {});
     state.model = null;
     await setTheme(startTheme === 'night' ? 'night' : 'default');
     win.setContentSize(1440, 900); await delay(250);
@@ -334,4 +412,4 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
   return shots;
 }
 
-module.exports = { serve, turn, run, CSP, HEADER, state };
+module.exports = { serve, turn, run, state, stopBackend };

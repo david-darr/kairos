@@ -6,12 +6,13 @@ import { agentAvatar } from './agentHandoff.js';
 import { bindReviewComposer, reviewsChanged, reviewKey, openReview } from './artifactReview.js';
 
 const MAX_REFERENCES = 5;
-const KINDS = { file: 'File', note: 'Vault note', chat: 'Chat', agent: 'Agent', skill: 'Skill', tool: 'Tool', automation: 'Automation', document: 'Document', artifact_comment: 'Comment', design_comment: 'Design', make_error: 'App error' };
+const KINDS = { file: 'File', note: 'Vault note', chat: 'Chat', agent: 'Agent', skill: 'Skill', tool: 'Tool', automation: 'Automation', document: 'Document', artifact_comment: 'Comment', design_comment: 'Design', make_error: 'App error', make_message: 'App message' };
 // Selected or pinned design elements (designSelection.js) count with artifact comments, not references; so does an app's error
-// sent by "Try fixing" in the Makes pane (make_error, 2026-11-29: the server re-reads the make and fences the error text).
-const isComment = kind => kind === 'artifact_comment' || kind === 'design_comment' || kind === 'make_error';
+// sent by "Try fixing" in the Makes pane (make_error, 2026-11-29: the server re-reads the make and fences the error text), and
+// a message an app sent (make_message: the app's words, fenced by the server, never put in the draft as the person's own).
+const isComment = kind => kind === 'artifact_comment' || kind === 'design_comment' || kind === 'make_error' || kind === 'make_message';
 const designKey = item => JSON.stringify([item.design_id, item.board, item.element_ids, item.comment || '', item.point || null]);
-const makeErrorKey = item => JSON.stringify(['make_error', item.make_id, item.version, item.error]);
+const makeErrorKey = item => JSON.stringify([item.kind, item.make_id, item.version, item.error ?? item.text]);
 const GROUPS = { agent: 'Agents', skill: 'Skills', tool: 'Tools', automation: 'Automations', document: 'Documents', file: 'Files', note: 'Notes', chat: 'Chats' };
 let pickerNumber = 0;
 
@@ -55,9 +56,11 @@ export function mountChatReferences(input, inputTop, getSessionId) {
   let requestNumber = 0;
   let filterKind = null;
 
-  const key = item => item.kind === 'artifact_comment' ? reviewKey(item) : item.kind === 'design_comment' ? designKey(item) : item.kind === 'make_error' ? makeErrorKey(item) : `${item.kind}:${item.session_id || ''}:${item.id}`;
+  const key = item => item.kind === 'artifact_comment' ? reviewKey(item) : item.kind === 'design_comment' ? designKey(item) : item.kind === 'make_error' || item.kind === 'make_message' ? makeErrorKey(item) : `${item.kind}:${item.session_id || ''}:${item.id}`;
   const getSelected = () => selected.map(item => item.kind === 'artifact_comment'
     ? { kind: item.kind, url: item.url, comment: item.comment, picks: [...item.picks], label: item.label }
+    : item.kind === 'make_message'
+    ? { kind: item.kind, make_id: item.make_id, version: item.version, text: item.text, label: item.label }
     : item.kind === 'make_error'
     ? { kind: item.kind, make_id: item.make_id, version: item.version, error: item.error, label: item.label }
     : item.kind === 'design_comment'

@@ -26,7 +26,7 @@ APP_HELP = (
     "<script type=\"text/jsx\"> and Kairos adds React and the JSX transform; import from 'react' works there), and "
     "KairosChart for SVG charts (KairosChart.bar|line|pie(element, {labels, values | series:[{name, values}], title, unit})). "
     "Style with the theme variables --k-bg, --k-surface, --k-text, --k-text-dim, --k-accent, --k-border so it matches "
-    "the app. In the page, window.kairos.send(text) puts a line in the person's composer (they decide to send it) and "
+    "the app. In the page, window.kairos.send(text) offers the person a message marked as the app's (they decide to send it) and "
     "window.kairos.open(url) offers a link. Errors the app throws are shown to the person with Try fixing.")
 
 
@@ -119,28 +119,43 @@ async def _make_update(args, ctx):
                                title=args.get("title"), by=_by(ctx))
     if result["unchanged"]:
         return "Nothing changed: the make is already like that."
+    if result["renamed"]:
+        return (f"Make {data['id']} is now called \"{result['make']['title']}\" (still version {result['version']}: "
+                "its content did not change).")
     return (f"Make {data['id']} \"{result['make']['title']}\" is now version {result['version']}; the pane shows it."
             f"{_notes(result['notes'])}")
 
 
 @register("make_read",
           "Read a make from this chat: its type, title, versions and the content of one version (the latest unless "
-          "version is given; at most 64 KB). Read before editing so each find is exact.",
-          _object({"make_id": _ID, "version": {"type": "integer", "description": "A kept version number"}}),
+          "version is given), 64 KB at a time: pass offset (a character position) to read on. Read before editing so "
+          "each find is exact.",
+          _object({"make_id": _ID, "version": {"type": "integer", "description": "A kept version number"},
+                   "offset": {"type": "integer", "description": "Start at this character (default 0)"}}),
           surfaces=ALL, effect=READ)
 @_guard
 async def _make_read(args, ctx):
     data = _make(args, ctx)
-    version: Optional[int] = args.get("version")
+    # 0 or empty counts as "the latest", as strict models fill every field (review M2).
+    version: Optional[int] = args.get("version") or None
     if version is not None and (isinstance(version, bool) or not isinstance(version, int)):
         raise ValueError("version is a whole number.")
-    text = chat_makes.content(data["id"], version)
+    offset = args.get("offset") or 0
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ValueError("offset is a character position, 0 or more.")
+    whole = chat_makes.content(data["id"], version)
     if ctx.turn_taint:
         ctx.turn_taint.mark("make content")
-    if len(text.encode("utf-8")) > MAX_READ:
-        text = text.encode("utf-8")[:MAX_READ].decode("utf-8", "ignore") + "\n[Truncated at 64 KB.]"
+    # 64 KB at a time of a make that can be 256 KB, so a long app can be read in parts (review L4).
+    text = whole[offset:offset + MAX_READ]
+    while len(text.encode("utf-8")) > MAX_READ:
+        text = text[:-1024]
+    end = offset + len(text)
+    part = ""
+    if offset or end < len(whole):
+        part = f" Characters {offset} to {end} of {len(whole)}" + (f"; read on with offset={end}." if end < len(whole) else ".")
     kept = ", ".join(str(v["n"]) for v in data["versions"][-12:])
     head = (f"Make {data['id']} \"{data['title']}\", type {data['type']}"
             + (f" ({data['language']})" if data.get("language") else "")
-            + f", version {version or data['latest']} of {data['latest']} (kept: {kept}).")
+            + f", version {version or data['latest']} of {data['latest']} (kept: {kept})." + part)
     return head + "\n" + wrap_untrusted("make content", text)

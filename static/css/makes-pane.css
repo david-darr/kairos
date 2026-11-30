@@ -117,6 +117,11 @@
 .kairos-redesign .makes-pane :is(.makes-app-error, .makes-app-link) .btn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
 .kairos-redesign .makes-pane .makes-app-note { margin: 0; color: var(--rd-ink-dim); font: 12px/1.4 var(--rd-font-ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kairos-redesign .make-card-link .artifact-icon { letter-spacing: .04em; }
+/* A browser without the desktop shell's frame guard runs an app only after a click. */
+.kairos-redesign .makes-pane .makes-run-gate { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin: auto; max-width: 360px; padding: 24px; color: var(--rd-ink-dim); font: 13px/1.5 var(--rd-font-ui); }
+.kairos-redesign .makes-pane .makes-run-gate p { margin: 0; }
+.kairos-redesign .makes-pane .makes-run-gate .btn { min-height: 36px; border-radius: var(--rd-radius-pill); }
+.kairos-redesign .makes-pane .makes-run-gate .btn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
 @media (max-width: 768px) {
   .kairos-redesign .makes-pane :is(.makes-app-error, .makes-app-link) .btn { min-height: 44px; }
 }

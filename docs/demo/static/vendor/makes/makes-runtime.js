@@ -28,8 +28,8 @@
 
   function run(script, index) {
     var source = script.textContent || '';
-    var type = (script.getAttribute('type') || '').toLowerCase();
-    var modules = /^\s*(import|export)\s/m.test(source);
+    var type = kind(script);
+    var modules = /^\s*(import|export)\b/m.test(source);
     var transforms = type === 'text/tsx' ? ['jsx', 'typescript'] : ['jsx'];
     if (modules) transforms.push('imports');
     var code;
@@ -47,8 +47,15 @@
     script.parentNode.insertBefore(element, script.nextSibling);
   }
 
+  // The script's type, matched as the server does (core/chat_makes.py JSX_SCRIPT): any case, parameters allowed.
+  function kind(script) {
+    var match = /^\s*(text\/(?:jsx|babel|tsx))\b/i.exec(script.getAttribute('type') || '');
+    return match ? match[1].toLowerCase() : '';
+  }
+
   function start() {
-    var scripts = document.querySelectorAll('script[type="text/jsx"], script[type="text/babel"], script[type="text/tsx"]');
+    var all = document.querySelectorAll('script[type]'), scripts = [];
+    for (var j = 0; j < all.length; j++) if (kind(all[j])) scripts.push(all[j]);
     for (var i = 0; i < scripts.length; i++) run(scripts[i], i);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);

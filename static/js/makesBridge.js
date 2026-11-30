@@ -7,8 +7,11 @@
 //   page -> host:  ui/ready, ui/error {kind, message, where}, ui/message {text}, ui/open-link {url}
 //   host -> page:  ui/theme {vars}
 //
-// ui/error feeds the pane's "Try fixing"; ui/message puts a line in the composer (the person sends it, or not: an app
-// never calls the model, decision D5); ui/open-link offers a link that opens only after a click in Kairos.
+// ui/error feeds the pane's "Try fixing"; ui/message becomes an "app message" chip in the composer, sent (if the person
+// sends it) as a make_message reference the server fences as the app's text, never as the person's own words (review
+// M1; an app never calls the model, decision D5); ui/open-link offers a link that opens only after a click in Kairos.
+// The shim also removes WebRTC from the page before the app's code runs; the desktop shell refuses non-proxied UDP
+// for the whole window and keeps the frame on its own route (electron/makesFrameGuard.js, review H1).
 // Pure parts load in plain Node; the DOM is touched only by createMakesBridge.
 import { makeLimiter, httpLink, messageBytes, BRIDGE_LIMITS } from './botsAppBridge.js';
 
@@ -24,6 +27,7 @@ function place(e){var f=String(e.filename||'');f=f.indexOf('/api/makes/')>=0?'':
 window.addEventListener('error',function(e){var t=e.target;if(t&&t!==window&&t.tagName){report('load','Could not load '+(t.src||t.href||t.tagName.toLowerCase()),'');return;}report('error',e.message||(e.error&&e.error.message),place(e));},true);
 window.addEventListener('unhandledrejection',function(e){var r=e.reason;report('promise','Unhandled promise rejection: '+(r&&r.message?r.message:String(r)),'');});
 document.addEventListener('securitypolicyviolation',function(e){report('blocked','The app sandbox blocked '+e.effectiveDirective+(e.blockedURI?' '+e.blockedURI:''),'');});
+['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel','RTCIceCandidate','RTCSessionDescription','RTCRtpSender','RTCRtpReceiver','RTCRtpTransceiver'].forEach(function(k){try{Object.defineProperty(window,k,{value:undefined,configurable:false,writable:false});}catch(e){}});
 var api={send:function(t){post('ui/message',{text:String(t)});},open:function(u){post('ui/open-link',{url:String(u)});},theme:{}};
 try{Object.defineProperty(window,'kairos',{value:api,configurable:false,writable:false});}catch(e){window.kairos=api;}
 window.addEventListener('message',function(e){if(e.source!==parent)return;var d=e.data||{};

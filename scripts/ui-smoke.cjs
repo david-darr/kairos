@@ -437,7 +437,7 @@ app.whenReady().then(async () => {
     if (process.argv.includes('--makes-only')) {  // The Makes pane alone: one pane for a chat's designs and files (artifact-pane-checks.cjs makes, design-canvas-checks.cjs makes).
       await require('./artifact-pane-checks.cjs').makes({ js, win, waitFor, capture, base, delay, navigate, errors });
       await designChecks.makes({ js, waitFor, delay, navigate, win, capture, base, errors, overflow });
-      await makesApps.run({ js, win, waitFor, capture, delay, navigate, errors, writes, liveBroadcast, appConsole });
+      await makesApps.run({ js, win, waitFor, capture, delay, navigate, errors, writes, liveBroadcast, appConsole, base });
       assert.deepEqual(errors, [], 'Makes pane renderer errors');
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['makes pane'], errors }, null, 2));
       console.log('PASS: makes pane (one pane, picker, Preview/Code, stepper, full screen, restore; apps in their sandbox, isolation, Try fixing, auto-open, the scripted tip-calculator flow; Night and Parchment, desktop and 1100px).'); console.log('Screenshots: ' + output); return;
@@ -3064,7 +3064,7 @@ app.whenReady().then(async () => {
     console.log('PASS: design canvas.');
     await designChecks.makes({ js, waitFor, delay, navigate, win, capture, base, errors, overflow });
     console.log('PASS: makes pane.');
-    await makesApps.run({ js, win, waitFor, capture, delay, navigate, errors, writes, liveBroadcast, appConsole });
+    await makesApps.run({ js, win, waitFor, capture, delay, navigate, errors, writes, liveBroadcast, appConsole, base });
     console.log('PASS: makes apps.');
     const agentLayout = await require('./agents-layout-checks.cjs')({ js, waitFor, delay, navigate, win, capture, writes, demoState, base, inbox:calendarFixtures.agentInbox });
     await require('./mobile-shell-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes, overflow, demoState });

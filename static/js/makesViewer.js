@@ -22,6 +22,9 @@ export const MAKE_URL = /^\/makes\/([a-f0-9]{12})$/;
 export const MAKE_BADGES = { app: 'App', document: 'Doc', diagram: 'Diagram', code: 'Code' };
 const SOURCE_LANGUAGE = { app: 'html', document: 'markdown', diagram: 'xml' };
 const MAX_ERRORS = 5;
+// The desktop shell keeps an app on its own frame route (preload's makesFrameGuard); the UI checks install the same guard
+// on their window and say so with the second flag.
+const guarded = () => window.jarvis?.makesFrameGuard === true || window.__kairosMakesFrameGuard === true;
 const START_MS = 15_000;
 
 // A short plain-language hint for what an app's sandbox does not allow, shown under its error.
@@ -136,7 +139,7 @@ export function mountMake(tab, hooks = {}) {
     tab.download = { href: `/api/makes/${makeId}/download?v=${n}`, filename: `${meta.title.replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 60) || 'make'}-v${n}.${ext}` };
     content.copyText = () => state.texts.get(state.n) || '';
     clearError();
-    if (meta.type === 'app') mountFrame(n);
+    if (meta.type === 'app') { if (guarded() || state.allowRun) mountFrame(n); else showRunGate(n); }
     else if (meta.type === 'document') renderMarkdown(preview, body);
     else if (meta.type === 'diagram') showDiagram(body);
     else renderSource(preview, body, meta.language || 'text');
@@ -169,7 +172,7 @@ export function mountMake(tab, hooks = {}) {
       getWindow: () => frame.contentWindow, channel,
       onReady: () => { state.ready = true; stage.classList.remove('is-loading'); state.bridge?.post('ui/theme', resolveTheme()); preview.dataset.ready = 'true'; },
       onError: error => addError(error, n),
-      onMessage: line => { hooks.draft?.(line, state.meta); say(`Put in your message: ${line.slice(0, 120)}`); },
+      onMessage: line => { if (hooks.draft?.(line, state.meta, n)) say('The app offered a message: it is in your composer as an App message, marked as the app’s.'); },
       onOpen: url => offerLink(url),
     });
     state.listener = event => state.bridge?.handle(event);
@@ -181,6 +184,17 @@ export function mountMake(tab, hooks = {}) {
     state.observer = new MutationObserver(() => state.bridge?.post('ui/theme', resolveTheme()));
     state.observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-appearance', 'style'] });
     state.timer = setTimeout(() => { if (!state.ready && state.frame === frame) addError({ kind: 'load', message: 'The app did not start within 15 seconds.', where: '' }, n); }, START_MS);
+  }
+
+  // Outside the desktop app nothing keeps an app's frame on its own route (electron/makesFrameGuard.js does that in the
+  // shell), so a browser runs an app only after a click, and says why (review H1).
+  function showRunGate(n) {
+    teardownFrame();
+    preview.dataset.ready = 'false';
+    const run = el('button', { type: 'button', class: 'btn makes-run-app', text: 'Run app', onclick: () => { state.allowRun = true; mountFrame(n); } });
+    preview.replaceChildren(el('div', { class: 'makes-run-gate' }, [
+      el('p', { text: 'In a browser, Kairos cannot stop an app from opening other pages inside its frame, so it waits for you. Run it if you trust what it does.' }),
+      run]));
   }
 
   function say(line) { noteBox.textContent = line; noteBox.hidden = !line; }

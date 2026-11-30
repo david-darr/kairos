@@ -484,6 +484,8 @@ async function createWindow() {
   // A named instance keeps its name in the taskbar whatever the page calls itself.
   if (INSTANCE.name) win.on("page-title-updated", (event) => event.preventDefault());
   sideBrowser.attach(win, { backendOrigin: new URL(BACKEND_URL).origin });
+  // An app a chat made stays on its own frame route, and WebRTC cannot reach out (makesFrameGuard.js, Makes unit B).
+  require("./makesFrameGuard").installMakesFrameGuard(win.webContents, { origin: new URL(BACKEND_URL).origin });
   textMenu.attach(win);
   // Browse (Kairos Browser Phase 1, browser-browse.js): the person's tabbed
   // browser, one profile per Kairos account (browser-profiles.js). It is

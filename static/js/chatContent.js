@@ -481,7 +481,7 @@ function renderMakeTab(tab) {
     onChange: () => { if (viewer?.active === tab) syncControls(viewer); },
     onGone: error => tab.onError?.(error),
     fixError: report => fixMakeError(tab, report),
-    draft: (line, meta) => draftFromMake(tab, line, meta),
+    draft: (line, meta, version) => draftFromMake(tab, line, meta, version),
   });
   return make.ready;
 }
@@ -511,13 +511,19 @@ async function fixMakeError(tab, { make, version, error }) {
   return true;
 }
 
-// A line an app sends (window.kairos.send) goes into the composer of its chat, never straight to the model (decision D5).
-function draftFromMake(tab, line, meta) {
-  const input = document.getElementById('chat-input');
-  const text = `From the app "${meta?.title || 'App'}": ${line}`;
-  if (!input || context.sessionId !== tab.sessionId) { toast(text.slice(0, 160)); return; }
-  input.value = input.value.trim() ? `${input.value}\n${text}` : text;
-  input.dispatchEvent(new Event('input', { bubbles: true }));
+// A line an app sends (window.kairos.send) never goes straight to the model (decision D5), and never into the person's
+// draft as their own words (review M1, 2026-11-29): it becomes an "App message" chip in the composer of its chat. If the
+// person sends it, it travels as a make_message reference that the server re-reads against the chat's own make and
+// fences as the app's text (core/chat_makes.py resolve_message), and the turn is tainted. The draft is not touched.
+// Returns whether the chip was added.
+function draftFromMake(tab, line, meta, version) {
+  const composer = reviewComposer();
+  if (!composer || composer.sessionId() !== tab.sessionId || context.sessionId !== tab.sessionId || !meta) {
+    toast(`The app "${meta?.title || 'App'}" sent a message. Open its chat to add it to yours.`);
+    return false;
+  }
+  return composer.add({ kind: 'make_message', make_id: meta.id, version, text: line.slice(0, 4000),
+    label: `${meta.title}: ${line.replace(/\s+/g, ' ').slice(0, 60)}` });
 }
 
 // Library moves the shared canvas into its own page when it opens the same design, and hands it back parked with its callbacks cleared.

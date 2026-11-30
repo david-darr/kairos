@@ -37,6 +37,8 @@ function installChatWindows({ ipcMain, BrowserWindow, app, screen, fs, path, bac
     url.searchParams.set('window', 'chat'); url.searchParams.set('session', id);
     const guard = (event, destination) => { try { const parsed = new URL(destination); if (parsed.origin === url.origin && parsed.pathname === '/') return; } catch { /* Deny. */ } event.preventDefault(); };
     win.webContents.on('will-navigate', guard); win.webContents.on('will-redirect', guard);
+    // A popped-out chat shows the Makes pane too: its apps stay on their frame routes (makesFrameGuard.js).
+    require('./makesFrameGuard').installMakesFrameGuard(win.webContents, { origin: url.origin });
     win.on('close', () => {
       saved = { ...saved, [id]: win.getNormalBounds() };
       try { fs.writeFileSync(target(), JSON.stringify(saved)); } catch { /* Best effort. */ }

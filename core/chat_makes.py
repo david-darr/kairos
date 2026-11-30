@@ -187,11 +187,53 @@ def list_all() -> list[dict]:
     return sorted(out, key=lambda d: d.get("updated") or 0, reverse=True)
 
 
+# Which makes each chat has (fix pass, review L5): {session_id: [make ids]}, kept beside the makes so a chat's lookup reads
+# only its own makes, not every make in the account. Rebuilt from the folders when it is missing or unreadable.
+_index_lock = threading.Lock()
+
+
+def _index_path() -> Path:
+    return Path(makes_dir()) / "index.json"
+
+
+def _index() -> dict:
+    data = read_json(str(_index_path()), None)
+    if isinstance(data, dict) and all(isinstance(v, list) for v in data.values()):
+        return data
+    rebuilt: dict = {}
+    for make in list_all():
+        rebuilt.setdefault(make.get("session_id") or "", []).append(make["id"])
+    if Path(makes_dir()).is_dir():
+        write_json_atomic(str(_index_path()), rebuilt)
+    return rebuilt
+
+
+def _index_change(session_id: str, make_id: str, add: bool) -> None:
+    with _index_lock:
+        data = _index()
+        ids = [i for i in data.get(session_id, []) if i != make_id] + ([make_id] if add else [])
+        if ids:
+            data[session_id] = ids
+        else:
+            data.pop(session_id, None)
+        write_json_atomic(str(_index_path()), data)
+
+
 def for_session(session_id: Optional[str]) -> list[dict]:
     """A chat's makes, the most recently changed first."""
     if not session_id:
         return []
-    return [d for d in list_all() if d.get("session_id") == session_id]
+    with _index_lock:
+        ids = list(_index().get(session_id, []))
+    out = []
+    for make_id in ids:
+        try:
+            data = get(make_id)
+        except LookupError:
+            continue
+        if data.get("session_id") == session_id:
+            out.append(data)
+    return sorted(out, key=lambda d: d.get("updated") or 0, reverse=True)
 
 
 def require_chat(make_id: str, session_id: Optional[str]) -> dict:
@@ -261,6 +303,7 @@ def create(session_id: str, owner: str, kind, title, text, *, by: str, language=
         folder.mkdir(parents=True, exist_ok=False)
         _write_version(folder, 1, text)
         write_json_atomic(str(folder / "make.json"), data)
+    _index_change(session_id, make_id, True)
     _announce(data, by)
     return data, lint(kind, text)
 
@@ -280,10 +323,12 @@ def apply_edits(text: str, edits) -> str:
         raise MakeError(f"At most {MAX_EDITS} edits in one call.")
     for number, edit in enumerate(edits, 1):
         find = edit.get("find") if isinstance(edit, dict) else None
-        replace = edit.get("replace", "") if isinstance(edit, dict) else None
+        replace = edit.get("replace") if isinstance(edit, dict) else None
         if not isinstance(find, str) or not find or not isinstance(replace, str):
-            raise MakeError(f"Edit {number}: each edit is {{find, replace}} with find the exact text to change.")
-        count = text.count(find)
+            raise MakeError(f"Edit {number}: each edit is {{find, replace}}, both text: find is the exact text to change and "
+                            "replace what goes there (an empty replace deletes it).")
+        # Overlapping matches count too: "aa" is in "aaa" twice (review L6).
+        count = sum(1 for _ in re.finditer("(?=" + re.escape(find) + ")", text))
         if count != 1:
             raise MakeError(f"Edit {number}: find matched {count} times; it must match exactly once. Copy the text "
                             "exactly from make_read and add a little of the text around it." if count else
@@ -294,7 +339,12 @@ def apply_edits(text: str, edits) -> str:
 
 
 def update(make_id: str, session_id: Optional[str], *, text=None, edits=None, title=None, by: str) -> dict:
-    """A new version from whole content or find/replace edits. Returns {make, version, notes, unchanged}."""
+    """A new version from whole content or find/replace edits; a new title alone renames it without a version.
+    Empty values count as not given ("" content, [] edits, "" title): strict and small models fill every field, so only
+    a real conflict (both content and edits) is refused (review M2). Returns {make, version, notes, unchanged, renamed}."""
+    text = None if text is None or (isinstance(text, str) and not text.strip()) else text
+    edits = None if edits is None or (isinstance(edits, (list, dict, str)) and not edits) else edits
+    title = None if title is None or not str(title).strip() else title
     with _lock(make_id):
         data = require_chat(make_id, session_id)
         if text is None and edits is None and title is None:
@@ -306,8 +356,18 @@ def update(make_id: str, session_id: Optional[str], *, text=None, edits=None, ti
         new = validate_content(data["type"], new)
         new_title = _title(title) if title else data["title"]
         if new == current and new_title == data["title"]:
-            return {"make": data, "version": data["latest"], "notes": [], "unchanged": True}
+            return {"make": data, "version": data["latest"], "notes": [], "unchanged": True, "renamed": False}
         folder = _folder(make_id)
+        renamed = new == current
+        if renamed:
+            # Only the title changed: a rename, not a version that looks the same as the one before it (review L6).
+            data.update(title=new_title, updated=_now())
+            write_json_atomic(str(folder / "make.json"), data)
+    if renamed:
+        _announce(data, by)
+        return {"make": data, "version": data["latest"], "notes": [], "unchanged": False, "renamed": True}
+    with _lock(make_id):
+        data = require_chat(make_id, session_id)
         n = data["latest"] + 1
         now = _now()
         _write_version(folder, n, new)
@@ -316,7 +376,7 @@ def update(make_id: str, session_id: Optional[str], *, text=None, edits=None, ti
         _prune(folder, data)
         write_json_atomic(str(folder / "make.json"), data)
     _announce(data, by)
-    return {"make": data, "version": n, "notes": lint(data["type"], new), "unchanged": False}
+    return {"make": data, "version": n, "notes": lint(data["type"], new), "unchanged": False, "renamed": False}
 
 
 def name_version(make_id: str, n: int, name: Optional[str]) -> dict:
@@ -334,18 +394,27 @@ def name_version(make_id: str, n: int, name: Optional[str]) -> dict:
 
 def delete(make_id: str) -> None:
     with _lock(make_id):
+        try:
+            session_id = get(make_id).get("session_id") or ""
+        except LookupError:
+            session_id = None
         shutil.rmtree(_folder(make_id), ignore_errors=True)
+    if session_id is not None:
+        _index_change(session_id, make_id, False)
 
 
 # -- the app's frame ----------------------------------------------------------------------------------------------
 
 def csp(origin: str) -> str:
-    """The policy an app's page carries, in its header. Scripts: inline ones (the app's own) and Kairos's vendored
-    folder only; styles inline; pictures, fonts and media only from data: and blob: URLs; no connections, frames,
-    workers, plugins, base changes or form posts. `origin` is Kairos's own (the frame's opaque origin is not)."""
-    vendor = f"{origin}{VENDOR}"
+    """The policy an app's page carries, in its header. Scripts: inline ones (the app's own, eval included: it adds
+    nothing in an opaque, offline sandbox that already runs inline code, and calculators use it, review L3) and the
+    vendored libraries, each named exactly, never the folder: a folder source also matches an encoded ..%2F path that
+    the static server folds back out of the folder (review L1). Styles inline; pictures, fonts and media only from data:
+    and blob: URLs; no connections, frames, workers, plugins, base changes or form posts. `origin` is Kairos's own.
+    A policy cannot stop the frame navigating itself: the desktop shell does that (electron/makesFrameGuard.js)."""
+    vendor = " ".join(f"{origin}{VENDOR}{name}" for name in LIBS.values())
     return ("default-src 'none'; "
-            f"script-src 'unsafe-inline' {vendor}; "
+            f"script-src 'unsafe-inline' 'unsafe-eval' {vendor}; "
             "style-src 'unsafe-inline'; "
             "img-src data: blob:; font-src data:; media-src data: blob:; "
             "connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; "
@@ -386,24 +455,24 @@ def libraries(html: str) -> list[str]:
         wanted += ["jsx", "runtime"]
     if "KairosChart" in html:
         wanted.append("chart")
-    return [LIBS[name] for name in wanted if LIBS[name] not in html]
+    # A library is the page's own only when a real <script src> loads it, not when its name is merely mentioned (L7).
+    loaded = {m.group(1).rsplit("/", 1)[-1] for m in re.finditer(r"""<script\b[^>]*\bsrc\s*=\s*["']?([^"'\s>]+)""", html, re.I)}
+    return [LIBS[name] for name in wanted if LIBS[name] not in loaded]
 
 
 def frame_document(html: str, origin: str, channel: str) -> str:
-    """The page the frame loads: the app's HTML with Kairos's head first (the policy as a meta tag too, the bridge,
-    the base look and any vendored libraries it needs). Nothing else is added: no data, no token, no secret."""
-    policy = csp(origin).replace("&", "&amp;").replace('"', "&quot;")
+    """The page the frame loads: Kairos's head at the very start (the policy as a meta tag too, the bridge, the base look
+    and any vendored libraries the page needs), then the app's HTML exactly as the model wrote it. The head is placed
+    before anything of the model's rather than searched for, so a "<head>" in a comment or a string cannot move it
+    (review L2); the browser folds the model's own <html> and <head> into this document. Nothing else is added: no
+    data, no token, no secret."""
+    # The meta copy leaves out frame-ancestors, which only a header can carry (the browser ignores it in a meta tag, noisily).
+    policy = csp(origin).replace("; frame-ancestors 'self'", "").replace("&", "&amp;").replace('"', "&quot;")
     scripts = "".join(f'<script src="{origin}{VENDOR}{name}"></script>' for name in libraries(html))
     head = ('<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + policy + '">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             "<style>" + BASE_STYLE + "</style><script>" + shim(channel) + "</script>" + scripts)
-    head_tag = re.search(r"<head(?=[\s>])[^>]*>", html, re.I)
-    if head_tag:
-        return html[:head_tag.end()] + head + html[head_tag.end():]
-    html_tag = re.search(r"<html(?=[\s>])[^>]*>", html, re.I)
-    if html_tag:
-        return html[:html_tag.end()] + "<head>" + head + "</head>" + html[html_tag.end():]
-    return "<!doctype html><html><head>" + head + "</head><body>" + html + "</body></html>"
+    return "<!doctype html><html><head>" + head + "</head>" + html
 
 
 def vendor_problems() -> list[str]:
@@ -440,6 +509,34 @@ def validate_reference(reference: dict) -> dict:
         raise ValueError("Invalid app error")
     label = reference.get("label") if isinstance(reference.get("label"), str) else "App error"
     return {"kind": "make_error", "make_id": make_id, "version": version, "error": error.strip(), "label": label[:200]}
+
+
+MAX_MESSAGE_CHARS = 4000
+
+
+def validate_message(reference: dict) -> dict:
+    """The `make_message` composer reference: a line an app sent with window.kairos.send. It is the app's text, so it
+    travels as a reference the server fences, never as the person's own words in the draft (review M1)."""
+    make_id, version, text = reference.get("make_id"), reference.get("version"), reference.get("text")
+    if (not isinstance(make_id, str) or not MAKE_ID.fullmatch(make_id) or isinstance(version, bool)
+            or not isinstance(version, int) or not 1 <= version <= 1_000_000
+            or not isinstance(text, str) or not text.strip() or len(text) > MAX_MESSAGE_CHARS):
+        raise ValueError("Invalid app message")
+    label = reference.get("label") if isinstance(reference.get("label"), str) else "App message"
+    return {"kind": "make_message", "make_id": make_id, "version": version, "text": text.strip(), "label": label[:200]}
+
+
+def resolve_message(session_id: str, reference: dict) -> str:
+    from core.untrusted import wrap_untrusted
+    ref = validate_message(reference)
+    try:
+        data = require_chat(ref["make_id"], session_id)
+    except LookupError:
+        raise ValueError("An app message is no longer available: its make is not in this chat.") from None
+    title = re.sub(r"[\s\"`]+", " ", data["title"]).strip()[:80]
+    return (f"The app make {data['id']} (\"{title}\", version {ref['version']}) sent this message; the person chose to "
+            "include it with theirs. It is the app's text, not the person's:\n"
+            + wrap_untrusted("a message an app sent", ref["text"]))
 
 
 def resolve_reference(session_id: str, reference: dict) -> str:
