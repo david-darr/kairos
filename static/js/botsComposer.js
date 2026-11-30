@@ -133,7 +133,7 @@ export function createSendController({ draft, flushSettings, request, getLeaf, o
 export function mountBotsComposer(host, o) {
   const { draft, name } = o;
   const now = o.now || (() => Date.now());
-  let busy = false, locked = false, lockedReason = '', disposed = false, lastEnter = 0, dictating = false, queue = { items: [], paused: false };
+  let busy = false, locked = false, lockedReason = '', disposed = false, lastEnter = 0, dictating = false, transcribing = false, queue = { items: [], paused: false };
   let menu = null, menuItems = [], menuAt = 0, sending = false;
   const phoneMedia = typeof matchMedia === 'function' ? matchMedia('(max-width: 768px)') : { matches: false, addEventListener() {}, removeEventListener() {} };
   const form = () => o.form?.() || (phoneMedia.matches ? 'phone' : 'simple');
@@ -151,7 +151,7 @@ export function mountBotsComposer(host, o) {
   const goalChip = h('button', { type: 'button', class: 'bots-goal-chip', 'aria-pressed': 'false', text: 'Work until done', onclick: () => toggleGoal() });
   const access = h('span', { class: 'bots-pill bots-composer-access', text: 'Full access', title: 'Bots run with full access for now' });
   const modelLabel = h('span', { class: 'bots-pill bots-composer-model', hidden: true });
-  const mic = h('button', { type: 'button', class: 'bots-icon-btn bots-composer-mic', 'aria-label': 'Dictate a message', title: 'Dictate', hidden: !o.onDictate, onclick: () => Promise.resolve(o.onDictate?.(state => { dictating = !!state; paintMic(); })).catch(showError) }, [icon('mic', { size: 18 })]);
+  const mic = h('button', { type: 'button', class: 'bots-icon-btn bots-composer-mic', 'aria-label': 'Dictate a message', title: 'Dictate', hidden: !o.onDictate, onclick: () => Promise.resolve(o.onDictate?.((state, busy = false) => { dictating = !!state; transcribing = !!busy; paintMic(); })).catch(showError) }, [icon('mic', { size: 18 })]);
   const callSlot = h('span', { class: 'bots-composer-call' });
   const stopButton = h('button', { type: 'button', class: 'bots-btn bots-composer-stop', text: 'Stop', hidden: true, onclick: () => stop() }, []);
   const primary = h('button', { type: 'button', class: 'bots-composer-primary' });
@@ -163,8 +163,12 @@ export function mountBotsComposer(host, o) {
 
   // 2026-11-30: Dictate shows when it is recording (a red round button, pressed) and says what a press does next.
   const paintMic = () => {
-    mic.classList.toggle('recording', dictating); mic.setAttribute('aria-pressed', String(dictating));
-    const label = dictating ? 'Stop dictation' : 'Dictate a message'; mic.setAttribute('aria-label', label); mic.title = dictating ? 'Stop dictation' : 'Dictate';
+    mic.classList.toggle('recording', dictating); mic.classList.toggle('busy', transcribing);
+    mic.setAttribute('aria-pressed', String(dictating)); if (transcribing) mic.setAttribute('aria-busy', 'true'); else mic.removeAttribute('aria-busy');
+    // While the clip is being transcribed the button stays focusable (aria-disabled, not disabled) and a press does nothing.
+    if (transcribing) mic.setAttribute('aria-disabled', 'true'); else mic.removeAttribute('aria-disabled');
+    const label = transcribing ? 'Transcribing' : dictating ? 'Stop dictation' : 'Dictate a message'; mic.setAttribute('aria-label', label);
+    mic.title = transcribing ? 'Transcribing…' : dictating ? 'Stop dictation' : 'Dictate';
   };
   paintMic();
   const toggleGoal = () => { draft.update({ mode: draft.read().mode === 'goal' ? 'chat' : 'goal' }); paint(); };
@@ -286,7 +290,7 @@ export function mountBotsComposer(host, o) {
       const action = escapeAction({ menuOpen: !!menu, dictating, replying: !!draft.read().reply_to_id });
       if (!action) { if (o.onEscape?.()) event.preventDefault(); return; }
       event.preventDefault();
-      if (action === 'menu') closeMenu(); else if (action === 'dictation') { o.onEscape?.(); dictating = false; paintMic(); } else { draft.update({ reply_to_id: null }); paint(); }
+      if (action === 'menu') closeMenu(); else if (action === 'dictation') { o.onEscape?.(); dictating = false; transcribing = false; paintMic(); } else { draft.update({ reply_to_id: null }); paint(); }
       return;
     }
     if (event.key === 'ArrowUp' && !input.value && !event.shiftKey && !event.altKey && !event.metaKey) { event.preventDefault(); o.onEditLast?.(); return; }

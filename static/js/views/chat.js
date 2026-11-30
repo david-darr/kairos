@@ -1104,14 +1104,19 @@ export async function render(container, tabId, options = {}) {
   const micBtn = el("button", { type: "button", class: "input-icon-btn chat-mic-btn rd-press", id: "chat-mic", title: "Dictate", "aria-label": "Dictate a message" });
   micBtn.insertAdjacentHTML("beforeend", ICON_MIC);
   micBtn.hidden = !isRecordingSupported();
+  micBtn.setAttribute("aria-pressed", "false");
   const disposeMic = wireMic(micBtn, input);
   const openMicBtn = el("button", { type: "button", class: "input-icon-btn chat-openmic-btn rd-press", id: "chat-openmic", title: "Open Mic", "aria-label": "Start an Open Mic conversation" });
   openMicBtn.insertAdjacentHTML("beforeend", ICON_OPENMIC);
   openMicBtn.hidden = !isRecordingSupported();
   // Open Mic is a switch, so its state is told to a screen reader too; chat.js flips the "active" class when it starts and ends.
   openMicBtn.setAttribute("aria-pressed", "false");
-  new MutationObserver(() => openMicBtn.setAttribute("aria-pressed", String(openMicBtn.classList.contains("active"))))
-    .observe(openMicBtn, { attributes: true, attributeFilter: ["class"] });
+  // The name says what a press does next, as Forge's and Bots' Dictate do, and aria-pressed is the state.
+  new MutationObserver(() => {
+    const live = openMicBtn.classList.contains("active");
+    openMicBtn.setAttribute("aria-pressed", String(live));
+    openMicBtn.setAttribute("aria-label", live ? "Stop the Open Mic conversation" : "Start an Open Mic conversation");
+  }).observe(openMicBtn, { attributes: true, attributeFilter: ["class"] });
   openMicBtn.addEventListener("click", () => {
     if (!isOpenMicActive()) options.onBeforeSend?.();
     setOpenMic(!isOpenMicActive(), openMicBtn);
@@ -1873,6 +1878,7 @@ function wireMic(micBtn, input) {
     micBtn.style.removeProperty('--mic-level');
     micBtn.title = 'Dictate';
     micBtn.setAttribute('aria-label', 'Dictate a message');
+    micBtn.setAttribute('aria-pressed', 'false');
     micBtn.disabled = false;
   };
 
@@ -1886,6 +1892,7 @@ function wireMic(micBtn, input) {
       recorder = null;
       micBtn.classList.remove('recording');
       micBtn.classList.add('busy');
+      micBtn.setAttribute('aria-pressed', 'false');
       micBtn.disabled = true;
       micBtn.title = 'Transcribing…';
       try {
@@ -1938,6 +1945,7 @@ function wireMic(micBtn, input) {
     micBtn.classList.add('recording');
     micBtn.title = 'Stop and transcribe';
     micBtn.setAttribute('aria-label', 'Stop recording and transcribe');
+    micBtn.setAttribute('aria-pressed', 'true');
   });
   return () => { disposed = true; cancel(); micBtn.removeEventListener('kairos:cancel-dictation', cancel); };
 }

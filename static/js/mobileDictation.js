@@ -43,7 +43,7 @@ export function mountMobileDictation(composer, input, footer, before = null) {
   const voice = mountMobileVoiceRow(composer, mic, unused);
   // Where the button sits: before Send on a desktop, at the end of the footer on a phone.
   let beforeSend = false;  // moved in front of Send, so a phone gets it back at the end of the footer and is otherwise left alone
-  const place = () => { if (!mobileOn() && before?.parentNode) { before.parentNode.insertBefore(mic, before); beforeSend = true; } else if (beforeSend) { footer.append(mic); beforeSend = false; } };
+  const place = () => { if (!mobileOn() && before?.parentNode) { if (mic.nextSibling !== before) before.parentNode.insertBefore(mic, before); beforeSend = true; } else if (beforeSend) { if (mic.parentNode !== footer || footer.lastElementChild !== mic) footer.append(mic); beforeSend = false; } };
   const gate = () => { mic.hidden = !isRecordingSupported(); mic.disabled = working || input.disabled || input.readOnly; place(); };
   const stateObserver = new MutationObserver(gate); stateObserver.observe(input, { attributes: true, attributeFilter: ['disabled', 'readonly'] });
   phone.addEventListener('change', gate); document.addEventListener('kairos:appearance', gate); gate();

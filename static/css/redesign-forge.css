@@ -676,8 +676,9 @@
     color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); background: color-mix(in srgb, var(--danger) 12%, transparent);
   }
   .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic.busy { opacity: .55; }
+  /* Reduced motion: the base rule's selector again, so it wins on specificity: no press shrink, and only colour fades. */
   @media (prefers-reduced-motion: reduce) {
-    .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic { transition: color var(--rd-dur-fade) var(--rd-ease), background var(--rd-dur-fade) var(--rd-ease), border-color var(--rd-dur-fade) var(--rd-ease); }
-    .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic:active { transform: none; }
+    .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic:not([hidden]) { --rd-press: 1; transition: color var(--rd-dur-fade) var(--rd-ease), background var(--rd-dur-fade) var(--rd-ease), border-color var(--rd-dur-fade) var(--rd-ease); }
+    .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic:not([hidden]):active { transform: none; }
   }
 }

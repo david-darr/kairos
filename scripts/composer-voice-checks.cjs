@@ -11,6 +11,12 @@
 //      the call screen and closing it leaves the composer as it was;
 //   3. Tab goes Dictate, Open Mic, Send, and each shows a 2px ring from the keyboard;
 //   4. with reduced motion on, the buttons change with a fade (the 200 ms token), never the spring, and no loop runs.
+//   5. fix pass (2026-11-30, the review's seven low findings): the reduced-motion rules really win (a real press does not shrink the button,
+//      and the spring is gone from the transition list itself, not only shortened by the global rule); Forge Dictate keeps keyboard focus
+//      when the appearance changes; a Bots bot opened at 1100 px never draws the threads list over the chat; every Dictate sets
+//      aria-pressed and every Open Mic names what a press does next; Bots Dictate shows a transcribing state and ignores a press during
+//      it; a hidden Bots Dictate draws nothing and takes no room; resizing across 768 px mid-recording and mid-Open Mic keeps state
+//      and the same buttons; the terminal chat style; Forge on a phone.
 // A phone (390 px) is left as it was: Open Mic is a row in More, Dictate is where it always was, and Forge keeps its phone button.
 //
 // Pictures: COMPOSER_VOICE_SHOTS=<dir> saves the main chat, Forge Home and a Bots conversation in both looks, plus the phone, to that
@@ -39,14 +45,14 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
 
   // -- The stand-ins: the speech routes, the microphone and the recorder (the same ones g2-chat-checks installs) ----------
   const installStubs = () => js(`(() => {
-    if (window.__cv) { window.__cv.transcribes.length = 0; window.__cv.stopped = 0; window.__cv.gum.length = 0; return true; }
-    const g = window.__cv = { transcribes: [], gum: [], stopped: 0, transcript: 'hello world' };
+    if (window.__cv) { window.__cv.transcribes.length = 0; window.__cv.stopped = 0; window.__cv.gum.length = 0; window.__cv.transcribeDelay = 0; return true; }
+    const g = window.__cv = { transcribes: [], gum: [], stopped: 0, transcript: 'hello world', transcribeDelay: 0 };
     const real = window.fetch.bind(window);
     const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
     window.fetch = async (input, init = {}) => {
       const url = new URL(typeof input === 'string' ? input : input.url, location.href), method = (init.method || 'GET').toUpperCase();
       if (url.pathname === '/api/speech/status') return json({ engine_available: true, active_model: 'base.en', models: [] });
-      if (url.pathname === '/api/speech/transcribe' && method === 'POST') { g.transcribes.push(init.body.get('audio').size); return json({ text: g.transcript }); }
+      if (url.pathname === '/api/speech/transcribe' && method === 'POST') { g.transcribes.push(init.body.get('audio').size); if (g.transcribeDelay) await new Promise(r => setTimeout(r, g.transcribeDelay)); return json({ text: g.transcript }); }
       return real(input, init);
     };
     const wav = seconds => { const rate = 16000, n = Math.floor(rate * seconds), buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
@@ -150,13 +156,33 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
     await dbg('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: on ? 'reduce' : 'no-preference' }] });
     await delay(150);
   };
+  // A real press (the mouse goes down on the button and is released elsewhere, so nothing is clicked), read back after the transition
+  // would have finished: under reduced motion the button must not shrink.
+  const pressedTransform = async selector => {
+    const at = await js(`(() => { const r = document.querySelector(${q(selector)}).getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+    await dbg('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
+    await dbg('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+    await delay(180);
+    const out = await js(`(() => { const n = document.querySelector(${q(selector)}); return { active: n.matches(':active'), transform: getComputedStyle(n).transform }; })()`);
+    await dbg('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
+    await dbg('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 2, y: 2, button: 'left', clickCount: 1 });
+    await delay(60);
+    return out;
+  };
   const checkReducedMotion = async (label, voice, loopState) => {
     await reducedMotion(true);
     try {
       for (const selector of voice) {
-        const t = await js(`(() => { const c = getComputedStyle(document.querySelector(${q(selector)})); return { durations: c.transitionDuration, fn: c.transitionTimingFunction }; })()`);
+        const t = await js(`(() => { const c = getComputedStyle(document.querySelector(${q(selector)})); return { durations: c.transitionDuration, props: c.transitionProperty, fn: c.transitionTimingFunction }; })()`);
         // The app's reduced-motion rule makes every duration about 0 (1e-05s) or the 200 ms fade; the 410 ms spring must not survive.
         assert.ok(!t.durations.split(',').some(d => parseFloat(d) >= 0.3), `${label}: ${selector} does not spring under reduced motion (${t.durations})`);
+        // The global rule (style.css) shortens every duration, so a duration alone cannot tell this button's own rule from it. The
+        // button's own reduced-motion rule is what takes transform (the press) and opacity out of the transition list.
+        const list = t.props.split(',').map(p => p.trim());
+        assert.ok(!list.includes('transform') && !list.includes('all'), `${label}: ${selector}'s own reduced-motion rule wins: no transform in its transitions (${t.props})`);
+        const press = await pressedTransform(selector);
+        assert.ok(press.active, `${label}: ${selector} is really pressed for the check`);
+        assert.ok(press.transform === 'none' || /^matrix\(1, 0, 0, 1, 0, 0\)$/.test(press.transform), `${label}: ${selector} does not shrink when pressed under reduced motion (${press.transform})`);
       }
       if (loopState) {
         const loops = await js(`(() => { const n = document.querySelector(${q(loopState.selector)}); ${loopState.set};
@@ -168,6 +194,20 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
 
   const toastText = () => js("[...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ')");
   const noErrors = label => assert.deepEqual(errors, [], `${label}: no renderer errors`);
+  const setChatStyle = async style => { await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ chatStyle: ${q(style)} }))`); await delay(350); };
+  // A keyboard user who is on a voice button stays on it when the page re-places the button (an appearance change, a phone/desktop
+  // check): re-inserting a focused node drops focus to the page, so the button must be left where it is when it is already in place.
+  const checkKeepsFocus = async (label, selector) => {
+    await js(`document.querySelector(${q(selector)}).focus(); true`);
+    assert.ok(await js(`document.activeElement === document.querySelector(${q(selector)})`), `${label}: ${selector} can take focus`);
+    await js(`window.__moved = 0; window.__moveWatch = new MutationObserver(list => { for (const r of list) for (const n of r.removedNodes) if (n === document.querySelector(${q(selector)})) window.__moved++; });
+      window.__moveWatch.observe(document.querySelector(${q(selector)}).parentElement, { childList: true }); true`);
+    await js("document.dispatchEvent(new Event('kairos:appearance')); true"); await delay(150);
+    const after = await js(`(() => { window.__moveWatch.takeRecords().forEach(r => { for (const n of r.removedNodes) if (n === document.querySelector(${q(selector)})) window.__moved++; }); window.__moveWatch.disconnect(); return { focused: document.activeElement === document.querySelector(${q(selector)}), moved: window.__moved }; })()`);
+    assert.equal(after.moved, 0, `${label}: ${selector} is not taken out of the page and put back when nothing changed`);
+    assert.ok(after.focused, `${label}: ${selector} keeps keyboard focus across an appearance change`);
+    await js('document.activeElement?.blur?.(); true');
+  };
 
   // -- Dictate: start, stop, the words land in the box ---------------------------------------------------------------
   const dictate = async (label, { button, input, recordingClass = 'recording' }) => {
@@ -180,7 +220,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
       return { label: n.getAttribute('aria-label'), pressed: n.getAttribute('aria-pressed'), color: c.color, tip: n.title, bg: c.backgroundColor }; })()`);
     assert.match(on.label, /^Stop/, `${label}: while recording the button says Stop (${on.label})`);
     assert.match(on.tip, /^Stop/, `${label}: and so does its tooltip (${on.tip})`);
-    if (on.pressed !== null) assert.equal(on.pressed, 'true', `${label}: recording is pressed`);
+    assert.equal(on.pressed, 'true', `${label}: recording is pressed (every Dictate sets aria-pressed)`);
     await delay(300);
     await js(`document.querySelector(${q(button)}).click()`);
     await waitFor(`document.querySelector(${q(input)}).value.includes('hello world')`);
@@ -189,7 +229,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
     assert.equal(await js('window.__cv.transcribes.length'), 1, `${label}: one clip was transcribed`);
     assert.ok((await js('window.__cv.stopped')) >= 1, `${label}: the microphone was released`);
     assert.match(await js(`document.querySelector(${q(button)}).getAttribute('aria-label')`), /^Dictate/, `${label}: back to Dictate`);
-    assert.equal(await js(`document.querySelector(${q(button)}).hasAttribute('aria-pressed') ? document.querySelector(${q(button)}).getAttribute('aria-pressed') : 'false'`), 'false', `${label}: no longer pressed`);
+    assert.equal(await js(`document.querySelector(${q(button)}).getAttribute('aria-pressed')`), 'false', `${label}: no longer pressed (aria-pressed is false, not missing)`);
     await js(`(() => { const i = document.querySelector(${q(input)}); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   };
 
@@ -314,6 +354,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
           await js("document.querySelector('#chat-openmic').click()");
           await waitFor("document.querySelector('#chat-openmic').dataset.micState === 'listening'");
           assert.equal(await js("document.querySelector('#chat-openmic').getAttribute('aria-pressed')"), 'true', `${label}: Open Mic is pressed while live`);
+          assert.match(await js("document.querySelector('#chat-openmic').getAttribute('aria-label')"), /^Stop/, `${label}: while live Open Mic's name says what a press does (Stop), as Forge's and Bots' Dictate do`);
           assert.ok(await js("document.querySelector('#chat-openmic').classList.contains('active')"), `${label}: Open Mic shows live`);
           await picture(`chat-${look}-${widthName}-live`, '.chat-composer-dock', 40);
           await delay(700);  // let the colour settle on the spring before reading it
@@ -321,6 +362,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
           await js("document.querySelector('#chat-openmic').click()");
           await waitFor("!document.querySelector('#chat-openmic').classList.contains('active')");
           assert.equal(await js("document.querySelector('#chat-openmic').getAttribute('aria-pressed')"), 'false', `${label}: not pressed once ended`);
+          assert.match(await js("document.querySelector('#chat-openmic').getAttribute('aria-label')"), /^Start/, `${label}: and its name goes back to Start`);
           assert.ok((await js('window.__cv.stopped')) >= 1, `${label}: ending Open Mic releases the microphone`);
           await delay(700);  // the colour eases back over the 410 ms spring
           const idleLook = JSON.parse(await js("JSON.stringify((n => { const c = getComputedStyle(n); return { colour: c.color, background: c.backgroundColor, border: c.borderTopColor, state: n.dataset.micState || null, active: n.classList.contains('active') }; })(document.querySelector('#chat-openmic')))"));
@@ -363,6 +405,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
       assert.equal(await exists('.forge-composer #chat-openmic, .forge-composer .chat-openmic-btn'), false, `${label}: Forge has no Open Mic button (it has no voice conversation to open)`);
       await js("(() => { const i = document.querySelector('#forge-message'); i.value = 'Fix it'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
       await checkTabOrder(label, '.forge-composer', ['.forge-composer .ms-forge-mic']);
+      await checkKeepsFocus(label, '.forge-composer .ms-forge-mic');
       await checkReducedMotion(label, ['.forge-composer .ms-forge-mic'], null);
       await js("document.querySelector('#forge-message').value = ''; true");
       await dictate(label, { button: '.forge-composer .ms-forge-mic', input: '#forge-message' });
@@ -374,6 +417,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
       m = await measure(['.forge-transcript-footer .ms-forge-mic'], '.forge-transcript-footer .forge-send');
       checkLayout(label, m, 1);
       await checkTabOrder(label, '.forge-transcript-composer', ['.forge-transcript-footer .ms-forge-mic', '.forge-transcript-footer .forge-send']);
+      await checkKeepsFocus(label, '.forge-transcript-footer .ms-forge-mic');
       await checkReducedMotion(label, ['.forge-transcript-footer .ms-forge-mic'], null);
       await js("(() => { const i = document.querySelector('.forge-pane .forge-transcript-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
       await dictate(label, { button: '.forge-transcript-footer .ms-forge-mic', input: '.forge-pane .forge-transcript-input' });
@@ -382,7 +426,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
   }
 
   // ==== 4. A Bots conversation =========================================================================================
-  await withBotsChat(async () => {
+  await withBotsChat(async ({ botId, sid }) => {
     for (const look of Object.keys(LOOKS)) {
       for (const [widthName, width, height] of WIDTHS) {
         await setLook(look); await size(width, height);
@@ -420,11 +464,39 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
           assert.equal(await js("document.querySelector('.bots-composer-primary').dataset.kind"), 'send', `${label}: Send is Send`);
           await checkTabOrder(label, '.bots-composer', ['.bots-composer-mic', '.bots-composer-call .agent-call-open', '.bots-composer-primary']);
           await checkReducedMotion(label, ['.bots-composer-mic', '.bots-composer-call .agent-call-open'], null);
+          // A Dictate the host cannot use is hidden (no recording support): it draws nothing and takes no room, and in the Advanced form the
+          // auto margin that pushes the voice buttons and Send right moves on to Call.
+          const hid = await js(`(() => { const mic = document.querySelector('.bots-composer-mic'), call = document.querySelector('.bots-composer-call'); mic.hidden = true;
+            const out = { display: getComputedStyle(mic).display, rects: mic.getClientRects().length, callMargin: getComputedStyle(call).marginLeft }; mic.hidden = false; return out; })()`);
+          assert.equal(hid.display, 'none', `${label}: a hidden Dictate is display: none (${hid.display})`);
+          assert.equal(hid.rects, 0, `${label}: a hidden Dictate draws nothing`);
+          if (form === 'advanced') assert.notEqual(hid.callMargin, '0px', `${label}: with Dictate hidden, Call takes the auto margin (${hid.callMargin})`);
           await js("(() => { const i = document.querySelector('.bots-composer-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
           assert.equal(await js("document.querySelector('.bots-composer-primary').dataset.kind"), 'send', `${label}: with nothing typed the round button rests as Send, not a second Call`);
           assert.equal(await js("document.querySelector('.bots-composer-primary').disabled"), true, `${label}: and is disabled until there is something to send`);
           if (form === 'simple') {
             await dictate(label, { button: '.bots-composer-mic', input: '.bots-composer-input' });
+            // While a clip is transcribed the button says so and a press does nothing: no second recording, no second insert.
+            await js("window.__cv.transcribeDelay = 900; window.__cv.transcribes.length = 0; window.__cv.gum.length = 0; (() => { const i = document.querySelector('.bots-composer-input'); i.value = 'Draft'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
+            await js("document.querySelector('.bots-composer-mic').click()");
+            await waitFor("document.querySelector('.bots-composer-mic').classList.contains('recording')");
+            await js("document.querySelector('.bots-composer-mic').click()");
+            await waitFor("document.querySelector('.bots-composer-mic').classList.contains('busy')");
+            const busy = await js(`(() => { const n = document.querySelector('.bots-composer-mic'); return { label: n.getAttribute('aria-label'), pressed: n.getAttribute('aria-pressed'), busy: n.getAttribute('aria-busy'), recording: n.classList.contains('recording') }; })()`);
+            assert.equal(busy.label, 'Transcribing', `${label}: while transcribing the button says so (${busy.label})`);
+            assert.equal(busy.busy, 'true', `${label}: and is aria-busy`);
+            assert.equal(busy.pressed, 'false', `${label}: and is no longer pressed`);
+            assert.equal(busy.recording, false, `${label}: and no longer shows recording`);
+            await js("document.querySelector('.bots-composer-mic').click()");
+            await delay(250);
+            assert.equal(await js('window.__cv.gum.length'), 1, `${label}: a press during transcription does not start a second recording`);
+            assert.equal(await js("document.querySelector('.bots-composer-mic').classList.contains('recording')"), false, `${label}: nor show one`);
+            await waitFor("document.querySelector('.bots-composer-input').value.includes('hello world') && !document.querySelector('.bots-composer-mic').classList.contains('busy')");
+            await delay(400);
+            assert.equal(await js("document.querySelector('.bots-composer-input').value"), 'Draft hello world', `${label}: the words are inserted once`);
+            assert.equal(await js('window.__cv.transcribes.length'), 1, `${label}: one clip was transcribed`);
+            assert.equal(await js("document.querySelector('.bots-composer-mic').getAttribute('aria-label')"), 'Dictate a message', `${label}: back to Dictate afterwards`);
+            await js("window.__cv.transcribeDelay = 0; (() => { const i = document.querySelector('.bots-composer-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
             // Escape stops a recording and the button stops showing it.
             await js("document.querySelector('.bots-composer-mic').click()");
             await waitFor("document.querySelector('.bots-composer-mic').classList.contains('recording')");
@@ -443,8 +515,135 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, demoState, 
         }
       }
     }
+    // Opening a bot at a narrow window must not flash the threads list: sheet mode is decided before the first paint. The page is sampled on
+    // every frame from the moment the bot is opened; no frame may draw the threads list, and every frame with the chat grid is already a sheet.
     await js("import('/static/js/botsUi.js').then(m => m.setAdvanced(false)); true");
+    await setLook('night'); await size(1100, 800);
+    await js("localStorage.removeItem('kairos:bots-convos-open'); true");  // 'Chats' remembered open (the default)
+    await navigate('botsHome');
+    await js(`(() => { const g = window.__flash = { frames: [], on: true };
+      const tick = () => { if (!g.on) return; const grid = document.querySelector('.bots-chatgrid'), list = document.querySelector('#bots-convos');
+        if (grid && list) g.frames.push({ sheet: grid.classList.contains('is-sheet'), opacity: parseFloat(getComputedStyle(list).opacity), drawn: list.getClientRects().length > 0 });
+        requestAnimationFrame(tick); };
+      requestAnimationFrame(tick); return true; })()`);
+    await navigate('botsShell', { agentId: botId, sessionId: sid });
+    await waitFor("document.querySelectorAll('.bots-log .bots-msg').length >= 2");
+    await delay(500);
+    const flash = await js("(() => { window.__flash.on = false; return window.__flash.frames; })()");
+    assert.ok(flash.length >= 3, `Bots at 1100 px: the page was sampled while the bot opened (${flash.length} frames)`);
+    assert.ok(flash.every(f => f.sheet), 'Bots at 1100 px: the threads sheet mode is on in every frame from the first, not after it');
+    assert.ok(flash.every(f => !(f.drawn && f.opacity > 0.01)), `Bots at 1100 px: the threads list is never drawn over the chat while the bot opens (${JSON.stringify(flash.filter(f => f.drawn && f.opacity > 0.01).slice(0, 3))})`);
+    assert.equal(await js("document.querySelector('.bots-head-convos').getAttribute('aria-expanded')"), 'false', 'Bots at 1100 px: the Chats button says the list is closed');
   });
+
+  // ==== 4b. The voice buttons survive a resize across 768 px, and the terminal chat style ===============================
+  // 'Mid-use' means the button is live when the window changes: the same buttons stay (the page does not rebuild them), their state and
+  // names stay, and they end up where each layout wants them.
+  await navigate('home'); await waitFor("!!document.querySelector('#app-switcher')");  // out of Bots mode first, as section 5 does
+  await win.loadURL(base); await waitFor("!!document.querySelector('.nc-cards')");
+  await setLook('night'); await size(1440, 900); await openChat('s1');
+  await js("window.__tag = { mic: document.querySelector('#chat-mic'), om: document.querySelector('#chat-openmic') }; (() => { const i = document.querySelector('#chat-input'); i.value = 'Draft'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
+  const stateOf = () => js(`(() => { const t = window.__tag, mic = document.querySelector('#chat-mic'), om = document.querySelector('#chat-openmic');
+    return { micSame: mic === t.mic, omSame: om === t.om, recording: mic.classList.contains('recording'), micPressed: mic.getAttribute('aria-pressed'), micLabel: mic.getAttribute('aria-label'),
+      omActive: om.classList.contains('active'), omPressed: om.getAttribute('aria-pressed'), omLabel: om.getAttribute('aria-label'), omState: om.dataset.micState || null,
+      omInBar: !!document.querySelector('.chat-input-right > #chat-openmic'), omInMore: document.getElementById('overflow-menu').contains(om), micInBar: !!document.querySelector('.chat-input-right > #chat-mic'),
+      barOrder: [...document.querySelector('.chat-input-right').children].map(n => n.id).filter(Boolean).join(',') }; })()`);
+  // Dictate, mid-recording: desktop to phone and back.
+  await js("document.querySelector('#chat-mic').click()");
+  await waitFor("document.querySelector('#chat-mic').classList.contains('recording')");
+  await size(390, 844); await delay(300);
+  let st = await stateOf();
+  assert.ok(st.micSame && st.omSame, 'resize to a phone mid-recording: the same buttons, not rebuilt ones');
+  assert.ok(st.recording && st.micPressed === 'true' && /^Stop/.test(st.micLabel), `resize to a phone mid-recording: Dictate is still recording, pressed and named Stop (${JSON.stringify(st)})`);
+  assert.ok(st.micInBar && st.omInMore && !st.omInBar, `resize to a phone: Dictate stays by Send and Open Mic goes into More (${JSON.stringify(st)})`);
+  await size(1440, 900); await delay(300);
+  st = await stateOf();
+  assert.ok(st.micSame && st.omSame && st.recording && st.micPressed === 'true', `back on a desktop mid-recording: same buttons, still recording and pressed (${JSON.stringify(st)})`);
+  assert.equal(st.barOrder, 'chat-mic,chat-openmic,chat-send', 'back on a desktop: Dictate, Open Mic, Send in that order');
+  await js("document.querySelector('#chat-mic').click()");
+  await waitFor("document.querySelector('#chat-input').value.includes('hello world') && !document.querySelector('#chat-mic').classList.contains('busy')");
+  assert.equal(await js("document.querySelector('#chat-mic').getAttribute('aria-pressed')"), 'false', 'after the resize the recording still stops cleanly and transcribes');
+  // Open Mic, mid-conversation: desktop to phone and back.
+  await js("window.__cv.stopped = 0; document.querySelector('#chat-openmic').click()");
+  await waitFor("document.querySelector('#chat-openmic').dataset.micState === 'listening'");
+  await size(390, 844); await delay(300);
+  st = await stateOf();
+  assert.ok(st.omSame && st.omActive && st.omPressed === 'true' && /^Stop/.test(st.omLabel) && st.omState === 'listening', `resize to a phone mid-Open Mic: same button, still live, pressed, named Stop (${JSON.stringify(st)})`);
+  assert.ok(st.omInMore && !st.omInBar, 'resize to a phone mid-Open Mic: it sits in More');
+  await size(1440, 900); await delay(300);
+  st = await stateOf();
+  assert.ok(st.omSame && st.omActive && st.omPressed === 'true' && st.omState === 'listening' && st.omInBar && !st.omInMore, `back on a desktop mid-Open Mic: same button, live, back beside Send (${JSON.stringify(st)})`);
+  assert.equal(st.barOrder, 'chat-mic,chat-openmic,chat-send', 'back on a desktop with Open Mic live: Dictate, Open Mic, Send in that order');
+  await js("document.querySelector('#chat-openmic').click()");
+  await waitFor("!document.querySelector('#chat-openmic').classList.contains('active')");
+  assert.ok((await js('window.__cv.stopped')) >= 1, 'after the resize, ending Open Mic still releases the microphone');
+  noErrors('resize mid-use');
+
+  // The terminal chat style: sharp 34 px squares like its Send, the same order, the same states (red Dictate, live Open Mic).
+  try {
+    await setChatStyle('terminal'); await size(1440, 900); await openChat('s1');
+    const label = 'terminal chat style, main chat';
+    const m = await measure(['#chat-mic', '#chat-openmic'], '#chat-send');
+    assert.ok(!m.missing && m.domOrder, `${label}: Dictate, Open Mic, Send in that order`);
+    for (const v of m.voice) {
+      assert.ok(v.shown && v.label && v.title, `${label}: shown and named`);
+      assert.ok(Math.abs(v.w - 34) <= 1 && Math.abs(v.h - 34) <= 1 && Math.abs(v.h - m.send.h) <= 1.5, `${label}: 34 px, the size of the terminal Send (${v.w} x ${v.h} vs ${m.send.h})`);
+      assert.equal(v.radius, '10px', `${label}: sharp like the terminal Send, not round (${v.radius})`);
+      assert.equal(v.bgImage, 'none', `${label}: nothing gold on them`);
+      assert.ok(Math.abs(v.cy - m.send.cy) <= 2, `${label}: on Send's row`);
+    }
+    assert.ok(m.voice[0].right <= m.voice[1].left + 0.5 && m.voice[1].right <= m.send.left + 0.5, `${label}: left to right on screen`);
+    assert.equal(m.inPlus, false, `${label}: not in the + menu`);
+    await js("(() => { const i = document.querySelector('#chat-input'); i.value = 'Tab order'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    await checkTabOrder(label, '.chat-input-bar', ['#chat-mic', '#chat-openmic', '#chat-send']);
+    await js("(() => { const i = document.querySelector('#chat-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); document.activeElement?.blur(); })()");
+    const paint = selector => js(`(() => { const c = getComputedStyle(document.querySelector(${q(selector)})); return { colour: c.color, border: c.borderTopColor, background: c.backgroundColor }; })()`);
+    const token = name => js(`(() => { const p = document.createElement('span'); p.style.color = 'var(${name})'; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; })()`);
+    await dbg('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 }); await delay(700);
+    const idle = await paint('#chat-mic');
+    await js("document.querySelector('#chat-mic').click()");
+    await waitFor("document.querySelector('#chat-mic').classList.contains('recording')");
+    await dbg('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 }); await delay(700);
+    const rec = await paint('#chat-mic');
+    assert.equal(rec.colour, await token('--danger'), `${label}: Dictate turns danger-red while it records (${rec.colour})`);
+    assert.notEqual(rec.colour, idle.colour, `${label}: and differs from idle`);
+    await js("document.querySelector('#chat-mic').click()");
+    await waitFor("!document.querySelector('#chat-mic').classList.contains('recording') && !document.querySelector('#chat-mic').classList.contains('busy')");
+    await js("document.querySelector('#chat-openmic').click()");
+    await waitFor("document.querySelector('#chat-openmic').dataset.micState === 'listening'");
+    await dbg('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 }); await delay(700);
+    const live = await paint('#chat-openmic');
+    assert.equal(live.colour, await token('--success'), `${label}: Open Mic listens in green (${live.colour})`);
+    await js("document.querySelector('#chat-openmic').click()");
+    await waitFor("!document.querySelector('#chat-openmic').classList.contains('active')");
+    await checkReducedMotion(label, ['#chat-mic', '#chat-openmic'], null);
+    noErrors(label);
+  } finally { await setChatStyle('standard'); }
+
+  // Forge on a phone: Dictate is where it always was (the end of the footer, after Send); on a desktop it is before Send; the window
+  // can change between the two and the button follows without being rebuilt.
+  await win.loadURL(base); await waitFor("!!document.querySelector('.nc-cards')");
+  await setLook('night'); await size(1440, 900);
+  for (const [screen, open, mic, send, input] of [
+    ['Forge Home', openForgeHome, '.forge-composer .ms-forge-mic', '.forge-composer-send', '#forge-message'],
+    ['Forge session', openForgeSession, '.forge-transcript-footer .ms-forge-mic', '.forge-transcript-footer .forge-send', '.forge-pane .forge-transcript-input'],
+  ]) {
+    await open();
+    const label = `${screen} on a phone`;
+    await js(`window.__forgeMic = document.querySelector(${q(mic)}); true`);
+    const where = () => js(`(() => { const m = document.querySelector(${q(mic)}), s = document.querySelector(${q(send)}), kids = [...m.parentElement.children];
+      return { same: m === window.__forgeMic, shown: m.getClientRects().length > 0, after: kids.indexOf(m) > kids.indexOf(s), before: m.nextElementSibling === s, label: m.getAttribute('aria-label') || '', pressed: m.getAttribute('aria-pressed') }; })()`);
+    await size(390, 844); await delay(400);
+    let w = await where();
+    // (Whether it is drawn on a phone depends on the phone composer's own rest/expanded state, which is not this change's; where it sits is.)
+    assert.ok(w.same && w.after && !w.before, `${label}: the same button, at the end of the footer after Send (${JSON.stringify(w)})`);
+    assert.match(w.label, /^Dictate/, `${label}: named`);
+    assert.equal(w.pressed, 'false', `${label}: not pressed`);
+    await size(1440, 900); await delay(400);
+    w = await where();
+    assert.ok(w.same && w.shown && w.before, `${label}: back on a desktop the same button is directly before Send (${JSON.stringify(w)})`);
+    noErrors(label);
+  }
 
   // ==== 5. A phone is left as it was =====================================================================================
   // Back to the main app first: the Bots conversation leaves the window in Bots mode, whose home has no new-chat cards.

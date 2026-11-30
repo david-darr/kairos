@@ -571,9 +571,11 @@
   .kairos-redesign:is([data-view=chat], [data-view=home]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) #chat-openmic[data-mic-state=transcribing]:not([hidden]),
   .kairos-redesign:is([data-view=chat], [data-view=home]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) #chat-openmic[data-mic-state=thinking]:not([hidden]) { color: var(--rd-ink-dim); }
   .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-openmic[data-mic-state=listening]::after { border-radius: inherit; }
+  /* Reduced motion: these repeat the base rules' selectors so they win on specificity (the shorter ones lost, and the press still shrank
+     the buttons): no press shrink, and only colour fades. */
   @media (prefers-reduced-motion: reduce) {
-    .kairos-redesign:is([data-view=chat], [data-view=home]) :is(#chat-mic, #chat-openmic) { transition: color var(--rd-dur-fade) var(--rd-ease), background var(--rd-dur-fade) var(--rd-ease), border-color var(--rd-dur-fade) var(--rd-ease); }
-    .kairos-redesign:is([data-view=chat], [data-view=home]) :is(#chat-mic, #chat-openmic):active { transform: none; }
+    .kairos-redesign:is([data-view=chat], [data-view=home]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) :is(#chat-mic, #chat-openmic):not([hidden]) { --rd-press: 1; transition: color var(--rd-dur-fade) var(--rd-ease), background var(--rd-dur-fade) var(--rd-ease), border-color var(--rd-dur-fade) var(--rd-ease); }
+    .kairos-redesign:is([data-view=chat], [data-view=home]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) :is(#chat-mic, #chat-openmic):not([hidden]):active { transform: none; }
     .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-mic.recording::after, .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-openmic::after { animation: none; transition: none; transform: none; }
   }
 

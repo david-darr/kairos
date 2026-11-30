@@ -303,6 +303,8 @@
 [data-app-mode="bots"] .bots-chatgrid.is-sheet > .bots-convos { position: absolute; z-index: 4; top: 54px; left: 8px; width: min(320px, calc(100% - 16px)); max-height: 70%; box-shadow: var(--rd-elev-float); background: var(--rd-surface-solid); }
 [data-app-mode="bots"] .bots-chatgrid.is-sheet.is-collapsed > .bots-convos { opacity: 0; transform: translateY(-8px); }
 [data-app-mode="bots"] .bots-chatgrid.is-sheet > .bots-convo-card { height: 100%; }
+/* The page picks sheet mode before its first paint (botsShell.js); this keeps that first change from fading the list out. */
+[data-app-mode="bots"] .bots-chatgrid.is-settling > .bots-convos { transition: none; }
 @media (prefers-reduced-motion: reduce) {
   [data-app-mode="bots"] .bots-chatgrid.is-sheet.is-collapsed > .bots-convos { transform: none; }
 }

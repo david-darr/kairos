@@ -210,14 +210,16 @@ export async function render(container, tabId, options = {}) {
   const secNodes = Object.fromEntries(SECTIONS_NOW.map(id => [id, h('section', { id: `bots-sec-${id}`, class: `bots-sec bots-sec-${id}`, role: 'tabpanel', 'aria-labelledby': `bots-sec-tab-${id}`, 'data-sec': id })]));
   // 2026-11-30: the Chat section's own width decides whether the threads sit beside the conversation or open over it. Its width does not
   // depend on which of those it is doing, so this cannot flip back and forth.
+  let watchedWidth = 0;
+  const followWidth = () => {
+    const width = secNodes.chat.clientWidth;
+    if (!width || width === watchedWidth) return;
+    watchedWidth = width;
+    const now = width < SHEET_BELOW;
+    if (now !== squeezed) { squeezed = now; onNarrow(); }
+  };
   if (!fdMode && typeof ResizeObserver === 'function') {
-    const watch = new ResizeObserver(() => {
-      const width = secNodes.chat.clientWidth;
-      if (!width || width === watch.last) return;
-      watch.last = width;
-      const now = width < SHEET_BELOW;
-      if (now !== squeezed) { squeezed = now; onNarrow(); }
-    });
+    const watch = new ResizeObserver(followWidth);
     watch.observe(secNodes.chat);
     offs.push(() => watch.disconnect());
   }
@@ -238,6 +240,14 @@ export async function render(container, tabId, options = {}) {
   document.dispatchEvent(new CustomEvent('kairos:bots-selected', { detail: { agentId: agent.id } }));
   for (const id of SECTIONS_NOW) if (secNodes[id] !== secNodes.chat) secNodes[id].inert = true;
   secNodes.chat.classList.add('is-on');
+  // Decide sheet mode now, before the first paint: the observer above only reports after layout, and by then a remembered-open threads list
+  // would already be drawn over the chat and then fade away. The settling class keeps this first change from animating.
+  if (!fdMode && typeof ResizeObserver === 'function') {
+    chatGrid.classList.add('is-settling');
+    followWidth();
+    void chatGrid.offsetWidth;
+    chatGrid.classList.remove('is-settling');
+  }
 
   const mountSection = async id => {
     if (mounted[id] || disposed || FD_TABS.includes(id) && fdMode) return;
