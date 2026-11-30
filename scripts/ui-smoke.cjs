@@ -65,6 +65,9 @@ function liveEvent(id, type, value) {
   liveBroadcast({ type, sessionId: id, turnId: run.turnId, revision: run.revision, value });
 }
 function liveFinish(id, status = 'done') { liveChange(id, { status, stopping: false, permission: null, error: null }); }
+// The header's controls in plain words (text-controls-checks.cjs): its stand-in server answers only while demoState.textControls is set.
+const textControls = require('./text-controls-checks.cjs');
+const textControlsBackend = textControls.backend({ state: demoState, liveRuns, liveBroadcast, liveChange, liveChunk, liveFinish });
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   // The site (docs/) may read GitHub's public release data; nothing else leaves.
@@ -152,6 +155,8 @@ const server = http.createServer(async (req, res) => {
         if (active) liveFinish(parsed.session_id, 'stopped');
         res.end(JSON.stringify({ stopping: active })); return;
       }
+      const typedControl = textControlsBackend.mutate(url.pathname, req.method, parsed);
+      if (typedControl !== undefined) { res.end(JSON.stringify(typedControl)); return; }
       const updated = (url.pathname.startsWith('/api/image-provider') && imageBackend.mutate(url.pathname, req.method, parsed)) || botsAnswer(backend => backend.mutate?.(url.pathname, req.method, parsed, Object.fromEntries(url.searchParams)))
         || (demoState.g4Live && g4Backend.mutate(url.pathname, req.method, parsed)) || mutate(url.pathname === '/api/chat/live' ? '/api/chat/stream' : url.pathname,
         req.method, parsed, Object.fromEntries(url.searchParams));
@@ -736,6 +741,13 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['media viewer'], errors }, null, 2));
       console.log('Screenshots: ' + output);
       return;
+    }
+    if (process.argv.includes('--text-controls-only')) {  // The header's controls in plain words, both looks, desktop and phone (text-controls-checks.cjs).
+      await textControls.run({ js, win, waitFor, delay, navigate, capture, demoState, writes, liveRuns });
+      assert.deepEqual(errors, [], 'Text controls renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['text controls'], errors }, null, 2));
+      console.log('PASS: text controls (permission and model by text with the header following, Undo, an approval answered by typing yes, history, phone; Night and Parchment).');
+      console.log('Screenshots: ' + output); return;
     }
     if (process.argv.includes('--chat-popups-only')) {  // Every popup, menu and side panel in a chat (chat-popups-checks.cjs).
       const problems = await require('./chat-popups-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });

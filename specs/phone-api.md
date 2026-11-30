@@ -225,6 +225,24 @@ Relay answers: `200` sent; `401` forget the install and register again on the re
 dropped; `410` drops the phone's push registration (for an activity push, only that activity's token); `429`, `5xx`
 and no answer retry with backoff, at most five times.
 
+## Header changes typed in words (2026-11-30)
+
+`POST /api/chat/live` reads a plain message such as "change chat permission to auto", "use Opus" or "switch to
+supervised" before any model (`services/chat_text_controls.py`). The phone needs nothing new to see such a change:
+
+- the send answers `{turn_id, text_control}` (the phone's `ChatStartDTO` reads `turn_id` and ignores the rest);
+- the live stream carries the usual `started`, a `chunk` with the line ("Permission set to Supervised."), an
+  `update` with `textControl`, then an `update` with status `done`. The phone reads the chat again when a turn ends,
+  and `GET /api/sessions/{id}` then has the new `permission_mode`, `model_endpoint_id` and `model_override`, and the
+  line as a display-only assistant message (`kind: "text_control"`);
+- no push is sent for it.
+
+A waiting approval can be answered with "yes" or "no" by posting it to `POST /api/chat/live` while the turn runs; the
+answer is `{text_control: {kind: "approval", outcome}}` and no turn starts. The phone app today queues a message while a
+reply runs, so it answers approvals with its buttons only; sending the reply while `run.request` is set would let it
+answer in words too. Only the chat's owner can answer, and an unclear reply runs nothing. Tests:
+`scripts/test_text_controls.py`, `scripts/test_text_controls_phone.py`.
+
 ## Where the desktop differs from PHONE-API.md
 
 1. **Desktop-only routes** (decision 11). The contract says a token has "the same rights as that account's browser

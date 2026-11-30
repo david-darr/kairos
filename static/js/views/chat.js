@@ -435,6 +435,60 @@ function syncPermissionPill(mode) {
   pill.setAttribute('aria-label', `Permissions: ${PERMISSION_NAMES[mode] || PERMISSION_NAMES.base}`);
   for (const item of document.querySelectorAll('#chat-permission-menu [data-mode]')) item.setAttribute('aria-checked', String(item.dataset.mode === mode));
 }
+
+// The header's controls worked in plain words (services/chat_text_controls.py, 2026-11-30): "switch to supervised",
+// "use Opus", "yes" to a waiting approval. The server makes the change through the header's own code and the chat
+// shows one short line for it; the header here then follows. A raised permission's line offers Undo, which goes
+// through the permission control itself, as picking the old mode in the header does.
+const ICON_SHIELD = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/></svg>';
+const ICON_MODEL = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>';
+function textControlLine(card, control, sessionId, { undoable = true } = {}) {
+  card.classList.add('msg-text-control');
+  card.removeAttribute('data-live-turn');
+  card.removeAttribute('aria-busy');
+  const line = el('div', { class: 'msg-text-control-line', role: 'status' }, [el('span', { class: 'msg-text-control-text', text: control.line || '' })]);
+  line.insertAdjacentHTML('afterbegin', control.kind === 'model' ? ICON_MODEL : ICON_SHIELD);
+  const select = document.getElementById('chat-permission-mode');
+  if (undoable && control.kind === 'permission' && control.raised && control.changed && (select?.dataset.saved || 'base') === control.mode) {
+    const undo = el('button', { type: 'button', class: 'btn quiet msg-text-control-undo', text: 'Undo',
+      'aria-label': `Undo: set permission back to ${PERMISSION_NAMES[control.previous] || PERMISSION_NAMES.base}` });
+    undo.addEventListener('click', () => {
+      const current = document.getElementById('chat-permission-mode');
+      if (!current || sessionId !== activeSessionId || current.disabled) return;
+      undo.disabled = true; undo.textContent = 'Undone';
+      if ((current.dataset.saved || 'base') !== control.mode) return;
+      current.value = control.previous === 'auto' ? 'auto' : 'base';
+      current.dispatchEvent(new Event('change'));
+    });
+    line.append(undo);
+  }
+  card.replaceChildren(line);
+  return card;
+}
+function followTextControl(control, sessionId) {
+  if (sessionId !== activeSessionId || !control) return;
+  if (control.kind === 'permission') syncPermissionMode(control.mode);
+  else if (control.kind === 'model' && control.changed) {
+    refreshModelPicker(control.model_endpoint_id, control.model_override ?? null, control.effort ?? null).catch(() => {});
+  }
+}
+// "yes" or "no" while this chat's approval waits: the server answers it with the same choice as Allow once or
+// Deny. A reply it cannot read as either answers nothing and stays in the box.
+async function answerApprovalInWords(sessionId, text, input) {
+  let result;
+  try {
+    result = await api('/api/chat/live', { method: 'POST', toast: false, body: JSON.stringify({ session_id: sessionId, message: text }) });
+  } catch (error) {
+    toast(String(error.message || error).replace(/^\d+: /, ''), 'error');
+    return true;
+  }
+  const control = result?.text_control;
+  if (!control) return false;
+  if (control.outcome === 'allow' || control.outcome === 'deny') {
+    input.value = ''; input.style.height = 'auto'; input.dispatchEvent(new Event('input'));
+  } else toast(control.line, 'error');
+  return true;
+}
 let activeProjectFilter = null; // David's ask 2026-09-12 — null = "All Chats"
 let stagedAttachments = []; // [{id, filename}]
 let activeWebCapture = null;
@@ -545,7 +599,7 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
     if (entry.permission && entry.permission.id !== shownPermission) {
       const request = entry.permission;
       shownPermission = request.id;
-      showPermissionPrompt(request, () => chatStream.clearPermission(sessionId, request.id), request.kind === 'question' ? { dock: composerRefs?.questionHost } : {});
+      showPermissionPrompt(request, () => chatStream.clearPermission(sessionId, request.id), request.kind === 'question' ? { dock: composerRefs?.questionHost } : { modeless: true });
     } else if (!entry.permission && shownPermission) {
       dismissPermissionPrompt(shownPermission);
       shownPermission = null;
@@ -554,11 +608,25 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
     const current = sessionId === activeSessionId && replyCard.isConnected;
     if (current) syncChatBusy(entry.status === 'processing');
     replyCard.setAttribute('aria-busy', String(entry.status === 'processing'));
-    if (entry.text) {
+    // An approval answered in words while this reply runs: its line, for every open window (2026-11-30).
+    if (entry.textControlNote && replyCard.dataset.controlNote !== entry.textControlNote) {
+      replyCard.dataset.controlNote = entry.textControlNote;
+      replyCard.querySelector('.msg-text-control-note')?.remove();
+      const note = el('div', { class: 'msg-text-control-note', role: 'status', text: entry.textControlNote });
+      note.insertAdjacentHTML('afterbegin', ICON_SHIELD);
+      replyCard.insertBefore(note, replyBody);
+    }
+    if (entry.text && !entry.textControl) {
       renderMessageBody(replyBody, entry.text, sessionId, true, { live: entry.status === 'processing' });
       if (entry.status === "processing") replyBody.appendChild(cursor);
     }
-    if (entry.status === "done") {
+    if (entry.status === "done" && entry.textControl) {
+      // A header change typed in words: no reply, one line, and the header follows.
+      // The header follows first, so the line knows whether the raised mode is still the saved one (its Undo).
+      followTextControl(entry.textControl, sessionId);
+      textControlLine(replyCard, { ...entry.textControl, line: entry.text || entry.textControl.line }, sessionId);
+      unsubscribe();
+    } else if (entry.status === "done") {
       replyCard.removeAttribute('data-live-turn');
       cursor.remove();
       if (entry.handoffs) replyCard.remove();
@@ -2928,10 +2996,18 @@ async function openSession(sessionId, sessionsList, messages) {
   syncPermissionMode(session.permission_mode);
   messages.innerHTML = "";
   messages.dataset.sessionId = sessionId;
-  for (const msg of session.messages) {
+  // A header change typed in words is one line; only the newest such line can still undo (2026-11-30).
+  const lastControl = session.messages.map(msg => msg.kind).lastIndexOf('text_control');
+  session.messages.forEach((msg, index) => {
+    if (msg.kind === 'text_control' && msg.role === 'assistant') {
+      const card = el('div', { class: 'msg assistant' });
+      card.dataset.ts = String(msg.ts || Date.now() / 1000);
+      messages.appendChild(textControlLine(card, { ...(msg.text_control || {}), line: msg.content }, sessionId, { undoable: index === lastControl }));
+      return;
+    }
     messages.appendChild(messageCard(msg.role, msg.content, msg.ts, msg.status,
       (msg.image_attachment_ids || []).map(id => `/api/chat/images/${encodeURIComponent(sessionId)}/${encodeURIComponent(id)}`), msg));
-  }
+  });
   addRewindActions(messages, session);
   activeTimeline?.update(session);
   // Reattach to a turn still generating (David's ask 2026-09-12) — its
@@ -3012,6 +3088,10 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
   const referenceLabels = references.map(ref => `@${ref.kind}: ${ref.label}`).join('\n');
   const text = [draft, referenceLabels].filter(Boolean).join('\n\n');
   if (chatStream.getInFlight(activeSessionId)?.status === 'processing') {
+    // A tool waits for this chat's approval: "yes" or "no" answers it, anything else runs nothing (2026-11-30).
+    const waiting = chatStream.getInFlight(activeSessionId).permission;
+    if (waiting && waiting.kind !== 'question' && draft && !references.length && !stagedAttachments.length && !draft.startsWith('/')
+        && await answerApprovalInWords(activeSessionId, draft, input)) return;
     // A reply is still running: queue it (see queuedBySession).
     if (!text) return;
     if (draft.startsWith('/')) { toast('Slash commands run once the reply finishes', 'error'); return; }

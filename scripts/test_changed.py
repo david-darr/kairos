@@ -65,7 +65,7 @@ UI_FLAGS = {"design": "--design-only", "google": "--google-only", "g3": "--g3-on
             "mobile": "--mobile-only", "mobile-shell": "--mobile-shell-only", "g2": "--g2-only",
             "chat-references": "--chat-references-only", "desktop-layout": "--desktop-layout-only", "home": "--home-only",
             "media-viewer": "--media-viewer-only", "makes": "--makes-only",
-            "settings-desk": "--settings-desk-only"}
+            "settings-desk": "--settings-desk-only", "text-controls": "--text-controls-only"}
 # Plain-language words for the units named after Part 2 groups, so file names can match them.
 UNIT_WORDS = {"g1": "kip appearance home mascot", "g2": "chat composer attachments voice dictation artifact panes",
               "g3": "agents phone appearance village", "g4": "notes email", "g4-calendar": "calendar", "g5": "library documents vault",
@@ -74,7 +74,8 @@ UNIT_WORDS = {"g1": "kip appearance home mascot", "g2": "chat composer attachmen
               "interface-details": "interface", "mobile-chrome": "mobile", "desktop-layout": "notes vault tasks",
               "media-viewer": "chat media viewer images video audio attachments artifact",
               "makes": "makes pane design designs files artifact chat apps react sucrase chart runtime",
-              "settings-desk": "settings desk sections connections integrations account"}
+              "settings-desk": "settings desk sections connections integrations account",
+              "text-controls": "chat composer permission permissions model picker approval text controls"}
 SYNONYMS = {"agents": "bots", "agent": "bots", "bot": "bots", "frontdesk": "fdbot fdwork frontdesk kip", "kip": "frontdesk mascot",
             "redesign": "", "views": ""}
 

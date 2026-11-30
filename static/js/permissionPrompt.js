@@ -37,12 +37,15 @@ export function dismissPermissionPrompt(requestId = null) {
  * Show one request and answer it.
  * @param {object} request  the payload from the server
  * @param {(answer: object) => void} [onAnswered]
- * @param {{mount?: HTMLElement}} [options]  defaults to the document body, so
- *   a caller does not need a view root in scope to raise a modal.
+ * @param {{mount?: HTMLElement, modeless?: boolean}} [options]  defaults to the document body, so
+ *   a caller does not need a view root in scope to raise a modal. `modeless` (the main chat on a wide
+ *   window, 2026-11-30): the same card, but the chat behind it stays usable, so "yes" or "no" can be
+ *   typed in its composer (services/chat_text_controls.py). Escape and closing still reject.
  */
 export function showPermissionPrompt(request, onAnswered, options = {}) {
   if (request?.kind === 'question') return showQuestionPrompt(request, onAnswered, { dock: options.dock || null, mount: options.mount || document.body });
   const { mount = document.body, inline = false } = options;
+  const modeless = !inline && !!options.modeless && !mobileOn();
   dismissPermissionPrompt();
   const previous = document.activeElement;
   const status = el("p", { role: "alert", class: "permission-error" });
@@ -62,7 +65,9 @@ export function showPermissionPrompt(request, onAnswered, options = {}) {
     ]),
     status, buttons,
     // Redesign only: shown by redesign-overlays.css, hidden (attribute) otherwise.
-    inline ? null : el("p", { class: "permission-note", hidden: "", text: "Closing this window rejects the request." }),
+    inline ? null : el("p", { class: "permission-note", hidden: "", text: modeless
+      ? "Choose here, or type yes or no in the chat. Closing this window rejects the request."
+      : "Closing this window rejects the request." }),
   ]);
   // 2026-10-14: bot requests use the same choices and route in their stream.
   if (inline) {
@@ -145,6 +150,12 @@ export function showPermissionPrompt(request, onAnswered, options = {}) {
   open = dialog;
   mount.append(dialog);
   if (inline) dialog.show();
+  else if (modeless) {
+    // A dialog shown without a modal does not close on Escape by itself: the same key still rejects.
+    dialog.classList.add('is-modeless');
+    dialog.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); dialog.close(); } });
+    dialog.show(); buttons.querySelector("button")?.focus();
+  }
   else { dialog.showModal(); buttons.querySelector("button")?.focus(); }
   return dialog;
 }

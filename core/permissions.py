@@ -178,10 +178,12 @@ def record_event(entry: dict) -> None:
     _save(data)
 
 
-def record_mode_change(session_id: str, mode: str, user: str) -> None:
+def record_mode_change(session_id: str, mode: str, user: str, via: str | None = None) -> None:
+    """`via` says how, when it was not the header's pill: "text" for the person's own typed words
+    (services/chat_text_controls.py, 2026-11-30)."""
     data = _load()
     _record(data, {"decision": "chat_mode_changed", "session_id": session_id,
-                   "mode": mode, "by": user})
+                   "mode": mode, "by": user, **({"via": via} if via else {})})
     _save(data)
 
 

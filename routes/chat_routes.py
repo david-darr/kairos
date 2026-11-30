@@ -13,7 +13,7 @@ from pydantic import BaseModel, model_validator
 from core import bot_chat_store, attachments, chat_artifacts, chat_files, chat_makes, chat_references, cli_access, office_preview
 from core.auth import auth_manager
 from core.middleware import require_user, get_current_user, phone_device
-from services import chat_live, chat_service
+from services import chat_live, chat_service, chat_text_controls
 from services import chat_summary
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -245,6 +245,13 @@ async def start_live_chat(body: ChatRequest, request: Request, user: str = Depen
     session = chat_live.require_session(body.session_id, user)
     if session.get("agent_id"):
         return await _start_bot_turn(body, session, user, is_admin, from_phone=phone_device(request) is not None)
+    # The header's controls in the person's own words (2026-11-30): "switch to supervised", "use Opus", or
+    # "yes" to a waiting approval. Only this message counts, never anything a model read.
+    controlled = await chat_text_controls.handle(body.session_id, user, body.message,
+                                                 has_extras=bool(body.attachment_ids or body.references),
+                                                 request_id=body.request_id)
+    if controlled is not None:
+        return controlled
     try:
         chat_service.validate_image_attachments(body.session_id, body.attachment_ids)
         context = await asyncio.to_thread(chat_references.resolve, body.session_id, body.references, is_admin, user)
