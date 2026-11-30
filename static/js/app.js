@@ -21,7 +21,7 @@ import { phoneRoute, initMobileShell, isPhoneShell } from './mobileShell.js';
 import { hasLeaveGuard, canLeaveView } from './leaveGuard.js';
 
 import { mountForgeRail } from './forgeRail.js';
-import { MODES, FORGE_NAV, BOTS_NAV, BOTS_TEAM_TABS, restoreMode, modeForTab, homeTabFor } from './appModes.js';
+import { MODES, FORGE_NAV, BOTS_NAV, restoreMode, modeForTab, homeTabFor } from './appModes.js';
 import { createSwitcher } from './appSwitcher.js';
 import { normalizeBotsTarget, notificationTarget, sessionTarget } from './botsNavigation.js';
 import { createWatcher as watchBotInbox, prefs as botNotifyPrefs } from './botNotifications.js';
@@ -89,13 +89,10 @@ function rememberMode(mode) {
 export async function switchMode(mode) {
   if (!modeAllowed(mode)) return;
   rememberMode(MODES.includes(mode) ? mode : 'kairos');
-  const requested = navigationRequests;
-  // 2026-11-29 (David: tab changes feel slow): the mode's home no longer waits for the sidebar rebuild (auth and
-  // custom-tab fetches, 100 ms and more). Both start together; the page fades in while the sidebar fills.
-  const built = buildSidebar();
-  // A screen asked for in the same instant (a chat link, a notification, a quick click) is where the person
-  // is going: the mode's home must not land on top of it (2026-11-10).
-  if (requested !== navigationRequests) { await built; return; }
+  // 2026-11-29 (David: tab changes feel slow): the sidebar redraws from what it last knew (buildSidebar), in the same
+  // moment as the page is asked for, so the mode's home does not wait on the network. A navigation asked for later wins
+  // by navigationVersion, as it does for every tab change.
+  const built = rebuildSidebar();
   const shown = switchTab(homeTabFor(appMode));
   await built;
   return shown;
@@ -182,17 +179,17 @@ function switchTabNow(tabId, options) {
 }
 
 // Tab change (2026-11-17, the mock's "tab change" curve): the old tab fades out and settles to .985 while the new
-// one fades in from .985 and settles to 1, on the gentle curve in 240 ms (style.css :root.tab-fade; reduced
+// one fades in from .985, 120 ms on the quick ease-out since 2026-11-29 (redesign-shell.css :root.tab-fade; reduced
 // motion: a plain fade). Only #view-content is captured, so the sidebar and the rest of the page stay put. The
-// new tab is captured once it has drawn, or after 220 ms at most, so a slow tab never freezes the screen: it
+// new tab is captured once it has drawn, or after FIRST_DRAW_WAIT at most, so a slow tab never freezes the screen: it
 // fades in as "Loading" and fills as it arrives. Changing to the same tab (a chat opening another chat) is
 // not a tab change and does not fade.
 let fadeRun = 0;
 // The fade waits for the new tab's first draw, but never longer than this (2026-11-29: was 220 ms; the new tab
 // is on screen within about 100 ms of the click, and a slow one fades in as "Loading" and fills as it arrives).
 const FIRST_DRAW_WAIT = 80;
-let pendingSidebar = null;   // the sidebar rebuild a mode change started (performSwitch); switches resolve once it is done
-const isBuiltInTab = id => [...NAV, ...FORGE_NAV, ...BOTS_NAV].some(item => item.id === id) || ['forgeShell', 'botsShell', 'botsAutomations', 'browse'].includes(id) || Object.hasOwn(BOTS_TEAM_TABS, id);
+// A sidebar rebuild that logs its failure (the console check of the UI tests sees it) instead of hiding it.
+const rebuildSidebar = () => buildSidebar().catch(error => { console.error('Sidebar rebuild failed', error); });
 function fadeSwitch(tabId, options) {
   const root = document.documentElement;
   root.classList.add("tab-fade");
@@ -201,28 +198,31 @@ function fadeSwitch(tabId, options) {
     let transition;
     try {
       transition = document.startViewTransition(() => {
-        const run = performSwitchNow(tabId, options);
-        run.then(() => pendingSidebar).then(resolve, resolve);
+        const ctx = {};
+        const run = performSwitchNow(tabId, options, ctx);
+        run.then(() => ctx.rebuild).then(resolve, resolve);
         return Promise.race([run, new Promise((r) => setTimeout(r, FIRST_DRAW_WAIT))]);
       });
     } catch (_) { root.classList.remove("tab-fade"); performSwitch(tabId, options).then(resolve, resolve); return; }
     transition.ready.catch(() => {});
-    transition.finished.finally(() => { if (run === fadeRun) root.classList.remove("tab-fade"); });
+    transition.finished.finally(() => { if (run === fadeRun) { root.classList.remove("tab-fade"); document.dispatchEvent(new Event('kairos:tab-fade-end')); } });
   });
 }
 
 // A switch is done when the page is drawn and any sidebar rebuild it started has finished.
-const performSwitch = (tabId, options) => performSwitchNow(tabId, options).then(() => pendingSidebar);
+function performSwitch(tabId, options) {
+  const ctx = {};
+  return performSwitchNow(tabId, options, ctx).then(() => ctx.rebuild);
+}
 
-async function performSwitchNow(tabId, options = {}) {
+async function performSwitchNow(tabId, options = {}, ctx = {}) {
   const mode = SHARED_TABS.has(tabId) ? appMode : modeForTab(tabId);
   if (!modeAllowed(mode)) return;
-  // 2026-11-29: the sidebar rebuild runs beside the page instead of before it. Only a tab that comes from the
-  // sidebar rebuild itself (an installed one: its view URL arrives with the custom-tabs fetch) has to wait for it.
+  // 2026-11-29: the sidebar redraws at once from what it last knew (buildSidebar) instead of the page waiting for
+  // the network; this switch is done when the page is drawn and that redraw has finished (ctx.rebuild).
   if (mode !== appMode) {
     rememberMode(mode);
-    pendingSidebar = buildSidebar().catch(() => {});
-    if (!isBuiltInTab(tabId)) await pendingSidebar;
+    ctx.rebuild = rebuildSidebar();
   }
   const version = ++navigationVersion;
   // The side browser's chrome lives in the Chat view's DOM, but in the
@@ -405,8 +405,33 @@ async function openBotsPopup() {
   if (appMode === 'bots') popup.openBotsPopout({ opener });
 }
 
-async function buildSidebar() {
-  const identity = await api('/api/auth/status').catch(() => null);
+// What the sidebar last knew from the server: who is signed in and which installed tabs there are. A rebuild draws
+// from it in the same moment (no wait, so a mode change shows the new sidebar and the page together; Browse's panel
+// docks into a finished sidebar), then asks again and redraws only if the answer changed (2026-11-29, review H1).
+let sidebarData = null;
+let buildGen = 0;     // the newest rebuild; an older one that is still waiting stops instead of drawing over it
+async function sidebarFromServer() {
+  const [identity, customTabs] = await Promise.all([api('/api/auth/status').catch(() => null), api("/api/system/custom-tabs").catch(() => [])]);
+  return { identity, customTabs };
+}
+const installedTabs = tabs => tabs.filter((item) => !NAV.some((builtIn) => builtIn.id === item.id));
+// `fresh`: the caller knows the answer changed (a tab added or removed in the Tool Store), so wait for the server.
+async function buildSidebar({ fresh = false } = {}) {
+  const gen = ++buildGen;
+  let data = fresh ? null : sidebarData;
+  if (!data) {
+    data = await sidebarFromServer();
+    if (gen !== buildGen) return installedTabs(data.customTabs);
+    sidebarData = data;
+  } else {
+    sidebarFromServer().then(next => {
+      if (gen !== buildGen) return;
+      const changed = JSON.stringify(next) !== JSON.stringify(sidebarData);
+      sidebarData = next;
+      if (changed) rebuildSidebar();
+    });
+  }
+  const { identity, customTabs } = data;
   forgeAccess = !!(identity?.machine_access || identity?.is_admin);
   if (!modeAllowed(appMode)) rememberMode('kairos');
   if (appMode === 'bots') mountAttention(); else unmountAttention();
@@ -444,7 +469,6 @@ async function buildSidebar() {
   nav.classList.toggle('rd-stagger', !matchMedia('(max-width: 768px)').matches);
   // Cleared before rebuilding — buildSidebar() now also runs whenever
   // Approved and enabled tabs supply their own sidebar manifests.
-  const customTabs = await api("/api/system/custom-tabs").catch(() => []);
   for (const id of Object.keys(customViewUrls)) { delete customViewUrls[id]; delete customStyleUrls[id]; delete customStyleModes[id]; }
   nav.innerHTML = "";
   const items = new Map(NAV.map((item) => [item.id, { id: item.id, label: item.label, svg: ICONS[item.icon] || "" }]));
@@ -511,11 +535,12 @@ async function buildSidebar() {
     item.classList.toggle("active", item.dataset.tab === navTabFor(activeTab));
     if (item.dataset.tab === navTabFor(activeTab)) item.setAttribute("aria-current", "page");
   });
-  await buildSidebarFooter();
+  await buildSidebarFooter(identity);
+  if (gen !== buildGen) return installedTabs(customTabs);   // a newer rebuild has drawn since; it owns the footer and the event below
   if (desktopNav) document.getElementById("sidebar-footer").prepend(desktopNav.allButton);
   // The sidebar is whole again: a view that lives in it (Browse) puts its part back into #nav.
   document.dispatchEvent(new Event('kairos:sidebar-rebuilt'));
-  return customTabs.filter((item) => !NAV.some((builtIn) => builtIn.id === item.id));
+  return installedTabs(customTabs);
 }
 
 // Settings' old nav-item slot replaced with the sidebar footer (David's ask
@@ -524,10 +549,10 @@ async function buildSidebar() {
 // menu; the gear button is its own separate click straight into the
 // floating Settings window — they're related but distinct actions, not one
 // thing.
-async function buildSidebarFooter() {
+async function buildSidebarFooter(known) {
   const footer = document.getElementById("sidebar-footer");
 
-  const status = await api("/api/auth/status").catch(() => null);
+  const status = known !== undefined ? known : await api("/api/auth/status").catch(() => null);
   const displayName = !status ? "…" : status.username === "local" ? "Local User" : status.username || "Local User";
 
   const row = document.createElement("div");
@@ -723,7 +748,7 @@ async function startApp() {
   // appears immediately instead of after a reload.
   document.addEventListener("jarvis:tabs-changed", async () => {
     for (const id of Object.keys(customViewUrls)) delete modules[id];
-    const tabs = await buildSidebar();
+    const tabs = await buildSidebar({ fresh: true });
     if (activeTab && activeTab !== 'forgeShell' && activeTab !== 'botsShell' && activeTab !== 'botsAutomations' && activeTab !== 'mobileLaunch' && ![...NAV, ...FORGE_NAV, ...BOTS_NAV].some((item) => item.id === activeTab) && !tabs.some((item) => item.id === activeTab)) switchTab("home");
   });
   document.addEventListener("kairos:layout", () => { buildSidebar(); });

@@ -60,7 +60,7 @@ const AREAS = [
   { name: 'Phone', runs: [['ui-smoke', '--mobile-only'], ['ui-smoke', '--mobile-shell-only'], ['ui-smoke', '--mobile-chrome-only'], ['mobile-tabs-checks']],
     files: [/^static\/js\/(mobile|phoneRowDetails|views\/mobileLaunch)/, /^static\/css\/(redesign-mobile|mobile-sidebar)\.css$/, /^scripts\/(mobile-.+|phone-header)-checks\.cjs$/] },
   { name: 'App shell and sidebar', runs: [['ui-smoke', '--app-shell-only'], ['ui-smoke', '--interface-only'], ['ui-smoke', '--desktop-layout-only'], ['ui-smoke', '--chrome-shell-only'], ['ui-smoke', '--shell-speed-only']],
-    files: [/^static\/js\/(app|appModes|appMarks|appSwitcher|chatBackdrop|commandPalette|shortcuts|sidebar|sidebarNav|redesignShell|notch|workspace|floatingProgress|waitNotice)/, /^static\/css\/redesign-(shell|sidebar|tabbar|workspaces)\.css$/, /^scripts\/(app-shell|app-shell-gap|interface|interface-detail|desktop-layout|chrome-shell|shell-speed)-checks\.cjs$/] },
+    files: [/^static\/js\/(appModes|appMarks|appSwitcher|chatBackdrop|commandPalette|shortcuts|sidebar|sidebarNav|redesignShell|notch|workspace|floatingProgress|waitNotice)/, /^static\/js\/app\.js$/, /^static\/css\/(redesign-(shell|sidebar|tabbar|workspaces)|app-marks)\.css$/, /^scripts\/(app-shell|app-shell-gap|interface|interface-detail|desktop-layout|chrome-shell|shell-speed)-checks\.cjs$/] },
   { name: 'Usage overlay', runs: [['usage-overlay-smoke']],
     files: [/^static\/(js\/usage-overlay\.js|css\/usage-overlay\.css|usage-overlay\.html)$/, /^scripts\/usage-overlay-smoke\.cjs$/] },
   { name: 'Studio Content', runs: [['studio-content-checks']],

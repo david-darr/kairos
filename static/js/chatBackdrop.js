@@ -28,16 +28,27 @@ function sourceKey(name) { const focus = sceneFocus(name); return `${halftoneSou
 
 // 2026-11-29 (David: tab changes feel slow): the first draw of a scene in a new palette (a first visit after a look
 // change) takes 100-200 ms on the main thread. It used to run while the tab was changing, so the click showed
-// nothing for that long. It now waits for the tab fade to end; the page's own colour is there meanwhile and
-// the dots arrive right after (a visit with the scene already drawn is unchanged: it comes from the cache).
-function afterTabFade() {
+// nothing for that long. It now waits for the tab fade to end (app.js fires kairos:tab-fade-end) and then for an
+// idle moment, so it does not land on the first keystroke; the page's own colour is there meanwhile and the dots
+// fade in (a visit with the scene already drawn is unchanged: it comes from the cache). Resolves true when it waited.
+async function afterTabFade() {
   const root = document.documentElement;
-  if (!root.classList.contains("tab-fade")) return Promise.resolve();
-  return new Promise((resolve) => {
-    const done = () => { clearInterval(watch); clearTimeout(limit); resolve(); };
-    const watch = setInterval(() => { if (!root.classList.contains("tab-fade")) done(); }, 30);
+  if (!root.classList.contains("tab-fade")) return false;
+  await new Promise((resolve) => {
+    const done = () => { document.removeEventListener("kairos:tab-fade-end", done); clearTimeout(limit); resolve(); };
     const limit = setTimeout(done, 500);
+    document.addEventListener("kairos:tab-fade-end", done);
   });
+  await new Promise((resolve) => (window.requestIdleCallback ? window.requestIdleCallback(resolve, { timeout: 150 }) : setTimeout(resolve, 50)));
+  return true;
+}
+// A scene that arrived after the page fades in instead of popping in.
+function fadeIn(canvas) {
+  canvas.style.transition = "none"; canvas.style.opacity = "0";
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    canvas.style.transition = matchMedia("(prefers-reduced-motion: reduce)").matches ? "none" : "opacity var(--rd-dur-fade) var(--rd-ease)";
+    canvas.style.opacity = "";
+  }));
 }
 
 async function sceneCanvas(name, W, H) {
@@ -48,9 +59,10 @@ async function sceneCanvas(name, W, H) {
   const focus = sceneFocus(name);
   const img = await loadDitherImage(halftoneSource(name), halftoneVersion(name));
   if (document.hidden) throw new Error('Backdrop paused');
-  await afterTabFade();
+  const late = await afterTabFade();
   if (document.hidden) throw new Error('Backdrop paused');
   const canvas = document.createElement("canvas");
+  if (late) canvas.dataset.late = "1";
   const ms = drawSceneDither(canvas, img, W, H, { cell: scene.cell, focusX: focus.x, focusY: focus.y, palette });
   canvas.dataset.drawMs = String(Math.round(ms));
   cache.set(key, canvas);
@@ -116,7 +128,10 @@ export function mountChatBackdrop(host) {
     size = `${W}x${H}`;
     el.dataset.drawMs = target.dataset.drawMs;  // read by scripts/ui-smoke.cjs
     const samePicture = from && from !== name && halftoneSharedChatPicture();
-    if (!animate || !from || reduced() || !appearance.effectOptions.dithered.motion || samePicture) { copy(over, target); markReady(); prepareOther(name, W, H); return; }
+    if (!animate || !from || reduced() || !appearance.effectOptions.dithered.motion || samePicture) {
+      if (target.dataset.late) { delete target.dataset.late; fadeIn(over); }
+      copy(over, target); markReady(); prepareOther(name, W, H); return;
+    }
     copy(under, target);
     el.classList.add("is-dissolving");
     await dissolveCells(over.getContext("2d"), ditherCell(appearance.effectOptions.dithered.density), DISSOLVE_MS, () => disposed || token !== run || document.hidden || !el.isConnected || !el.clientWidth);

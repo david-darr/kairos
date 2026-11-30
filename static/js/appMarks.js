@@ -62,7 +62,7 @@ export function browseMarkup(size = 44, { live = true, frame = MARK_FRAME } = {}
     <ellipse class="k-mark-mer m1" cx="70" cy="76" rx="44" ry="44"/><ellipse class="k-mark-mer m2" cx="70" cy="76" rx="44" ry="44"/>
     <path d="M26 76 H114"/><ellipse cx="70" cy="76" rx="44" ry="15" stroke-opacity=".2"/></g>
    <g class="k-mark-gaze" style="fill:var(--k-mark-eye)">${EYES}</g></g>
-  <circle class="k-mark-moon" r="8.5" style="fill:var(--point);stroke:var(--bg)" stroke-width="2.5"/>
+  <circle class="k-mark-moon" r="8.5" style="fill:var(--point);stroke:var(--bg)${live ? `;offset-path:path('${ORBIT}')` : ''}" stroke-width="2.5"/>
 </svg>`;
 }
 
