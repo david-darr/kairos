@@ -1,10 +1,11 @@
 // Attachments for a Bots conversation (Phase 1, U3): staging uploads for the
 // composer, and the gallery and preview under a sent message.
 //
-// Uploads use the app's existing staging (POST /api/chat/attachments) and the
-// existing exact-session file read (/api/chat/images/<session>/<id>) for pictures
-// and the artifact route (/api/chat/artifacts/content) for video and audio. Every
-// preview blob URL made here is revoked on dispose.
+// Uploads use the app's existing staging (POST /api/chat/attachments). A sent file loads from the artifact route
+// (/api/chat/artifacts/content, owner-checked, by its recorded /chat-files/ link); a picture with no such link
+// falls back to the exact-session picture read (/api/chat/images/<session>/<id>). A tile that cannot load (a
+// message still queued, a turn that never ran, bytes that are not what the name says) becomes a file chip, never
+// a broken picture. Every preview blob URL made here is revoked on dispose.
 import { h } from './botsMessageActions.js';
 import { icon } from './botsIcons.js';
 
@@ -94,26 +95,39 @@ export const fileUrl = (sessionId, att) => `/api/chat/images/${encodeURIComponen
 export const mediaUrl = (sessionId, att) => att?.url && String(att.url).startsWith('/chat-files/')
   ? `/api/chat/artifacts/content?session_id=${encodeURIComponent(sessionId)}&url=${encodeURIComponent(att.url)}` : '';
 
+// A picture loads like video and audio do, from the chat's recorded file; only a picture with no recorded link
+// asks the pictures-only route.
+export const pictureUrl = (sessionId, att) => mediaUrl(sessionId, att) || fileUrl(sessionId, att);
+
 export function attachmentGallery(attachments, { sessionId, beneath = false } = {}) {
   if (!Array.isArray(attachments) || !attachments.length) return null;
   const root = h('div', { class: 'bots-gallery' });
   let expanded = false;
-  const preview = start => openPreview(attachments.filter(a => kindOf(a) === 'image'), attachments.filter(a => kindOf(a) === 'image').indexOf(start), sessionId);
+  const failed = new Set();  // tiles that could not load: they stay chips, and the viewer skips them
+  const pictures = () => attachments.filter(a => kindOf(a) === 'image' && !failed.has(a));
+  const preview = start => openPreview(pictures(), pictures().indexOf(start), sessionId);
   const draw = () => {
     const { shown, hidden } = galleryItems(attachments, { expanded, beneath });
     root.replaceChildren(...shown.map(att => tile(att)), ...(hidden ? [h('button', { type: 'button', class: 'bots-btn bots-gallery-more', text: `${hidden} more`, onclick: () => { expanded = true; draw(); } })] : []));
   };
+  const chip = att => h('span', { class: 'bots-file-chip' }, [icon('paperclip', { size: 14 }), h('span', { class: 'bots-file-name', text: attName(att) || 'Attachment' }), att.size ? h('span', { class: 'bots-file-size', text: formatSize(att.size) }) : null]);
   function tile(att) {
-    const kind = kindOf(att), label = attName(att) || 'Attachment';
+    const kind = failed.has(att) ? 'file' : kindOf(att), label = attName(att) || 'Attachment';
+    const giveUp = node => () => { failed.add(att); node.replaceWith(chip(att)); };
     if (kind === 'image' && sessionId && att.id) {
-      const img = h('img', { src: fileUrl(sessionId, att), alt: label, loading: 'lazy', decoding: 'async' });
-      img.addEventListener('load', () => { img.parentElement.style.aspectRatio = String(clampAspect(img.naturalWidth / img.naturalHeight)); });
-      return h('button', { type: 'button', class: 'bots-gallery-image', 'aria-label': `Open ${label}`, onclick: () => preview(att) }, [img]);
+      const img = h('img', { src: pictureUrl(sessionId, att), alt: label, loading: 'lazy', decoding: 'async' });
+      const button = h('button', { type: 'button', class: 'bots-gallery-image', 'aria-label': `Open ${label}`, onclick: () => preview(att) }, [img]);
+      img.addEventListener('load', () => { button.style.aspectRatio = String(clampAspect(img.naturalWidth / img.naturalHeight)); });
+      img.addEventListener('error', giveUp(button));
+      return button;
     }
     if ((kind === 'video' || kind === 'audio') && sessionId && mediaUrl(sessionId, att)) {
-      return h('div', { class: 'bots-gallery-media' }, [h(kind, { src: mediaUrl(sessionId, att), controls: true, preload: 'metadata', 'aria-label': label })]);
+      const media = h(kind, { src: mediaUrl(sessionId, att), controls: true, preload: 'metadata', 'aria-label': label });
+      const box = h('div', { class: 'bots-gallery-media' }, [media]);
+      media.addEventListener('error', giveUp(box));
+      return box;
     }
-    return h('span', { class: 'bots-file-chip' }, [icon('paperclip', { size: 14 }), h('span', { class: 'bots-file-name', text: label }), att.size ? h('span', { class: 'bots-file-size', text: formatSize(att.size) }) : null]);
+    return chip(att);
   }
   draw();
   return root;
@@ -124,7 +138,7 @@ export function attachmentGallery(attachments, { sessionId, beneath = false } = 
 export function openPreview(images, start, sessionId) {
   if (!images.length || start < 0) return null;
   const opener = document.activeElement;
-  const items = images.map(att => ({ kind: 'image', name: attName(att) || 'Attachment', src: fileUrl(sessionId, att), url: '', sessionId: '' }));
+  const items = images.map(att => ({ kind: 'image', name: attName(att) || 'Attachment', src: pictureUrl(sessionId, att), url: '', sessionId: '' }));
   const viewer = import('./mediaViewer.js').then(m => m.openMediaViewer(items, start, { opener }));
   return { close: () => viewer.then(v => v?.close()) };
 }

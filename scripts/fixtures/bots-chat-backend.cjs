@@ -111,7 +111,7 @@ module.exports = ({ state, now }) => {
       const plan = r.nextUpload || {}; r.nextUpload = null;
       if (plan.fail) throw new Refusal(plan.status || 400, plan.detail || 'That file could not be attached');
       const id = `att-${++r.counter}`;
-      if (plan.mime) (r.uploaded ||= {})[id] = { name: plan.name, mime: plan.mime, url: '/chat-files/dddddddddddddddddddddddd' };
+      if (plan.mime) (r.uploaded ||= {})[id] = { name: plan.name, mime: plan.mime, url: plan.url || '/chat-files/dddddddddddddddddddddddd' };
       return { id, name: plan.name || 'file.txt' };
     }
     if (r.uploads && route === '/api/chat/validate-attachments' && method === 'POST') return { ok: true };

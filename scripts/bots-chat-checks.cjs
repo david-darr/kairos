@@ -313,6 +313,27 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     assert.ok(await js("document.querySelector('.bots-gallery-media video').duration > 0"), 'the video loads and has a length');
     reply(sid, 'Nice clip.');
     await waitFor("!document.querySelector('.bots-live')");
+    // A picture the server cannot serve is a file chip, never a broken picture: one that is not recorded for the chat yet (its
+    // message still queued, or its turn never ran) and a ".png" whose bytes are not an image. A real one stays a picture, loaded from the same route.
+    const pictures = [['harbor.png', '/chat-files/aaaaaaaaaaaaaaaaaaaaaaaa'], ['queued.png', '/chat-files/ffffffffffffffffffffffff'], ['fake.png', '/chat-files/eeeeeeeeeeeeeeeeeeeeeeee']];
+    for (const [i, [name, url]] of pictures.entries()) {
+      store().root().nextUpload = { name, mime: 'image/png', url };
+      await attach(name, 'png-bytes');
+      await waitFor(`document.querySelectorAll('.bots-staged.ready').length === ${i + 1}`);
+    }
+    demoState.staleArtifacts = ['/chat-files/ffffffffffffffffffffffff'];  // not recorded for the chat yet: the server answers 404
+    await key(INPUT, 'Enter');
+    await waitFor("document.querySelectorAll('.bots-gallery-image img').length >= 1");
+    const lastGallery = "[...document.querySelectorAll('.bots-gallery')].pop()";  // the message just sent; earlier ones keep their own chips
+    await waitFor(`[...${lastGallery}.querySelectorAll('.bots-file-name')].map(n => n.textContent).sort().join() === 'fake.png,queued.png'`).catch(async error => {
+      throw new Error(error.message + ' | ' + await js(`[...${lastGallery}.children].map(n => n.className + ':' + (n.textContent || n.querySelector('img')?.getAttribute('src'))).join(' | ')`));
+    });
+    const tiles = await js(`(() => { const g = ${lastGallery}; return { pictures: [...g.querySelectorAll('.bots-gallery-image img')].map(i => ({ src: i.getAttribute('src'), ok: i.complete && i.naturalWidth > 0 })), chips: [...g.querySelectorAll('.bots-file-name')].map(n => n.textContent).sort() }; })()`);
+    assert.equal(tiles.pictures.length, 1, 'only the real picture stays a picture tile');
+    assert.ok(tiles.pictures[0].src.startsWith(`/api/chat/artifacts/content?session_id=${encodeURIComponent(sid)}&url=%2Fchat-files%2F`) && tiles.pictures[0].ok, 'it loads through the chat artifact route');
+    assert.deepEqual(tiles.chips, ['fake.png', 'queued.png'], 'an unserved picture and a not-a-picture file are chips');
+    reply(sid, 'Pictures received.');
+    await waitFor("!document.querySelector('.bots-live')");
     store().root().uploads = false;
 
     // -- Find reaches another version and lands on it --------------------------------------------------------------
@@ -379,6 +400,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
   } finally {
     try { win.setContentSize(originalSize[0], originalSize[1]); } catch { /* The window may be closing. */ }
     live.live = null;
+    demoState.staleArtifacts = [];  // the picture check above keeps one file unrecorded for as long as the page redraws the message
     try { await js("(() => { document.getElementById('chat-scratch')?.remove(); try { import('/static/js/botsUi.js').then(m => m.setAdvanced(false)); } catch {} return true; })()"); } catch { /* Page gone. */ }
     try { await js(`Object.keys(localStorage).filter(k => k.startsWith('kairos:bots-draft:')).forEach(k => localStorage.removeItem(k))`); } catch { /* Page gone. */ }
     if (botId) await call(`/api/agents/${botId}`, 'DELETE').catch(() => {});

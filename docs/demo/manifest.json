@@ -1,7 +1,7 @@
 {
  "built": {
-  "app.js": "7fe55f0554effda261b666e760602f9d42de9c469d888a0d4d720aa35b45364c",
-  "fixtures.js": "1336541bde667e6a8ece61c14cb631eab9c22ccb56fdb741844a89bf92f3f336",
+  "app.js": "712ac944a379c9c2ff86664cf153bd8887c1fedc897b3c5b8a1efa23191d9f74",
+  "fixtures.js": "3ad918c88fdb03be3522d6103e09e1b08c2a2e30200bbc6eb9bd0c3deefe6ac6",
   "index.html": "0655f7d72e221ded2bebc7935414b4e50e56fe5262e98052def5abd0cd6b26a5",
   "shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
   "static/css/account-switcher.css": "2c49551975602d8eeadefea2e1fbf4c649964326ddbb93a9819eafb5c7536926",
@@ -1144,7 +1144,7 @@
   "tabs/studio/view.css": "8a0ccf87630e1d16eacdaa7dc9cc2d0ebcaae0aaabf9751b01a254a3de955c68"
  },
  "sources": {
-  "demo/fixtures.js": "1336541bde667e6a8ece61c14cb631eab9c22ccb56fdb741844a89bf92f3f336",
+  "demo/fixtures.js": "3ad918c88fdb03be3522d6103e09e1b08c2a2e30200bbc6eb9bd0c3deefe6ac6",
   "demo/shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
   "scripts/build_site_demo.py": "69fea13943a91f66bd093563849db98a8e3617381e80d7da2847f8f9c6802ed3",
   "static/css/account-switcher.css": "2c49551975602d8eeadefea2e1fbf4c649964326ddbb93a9819eafb5c7536926",
@@ -1330,7 +1330,7 @@
   "static/js/botsBrowserProfiles.js": "232957019c7ffb41ee8ff8635512126983186685aaa92bf0547fa722855c35cb",
   "static/js/botsCallBar.js": "d232bfa8295ac239aaa6687ec12f929c7b3ba4d80ce5c3ae58445a9071aab9f1",
   "static/js/botsChat.js": "fa282976d698ace6944b21b9eed1f266011af7642e4c475f82685e5ad849e7be",
-  "static/js/botsChatAttachments.js": "9cc4d52de5e7cb41150402727b278e45c6e8c48a44af54e20130a2828ae2e9b1",
+  "static/js/botsChatAttachments.js": "68859f4b984925d2b10bed4356a18b4fa71c0d1f79cec8e39d06958485638dc9",
   "static/js/botsChatSearch.js": "368ea7761a9b2bcc8fe151664ce851182f2d38b65c35b912a1e8b298955129d6",
   "static/js/botsComposer.js": "df63daaa15bf8a89b5df7e5ee5021cfb40369b538f46191f36ea4cf29b6c849c",
   "static/js/botsConnectionsModel.js": "f4b314ceac9de9c9bad51f72ccc8298fc1b31aa14a5636f0aa104e45bb767b6c",

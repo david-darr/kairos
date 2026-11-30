@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from core import attachments, chat_artifacts, image_gen, middleware, runs
+from core import attachments, chat_artifacts, chat_files, image_gen, middleware, runs
 from core.session_manager import session_manager, SessionManager
 from core import session_manager_store as session_store
 from core import memory_tools
@@ -816,6 +816,126 @@ class ChatTests(unittest.TestCase):
         # The same file sent twice in one message is still two entries, none lost.
         twice, _, _ = self.send_attachments(("Same.txt", b"x"), ("Same.txt", b"x"))
         self.assertEqual(len([p for p in folder.iterdir() if p.name.startswith("Same")]), 2)
+
+    def _stage(self, name, body):
+        return attachments.stage_file(name, body)["id"]
+
+    def test_attachment_name_is_created_exclusively_so_a_second_writer_cannot_share_it(self):
+        """Another writer takes Photo.jpg between our look and our write: we must not write over it or hand
+        out its bytes as ours, we move on to the next name."""
+        folder = self.root / ".attachments" / self.sid
+        folder.mkdir(parents=True)
+        mine = self._stage("Photo.jpg", b"mine")
+        fired = []
+        def compete():
+            if not fired:
+                fired.append(1)
+                (folder / "Photo.jpg").write_bytes(b"theirs")
+        real_open, real_copy = open, shutil.copyfile
+        def racing_open(path, mode="r", *a, **k):
+            if mode == "xb" and Path(path).name == "Photo.jpg":
+                compete()
+            return real_open(path, mode, *a, **k)
+        def racing_copy(src, dst, *a, **k):  # the old, non-exclusive way of writing
+            if Path(dst).name == "Photo.jpg":
+                compete()
+            return real_copy(src, dst, *a, **k)
+        with patch.object(attachments, "open", racing_open, create=True), patch.object(attachments.shutil, "copyfile", racing_copy):
+            names, _ = attachments.resolve_for_turn([mine], self.sid, str(self.root))
+        self.assertEqual(fired, [1], "the race really happened")
+        self.assertEqual((folder / "Photo.jpg").read_bytes(), b"theirs", "the other writer's file is untouched")
+        self.assertEqual([Path(n).name for n in names], ["Photo (2).jpg"])
+        self.assertEqual((folder / "Photo (2).jpg").read_bytes(), b"mine")
+
+    def test_a_text_pdf_rewritten_smaller_is_reused_on_retry_not_copied_again(self):
+        """A text PDF over the size budget that pdfium rewrites in one piece is replaced in place; a retry
+        finds its own rewritten copy instead of staging 'Deck (2).pdf' (and again, and again)."""
+        big = self._stage("Deck.pdf", b"placeholder")
+        _make_text_pdf(Path(attachments._find_staged_path(big)), pages=8, lines_per_page=200)
+        folder = self.root / ".attachments" / self.sid
+        visible = lambda: {p.name: p.read_bytes() for p in folder.iterdir() if not p.name.startswith(".")}
+        with patch.object(attachments, "MAX_PDF_CHUNK_BYTES", 20000):
+            first, warn1 = attachments.resolve_for_turn([big], self.sid, str(self.root))
+            self.assertEqual([Path(n).name for n in first], ["Deck.pdf"])
+            self.assertIn("rewritten smaller", warn1[0])
+            before = visible()
+            for _ in range(3):
+                again, warn = attachments.resolve_for_turn([big], self.sid, str(self.root))
+                self.assertEqual([Path(n).name for n in again], ["Deck.pdf"])
+                self.assertEqual(warn, warn1, "the retry says the same thing")
+            self.assertEqual(visible(), before, "no new copies, nothing re-done")
+            self.assertEqual([f["name"] for f in chat_files.list_for_session(self.sid) if f["origin"] == "attachment"], ["Deck.pdf"], "the bookkeeping file is not a chat file")
+            # A different file under the same name still gets its own copy.
+            other = self._stage("Deck.pdf", b"another deck")
+            names, _ = attachments.resolve_for_turn([other], self.sid, str(self.root))
+            self.assertEqual([Path(n).name for n in names], ["Deck (2).pdf"])
+            # And a split deck, whose original is gone, is reused too.
+            split = self._stage("Lecture.pdf", b"placeholder")
+            _make_text_pdf(Path(attachments._find_staged_path(split)), pages=8, lines_per_page=200)
+        with patch.object(attachments, "MAX_PDF_CHUNK_BYTES", 4000):
+            parts, _ = attachments.resolve_for_turn([split], self.sid, str(self.root))
+            self.assertGreater(len(parts), 1)
+            seen = sorted(p.name for p in folder.iterdir())
+            again, warn = attachments.resolve_for_turn([split], self.sid, str(self.root))
+            self.assertEqual(again, parts)
+            self.assertIn("split into", warn[0])
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), seen, "no second set of pages")
+
+    def test_names_are_compared_without_case_by_the_code_not_the_volume(self):
+        """photo.JPG must not take Photo.jpg's place even where the volume tells the two names apart."""
+        first = self._stage("Photo.jpg", b"first")
+        attachments.resolve_for_turn([first], self.sid, str(self.root))
+        folder = self.root / ".attachments" / self.sid
+        def exact_exists(path):  # what a case-sensitive volume answers
+            return Path(path).name in os.listdir(os.path.dirname(path))
+        with patch.object(attachments.os.path, "exists", exact_exists):
+            names, _ = attachments.resolve_for_turn([self._stage("photo.JPG", b"third")], self.sid, str(self.root))
+            self.assertEqual([Path(n).name for n in names], ["photo (2).JPG"])
+            self.assertEqual((folder / "Photo.jpg").read_bytes(), b"first", "the first photo is intact")
+            again, _ = attachments.resolve_for_turn([self._stage("photo.JPG", b"third")], self.sid, str(self.root))
+            self.assertEqual([Path(n).name for n in again], ["photo (2).JPG"], "the same file sent again keeps its name")
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["Photo.jpg", "photo (2).JPG"])
+
+    def test_nothing_is_ever_written_through_a_symlink_in_the_attachments_folder(self):
+        folder = self.root / ".attachments" / self.sid
+        folder.mkdir(parents=True)
+        outside = self.root / "outside"
+        outside.mkdir()
+        (outside / "live.txt").write_bytes(b"secret")
+        try:
+            os.symlink(outside / "gone.jpg", folder / "Photo.jpg")      # dangling
+            os.symlink(outside / "live.txt", folder / "Notes.txt")      # live, and the very same bytes
+        except (OSError, NotImplementedError):
+            self.skipTest("this account cannot create symlinks")
+        names, _ = attachments.resolve_for_turn([self._stage("Photo.jpg", b"pic"), self._stage("Notes.txt", b"secret")], self.sid, str(self.root))
+        self.assertEqual([Path(n).name for n in names], ["Photo (2).jpg", "Notes (2).txt"])
+        self.assertFalse((outside / "gone.jpg").exists(), "the dangling link's target was not created")
+        self.assertEqual((outside / "live.txt").read_bytes(), b"secret")
+        self.assertTrue((folder / "Photo.jpg").is_symlink() and (folder / "Notes.txt").is_symlink(), "the links were left alone")
+        self.assertEqual((folder / "Photo (2).jpg").read_bytes(), b"pic")
+        self.assertFalse((folder / "Notes (2).txt").is_symlink())
+        # The chat's own folder being a link is refused outright.
+        linked = self.root / ".attachments" / "linked-chat"
+        os.symlink(outside, linked, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            attachments.resolve_for_turn([self._stage("Pic.jpg", b"p")], "linked-chat", str(self.root))
+        self.assertFalse((outside / "Pic.jpg").exists())
+
+    def test_a_sent_picture_is_served_only_once_its_turn_has_run_and_only_if_it_is_a_picture(self):
+        """What the Bots page relies on to turn an unservable picture tile into a file chip: before the turn runs (a
+        queued message, a turn that never started) neither route has the file; once it ran, the artifact route has it
+        whatever its bytes, and the pictures-only route has it only if the bytes are an image."""
+        png = bytes([0x89]) + b"PNG" + bytes([13, 10, 26, 10]) + bytes(32)
+        ids = [client.post('/api/chat/attachments', files={"file": (n, b)}).json()["id"] for n, b in (("real.png", png), ("fake.png", b"not a picture"))]
+        extra = chat_service._user_message_extra(None, ids)
+        session_manager.append_message(self.sid, "user", "look", extra=extra)
+        urls = [a["url"] for a in extra["attachments"]]
+        art = lambda url: client.get('/api/chat/artifacts/content', params={"session_id": self.sid, "url": url}).status_code
+        self.assertEqual([art(u) for u in urls], [404, 404], "not served before the turn runs")
+        self.assertEqual([client.get(f'/api/chat/images/{self.sid}/{i}').status_code for i in ids], [404, 404])
+        chat_service._apply_attachments(self.sid, "look", ids)
+        self.assertEqual([art(u) for u in urls], [200, 200], "recorded once the turn ran")
+        self.assertEqual(client.get(f'/api/chat/images/{self.sid}/{ids[1]}').status_code, 404, "bytes that are not an image are never a picture")
 
     def test_existing_session_link_and_missing_file(self):
         path = self.root / 'legacy.txt'; path.write_text('legacy')
