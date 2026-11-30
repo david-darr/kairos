@@ -1,5 +1,5 @@
 // scripts/ui-smoke-areas.cjs: which UI checks cover which files (David, 2026-11-05:
-// "Yes, make it"). The full ui-smoke takes about 20 minutes and each run leaves about
+// "Yes, make it"). The full ui-smoke takes about 30 minutes (three parts, ui-smoke-parts.cjs) and each run leaves about
 // 120 MB of Windows kernel memory behind until a restart, so while working, run only
 // the checks for what changed:
 //
@@ -22,7 +22,7 @@ const SHARED = [
   /^static\/css\/(style|redesign|interface|redesign-parts|redesign-overlays|redesign-motion)\.css$/,
   /^static\/(index\.html|sw\.js)$/,
   /^demo\/fixtures\.js$/,
-  /^scripts\/(ui-smoke|electron-exit)\.cjs$/,
+  /^scripts\/(ui-smoke|ui-smoke-parts|electron-exit)\.cjs$/,
   /^scripts\/fixtures\/(?!bots-|browse-)/,
 ];
 
