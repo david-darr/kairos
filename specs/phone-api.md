@@ -247,10 +247,15 @@ Security review rules (2026-11-30), which the phone must follow to use the rest:
 - **A typed answer names the card on screen.** While a turn runs and an approval waits, "yes" or "no" answers it only
   when the send carries `approval_id`: the `id` of the approval the phone is showing (`run.request.id`, from the
   live run's `permission`). The server answers that approval only while it is the one waiting.
-  - With `approval_id` the send always answers `200 {text_control: {kind: "approval", outcome, line}}` and never
-    starts a turn. `outcome` is `allow` or `deny` (answered, as Allow once or Reject), `not_an_answer` (not a yes or
-    no: keep the words in the box and show `line`), `stale` (the card shown is no longer the one waiting; `line` names
-    the one that is, and `waiting_id` is its id), `gone` (nothing waits any more) or `ambiguous` (two wait at once).
+  - **The card is the one showing when the draft began, not when Send is pressed** (re-review R-H1). The server
+    cannot see typing, so this rule is the client's: see step 1 below.
+  - While a turn runs, a send with `approval_id` answers `200 {text_control: {kind: "approval", outcome, line}}` and
+    never starts a turn. `outcome` is `allow` or `deny` (answered, as Allow once or Reject), `not_an_answer` (not a
+    yes or no: keep the words in the box and show `line`), `stale` (the card shown is no longer the one waiting;
+    `line` names the one that is, and `waiting_id` is its id), `gone` (nothing waits any more) or `ambiguous` (two
+    wait at once).
+  - Once the turn has ended, a "yes" or "no" with `approval_id` is `gone` (it is never sent to the model as a new
+    prompt); any other words are an ordinary message and answer `{turn_id}` like any send (re-review R-L2).
   - Without `approval_id`, "yes" or "no" gets `409` ("this app did not say which approval it was showing") and any
     other message gets the usual `409` busy. Nothing is approved.
   - Only the chat's owner can answer (`403` otherwise).
@@ -263,17 +268,33 @@ Security review rules (2026-11-30), which the phone must follow to use the rest:
 **The iPhone app's change (kairos-ios, not built here):** today `ChatStore.send` queues text while `isBusy`, so it
 never answers in words. To answer in words:
 
-1. In `ChatStore.send`, when `run?.request` is an approval (`kind == .approval`, channel `.permission`) and the text
-   is plain (no staged files), send it now instead of queueing: `POST /api/chat/live` with `session_id`, `message`,
-   `approval_id: run.request.id`, `origin: "typed"` and a fresh `request_id`.
+1. **Bind the draft when it begins** (re-review R-H1, the same rule as the desktop composer and the terminal). When
+   the composer goes from empty to non-empty, record the id of the approval card showing in this chat at that moment,
+   if it has been on screen for at least one second, else none. Keep that record until the composer is empty again;
+   a send that fails and leaves the text in the box keeps it. Then, in `ChatStore.send`, while `run?.request` is an
+   approval (`kind == .approval`, channel `.permission`) and is showing:
+   - if the draft's recorded card is that same `run.request.id` and the text is plain (no staged files), send it now
+     instead of queueing: `POST /api/chat/live` with `session_id`, `message`, `approval_id` (the recorded id),
+     `origin: "typed"` and a fresh `request_id`;
+   - otherwise (the draft began with no card showing, or under a card that has since been replaced) send nothing and
+     queue nothing: keep the text in the composer and show one line, "A request is waiting. Answer it with the
+     buttons, or type your answer again." The person answers with the buttons, or clears the box and types again.
+   Never fill `approval_id` from whatever card shows when Send is pressed: a "continue" begun before a card appeared,
+   or a "yes" written for card A after card B replaced it, would then approve a card nobody read.
 2. Decode the answer with `turn_id` optional and an optional `text_control {kind, outcome, line, waiting_id?}`
    (`ChatStartDTO` today requires `turn_id`). `allow` or `deny`: clear the composer; the card clears from the live
-   stream (`permission` becomes null). Any other outcome: keep the text in the composer and show `line` as the notice.
-   A `409` keeps the text and shows its `detail`.
+   stream (`permission` becomes null). A `turn_id` with no `text_control` (the turn ended first; R-L2): the message
+   went out as an ordinary one, so clear the composer. Any other outcome: keep the text in the composer and show
+   `line` as the notice. A `409` keeps the text and shows its `detail`.
 3. Dictated text the person did not review before it was sent must go with `origin: "voice"`.
 4. A line whose `text_control.confirm == "auto"` gets a "Switch to Full access" button that posts
-   `POST /api/sessions/{id}/permission-mode {"mode": "auto"}`, shown only on the newest such line while the chat's
-   `permission_mode` is still the line's `previous`.
+   `POST /api/sessions/{id}/permission-mode {"mode": "auto"}` (re-review R-L1):
+   - only on a line that arrived on the live stream while the chat was open, never on one read back from
+     `GET /api/sessions/{id}` (a reload, a reopened chat, another device catching up);
+   - only for `text_control.confirm_seconds` (600, ten minutes) counted from when the line arrived on this phone,
+     not from any timestamp, so a wrong clock cannot stretch it;
+   - only while the chat's `permission_mode` is still the line's `previous`.
+   When the offer ends, replace the button with "Offer ended. Use the permission control."
 
 Tests: `scripts/test_text_controls.py`, `scripts/test_text_controls_phone.py`.
 

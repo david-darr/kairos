@@ -92,10 +92,11 @@ async def start_turn(conn: Connection, session_id: str, text: str, references: l
 
 async def answer_in_words(conn: Connection, session_id: str, text: str, approval_id: str) -> dict:
     """The interactive view's typed answer to the approval it is showing: Kairos answers that approval only,
-    and only while it is the one waiting (security review H2, 2026-11-30). Returns the text_control."""
-    result = await conn.post("/api/chat/live", {"session_id": session_id, "message": text, "origin": "typed",
-                                                "approval_id": approval_id, "request_id": uuid.uuid4().hex}) or {}
-    return result.get("text_control") or {}
+    and only while it is the one waiting (security review H2, 2026-11-30). Returns Kairos's whole answer:
+    `text_control` for an answer or a refusal, or `turn_id` when the turn had ended and the words were not a yes or
+    no, so they went to the model as an ordinary message (re-review R-L2)."""
+    return await conn.post("/api/chat/live", {"session_id": session_id, "message": text, "origin": "typed",
+                                              "approval_id": approval_id, "request_id": uuid.uuid4().hex}) or {}
 
 
 async def stop_turn(conn: Connection, session_id: str) -> bool:

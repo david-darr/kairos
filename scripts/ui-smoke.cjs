@@ -746,7 +746,7 @@ app.whenReady().then(async () => {
       await textControls.run({ js, win, waitFor, delay, navigate, capture, demoState, writes, liveRuns });
       assert.deepEqual(errors, [], 'Text controls renderer errors');
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['text controls'], errors }, null, 2));
-      console.log('PASS: text controls (raising only by the confirm button, Undo, the model by text, an approval answered by typing yes naming its card, focus kept in the composer, the card hidden in another chat and back, history, phone sheet answered by typing; Night and Parchment).');
+      console.log('PASS: text controls (raising only by the confirm button, Undo, the model by text, an approval answered by typing yes naming its card, focus kept in the composer, the card hidden in another chat and back, a draft answering only the card it began under (begun before the card, card A replaced by B, a failed send then B), the Full access offer ending and never offered from history, phone sheet answered by typing; Night and Parchment).');
       console.log('Screenshots: ' + output); return;
     }
     if (process.argv.includes('--chat-popups-only')) {  // Every popup, menu and side panel in a chat (chat-popups-checks.cjs).

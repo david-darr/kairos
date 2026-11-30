@@ -33,11 +33,12 @@ export function dismissPermissionPrompt(requestId = null) {
   open = null;
 }
 
-/** The approval card on screen right now, as {id, sessionId}, or null. A typed "yes" names this card and no
- *  other (services/chat_text_controls.py, security review H2, 2026-11-30). */
+/** The approval card on screen right now, as {id, sessionId, shownAt}, or null. A typed "yes" names this card and
+ *  no other (services/chat_text_controls.py, security review H2, 2026-11-30). `shownAt` (ms) is when this card was
+ *  last put on screen: a draft only binds to a card that was there before the draft began (re-review R-H1). */
 export function visiblePermission() {
   if (!open?.isConnected || !open.open || open.dataset.answered === 'true') return null;
-  return { id: open.dataset.requestId, sessionId: open.dataset.sessionId || null };
+  return { id: open.dataset.requestId, sessionId: open.dataset.sessionId || null, shownAt: Number(open.dataset.shownAt) || 0 };
 }
 
 /**
@@ -195,6 +196,7 @@ export function showPermissionPrompt(request, onAnswered, options = {}) {
   dialog.addEventListener('focusout', event => { if (!dialog.contains(event.relatedTarget)) hadFocus = false; });
 
   open = dialog;
+  dialog.dataset.shownAt = String(Date.now());
   mount.append(dialog);
   if (inline) dialog.show();
   else if (modeless) {

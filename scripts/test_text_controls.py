@@ -10,6 +10,7 @@ import asyncio
 import os
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -627,6 +628,157 @@ class SecurityReview(LiveBase):
         await self.wait_for(lambda: self.run_state().get("status") == "done", "the reply")
 
 
+class FixPass2Server(LiveBase):
+    """The re-review of d59b90c8 (text-controls-review.md, "Re-review"): the server's side of R-L1 and R-L2."""
+
+    def run_state(self):
+        return chat_live.snapshot()["runs"][self.session_id] or {}
+
+    async def test_r_l1_the_full_access_offer_carries_its_window(self):
+        result = await self.send("set permission mode to auto")
+        control = result.json()["text_control"]
+        self.assertEqual((control["confirm"], control["confirm_seconds"]), ("auto", chat_text_controls.CONFIRM_SECONDS))
+        self.assertEqual(chat_text_controls.CONFIRM_SECONDS, 600)
+        saved = self.session()["messages"][-1]["text_control"]
+        self.assertEqual(saved["confirm_seconds"], 600, "the saved line says so too; clients never offer it from history")
+
+    async def test_r_l2_words_naming_a_card_whose_turn_ended_are_never_swallowed(self):
+        request = await self.start_asking()
+        permissions.answer(request["id"], "reject", "local")
+        await self.wait_for(lambda: self.run_state().get("status") == "done", "the reply")
+        self.brain = ReplyBrain()
+        # An ordinary message from a client that still held the card's id reaches the model as normal.
+        result = await self.send("explain what you did", approval_id=request["id"])
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertIn("turn_id", result.json())
+        self.assertNotIn("text_control", result.json())
+        await self.wait_for(lambda: self.brain.prompts[-1:] == ["explain what you did"], "the model's turn")
+        await self.wait_for(lambda: self.run_state().get("status") == "done", "the reply")
+        # A "yes" or "no" meant for that card is never sent to the model as a new prompt.
+        for words in ("yes", "no"):
+            result = await self.send(words, approval_id=request["id"])
+            self.assertEqual(result.json()["text_control"]["outcome"], "gone", words)
+        self.assertEqual(self.brain.prompts, ["explain what you did"], "neither yes nor no reached the model")
+        # A header command still works from such a client.
+        result = await self.send("switch to supervised", approval_id=request["id"])
+        self.assertEqual(result.json()["text_control"]["kind"], "permission")
+
+
+class TerminalDraftBinding(unittest.IsolatedAsyncioTestCase):
+    """Re-review R-H1 in the terminal's interactive view (cli/kairos_cli/tui.py): a typed answer goes to the
+    approval box that showed when its draft began, never the one showing at Enter. The three scenarios of the
+    re-review, and R-L2's lost text. Each fails on d59b90c8."""
+
+    CARD_A = {"id": "card-a", "kind": "permission", "tool": "Bash", "title": "Run ls -la",
+              "choices": [{"id": "once", "label": "Allow once", "behavior": "allow"},
+                          {"id": "reject", "label": "Reject", "behavior": "deny"}]}
+    CARD_B = {**CARD_A, "id": "card-b", "title": "Run rm -rf build"}
+
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / "cli"))
+        from kairos_cli import mascot, palette as palettes
+        from kairos_cli.connection import KairosError
+        from kairos_cli.model import ReplyItem, SessionView
+        from kairos_cli.tui import KairosApp
+        self.KairosError = KairosError
+
+        class Conn:
+            status = {}
+
+            def __init__(conn):
+                conn.posts, conn.answers = [], []
+
+            async def post(conn, path, body=None, **kwargs):
+                conn.posts.append((path, body))
+                answer = conn.answers.pop(0) if conn.answers else {"text_control": {"kind": "approval", "outcome": "allow",
+                                                                                    "line": "Approved"}}
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+            async def get(conn, path, **kwargs):
+                return []
+        pal = palettes.Palette("night", "16")
+        self.conn = Conn()
+        self.app = KairosApp(self.conn, pal, mascot.Kip(pal, motion=False), motion=False, cwd=str(ROOT))
+        self.view = SessionView({"id": "s1", "title": "A chat", "model_endpoint_id": "m1", "permission_mode": "base"})
+        self.view.items = [ReplyItem(turn_id="t1", ts=0.0)]   # a reply is running
+        self.app.views["s1"], self.app.tabs, self.app.active = self.view, ["s1"], "s1"
+
+    def show(self, card):
+        """A box comes on screen, and has been there a while (as long as a person takes to read it)."""
+        self.app.set_modal(self.view, card)
+        self.view.__dict__["modal_at"] = time.monotonic() - 5
+
+    def type(self, text):
+        self.app.buffer.reset()
+        for index in range(len(text)):  # one key at a time, as a person types
+            self.app.buffer.text = text[:index + 1]
+
+    def answered_ids(self):
+        return [body.get("approval_id") for path, body in self.conn.posts if path == "/api/chat/live"]
+
+    async def test_scenario_1_a_draft_begun_before_the_box_never_answers_it(self):
+        self.type("continu")          # a follow-up being written while the reply runs
+        self.show(self.CARD_A)        # a tool asks meanwhile
+        self.app.buffer.text = "continue"
+        await self.app.submit()
+        self.assertEqual(self.conn.posts, [], "nothing was sent: not as an answer, not to the model")
+        self.assertEqual(self.view.queued, [], "and nothing was queued while the box waits")
+        self.assertEqual(self.app.buffer.text, "continue", "the words stay in the box")
+        self.assertIn("A request is waiting", self.app.notice)
+        await self.app.submit()       # Enter again: still the same draft, still not an answer
+        self.assertEqual(self.conn.posts, [])
+        self.type("yes")              # typed again, now under the box
+        await self.app.submit()
+        self.assertEqual(self.answered_ids(), ["card-a"])
+
+    async def test_scenario_2_box_a_replaced_by_b_while_typing_answers_neither(self):
+        self.show(self.CARD_A)
+        self.type("yes")              # written for box A
+        self.show(self.CARD_B)        # another window answers A; B opens in its place
+        await self.app.submit()
+        self.assertEqual(self.conn.posts, [], "the yes for A never lands on B")
+        self.assertEqual(self.app.buffer.text, "yes")
+        self.type("yes")              # the person reads B and types again
+        await self.app.submit()
+        self.assertEqual(self.answered_ids(), ["card-b"])
+
+    async def test_scenario_3_a_failed_send_keeps_its_words_and_its_box(self):
+        self.show(self.CARD_A)
+        self.type("yes")
+        self.conn.answers.append(self.KairosError("Kairos is not answering."))
+        await self.app.submit()
+        self.assertEqual(self.answered_ids(), ["card-a"])
+        self.assertEqual(self.app.buffer.text, "yes", "a failed send keeps the words (R-L2)")
+        self.show(self.CARD_B)        # the server may have answered A after all; B opens
+        await self.app.submit()
+        self.assertEqual(self.answered_ids(), ["card-a"], "the kept yes is still A's: B is not answered")
+        self.assertEqual(self.app.buffer.text, "yes")
+
+    async def test_r_l2_an_answer_to_a_box_that_has_gone_stays_in_the_composer(self):
+        self.show(self.CARD_A)
+        self.type("yes")
+        self.conn.answers.append({"text_control": {"kind": "approval", "outcome": "gone",
+                                                   "line": "That approval is no longer waiting, so nothing was run."}})
+        await self.app.submit()
+        self.assertEqual(self.app.buffer.text, "yes", "never silently dropped")
+        self.assertIn("no longer waiting", self.app.notice)
+        # A message that Kairos sent on as an ordinary one (the turn had ended) is shown as the person's own.
+        self.type("thanks")
+        self.conn.answers.append({"turn_id": "t2"})
+        await self.app.submit()
+        self.assertEqual(self.app.buffer.text, "")
+        self.assertTrue(self.view.__dict__.get("own_pending"))
+
+    async def test_a_box_that_just_appeared_does_not_bind_a_draft_begun_that_instant(self):
+        self.app.set_modal(self.view, self.CARD_A)   # on screen this very moment
+        self.type("ok")
+        self.view.__dict__["modal_at"] = time.monotonic() - 5
+        await self.app.submit()
+        self.assertEqual(self.conn.posts, [], "a key pressed as the box appeared is not an answer to it")
+
+
 class ClientWiring(unittest.TestCase):
     """The page's side of H2, H3, M2 and M3, read from the source. The behaviour itself is proven in the real page
     by ui-smoke --text-controls-only (scripts/text-controls-checks.cjs), at desktop and phone width."""
@@ -645,6 +797,20 @@ class ClientWiring(unittest.TestCase):
     def test_h2_the_page_names_the_card_it_shows(self):
         self.assertIn("approval_id: approvalId", self.chat)
         self.assertIn("shown.sessionId === activeSessionId && shown.id === waiting.id", self.chat)
+
+    def test_r_h1_the_page_answers_only_the_card_the_draft_began_under(self):
+        send = self.chat.split("async function sendMessage", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("draftCard !== cardNow) { toast(HOLD_LINE, 'error'); return; }", send)
+        self.assertIn("answerApprovalInWords(activeSessionId, draft, cardNow)", send)
+        self.assertIn('input.addEventListener("beforeinput"', self.chat)
+        self.assertIn("noteDraft(input.value)", self.chat)
+        self.assertIn("shownAt", self.prompt)
+
+    def test_r_l1_the_offer_is_never_drawn_from_history_and_expires(self):
+        history = self.chat.split("async function openSession", 1)[1][:6000]
+        self.assertIn("{ live: index === lastControl }", history, "history lines are drawn without the offer")
+        self.assertIn("{ live: current, offer: current }", self.chat)
+        self.assertIn("control.confirm_seconds", self.chat)
 
     def test_m2_open_mic_sends_as_voice(self):
         voice = self.chat.split("function sendVoiceTurn", 1)[1].split("\n}\n", 1)[0]

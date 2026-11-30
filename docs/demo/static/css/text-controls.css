@@ -13,6 +13,8 @@
 .msg-text-control-text { min-width: 0; overflow-wrap: anywhere; }
 .msg-text-control-undo, .msg-text-control-confirm { flex: none; min-height: 28px; padding: 2px 12px; font-size: 12px; border-radius: var(--rd-radius-pill, 999px); }
 .msg-text-control-confirm { color: var(--rd-gold, var(--accent)); border-color: var(--rd-gold, var(--accent)); }
+/* A Full access offer that has ended (re-review R-L1): plain words where the button was. */
+.msg-text-control-ended { flex: none; padding-right: 6px; font-style: italic; color: var(--rd-ink-dim, var(--text-dim)); }
 .msg-text-control-undo:focus-visible, .msg-text-control-confirm:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
 /* The approval card names the chat it belongs to (security review M3). */
 .permission-dialog .permission-context { margin: 0 0 4px; font-size: 12px; color: var(--rd-ink-dim, var(--text-dim)); overflow-wrap: anywhere; }

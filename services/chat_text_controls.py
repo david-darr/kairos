@@ -19,6 +19,10 @@ Safety rules from the security review (2026-11-30):
   confirm button, which goes through the header's own control (H4). Lowering applies at once.
 - An answer in words names the approval the person saw (`approval_id`, the card the client is showing). Only that
   approval is answered, and only while it is the one waiting; anything else answers nothing and says why (H2).
+  Clients send it only for a draft begun while that same card was on screen (re-review R-H1): a draft begun before
+  the card, or under another card, is held in the client's box and never sent as an answer or to the model.
+- A message that names a card whose turn has ended and is not a yes or no is an ordinary message (R-L2).
+- A "Switch to Full access" offer is live for CONFIRM_SECONDS from when the client draws it, never from history (R-L1).
 - Spoken words (`origin: "voice"`, or any message while the chat's Open Mic is on) can lower the mode and change
   the model, but never raise the mode or answer an approval (M2).
 
@@ -43,6 +47,11 @@ logger = logging.getLogger(__name__)
 SELECTABLE_KINDS = ("claude_cli", "codex_cli", "antigravity_cli", "api")
 CATALOG_WAIT_SECONDS = 8
 ORIGINS = ("typed", "voice", "script")
+# How long a "Switch to Full access" offer stays live after its line is drawn (re-review R-L1). Ten minutes is time
+# to read what Full access allows and decide, and short enough that the button never sits in a chat as a forgotten
+# one-click raise after the person has moved on. Clients count it from when the line reaches them live, so a device
+# with a wrong clock cannot stretch it, and they never offer it again from history (a reload, a reopened chat).
+CONFIRM_SECONDS = 600
 # (user, session, request id) -> {"fingerprint", "result"}: the first answer, for a retried send of the same words.
 _answered: "OrderedDict[tuple, dict]" = OrderedDict()
 _ANSWERED_LIMIT = 200
@@ -84,11 +93,13 @@ async def handle(session_id: str, user: str, text: str, *, has_extras: bool = Fa
             return cached["result"]
     if chat_live.is_processing(session_id) or chat_service.is_busy(session_id):
         result = _answer_approval(session_id, session, user, text, approval_id, origin)
-    elif approval_id:
-        # The person answered a card that is gone (its turn ended): never send their words to the model instead.
+    elif approval_id and text_controls.approval_answer(text) is not None:
+        # A "yes" or "no" to a card that is gone (its turn ended): never send it to the model as a new prompt.
         result = {"text_control": {"kind": "approval", "outcome": "gone",
                                    "line": "That approval is no longer waiting, so nothing was run."}}
     else:
+        # Anything else is an ordinary message, even if the client still named a card that has gone with its turn
+        # (re-review R-L2): it is read like any other, and reaches the model unless it is a header command.
         result = await _change_header(session_id, session, user, text, origin)
     if key and result is not None:
         _answered[key] = {"fingerprint": fingerprint, "result": result}
@@ -205,7 +216,7 @@ def _plan_mode(session: dict, user: str, command: dict, origin: str):
             return _settled({**unchanged, "line": "Permission stays Supervised: spoken words cannot raise it. "
                                                   "Use the permission control."})
         # Text alone never raises (H4): the line offers a button that confirms through the header's own control.
-        return _settled({**unchanged, "confirm": "auto",
+        return _settled({**unchanged, "confirm": "auto", "confirm_seconds": CONFIRM_SECONDS,
                          "line": "Full access lets tools in this chat run without asking. To switch, confirm with "
                                  "Switch to Full access, or pick it in the permission control."})
 

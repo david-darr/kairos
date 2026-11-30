@@ -61,6 +61,22 @@ PT_DEPTH = {"truecolor": ColorDepth.TRUE_COLOR, "256": ColorDepth.DEPTH_8_BIT, "
             "none": ColorDepth.DEPTH_1_BIT}
 SIDEBAR = 30
 GUTTER = 4
+# A typed answer belongs to the approval box that was showing when the person began writing it (re-review R-H1,
+# 2026-11-30). NO_DRAFT: the composer is empty. A box must have shown this long to bind a draft begun under it.
+NO_DRAFT = object()
+DRAFT_SETTLE_SECONDS = 1.0
+HOLD_LINE = "A request is waiting. Answer it with 1-9 or esc, or type your answer again."
+
+
+class DraftBuffer(Buffer):
+    """The composer's buffer. Emptying it in code (reset) fires no text-changed event, so it says so itself: a draft
+    typed after that begins afresh (re-review R-H1)."""
+    on_reset = None
+
+    def reset(self, *args, **kwargs):
+        super().reset(*args, **kwargs)
+        if self.on_reset:
+            self.on_reset()
 
 
 def clock(ts: float | None) -> str:
@@ -258,7 +274,11 @@ class KairosApp:
         self.file_mode = False
         self.file_index = 0
         self.feed = LiveFeed(conn, self.on_event, self.on_feed_state)
-        self.buffer = Buffer(multiline=True, completer=Composer(self), complete_while_typing=True)
+        self.buffer = DraftBuffer(multiline=True, completer=Composer(self), complete_while_typing=True)
+        # The approval box showing when the composer's draft began (re-review R-H1): NO_DRAFT, None or its id.
+        self.draft_card, self.draft_seen = NO_DRAFT, ""
+        self.buffer.on_text_changed += self._note_draft
+        self.buffer.on_reset = self._reset_draft
         self.lines = Lines(self)
         self.app: Application | None = None
         self.quit = False
@@ -298,8 +318,52 @@ class KairosApp:
         return self.view.__dict__.get("modal") if self.view else None
 
     def set_modal(self, view: SessionView, request: dict | None, note: str = "") -> None:
+        shown = view.__dict__.get("modal")
+        if request is not None and (shown is None or shown.get("id") != request.get("id")):
+            view.__dict__["modal_at"] = time.monotonic()   # when this box came on screen (re-review R-H1)
         view.__dict__["modal"] = request
         view.__dict__["modal_note"] = note
+
+    # -- the draft's approval box (re-review R-H1) ------------------------------------------------------------------
+
+    def card_for_draft(self) -> str | None:
+        """The approval box this tab shows, if it has shown long enough for a draft begun now to be an answer to it."""
+        view = self.view
+        request = view.__dict__.get("modal") if view else None
+        if not request or request.get("kind") == "question":
+            return None
+        if time.monotonic() - view.__dict__.get("modal_at", 0.0) < DRAFT_SETTLE_SECONDS:
+            return None
+        return request.get("id")
+
+    def _note_draft(self, _buffer=None) -> None:
+        text = self.buffer.text
+        before, self.draft_seen = self.draft_seen, text
+        if not text.strip():
+            self.draft_card = NO_DRAFT
+        elif not before.strip():
+            self.draft_card = self.card_for_draft()
+        elif self.draft_card is NO_DRAFT:
+            self.draft_card = None
+
+    def _reset_draft(self) -> None:
+        self.draft_card, self.draft_seen = NO_DRAFT, ""
+
+    def take_draft(self) -> object:
+        """The draft's binding, as the composer is emptied to send it."""
+        binding = self.draft_card
+        return None if binding is NO_DRAFT else binding
+
+    def hold(self, view: SessionView, text: str, binding, line: str, role: str = "warn") -> None:
+        """Words that were not sent go back in the composer with the box they were begun under, never lost
+        (re-review R-H1 and R-L2). If the person has started something new there, they are kept as a note."""
+        if view is self.view and not self.buffer.text:
+            self.buffer.text = text
+            self.buffer.cursor_position = len(text)
+            self.draft_card, self.draft_seen = (None if binding is NO_DRAFT else binding), text
+        else:
+            view.add(NoteItem(f"Not sent: {one_line(text, 200)}", role))
+        self.say(line, role, 12)
 
     def say(self, text: str, role: str = "meta", seconds: float = 6.0) -> None:
         self.notice, self.notice_role, self.notice_until = one_line(text, 200), role, time.monotonic() + seconds
@@ -1345,18 +1409,33 @@ class KairosApp:
             self.set_modal(view, None)
         self.invalidate()
 
-    async def answer_in_words(self, view: SessionView, request: dict, text: str) -> bool:
+    async def answer_in_words(self, view: SessionView, request: dict, text: str, binding=None) -> bool:
         """"yes" or "no" typed while the approval box shows: Kairos answers that box's approval and no other
-        (security review H2, 2026-11-30). False when the words are not an answer, so they queue as before."""
+        (security review H2, 2026-11-30). False when the words are not an answer, so they queue as before.
+        Words that answered nothing (a failed send, a box that has gone or changed) go back in the composer with
+        their binding, never lost (re-review R-L2)."""
         if text.lstrip().startswith("/") or "@" in text:
             return False
         try:
-            control = await chat.answer_in_words(self.conn, view.id, text, request["id"])
+            result = await chat.answer_in_words(self.conn, view.id, text, request["id"])
         except KairosError as error:
             if "busy" in str(error).lower():
                 return False
-            view.add(NoteItem(str(error), "danger"))
+            self.hold(view, text, binding, str(error), "danger")
             return True
+        if result.get("turn_id") and not result.get("text_control"):
+            # The reply ended first and these were not a yes or no: Kairos sent them on as an ordinary message.
+            mine = next((item for item in reversed(view.items) if isinstance(item, UserItem) and item.from_app
+                         and item.text == clean(text)), None)
+            if mine is not None:
+                mine.from_app = False
+                self.cache.clear()
+            else:
+                view.__dict__["own_pending"] = True
+            view.touch()
+            self.invalidate()
+            return True
+        control = result.get("text_control") or {}
         outcome = control.get("outcome")
         if outcome in (None, "not_an_answer"):
             return False
@@ -1371,7 +1450,7 @@ class KairosApp:
             else:
                 view.add(NoteItem(line))
         else:
-            view.add(NoteItem(line, "warn"))
+            self.hold(view, text, binding, line)   # gone, stale or ambiguous: nothing ran, and the words stay
         self.invalidate()
         return True
 
@@ -1383,14 +1462,22 @@ class KairosApp:
             except KairosError as error:
                 self.say(str(error), "danger")
 
-    async def send(self, text: str, view: SessionView | None = None) -> None:
+    async def send(self, text: str, view: SessionView | None = None, binding=None) -> None:
+        """`binding` is the approval box that showed when this text's draft began (re-review R-H1); None for text
+        that was not typed under one (a queued message, a first prompt)."""
         view = view or self.view
         if not view:
             return
         if view.working:
             request = view.__dict__.get("modal")
-            if request and request.get("kind") != "question" and await self.answer_in_words(view, request, text):
-                return
+            if request and request.get("kind") != "question":
+                if binding != request.get("id"):
+                    # Begun before this box showed, or under another one: never its answer, and not queued for the
+                    # model either while it waits. The person decides.
+                    self.hold(view, text, binding, HOLD_LINE)
+                    return
+                if await self.answer_in_words(view, request, text, binding):
+                    return
             view.queued.append(text)
             view.touch()
             self.say("Queued: it goes when this reply ends. (Kairos cannot take text into a running reply.)")
@@ -1450,6 +1537,7 @@ class KairosApp:
             return
         if not text:
             return
+        binding = self.take_draft()
         self.buffer.reset(append_to_history=True)
         parsed = commands.parse(text)
         if parsed:
@@ -1458,7 +1546,7 @@ class KairosApp:
             except KairosError as error:
                 self.say(str(error), "danger")
         else:
-            await self.send(text)
+            await self.send(text, binding=binding)
 
     async def command(self, name: str, rest: str) -> None:
         view = self.view
@@ -1738,8 +1826,9 @@ class KairosApp:
         def _(event):
             text = self.buffer.text.strip()
             if text and self.view:
+                binding = self.take_draft()
                 self.buffer.reset()
-                run(self.send(text))
+                run(self.send(text, binding=binding))
 
         @keys.add("pageup")
         def _(event):
