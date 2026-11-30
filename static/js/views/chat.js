@@ -66,7 +66,8 @@ const ICON_PROMPT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none"
 const ICON_PLUS = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
 const ICON_STOP = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
 const ICON_MIC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>';
-const ICON_OPENMIC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M4 4l16 16" opacity="0"/><circle cx="12" cy="12" r="10.5" opacity=".45"/></svg>';
+// 2026-11-30: a waveform, so Open Mic (a live conversation) no longer looks like Dictate (the microphone) beside it in the prompt.
+const ICON_OPENMIC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="10" x2="4" y2="14"/><line x1="8" y1="6" x2="8" y2="18"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="16" y1="7" x2="16" y2="17"/><line x1="20" y1="10" x2="20" y2="14"/></svg>';
 const ICON_SEND = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
 const ICON_X = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>';
 const ICON_CHEVRON = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
@@ -1100,13 +1101,17 @@ export async function render(container, tabId, options = {}) {
   const inputLeft = el("div", { class: "chat-input-left" }, [overflowWrap, computerWatch, permissionControl, workspacePill, contextPill]);
   // Dictation (David's ask 2026-09-15). Hidden outright when the browser
   // cannot record, rather than offered and then failing on click.
-  const micBtn = el("button", { type: "button", class: "input-icon-btn chat-mic-btn", id: "chat-mic", title: "Dictate", "aria-label": "Dictate a message" });
+  const micBtn = el("button", { type: "button", class: "input-icon-btn chat-mic-btn rd-press", id: "chat-mic", title: "Dictate", "aria-label": "Dictate a message" });
   micBtn.insertAdjacentHTML("beforeend", ICON_MIC);
   micBtn.hidden = !isRecordingSupported();
   const disposeMic = wireMic(micBtn, input);
-  const openMicBtn = el("button", { type: "button", class: "input-icon-btn chat-openmic-btn", id: "chat-openmic", title: "Open Mic", "aria-label": "Start an Open Mic conversation" });
+  const openMicBtn = el("button", { type: "button", class: "input-icon-btn chat-openmic-btn rd-press", id: "chat-openmic", title: "Open Mic", "aria-label": "Start an Open Mic conversation" });
   openMicBtn.insertAdjacentHTML("beforeend", ICON_OPENMIC);
   openMicBtn.hidden = !isRecordingSupported();
+  // Open Mic is a switch, so its state is told to a screen reader too; chat.js flips the "active" class when it starts and ends.
+  openMicBtn.setAttribute("aria-pressed", "false");
+  new MutationObserver(() => openMicBtn.setAttribute("aria-pressed", String(openMicBtn.classList.contains("active"))))
+    .observe(openMicBtn, { attributes: true, attributeFilter: ["class"] });
   openMicBtn.addEventListener("click", () => {
     if (!isOpenMicActive()) options.onBeforeSend?.();
     setOpenMic(!isOpenMicActive(), openMicBtn);
@@ -1122,15 +1127,12 @@ export async function render(container, tabId, options = {}) {
   composerOptions.append(phoneDictation);
   openMicBtn.append(el('span', { text: 'Open Mic' }));
   const composerDivider = el('div', { class: 'overflow-menu-divider rd-menu-sep' });
-  // Desktop's + menu (desktop redesign): grouped, with dictation in it because
-  // the desktop prompt has no mic button of its own.
+  // Desktop's + menu (desktop redesign): grouped. 2026-11-30: Dictate and Open Mic are no longer rows in it; on desktop they are
+  // the two round buttons beside Send (David's ask), so the same controls are never offered twice in one prompt.
   const menuHeading = text => el('div', { class: 'overflow-menu-heading rd-menu-label', text });
   const addHeading = menuHeading('Add'), tabsHeading = menuHeading('From your tabs'), useHeading = menuHeading('Let Kairos use');
   const agentItem = menuItem(ICONS.agents || ICON_PROMPT, 'Mention an agent', () => { closeMenu(overflowMenu); chatReferences?.openPicker({ kind: 'agent' }); });
   const noteItem = menuItem(ICONS.notes || ICON_DOC, 'Vault note', () => { closeMenu(overflowMenu); chatReferences?.openPicker({ kind: 'note' }); });
-  const desktopDictation = menuItem(ICON_MIC, 'Dictate', () => { closeMenu(overflowMenu); micBtn.click(); });
-  desktopDictation.hidden = micBtn.hidden;
-  const toolsDivider = el('div', { class: 'overflow-menu-divider rd-menu-sep' });
   inputLeft.replaceChildren(overflowWrap, workspacePill);
   mobileHeader.insertBefore(contextPill, mobileHeader.querySelector('.chat-phone-tools'));
   const inputRight = el("div", { class: "chat-input-right" }, [micBtn, sendBtn]);
@@ -1182,6 +1184,8 @@ export async function render(container, tabId, options = {}) {
     if (phoneComposer.matches) {
       permissionWrap.remove(); permissionControl.hidden = false;
       composerOptions.replaceChildren(permissionControl, openMicBtn, phoneDictation, permissionNotice);
+      // Dictate sits where it always did on a phone; Open Mic is the row in More just above.
+      if (micBtn.parentNode !== inputRight) inputRight.insertBefore(micBtn, sendBtn);
       // Phones keep the workspace in the composer and the meter in the header.
       promptContext.remove(); promptFoot.remove();
       inputLeft.append(workspacePill);
@@ -1192,9 +1196,12 @@ export async function render(container, tabId, options = {}) {
     } else {
       overflowMenu.replaceChildren(addHeading, attachItem, captureItem, agentItem, skillItem,
         tabsHeading, noteItem, docItem, useHeading, browseItem, computerBtn,
-        composerDivider, workspaceItem, integrationsItem, designItem, compactBtn, toolsDivider, desktopDictation, openMicBtn);
+        composerDivider, workspaceItem, integrationsItem, designItem, compactBtn);
       // The select stays the saved value; the pill is what shows.
       composerOptions.replaceChildren(permissionControl); permissionControl.hidden = true;
+      // Desktop: Dictate, Open Mic, then Send, as round buttons in that order (2026-11-30). They are the same elements the phone
+      // uses, so their handlers, state and permission prompts come along when the window is resized.
+      inputRight.insertBefore(openMicBtn, sendBtn); inputRight.insertBefore(micBtn, openMicBtn);
       permissionWrap.append(composerOptions); permissionMenu.append(permissionNotice);
       inputLeft.insertBefore(permissionWrap, workspacePill);
       inputLeft.append(computerWatch);

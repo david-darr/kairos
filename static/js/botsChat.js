@@ -216,7 +216,7 @@ export async function mountBotsChat(host, options) {
   root.insertBefore(find.root, transcriptHost);
   if (!options.readOnly) {
     call_.adapter = agentCall(agent, {
-      busy: isBusy, sessionId: () => sid, ensureSession: async () => sid,
+      busy: isBusy, sessionId: () => sid, ensureSession: async () => sid, openIcon: () => icon('audio-lines', { size: 18 }),
       summarySaved: async () => { await refreshLatest({ keepPosition: true }); options.onThreadChanged?.(sid, 'call'); },
     });
     composer.callSlot(call_.adapter.button);

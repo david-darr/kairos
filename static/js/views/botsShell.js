@@ -39,6 +39,10 @@ const SECTION_LABELS = { chat: 'Chat', tasks: 'Tasks', make: 'Make', inbox: 'Inb
 // The approval level in the words the meta line and the switch use.
 export const APPROVAL_WORDS = { ask: 'Ask first', edits: 'Edits allowed', auto: 'Auto', full: 'Just do it', custom: 'Custom' };
 const COLLAPSE_MS = 420;
+// 2026-11-30: below this width the Chat section is too narrow for the threads column (260 px) beside a conversation, so the threads open over
+// the chat the way they do on a phone. 700 leaves the conversation 422 px beside the column; a composer needs about 340 px for its input and the
+// Dictate, Call and Send buttons (David asked for them side by side).
+const SHEET_BELOW = 700;
 
 function h(tag, attrs = {}, children = []) {
   const node = document.createElement(tag);
@@ -154,11 +158,13 @@ export async function render(container, tabId, options = {}) {
   const chatGrid = h('div', { class: 'bots-chatgrid' }, [convos, convoCard]);
   // 2026-11-17: the conversations are a column that collapses on the snappy spring (they were a popover from a header button). Open by
   // default on a wide window, remembered per device; on a phone they open over the chat and start closed.
-  let convosOpen = fdMode || phone() ? false : storedConvos() !== '0', convosTimer = 0;
+  // 2026-11-30: the same sheet behaviour applies to a desktop window whose Chat section is narrow (squeezed), not only to a phone.
+  let squeezed = false, convosOpen = fdMode || phone() ? false : storedConvos() !== '0', convosTimer = 0;
+  const sheet = () => phone() || squeezed;
   const setConvos = (open, { focus = false, remember: keep = true } = {}) => {
     clearTimeout(convosTimer);
     convosOpen = open; convoButton.setAttribute('aria-expanded', String(open));
-    if (keep && !phone()) storeConvos(open);
+    if (keep && !sheet()) storeConvos(open);
     if (open) {
       convos.hidden = false; convos.inert = false;
       void convos.offsetWidth;
@@ -177,7 +183,7 @@ export async function render(container, tabId, options = {}) {
   const onKey = event => {
     if (event.key !== 'Escape' || !convosOpen || event.defaultPrevented) return;
     if (document.querySelector('#bots-panel, .bots-menu, dialog[open], .modal-panel, .bots-side-sheet, .bots-attn:not([hidden])')) return;
-    if (!main.contains(document.activeElement) || !(convos.contains(document.activeElement) || (phone() && sectionNow === 'chat'))) return;
+    if (!main.contains(document.activeElement) || !(convos.contains(document.activeElement) || (sheet() && sectionNow === 'chat'))) return;
     event.preventDefault(); setConvos(false); convoButton.focus();
   };
   // The column's state follows the window: a phone closes it (it would be a sheet over the chat), a wide window brings back what was chosen.
@@ -185,12 +191,13 @@ export async function render(container, tabId, options = {}) {
   const onNarrow = () => {
     if (fdMode) return;
     const held = convos.contains(document.activeElement);
-    setConvos(narrow.matches ? false : storedConvos() !== '0', { remember: false });
-    if (held && narrow.matches) convoButton.focus();  // the column goes inert: keep focus on the control that brings it back
+    chatGrid.classList.toggle('is-sheet', sheet());
+    setConvos(sheet() ? false : storedConvos() !== '0', { remember: false });
+    if (held && sheet()) convoButton.focus();  // the column goes inert: keep focus on the control that brings it back
   };
   narrow?.addEventListener?.('change', onNarrow);
   offs.push(() => narrow?.removeEventListener?.('change', onNarrow));
-  const onPointer = event => { if (phone() && convosOpen && !convos.contains(event.target) && !convoButton.contains(event.target)) setConvos(false, { remember: false }); };
+  const onPointer = event => { if (sheet() && convosOpen && !convos.contains(event.target) && !convoButton.contains(event.target)) setConvos(false, { remember: false }); };
   document.addEventListener('keydown', onKey);
   document.addEventListener('pointerdown', onPointer, true);
   // Call follows the chat's real state: it is re-read when a call starts or ends anywhere.
@@ -201,6 +208,19 @@ export async function render(container, tabId, options = {}) {
 
   // -- The four sections ----------------------------------------------------------------------------------
   const secNodes = Object.fromEntries(SECTIONS_NOW.map(id => [id, h('section', { id: `bots-sec-${id}`, class: `bots-sec bots-sec-${id}`, role: 'tabpanel', 'aria-labelledby': `bots-sec-tab-${id}`, 'data-sec': id })]));
+  // 2026-11-30: the Chat section's own width decides whether the threads sit beside the conversation or open over it. Its width does not
+  // depend on which of those it is doing, so this cannot flip back and forth.
+  if (!fdMode && typeof ResizeObserver === 'function') {
+    const watch = new ResizeObserver(() => {
+      const width = secNodes.chat.clientWidth;
+      if (!width || width === watch.last) return;
+      watch.last = width;
+      const now = width < SHEET_BELOW;
+      if (now !== squeezed) { squeezed = now; onNarrow(); }
+    });
+    watch.observe(secNodes.chat);
+    offs.push(() => watch.disconnect());
+  }
   if (fdMode) {
     // Chat, Tasks and Make are pages of the front desk's one surface: one node holds it, the front desk shows the page asked for, and its own
     // panels carry the ids and labels the switch points at (botsFrontDesk.js, embedded).
@@ -351,7 +371,7 @@ export async function render(container, tabId, options = {}) {
   }
   async function openThread(id, { landOn = '' } = {}) {
     const mine = ++opening;
-    if (phone()) setConvos(false, { remember: false });
+    if (sheet()) setConvos(false, { remember: false });
     closeChat();
     currentId = id; rememberThread(agent.id, id);
     paintConvos(); paintTitle(); paintState();

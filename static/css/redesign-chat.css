@@ -529,9 +529,53 @@
     .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-send > svg { animation: rd-opacity var(--rd-dur-fade) var(--rd-ease) both; }
     .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-send::before { transform: none; transition: opacity var(--rd-dur-fade) var(--rd-ease); }
   }
-  /* No mic on the desktop prompt: Dictate is in the + menu, and the button shows while it records. */
-  .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-mic:not(.recording, .busy) { display: none; }
-  .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-mic:is(.recording, .busy) { border-radius: var(--rd-radius-pill); }
+  /* 2026-11-30 (David's ask): Dictate and Open Mic are always on the desktop prompt, as round glass buttons the size of
+     Send, immediately to its left in that order: Dictate, Open Mic, Send. (Until now Dictate hid in the + menu and showed
+     only while recording, and Open Mic was a row in that menu.) Gold stays on Send alone, so each button shows its state
+     without it: Dictate turns danger-red while it records (the ring still tracks the live microphone level, chat.css),
+     Open Mic turns to ink once it is live and green while it listens. The glass is the same fill and hairline the
+     prompt's other quiet controls use. */
+  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) :is(#chat-mic, #chat-openmic):not([hidden]) {
+    --rd-press: .9; position: relative; display: grid; place-items: center; flex: none; box-sizing: border-box;
+    width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0; gap: 0; aspect-ratio: auto;
+    border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill);
+    background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+    color: var(--rd-ink-dim);
+    transition: color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), background var(--rd-dur-spring-snappy) var(--rd-spring-snappy),
+      border-color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+  }
+  .kairos-redesign:is([data-view=chat], [data-view=home])[data-chat-style=terminal] :is(#chat-mic, #chat-openmic):not([hidden]) {
+    --rd-press: .9; position: relative; display: grid; place-items: center; flex: none; box-sizing: border-box;
+    width: 34px; height: 34px; min-width: 34px; min-height: 34px; padding: 0; gap: 0; aspect-ratio: auto;
+    border: 1px solid var(--rd-line); border-radius: 10px; background: transparent; color: var(--rd-ink-dim);
+  }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) :is(#chat-mic, #chat-openmic) > svg { width: 16px; height: 16px; }
+  /* Open Mic's name is a row label in the phone's More menu; on the desktop prompt the icon and its tooltip carry it. */
+  .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-input-right > #chat-openmic > span { display: none; }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) :is(#chat-mic, #chat-openmic):hover:not(:disabled) { background: var(--rd-surface-2); color: var(--rd-ink); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) :is(#chat-mic, #chat-openmic):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+  /* The state rules below repeat the base rule's :not([hidden]) and chat-style test so they out-rank it. 2026-11-30: without that they lost
+     on specificity and neither Dictate's red nor Open Mic's live look ever showed. */
+  /* Dictating: red, with the level ring from chat.css around it. */
+  .kairos-redesign:is([data-view=chat], [data-view=home]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) #chat-mic.recording:not([hidden]) {
+    color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); background: color-mix(in srgb, var(--danger) 12%, transparent);
+  }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) #chat-mic.busy:not([hidden]) { color: var(--rd-ink-dim); }
+  /* Open Mic live: ink fill; the state colours the icon (listening green, speaking ink, thinking and transcribing dim). The
+     pulse ring is chat.css's, reshaped to follow the round button. */
+  .kairos-redesign:is([data-view=chat], [data-view=home]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) #chat-openmic.active:not([hidden]) {
+    color: var(--rd-ink); border-color: var(--rd-line-strong); background: var(--rd-surface-2);
+  }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) #chat-openmic[data-mic-state=listening]:not([hidden]) { color: var(--success); border-color: color-mix(in srgb, var(--success) 55%, transparent); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) #chat-openmic[data-mic-state=speaking]:not([hidden]) { color: var(--rd-ink); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) #chat-openmic[data-mic-state=transcribing]:not([hidden]),
+  .kairos-redesign:is([data-view=chat], [data-view=home]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) #chat-openmic[data-mic-state=thinking]:not([hidden]) { color: var(--rd-ink-dim); }
+  .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-openmic[data-mic-state=listening]::after { border-radius: inherit; }
+  @media (prefers-reduced-motion: reduce) {
+    .kairos-redesign:is([data-view=chat], [data-view=home]) :is(#chat-mic, #chat-openmic) { transition: color var(--rd-dur-fade) var(--rd-ease), background var(--rd-dur-fade) var(--rd-ease), border-color var(--rd-dur-fade) var(--rd-ease); }
+    .kairos-redesign:is([data-view=chat], [data-view=home]) :is(#chat-mic, #chat-openmic):active { transform: none; }
+    .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-mic.recording::after, .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-openmic::after { animation: none; transition: none; transform: none; }
+  }
 
   /* The permission pill and its menu. */
   .chat-permission-wrap { position: relative; }
@@ -546,8 +590,6 @@
   .chat-permission-pill > svg:last-child { width: 9px; height: 9px; opacity: .7; }
   .chat-permission-menu { width: 300px; }
   .chat-permission-menu .chat-permission-notice { margin: 6px 10px 4px; font-size: 12px; color: var(--danger); }
-  /* Open Mic sits in the + menu as an ordinary row. */
-  #overflow-menu > .chat-openmic-btn { justify-content: flex-start; height: auto; width: 100%; }
 }
 /* Sharp chrome around a desktop chat: the header's controls and the stacked side panes. */
 @media (min-width: 769px) {
