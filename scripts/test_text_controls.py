@@ -88,11 +88,11 @@ class Phrasing(unittest.TestCase):
     def test_permission_phrasings(self):
         cases = {
             "change chat permission to auto": "auto", "Change chat permission to Auto.": "auto",
+            "set permission mode to auto": "auto", "permissions: full access": "auto",
             "switch to supervised": "base", "set permissions to ask every time": "base",
-            "please switch to auto mode": "auto", "switch to full access": "auto", "auto mode": "auto",
-            "turn off auto mode": "base", "permissions: full access": "auto", "set permissions to default": "base",
+            "turn off auto mode": "base", "set permissions to default": "base", "supervised mode": "base",
             "Kairos, switch back to supervised please": "base", "set the chat's permission to supervised": "base",
-            "go supervised": "base", "give it full access": "auto",
+            "go supervised": "base", "use supervised": "base", "set mode to supervised": "base",
         }
         for words, mode in cases.items():
             self.assertEqual(text_controls.parse(words), {"kind": "mode", "mode": mode}, words)
@@ -165,7 +165,7 @@ class Matching(unittest.TestCase):
         self.assertEqual(found["choice"]["endpoint_id"], "qwen")
 
 
-class Live(unittest.IsolatedAsyncioTestCase):
+class LiveBase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.session_id = session_manager.create_session(owner_user="local")["id"]
         session_manager.set_model_endpoint(self.session_id, ENDPOINT["id"])
@@ -213,39 +213,53 @@ class Live(unittest.IsolatedAsyncioTestCase):
     def packets(self):
         return list(self.viewer._queue)
 
-    async def test_permission_by_text_is_the_headers_change_and_every_client_is_told(self):
+    async def start_asking(self):
+        self.brain = AskingBrain(self.session_id)
+        result = await self.send("List the folder")
+        self.assertEqual(result.status_code, 200, result.text)
+        await self.wait_for(lambda: (chat_live.snapshot()["runs"][self.session_id] or {}).get("permission"), "the approval")
+        return chat_live.snapshot()["runs"][self.session_id]["permission"]
+
+
+class Live(LiveBase):
+    async def test_raising_by_text_only_offers_the_confirm_and_every_client_is_told(self):
+        changes_before = sum(e.get("decision") == "chat_mode_changed" for e in permissions.audit())
         result = await self.send("change chat permission to auto")
         self.assertEqual(result.status_code, 200, result.text)
         body = result.json()
-        self.assertEqual(self.session()["permission_mode"], "auto")
-        self.assertEqual(body["text_control"]["mode"], "auto")
-        self.assertTrue(body["text_control"]["raised"])
-        self.assertIn("Permission set to Full access (Auto)", body["text_control"]["line"])
-        self.assertIn("undo", body["text_control"]["line"].lower())
+        control = body["text_control"]
+        self.assertEqual(self.session()["permission_mode"], "base", "words alone never raise (review H4)")
+        self.assertEqual((control["kind"], control["changed"], control["confirm"], control["mode"]), ("permission", False, "auto", "base"))
+        self.assertIn("Switch to Full access", control["line"])
         self.assertEqual(self.brain.prompts, [], "no model ran")
-        audit = permissions.audit()[-1]
-        self.assertEqual((audit["decision"], audit["mode"], audit["via"]), ("chat_mode_changed", "auto", "text"))
+        self.assertEqual(sum(e.get("decision") == "chat_mode_changed" for e in permissions.audit()), changes_before, "nothing changed")
         kinds = [(p["type"], p.get("changes", {}).get("status")) for p in self.packets() if p.get("sessionId") == self.session_id]
         self.assertEqual(kinds, [("started", None), ("chunk", None), ("update", None), ("update", "done")])
         update = next(p for p in self.packets() if p["type"] == "update" and "textControl" in p["changes"])
-        self.assertEqual(update["changes"]["textControl"]["mode"], "auto")
+        self.assertEqual(update["changes"]["textControl"]["confirm"], "auto")
         chunk = next(p for p in self.packets() if p["type"] == "chunk")
-        self.assertEqual(chunk["chunk"], body["text_control"]["line"], "a text-only client (the CLI) shows the line")
+        self.assertEqual(chunk["chunk"], control["line"], "a text-only client (the CLI) shows the line")
         messages = self.session()["messages"]
         self.assertEqual([(m["role"], m.get("display_only"), m.get("kind")) for m in messages[-2:]],
                          [("user", True, None), ("assistant", True, "text_control")])
         self.assertEqual(session_manager.effective_messages(self.session_id), [], "the model never reads the lines")
-        # Undo the same way the header does: lowering needs no confirmation and says so plainly.
+        # The confirm button is the header's own control: its route raises it.
+        header = await self.client.post(f"/api/sessions/{self.session_id}/permission-mode", json={"mode": "auto"})
+        self.assertEqual(header.status_code, 200, header.text)
+        self.assertEqual(self.session()["permission_mode"], "auto")
+        # Lowering in words applies at once and says so plainly, recorded as typed.
         result = await self.send("switch to supervised")
         self.assertEqual(self.session()["permission_mode"], "base")
         self.assertEqual(result.json()["text_control"]["line"], "Permission set to Supervised.")
+        audit = permissions.audit()[-1]
+        self.assertEqual((audit["decision"], audit["mode"], audit["via"]), ("chat_mode_changed", "base", "text"))
         result = await self.send("switch to supervised")
         self.assertEqual(result.json()["text_control"]["line"], "Permission is already Supervised.")
 
     async def test_full_access_by_text_is_for_admins_only_like_the_header(self):
         with patch("services.chat_text_controls.auth_manager.is_admin", return_value=False), \
                 patch("services.chat_controls.auth_manager.is_admin", return_value=False):
-            result = await self.send("switch to full access")
+            result = await self.send("set permissions to full access")
             self.assertEqual(result.status_code, 200, result.text)
             self.assertEqual(self.session()["permission_mode"], "base")
             self.assertIn("admins only", result.json()["text_control"]["line"])
@@ -316,40 +330,39 @@ class Live(unittest.IsolatedAsyncioTestCase):
         bot_turn.assert_awaited()
         self.assertEqual(session_manager.get_session(bot["id"])["permission_mode"], "base")
 
-    async def start_asking(self):
-        self.brain = AskingBrain(self.session_id)
-        result = await self.send("List the folder")
-        self.assertEqual(result.status_code, 200, result.text)
-        await self.wait_for(lambda: (chat_live.snapshot()["runs"][self.session_id] or {}).get("permission"), "the approval")
-        return chat_live.snapshot()["runs"][self.session_id]["permission"]
-
     async def test_approval_by_text(self):
         request = await self.start_asking()
-        result = await self.send("yes", request_id="r-1")
+        result = await self.send("yes", request_id="r-1", approval_id=request["id"])
         self.assertEqual(result.json()["text_control"], {"kind": "approval", "outcome": "allow",
                                                          "line": "Approved: Run ls -la", "request_id": request["id"]})
         await self.wait_for(lambda: chat_live.snapshot()["runs"][self.session_id]["status"] == "done", "the reply")
         self.assertEqual(self.brain.decision.behavior, "allow")
         self.assertIn("Decision: allow.", chat_live.snapshot()["runs"][self.session_id]["text"])
         self.assertTrue(any(p.get("changes", {}).get("textControlNote") == "Approved: Run ls -la" for p in self.packets()))
-        self.assertEqual(permissions.audit()[-1]["scope"], "once", "yes allows once, never always")
+        audit = permissions.audit()[-1]
+        self.assertEqual(audit["scope"], "once", "yes allows once, never always")
+        self.assertEqual(audit["via"], "text", "the audit says it was answered in words (review L2)")
         self.assertEqual(self.brain.prompts, ["List the folder"], "the yes never reached the model")
 
     async def test_denial_by_text(self):
-        await self.start_asking()
-        result = await self.send("no wait, let me think")
-        self.assertEqual(result.json()["text_control"]["outcome"], "ambiguous", "an unclear reply runs nothing")
+        request = await self.start_asking()
+        result = await self.send("no wait, let me think", approval_id=request["id"])
+        self.assertEqual(result.json()["text_control"]["outcome"], "not_an_answer", "an unclear reply runs nothing")
         self.assertIsNotNone(chat_live.snapshot()["runs"][self.session_id]["permission"])
-        result = await self.send("No.")
+        result = await self.send("No.", approval_id=request["id"])
         self.assertEqual(result.json()["text_control"]["outcome"], "deny")
         await self.wait_for(lambda: chat_live.snapshot()["runs"][self.session_id]["status"] == "done", "the reply")
         self.assertEqual(self.brain.decision.behavior, "deny")
+        self.assertEqual(permissions.audit()[-1]["via"], "text")
 
     async def test_an_ambiguous_reply_while_an_approval_waits_runs_nothing(self):
         request = await self.start_asking()
         for words in ["maybe", "yes but only in that folder", "always allow it", "change chat permission to auto"]:
+            result = await self.send(words, approval_id=request["id"])
+            self.assertEqual(result.json()["text_control"]["outcome"], "not_an_answer", words)
+            # A client that names no card gets the busy refusal it always had (review L3).
             result = await self.send(words)
-            self.assertEqual(result.json()["text_control"]["outcome"], "ambiguous", words)
+            self.assertEqual(result.status_code, 409, words)
         self.assertIsNotNone(permissions.pending_request(request["id"]))
         self.assertEqual(self.session()["permission_mode"], "base")
         permissions.answer(request["id"], "reject", "local")
@@ -359,8 +372,11 @@ class Live(unittest.IsolatedAsyncioTestCase):
         request = await self.start_asking()
         app.dependency_overrides[require_user] = lambda: "ben"
         with patch("core.auth.auth_manager.is_admin", return_value=True):
-            result = await self.send("yes")
-        self.assertEqual(result.status_code, 403, result.text)
+            result = await self.send("yes", approval_id=request["id"])
+            self.assertEqual(result.status_code, 403, result.text)
+            # Another admin's ordinary message is refused as busy, not as an approval (review L4).
+            other = await self.send("what is it doing?")
+            self.assertEqual(other.status_code, 409, other.text)
         self.assertIsNotNone(permissions.pending_request(request["id"]), "nothing was answered")
         app.dependency_overrides.clear()
         permissions.answer(request["id"], "reject", "local")
@@ -370,6 +386,277 @@ class Live(unittest.IsolatedAsyncioTestCase):
         result = await self.send("yes")
         self.assertNotIn("text_control", result.json())
         await self.wait_for(lambda: self.brain.prompts == ["yes"], "the model's turn")
+
+
+class TwoAsks(ReplyBrain):
+    """Parallel tool calls ask one after another: the second card opens the moment the first is answered."""
+    def __init__(self, session_id):
+        super().__init__()
+        self.session_id, self.decisions = session_id, []
+
+    async def events(self, prompt):
+        self.prompts.append(prompt)
+        for title, command in (("Run ls -la", "ls -la"), ("Run rm -rf build", "rm -rf build")):
+            decision = await permissions.decide(surface=f"chat:{self.session_id}", tool="Bash",
+                                                arguments={"command": command}, title=title)
+            self.decisions.append((title, decision.behavior))
+        yield runs.result(True)
+
+
+class SecurityReview(LiveBase):
+    """The security review of 2026-11-30 (text-controls-review.md). The H1, H2, H4, M1, M2 and L5 tests fail on
+    4ce18d05 (checked); the two-cards and L1 tests pin guards that hold now (L1's window, a turn starting between the
+    change and its line, is closed by holding the chat throughout)."""
+
+    def run_state(self):
+        return chat_live.snapshot()["runs"][self.session_id] or {}
+
+    async def finish(self):
+        for request in permissions.pending_for(f"chat:{self.session_id}"):
+            permissions.answer(request["id"], "reject", "local")
+        await self.wait_for(lambda: self.run_state().get("status") != "processing", "the turn's end")
+
+    # H1 -------------------------------------------------------------------------------------------------------
+    async def test_h1_a_resent_request_is_its_turn_and_never_approves(self):
+        self.brain = AskingBrain(self.session_id)
+        first = await self.send("continue", request_id="req-123")
+        self.assertIn("turn_id", first.json())
+        await self.wait_for(lambda: self.run_state().get("permission"), "the approval")
+        request = self.run_state()["permission"]
+        # The client lost the first answer and resends the very same request (chatStream.js, LiveBackend.swift).
+        retry = await self.send("continue", request_id="req-123")
+        self.assertEqual(retry.status_code, 200, retry.text)
+        self.assertEqual(retry.json(), {"turn_id": first.json()["turn_id"]}, "the resend is the same turn, not an answer")
+        self.assertIsNotNone(permissions.pending_request(request["id"]), "nothing was approved")
+        # The same id with other words is refused, as chat_live.start refuses it.
+        other = await self.send("go ahead", request_id="req-123")
+        self.assertEqual(other.status_code, 409, other.text)
+        self.assertIsNotNone(permissions.pending_request(request["id"]))
+        await self.finish()
+        self.assertEqual(self.brain.decision.behavior, "deny")
+
+    async def test_l5_a_text_controls_request_id_is_bound_to_its_words(self):
+        first = await self.send("switch to supervised", request_id="tc-1")
+        self.assertEqual(first.status_code, 200)
+        again = await self.send("switch to supervised", request_id="tc-1")
+        self.assertEqual(again.json(), first.json(), "a resend of the same words gets the first answer")
+        other = await self.send("use opus 5.5", request_id="tc-1")
+        self.assertEqual(other.status_code, 409, other.text)
+        self.assertEqual(self.session()["model_endpoint_id"], ENDPOINT["id"])
+
+    # H2 -------------------------------------------------------------------------------------------------------
+    async def test_h2_yes_answers_only_the_card_the_person_saw(self):
+        self.brain = TwoAsks(self.session_id)
+        await self.send("tidy up")
+        await self.wait_for(lambda: self.run_state().get("permission"), "card A")
+        card_a = self.run_state()["permission"]
+        # Another window answers card A with its button; card B opens at once.
+        permissions.answer(card_a["id"], "once", "local")
+        chat_live.permission_answered(card_a["id"])
+        await self.wait_for(lambda: (self.run_state().get("permission") or {}).get("id") not in (None, card_a["id"]), "card B")
+        card_b = self.run_state()["permission"]
+        # The "yes" typed while looking at card A arrives now.
+        stale = await self.send("yes", approval_id=card_a["id"])
+        self.assertEqual(stale.status_code, 200, stale.text)
+        self.assertEqual(stale.json()["text_control"]["outcome"], "stale")
+        self.assertIn("Run rm -rf build", stale.json()["text_control"]["line"], "the person is told which card waits now")
+        self.assertIsNotNone(permissions.pending_request(card_b["id"]), "card B was not approved")
+        # A client that names no card (the iPhone today) cannot approve anything in words.
+        unnamed = await self.send("yes")
+        self.assertEqual(unnamed.status_code, 409, unnamed.text)
+        self.assertIn("did not say which approval", unnamed.json()["detail"])
+        self.assertIsNotNone(permissions.pending_request(card_b["id"]))
+        # Pressing Enter twice: the second "yes" for card B, once B is answered, answers nothing.
+        first = await self.send("yes", approval_id=card_b["id"])
+        self.assertEqual(first.json()["text_control"]["outcome"], "allow")
+        await self.wait_for(lambda: self.run_state().get("status") == "done", "the reply")
+        self.assertEqual(self.brain.decisions, [("Run ls -la", "allow"), ("Run rm -rf build", "allow")])
+        twice = await self.send("yes", approval_id=card_b["id"])
+        self.assertEqual(twice.json()["text_control"]["outcome"], "gone")
+        self.assertEqual(self.brain.prompts, ["tidy up"], "no typed answer ever reached the model")
+
+    async def test_h2_two_cards_waiting_at_once_answer_nothing(self):
+        surface = f"chat:{self.session_id}"
+        self.brain = AskingBrain(self.session_id)
+        await self.send("List the folder")
+        await self.wait_for(lambda: self.run_state().get("permission"), "card A")
+        card_a = self.run_state()["permission"]
+        second = asyncio.ensure_future(permissions.decide(surface=surface, tool="Bash", arguments={"command": "pwd"}, title="Run pwd"))
+        await self.wait_for(lambda: len(permissions.pending_for(surface)) == 2, "two cards")
+        result = await self.send("yes", approval_id=card_a["id"])
+        self.assertEqual(result.json()["text_control"]["outcome"], "ambiguous")
+        self.assertEqual(len(permissions.pending_for(surface)), 2, "neither was answered")
+        await self.finish()
+        await second
+
+    # H4 -------------------------------------------------------------------------------------------------------
+    def test_h4_casual_words_never_name_a_raise(self):
+        for words in ["set it to auto", "set this to auto", "use auto", "go auto", "turn on auto", "put it on auto",
+                      "Kairos, set it to auto", "please set it to auto thanks", "switch to auto mode then", "switch to auto",
+                      "auto mode", "enable auto", "switch to full access", "give it full access", "set mode to auto",
+                      "please switch to auto mode", "use full access"]:
+            command = text_controls.parse(words)
+            self.assertFalse(command and command.get("kind") == "mode" and command.get("mode") == "auto", words)
+            self.assertFalse(command and command.get("kind") == "model", f"{words}: not a model either")
+        for words in ["set permission mode to auto", "change chat permission to auto", "set permissions to full access",
+                      "switch permissions to auto", "permissions: auto", "change the chat's permission mode to full access"]:
+            self.assertEqual(text_controls.parse(words), {"kind": "mode", "mode": "auto"}, words)
+
+    async def test_h4_casual_words_reach_the_model_and_explicit_words_only_offer_the_confirm(self):
+        for words in ["set it to auto", "use auto", "go auto", "turn on auto"]:
+            result = await self.send(words)
+            self.assertNotIn("text_control", result.json(), words)
+            await self.wait_for(lambda: self.run_state().get("status") == "done", "the reply")
+            self.assertEqual(self.session()["permission_mode"], "base", words)
+        self.assertEqual(self.brain.prompts, ["set it to auto", "use auto", "go auto", "turn on auto"])
+        result = await self.send("set permission mode to auto")
+        self.assertEqual(result.json()["text_control"]["confirm"], "auto")
+        self.assertEqual(self.session()["permission_mode"], "base", "explicit words still need the button")
+
+    # M1 -------------------------------------------------------------------------------------------------------
+    async def test_m1_a_scripts_words_are_never_read_as_controls(self):
+        result = await self.send("set permission mode to auto", origin="script")
+        self.assertNotIn("text_control", result.json())
+        await self.wait_for(lambda: self.run_state().get("status") == "done", "the reply")
+        self.assertEqual(self.brain.prompts, ["set permission mode to auto"], "it went to the model as words")
+        # A terminal's token without "typed" is a script: kairos -p from an older or any other client.
+        with patch("routes.chat_routes.cli_access.current", return_value=object()):
+            result = await self.send("switch to supervised")
+            self.assertNotIn("text_control", result.json())
+            await self.wait_for(lambda: self.run_state().get("status") == "done", "the reply")
+            request = await self.start_asking()
+            piped = await self.send("yes", approval_id=request["id"])
+            self.assertEqual(piped.status_code, 409, "echo yes | kairos -p -c approves nothing")
+            scripted = await self.send("yes", approval_id=request["id"], origin="script")
+            self.assertEqual(scripted.status_code, 409)
+            self.assertIsNotNone(permissions.pending_request(request["id"]))
+            # The interactive view says its words are typed, and answers the box it shows.
+            typed = await self.send("no", approval_id=request["id"], origin="typed")
+            self.assertEqual(typed.json()["text_control"]["outcome"], "deny")
+        await self.wait_for(lambda: self.run_state().get("status") == "done", "the reply")
+
+    async def test_m1_the_cli_marks_headless_sends_and_never_crashes_on_a_reply_with_no_turn(self):
+        sys.path.insert(0, str(ROOT / "cli"))
+        from kairos_cli import chat as cli_chat
+        from kairos_cli.connection import KairosError
+        from kairos_cli.headless import Headless
+
+        class Conn:
+            def __init__(self, answer):
+                self.answer, self.posts = answer, []
+
+            async def post(self, path, body=None):
+                self.posts.append((path, body))
+                return self.answer
+
+        conn = Conn({"text_control": {"kind": "approval", "outcome": "deny", "line": "Denied: Run ls -la"}})
+        with self.assertRaises(KairosError) as raised:
+            await cli_chat.start_turn(conn, "s1", "no")
+        self.assertIn("Denied", str(raised.exception), "a clean message, not a KeyError")
+        conn = Conn({"turn_id": "t1"})
+        self.assertEqual(await cli_chat.start_turn(conn, "s1", "hello"), "t1")
+        self.assertEqual(conn.posts[-1][1]["origin"], "typed")
+        # kairos -p sends as a script.
+        headless = Headless(conn, "text", "deny")
+        with patch("kairos_cli.headless.LiveFeed") as feed:
+            feed.return_value.connected = asyncio.Event()
+            feed.return_value.connected.set()
+            feed.return_value.stop = AsyncMock()
+            feed.return_value.down_since = None
+            feed.return_value._task = None
+            headless.events.put_nowait(SimpleNamespace(session_id="s1", turn=SimpleNamespace(turn_id="t1", status="done", error=None),
+                                                       kind="finished", text="", value=None))
+            await headless.run("s1", "yes")
+        self.assertEqual(conn.posts[-1][1]["origin"], "script")
+
+    # M2 -------------------------------------------------------------------------------------------------------
+    async def test_m2_spoken_words_never_raise_or_approve(self):
+        result = await self.send("set permission mode to auto", origin="voice")
+        control = result.json()["text_control"]
+        self.assertNotIn("confirm", control, "no confirm button for spoken words")
+        self.assertIn("spoken words cannot raise it", control["line"])
+        self.assertEqual(self.session()["permission_mode"], "base")
+        # Lowering and the model are fine by voice.
+        session_manager.set_permission_mode(self.session_id, "auto")
+        result = await self.send("switch to supervised", origin="voice")
+        self.assertEqual(self.session()["permission_mode"], "base")
+        result = await self.send("change model to qwen", origin="voice")
+        self.assertEqual(self.session()["model_endpoint_id"], "qwen")
+        request = await self.start_asking()
+        spoken = await self.send("yes", approval_id=request["id"], origin="voice")
+        self.assertEqual(spoken.status_code, 409, spoken.text)
+        self.assertIsNotNone(permissions.pending_request(request["id"]), "a spoken yes approves nothing")
+        await self.finish()
+
+    async def test_m2_while_open_mic_listens_any_message_counts_as_spoken(self):
+        session_manager.set_open_mic(self.session_id, True)
+        result = await self.send("set permission mode to auto")
+        self.assertNotIn("confirm", result.json()["text_control"])
+        self.assertEqual(self.session()["permission_mode"], "base")
+        request = await self.start_asking()
+        heard = await self.send("yes", approval_id=request["id"])
+        self.assertEqual(heard.status_code, 409)
+        self.assertIsNotNone(permissions.pending_request(request["id"]))
+        await self.finish()
+
+    # L1 -------------------------------------------------------------------------------------------------------
+    async def test_l1_a_turn_that_starts_while_a_model_list_loads_changes_nothing(self):
+        from core import model_discovery
+        gate, hold = asyncio.Event(), asyncio.Event()
+
+        async def slow(endpoint):
+            await gate.wait()
+            return CLAUDE_MODELS
+
+        class HeldBrain(ReplyBrain):
+            async def events(self, prompt):
+                self.prompts.append(prompt)
+                await hold.wait()
+                yield runs.result(True)
+        self.brain = HeldBrain()
+        with patch.object(model_discovery, "list_for_endpoint", side_effect=slow):
+            change = asyncio.ensure_future(self.send("switch the model to opus 5.5"))
+            await asyncio.sleep(0.05)
+            started = await self.send("hello")  # a turn starts while the model list loads
+            self.assertIn("turn_id", started.json())
+            gate.set()
+            result = await change
+        self.assertEqual(result.status_code, 409, result.text)
+        self.assertEqual(self.session()["model_endpoint_id"], ENDPOINT["id"], "refused before anything changed")
+        hold.set()
+        await self.wait_for(lambda: self.run_state().get("status") == "done", "the reply")
+
+
+class ClientWiring(unittest.TestCase):
+    """The page's side of H2, H3, M2 and M3, read from the source. The behaviour itself is proven in the real page
+    by ui-smoke --text-controls-only (scripts/text-controls-checks.cjs), at desktop and phone width."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.prompt = (ROOT / "static/js/permissionPrompt.js").read_text(encoding="utf-8")
+        cls.chat = (ROOT / "static/js/views/chat.js").read_text(encoding="utf-8")
+        cls.stream = (ROOT / "static/js/chatStream.js").read_text(encoding="utf-8")
+
+    def test_h3_the_modeless_card_never_focuses_a_button(self):
+        modeless = self.prompt.split("else if (modeless) {", 1)[1].split("\n  }\n", 1)[0]
+        self.assertNotIn('buttons.querySelector("button")', modeless)
+        self.assertIn("(back || dialog).focus(", modeless)
+
+    def test_h2_the_page_names_the_card_it_shows(self):
+        self.assertIn("approval_id: approvalId", self.chat)
+        self.assertIn("shown.sessionId === activeSessionId && shown.id === waiting.id", self.chat)
+
+    def test_m2_open_mic_sends_as_voice(self):
+        voice = self.chat.split("function sendVoiceTurn", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("{ origin: 'voice' }", voice)
+        self.assertIn("...(origin ? { origin } : {})", self.stream)
+
+    def test_m3_a_new_card_hides_the_old_one_without_refusing_it_and_leaving_the_chat_hides_its_card(self):
+        show = self.prompt.split("export function showPermissionPrompt", 1)[1]
+        self.assertLess(show.index("open.dataset.resolved = 'true'"), show.index("dismissPermissionPrompt();"))
+        for where in ("async function openSession", "function startNewChat", "const cleanup"):
+            body = self.chat.split(where, 1)[1][:4000]
+            self.assertIn("hideChatApproval()", body, where)
 
 
 if __name__ == "__main__":

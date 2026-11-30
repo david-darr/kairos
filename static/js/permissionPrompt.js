@@ -33,19 +33,35 @@ export function dismissPermissionPrompt(requestId = null) {
   open = null;
 }
 
+/** The approval card on screen right now, as {id, sessionId}, or null. A typed "yes" names this card and no
+ *  other (services/chat_text_controls.py, security review H2, 2026-11-30). */
+export function visiblePermission() {
+  if (!open?.isConnected || !open.open || open.dataset.answered === 'true') return null;
+  return { id: open.dataset.requestId, sessionId: open.dataset.sessionId || null };
+}
+
 /**
  * Show one request and answer it.
  * @param {object} request  the payload from the server
  * @param {(answer: object) => void} [onAnswered]
- * @param {{mount?: HTMLElement, modeless?: boolean}} [options]  defaults to the document body, so
- *   a caller does not need a view root in scope to raise a modal. `modeless` (the main chat on a wide
- *   window, 2026-11-30): the same card, but the chat behind it stays usable, so "yes" or "no" can be
- *   typed in its composer (services/chat_text_controls.py). Escape and closing still reject.
+ * @param {{mount?: HTMLElement, modeless?: boolean, sessionId?: string, context?: string,
+ *   typed?: (text: string) => Promise<{done: boolean, line?: string}>}} [options]  defaults to the document body,
+ *   so a caller does not need a view root in scope to raise a modal.
+ *   `modeless` (the main chat on a wide window, 2026-11-30): the same card, but the chat behind it stays usable, so
+ *   "yes" or "no" can be typed in its composer (services/chat_text_controls.py). Focus stays where the person was
+ *   typing: a card that pops up never takes the keyboard, so Enter or Space can never press Allow (review H3).
+ *   Escape with focus in the card, its Reject button and closing it reject; Escape in the composer does not.
+ *   `sessionId` and `context` (review M3): the chat the card belongs to, named on the card ("In: <chat>").
+ *   `typed` (the phone layout, whose sheet covers the composer): a box in the card for "yes" or "no", sent the
+ *   same way as the composer's, naming this card.
+ * A card shown while another is open hides the other without answering it: one chat's approval never refuses
+ * another's (review M3). The hidden one's own chat shows it again; left alone, the server refuses it on timeout.
  */
 export function showPermissionPrompt(request, onAnswered, options = {}) {
   if (request?.kind === 'question') return showQuestionPrompt(request, onAnswered, { dock: options.dock || null, mount: options.mount || document.body });
   const { mount = document.body, inline = false } = options;
   const modeless = !inline && !!options.modeless && !mobileOn();
+  if (open) open.dataset.resolved = 'true';  // hidden, not refused
   dismissPermissionPrompt();
   const previous = document.activeElement;
   const status = el("p", { role: "alert", class: "permission-error" });
@@ -56,6 +72,7 @@ export function showPermissionPrompt(request, onAnswered, options = {}) {
       el("h2", { id: "permission-title", text: "Permission needed" }),
       el("span", { class: "permission-tool", text: request.tool }),
     ]),
+    options.context ? el("p", { class: "permission-context", text: options.context }) : null,
     el("p", { class: "permission-title", text: request.title || request.tool }),
     request.description ? el("p", { class: "muted", text: request.description }) : null,
     request.target ? el("p", { class: "permission-target", text: request.target }) : null,
@@ -66,9 +83,10 @@ export function showPermissionPrompt(request, onAnswered, options = {}) {
     status, buttons,
     // Redesign only: shown by redesign-overlays.css, hidden (attribute) otherwise.
     inline ? null : el("p", { class: "permission-note", hidden: "", text: modeless
-      ? "Choose here, or type yes or no in the chat. Closing this window rejects the request."
+      ? "Choose here, or type yes or no in the chat's message box. Reject or Escape here rejects the request."
       : "Closing this window rejects the request." }),
   ]);
+  dialog.dataset.sessionId = options.sessionId || '';
   // 2026-10-14: bot requests use the same choices and route in their stream.
   if (inline) {
     dialog.classList.add('agent-inline-permission');
@@ -99,6 +117,7 @@ export function showPermissionPrompt(request, onAnswered, options = {}) {
   let answered = false;
   const expiry = request.expires_at ? setTimeout(() => {
     answered = true;
+    dialog.dataset.answered = 'true';
     status.textContent = 'This request has expired.';
     for (const node of buttons.children) node.disabled = true;
   }, Math.max(0, request.expires_at * 1000 - Date.now())) : null;
@@ -106,6 +125,7 @@ export function showPermissionPrompt(request, onAnswered, options = {}) {
   async function answer(choice) {
     if (answered) return;
     answered = true;
+    dialog.dataset.answered = 'true';
     delete status.dataset.kind;
     for (const node of buttons.children) node.disabled = true;
     try {
@@ -115,6 +135,7 @@ export function showPermissionPrompt(request, onAnswered, options = {}) {
       dialog.close();
     } catch (problem) {
       answered = false;
+      delete dialog.dataset.answered;
       for (const node of buttons.children) node.disabled = false;
       status.dataset.kind = 'error';
       status.textContent = problem.message;
@@ -132,6 +153,28 @@ export function showPermissionPrompt(request, onAnswered, options = {}) {
     }));
   }
 
+  // The phone layout's sheet covers the composer, so the sheet takes the typed "yes" or "no" itself (2026-11-30).
+  if (!inline && mobileOn() && typeof options.typed === 'function') {
+    const field = el('input', { type: 'text', class: 'permission-typed-input', autocomplete: 'off', enterkeyhint: 'send',
+      maxlength: '80', 'aria-label': 'Answer in words: yes or no', placeholder: 'Or type yes or no' });
+    const send = el('button', { type: 'submit', class: 'btn permission-typed-send', text: 'Send' });
+    const form = el('form', { class: 'permission-typed' }, [field, send]);
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const words = field.value.trim();
+      if (!words || answered || send.disabled) return;
+      send.disabled = true;
+      delete status.dataset.kind;
+      try {
+        const result = await options.typed(words);
+        if (result?.done) { field.value = ''; return; }
+        status.dataset.kind = 'error';
+        status.textContent = result?.line || 'Nothing was run.';
+      } finally { send.disabled = false; }
+    });
+    buttons.after(form);
+  }
+
   dialog.addEventListener("close", () => {
     clearTimeout(expiry);
     disposeSurface();
@@ -144,17 +187,32 @@ export function showPermissionPrompt(request, onAnswered, options = {}) {
       if (reject) api(`/api/permissions/${encodeURIComponent(request.id)}/answer`,
                       { method: "POST", body: JSON.stringify({ choice: reject.id }) }).catch(() => {});
     }
-    if (!inline && previous?.isConnected) previous.focus();
+    // A modeless card gives focus back only if it had it: the person may be typing elsewhere by now.
+    if (!inline && previous?.isConnected && (!modeless || hadFocus)) previous.focus();
   });
+  let hadFocus = false;
+  dialog.addEventListener('focusin', () => { hadFocus = true; });
+  dialog.addEventListener('focusout', event => { if (!dialog.contains(event.relatedTarget)) hadFocus = false; });
 
   open = dialog;
   mount.append(dialog);
   if (inline) dialog.show();
   else if (modeless) {
-    // A dialog shown without a modal does not close on Escape by itself: the same key still rejects.
+    // A dialog shown without a modal does not close on Escape by itself: the same key, in the card, still rejects.
     dialog.classList.add('is-modeless');
     dialog.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); dialog.close(); } });
-    dialog.show(); buttons.querySelector("button")?.focus();
+    // show() moves focus into the card; put it back where the person was typing (the composer), so a key meant
+    // for the chat never presses Allow. With nothing focused before, the card itself takes focus, not a button.
+    dialog.tabIndex = -1;
+    dialog.show();
+    const back = previous && previous !== document.body && previous.isConnected && !dialog.contains(previous) ? previous
+      : options.focus?.isConnected ? options.focus : null;
+    (back || dialog).focus({ preventScroll: true });
+  }
+  else if (!inline && mobileOn() && typeof options.typed === 'function') {
+    // The main chat's phone sheet takes typed words too: like the desktop card, it does not hand Allow the keyboard.
+    dialog.tabIndex = -1;
+    dialog.showModal(); dialog.focus({ preventScroll: true });
   }
   else { dialog.showModal(); buttons.querySelector("button")?.focus(); }
   return dialog;

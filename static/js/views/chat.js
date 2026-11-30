@@ -21,7 +21,7 @@ import { createRecorder, transcribeBlob, getSpeechStatus, isRecordingSupported }
 import { createOpenMic } from "../openMic.js";
 import { createRealtimeOpenMic } from "../openMicRealtime.js";
 import { createChatActivity } from '../chatActivity.js';
-import { showPermissionPrompt, dismissPermissionPrompt } from '../permissionPrompt.js';
+import { showPermissionPrompt, dismissPermissionPrompt, visiblePermission } from '../permissionPrompt.js';
 import { mountSideChat, openSideChat, closeSideChat, mainOpened, sideChatSessionId, canSplit, SESSION_MIME } from '../sideChat.js';
 import { mountChatFind } from '../chatFind.js';
 import { openWebCapture } from '../screenCapture.js';
@@ -437,30 +437,60 @@ function syncPermissionPill(mode) {
 }
 
 // The header's controls worked in plain words (services/chat_text_controls.py, 2026-11-30): "switch to supervised",
-// "use Opus", "yes" to a waiting approval. The server makes the change through the header's own code and the chat
-// shows one short line for it; the header here then follows. A raised permission's line offers Undo, which goes
-// through the permission control itself, as picking the old mode in the header does.
+// "use Opus", "yes" to the approval card on screen. The server makes the change through the header's own code and
+// the chat shows one short line for it; the header here then follows. Words never raise the permission (security
+// review H4): "set permission mode to auto" gets a line with Switch to Full access, which goes through the
+// permission control itself, and then offers Undo the same way.
+let headerModeSave = null;   // the permission control's save in flight (its change handler sets it)
+const savedMode = () => document.getElementById('chat-permission-mode')?.dataset.saved || 'base';
+async function setModeLikeHeader(sessionId, mode) {
+  const select = document.getElementById('chat-permission-mode');
+  if (!select || sessionId !== activeSessionId || select.disabled) return false;
+  select.value = mode;
+  select.dispatchEvent(new Event('change'));
+  await headerModeSave;
+  return sessionId === activeSessionId && savedMode() === mode;
+}
+function undoButton(sessionId, raised, previous) {
+  const undo = el('button', { type: 'button', class: 'btn quiet msg-text-control-undo', text: 'Undo',
+    'aria-label': `Undo: set permission back to ${PERMISSION_NAMES[previous] || PERMISSION_NAMES.base}` });
+  undo.addEventListener('click', async () => {
+    if (undo.disabled) return;
+    // Checked before saying anything (review L7): only a mode that is still the raised one is undone.
+    if (sessionId !== activeSessionId || savedMode() !== raised) { undo.disabled = true; undo.textContent = 'Nothing to undo'; return; }
+    undo.disabled = true;
+    if (await setModeLikeHeader(sessionId, previous)) undo.textContent = 'Undone';
+    else { undo.disabled = false; toast('The permission did not change. Try the permission control.', 'error'); }
+  });
+  return undo;
+}
 const ICON_SHIELD = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/></svg>';
 const ICON_MODEL = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>';
-function textControlLine(card, control, sessionId, { undoable = true } = {}) {
+function textControlLine(card, control, sessionId, { live = true } = {}) {
   card.classList.add('msg-text-control');
   card.removeAttribute('data-live-turn');
   card.removeAttribute('aria-busy');
-  const line = el('div', { class: 'msg-text-control-line', role: 'status' }, [el('span', { class: 'msg-text-control-text', text: control.line || '' })]);
+  const text = el('span', { class: 'msg-text-control-text', text: control.line || '' });
+  const line = el('div', { class: 'msg-text-control-line', role: 'status' }, [text]);
   line.insertAdjacentHTML('afterbegin', control.kind === 'model' ? ICON_MODEL : ICON_SHIELD);
-  const select = document.getElementById('chat-permission-mode');
-  if (undoable && control.kind === 'permission' && control.raised && control.changed && (select?.dataset.saved || 'base') === control.mode) {
-    const undo = el('button', { type: 'button', class: 'btn quiet msg-text-control-undo', text: 'Undo',
-      'aria-label': `Undo: set permission back to ${PERMISSION_NAMES[control.previous] || PERMISSION_NAMES.base}` });
-    undo.addEventListener('click', () => {
-      const current = document.getElementById('chat-permission-mode');
-      if (!current || sessionId !== activeSessionId || current.disabled) return;
-      undo.disabled = true; undo.textContent = 'Undone';
-      if ((current.dataset.saved || 'base') !== control.mode) return;
-      current.value = control.previous === 'auto' ? 'auto' : 'base';
-      current.dispatchEvent(new Event('change'));
+  const previous = control.previous === 'auto' ? 'auto' : 'base';
+  if (live && control.kind === 'permission' && control.confirm === 'auto' && savedMode() === previous) {
+    // The confirm step for raising (review H4): a button, never the words alone.
+    const confirm = el('button', { type: 'button', class: 'btn quiet msg-text-control-confirm', text: 'Switch to Full access',
+      'aria-label': 'Confirm: switch this chat to Full access' });
+    confirm.addEventListener('click', async () => {
+      if (confirm.disabled) return;
+      if (sessionId !== activeSessionId || savedMode() !== previous) { confirm.disabled = true; confirm.textContent = 'Already changed'; return; }
+      confirm.disabled = true;
+      if (!await setModeLikeHeader(sessionId, 'auto')) {
+        confirm.disabled = false; toast('The permission did not change. Try the permission control.', 'error'); return;
+      }
+      text.textContent = 'Permission set to Full access (Auto): tools in this chat now run without asking.';
+      confirm.replaceWith(undoButton(sessionId, 'auto', previous));
     });
-    line.append(undo);
+    line.append(confirm);
+  } else if (live && control.kind === 'permission' && control.raised && control.changed && savedMode() === control.mode) {
+    line.append(undoButton(sessionId, control.mode, previous));  // a line saved before the confirm step existed
   }
   card.replaceChildren(line);
   return card;
@@ -472,22 +502,25 @@ function followTextControl(control, sessionId) {
     refreshModelPicker(control.model_endpoint_id, control.model_override ?? null, control.effort ?? null).catch(() => {});
   }
 }
-// "yes" or "no" while this chat's approval waits: the server answers it with the same choice as Allow once or
-// Deny. A reply it cannot read as either answers nothing and stays in the box.
-async function answerApprovalInWords(sessionId, text, input) {
+// "yes" or "no" to the approval card on screen: the send names that card (approval_id), and the server answers it
+// only while it is the one waiting, with the same choice as Allow once or Reject (security review H2). Anything
+// else answers nothing. Returns {done, line}: done when the card was answered.
+async function answerApprovalInWords(sessionId, text, approvalId) {
   let result;
   try {
-    result = await api('/api/chat/live', { method: 'POST', toast: false, body: JSON.stringify({ session_id: sessionId, message: text }) });
+    result = await api('/api/chat/live', { method: 'POST', toast: false, body: JSON.stringify({
+      session_id: sessionId, message: text, approval_id: approvalId, origin: 'typed' }) });
   } catch (error) {
-    toast(String(error.message || error).replace(/^\d+: /, ''), 'error');
-    return true;
+    return { done: false, line: String(error.message || error).replace(/^\d+: /, '') };
   }
-  const control = result?.text_control;
-  if (!control) return false;
-  if (control.outcome === 'allow' || control.outcome === 'deny') {
-    input.value = ''; input.style.height = 'auto'; input.dispatchEvent(new Event('input'));
-  } else toast(control.line, 'error');
-  return true;
+  const control = result?.text_control || {};
+  return { done: control.outcome === 'allow' || control.outcome === 'deny', line: control.line || 'Nothing was run.' };
+}
+// The approval card belongs to its chat (review M3): it is hidden, never refused, when the person leaves the chat,
+// and shows again when they come back (the chat's reply reattaches and paints it).
+function hideChatApproval() {
+  if (shownPermission) dismissPermissionPrompt(shownPermission);
+  shownPermission = null; shownPermissionSession = null;
 }
 let activeProjectFilter = null; // David's ask 2026-09-12 — null = "All Chats"
 let stagedAttachments = []; // [{id, filename}]
@@ -504,6 +537,7 @@ function clearStagedAttachments() {
 // would keep a listener alive pointing at DOM this view already discarded.
 let activeUnsubscribers = [];
 let shownPermission = null;
+let shownPermissionSession = null;
 
 // Message queue (Hermes-style, 2026-09-25): Enter while a reply is still
 // running queues the message instead of doing nothing. The next one sends
@@ -596,13 +630,18 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
     activity.update(entry);
     // A tool asked for something it has not been granted. Show it here, in
     // the chat that asked, while the reply is still being produced.
-    if (entry.permission && entry.permission.id !== shownPermission) {
+    // Only on its own chat's screen (review M3); the card names the chat it belongs to.
+    if (entry.permission && entry.permission.id !== shownPermission && sessionId === activeSessionId) {
       const request = entry.permission;
-      shownPermission = request.id;
-      showPermissionPrompt(request, () => chatStream.clearPermission(sessionId, request.id), request.kind === 'question' ? { dock: composerRefs?.questionHost } : { modeless: true });
-    } else if (!entry.permission && shownPermission) {
+      shownPermission = request.id; shownPermissionSession = sessionId;
+      const title = document.querySelector(`.session-item[data-session-id="${CSS.escape(sessionId)}"]`)?.dataset.title || entry.sessionTitle || 'this chat';
+      showPermissionPrompt(request, () => chatStream.clearPermission(sessionId, request.id), request.kind === 'question'
+        ? { dock: composerRefs?.questionHost }
+        : { modeless: true, sessionId, context: `Chat: ${title}`, focus: composerRefs?.input,
+            typed: words => answerApprovalInWords(sessionId, words, request.id) });
+    } else if (!entry.permission && shownPermission && shownPermissionSession === sessionId) {
       dismissPermissionPrompt(shownPermission);
-      shownPermission = null;
+      shownPermission = null; shownPermissionSession = null;
     }
     const follow = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
     const current = sessionId === activeSessionId && replyCard.isConnected;
@@ -624,7 +663,7 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
       // A header change typed in words: no reply, one line, and the header follows.
       // The header follows first, so the line knows whether the raised mode is still the saved one (its Undo).
       followTextControl(entry.textControl, sessionId);
-      textControlLine(replyCard, { ...entry.textControl, line: entry.text || entry.textControl.line }, sessionId);
+      textControlLine(replyCard, { ...entry.textControl, line: entry.text || entry.textControl.line }, sessionId, { live: current });
       unsubscribe();
     } else if (entry.status === "done") {
       replyCard.removeAttribute('data-live-turn');
@@ -1136,7 +1175,8 @@ export async function render(container, tabId, options = {}) {
     slashAdmin = !!status.is_admin;
     if (input.isConnected) slashSuggestions.update();
   }).catch(() => {});
-  permissionMode.addEventListener('change', async () => {
+  permissionMode.addEventListener('change', () => { headerModeSave = savePermissionMode(); });
+  async function savePermissionMode() {
     const requested = permissionMode.value;
     const previous = permissionMode.dataset.saved || 'base';
     let target = activeSessionId;
@@ -1153,7 +1193,7 @@ export async function render(container, tabId, options = {}) {
       if (refocusPill && (!document.activeElement || document.activeElement === document.body)) permissionPill.focus();
       refocusPill = false;
     }
-  });
+  }
   // Context meter (David's ask 2026-09-15) — how full THIS chat's context
   // currently is, which is a different question from the Home tab's
   // cumulative token spend. Hidden until a turn actually reports usable
@@ -1313,6 +1353,7 @@ export async function render(container, tabId, options = {}) {
     computerWatch.hidden = true;
     activeUnsubscribers.forEach(unsub => unsub());
     activeUnsubscribers.length = 0;
+    hideChatApproval();
     activeSessionId = null;
     setArtifactContext(null);
     syncPermissionMode();
@@ -1502,6 +1543,7 @@ export async function render(container, tabId, options = {}) {
     mountSubscriptions.forEach((unsub) => unsub());
     turnSubscriptions.forEach((unsub) => unsub());
     if (activeUnsubscribers === turnSubscriptions) activeUnsubscribers = [];
+    hideChatApproval();  // the chat's approval card leaves with the chat (review M3); it is not refused
   };
   options.registerCleanup?.(cleanup);
 
@@ -2028,7 +2070,8 @@ function sendVoiceTurn(text, { onChunk, onDone }) {
 
     const sessionItem = document.querySelector(`.session-item[data-session-id="${activeSessionId}"]`);
     try {
-      chatStream.startTurn(activeSessionId, sessionItem?.dataset.title || 'Chat', text, []);
+      // Spoken words (Open Mic): they can lower the mode or change the model, never raise it or approve (review M2).
+      chatStream.startTurn(activeSessionId, sessionItem?.dataset.title || 'Chat', text, [], [], { origin: 'voice' });
     } catch (error) { reject(error); return; }
     activeUnsubscribers.push(attachToInFlight(activeSessionId, messages, replyCard, replyBody, document.getElementById('chat-send')));
 
@@ -2970,6 +3013,7 @@ async function openSession(sessionId, sessionsList, messages) {
   closeBrowser();
   activeUnsubscribers.forEach(unsub => unsub());
   activeUnsubscribers.length = 0;
+  hideChatApproval();
   activeSessionId = sessionId;
   setArtifactContext(sessionId);
   mainOpened(sessionId);
@@ -3002,7 +3046,7 @@ async function openSession(sessionId, sessionsList, messages) {
     if (msg.kind === 'text_control' && msg.role === 'assistant') {
       const card = el('div', { class: 'msg assistant' });
       card.dataset.ts = String(msg.ts || Date.now() / 1000);
-      messages.appendChild(textControlLine(card, { ...(msg.text_control || {}), line: msg.content }, sessionId, { undoable: index === lastControl }));
+      messages.appendChild(textControlLine(card, { ...(msg.text_control || {}), line: msg.content }, sessionId, { live: index === lastControl }));
       return;
     }
     messages.appendChild(messageCard(msg.role, msg.content, msg.ts, msg.status,
@@ -3088,10 +3132,17 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
   const referenceLabels = references.map(ref => `@${ref.kind}: ${ref.label}`).join('\n');
   const text = [draft, referenceLabels].filter(Boolean).join('\n\n');
   if (chatStream.getInFlight(activeSessionId)?.status === 'processing') {
-    // A tool waits for this chat's approval: "yes" or "no" answers it, anything else runs nothing (2026-11-30).
+    // This chat's approval card is on screen: "yes" or "no" answers that card, naming it; anything else runs
+    // nothing and stays in the box (2026-11-30, security review H2). Enter here never presses a card button.
     const waiting = chatStream.getInFlight(activeSessionId).permission;
-    if (waiting && waiting.kind !== 'question' && draft && !references.length && !stagedAttachments.length && !draft.startsWith('/')
-        && await answerApprovalInWords(activeSessionId, draft, input)) return;
+    const shown = visiblePermission();
+    if (waiting && waiting.kind !== 'question' && shown && shown.sessionId === activeSessionId && shown.id === waiting.id
+        && draft && !references.length && !stagedAttachments.length && !draft.startsWith('/')) {
+      const result = await answerApprovalInWords(activeSessionId, draft, shown.id);
+      if (result.done) { if (input.value.trim() === draft) { input.value = ''; input.style.height = 'auto'; input.dispatchEvent(new Event('input')); } }
+      else toast(result.line, 'error');
+      return;
+    }
     // A reply is still running: queue it (see queuedBySession).
     if (!text) return;
     if (draft.startsWith('/')) { toast('Slash commands run once the reply finishes', 'error'); return; }

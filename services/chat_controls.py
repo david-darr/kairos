@@ -4,6 +4,7 @@ The permission pill and the model picker (routes/session_routes.py) and the same
 (services/chat_text_controls.py) all come here, so a typed change is exactly what the header does: the same
 checks, the same refusals, the same reconnect and the same audit entry. Moved out of the routes unchanged.
 """
+import contextlib
 import re
 
 from fastapi import HTTPException
@@ -29,8 +30,9 @@ async def apply_permission_mode(session_id: str, mode: str, user: str, *, via: s
 
 
 async def set_model(session_id: str, model_endpoint_id: str | None, model_override: str | None,
-                    effort: str | None) -> dict:
-    """Select a provider and a session-local model variant. Takes the session itself."""
+                    effort: str | None, *, held: bool = False) -> dict:
+    """Select a provider and a session-local model variant. Takes the session itself, unless the caller already
+    holds it (`held`: a change typed in words holds the chat from the change to its line, 2026-11-30)."""
     endpoint = model_endpoints.get_endpoint(model_endpoint_id) if model_endpoint_id else None
     if model_endpoint_id and endpoint is None:
         raise HTTPException(400, "model endpoint not found")
@@ -66,7 +68,7 @@ async def set_model(session_id: str, model_endpoint_id: str | None, model_overri
                     resolved_model = agent["model_override"] or None
         if not model_catalog.validate_effort(endpoint["kind"], resolved_model, effort):
             raise HTTPException(400, "That reasoning level isn't supported by the selected model")
-    async with chat_service.session_operation(session_id):
+    async with (contextlib.nullcontext() if held else chat_service.session_operation(session_id)):
         await chat_service.close_session_brain(session_id)
         previous = session_manager.get_session(session_id)
         if endpoint and endpoint["kind"] == "codex_cli" and not (endpoint.get("model") if override is None else override) and previous.get("model_override") != override:

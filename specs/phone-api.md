@@ -227,21 +227,55 @@ and no answer retry with backoff, at most five times.
 
 ## Header changes typed in words (2026-11-30)
 
-`POST /api/chat/live` reads a plain message such as "change chat permission to auto", "use Opus" or "switch to
-supervised" before any model (`services/chat_text_controls.py`). The phone needs nothing new to see such a change:
+`POST /api/chat/live` reads a plain message such as "switch to supervised", "use Opus" or "set permission mode to
+auto" before any model (`services/chat_text_controls.py`). The phone needs nothing new to see such a change:
 
 - the send answers `{turn_id, text_control}` (the phone's `ChatStartDTO` reads `turn_id` and ignores the rest);
 - the live stream carries the usual `started`, a `chunk` with the line ("Permission set to Supervised."), an
   `update` with `textControl`, then an `update` with status `done`. The phone reads the chat again when a turn ends,
   and `GET /api/sessions/{id}` then has the new `permission_mode`, `model_endpoint_id` and `model_override`, and the
-  line as a display-only assistant message (`kind: "text_control"`);
+  line as a display-only assistant message (`kind: "text_control"`, with the change itself in `text_control`);
 - no push is sent for it.
 
-A waiting approval can be answered with "yes" or "no" by posting it to `POST /api/chat/live` while the turn runs; the
-answer is `{text_control: {kind: "approval", outcome}}` and no turn starts. The phone app today queues a message while a
-reply runs, so it answers approvals with its buttons only; sending the reply while `run.request` is set would let it
-answer in words too. Only the chat's owner can answer, and an unclear reply runs nothing. Tests:
-`scripts/test_text_controls.py`, `scripts/test_text_controls_phone.py`.
+Security review rules (2026-11-30), which the phone must follow to use the rest:
+
+- **Raising never happens in words.** "set permission mode to auto" answers a line whose `text_control` has
+  `confirm: "auto"` and `changed: false`; the mode stays. Casual words ("set it to auto", "use auto", "go auto")
+  are ordinary messages. To raise, the person presses a button, which is the header's own route:
+  `POST /api/sessions/{id}/permission-mode {"mode": "auto"}` (admins only, as in the header). Lowering in words
+  applies at once.
+- **A typed answer names the card on screen.** While a turn runs and an approval waits, "yes" or "no" answers it only
+  when the send carries `approval_id`: the `id` of the approval the phone is showing (`run.request.id`, from the
+  live run's `permission`). The server answers that approval only while it is the one waiting.
+  - With `approval_id` the send always answers `200 {text_control: {kind: "approval", outcome, line}}` and never
+    starts a turn. `outcome` is `allow` or `deny` (answered, as Allow once or Reject), `not_an_answer` (not a yes or
+    no: keep the words in the box and show `line`), `stale` (the card shown is no longer the one waiting; `line` names
+    the one that is, and `waiting_id` is its id), `gone` (nothing waits any more) or `ambiguous` (two wait at once).
+  - Without `approval_id`, "yes" or "no" gets `409` ("this app did not say which approval it was showing") and any
+    other message gets the usual `409` busy. Nothing is approved.
+  - Only the chat's owner can answer (`403` otherwise).
+- **`origin`** says how the words came: `"typed"` (the default), `"voice"` (dictated and sent without the person
+  reviewing it: it may lower the mode or change the model, never raise or answer an approval) or `"script"` (never
+  read as a command). While a chat's Open Mic is on, every message counts as voice.
+- A resent send (same `request_id` after a lost answer) is the turn it started, never a typed answer; the same
+  `request_id` with other words is `409`.
+
+**The iPhone app's change (kairos-ios, not built here):** today `ChatStore.send` queues text while `isBusy`, so it
+never answers in words. To answer in words:
+
+1. In `ChatStore.send`, when `run?.request` is an approval (`kind == .approval`, channel `.permission`) and the text
+   is plain (no staged files), send it now instead of queueing: `POST /api/chat/live` with `session_id`, `message`,
+   `approval_id: run.request.id`, `origin: "typed"` and a fresh `request_id`.
+2. Decode the answer with `turn_id` optional and an optional `text_control {kind, outcome, line, waiting_id?}`
+   (`ChatStartDTO` today requires `turn_id`). `allow` or `deny`: clear the composer; the card clears from the live
+   stream (`permission` becomes null). Any other outcome: keep the text in the composer and show `line` as the notice.
+   A `409` keeps the text and shows its `detail`.
+3. Dictated text the person did not review before it was sent must go with `origin: "voice"`.
+4. A line whose `text_control.confirm == "auto"` gets a "Switch to Full access" button that posts
+   `POST /api/sessions/{id}/permission-mode {"mode": "auto"}`, shown only on the newest such line while the chat's
+   `permission_mode` is still the line's `previous`.
+
+Tests: `scripts/test_text_controls.py`, `scripts/test_text_controls_phone.py`.
 
 ## Where the desktop differs from PHONE-API.md
 

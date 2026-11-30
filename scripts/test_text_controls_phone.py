@@ -105,21 +105,43 @@ class PhoneSeesTheChange(unittest.TestCase):
         self.assertEqual([(p["type"], p.get("changes", {}).get("status")) for p in packets],
                          [("started", None), ("chunk", None), ("update", None), ("update", "done")])
         self.assertTrue(all((p.get("turnId") or p["run"]["turnId"]) == sent.json()["turn_id"] for p in packets))
-        # The phone reads the chat again when a turn ends (ChatStore.runEnded -> load): its header shows Full access.
+        # Words alone never raise (security review H4): the line asks for the confirm, which on the phone is the
+        # header's own route (specs/phone-api.md). The phone reads the chat again when a turn ends.
         chat = self.phone.get(f"/api/sessions/{self.session_id}").json()
-        self.assertEqual(chat["permission_mode"], "auto")
+        self.assertEqual(chat["permission_mode"], "base")
+        self.assertEqual(sent.json()["text_control"]["confirm"], "auto")
         line = chat["messages"][-1]
         self.assertEqual((line["role"], line["display_only"], line["kind"]), ("assistant", True, "text_control"))
-        self.assertIn("Permission set to Full access (Auto)", line["content"])
+        self.assertEqual(line["text_control"]["confirm"], "auto", "the saved line carries the confirm for the phone to draw")
+        self.assertIn("Switch to Full access", line["content"])
         # A retried send (the phone lost the answer) changes nothing twice.
         again = self.phone.post("/api/chat/live", json={"session_id": self.session_id, "message": "change chat permission to auto",
                                                         "request_id": "phone-1"})
         self.assertEqual(again.json()["turn_id"], sent.json()["turn_id"])
         self.assertEqual(len(self.phone.get(f"/api/sessions/{self.session_id}").json()["messages"]), 2)
-        # The desktop's browser session sees the same packets and the same saved state.
+        # The confirm: the same route as the header's permission control.
+        confirmed = self.phone.post(f"/api/sessions/{self.session_id}/permission-mode", json={"mode": "auto"})
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        # The desktop's browser session sees the same saved state.
         self.assertEqual(BROWSERS["ana"].get(f"/api/sessions/{self.session_id}").json()["permission_mode"], "auto")
-        self.phone.post("/api/chat/live", json={"session_id": self.session_id, "message": "switch to supervised"})
+        lowered = self.phone.post("/api/chat/live", json={"session_id": self.session_id, "message": "switch to supervised"})
+        self.assertEqual(lowered.json()["text_control"]["line"], "Permission set to Supervised.")
         self.assertEqual(self.phone.get(f"/api/sessions/{self.session_id}").json()["permission_mode"], "base")
+
+    def test_a_phone_that_names_no_card_cannot_approve_in_words(self):
+        """The iPhone app today sends no approval_id: a "yes" while an approval waits answers nothing (review H2)."""
+        from core import permissions
+        with patch.object(chat_live, "is_processing", return_value=True), \
+                patch.object(permissions, "pending_for", return_value=[{"id": "p-1", "kind": "permission", "title": "Run ls",
+                                                                         "choices": [{"id": "once", "behavior": "allow", "scope": "once"}]}]), \
+                patch.object(permissions, "answer", return_value=True) as answered:
+            unnamed = self.phone.post("/api/chat/live", json={"session_id": self.session_id, "message": "yes"})
+            self.assertEqual(unnamed.status_code, 409, unnamed.text)
+            answered.assert_not_called()
+            named = self.phone.post("/api/chat/live", json={"session_id": self.session_id, "message": "yes", "approval_id": "p-1"})
+            self.assertEqual(named.status_code, 200, named.text)
+            self.assertEqual(named.json()["text_control"]["outcome"], "allow")
+            answered.assert_called_once_with("p-1", "once", "ana", via="text")
 
     def test_a_model_change_typed_on_the_phone_is_what_the_phone_reads_back(self):
         with patch("core.model_endpoints.list_endpoints", return_value=[QWEN]), \

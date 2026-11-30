@@ -13,8 +13,14 @@ Why a parser that runs before the model, and no model tool:
 What it refuses to read as a command, so quoted or pasted text never triggers it:
 - anything longer than a short sentence, anything on more than one line, and anything with quotation marks,
   backticks, a quote marker (">") or a reference line ("@kind: label");
-- anything that is not the whole message: "please switch to auto mode" is a command, "I read that you can
-  switch to auto mode" is not.
+- anything that is not the whole message: "please switch to supervised" is a command, "I read that you can
+  switch to supervised" is not.
+
+Raising is the risky direction (security review H4, 2026-11-30), so it needs words that name the permission and
+the mode: "set permission mode to auto", "change chat permission to auto", "permissions: full access". Everyday
+coding talk ("set it to auto", "use auto", "go auto", "turn on auto", "switch to auto mode") never raises, and
+even the explicit words only offer a confirm button (services/chat_text_controls.py): text alone never raises.
+Lowering stays easy: "switch to supervised", "go supervised", "turn off auto".
 """
 import re
 import unicodedata
@@ -56,16 +62,19 @@ _LEAD = re.compile(r"^(?:(?:hey |ok |okay )?kairos[,:]?\s+|please\s+|pls\s+|can 
 _TAIL = re.compile(r"(?:\s+(?:please|pls|thanks|thank you|now|for this chat|in this chat|for me|then))+$")
 _UNSAFE = re.compile(r"[\"“”„«»`<>\[\]{}|\\]|@\w+:|https?://|\n|\r")
 _CHAT = r"(?:the |this |my |our )?(?:chat'?s? |conversation'?s? )?"
-_PERM = r"(?:permissions?|permission mode|permissions mode|approvals?|approval mode|access|access level|mode)"
+# Words that name the permission itself. Only these can raise: a bare "mode" is everyday talk ("set mode to auto").
+_PERM_NAMED = (r"(?:permissions? mode|permissions? level|permissions?|approvals? mode|approvals?|access level|access)")
+_PERM = rf"(?:{_PERM_NAMED}|mode)"
 
 # "change chat permission to X": a permission change, so an unknown X is said to be unknown.
-_MODE_EXPLICIT = re.compile(rf"^(?:change|set|switch|put|turn|make|move|update)\s+{_CHAT}{_PERM}\s+(?:to|into|on|as)\s+(?P<x>.+)$")
-# "permissions: auto", "auto mode", "full access": only a known mode word counts.
-_MODE_LABELLED = re.compile(rf"^{_CHAT}{_PERM}\s*(?:to|=|:)?\s*(?P<x>.+)$|^(?P<y>.+?)\s+mode$|"
-                            r"^(?:give (?:it|kairos|yourself) |grant )(?P<z>full access)$")
-# Only a mode word after these counts: "switch to auto", not "switch to the other plan".
+_MODE_EXPLICIT = re.compile(rf"^(?:change|set|switch|put|turn|make|move|update)\s+{_CHAT}(?P<p>{_PERM})\s+(?:to|into|on|as)\s+(?P<x>.+)$")
+# "permissions: auto", "auto mode": only a known mode word counts, and only "permissions: X" (a named permission
+# and a separator) can raise.
+_MODE_LABELLED = re.compile(rf"^{_CHAT}(?P<p>{_PERM})\s*(?P<sep>to|=|:)?\s*(?P<x>.+)$|^(?P<y>.+?)\s+mode$")
+# Only a mode word after these counts, and they only ever lower: "switch to supervised", "go supervised".
 _MODE_SHORT = re.compile(r"^(?:switch|change|go|move|set it|set this|turn it|put it|flip)\s+(?:back\s+)?(?:to|into|on)\s+"
                          r"(?P<x>.+)$|^(?:use|enable|turn on|go)\s+(?P<y>.+)$")
+_NAMED = re.compile(rf"^{_PERM_NAMED}$")
 _MODE_OFF = re.compile(r"^(?:turn off|disable|stop using|leave|exit)\s+(?:the\s+)?(?P<x>auto|auto mode|full access|"
                        r"full access mode|auto-approve|auto approve)$")
 
@@ -109,7 +118,8 @@ def _mode_word(phrase: str, *, weak: bool = True) -> str | None:
 def parse(text) -> dict | None:
     """What a typed message asks of the header, or None when it is an ordinary message.
 
-    {"kind": "mode", "mode": "base" | "auto"}         set this chat's permission mode
+    {"kind": "mode", "mode": "base" | "auto"}         set this chat's permission mode ("auto" only from words that
+                                                      name the permission and the mode; it is then confirmed by a button)
     {"kind": "mode_unknown", "asked": "..."}          a permission change to a mode that does not exist
     {"kind": "model", "query": "...", "explicit": b}  change this chat's model; explicit when it said "model"
     """
@@ -122,27 +132,27 @@ def parse(text) -> dict | None:
     if match:
         asked = match.group("x").strip()
         mode = _mode_word(asked)
-        if mode:
+        if mode == "base" or (mode == "auto" and _NAMED.match(match.group("p"))):
             return {"kind": "mode", "mode": mode}
-        if re.search(r"permission|approval|access", words):
+        if mode is None and re.search(r"permission|approval|access", words):
             return {"kind": "mode_unknown", "asked": asked[:40]}
     match = _MODE_LABELLED.match(words)
     if match:
-        mode = _mode_word(match.group("x") or match.group("y") or match.group("z") or "",
-                          weak=bool(match.group("x")))
-        if mode:
+        mode = _mode_word(match.group("x") or match.group("y") or "", weak=bool(match.group("x")))
+        named = bool(match.group("x")) and bool(match.group("sep")) and bool(_NAMED.match(match.group("p") or ""))
+        if mode == "base" or (mode == "auto" and named):
             return {"kind": "mode", "mode": mode}
     short = _MODE_SHORT.match(words)
     if short:
-        mode = _mode_word(short.group("x") or short.group("y") or "", weak=False)
-        if mode:
-            return {"kind": "mode", "mode": mode}
+        if _mode_word(short.group("x") or short.group("y") or "", weak=False) == "base":
+            return {"kind": "mode", "mode": "base"}
     for pattern in _MODEL_EXPLICIT:
         match = pattern.match(words)
         if match and _model_query(match.group("q")):
             return {"kind": "model", "query": _model_query(match.group("q")), "explicit": True}
     match = _MODEL_SHORT.match(words)
-    if match and _model_query(match.group("q")):
+    # "use auto" or "switch to full access" is neither a permission change (too casual to raise) nor a model.
+    if match and _model_query(match.group("q")) and not _mode_word(match.group("q")):
         return {"kind": "model", "query": _model_query(match.group("q")), "explicit": False}
     return None
 

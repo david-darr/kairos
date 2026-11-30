@@ -1345,6 +1345,36 @@ class KairosApp:
             self.set_modal(view, None)
         self.invalidate()
 
+    async def answer_in_words(self, view: SessionView, request: dict, text: str) -> bool:
+        """"yes" or "no" typed while the approval box shows: Kairos answers that box's approval and no other
+        (security review H2, 2026-11-30). False when the words are not an answer, so they queue as before."""
+        if text.lstrip().startswith("/") or "@" in text:
+            return False
+        try:
+            control = await chat.answer_in_words(self.conn, view.id, text, request["id"])
+        except KairosError as error:
+            if "busy" in str(error).lower():
+                return False
+            view.add(NoteItem(str(error), "danger"))
+            return True
+        outcome = control.get("outcome")
+        if outcome in (None, "not_an_answer"):
+            return False
+        line = one_line(control.get("line") or "", 200)
+        if outcome in ("allow", "deny"):
+            self.answered.add(request["id"])
+            if view.__dict__.get("modal") is request:
+                self.set_modal(view, None)
+            if view.reply is not None:
+                view.reply.__dict__.setdefault("notes", []).append(line)
+                view.touch()
+            else:
+                view.add(NoteItem(line))
+        else:
+            view.add(NoteItem(line, "warn"))
+        self.invalidate()
+        return True
+
     async def stop(self) -> None:
         if self.view and self.view.working:
             try:
@@ -1358,6 +1388,9 @@ class KairosApp:
         if not view:
             return
         if view.working:
+            request = view.__dict__.get("modal")
+            if request and request.get("kind") != "question" and await self.answer_in_words(view, request, text):
+                return
             view.queued.append(text)
             view.touch()
             self.say("Queued: it goes when this reply ends. (Kairos cannot take text into a running reply.)")
