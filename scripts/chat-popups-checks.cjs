@@ -180,6 +180,31 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
     }
   }
   if (soft) { console.log('Page errors: ' + JSON.stringify(await js('window.__popupErrors'))); }
+  // -- Messages dissolve under the header (2026-12-01): no fade at the top of a chat, the whole fade once scrolled; one blur
+  // layer under the header that takes no pointer, so every header button is still hit where it is drawn.
+  for (const [size, w, h] of [['desktop', 1440, 900], ['phone', 390, 844]]) {
+    for (const mode of ['night', 'default']) {
+      await setSize(w, h); await setTheme(mode); await openChat();
+      const label = `header fade, ${size}, ${mode}`;
+      await js("(() => { const m = document.getElementById('chat-messages'); const pad = document.createElement('div'); pad.className = 'fade-check-pad'; pad.style.cssText = 'height:2400px;flex:none'; m.append(pad); m.scrollTop = 0; m.dispatchEvent(new Event('scroll')); return true; })()");
+      await delay(250);
+      const fade = () => js(`(() => { const main = document.getElementById('chat-main'), m = document.getElementById('chat-messages'), f = main.querySelector('.chat-top-fade'), head = f?.parentElement;
+        if (!f) return null; const s = getComputedStyle(f), r = f.getBoundingClientRect(), hr = head.getBoundingClientRect();
+        const buttons = [...head.querySelectorAll('button')].filter(b => b.getClientRects().length && getComputedStyle(b).visibility !== 'hidden');
+        const hit = buttons.every(b => { const q = b.getBoundingClientRect(); const n = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return !!n && b.contains(n); });
+        return { amount: main.style.getPropertyValue('--chat-top-fade'), on: main.classList.contains('has-top-fade'), shown: s.visibility === 'visible', pointer: s.pointerEvents,
+          blur: /blur/.test(s.backdropFilter), under: Math.abs(r.top - hr.bottom) <= 1, mask: /gradient/.test(getComputedStyle(m).maskImage || getComputedStyle(m).webkitMaskImage), hit, buttons: buttons.length }; })()`);
+      const top = await fade();
+      check(top && top.amount === '0' && !top.on && !top.shown && !top.mask, `${label}: nothing fades at the top of a chat ${JSON.stringify(top)}`);
+      await js("(() => { const m = document.getElementById('chat-messages'); m.scrollTop = 400; m.dispatchEvent(new Event('scroll')); return true; })()");
+      await delay(250);
+      const down = await fade();
+      check(down && down.amount === '1' && down.on && down.shown && down.mask && down.blur && down.under && down.pointer === 'none',
+        `${label}: once scrolled, the transcript fades and blurs under the header ${JSON.stringify(down)}`);
+      check(down && down.hit && down.buttons > 0, `${label}: every header button is still hit where it is drawn ${JSON.stringify(down)}`);
+      await js("document.querySelector('.fade-check-pad')?.remove(); true");
+    }
+  }
   await setSize(1440, 900);
   await setTheme(startTheme);
   if (soft) console.log(`Chat popups (${stage}): ${done} opened and closed cleanly, ${problems.length} problems.`);
