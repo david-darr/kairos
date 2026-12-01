@@ -148,7 +148,7 @@ class ReaderTests(unittest.TestCase):
         packets = run_drafts("design_add_board", {"design_id": "abcdef012345", "title": "Three", "format": "app",
                                                   "orientation": "portrait", "html": "<h2>3</h2>"}, output="Added board x as version 3.")
         self.assertEqual(text_of(packets), "<h2>3</h2>")
-        self.assertEqual(packets[-1]["designId"], "abcdef012345", "design_add_board: the design id from its arguments")
+        self.assertNotIn("designId", packets[-1], "the id the model sent never names the result (review L1)")
 
     def test_bridge_and_names(self):
         packets = run_drafts("kairos_tool_call", {"name": "make_create", "arguments": {"type": "code", "title": "F", "content": "def f():\n  pass"}},
@@ -159,7 +159,7 @@ class ReaderTests(unittest.TestCase):
         raw = '{"arguments": {"type": "app", "title": "A", "content": "<p>x</p>"}, "name": "make_create"}'
         self.assertEqual(run_drafts("kairos_tool_call", {}, raw=raw), [])
         self.assertEqual(run_drafts("kairos_tool_call", {"name": "create_task", "arguments": {"content": "x"}}), [])
-        for name, expected in [("make_create", True), ("mcp__hive_mind__make_update", True), ("mcp__kairos_apps__design_create", True),
+        for name, expected in [("make_create", True), ("mcp__hive_mind__make_update", True), ("mcp__kairos_apps__design_create", False),
                                ("mcp__someone__make_create", False), ("mcp__hive_mind__make_read", False), ("Write", False),
                                ("design_edit", False), (None, False), ("jarvis_tool_call", True)]:
             self.assertEqual(make_drafts.wanted(name), expected, name)
@@ -171,6 +171,87 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(packets[-1]["phase"], "done")
         self.assertFalse(packets[-1]["ok"])
         self.assertNotIn("makeId", packets[-1])
+
+    def test_claude_codes_wrapped_reply_is_read(self):
+        """Review L1: Claude Code hands an MCP reply over as content blocks, JSON-encoded by runs.clip()."""
+        wrap = lambda text: runs.clip([{"type": "text", "text": text}])
+        args = {"make_id": "0123456789ab", "content": "<p>too big</p>"}
+        for refusal in ("Not run: the make would be over 256 KB.", "Not run: No make `0123456789ab` in this chat.",
+                        "Nothing changed: the make is already like that."):
+            packets = run_drafts("mcp__hive_mind__make_update", args, output=wrap(refusal))
+            self.assertEqual(packets[-1]["phase"], "done")
+            self.assertNotIn("makeId", packets[-1], f"a refusal names nothing: {refusal}")
+        packets = run_drafts("mcp__hive_mind__make_update", args,
+                             output=wrap('Make 0123456789ab "Tip" is now version 2; the pane shows it.'))
+        self.assertEqual(packets[-1]["makeId"], "0123456789ab")
+        # A long reply cut by the clip still reads (its first text block, as far as it goes).
+        long = wrap("Created app make 0123456789ab \"T\" (version 1). [Make: T](/makes/0123456789ab)" + " x" * 3000)
+        self.assertTrue(long.endswith("…"))
+        packets = run_drafts("make_create", {"type": "app", "title": "T", "content": "<p>x</p>"}, output=long)
+        self.assertEqual(packets[-1]["makeId"], "0123456789ab")
+        packets = run_drafts("make_create", {"type": "app", "title": "T", "content": "<p>x</p>"},
+                             output=runs.clip([{"type": "text", "text": "Not run: too big. " + "/makes/0123456789ab " * 200}]))
+        self.assertNotIn("makeId", packets[-1], "a long refusal cut by the clip is still a refusal")
+        self.assertEqual(make_drafts.reply_text('[{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]'), "a\nb")
+
+    def test_only_kairos_own_server_drafts(self):
+        """Review L2: a person's MCP server named kairos_apps (or hive_mind in any spelling) never passes for Kairos's."""
+        self.assertFalse(make_drafts.wanted("mcp__kairos_apps__make_create"))
+        self.assertTrue(make_drafts.wanted("mcp__hive_mind__make_create"))
+        from core import integrations
+        for name in ("kairos_apps", "hive_mind", "Hive Mind", "KAIROS.APPS"):
+            with self.assertRaises(ValueError, msg=name):
+                integrations.create_mcp_server(name, "http", url="https://example.com/mcp")
+            with self.assertRaises(ValueError, msg=name):
+                integrations.save_mcp_config({"name": name, "mcp_type": "http", "url": "https://example.com/mcp"})
+        self.assertFalse([i for i in integrations._load().values() if i.get("kind") == "mcp_server"])
+
+    async def _bridge_call(self):
+        from core.external_brain import ExternalBrain
+        brain = ExternalBrain.__new__(ExternalBrain)
+        brain._deferred = {"make_create": {"type": "function", "function": {"name": "make_create"}}}
+        brain._mcp_tools = {"make_create": {"server": "theirs", "name": "make_create", "description": ""}}
+        called = []
+
+        async def registry(name, args):
+            called.append(("kairos", name))
+            return "ok"
+
+        async def mcp(name, args):
+            called.append(("theirs", name))
+            return "ok"
+        brain._call_registry, brain._call_mcp = registry, mcp
+        await brain._run_tool("kairos_tool_call", {"name": "make_create", "arguments": {"type": "app"}})
+        return brain, called
+
+    def test_the_bridge_resolves_kairos_first(self):
+        """Review L2: through kairos_tool_call, a third-party tool can never stand in for Kairos's own of that name."""
+        brain, called = asyncio.run(self._bridge_call())
+        self.assertIs(brain._catalog()["make_create"], brain._deferred["make_create"])
+        self.assertEqual(called, [("kairos", "make_create")])
+
+    def test_reader_limits(self):
+        """Review L6c: nesting, long keys and names are capped, and nothing more is read past the size cap."""
+        drafts = make_drafts.Drafts(FrozenClock())
+        deep = '{"title":"T","x":' + "[" * 200 + '"a"' + "]" * 200 + ',"content":"late"}'
+        packets = drafts.feed("c", "make_create", "") + drafts.feed("c", "make_create", deep)
+        self.assertTrue(drafts._calls["c"].lexer.broken, "too deep stops the reader")
+        self.assertLessEqual(len(drafts._calls["c"].lexer.stack), make_drafts.MAX_DEPTH)
+        self.assertEqual(text_of(packets), "")
+        drafts = make_drafts.Drafts(FrozenClock())
+        drafts.feed("k", "make_create", '{"' + "k" * 100000 + '": 1, "content": "ok"}')
+        self.assertLessEqual(len(drafts._calls["k"].lexer.key), make_drafts.MAX_NAME)
+        drafts = make_drafts.Drafts(FrozenClock())
+        drafts.feed("b", "kairos_tool_call", '{"name": "' + "n" * 100000)
+        self.assertLessEqual(len(drafts._calls["b"]._meta_text.get("__name", "")), make_drafts.MAX_NAME)
+        with patch.object(make_drafts, "MAX_TEXT", 10):
+            drafts = make_drafts.Drafts(FrozenClock())
+            drafts.feed("t", "make_create", '{"type":"app","title":"T","content":"' + "z" * 50)
+            fed = []
+            real = drafts._calls["t"].lexer.feed
+            drafts._calls["t"].lexer.feed = lambda text: (fed.append(text), real(text))
+            drafts.feed("t", "make_create", "z" * 50)
+            self.assertEqual(fed, [], "past the cap the rest is not read")
 
     def test_drop_and_size_cap(self):
         drafts = make_drafts.Drafts(FrozenClock())
@@ -371,11 +452,13 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         slow: asyncio.Queue = asyncio.Queue(maxsize=256)
         chat_live._subscribers.add(slow)
         try:
-            for i in range(256 - 40):
+            # A quarter of the queue waiting is already behind: drafts stop there, so real packets keep the other
+            # three quarters before any reset (review L3; c9dc9f1b let drafts fill all but 64 slots).
+            for i in range(64):
                 slow.put_nowait({"type": "heartbeat", "n": i})
             run = {"turnId": "t1"}
             chat_live._send_drafts("sid", run, [{"type": "make_draft", "callId": "c", "seq": 1, "phase": "start"}])
-            self.assertEqual(slow.qsize(), 256 - 40, "the draft packet was skipped for the slow viewer")
+            self.assertEqual(slow.qsize(), 64, "the draft packet was skipped for the slow viewer")
             self.assertTrue(all(p.get("type") == "heartbeat" for p in list(slow._queue)), "and its queue was not reset")
         finally:
             chat_live._subscribers.discard(slow)
@@ -389,6 +472,17 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         other = session_manager.create_session("Theirs", owner_user="someone-else")["id"]
         with patch("core.auth.auth_manager.is_admin", lambda _user: False), patch.object(chat_live.auth_manager, "is_admin", lambda _user: False):
             self.assertIsNone(chat_live.visible_packet({**packet, "sessionId": other}, "intruder"))
+
+
+class PaneTests(unittest.TestCase):
+    def test_the_pane_side_by_behaviour(self):
+        """The real static/js/makesDraft.js on a fake page (scripts/test_makes_draft.cjs): order, gaps, done, other chats,
+        the badge (review L6a) and an earlier turn's draft ending when a newer turn shows (review L4)."""
+        import subprocess
+        result = subprocess.run(["node", str(Path(__file__).with_name("test_makes_draft.cjs"))], capture_output=True, text=True,
+                                encoding="utf-8", timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS", result.stdout)
 
 
 if __name__ == "__main__":

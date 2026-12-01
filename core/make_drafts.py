@@ -11,15 +11,17 @@ What a draft is and is not:
   because the make (or the design's version) exists only once the tool itself runs on the whole call.
 - Model output, never trusted. The client shows it as text in a <pre> (static/js/makesDraft.js); a Preview only
   ever comes from the stored version, in the existing sandboxed frame.
-- Only Kairos's own four tools, by their own names or through Kairos's own MCP servers (hive_mind, and the Bots
-  proxy kairos_apps), or through the tool-search bridge's kairos_tool_call. A connected third-party server's tool
-  of the same name is never drafted.
+- Only Kairos's own four tools, by their own names, on Kairos's own in-process MCP server (hive_mind), or through
+  the tool-search bridge's kairos_tool_call naming one of them by its bare name (an MCP tool there is always
+  mcp__<server>__<tool>, and the bridge resolves Kairos's own first). A connected third-party server's tool of the
+  same name is never drafted.
 
 Providers that do not stream tool arguments send no tool_input events, and the pane works exactly as before: the
 make opens when its tool has run (make_changed).
 """
 from __future__ import annotations
 
+import json
 import re
 import time
 from typing import Optional
@@ -33,32 +35,72 @@ META = ("title", "type", "language", "make_id", "design_id")
 # exists, which may well be small find/replace edits) only once their content actually starts.
 OPEN_AT_START = ("make_create", "design_create")
 BRIDGE = ("kairos_tool_call", "jarvis_tool_call")
-KAIROS_SERVERS = ("hive_mind", "kairos_apps")
-MAX_TEXT = 512 * 1024      # a make is at most 256 KB; past this the draft stops growing and says so
+# Kairos's own tools reach Claude Code on its in-process server alone (core/hive_mind_server.py). The Bots proxy
+# (kairos_apps) carries third-party apps, named <server>__<tool>, never these; a person's own MCP server can take
+# neither name (core/integrations.py RESERVED_SERVER_NAMES). Review L2.
+KAIROS_SERVERS = ("hive_mind",)
+MAX_TEXT = 512 * 1024      # a make is at most 256 KB; past this the draft stops growing and says so (and stops reading)
+MAX_DEPTH = 64             # deeper arguments stop the reader: no tool of ours nests near this
+MAX_NAME = 200             # a key, a meta value or the bridge's tool name: longer is cut
 FLUSH_SECONDS = 0.1        # at most about ten text packets a second per call
 FLUSH_BYTES = 16 * 1024
 _HEX = re.compile(r"^[0-9a-fA-F]{4}$")
 _MAKE_LINK = re.compile(r"/makes/([a-f0-9]{12})\b")
 _MAKE_NAMED = re.compile(r"\bmake ([a-f0-9]{12})\b", re.I)
 _DESIGN_LINK = re.compile(r"/designs/([a-f0-9]{12})\b")
+_TEXT_BLOCK = re.compile(r'"text"\s*:\s*"((?:\\.|[^"\\])*)')
+REFUSED = ("Not run", "Not created", "Not opened", "Nothing", "Tool error", "No make", "No design")
 
 
-def tool_name(raw: Optional[str]) -> Optional[str]:
-    """The Kairos tool a call names, or None. MCP names (mcp__<server>__<tool>) count only on Kairos's own servers."""
+def reply_text(output) -> str:
+    """The tool's reply as text. Claude Code hands an MCP tool's reply over as its content blocks, which runs.clip()
+    JSON-encodes (and may cut at 2000 characters): `[{"type": "text", "text": "Not run: ..."}]`. Unwrapped here, so a
+    refusal reads as one whatever the adapter (review L1)."""
+    text = output if isinstance(output, str) else str(output or "")
+    stripped = text.lstrip()
+    if not stripped.startswith(("[", "{")):
+        return text
+    try:
+        value = json.loads(stripped)
+    except ValueError:
+        value = None
+    if isinstance(value, dict):
+        value = [value]
+    if isinstance(value, list):
+        parts = [str(block.get("text") or "") for block in value if isinstance(block, dict) and block.get("type", "text") == "text"]
+        if parts:
+            return "\n".join(parts)
+        return text
+    found = _TEXT_BLOCK.search(stripped)   # cut short by the clip: its first text block, as far as it goes
+    if not found:
+        return text
+    raw = found.group(1)
+    while raw:
+        try:
+            return json.loads('"' + raw + '"')
+        except ValueError:
+            raw = raw[:-1]   # a half escape at the cut
+    return ""
+
+
+def tool_name(raw: Optional[str], servers: tuple = KAIROS_SERVERS) -> Optional[str]:
+    """The Kairos tool a call names, or None. MCP names (mcp__<server>__<tool>) count only on Kairos's own servers:
+    `servers`, which a provider narrows to the ones it really started as Kairos's (core/brain.py, review L2). A
+    person's own MCP server can never be named one of these (core/integrations.py reserves them)."""
     if not isinstance(raw, str):
         return None
     name = raw
     if raw.startswith("mcp__"):
         parts = raw.split("__", 2)
-        if len(parts) != 3 or parts[1] not in KAIROS_SERVERS:
+        if len(parts) != 3 or parts[1] not in servers:
             return None
         name = parts[2]
     return name if name in CONTENT or name in BRIDGE else None
 
 
-def wanted(raw: Optional[str]) -> bool:
+def wanted(raw: Optional[str], servers: tuple = KAIROS_SERVERS) -> bool:
     """Should a provider pass this call's argument pieces on (runs.tool_input)? Cheap, called once per tool call."""
-    return tool_name(raw) is not None
+    return tool_name(raw, servers) is not None
 
 
 class _Lexer:
@@ -96,7 +138,9 @@ class _Lexer:
                 i += 1
                 continue
             if self.state == "value":
-                if c == "{":
+                if c in "{[" and len(self.stack) >= MAX_DEPTH:
+                    self.broken = True   # no tool of ours nests this deep; path() stays cheap (review L6c)
+                elif c == "{":
                     self.stack.append(["obj", None, "key"])
                     self.state = "key"
                 elif c == "[":
@@ -148,7 +192,7 @@ class _Lexer:
         if not text:
             return
         if self.string_kind == "key":
-            self.key += text
+            self.key = (self.key + text)[:MAX_NAME]
         elif self.string_kind:
             self.on_text(self.path(), text)
 
@@ -291,14 +335,14 @@ class _Draft:
 
     def _on_text(self, path: tuple, text: str) -> None:
         if self.bridged and path == ("name",):
-            self._meta_text["__name"] = self._meta_text.get("__name", "") + text
+            self._meta_text["__name"] = (self._meta_text.get("__name", "") + text)[:MAX_NAME]
             return
         inner = self._args_path(path)
         if self._content(inner):
             self._add(text)
         elif inner is not None and len(inner) == 1:
             value = self._meta_text.get(inner[0], "") + text
-            self._meta_text[inner[0]] = value[:200]
+            self._meta_text[inner[0]] = value[:MAX_NAME]
 
     def _on_end(self, path: tuple) -> None:
         if self.bridged and path == ("name",):
@@ -372,7 +416,8 @@ class Drafts:
         draft = self._calls.get(call_id)
         if draft is None:
             draft = self._calls[call_id] = _Draft(call_id, raw_name)
-        if fragment and not draft.lexer.broken:
+        # Past the size cap nothing more is shown, so nothing more is read (review L6c).
+        if fragment and not draft.lexer.broken and not draft.truncated:
             draft.lexer.feed(fragment)
         return self._opened(draft) + self._flush(draft)
 
@@ -389,18 +434,18 @@ class Drafts:
         if draft is None or not draft.started:
             return []
         fields: dict = {"ok": bool(ok)}
-        text = output if isinstance(output, str) else str(output or "")
-        if ok and not text.startswith(("Not run", "Not created", "Nothing")):
+        text = reply_text(output).strip()
+        # Only the tool's own reply names what it made or changed; never the id the model sent (review L1): a refusal
+        # names nothing, and the pane goes back to what it showed.
+        if ok and not text.startswith(REFUSED):
             if draft.inner in ("make_create", "make_update"):
                 found = _MAKE_LINK.search(text) or _MAKE_NAMED.search(text)
-                make_id = found.group(1) if found else draft.meta.get("make_id")
-                if make_id and re.fullmatch(r"[a-f0-9]{12}", make_id):
-                    fields["makeId"] = make_id
+                if found:
+                    fields["makeId"] = found.group(1)
             else:
                 found = _DESIGN_LINK.search(text)
-                design_id = found.group(1) if found else draft.meta.get("design_id")
-                if design_id and re.fullmatch(r"[a-f0-9]{12}", design_id):
-                    fields["designId"] = design_id
+                if found:
+                    fields["designId"] = found.group(1)
         return self._flush(draft, force=True) + [self._packet(draft, "done", **fields)]
 
     def drop_all(self) -> list[dict]:

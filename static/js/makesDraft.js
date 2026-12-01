@@ -32,13 +32,18 @@ const MAX_SHOWN = 512 * 1024;
  */
 export function installMakesDrafts(hooks) {
   document.addEventListener('kairos:make-draft', event => onPacket(hooks, event.detail || {}));
-  // The turn ended: any draft it still has open is over (its done or dropped packet may have been skipped).
+  // The turn ended, or a newer turn of the chat started or ended: any draft of an earlier turn is over (its done or
+  // dropped packet, and even its turn's end, may have been skipped by a viewer that fell behind: review L4).
   subscribeAll((sessionId, entry) => {
-    if (entry && entry.status === 'processing') return;
-    for (const draft of [...drafts.values()]) {
-      if (draft.sessionId === sessionId && (!entry || !draft.turnId || entry.turnId === draft.turnId)) end(hooks, draft, null);
-    }
+    for (const draft of [...drafts.values()]) if (draft.sessionId === sessionId && turnOver(draft, entry)) end(hooks, draft, null);
   });
+}
+
+// Is this draft's turn over, going by the chat's live entry (chatStream.js)?
+export function turnOver(draft, entry) {
+  if (!entry) return true;
+  if (entry.turnId && draft.turnId && entry.turnId !== draft.turnId) return true;   // another turn: this one is over
+  return entry.status !== 'processing';
 }
 
 function onPacket(hooks, packet) {
@@ -99,7 +104,9 @@ function nameFor(hooks, draft) {
 }
 function badgeFor(draft) {
   if (draft.tool.startsWith('design_')) return 'Design';
-  return MAKE_BADGES[draft.meta.type || draft.known?.type] || 'Make';
+  // The type is the model's word: only a real make type names the badge (review L6a: never "constructor" and the like).
+  const type = draft.meta.type || draft.known?.type;
+  return typeof type === 'string' && Object.hasOwn(MAKE_BADGES, type) ? MAKE_BADGES[type] : 'Make';
 }
 function retitle(hooks, draft) {
   const tab = draft.tab;

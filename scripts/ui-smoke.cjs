@@ -456,6 +456,12 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['makes pane'], errors }, null, 2));
       console.log('PASS: makes pane (one pane, picker, Preview/Code, stepper, full screen, restore; apps in their sandbox, isolation, Try fixing, auto-open, the scripted tip-calculator flow; live drafts while the model writes, and a stopped one; Night and Parchment, desktop and 1100px).'); console.log('Screenshots: ' + output); return;
     }
+    if (process.argv.includes('--makes-stream-only')) {  // Makes unit C alone: live drafts in the pane (makes-stream-checks.cjs); --makes-only runs it too.
+      await require('./makes-stream-checks.cjs').run({ js, win, waitFor, capture, delay, navigate, errors, liveBroadcast, liveRuns, liveFinish });
+      assert.deepEqual(errors, [], 'Makes stream renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['makes stream'], errors }, null, 2));
+      console.log('PASS: makes stream.'); console.log('Screenshots: ' + output); return;
+    }
     if (process.argv.includes('--makes-shots')) {  // Pictures of the Makes pane for the report (the same script runs on the build before it, with MAKES_PHASE=before).
       await designChecks.makesShots({ js, waitFor, delay, navigate, win, capture, base, phase: process.env.MAKES_PHASE || 'after' });
       assert.deepEqual(errors, [], 'Makes pictures renderer errors');

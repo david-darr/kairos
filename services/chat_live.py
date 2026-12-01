@@ -146,18 +146,19 @@ def _broadcast(packet: dict) -> None:
             queue.put_nowait(packet)
 
 
-_DRAFT_HEADROOM = 64  # a viewer's queue keeps this much room for the turn's own packets
+_DRAFT_ROOM = 64  # drafts go to a viewer only while its queue holds fewer than this (a quarter of it): review L3
 
 
 def _send_drafts(session_id: str, run: dict, packets: list[dict]) -> None:
     """make_draft packets (Makes unit C, core/make_drafts.py): the Makes pane's live view of a make being written.
     Owner-filtered like every turn packet (visible_packet). Never kept: not in the run, so not in a snapshot, and not
-    projected to the phone. A viewer that has fallen behind skips them instead of having its queue reset (a reset
-    would cost it the turn's real packets); the client sees the gap in `seq` and waits for the stored version."""
+    projected to the phone. A viewer that has fallen behind at all (a quarter of its queue waiting) skips them, so
+    drafts never take more than a quarter of the queue and the turn's real packets (make_changed among them) keep
+    the rest before any reset; the client sees the gap in `seq` and waits for the stored version."""
     for packet in packets:
         packet = {**packet, "sessionId": session_id, "turnId": run["turnId"]}
         for queue in tuple(_subscribers):
-            if queue.maxsize - queue.qsize() > _DRAFT_HEADROOM:
+            if queue.qsize() < _DRAFT_ROOM:
                 queue.put_nowait(packet)
 
 

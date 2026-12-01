@@ -9,7 +9,13 @@
 //   makes-stream-cancel  with a document showing, a turn starts a new app's draft and is stopped half way (the Stop button):
 //                        the draft goes, the pane shows the document again, and no make or version was saved. And with
 //                        the pane closed, a whole-content make_update of that document stopped half way (with no dropped
-//                        packet: the turn's end alone) leaves the pane closed and the document at v1.
+//                        packet: the turn's end alone) leaves the pane closed and the document at v1. After Stop the
+//                        check goes on as a server that did not stop would (the rest of the call, then the tool saves),
+//                        so "nothing saved" fails if Stop does not reach the turn (fix pass, review L6d). The draft's call
+//                        id has odd characters and the draft never gets line-review (L6b); a pane open only for a draft
+//                        is never saved as open (L5).
+//   makes-stream-beside  (fix pass, review L5) with the Computer pane open, a draft stacks beside it on a desktop and,
+//                        dropped, leaves it open; at 1100px, where panes do not stack, the draft does not open at all.
 //
 // The packets are the REAL encoder's (core/make_drafts.py): scripts/makes_frame_server.py's /__test/drafts turns the
 // arguments into make_draft packets, and this check broadcasts them on the live feed as services/chat_live.py does.
@@ -68,7 +74,8 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, liveBro
         await focusComposer();
         let live = startRun('s1');
         await waitFor("document.getElementById('chat-send')?.dataset.mode === 'stop'");
-        const packets = await draftPackets({ name: 'mcp__hive_mind__make_create', call_id: `tu-${where.replace(' ', '-')}`, pieces: 20,
+        // A call id with characters a tool-use id may carry from another adapter (review L6b): still a draft, never a file.
+        const packets = await draftPackets({ name: 'mcp__hive_mind__make_create', call_id: `tu/odd id#1 é+${where}`, pieces: 20,
           arguments: { type: 'app', title: 'Tip calculator', content: TIP }, output: '[Make: Tip calculator](/makes/000000000000)' });
         const texts = packets.filter(p => p.phase === 'text');
         assert.equal(packets[0].phase, 'start');
@@ -82,6 +89,7 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, liveBro
         assert.ok(opened < 1000, `the pane opened within a second of the call starting (${opened} ms, ${where})`);
         assert.ok(await composerFocused(), `the draft opens without moving focus from the composer (${where})`);
         assert.equal(await js(`document.querySelector('${active} .makes-view-btn[data-view=code]')?.getAttribute('aria-checked')`), 'true', `the draft shows Code (${where})`);
+        assert.equal(await js(`document.querySelectorAll('${active} .artifact-select, ${active} .artifact-comment-box').length`), 0, `a draft never gets line-review, whatever its call id (${where})`);
         // Code grows as the pieces arrive.
         const lengths = [];
         for (const [index, packet] of packets.slice(1, -2).entries()) {
@@ -112,6 +120,14 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, liveBro
         await close(); await delay(120);
 
         // makes-stream-cancel: a new app's draft, stopped half way, with a document showing --------------------------
+        // After Stop, this check goes on as a server would if the turn had NOT stopped: the rest of the call, then the tool
+        // runs (the make is saved) and done. So "no make was saved" fails whenever Stop does not reach the turn (review L6d).
+        const goOn = async (sid, run, rest, tool) => {
+          for (const packet of rest) { if (liveRuns[sid]?.status !== 'processing') return false; send(sid, run, packet); await delay(20); }
+          if (liveRuns[sid]?.status !== 'processing') return false;
+          await tool();
+          return true;
+        };
         const doc = await makesApps.addMake('s1', 'document', 'Release notes', DOC);
         await open(doc);
         await waitFor(`!!document.querySelector('${active} .artifact-document h1')`);
@@ -119,39 +135,79 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, liveBro
         const before = (await makesOf('s1')).length;
         live = startRun('s1');
         await waitFor("document.getElementById('chat-send')?.dataset.mode === 'stop'");
-        const half = await draftPackets({ name: 'make_create', call_id: `half-${where.replace(' ', '-')}`, pieces: 20, stop: 10,
-          arguments: { type: 'app', title: 'Half app', content: TIP } });
-        assert.equal(half.at(-1).phase, 'dropped');
-        for (const packet of half.slice(0, -1)) { send('s1', live, packet); await delay(30); }
+        const half = await draftPackets({ name: 'make_create', call_id: `half-${where.replace(' ', '-')}`, pieces: 20,
+          arguments: { type: 'app', title: 'Half app', content: TIP }, output: '[Make: Half app](/makes/000000000000)' });
+        const cut = 10;
+        for (const packet of half.slice(0, cut)) { send('s1', live, packet); await delay(30); }
         await waitFor(`!!document.querySelector('${active}[data-draft-state] .makes-draft-source') && document.querySelector('${active} h2')?.textContent === 'Half app'`);
         assert.ok((await sourceText()).length > 0, `the half-written app shows (${where})`);
         if (width === 1440) { await capture(`makes-c-cancel-mid-${look}`); shots.push(`makes-c-cancel-mid-${look}`); }
         await js("document.getElementById('chat-send').click(); true");   // Stop
-        await waitFor("document.getElementById('chat-send')?.dataset.mode !== 'stop'");
-        send('s1', live, half.at(-1));   // the server's dropped packet follows the stopped status
-        await waitFor(`!document.querySelector('${draftTab}') && document.querySelector('${active} h2')?.textContent === 'Release notes'`);
+        await waitFor("document.getElementById('chat-send')?.dataset.mode !== 'stop'", 5000).catch(() => {});
+        const ranOn = await goOn('s1', live, half.slice(cut), async () => {
+          const id = await makesApps.addMake('s1', 'app', 'Half app', TIP);
+          liveBroadcast({ type: 'make_changed', makeId: id, sessionId: 's1', version: 1, makeType: 'app', title: 'Half app', by: 'Scripted model' });
+          liveFinish('s1');
+        });
+        if (!ranOn) send('s1', live, { type: 'make_draft', callId: half[0].callId, tool: 'make_create', seq: cut + 1, phase: 'dropped' });   // as chat_live's finally
+        await waitFor(`!document.querySelector('${draftTab}')`);
+        const after = await makesOf('s1');
+        assert.equal(after.length, before, `no make was saved: Stop reached the turn before its tool ran (${where})`);
+        assert.ok(!after.some(m => m.title === 'Half app'), `no half version anywhere (${where})`);
+        await waitFor(`document.querySelector('${active} h2')?.textContent === 'Release notes'`);
         assert.equal(await js(`document.querySelector('${pane}').dataset.count`), '1', `only the document is open (${where})`);
         assert.ok(await js(`!!document.querySelector('${active} .artifact-document h1')`), `the document shows again, as before (${where})`);
-        const after = await makesOf('s1');
-        assert.equal(after.length, before, `no make was saved (${where})`);
-        assert.ok(!after.some(m => m.title === 'Half app'), `no half version anywhere (${where})`);
         if (width === 1440) { await capture(`makes-c-cancel-after-${look}`); shots.push(`makes-c-cancel-after-${look}`); }
         await close(); await delay(120);
 
         // ... and a whole-content update stopped half way with the pane closed: no dropped packet reaches the client
-        // (the turn's end alone closes it), the pane closes again and the document stays at v1.
+        // (the turn's end alone closes it), the pane closes again and the document stays at v1 (it would be v2 had Stop
+        // not reached the turn: the check then goes on and saves it).
         await focusComposer();
         live = startRun('s1');
         await waitFor("document.getElementById('chat-send')?.dataset.mode === 'stop'");
-        const update = await draftPackets({ name: 'mcp__hive_mind__make_update', call_id: `upd-${where.replace(' ', '-')}`, pieces: 20, stop: 12,
-          arguments: { make_id: doc, content: DOC.repeat(20) } });
-        for (const packet of update.slice(0, -1)) { send('s1', live, packet); await delay(20); }
+        const update = await draftPackets({ name: 'mcp__hive_mind__make_update', call_id: `upd-${where.replace(' ', '-')}`, pieces: 20,
+          arguments: { make_id: doc, content: DOC.repeat(20) }, output: `Make ${doc} "Release notes" is now version 2; the pane shows it.` });
+        for (const packet of update.slice(0, 12)) { send('s1', live, packet); await delay(20); }
         await waitFor(`!!document.querySelector('${active}[data-draft-state]') && document.querySelector('${active} h2')?.textContent === 'Release notes'`);
         assert.ok(await composerFocused(), `the update's draft leaves focus in the composer (${where})`);
+        assert.notEqual(await js("(JSON.parse(localStorage.getItem('jarvis:artifact-pane') || '{}')).open"), true, `a pane open only for a draft is not saved as open (review L5, ${where})`);
         await js("document.getElementById('chat-send').click(); true");
+        await waitFor("document.getElementById('chat-send')?.dataset.mode !== 'stop'", 5000).catch(() => {});
+        await goOn('s1', live, update.slice(12, -2), async () => {
+          await makesApps.addVersion(doc, 's1', DOC.repeat(20));
+          liveFinish('s1');
+        });
         await waitFor(`!document.querySelector('${draftTab}') && !document.querySelector('${pane}')`);
         assert.equal((await js(`fetch('/api/makes/${doc}').then(r => r.json())`)).latest, 1, `the document is still v1 (${where})`);
         assert.ok(await composerFocused(), `closing the draft gave focus to nothing else (${where})`);
+        assert.notEqual(await js("(JSON.parse(localStorage.getItem('jarvis:artifact-pane') || '{}')).open"), true, `and the pane is saved closed, as it was (${where})`);
+
+        // A draft never takes another pane's place (review L5). On a desktop it stacks beside the Computer pane and,
+        // dropped, leaves it as it was; in a narrow window, where panes do not stack, it does not open at all.
+        await js("import('/static/js/chatComputerPane.js').then(m => m.openChatComputer('s1', { closed_at: 1, title: 'Saved computer' }))");
+        await waitFor("!!document.querySelector('.chat-computer-pane')");
+        await focusComposer();
+        live = startRun('s1');
+        await waitFor("document.getElementById('chat-send')?.dataset.mode === 'stop'");
+        const beside = await draftPackets({ name: 'make_create', call_id: `beside-${where.replace(' ', '-')}`, pieces: 10, stop: 5,
+          arguments: { type: 'document', title: 'Beside', content: DOC.repeat(4) } });
+        for (const packet of beside.slice(0, -1)) { send('s1', live, packet); await delay(30); }
+        if (width > 1100) {
+          await waitFor(`!!document.querySelector('${active}[data-draft-state]')`);
+          assert.equal(await js("[...document.querySelectorAll('.chat-pane-stack > .chat-stacked-pane')].map(p => p.dataset.paneKind).sort().join()"), 'computer,design', `the draft stacks beside the Computer pane (${where})`);
+          if (width === 1440) { await capture(`makes-c-beside-computer-${look}`); shots.push(`makes-c-beside-computer-${look}`); }
+        } else {
+          await delay(300);
+          assert.equal(await js(`!!document.querySelector('${pane}')`), false, `a narrow window showing another pane opens no draft (${where})`);
+        }
+        send('s1', live, beside.at(-1));
+        liveFinish('s1', 'stopped');
+        await waitFor(`!document.querySelector('${draftTab}') && !document.querySelector('${pane}')`);
+        assert.ok(await js("!!document.querySelector('.chat-computer-pane')"), `the Computer pane is still open (${where})`);
+        assert.ok(await composerFocused(), `focus stayed in the composer (${where})`);
+        await js("import('/static/js/chatComputerPane.js').then(m => m.closeChatComputer(false))");
+        await delay(150);
 
         assert.deepEqual(errors.slice(failures), [], `no console errors (${where})`);
         console.log(`PASS makes stream ${where}`);
