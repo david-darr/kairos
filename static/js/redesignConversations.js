@@ -5,10 +5,11 @@ import * as chatStream from './chatStream.js';
 let activeMenu = null;
 export function closeConversationMenu() { activeMenu?.(); }
 
-// Body-mounted so the scrollable history cannot clip the menu.
-export function showConversationMenu({ row, session, x, y, actions, open }) {
+// Body-mounted so the scrollable history cannot clip the menu. Also the sidebar's tab menu (sidebarNav.js): `label` names
+// the menu, an action may carry `svg` (a line icon in place of the glyph) and `disabled`.
+export function showConversationMenu({ row, session, x, y, actions, open, label = 'Conversation actions' }) {
   closeConversationMenu();
-  const menu = el('div', { class: 'rd-conversation-menu rd-menu', 'data-opens': 'below', role: 'menu', 'aria-label': 'Conversation actions' });
+  const menu = el('div', { class: 'rd-conversation-menu rd-menu', 'data-opens': 'below', role: 'menu', 'aria-label': label });
   const items = open ? [
     { label: 'Open', icon: '\u2192', run: open },
     ...(typeof window.jarvis?.openChatWindow === 'function' ? [{ label: 'Open in new window', icon: '\u2197', run: () => window.jarvis.openChatWindow(session.id) }] : []),
@@ -26,21 +27,28 @@ export function showConversationMenu({ row, session, x, y, actions, open }) {
   };
   const outside = event => { if (!menu.contains(event.target)) close(); };
   const dismiss = () => close();
-  const buttons = items.map(action => el('button', {
-    type: 'button', role: 'menuitem', tabindex: '-1', class: `rd-menu-row rd-conversation-menu-item${action.danger ? ' danger' : ''}`,
-    onclick: event => { event.stopPropagation(); close(); action.run(); },
-  }, [el('span', { class: 'rd-menu-glyph rd-conversation-menu-icon', text: action.icon, 'aria-hidden': 'true' }), el('span', { text: action.label })]));
+  const all = items.map(action => {
+    const glyph = el('span', { class: 'rd-menu-glyph rd-conversation-menu-icon', text: action.svg ? '' : action.icon, 'aria-hidden': 'true' });
+    if (action.svg) glyph.innerHTML = action.svg;
+    return el('button', {
+      type: 'button', role: 'menuitem', tabindex: '-1', class: `rd-menu-row rd-conversation-menu-item${action.danger ? ' danger' : ''}`,
+      disabled: !!action.disabled,
+      onclick: event => { event.stopPropagation(); if (action.disabled) return; close(); action.run(); },
+    }, [glyph, el('span', { text: action.label })]);
+  });
+  const buttons = all.filter(button => !button.disabled);
   const keydown = event => {
     const index = buttons.indexOf(document.activeElement);
     if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
       event.preventDefault(); event.stopPropagation();
+      if (!buttons.length) return;
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
       buttons[next]?.focus();
     } else if (event.key === 'Escape' || event.key === 'Tab') {
       event.preventDefault(); event.stopPropagation(); close();
     }
   };
-  menu.append(...buttons); document.body.append(menu); activeMenu = close;
+  menu.append(...all); document.body.append(menu); activeMenu = close;
   const anchor = row.getBoundingClientRect();
   const rect = menu.getBoundingClientRect();
   menu.style.left = `${Math.max(8, Math.min(x ?? anchor.left, window.innerWidth - rect.width - 8))}px`;
