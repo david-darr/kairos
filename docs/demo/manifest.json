@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "46d8e1728c7e60c3f6409c799f840b635b7a5e849b813f8cdeb9b179325f8611",
+  "app.js": "9f3932e6ff08da1a652343f7d70b8e97709e5e435e1e0fee47a4b71d91b25096",
   "fixtures.js": "3b996ca6e50e8bdf536b082f9e4611cdb9e506cc4f2cfb0b7e437be2822b2607",
   "index.html": "8d885210a511178325dfd20a96f501bac9398ac709965d5e512bca93a136c8a7",
   "shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
@@ -1627,7 +1627,7 @@
   "static/js/studioClipForm.js": "8663c92b792fad63262d21bca9295a07797a2f426a41117deebb17b5fd3dfe6f",
   "static/js/studioContent.js": "d9b5ad4edf032f4862897f23ffeaf8cb81e433337df6aa5b3cd3c7b593b29cb5",
   "static/js/studioContentModel.js": "629bb330fafd521a180e88c9a903d9122eac989b90ff56fd3b80d2da34a30d9d",
-  "static/js/studioEditorModel.js": "b3db738640986d32032eead14582590a0b329230dca7aa04d35c191d1119fab7",
+  "static/js/studioEditorModel.js": "0bac797ce9d4967dbbed91b5d10d501fe9ecfbbf83f621791c071f2df1cc44a4",
   "static/js/studioHandsOff.js": "f90243c05bae0348d995902643e022fcf5e694fe185f3da0f59e854f4847ebc7",
   "static/js/studioSceneForm.js": "b177bbfa29b63253aa2fa9755aa26e67fa73bfb84af84d8c3160852c92206a99",
   "static/js/studioStageForm.js": "a39c101218d791b6417e0bfe20c4f6bfa74256bc943e7152e4ab95164cfff836",

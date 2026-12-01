@@ -622,7 +622,8 @@ class FifthReview(TeamCase):
                                                                  "smtp_security": "ssl", "smtp_host": "h", "smtp_port": 465}), \
                 patch.object(email_module, "decrypt", return_value="pw"), \
                 patch.object(email_module.smtplib, "SMTP_SSL", return_value=smtp), \
-                patch.object(email_send, "accounts", return_value=[{"id": "acc", "via": "Email tab", "email": "me@example.com"}]):
+                patch.object(email_send, "accounts", return_value=[{"id": "acc", "via": "Email tab", "email": "me@example.com",
+                                                                    "can_send": True}]):   # the Send switch (3d423939)
             message = {"via": "Email tab", "account_id": "acc", "from": "me@example.com", "to": ["a@example.com"], "cc": [],
                        "subject": "Hello", "body": "Hi", "in_reply_to": None}
             with bot_policy.bot_call(bot):

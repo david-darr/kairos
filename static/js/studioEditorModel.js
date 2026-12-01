@@ -10,10 +10,10 @@ export { KEY_PROPS, EASES };
 export const FPS = 30;
 // The scene schema's choices (core/style_packs.py, core/character_store.py, core/video_store.py); a Python test
 // compares these lists with the server's own.
-export const SETTINGS = ['meadow', 'city', 'space', 'room', 'ocean', 'lab'];
+export const SETTINGS = ['meadow', 'city', 'space', 'room', 'ocean', 'lab', 'paper'];
 export const SHOTS = ['wide', 'medium', 'close'];
 export const PROPS = ['sun', 'moon', 'star', 'cloud', 'lightbulb', 'heart', 'book', 'planet', 'drop', 'leaf', 'gear', 'arrow',
-  'question', 'coin', 'clock', 'rocket', 'tree', 'house', 'magnifier', 'atom'];
+  'question', 'coin', 'clock', 'rocket', 'tree', 'house', 'magnifier', 'atom', 'chart', 'document'];
 export const VIEWS = ['front', 'three_quarter', 'side', 'back'];
 export const EXPRESSIONS = ['neutral', 'happy', 'surprised', 'worried', 'thinking'];
 export const ACTIONS = ['idle', 'wave', 'point', 'walk', 'jump', 'shrug', 'think', 'nod'];

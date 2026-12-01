@@ -149,13 +149,22 @@ class AuditTests(unittest.TestCase):
         bot = agent_service.create("Audit fixture")
         self.addCleanup(agent_service.delete, bot["id"])
         self.assertGreater(len(writers), 15)
+        from core import bot_tool_catalog
+        from services import bot_grants
         for spec in writers:
             outcomes = iter(["done", "Not run: no", "boom"])
             ctx = tool_registry.ToolContext(session_id="chat-7", is_admin=True, agent_id=bot["id"])
             surface = next(iter(spec.surfaces))
+            record = agent_service.get(bot["id"])
+            if spec.name in bot_tool_catalog.OPT_IN:
+                # Email drafting and organizing (3d423939) reach a bot only when ticked by name in Access: tick it, as
+                # the person would, so the call passes the bot's grants and reaches the audit.
+                app = bot_tool_catalog.NATIVE_APPS[spec.name]
+                record = {**record, "connector_tools": {app: {"tools": [spec.name]}}, "connector_scopes": {app: "write"}}
             with patch.dict(tool_registry._REGISTRY, {spec.name: dataclasses.replace(spec, handler=handler)}), \
                    patch("core.addons.tool_available", return_value=True), \
                    patch("core.bot_maker_tools.guard", return_value=None), \
+                   patch.object(bot_grants, "_bot", return_value=record), \
                    patch.object(permissions, "gate_bot_call", AsyncMock(return_value=permissions.Decision("allow"))):
                 before = len(permissions.audit())
                 for _ in range(3):

@@ -66,7 +66,9 @@ const icons = load('notchIcons.js', {}, 'ICONS');
 const marks = load('notchModelMarks.js', {}, 'logoKeyOf, initialOf, modelLogo, logoRing');
 const quietApi = load('notchQuiet.js', { ...icons, ...marks }, 'layoutFor, workingAgents, createQuietView, createQuietData, quickActions, upNextTile, nextEvent');
 const sideApi = load('notchSide.js', { ...icons, ...quietApi }, 'createSideNotch, isSideEdge, sideCardAt, sideTop');
-Object.assign(context, icons, marks, quietApi, sideApi);
+// The motion tokens (since 3fe23a3a), with no stylesheet here: each falls back to the value the shell passes.
+const motion = load('motionTokens.js', {}, 'motionMs, motionCurve');
+Object.assign(context, icons, marks, quietApi, sideApi, motion);
 const source = strip('notchShell.js');
 // The real shared wording, in its own scope as in the browser (both modules have a toneOf).
 const readings = { Date }; vm.createContext(readings);
