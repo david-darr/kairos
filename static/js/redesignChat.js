@@ -12,7 +12,9 @@
 import { fitMenu } from "./menuFit.js";
 import { mountChatParts } from './redesignChatParts.js';
 
-const ICON_LIST = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.3A8 8 0 1 1 21 12z"/><path d="M8.5 10h7M8.5 13.5h4.5"/></svg>';
+// The Conversations button's icon (David, 2026-12-01: change it): a clock turning back, "your earlier chats", in the
+// header's own 16 px, 1.7 line (the side-pane icons beside it). The speech bubble it replaced read as "comment".
+const ICON_LIST = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5"/><path d="M3.5 4v4.5H8"/><path d="M12 7.5V12l3 2"/></svg>';
 
 export function mountRedesignChat(container, options = {}) {
   const disposeParts = mountChatParts(container, options);
