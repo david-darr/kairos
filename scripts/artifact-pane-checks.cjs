@@ -18,6 +18,10 @@ module.exports = async function checkArtifactPanes({ js, win, waitFor, capture, 
   const defaultWidth = () => js("Math.round(document.querySelector('.has-pane').clientWidth * 0.6)");
   const split = async expected => {
     await delay(250);
+    // The column's opening slide is 280ms (--rd-dur-push, chatPaneLayout.js), longer than the delay above, and it starts a frame or
+    // more after the open on a busy page: the width is the settled one, so wait for that slide to end (2026-12-01, the intermittent
+    // "Chat column is about 1006px" in part 1 read the column a few pixels short of the end of its ease).
+    await waitFor("document.querySelector('#chat-main').getAnimations().every(a => a.playState !== 'running' && a.playState !== 'pending' && !a.pending)", 3000);
     if (expected === 'default') expected = await defaultWidth();
     assert.ok(Math.abs(await width() - expected) < 2, `Chat column is about ${expected}px`);
     assert.ok(await js("(() => { const a = document.querySelector('#chat-main').getBoundingClientRect(), b = document.querySelector('.artifact-panel').getBoundingClientRect(); return b.width > 0 && b.left >= a.right; })()"), 'The pane sits beside the chat');
