@@ -520,4 +520,4 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
   return shots;
 }
 
-module.exports = { serve, turn, run, state, stopBackend };
+module.exports = { serve, turn, run, state, stopBackend, call, addMake, addVersion };  // call, addMake, addVersion: also makes-stream-checks.cjs (unit C)

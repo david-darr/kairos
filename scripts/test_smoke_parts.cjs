@@ -23,6 +23,8 @@ const BEFORE_SPLIT = ['agents-appearance-checks.cjs', 'agents-birth-checks.cjs',
   'lifecycle-calendar-checks.cjs', 'makes-app-checks.cjs', 'mascot-checks.cjs', 'media-viewer-checks.cjs', 'mobile-forge-checks.cjs',
   'mobile-shell-checks.cjs', 'mobile-tabs-checks.cjs', 'model-setup-checks.cjs', 'patch-chat-forge-checks.cjs', 'settings-desk-checks.cjs',
   'settings-integrations-checks.cjs', 'settings-patch-checks.cjs', 'shell-speed-checks.cjs', 'slash-help-checks.cjs', 'vault-checks.cjs'];
+// Check modules added to the flag-less path since the split, each placed in one part.
+const ADDED_SINCE = ['makes-stream-checks.cjs'];  // Makes unit C (2026-11-30), part 2 beside the other Makes checks
 const botsChecks = fs.readdirSync(scripts).filter(file => /^bots-.+-checks\.cjs$/.test(file)).sort();
 
 // The modules a stretch of ui-smoke.cjs loads: require('./x.cjs'), and the two loaded at the top under a name.
@@ -45,7 +47,7 @@ const bodies = PARTS.map((_, i) => smoke.slice(starts[i], ends[i]));
 const loaded = bodies.map(loads);
 
 // Every module the one-process run loaded is loaded by exactly one part.
-for (const file of [...BEFORE_SPLIT, ...botsChecks]) {
+for (const file of [...BEFORE_SPLIT, ...ADDED_SINCE, ...botsChecks]) {
   const owners = PARTS.filter((_, i) => loaded[i].has(file)).map(p => p.part);
   assert.equal(owners.length, 1, `${file} is loaded by exactly one part (found: ${owners.join(', ') || 'none'})`);
 }
@@ -79,4 +81,4 @@ const staleMinutes = Number(runner.match(/> (\d+) \* 60000/)[1]);
 assert.ok(PARTS.every(p => staleMinutes > p.limit), `the stale-lock age (${staleMinutes} min) is longer than every part's limit`);
 assert.ok(/for \(const \{ part, name \} of PARTS\)/.test(runner) && runner.includes("'--part', String(part)"), 'the runner runs every part in order');
 
-console.log(`PASS: ${PARTS.length} ui-smoke parts; ${BEFORE_SPLIT.length} check modules and ${botsChecks.length} Bots checks each in exactly one part.`);
+console.log(`PASS: ${PARTS.length} ui-smoke parts; ${BEFORE_SPLIT.length + ADDED_SINCE.length} check modules and ${botsChecks.length} Bots checks each in exactly one part.`);

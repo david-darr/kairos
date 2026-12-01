@@ -11,6 +11,7 @@ import { mountArtifactReview } from './artifactReview.js';
 import { mountForeignReview } from './artifactForeignReview.js';
 import { reviewsChanged, reviewComposer } from './artifactReview.js';
 import { mountMake, MAKE_URL, MAKE_BADGES } from './makesViewer.js';
+import { installMakesDrafts } from './makesDraft.js';
 import { mobileOn } from './mobileShared.js';
 import { inlineMedia, fileCard, arrangeMedia, addSourceCards } from './mediaInline.js';
 import { mediaKind, isInlineMedia, contentURL } from './mediaItems.js';
@@ -204,16 +205,21 @@ const changedMakes = () => document.dispatchEvent(new CustomEvent('kairos:makes-
 const isDesign = tab => DESIGN_URL.test(tab.url);
 // A make: an app, document, diagram or code with stored versions (Makes unit B, 2026-11-29; makesViewer.js draws it).
 const isMake = tab => MAKE_URL.test(tab.url);
+// A draft: a make the model is still writing (Makes unit C, makesDraft.js). Shown, never saved or restored.
+const DRAFT_URL = /^draft:[\w.:-]{1,200}$/;
 
 // Saved state, version 2: the same shape as before plus `v` and `open` (was the pane showing when the app closed). Older saves have neither;
 // they are read as they were and the pane shows, as it always did.
 function savePane() {
   if (!restored || restoring) return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ v: 2, tabs: (viewer?.tabs || []).slice(0, MAX_MAKES).map(tab => ({
+    // A draft (a make still being written, makesDraft.js) is never saved: the pane comes back to what it showed before it.
+    const kept = (viewer?.tabs || []).filter(tab => !tab.draft);
+    const shown = viewer?.active?.draft ? viewer.active.draft.previous : viewer?.active;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ v: 2, tabs: kept.slice(0, MAX_MAKES).map(tab => ({
       sessionId: tab.sessionId, url: tab.url, name: tab.name,
       comments: tab.foreign.comments, note: tab.foreign.note, queued: tab.foreign.queued,
-    })), active: Math.max(0, viewer?.tabs.indexOf(viewer.active) ?? 0), maximized: !!viewer?.maximized, open: viewer ? viewer.wanted !== false : false }));
+    })), active: Math.max(0, kept.indexOf(shown)), maximized: !!viewer?.maximized, open: viewer ? viewer.wanted !== false : false }));
   } catch { /* Device storage is optional. */ }
 }
 
@@ -746,6 +752,58 @@ document.addEventListener('kairos:make-changed', event => {
   openArtifact(packet.sessionId, url, packet.title || 'Make', null, { quiet: true }).catch(() => {});
 });
 
+// Makes unit C: a make the model is still writing shows in the pane as a draft (makesDraft.js draws it). It opens like an
+// auto-opened make (no focus taken, the pane stacks as usual), remembers what the pane showed before, and goes back to it
+// when the draft is thrown away. When the tool has run, the stored make (or design) is shown instead and the draft goes.
+installMakesDrafts({
+  current: () => document.querySelector('.chat-layout') && !mobileOn() ? context.sessionId : null,
+  open(sessionId, key, name, badge) {
+    const host = document.querySelector('.chat-layout');
+    if (!host) return null;
+    const wasOpen = !!viewer?.layout;
+    const previous = viewer?.active || null;
+    // A design's draft stacks beside Browser and Computer, as the design it becomes does (attachViewer's `design`).
+    const design = badge === 'Design';
+    const current = viewer || createViewer(host, sessionId, null, { design });
+    if (current.tabs.length >= MAX_MAKES) { if (!wasOpen && viewer === current && current.layout) hideQuietly(current); return null; }
+    attachViewer(current, host, { design });
+    const tab = addTab(current, sessionId, `draft:${key}`, name);
+    tab.draft = { previous, wasOpen };
+    tab.ready = Promise.resolve();
+    tab.badge.textContent = badge;
+    tab.detail.textContent = 'Writing…';
+    activateTab(current, tab);
+    return tab;
+  },
+  async finish(tab, url, name) {
+    try { if (viewer?.tabs.includes(tab)) await openArtifact(tab.sessionId, url, name, null, { quiet: true }); }
+    catch { /* The stored make could not open: the draft still goes. */ }
+    closeDraft(tab, url);
+  },
+  close: tab => closeDraft(tab, null),
+  nameOf: url => viewer?.tabs.find(tab => tab.url === url)?.name || '',
+});
+function closeDraft(tab, url) {
+  const current = viewer;
+  if (!current || !current.tabs.includes(tab)) return;
+  const { previous, wasOpen } = tab.draft;
+  const shown = url && current.tabs.find(other => other.url === url && !other.draft);
+  if (current.active === tab) {
+    const back = shown || (previous && current.tabs.includes(previous) ? previous : null);
+    if (back) activateTab(current, back);
+  }
+  closeTab(current, tab);
+  // Opened only for the draft, and nothing came of it: the pane closes again, as it was.
+  if (!shown && !wasOpen && viewer === current && current.layout && !current.tabs.some(other => other.draft)) hideQuietly(current);
+}
+// Closed as the person left it, without sending focus anywhere (the composer keeps it).
+function hideQuietly(current) {
+  const opener = current.opener;
+  current.opener = null;
+  hideArtifact();
+  current.opener = opener;
+}
+
 function closeTab(current, tab) {
   const index = current.tabs.indexOf(tab);
   if (index < 0) return;
@@ -955,7 +1013,7 @@ function addTab(current, sessionId, url, name, saved = {}) {
     },
   }, saved);
   // Picking lines to comment on is for files; a make is changed by asking in the chat (or Try fixing).
-  tab.review = DESIGN_URL.test(url) || MAKE_URL.test(url) ? null : mountArtifactReview(tab);
+  tab.review = DESIGN_URL.test(url) || MAKE_URL.test(url) || DRAFT_URL.test(url) ? null : mountArtifactReview(tab);
   // The renderer says when its views (Preview/Code) or Copy change; the header follows.
   container.addEventListener('artifact-views', () => { if (current.active === tab) syncControls(current); });
   container.addEventListener('artifact-root', () => { if (current.active === tab) syncControls(current); });
