@@ -11,6 +11,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -18,6 +19,13 @@ FIXTURE = Path(__file__).resolve().parent / "fixtures" / "legacy-agents-v2"
 _DATA = tempfile.TemporaryDirectory(prefix="kairos-legacy-agents-", ignore_cleanup_errors=True)
 DATA = Path(_DATA.name) / "data"
 shutil.copytree(FIXTURE, DATA)
+# The fixture was written on 2026-10-31 and the Bots inbox shows a filed report for 30 days, so the copy is upgraded
+# as if the folder were written just now: the inbox items keep their order and spacing, moved up to the present.
+_inbox = json.loads((DATA / "agents" / "inbox.json").read_text(encoding="utf-8"))
+_shift = time.time() - 60 - max(i["created_at"] for i in _inbox)
+for _item in _inbox:
+    _item["created_at"] += _shift
+(DATA / "agents" / "inbox.json").write_text(json.dumps(_inbox, indent=2), encoding="utf-8")
 os.environ["JARVIS_DATA_DIR"] = str(DATA)
 os.environ["JARVIS_VAULT_DIR"] = str(Path(_DATA.name) / "vault")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
