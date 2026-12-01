@@ -82,11 +82,19 @@
 .kairos-redesign [data-view="tasks"] :is(.board-column, .automation-card, #tasks-list > .card, .triggers-card .set-group) { border-radius: var(--rd-radius-card); }
 
 /* Tool Store retains the existing phone row -> details sheet interaction. */
-.kairos-redesign [data-view="tool-store"] .tool-store-feature { position: relative; display: grid; gap: 6px; padding: 22px 110px 22px 22px; margin-top: 16px; border-radius: var(--rd-radius-card); background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
-.kairos-redesign [data-view="tool-store"] .tool-store-feature small { font-size: 11px; letter-spacing: var(--rd-label-tracking); text-transform: uppercase; }
-.kairos-redesign [data-view="tool-store"] .tool-store-feature h3 { margin: 0; font: italic 28px var(--rd-font-title); }
-.kairos-redesign [data-view="tool-store"] .tool-store-feature p { margin: 0; font-size: 14px; }
-.kairos-redesign [data-view="tool-store"] .tool-store-feature .btn { position: absolute; right: 20px; top: 50%; transform: translateY(-50%); background: var(--rd-primary-fg); color: var(--rd-primary-bg); }
+/* The Featured card is one of the tab's own cards (David, 2026-12-01: its ink block "doesn't fit in"): the cards' surface and
+   shadow, the gilded hairline the style guide keeps for featured surfaces, a faint gold wash from the corner, the label in the
+   accent and the tab's own button. Every colour is a theme token, so it follows each look. */
+.kairos-redesign [data-view="tool-store"] .tool-store-feature {
+  position: relative; display: grid; gap: 6px; padding: 22px 110px 22px 22px; margin-top: 16px; border-radius: var(--rd-radius-card);
+  border: 1px solid var(--rd-line-strong); box-shadow: var(--rd-shadow); color: var(--rd-ink);
+  background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--rd-gold) 12%, transparent), transparent 60%), var(--rd-surface);
+}
+.kairos-redesign [data-view="tool-store"] .tool-store-feature small { font-size: 11px; letter-spacing: var(--rd-label-tracking); text-transform: uppercase; color: var(--accent); }
+.kairos-redesign [data-view="tool-store"] .tool-store-feature h3 { margin: 0; font: italic 28px var(--rd-font-title); color: var(--rd-ink); }
+.kairos-redesign [data-view="tool-store"] .tool-store-feature p { margin: 0; font-size: 14px; color: var(--rd-ink-dim); }
+/* Start is the tab's own button, like View skill on the cards below it. */
+.kairos-redesign [data-view="tool-store"] .tool-store-feature .btn { position: absolute; right: 20px; top: 50%; transform: translateY(-50%); }
 .kairos-redesign [data-view="tool-store"] :is(.tool-store-grid, .tool-store-card) { border-radius: var(--rd-radius-card); }
 .kairos-redesign [data-view="tool-store"] .tool-store-view .view-header > div::before { display: none; }
 .kairos-redesign [data-view="tool-store"].ts-sheet { border-radius: 32px 32px 0 0; transition: transform var(--rd-dur-sheet) var(--rd-spring); }
