@@ -8,6 +8,7 @@ Run: .venv/Scripts/python.exe -X utf8 scripts/test_front_desk_watch_engine.py
 """
 import asyncio
 import json
+import re
 import time
 import unittest
 import uuid
@@ -110,8 +111,14 @@ class WatchOnTheEngine(RoutineCase):
         await self.tick(task_id=task["id"])
         self.assertEqual(FakeBrain.started, 1)
         prompt = FakeBrain.prompts[0]
-        self.assertLess(prompt.index("reply with JSON only"), prompt.index("UNTRUSTED"),
-                        "the sort instructions are the owner's, outside the fence")
+        # Since 2026-11-17 a background run opens with the bot's own fenced notebook (bot_turn_context), so the
+        # first fence in the prompt is not the mail's. The owner's sort instructions sit before the fence that
+        # holds the mail, and inside no fence at all.
+        instructions = prompt.index("reply with JSON only")
+        mail_fence = prompt.rindex("<<<UNTRUSTED-", 0, prompt.index('"id": "m1"'))
+        self.assertLess(instructions, mail_fence, "the sort instructions are the owner's, outside the fence")
+        for fence in re.finditer(r"<<<UNTRUSTED-(\w+)>>>.*?<<<END-UNTRUSTED-\1>>>", prompt, re.S):
+            self.assertFalse(fence.start() < instructions < fence.end(), "the sort instructions are in no fence")
         self.assertIn('"id": "m1"', prompt)
         self.assertNotIn(self.mail(1)["id"], prompt, "real mail ids stay out of the model's view")
         important = watch.read("brief")["important"]
