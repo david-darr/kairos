@@ -665,3 +665,32 @@
     background: var(--rd-surface-solid); -webkit-backdrop-filter: none; backdrop-filter: none;
   }
 }
+
+/* -- Messages dissolve under the header (David, 2026-12-01: "a faded blur that gets stronger as it goes up") ------------------
+   Two layers for the whole transcript, never one per message: the transcript's own mask fades it out toward the header, and
+   one blur layer hanging under the header (.chat-top-fade, views/chat.js) blurs what is left, more toward the top. Both use only
+   alpha, so they work over every look and backdrop, and they grow over the first 64 px scrolled (--chat-top-fade, 0 to 1), so a
+   chat read from its top keeps its first message whole. The layer takes no pointer, and the header stays above it, so every
+   header button keeps its whole target. The 12 px scroll bar is left out of the mask so the thumb never fades. Nothing here
+   animates; under reduced transparency the blur goes and the fade stays. */
+.kairos-redesign:is([data-view=chat], [data-view=home]) #chat-main > .chat-mobile-header { position: relative; z-index: 5; }
+.kairos-redesign .chat-top-fade {
+  position: absolute; left: 0; right: 12px; top: 100%; height: 64px; pointer-events: none;
+  opacity: var(--chat-top-fade, 0); visibility: hidden;
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  -webkit-mask-image: linear-gradient(to bottom, var(--rd-ink), transparent); mask-image: linear-gradient(to bottom, var(--rd-ink), transparent);
+}
+.kairos-redesign #chat-main.has-top-fade .chat-top-fade { visibility: visible; }
+/* The timeline rail (chat.css, right: 24px) is a control, not a message: the blur stops short of it so it stays sharp. */
+.kairos-redesign #chat-main:has(> .chat-timeline:not([hidden])) .chat-top-fade { right: 48px; }
+.kairos-redesign #chat-main.has-top-fade > #chat-messages {
+  --fade-top: color-mix(in srgb, var(--rd-ink) calc(100% - var(--chat-top-fade, 0) * 100%), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, var(--fade-top), var(--rd-ink) 64px), linear-gradient(var(--rd-ink), var(--rd-ink));
+  mask-image: linear-gradient(to bottom, var(--fade-top), var(--rd-ink) 64px), linear-gradient(var(--rd-ink), var(--rd-ink));
+  -webkit-mask-size: calc(100% - 12px) 100%, 12px 100%; mask-size: calc(100% - 12px) 100%, 12px 100%;
+  -webkit-mask-position: 0 0, 100% 0; mask-position: 0 0, 100% 0;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .kairos-redesign .chat-top-fade { display: none; }
+}

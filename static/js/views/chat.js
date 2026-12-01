@@ -1401,6 +1401,21 @@ export async function render(container, tabId, options = {}) {
   const jump = el('button', { type: 'button', class: 'chat-jump btn', text: '↓ Latest', hidden: true, onclick: () => messages.scrollTo({ top: messages.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' }) });
   main.append(jump);
   messages.addEventListener('scroll', () => { jump.hidden = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 160; });
+  // Messages dissolve under the header (David, 2026-12-01: no hard cut under the chat name): one blur layer under the
+  // header and one mask on the transcript, both in CSS (redesign-chat.css). They grow with the first 64 px scrolled, so a
+  // chat read from its top shows its first message whole; --chat-top-fade (0 to 1) is the only thing written, once a frame.
+  const topFade = el('div', { class: 'chat-top-fade', 'aria-hidden': 'true' });
+  mobileHeader.append(topFade);
+  let fadeFrame = 0, fadeShown = -1;
+  const syncTopFade = () => {
+    fadeFrame = 0;
+    const amount = Math.round(Math.min(1, Math.max(0, messages.scrollTop / 64)) * 20) / 20;
+    if (amount === fadeShown) return;
+    fadeShown = amount;
+    main.style.setProperty('--chat-top-fade', String(amount));
+    main.classList.toggle('has-top-fade', amount > 0);
+  };
+  messages.addEventListener('scroll', () => { if (!fadeFrame) fadeFrame = requestAnimationFrame(syncTopFade); }, { passive: true });
   sendBtn.setAttribute("aria-label", "Send message");
   const syncBeam = () => { composer.dataset.active = String(!document.hidden); };
   document.addEventListener("visibilitychange", syncBeam);
