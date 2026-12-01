@@ -42,9 +42,9 @@
 [data-app-mode="bots"] .bots-composer :is(.bots-composer-primary, .bots-composer-input, .bots-goal-chip):focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }
 [data-app-mode="bots"] .bots-composer-primary svg { color: var(--bots-app); }
 
-/* Form: Simple desktop pill. The clip, tools row and Stop button belong to Advanced. */
+/* Form: Simple desktop pill. The clip, tools row and Stop button belong to Advanced. (The Call button is on both desktop forms since
+   2026-11-30, beside Dictate; only the phone leaves it to the round button.) */
 [data-app-mode="bots"] .bots-composer[data-form="simple"] .bots-composer-clip,
-[data-app-mode="bots"] .bots-composer[data-form="simple"] .bots-composer-call,
 [data-app-mode="bots"] .bots-composer[data-form="phone"] .bots-composer-clip,
 [data-app-mode="bots"] .bots-composer[data-form="phone"] .bots-composer-call { display: none; }
 [data-app-mode="bots"] .bots-composer[data-form="simple"] .bots-composer-tools:not(:has(.bots-goal-chip:not([hidden]))) { display: none; }
@@ -55,7 +55,10 @@
 [data-app-mode="bots"] .bots-composer[data-form="advanced"] .bots-composer-row { flex-wrap: wrap; border-radius: 26px; padding: 8px 10px; background: var(--bots-card); box-shadow: var(--bots-composer-ring), var(--bots-shadow-float); }
 [data-app-mode="bots"] .bots-composer[data-form="advanced"] .bots-composer-input { flex: 1 0 100%; order: -1; padding: 6px 6px 4px; }
 [data-app-mode="bots"] .bots-composer[data-form="advanced"] .bots-composer-plus { display: none; }
-[data-app-mode="bots"] .bots-composer[data-form="advanced"] .bots-composer-primary { width: auto; min-width: 64px; height: 32px; padding: 0 14px; border-radius: var(--bots-radius-pill); margin-left: auto; }
+[data-app-mode="bots"] .bots-composer[data-form="advanced"] .bots-composer-primary { width: auto; min-width: 64px; height: 32px; padding: 0 14px; border-radius: var(--bots-radius-pill); }
+/* 2026-11-30: the voice buttons ride with Send, so the auto margin that pushed Send right now sits on the first of them. */
+[data-app-mode="bots"] .bots-composer[data-form="advanced"] .bots-composer-mic:not([hidden]),
+[data-app-mode="bots"] .bots-composer[data-form="advanced"] .bots-composer-mic[hidden] + .bots-composer-call { margin-left: auto; }
 [data-app-mode="bots"] .bots-composer[data-form="advanced"] .bots-composer-tools { display: flex; align-items: center; gap: 6px; padding: 0 4px; }
 [data-app-mode="bots"] .bots-composer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 [data-app-mode="bots"] .bots-goal-chip { min-height: 28px; padding: 0 12px; font: 500 var(--bots-text-hint-lg)/1 var(--bots-font-sans); color: var(--bots-ink-secondary); background: transparent; border: 1px solid var(--bots-control-line); border-radius: var(--bots-radius-pill); cursor: pointer; }
@@ -81,3 +84,40 @@
 [data-app-mode="bots"] .bots-composer-option.active, [data-app-mode="bots"] .bots-composer-option:hover { background: var(--bots-menu-active); }
 
 @media (prefers-reduced-motion: reduce) { [data-app-mode="bots"] .bots-composer-primary { transition: none; } }
+
+/* 2026-11-30 (David's ask): on a desktop, Dictate and Call (the live voice conversation, this app's Open Mic) are round glass buttons
+   directly left of the round button, in that order: Dictate, Call, Send. They are the size of the round button; the bot's colour stays on
+   it alone. Each shows its state without that colour: Dictate turns red while it records, Call turns green while a call is live. The phone
+   form is left exactly as it was. */
+[data-app-mode="bots"] .bots-composer:not([data-form="phone"]) .bots-composer-row :is(.bots-composer-mic:not([hidden]), .bots-composer-call .agent-call-open) {
+  --rd-press: .9; display: inline-grid; place-items: center; flex: none; box-sizing: border-box; gap: 0;
+  width: 32px; height: 32px; min-width: 32px; min-height: 32px; padding: 0;
+  color: var(--bots-ink-secondary); background: var(--bots-raised); border: 1px solid var(--bots-hairline); border-radius: 50%; cursor: pointer;
+  transition: background var(--rd-dur-spring-snappy) var(--rd-spring-snappy), color var(--rd-dur-spring-snappy) var(--rd-spring-snappy),
+    border-color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+}
+[data-app-mode="bots"] .bots-composer-call { display: inline-flex; flex: none; }
+[data-app-mode="bots"] .bots-composer:not([data-form="phone"]) .bots-composer-row :is(.bots-composer-mic:not([hidden]), .bots-composer-call .agent-call-open):hover:not(:disabled) { color: var(--bots-ink); background: var(--bots-raised-hover); }
+[data-app-mode="bots"] .bots-composer:not([data-form="phone"]) .bots-composer-row :is(.bots-composer-mic:not([hidden]), .bots-composer-call .agent-call-open):active:not(:disabled):not([aria-disabled="true"]) { transform: scale(var(--rd-press)); }
+[data-app-mode="bots"] .bots-composer:not([data-form="phone"]) .bots-composer-row :is(.bots-composer-mic:not([hidden]), .bots-composer-call .agent-call-open):focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }
+/* The Call button is its icon here; its word is the tooltip and the accessible name. */
+[data-app-mode="bots"] .bots-composer-call .agent-call-open .agent-call-open-label { display: none; }
+[data-app-mode="bots"] .bots-composer-call .agent-call-open .agent-call-open-icon { display: inline-grid; place-items: center; }
+/* While a call is live elsewhere this slot reads "Return to call", which is a word, so it stays a pill. */
+[data-app-mode="bots"] .bots-composer:not([data-form="phone"]) .bots-composer-row .bots-composer-call .agent-call-slot > .agent-call-open {
+  width: auto; padding: 0 12px; border-radius: var(--bots-radius-pill); font: 500 var(--bots-text-hint-lg)/1 var(--bots-font-sans); white-space: nowrap;
+}
+[data-app-mode="bots"] .bots-composer:not([data-form="phone"]) .bots-composer-row .bots-composer-mic.recording {
+  color: var(--bots-danger); border-color: color-mix(in srgb, var(--bots-danger) 55%, transparent); background: color-mix(in srgb, var(--bots-danger) 12%, transparent);
+}
+[data-app-mode="bots"] .bots-composer:not([data-form="phone"]) .bots-composer-row .bots-composer-call .agent-call-open.is-call-active {
+  color: var(--bots-success); border-color: color-mix(in srgb, var(--bots-success) 55%, transparent); background: color-mix(in srgb, var(--bots-success) 12%, transparent);
+}
+/* While a clip is being transcribed (botsChat.js): dimmed, and a press does nothing. */
+[data-app-mode="bots"] .bots-composer:not([data-form="phone"]) .bots-composer-row .bots-composer-mic.busy { opacity: .55; cursor: progress; }
+/* Reduced motion. These repeat the base rules' selectors above so they win on specificity (a shorter selector lost, and the press still
+   shrank the button): no press shrink, and only colour fades. */
+@media (prefers-reduced-motion: reduce) {
+  [data-app-mode="bots"] .bots-composer:not([data-form="phone"]) .bots-composer-row :is(.bots-composer-mic:not([hidden]), .bots-composer-call .agent-call-open) { --rd-press: 1; transition: color var(--rd-dur-fade) var(--rd-ease), background var(--rd-dur-fade) var(--rd-ease), border-color var(--rd-dur-fade) var(--rd-ease); }
+  [data-app-mode="bots"] .bots-composer:not([data-form="phone"]) .bots-composer-row :is(.bots-composer-mic:not([hidden]), .bots-composer-call .agent-call-open):active:not(:disabled):not([aria-disabled="true"]) { transform: none; }
+}

@@ -323,10 +323,11 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   await openChat(); await resetVoice();
   assert.equal(await js("document.querySelector('#chat-mic').hidden"), false, 'recording is supported here');
   if (await js("matchMedia('(min-width: 769px)').matches")) {
-    // Desktop redesign: no idle mic on the prompt; Dictate is in the + menu.
-    assert.equal(await js("getComputedStyle(document.querySelector('#chat-mic')).display"), 'none', 'the desktop prompt has no idle mic');
+    // 2026-11-30: Dictate is a round button beside Send on the desktop prompt (it was a row in the + menu that showed a button only while recording).
+    assert.notEqual(await js("getComputedStyle(document.querySelector('#chat-mic')).display"), 'none', 'the desktop prompt shows Dictate');
+    assert.ok(await js("(() => { const mic = document.querySelector('#chat-mic'), send = document.querySelector('#chat-send'); return mic.getClientRects().length > 0 && mic.getBoundingClientRect().right <= send.getBoundingClientRect().left; })()"), 'Dictate is left of Send');
     await js("document.body.click(); document.querySelector('#overflow-plus-btn').click()");
-    assert.ok(await js("(() => { const d = [...document.querySelectorAll('#overflow-menu .overflow-menu-item')].find(b => b.textContent.trim() === 'Dictate'); return !!d && !d.hidden && d.getClientRects().length > 0; })()"), 'Dictate is in the + menu');
+    assert.equal(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item')].some(b => b.textContent.trim() === 'Dictate')"), false, 'Dictate is not a second time in the + menu');
     await js("document.body.click()");
   }
   const livePostsBefore = livePosts().length;

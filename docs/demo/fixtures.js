@@ -1473,6 +1473,8 @@
     if (route === "/api/agent-calls/realtime-settings") return { endpoint_id: null, voice: null, bots: {} };
     // Read-aloud asks which engine Kairos Voice speaks with (botsSpeak.js); the demo has no Kokoro download.
     if (route === "/api/agent-calls/voices") return { url: "", protocol: "kokoro", models: [], voices: [], error: "Kokoro is not downloaded. The device voice is used instead." };
+    // 2026-11-30: opening a Bots call screen asks what the bot had pending for the call; the demo has none.
+    if (route.startsWith("/api/agent-calls/pending/")) return [];
     if (route === "/api/bot-voice/voices") return { voices: [], models: [] };
     // state.agentInboxGone: items a check filed done; the real server closes a filed report's source item.
     if (route === "/api/agents/inbox") { const open = agentInbox.filter(item => !(state.agentInboxGone || []).includes(item.id));

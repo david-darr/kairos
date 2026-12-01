@@ -712,6 +712,12 @@ app.whenReady().then(async () => {
       console.log('PASS: Settings desk (grouped list, every section, every control, both looks, two widths).');
       return;
     }
+    if (process.argv.includes('--composer-voice-only')) {  // Dictate and Open Mic beside Send, in every composer with voice (composer-voice-checks.cjs, 2026-11-30)
+      await require('./composer-voice-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes, demoState, base, errors });
+      if (process.env.COMPOSER_VOICE_SHOTS_ONLY !== '1') assert.deepEqual(errors, [], 'No composer voice renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['composer voice'], errors }, null, 2));
+      return;
+    }
     if (process.argv.includes('--a14-settings-only')) {  // A14 Settings panels save/revert/reset (settings-panels-checks.cjs); not in the default run.
       await require('./settings-panels-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, writes, base });
       assert.deepEqual(errors, [], 'a14 settings renderer errors');
@@ -2478,9 +2484,9 @@ app.whenReady().then(async () => {
     assert.ok(await js(popupLook.split(popupRadius).join(sharedRadius) + "(document.querySelector('#overflow-menu'))"), "+ menu: shared popup look, above the composer");
     assert.ok(await js("[...document.querySelectorAll('.chat-input-bar button')].filter(b => !b.closest('#overflow-menu')).every(b => !b.classList.contains('chat-computer-toggle') && b.id !== 'chat-compact' && !['Capture screen', 'Computer', 'Compact'].includes(b.title) && !['Capture screen', 'Computer', 'Compact'].includes(b.textContent.trim()) && b.getAttribute('aria-label') !== 'Capture from this device')"), "Capture screen, Computer and Compact are absent from the composer bar outside the + menu");
     assert.ok(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item')].some(b => b.textContent.trim() === 'Capture screen' && !b.hidden)"), "+ menu always contains Capture screen");
-    assert.deepEqual(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item:not(.rd-chat-dictation-action)')].map(b => b.textContent.trim())"), ['Attach files', 'Capture screen', 'Mention an agent', 'Use a skill', 'Vault note', 'Documents', 'Browse the web', 'Computer', 'Workspace', 'Integrations', 'Design mode', 'Compact', 'Dictate'], "+ menu keeps the canvas's grouped order (the phone-only Dictate action is excluded)");
+    assert.deepEqual(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item:not(.rd-chat-dictation-action)')].map(b => b.textContent.trim())"), ['Attach files', 'Capture screen', 'Mention an agent', 'Use a skill', 'Vault note', 'Documents', 'Browse the web', 'Computer', 'Workspace', 'Integrations', 'Design mode', 'Compact'], "+ menu keeps the canvas's grouped order (Dictate left it 2026-11-30: it is a round button beside Send; the phone-only Dictate action is excluded)");
     assert.deepEqual(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-heading')].map(n => n.textContent)"), ['Add', 'From your tabs', 'Let Kairos use'], "+ menu groups: Add, From your tabs, Let Kairos use");
-    assert.ok(await js("document.querySelector('#overflow-menu').contains(document.querySelector('#chat-openmic'))"), "Open Mic lives in the desktop + menu");
+    assert.ok(await js("!document.querySelector('#overflow-menu').contains(document.querySelector('#chat-openmic')) && document.querySelector('.chat-input-right').contains(document.querySelector('#chat-openmic'))"), "Open Mic is a round button beside Send on the desktop, no longer a row in the + menu (2026-11-30)");
     assert.ok(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item[hidden]')].every(b => getComputedStyle(b).display === 'none')"), "Hidden + menu items leave no gaps");
     await capture("desktop-plus-menu");
     await js("document.body.click()");
@@ -2704,7 +2710,8 @@ app.whenReady().then(async () => {
     assert.ok(await js("Math.abs(document.querySelector('.chat-header-model').getBoundingClientRect().height - document.querySelector('#chat-permission-pill').getBoundingClientRect().height) <= 2"), 'Model and permission pills are level');
     assert.ok(await js("(() => { const r = document.querySelector('#chat-send').getBoundingClientRect(); const radius = parseFloat(getComputedStyle(document.querySelector('#chat-send')).borderTopLeftRadius); return Math.abs(r.width - r.height) <= 1 && radius >= r.width / 2 - 0.5; })()"), 'Send is a round button (since 2026-11-17; it was a rounded square)');
     assert.equal(await js("document.querySelector('#chat-input').placeholder"), 'Ask, build, or describe a change…', 'The prompt text');
-    assert.equal(await js("getComputedStyle(document.querySelector('#chat-mic')).display"), 'none', 'No mic on the desktop prompt; Dictate is in the + menu');
+    assert.notEqual(await js("getComputedStyle(document.querySelector('#chat-mic')).display"), 'none', 'Dictate is a round button beside Send on the desktop prompt (2026-11-30; it was in the + menu)');
+    assert.ok(await js("document.querySelector('.chat-input-right').contains(document.querySelector('#chat-mic'))"), 'and it sits in the right-hand group of the prompt');
     assert.equal(await js("getComputedStyle(document.querySelector('#model-picker-label')).whiteSpace"), 'nowrap', 'Model label is one line');
     // Keyboard: ArrowDown opens with focus inside; Escape closes and returns focus.
     await js("document.querySelector('#model-picker-btn').focus(); document.querySelector('#model-picker-btn').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))");

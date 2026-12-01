@@ -30,9 +30,12 @@ export function escapeAction({ menuOpen = false, dictating = false, replying = f
 
 // -- Pure: the round button, the placeholder ------------------------------------------
 // Call when empty and idle, Send with content, Stop when empty and busy. With content while busy it queues.
-export function primarySlot({ content = false, busy = false, uploading = false, locked = false, canCall = false } = {}) {
+// 2026-11-30: on a desktop the Call has its own round button beside Send (callBeside), so an empty idle round button
+// is a resting Send rather than a second Call; the phone keeps one round button that does both.
+export function primarySlot({ content = false, busy = false, uploading = false, locked = false, canCall = false, callBeside = false } = {}) {
   if (content) return { kind: busy ? 'queue' : 'send', label: busy ? 'Queue' : 'Send', disabled: locked || uploading };
   if (busy) return { kind: 'stop', label: 'Stop', disabled: false };
+  if (callBeside) return { kind: 'send', label: 'Send', disabled: true };
   return { kind: 'call', label: 'Call', disabled: locked || !canCall };
 }
 export function placeholderFor({ name, locked = false, lockedReason = '', uploading = false, replying = false, goal = false, busy = false } = {}) {
@@ -130,7 +133,7 @@ export function createSendController({ draft, flushSettings, request, getLeaf, o
 export function mountBotsComposer(host, o) {
   const { draft, name } = o;
   const now = o.now || (() => Date.now());
-  let busy = false, locked = false, lockedReason = '', disposed = false, lastEnter = 0, dictating = false, queue = { items: [], paused: false };
+  let busy = false, locked = false, lockedReason = '', disposed = false, lastEnter = 0, dictating = false, transcribing = false, queue = { items: [], paused: false };
   let menu = null, menuItems = [], menuAt = 0, sending = false;
   const phoneMedia = typeof matchMedia === 'function' ? matchMedia('(max-width: 768px)') : { matches: false, addEventListener() {}, removeEventListener() {} };
   const form = () => o.form?.() || (phoneMedia.matches ? 'phone' : 'simple');
@@ -148,7 +151,7 @@ export function mountBotsComposer(host, o) {
   const goalChip = h('button', { type: 'button', class: 'bots-goal-chip', 'aria-pressed': 'false', text: 'Work until done', onclick: () => toggleGoal() });
   const access = h('span', { class: 'bots-pill bots-composer-access', text: 'Full access', title: 'Bots run with full access for now' });
   const modelLabel = h('span', { class: 'bots-pill bots-composer-model', hidden: true });
-  const mic = h('button', { type: 'button', class: 'bots-icon-btn bots-composer-mic', 'aria-label': 'Dictate a message', title: 'Dictate', hidden: !o.onDictate, onclick: () => Promise.resolve(o.onDictate?.(state => { dictating = !!state; })).catch(showError) }, [icon('mic', { size: 18 })]);
+  const mic = h('button', { type: 'button', class: 'bots-icon-btn bots-composer-mic', 'aria-label': 'Dictate a message', title: 'Dictate', hidden: !o.onDictate, onclick: () => Promise.resolve(o.onDictate?.((state, busy = false) => { dictating = !!state; transcribing = !!busy; paintMic(); })).catch(showError) }, [icon('mic', { size: 18 })]);
   const callSlot = h('span', { class: 'bots-composer-call' });
   const stopButton = h('button', { type: 'button', class: 'bots-btn bots-composer-stop', text: 'Stop', hidden: true, onclick: () => stop() }, []);
   const primary = h('button', { type: 'button', class: 'bots-composer-primary' });
@@ -158,6 +161,16 @@ export function mountBotsComposer(host, o) {
   const root = h('div', { class: 'bots-composer', 'data-form': form() }, [outbox, context, queueStrip, staged, error, hint, listbox, tools, row, picker]);
   host.append(root);
 
+  // 2026-11-30: Dictate shows when it is recording (a red round button, pressed) and says what a press does next.
+  const paintMic = () => {
+    mic.classList.toggle('recording', dictating); mic.classList.toggle('busy', transcribing);
+    mic.setAttribute('aria-pressed', String(dictating)); if (transcribing) mic.setAttribute('aria-busy', 'true'); else mic.removeAttribute('aria-busy');
+    // While the clip is being transcribed the button stays focusable (aria-disabled, not disabled) and a press does nothing.
+    if (transcribing) mic.setAttribute('aria-disabled', 'true'); else mic.removeAttribute('aria-disabled');
+    const label = transcribing ? 'Transcribing' : dictating ? 'Stop dictation' : 'Dictate a message'; mic.setAttribute('aria-label', label);
+    mic.title = transcribing ? 'Transcribing…' : dictating ? 'Stop dictation' : 'Dictate';
+  };
+  paintMic();
   const toggleGoal = () => { draft.update({ mode: draft.read().mode === 'goal' ? 'chat' : 'goal' }); paint(); };
   const showError = problem => { error.textContent = problem?.message || String(problem); error.hidden = false; };
   const say = text => (o.onNotice ? o.onNotice(text) : showError(new Error(text)));
@@ -224,7 +237,7 @@ export function mountBotsComposer(host, o) {
     if (disposed) return;
     const d = draft.read(), content = hasContent();
     root.dataset.form = form();
-    const slot = primarySlot({ content, busy, uploading: uploading(), locked, canCall: !!o.openCall });
+    const slot = primarySlot({ content, busy, uploading: uploading(), locked, canCall: !!o.openCall, callBeside: form() !== 'phone' && !!o.openCall });
     primary.dataset.kind = slot.kind; primary.disabled = slot.disabled; primary.setAttribute('aria-label', slot.label); primary.title = slot.label;
     primary.replaceChildren(...(form() === 'advanced' ? [h('span', { text: slot.label })] : [slot.kind === 'stop' ? icon('square', { size: 14 }) : slot.kind === 'call' ? icon('mic', { size: 16 }) : icon(slot.kind === 'queue' ? 'clock' : 'send', { size: 16 })]));
     stopButton.hidden = !(busy && form() === 'advanced') ; stopButton.disabled = false;
@@ -277,7 +290,7 @@ export function mountBotsComposer(host, o) {
       const action = escapeAction({ menuOpen: !!menu, dictating, replying: !!draft.read().reply_to_id });
       if (!action) { if (o.onEscape?.()) event.preventDefault(); return; }
       event.preventDefault();
-      if (action === 'menu') closeMenu(); else if (action === 'dictation') o.onEscape?.(); else { draft.update({ reply_to_id: null }); paint(); }
+      if (action === 'menu') closeMenu(); else if (action === 'dictation') { o.onEscape?.(); dictating = false; transcribing = false; paintMic(); } else { draft.update({ reply_to_id: null }); paint(); }
       return;
     }
     if (event.key === 'ArrowUp' && !input.value && !event.shiftKey && !event.altKey && !event.metaKey) { event.preventDefault(); o.onEditLast?.(); return; }

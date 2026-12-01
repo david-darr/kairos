@@ -91,7 +91,7 @@ export function render(container, tabId, options = {}) {
   }, 'ms-forge-add');
   phoneAdd.innerHTML = PLUS_ICON; phoneAdd.setAttribute('aria-label', 'Session context'); pickers.prepend(phoneAdd);
   const gatePhone = () => { phoneAdd.hidden = !mobileOn(); }; gatePhone(); phone.addEventListener('change', gatePhone); document.addEventListener('kairos:appearance', gatePhone);
-  const disposeDictation = mountMobileDictation(composer, message, inputRight);
+  const disposeDictation = mountMobileDictation(composer, message, inputRight, send);
   const disposeComposer = mountMobileComposer({ composer, input: message, context: () => projects.find(item => item.id === projectSelect?.value)?.name || 'Choose a project', busy: () => starting, recording: () => composer.classList.contains('ms-dictating') });
   const drawWorking = () => {
     if (disposed) return;

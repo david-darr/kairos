@@ -71,7 +71,10 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     assert.ok((await text('.bots-citation')).includes('Ready when'), 'citations show as badges');
     assert.equal(await count('.bots-log pre'), 1, 'the fenced block stays one piece');
     assert.equal(await js(`document.querySelector('.bots-composer').dataset.form`), 'simple', 'Simple is the default form');
-    assert.equal(await js(`document.querySelector(${q(PRIMARY)}).dataset.kind`), 'call', 'the round button calls when empty and idle');
+    // 2026-11-30: the desktop Call has its own button beside Dictate, so the empty idle round button rests as a disabled Send.
+    assert.equal(await js(`document.querySelector(${q(PRIMARY)}).dataset.kind`), 'send', 'the round button rests as Send when empty and idle');
+    assert.equal(await js(`document.querySelector(${q(PRIMARY)}).disabled`), true, 'and is disabled until there is something to send');
+    assert.ok(await js("document.querySelector('.bots-composer-call .agent-call-open')?.getClientRects().length > 0"), 'the Call button sits beside Dictate on a desktop');
     await fill(INPUT, 'typing');
     assert.equal(await js(`document.querySelector(${q(PRIMARY)}).dataset.kind`), 'send', 'and sends with content');
     await fill(INPUT, '');
@@ -119,7 +122,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     assert.equal(await js(`document.querySelector(${q(PRIMARY)}).dataset.kind`), 'stop', 'the round button stops while the bot works');
     reply(sid, ' with a conclusion.');
     await waitFor("!document.querySelector('.bots-live') && [...document.querySelectorAll('.bots-msg.bot')].some(n => n.textContent.includes('A partial finding with a conclusion.'))");
-    assert.equal(await js(`document.querySelector(${q(PRIMARY)}).dataset.kind`), 'call', 'idle again');
+    assert.equal(await js(`document.querySelector(${q(PRIMARY)}).dataset.kind`), 'send', 'idle again (a resting Send, as above)');
 
     // -- A refused send frees the text; a lost response retries with the same send ID -------------------
     store().root().failNext = { mode: 'before', status: 503 };

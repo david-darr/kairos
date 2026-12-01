@@ -505,6 +505,8 @@ export function agentCall(agent, controller) {
   // Phone (Kairos Mobile v2): the call button is a round phone icon; the word stays for a desktop.
   const openIcon = el('span', { class: 'agent-call-open-icon', 'aria-hidden': 'true' });
   openIcon.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1z"/></svg>';
+  // A caller that draws its own Call icon (the Bots composer's waveform, 2026-11-30) hands it in; everyone else keeps the phone.
+  if (controller.openIcon) openIcon.replaceChildren(controller.openIcon());
   button.replaceChildren(openIcon, el('span', { class: 'agent-call-open-label', text: 'Call' }));
   const speakerOptions = {
     onContext: routeContext,   // the Kairos Voice plays on the chosen audio output (callOutput.js)

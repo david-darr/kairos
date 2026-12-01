@@ -135,7 +135,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, overflow }
     await js("document.getElementById('chat-messages').click(); document.getElementById('overflow-plus-btn').click()");
     // Phones keep Mode in More; the desktop prompt shows it as the permission pill (desktop redesign).
     if (width <= 768) assert.equal(await js("document.getElementById('chat-permission-mode').getClientRects().length > 0"), true, 'Permission mode stays visible in More');
-    else assert.equal(await js("document.getElementById('chat-permission-pill').getClientRects().length > 0 && document.getElementById('overflow-menu').contains(document.getElementById('chat-openmic'))"), true, 'Desktop shows the permission pill, with Open Mic in the + menu');
+    else assert.equal(await js("document.getElementById('chat-permission-pill').getClientRects().length > 0 && !document.getElementById('overflow-menu').contains(document.getElementById('chat-openmic')) && document.querySelector('.chat-input-right').contains(document.getElementById('chat-openmic'))"), true, 'Desktop shows the permission pill, with Open Mic beside Send (not in the + menu, 2026-11-30)');
     // 2026-11-10: was `height <= 320`, set when the phone menu had six rows. Version 2.2.1 (d05ad085, 5a0741d9)
     // made Mode and Dictate rows of their own, so the phone menu has seven rows (341 px). Compact now means what
     // the cap stood for: narrow, at most two thirds of the screen, every visible row one line of text, all on screen.
