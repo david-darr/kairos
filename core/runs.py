@@ -60,6 +60,9 @@ class EventKind(StrEnum):
     TEXT = "visible_text"
     TOOL_STARTED = "action_started"
     TOOL_FINISHED = "action_finished"
+    # A piece of a tool call's arguments while the model is still writing them (Makes unit C, 2026-11-30): only
+    # from a provider that streams them, only for the calls core/make_drafts.py drafts. Shown live, never kept.
+    TOOL_INPUT = "action_input"
     USAGE = "usage"
     # An account-level allowance reading (Claude's rate-limit message), not
     # this run's own spend.
@@ -111,6 +114,12 @@ def tool_started(call_id: str, name: str, arguments, quality: Optional[str] = No
     if quality:
         data["quality"] = quality
     return RunEvent(EventKind.TOOL_STARTED, data)
+
+
+def tool_input(call_id: str, name: str, fragment: str) -> RunEvent:
+    """A piece of a call's raw JSON arguments as the provider streamed it ("" when the call starts). Not clipped: the
+    only reader (core/make_drafts.py via services/chat_live.py) decodes it as it goes and keeps none of it."""
+    return RunEvent(EventKind.TOOL_INPUT, {"id": call_id, "name": name, "fragment": fragment or ""})
 
 
 def tool_finished(call_id: str, ok: bool, output) -> RunEvent:

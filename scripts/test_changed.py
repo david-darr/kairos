@@ -74,7 +74,7 @@ UNIT_WORDS = {"g1": "kip appearance home mascot", "g2": "chat composer attachmen
               "a13-detail": "toolstore tool store", "a14-settings": "settings", "interface": "interface composer drawers",
               "interface-details": "interface", "mobile-chrome": "mobile", "desktop-layout": "notes vault tasks",
               "media-viewer": "chat media viewer images video audio attachments artifact",
-              "makes": "makes pane design designs files artifact chat apps react sucrase chart runtime gallery library remix duplicate trash restore storage export",
+              "makes": "makes pane design designs files artifact chat apps react sucrase chart runtime gallery library remix duplicate trash restore storage export draft drafts stream streaming",
               "settings-desk": "settings desk sections connections integrations account",
               "composer-voice": "composer voice dictate dictation open mic send forge bots chat mobiledictation",
               "text-controls": "chat composer permission permissions model picker approval text controls"}

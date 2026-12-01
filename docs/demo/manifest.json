@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "50f61d3025817831df06b9668ba63982e594cbfc5fe8657b10de9d4c51453dac",
+  "app.js": "46d8e1728c7e60c3f6409c799f840b635b7a5e849b813f8cdeb9b179325f8611",
   "fixtures.js": "3b996ca6e50e8bdf536b082f9e4611cdb9e506cc4f2cfb0b7e437be2822b2607",
   "index.html": "8d885210a511178325dfd20a96f501bac9398ac709965d5e512bca93a136c8a7",
   "shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
@@ -1478,7 +1478,7 @@
   "static/js/chatActivity.js": "66e23ed46b92c813095ca61411fa8139870a173a23c0e1ac04f72f8bbafe9925",
   "static/js/chatBackdrop.js": "e7f8c10dc82c4c98ebb44cde2aa513392c46dc36f72e9687ead2cb14d6373e3d",
   "static/js/chatComputerPane.js": "870a6b6167fc38c79b4c9f31bf61db6e526c21274f3efc775aaf7cae427f86b9",
-  "static/js/chatContent.js": "0668836d315c00c41beae5135066483623d11f4ef65a32090c506be812a76cd5",
+  "static/js/chatContent.js": "04eeeb1f6aebdcad417319eee4a2f2130e529ccf40c4a81ce9a06244328e2e5d",
   "static/js/chatFilesPane.js": "3add648f52a66edc9cdf09e8f920e621c69dc348b608949eca9bef00db75dc1e",
   "static/js/chatFind.js": "88e6b8ef667e9f5a967b5ec17b736f14240f46aef926910e3d0be96ac8b8c5c7",
   "static/js/chatHistoryPopout.js": "52ffb113f6df135337de0a5c8597f50a430fc501f0e713edb4b266b72650ea38",
@@ -1488,7 +1488,7 @@
   "static/js/chatPaneToolbar.js": "f82c12fbacea592f4fce63a1bf164365001a6a0274a85e0b0278db72af2e13cd",
   "static/js/chatReferences.js": "b2fc8c1cde6842d0086d428f531ce85fe34d527960e70e3a26d56b383d0e9e49",
   "static/js/chatScrollAnchor.js": "11cba2f191c6c8595159d312509d8e5224a2e90c4250c2f16e689dad6e6fa27e",
-  "static/js/chatStream.js": "2476e31923bc61d5636fd44acb0af46150548f918a06fe5639d8ab63d42eed9e",
+  "static/js/chatStream.js": "51155cb5fa5ba9a059e2e69d0c37c1846a9763d832ce538880226316e790b2e3",
   "static/js/chatTimeline.js": "05f73b26650646f030da25707f42234ec7213a53c1468dc55625345d8a1d3961",
   "static/js/chatWindowRoute.js": "7984ba67458719aae55bc7b9fdb609f1693ce99be733a2567b37de01ac3d0edf",
   "static/js/cliPair.js": "2baede5f091f64a1f73f10a18046ac67c4df777db5d21da3965a0e3f861cb832",
@@ -1534,6 +1534,7 @@
   "static/js/leaveGuard.js": "eeaaa71c5e6dacf4f4ebda2a29823db6450b7e4aae9f2853f10b4f666d236a1f",
   "static/js/libraryShare.js": "8bfcf990b1df57bd50acfe90d0ff693bcf820f291ac7f05ef3ff1c2e4f556072",
   "static/js/makesBridge.js": "2fc00423b70463efc8a211a4052b3b4d05fb70c7432c8dcfb3c4080b9addaeaf",
+  "static/js/makesDraft.js": "2f4f0b85df1f856ff98a095a8b2549ab232cc35faea47050f2b3a407a35b89b0",
   "static/js/makesGallery.js": "f40aed72571b2aff7ef33c6efb252c2e79415c54d91f6b36a7f8ddd17e35f959",
   "static/js/makesPane.js": "91fa3eb0bec0d79be6c1d2a7caf2bd802bb4ced959b3d061ace51e6f01c49150",
   "static/js/makesViewer.js": "e5b43707fafd56fb31b2ffc49787cfb74f9c75b18d6eab93fba0c9b290b8465b",

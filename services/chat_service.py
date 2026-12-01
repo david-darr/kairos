@@ -1016,6 +1016,8 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
     # whose viewers include the desktop notch's step list. The plain
     # /api/chat/stream protocol keeps its text-only bytes.
     steps = LIVE_STEPS.get() or bool((session_manager.get_session(session_id) or {}).get("forge"))
+    live_drafts = LIVE_STEPS.get()
+    drafted: set = set()
     tool_summaries = {}
     try:
         while True:
@@ -1054,6 +1056,21 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
                     }}
                     if not started:
                         tool_summaries.pop(call_id, None)
+                # Makes unit C: the pieces of a make the model is writing, and when that call starts and finishes,
+                # for the live feed's make_draft packets (services/chat_live.py, core/make_drafts.py). Only a turn
+                # chat_live runs reads them; any other reader of this stream never sees the key.
+                if live_drafts:
+                    call_id = item.data.get("id")
+                    if item.kind is runs.EventKind.TOOL_INPUT and call_id:
+                        drafted.add(call_id)
+                        yield {"tool_input": {"id": call_id, "name": item.data.get("name") or "",
+                                              "fragment": item.data.get("fragment") or ""}}
+                    elif call_id in drafted and item.kind in (runs.EventKind.TOOL_STARTED, runs.EventKind.TOOL_FINISHED):
+                        started = item.kind is runs.EventKind.TOOL_STARTED
+                        if not started:
+                            drafted.discard(call_id)
+                        yield {"tool_input": {"id": call_id, "phase": "started" if started else "finished",
+                                              "ok": bool(item.data.get("ok")), "output": item.data.get("output") or ""}}
                 next_chunk = asyncio.ensure_future(anext(replies))
     finally:
         next_ask.cancel()

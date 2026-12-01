@@ -10,6 +10,9 @@ app's own:
     POST /__test/makes/{id}/delete     a make removed outright (the checks' own scratch makes)
     POST /__test/reset                 every make and the trash removed (Makes unit D's gallery checks start clean)
     GET  /__test/sessions/{id}         a chat this server made (a remix's), with its messages
+    POST /__test/drafts                {name, arguments, pieces, output, stop?}      -> the make_draft packets the REAL
+                                       encoder (core/make_drafts.py) makes of those arguments written in that many pieces
+                                       (Makes unit C: scripts/makes-stream-checks.cjs broadcasts them in order)
 
 and the fake UI's chats (s1, s2, ...) are taken as the signed-in person's: they live only in demo/fixtures.js, so
 services.chat_live.require_session is replaced for them in this process, and session_manager.get_session names them
@@ -41,7 +44,7 @@ os.environ["JARVIS_DESKTOP_SECRET"] = DESKTOP_SECRET   # read (and taken out) by
 import uvicorn  # noqa: E402
 from fastapi import Body, FastAPI  # noqa: E402
 
-from core import chat_makes  # noqa: E402
+from core import chat_makes, make_drafts  # noqa: E402
 from core.auth import SINGLE_USER  # noqa: E402
 from core.middleware import SecurityHeadersMiddleware  # noqa: E402
 from core.session_manager import session_manager  # noqa: E402
@@ -107,6 +110,30 @@ def _reset():
 @app.get("/__test/sessions/{session_id}")
 def _session(session_id: str):
     return _real_get_session(session_id) or {}
+
+
+@app.post("/__test/drafts")
+def _drafts(body: dict = Body(...)):
+    """The packets for one call: start, one text packet per piece (the clock moves past the throttle each time), then
+    written and done; or, with stop, cut off after `stop` pieces and dropped, as a stopped turn ends."""
+    clock = [0.0]
+
+    def tick():
+        clock[0] += 1.0
+        return clock[0]
+    drafts = make_drafts.Drafts(tick)
+    name, raw = body["name"], json.dumps(body["arguments"])
+    count = max(1, int(body.get("pieces") or 20))
+    size = -(-len(raw) // count)
+    parts = [raw[i:i + size] for i in range(0, len(raw), size)]
+    packets = drafts.feed(body.get("call_id") or "call-1", name, "")
+    stop = body.get("stop")
+    for index, part in enumerate(parts):
+        if stop is not None and index >= stop:
+            return packets + drafts.drop_all()
+        packets += drafts.feed(body.get("call_id") or "call-1", name, part)
+    packets += drafts.written(body.get("call_id") or "call-1")
+    return packets + drafts.finished(body.get("call_id") or "call-1", True, body.get("output") or "")
 
 
 def main():

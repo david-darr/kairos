@@ -349,6 +349,17 @@ def _same_target(previous: dict, mcp_type: str, url, command, args) -> bool:
 CHANGED_MESSAGE = "Enter the token again: the server's address changed."
 
 
+# Server names Kairos uses for its own MCP servers (core/hive_mind_server.py, the Bots proxy in
+# core/bot_tool_catalog.py). A person's server under one of them would pass for Kairos's own tools, for instance in
+# the live drafts of core/make_drafts.py (Makes unit C review L2), so none may take them, in any spelling Claude
+# Code would turn into the same mcp__<name>__ prefix.
+RESERVED_SERVER_NAMES = ("hive_mind", "kairos_apps")
+
+
+def reserved_server_name(name) -> bool:
+    return re.sub(r"[^a-zA-Z0-9_-]", "_", str(name or "")).lower() in RESERVED_SERVER_NAMES
+
+
 def create_mcp_server(name: str, mcp_type: str, command: Optional[str] = None,
                        args: Optional[list[str]] = None, url: Optional[str] = None,
                        api_key: Optional[str] = None, auth: Optional[str] = None, *, replace_id=None, keep_api_key: bool = False) -> dict:
@@ -356,6 +367,8 @@ def create_mcp_server(name: str, mcp_type: str, command: Optional[str] = None,
     (core/mcp_oauth.py); the catalog's sign-in servers are added that way."""
     if mcp_type not in MCP_TYPES:
         raise ValueError("mcp_type must be 'stdio' or 'http'")
+    if reserved_server_name(name):
+        raise ValueError("That name is Kairos's own. Choose another name for this server.")
     if mcp_type == "stdio":
         accounts.require_machine_access("A local MCP command")
     if mcp_type == "stdio" and not command:
@@ -438,6 +451,8 @@ def save_mcp_config(fields: dict, replace_id: Optional[str] = None) -> dict:
         raise ValueError(f"Kairos keeps up to {MAX_MCP_SERVERS} MCP servers. Remove one first.")
     if previous and fields["name"] != previous["name"]:
         raise ValueError("a server's name cannot change once it is added")
+    if not previous and reserved_server_name(fields.get("name")):
+        raise ValueError("That name is Kairos's own. Choose another name for this server.")
     if any(i.get("kind") == "mcp_server" and i["name"] == fields["name"] and i["id"] != replace_id for i in data.values()):
         raise ValueError("another MCP server already uses that name")
     old = previous or {}
