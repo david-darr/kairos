@@ -1,22 +1,17 @@
 // Designs in Library (vault: Design Canvas (Build Spec); David 2026-10-22
-// moved them out of their own tab): Library > Designs lists every design as a
-// card (renderDesignList), and a design opens full page inside Library
-// (openDesignPage) on the canvas, with its own composer and the model picker
-// for its linked chat. The old Design tab and #/design/<id> links redirect to
-// Library > Designs (app.js).
+// moved them out of their own tab): Library > Makes lists every design as a
+// card among the chats' other makes (makesGallery.js, Makes unit D), and a
+// design opens full page inside Library (openDesignPage) on the canvas, with
+// its own composer and the model picker for its linked chat. The old Design tab
+// and #/design/<id> links redirect to Library > Makes on its Designs filter (app.js).
 import { api, el, toast, openPanelDialog } from '../api.js';
-import { workspaceConfirm as confirmDialog, workspaceEmpty as emptyState } from '../workspaceParts.js';
+import { workspaceConfirm as confirmDialog } from '../workspaceParts.js';
 import { mountSharedDesignCanvas as mountDesignCanvas } from '../sharedDesignCanvas.js';
 import { mountDesignComposer } from '../designComposer.js';
 import { mountDesignModelPicker } from '../designModelPicker.js';
 import { mobileOn } from '../mobileShared.js';
 
 const go = (tab, options = {}) => document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab, ...options } }));
-const ago = t => {
-  if (!t) return '';
-  const s = Date.now() / 1000 - t;
-  return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : new Date(t * 1000).toLocaleDateString();
-};
 let cleanup = () => {};
 
 // Library calls these (views/library.js): one design open at a time.
@@ -35,12 +30,7 @@ export function openDesignPage(container, designId, options = {}) { cleanup(); r
 export async function render(container, tabId, options = {}) {
   cleanup();
   if (options.designId) return openDesign(container, options.designId, options);
-  const head = el('div', { class: 'view-header' }, [el('div', {}, [el('h2', { text: 'Design' }),
-    el('div', { class: 'sub', text: 'Screens, pages and slides on a canvas, made and changed with any model.' })])]);
-  container.replaceChildren(head);
-  const host = el('div', { class: 'design-home' });
-  container.append(host);
-  await renderDesignList(host);
+  go('library', { section: 'designs' });   // the list of designs is Library > Makes (makesGallery.js)
   return () => cleanup();
 }
 
@@ -50,52 +40,12 @@ export async function startDesignChat(designId = null, title = 'Design') {
   return result.session_id;
 }
 
-async function newDesign(button) {
+export async function newDesign(button) {
   button.disabled = true;
   try {
     const design = await api('/api/designs', { method: 'POST', body: JSON.stringify({ title: 'Untitled design', frame: 'phone' }) });
     go('library', { section: 'designs', designId: design.id });
   } catch { button.disabled = false; }
-}
-
-// The list of designs, in the Design tab and in Library > Designs.
-export async function renderDesignList(host) {
-  const create = el('button', { type: 'button', class: 'btn primary', text: 'New design', onclick: event => newDesign(event.currentTarget) });
-  const withAi = el('button', { type: 'button', class: 'btn', text: 'Design with a model', title: 'A chat in Design mode: describe what you want and the model builds the boards',
-    onclick: () => startDesignChat().catch(() => {}) });
-  const grid = el('div', { class: 'design-grid rd-stagger', role: 'list', 'aria-label': 'Designs' });
-  host.replaceChildren(el('div', { class: 'design-home-actions' }, [create, withAi]), grid);
-  let designs = [], status = { available: false };
-  try { [designs, status] = await Promise.all([api('/api/designs'), api('/api/designs/render-status').catch(() => ({ available: false }))]); }
-  catch { grid.replaceChildren(el('p', { class: 'meta', role: 'status', text: 'Designs could not load. Open the tab again to retry.' })); return; }
-  if (!designs.length) {
-    grid.replaceChildren(emptyState({ title: 'No designs yet', hint: 'Start a blank design, or ask a model in a Design chat to build one.',
-      actionLabel: 'New design', onAction: () => newDesign(create) }));
-    return;
-  }
-  const cards = designs.map(design => {
-    const preview = el('div', { class: 'design-card-preview', 'aria-hidden': 'true' });
-    if (status.available && design.first_board) {
-      const img = el('img', { alt: '', loading: 'lazy', src: `/api/designs/${design.id}/boards/${design.first_board}/thumb?k=${design.version}` });
-      img.addEventListener('error', () => img.replaceWith(el('span', { class: 'design-card-boards', text: (design.board_titles || []).join(' · ') })));
-      preview.append(img);
-    } else preview.append(el('span', { class: 'design-card-boards', text: (design.board_titles || []).join(' · ') }));
-    return el('button', { type: 'button', class: 'design-card', role: 'listitem', 'aria-label': `Open ${design.title}`, onclick: () => go('library', { section: 'designs', designId: design.id }) }, [
-      preview,
-      el('span', { class: 'design-card-copy' }, [el('strong', { text: design.title }),
-        el('span', { class: 'meta', text: `${design.boards} board${design.boards === 1 ? '' : 's'} · edited ${ago(design.updated)}` }),
-        design.chat_title ? el('span', { class: 'meta', text: `From ${design.chat_title}` }) : el('span')]),
-    ]);
-  });
-  grid.replaceChildren(...cards);
-  const search = el('input', { type: 'search', class: 'design-search', placeholder: 'Search designs', 'aria-label': 'Search designs' });
-  search.addEventListener('input', () => {
-    const query = search.value.trim().toLocaleLowerCase();
-    const matches = cards.filter((card, i) => `${designs[i].title} ${(designs[i].board_titles || []).join(' ')}`.toLocaleLowerCase().includes(query));
-    grid.replaceChildren(...(matches.length ? matches : [emptyState({ title: 'No designs match', hint: 'Try a different title or board name.',
-      actionLabel: 'Clear search', onAction: () => { search.value = ''; search.dispatchEvent(new Event('input')); search.focus(); } })]));
-  });
-  host.querySelector('.design-home-actions').prepend(search);
 }
 
 async function openDesign(container, designId, options) {

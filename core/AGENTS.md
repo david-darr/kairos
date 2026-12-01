@@ -38,11 +38,12 @@ where state lives. Routes and services call into it; it never imports `tabs/`.
 - **Models:** `model_endpoints.py`, `model_catalog.py`, `model_discovery.py`,
   `ollama_client.py`, `llamacpp_engine.py`, `claude_cli.py`, `codex_cli.py`.
 - **Design canvas:** the `design_*.py` files. **Makes** (a chat's apps, documents, diagrams and code, with versions;
-  an app runs in a sandboxed frame): `chat_makes.py` (store, frame policy and page) and `make_tools.py` (the tools).
+  an app runs in a sandboxed frame): `chat_makes.py` (store, frame policy and page, copies, an app's storage, the
+  self-contained export) and `make_tools.py` (the tools).
   **Computer use:** `computer*.py`.
 - **Storage:** `settings.py`, `constants.py`, `atomic_io.py`, `vault.py`,
-  `backup.py`, `system_admin.py`. Deleted characters and styles: `content_trash.py` (the account's trash,
-  30 days, the in-use guards; the person's own act only).
+  `backup.py`, `system_admin.py`. Deleted characters, styles, makes and designs: `content_trash.py` (the
+  account's trash, 30 days, the in-use guards; the person's own act only).
 
 ## Rules
 

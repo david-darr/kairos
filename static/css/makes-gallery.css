@@ -1,0 +1,105 @@
+/* Library > Makes (Makes unit D, 2026-11-30): one gallery of everything the chats made, designs included, and one make
+   full page (makesGallery.js). It reads as Library > Designs did: the same cards (.design-card, redesign-workspaces.css)
+   on the same grid, with a type badge, a picture (a design's or an app's from the desktop app, a diagram's own SVG, the
+   start of a document or code), and a More menu with the card's actions. Tokens only; motion is the shared menu and
+   stagger (--rd-*); the cards and controls are 44px targets on a phone. */
+
+.kairos-redesign .makes-gallery { display: grid; gap: 14px; min-width: 0; }
+.kairos-redesign [data-view="library"] .makes-toolbar { margin-bottom: 0; }
+.kairos-redesign .makes-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; }
+.kairos-redesign .makes-filters > [hidden] { display: none; }
+.kairos-redesign .makes-filter { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.kairos-redesign .makes-filter button { min-height: 34px; padding: 0 12px; font-size: 13px; white-space: nowrap; }
+.kairos-redesign .makes-order {
+  min-height: 38px; padding: 0 12px; border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); background: var(--rd-surface-solid);
+  color: var(--rd-ink); font: 13px var(--rd-font-ui);
+}
+.kairos-redesign .makes-trash-toggle { margin-left: auto; min-height: 38px; border-radius: var(--rd-radius-pill); }
+.kairos-redesign .makes-trash-toggle[aria-pressed="true"] { border-color: var(--rd-line-strong); color: var(--rd-ink); }
+.kairos-redesign .makes-gallery-status:empty { display: none; }
+
+/* A card: one open button (picture and words) and a More button over the picture's corner. */
+.kairos-redesign [data-view="library"] .makes-card { position: relative; cursor: pointer; }
+.kairos-redesign .makes-card-open {
+  display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.kairos-redesign .makes-card-open:focus-visible, .kairos-redesign .makes-card-more:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 3px; border-radius: 18px; }
+.kairos-redesign .makes-card-more {
+  position: absolute; top: 16px; right: 16px; width: 34px; height: 34px; min-width: 34px; min-height: 34px; border: 1px solid var(--rd-line);
+  border-radius: var(--rd-radius-pill); background: var(--rd-glass-tint); color: var(--rd-ink); font: 600 16px/1 var(--rd-font-ui);
+  -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+}
+.kairos-redesign .makes-card-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.kairos-redesign .makes-card-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kairos-redesign .makes-card-chat:empty { display: none; }
+.kairos-redesign :is(.makes-card, .makes-page) .makes-badge {
+  flex: none; padding: 2px 8px; border: 1px solid var(--rd-line-strong); border-radius: var(--rd-radius-pill); background: var(--rd-surface-2);
+  color: var(--rd-ink-dim); font: 500 10.5px/1.5 var(--rd-font-ui); letter-spacing: .08em; text-transform: uppercase;
+}
+.kairos-redesign .makes-card-menu { top: 56px; right: 12px; left: auto; }
+.kairos-redesign .makes-card-menu .design-menu-item.danger { color: var(--danger); }
+.kairos-redesign .makes-card-menu .design-menu-item:disabled { opacity: .5; cursor: default; }
+
+/* Pictures. */
+.kairos-redesign [data-view="library"] .makes-card-preview.is-text { place-items: stretch; }
+.kairos-redesign .makes-card-excerpt {
+  margin: 0; padding: 14px 16px; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--rd-ink-dim);
+  font: 11.5px/1.5 var(--font-mono, ui-monospace, monospace); mask-image: linear-gradient(to bottom, var(--rd-ink) 70%, transparent);
+}
+.kairos-redesign [data-view="library"] .makes-card-preview.is-diagram img { width: 86%; height: 86%; object-fit: contain; }
+.kairos-redesign .makes-card-placeholder { display: grid; justify-items: center; gap: 6px; padding: 12px; color: var(--rd-ink-dim); text-align: center; font: 12px/1.4 var(--rd-font-ui); }
+.kairos-redesign .makes-card-glyph {
+  padding: 6px 14px; border: 1px solid var(--rd-line-strong); border-radius: var(--rd-radius-pill); color: var(--rd-ink);
+  font: 500 12px/1.4 var(--rd-font-ui); letter-spacing: .08em; text-transform: uppercase;
+}
+
+/* Recently deleted: the name, how long is left, Restore. */
+.kairos-redesign [data-view="library"] .makes-trash-card { cursor: default; justify-content: space-between; padding: 14px; }
+.kairos-redesign .makes-trash-card .makes-restore { align-self: flex-start; min-height: 36px; border-radius: var(--rd-radius-pill); }
+
+/* One make, full page: the header (back, title, Preview/Code, versions, actions), then the make as in the Makes pane. */
+.view.library-make-open { display: flex; flex-direction: column; overflow: hidden; }
+.view.library-make-open > .makes-page { flex: 1; min-height: 0; }
+.kairos-redesign .makes-page { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
+.kairos-redesign .makes-page-identity { display: grid; gap: 3px; min-width: 0; }
+.kairos-redesign .makes-page-identity .makes-title-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.kairos-redesign .makes-page-identity h2 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: italic 24px var(--rd-font-title); color: var(--rd-ink); }
+.kairos-redesign .makes-page-identity .artifact-detail { font: 12px/1.3 var(--rd-font-ui); color: var(--rd-ink-dim); }
+.kairos-redesign .makes-page-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.kairos-redesign .makes-page-header :is(.makes-switch, .makes-stepper)[hidden] { display: none; }
+.kairos-redesign .makes-page .makes-switch { padding: 3px; }
+.kairos-redesign .makes-page .makes-switch .rd-segmented-thumb { inset: 3px auto 3px 3px; width: calc((100% - 6px) / var(--rd-segments)); }
+.kairos-redesign .makes-page .makes-switch button { min-height: 30px; padding: 0 12px; font-size: 13px; }
+.kairos-redesign .makes-page .makes-stepper {
+  display: inline-flex; align-items: center; gap: 2px; height: 36px; box-sizing: border-box; padding: 0 3px; border: 1px solid var(--rd-line);
+  border-radius: var(--rd-radius-pill); background: var(--rd-glass-tint); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+}
+.kairos-redesign .makes-page .makes-step { width: 28px; height: 28px; min-width: 28px; min-height: 28px; border-color: transparent; }
+.kairos-redesign .makes-page .makes-step:disabled { opacity: .35; cursor: default; pointer-events: none; }
+.kairos-redesign .makes-page .makes-step-label { min-width: 54px; padding: 0 2px; color: var(--rd-ink-dim); font: 500 12.5px/1 var(--rd-font-ui); text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kairos-redesign .makes-page-body { display: flex; flex-direction: column; flex: 1; min-height: 0; margin: 14px 0 0; border: 1px solid var(--rd-line); border-radius: var(--rd-radius-card); overflow: hidden; background: var(--rd-surface-2); }
+.kairos-redesign .makes-page-content { flex: 1; min-height: 0; }
+
+@media (max-width: 768px) {
+  .kairos-redesign .makes-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .kairos-redesign .makes-filters > * { flex: none; }
+  .kairos-redesign .makes-filter { min-width: max-content; }
+  .kairos-redesign .makes-filter button { padding: 0 14px; }
+  .kairos-redesign [data-view="library"] .makes-toolbar { flex-wrap: wrap; }
+  .kairos-redesign [data-view="library"] .makes-toolbar .makes-search { flex: 1 1 100%; }
+  .kairos-redesign .makes-filter button, .kairos-redesign :is(.makes-order, .makes-trash-toggle) { min-height: 44px; }
+  .kairos-redesign .makes-trash-toggle { margin-left: 0; flex: none; }
+  .kairos-redesign .makes-card-more { top: 12px; right: 12px; width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+  .kairos-redesign .makes-card-menu .design-menu-item { min-height: 44px; }
+  .kairos-redesign .makes-page-identity h2 { font-size: 22px; }
+  .kairos-redesign .makes-page .makes-switch button { min-height: 44px; min-width: 44px; }
+  .kairos-redesign .makes-page .makes-stepper { height: 44px; }
+  .kairos-redesign .makes-page .makes-step { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+  .kairos-redesign .makes-page-header .makes-page-actions { display: none; }
+  .kairos-redesign .panel-dialog .makes-page-actions { display: grid; }
+  .kairos-redesign .panel-dialog .makes-page-actions .btn { min-height: 44px; }
+  .kairos-redesign .makes-page-body { margin-top: 8px; border-radius: 22px; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .kairos-redesign :is(.makes-card-more, .makes-page .makes-stepper) { background: var(--rd-surface-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}

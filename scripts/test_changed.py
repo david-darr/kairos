@@ -73,7 +73,7 @@ UNIT_WORDS = {"g1": "kip appearance home mascot", "g2": "chat composer attachmen
               "a13-detail": "toolstore tool store", "a14-settings": "settings", "interface": "interface composer drawers",
               "interface-details": "interface", "mobile-chrome": "mobile", "desktop-layout": "notes vault tasks",
               "media-viewer": "chat media viewer images video audio attachments artifact",
-              "makes": "makes pane design designs files artifact chat apps react sucrase chart runtime",
+              "makes": "makes pane design designs files artifact chat apps react sucrase chart runtime gallery library remix duplicate trash restore storage export",
               "settings-desk": "settings desk sections connections integrations account"}
 SYNONYMS = {"agents": "bots", "agent": "bots", "bot": "bots", "frontdesk": "fdbot fdwork frontdesk kip", "kip": "frontdesk mascot",
             "redesign": "", "views": ""}
@@ -81,7 +81,7 @@ SYNONYMS = {"agents": "bots", "agent": "bots", "bot": "bots", "frontdesk": "fdbo
 # The other Electron suites (run-electron-test.cjs names) and the files they exercise.
 ELECTRON_SUITES = {
     "chat-smoke": ["static/js/views/chat.js", "static/js/chat*.js", "static/css/chat.css", "static/css/redesign-chat.css", "static/js/artifact*.js",
-                   "static/js/makes*.js", "static/css/makes-pane.css"],
+                   "static/js/makes*.js", "static/css/makes-pane.css", "static/css/makes-gallery.css"],
     "chat-scroll-checks": ["static/js/views/chat.js", "static/js/chatScrollAnchor.js", "static/js/chatTimeline.js", "static/js/forgeTranscript.js",
                            "static/js/sessionChat.js", "static/js/sideChat.js", "static/css/chat.css", "scripts/cli_backend_fixture.py"],
     "chat-speed-checks": ["static/js/views/chat.js", "static/js/chatScrollAnchor.js", "static/js/botsComposer.js", "static/js/sessionChat.js",

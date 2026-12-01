@@ -21,13 +21,15 @@ _ID = _str("The make id from make_create (optional when this chat has one make)"
 
 APP_HELP = (
     "An app is one whole HTML document (inline CSS and JavaScript, up to 256 KB) that runs beside the chat in a sandbox: "
-    "no network at all (no CDN, no fetch), no storage (localStorage throws), no alert/confirm/prompt, no popups. "
+    "no network at all (no CDN, no fetch), no browser storage (localStorage throws), no alert/confirm/prompt, no popups. "
     "Offline libraries Kairos provides: React 18 and ReactDOM (globals React, ReactDOM; write the UI in "
     "<script type=\"text/jsx\"> and Kairos adds React and the JSX transform; import from 'react' works there), and "
     "KairosChart for SVG charts (KairosChart.bar|line|pie(element, {labels, values | series:[{name, values}], title, unit})). "
     "Style with the theme variables --k-bg, --k-surface, --k-text, --k-text-dim, --k-accent, --k-border so it matches "
     "the app. In the page, window.kairos.send(text) offers the person a message marked as the app's (they decide to send it) and "
-    "window.kairos.open(url) offers a link. Errors the app throws are shown to the person with Try fixing.")
+    "window.kairos.open(url) offers a link; window.kairos.storage keeps the app's own data across visits (await "
+    "kairos.storage.get(key), set(key, value), remove(key), keys(), clear(); values are plain JSON, 5 MB per app). Errors "
+    "the app throws are shown to the person with Try fixing.")
 
 
 def _by(ctx: ToolContext) -> str:

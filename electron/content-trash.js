@@ -14,8 +14,15 @@ function valid(request) {
 
 // The shell's own words, filled only with what the backend says the code is for.
 function promptFor(described) {
-  const what = described.kind === "character" ? "character" : "style";
   const name = String(described.name || "").slice(0, 80);
+  // A make or a design from Library > Makes (Makes unit D, 2026-11-30): only deleted and restored, never purged here.
+  if (described.kind === "make" || described.kind === "design") {
+    const thing = described.kind === "make" ? "make" : "design";
+    return { type: "warning", buttons: ["Cancel", "Delete"], defaultId: 0, cancelId: 0, noLink: true, title: `Delete ${thing}`,
+      message: `Delete the ${thing} "${name}"?`,
+      detail: "It moves to Recently deleted in Library > Makes. You can restore it there for 30 days; after that it is removed for good." };
+  }
+  const what = described.kind === "character" ? "character" : "style";
   if (described.action === "purge") {
     return { type: "warning", buttons: ["Cancel", "Remove for good"], defaultId: 0, cancelId: 0, noLink: true, title: "Recently deleted",
       message: "Remove the expired items for good?",

@@ -290,7 +290,7 @@ async function run(ctx) {
 
   // ---- D. Library: documents, vault, drive, editor -----------------------------------------
   const libTab = text => {
-    const section = { Vault: 'vault', Files: 'documents', Designs: 'designs', 'Google Drive': 'google' }[text];
+    const section = { Vault: 'vault', Files: 'documents', Makes: 'makes', 'Google Drive': 'google' }[text];
     assert.ok(section, 'Known Library section: ' + text);
     return js(`document.querySelector('[data-library-section="${section}"]').click()`);
   };

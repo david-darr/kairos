@@ -27,11 +27,14 @@ export async function render(container, tabId, options = {}) {
     if (designModule?.canLeaveDesign && !await designModule.canLeaveDesign()) return false;
     return true;
   });
-  if (["all", "vault", "documents", "google", "designs"].includes(options.section)) activeSection = options.section;
+  if (["all", "vault", "documents", "google", "designs", "makes"].includes(options.section)) activeSection = options.section;
   else if (phoneLibrary() && activeSection === 'documents') activeSection = 'all';
   if (activeSection === 'all' && !phoneLibrary()) activeSection = 'documents';
+  // Library > Makes (Makes unit D, 2026-11-30) holds the designs too: "designs" is that gallery on its Designs filter,
+  // and a design or a make opens full page from it.
   if (activeSection === "designs" && options.designId) await renderDesign(container, options.designId, options);
-  else if (activeSection === "designs") await renderDesigns(container);
+  else if (activeSection === "makes" && /^[a-f0-9]{12}$/.test(options.makeId || '')) await renderMake(container, options.makeId, options);
+  else if (activeSection === "designs" || activeSection === "makes") await renderMakes(container, activeSection === "designs" ? 'design' : options.type);
   else if (activeSection === "vault") renderVault(container, options.vaultPath || null, options.vaultMode || null);
   else if (activeSection === "google") renderGoogle(container);
   else if (activeSection === 'all') await renderAll(container);
@@ -40,12 +43,21 @@ export async function render(container, tabId, options = {}) {
 }
 
 let designModule = null;
-function closeDesignPage() { designModule?.closeDesign(); }
+let makesModule = null;
+function closeDesignPage() { designModule?.closeDesign(); makesModule?.closeMakePage(); }
 
 function disposeVault() {
   activeVaultView?.destroy();
   activeVaultView = null;
   closeDesignPage();
+}
+
+// One make (an app, document, diagram or code), full page inside Library; its back button returns to Library > Makes.
+async function renderMake(container, makeId, options = {}) {
+  disposeVault();
+  activeSection = "makes";
+  makesModule = await import("../makesGallery.js");
+  await makesModule.openMakePage(container, makeId, { version: options.version });
 }
 
 // One design, full page inside Library (David, 2026-10-22: the Design tab
@@ -65,7 +77,7 @@ function libraryChrome(container, current) {
       el("div", { class: "sub", text: current === "vault"
         ? "Browse and read the notes in your connected Vault."
         : current === "google" ? "Your connected Google Drive, Sheets, and Forms."
-        : current === "designs" ? "Every design: open one to change it, comment on it, or export it."
+        : current === "makes" || current === "designs" ? "Everything your chats made: designs, apps, documents, diagrams and code."
         : "A home for your references, drafts, and ideas worth keeping." }),
     ]),
   ]);
@@ -74,21 +86,21 @@ function libraryChrome(container, current) {
     if (activeVaultView?.canLeave && !await activeVaultView.canLeave()) return;
     if (id === 'all') await renderAll(container);
     else if (id === 'vault') renderVault(container);
-    else if (id === 'designs') await renderDesigns(container);
+    else if (id === 'makes' || id === 'designs') await renderMakes(container);
     else if (id === 'google') renderGoogle(container);
     else await renderList(container);
   };
-  const sections = [{ value: 'vault', text: 'Vault' }, { value: 'documents', text: 'Files' }, { value: 'designs', text: 'Designs' }];
+  const sections = [{ value: 'vault', text: 'Vault' }, { value: 'documents', text: 'Files' }, { value: 'makes', text: 'Makes' }];
   const control = segmented({ label: 'Library section',
-    value: current === 'google' ? 'documents' : current,
+    value: current === 'google' ? 'documents' : current === 'designs' ? 'makes' : current,
     options: sections, onChange: change });
   [...control.querySelectorAll('button')].forEach((button, index) => { button.dataset.librarySection = sections[index].value; });
   const tabs = el('div', { class: 'library-section-nav' }, [control, el('button', { type: 'button', class: 'btn library-drive-link', text: 'Google Drive',
       'data-library-section': 'google',
       'aria-pressed': String(current === 'google'), onclick: () => change('google') })]);
   const chips = el('nav', { class: 'library-phone-sections workspace-phone-only', 'aria-label': 'Library sections' });
-  for (const [id, text] of [['all', 'All'], ['vault', 'Vault'], ['designs', 'Designs'], ['documents', 'Documents'], ['google', 'Drive']]) {
-    chips.append(el('button', { type: 'button', class: 'btn', text, 'data-library-section': id, 'aria-pressed': String(current === id), onclick: () => change(id) }));
+  for (const [id, text] of [['all', 'All'], ['vault', 'Vault'], ['makes', 'Makes'], ['documents', 'Documents'], ['google', 'Drive']]) {
+    chips.append(el('button', { type: 'button', class: 'btn', text, 'data-library-section': id, 'aria-pressed': String(current === id || (id === 'makes' && current === 'designs')), onclick: () => change(id) }));
   }
   tabs.append(chips);
   return [header, tabs];
@@ -99,7 +111,7 @@ function libraryChrome(container, current) {
 async function renderAll(container) {
   disposeVault(); activeSection = 'all';
   const [header, tabs] = libraryChrome(container, 'all');
-  const search = el('input', { 'data-page-search': 'true', type: 'search', class: 'library-overview-search', placeholder: 'Search documents, notes, designs…', 'aria-label': 'Search library' });
+  const search = el('input', { 'data-page-search': 'true', type: 'search', class: 'library-overview-search', placeholder: 'Search documents, notes, makes…', 'aria-label': 'Search library' });
   const vault = el('div');
   const recent = el('div', { class: 'library-recent-list rd-stagger' });
   const picker = el('input', { type: 'file', accept: '.md,.txt', hidden: true, 'aria-label': 'Upload a document' });
@@ -128,10 +140,10 @@ async function renderAll(container) {
     }
   });
   observer.observe(document.body, { childList: true, subtree: true });
-  const sources = await Promise.allSettled([api('/api/documents'), api('/api/designs'), api('/api/vault/graph')]);
+  const sources = await Promise.allSettled([api('/api/documents'), api('/api/designs'), api('/api/vault/graph'), api('/api/makes/gallery')]);
   if (!wrap.isConnected) return;
   const value = index => sources[index].status === 'fulfilled' ? sources[index].value : null;
-  const docs = value(0) || [], designs = value(1) || [], graph = value(2);
+  const docs = value(0) || [], designs = value(1) || [], graph = value(2), makes = Array.isArray(value(3)) ? value(3) : [];
   const notes = (graph?.nodes || []).filter(n => n.type !== 'folder');
   if (graph) {
     const map = el('span', { class: 'vault-overview-map', 'aria-hidden': 'true' });
@@ -150,6 +162,8 @@ async function renderAll(container) {
   const items = [
     ...docs.map(d => ({ name: d.title, kind: 'MD', meta: 'Document', time: d.updated_at || 0, open: () => renderEditor(container, d.id) })),
     ...designs.map(d => ({ name: d.title, kind: 'DSN', meta: `Design · ${d.boards} boards`, time: d.updated || 0, open: () => renderDesign(container, d.id) })),
+    ...makes.map(m => ({ name: m.title, kind: { app: 'APP', document: 'DOC', diagram: 'SVG', code: 'CODE' }[m.type] || 'MAKE', meta: `Make · v${m.latest}`,
+      time: m.updated || 0, open: () => renderMake(container, m.id, { version: m.latest }) })),
     ...notes.map(n => ({ name: n.name || n.id, kind: 'MD', meta: 'Vault', time: n.mtime || 0, open: () => renderVault(container, n.id) })),
   ].sort((a, b) => b.time - a.time);
   const draw = () => {
@@ -164,15 +178,17 @@ async function renderAll(container) {
   search.addEventListener('input', draw); draw();
 }
 
-// Library > Designs (the Design canvas): every design, the home for designs.
-async function renderDesigns(container) {
+// Library > Makes (Makes unit D, 2026-11-30): every make from every chat, designs included (makesGallery.js). `type`
+// starts its filter: Library > Designs (old links, a design page's back button) opens it on Designs.
+async function renderMakes(container, type = 'all') {
   disposeVault();
-  activeSection = "designs";
-  const [header, tabs] = libraryChrome(container, "designs");
+  activeSection = type === 'design' ? "designs" : "makes";
+  const [header, tabs] = libraryChrome(container, "makes");
   const host = el("div", { class: "design-home" });
   container.replaceChildren(header, tabs, host);
   designModule = await import("./design.js");
-  await designModule.renderDesignList(host);
+  makesModule = await import("../makesGallery.js");
+  await makesModule.renderMakesGallery(host, { type, onNewDesign: button => designModule.newDesign(button), onDesignChat: () => designModule.startDesignChat().catch(() => {}) });
   const back = el('button', { type: 'button', class: 'btn workspace-phone-only workspace-round', text: '‹', 'aria-label': 'Back to Library', onclick: () => renderAll(container) });
   const create = el('button', { type: 'button', class: 'btn workspace-phone-only workspace-round', 'aria-label': 'New design', onclick: () => host.querySelector('.design-home-actions > .primary')?.click() });
   create.innerHTML = ICONS.plus;

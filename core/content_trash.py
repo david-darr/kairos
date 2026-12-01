@@ -20,6 +20,12 @@ store, so every check lives here and no caller can skip one:
 - The person's own act. Every function that changes anything takes the surface it came from and refuses any but the
   desktop app's own window or the paired phone (SURFACES); routes/content_trash_routes.py reaches them only with the
   desktop shell's per-launch secret or a paired phone's token. No model tool, bot, routine or terminal token calls them.
+- Makes and designs (Makes unit D, 2026-11-30). Library > Makes deletes a chat's make (core/chat_makes.py) or a design
+  (core/design_store.py) the same way: its folder moves to <account>/trash/makes/<id> or <account>/trash/designs/<id>,
+  an app's storage with it, and comes back on restore. Nothing else needs them, so nothing refuses the delete; they keep
+  no unique name, so a restore never renames. Each belongs to a person (`owner`, kept in the record): the routes show
+  and act on a person's own only. Studio's list and its "Remove expired now" stay on characters and styles
+  (STUDIO_KINDS); the daily sweep purges every kind after 30 days.
 """
 from __future__ import annotations
 
@@ -32,7 +38,7 @@ import shutil
 import time
 from pathlib import Path
 
-from core import accounts, character_store, content_lock, style_pack_store
+from core import accounts, character_store, chat_makes, content_lock, design_store, style_pack_store
 from core.atomic_io import read_json, write_json_atomic
 
 logger = logging.getLogger(__name__)
@@ -42,7 +48,11 @@ RETENTION_DAYS = 30
 RETENTION_SECONDS = RETENTION_DAYS * DAY
 SWEEP_SECONDS = DAY
 SURFACES = ("desktop", "phone")
-KINDS = ("character", "style_pack")
+KINDS = ("character", "style_pack", "make", "design")
+STUDIO_KINDS = ("character", "style_pack")
+MAKE_KINDS = ("make", "design")
+_TRASH_FOLDERS = {"character": "characters", "style_pack": "style_packs", "make": "makes", "design": "designs"}
+_META = {"make": "make.json", "design": "design.json"}
 RECORD = "trashed.json"
 ID = re.compile(r"[a-f0-9]{12}")
 _task: asyncio.Task | None = None
@@ -67,21 +77,29 @@ def _surface(surface) -> None:
 
 def _kind(kind) -> None:
     if kind not in KINDS:
-        raise ValueError("kind: character or style_pack.")
+        raise ValueError("kind: character, style_pack, make or design.")
 
 
 def _live_root(kind) -> Path:
+    if kind == "make":
+        return Path(chat_makes.makes_dir())
+    if kind == "design":
+        return Path(design_store.designs_dir())
     return character_store.root() if kind == "character" else style_pack_store.root()
 
 
 def _live_folder(kind, item_id) -> Path:
+    if kind == "make":
+        return chat_makes._folder(item_id)
+    if kind == "design":
+        return design_store._folder(item_id)
     return character_store._folder(item_id) if kind == "character" else style_pack_store.folder(item_id)
 
 
 def trash_root(kind) -> Path:
     """This account's trash for a kind: beside the live store, inside the same account folder."""
     _kind(kind)
-    return _live_root(kind).parent / "trash" / ("characters" if kind == "character" else "style_packs")
+    return _live_root(kind).parent / "trash" / _TRASH_FOLDERS[kind]
 
 
 def _trash_folder(kind, item_id) -> Path:
@@ -247,10 +265,30 @@ def _refusal(name, what, uses, switchable) -> InUse:
 # -- delete, restore, purge ----------------------------------------------------------------------------------------
 
 def _name(kind, item_id) -> str:
+    if kind == "make":
+        return chat_makes.get(item_id)["title"]
+    if kind == "design":
+        return design_store.manifest(item_id).get("title") or "Untitled design"
     return (character_store.get(item_id) if kind == "character" else style_pack_store.get(item_id))["name"]
 
 
+def owner_of(kind, item_id) -> str | None:
+    """Whose make or design this is, live or in the trash (None for a character or style, which are the account's).
+    LookupError when it is in neither place."""
+    if kind not in MAKE_KINDS:
+        return None
+    for folder in (_live_folder(kind, item_id), _trash_folder(kind, item_id)):
+        meta = read_json(str(folder / _META[kind]), None)
+        if isinstance(meta, dict) and meta.get("id") == item_id:
+            return meta.get("owner")
+    raise LookupError("No such item.")
+
+
 def _lock(kind, item_id):
+    if kind == "make":
+        return chat_makes._lock(item_id)
+    if kind == "design":
+        return design_store._lock(item_id)
     return (character_store._lock if kind == "character" else style_pack_store._lock)(
         ("character:" if kind == "character" else "style-pack:") + item_id)
 
@@ -268,11 +306,18 @@ def _move_to_trash(kind, item_id, name, by, surface, now) -> dict:
                          "using it and try again.") from None
     record = {"kind": kind, "id": item_id, "name": name, "deleted_at": now, "deleted_by": str(by or "")[:80],
               "surface": surface, "account": accounts.effective_account()}
+    if kind in MAKE_KINDS:
+        meta = read_json(str(dst / _META[kind]), None)
+        record["owner"] = meta.get("owner") if isinstance(meta, dict) else None
+        if kind == "make":
+            record["session_id"] = meta.get("session_id") if isinstance(meta, dict) else None
     try:
         write_json_atomic(str(dst / RECORD), record)
     except OSError:
         os.rename(dst, src)
         raise
+    if kind == "make":
+        chat_makes.left_index(item_id, record.get("session_id"))     # its chat no longer lists it
     return _public(record, now)
 
 
@@ -283,6 +328,8 @@ def delete(kind, item_id, by: str, surface: str, now: float | None = None) -> di
     now = _now() if now is None else now
     with content_lock.held(), _lock(kind, item_id):
         name = _name(kind, item_id)
+        if kind in MAKE_KINDS:                 # nothing else needs a make or a design
+            return _move_to_trash(kind, item_id, name, by, surface, now)
         uses = character_uses(item_id) if kind == "character" else style_pack_uses(item_id)
         if uses:
             switchable = _switchable(kind, uses)
@@ -377,8 +424,12 @@ def _read_record(folder: Path, kind, now) -> dict | None:
         return record
     if not folder.is_dir():
         return None
-    return {"kind": kind, "id": folder.name, "name": _folder_name(folder, kind), "deleted_at": now, "deleted_by": "",
-            "surface": "", "unstamped": True}
+    out = {"kind": kind, "id": folder.name, "name": _folder_name(folder, kind), "deleted_at": now, "deleted_by": "",
+           "surface": "", "unstamped": True}
+    if kind in MAKE_KINDS:
+        meta = read_json(str(folder / _META[kind]), None)
+        out["owner"] = meta.get("owner") if isinstance(meta, dict) else None
+    return out
 
 
 def _stamp(kind, item_id, now) -> None:
@@ -390,6 +441,9 @@ def _stamp(kind, item_id, now) -> None:
             return
         record = {"kind": kind, "id": item_id, "name": _folder_name(folder, kind), "deleted_at": now, "deleted_by": "",
                   "surface": "", "account": accounts.effective_account()}
+        if kind in MAKE_KINDS:
+            meta = read_json(str(folder / _META[kind]), None)
+            record["owner"] = meta.get("owner") if isinstance(meta, dict) else None
         try:
             write_json_atomic(str(folder / RECORD), record)
         except OSError:
@@ -397,22 +451,29 @@ def _stamp(kind, item_id, now) -> None:
 
 
 def _folder_name(folder: Path, kind) -> str:
+    if kind in MAKE_KINDS:
+        meta = read_json(str(folder / _META[kind]), None)
+        return str(meta.get("title")) if isinstance(meta, dict) and meta.get("title") else folder.name
     meta = read_json(str(folder / "meta.json"), None)
     return str(meta.get("name")) if isinstance(meta, dict) and meta.get("name") else folder.name
 
 
 def _public(record, now) -> dict:
     left = max(0.0, record["deleted_at"] + RETENTION_SECONDS - now)
-    return {"kind": record["kind"], "id": record["id"], "name": record["name"], "deleted_at": record["deleted_at"],
-            "deleted_by": record.get("deleted_by", ""), "days_left": math.ceil(left / DAY) if left else 0,
-            "purge_at": record["deleted_at"] + RETENTION_SECONDS}
+    out = {"kind": record["kind"], "id": record["id"], "name": record["name"], "deleted_at": record["deleted_at"],
+           "deleted_by": record.get("deleted_by", ""), "days_left": math.ceil(left / DAY) if left else 0,
+           "purge_at": record["deleted_at"] + RETENTION_SECONDS}
+    if record["kind"] in MAKE_KINDS:
+        out["owner"] = record.get("owner")
+    return out
 
 
-def list_trash(now: float | None = None) -> list[dict]:
-    """This account's trash, newest first, with the days left before each item is purged."""
+def list_trash(now: float | None = None, kinds=STUDIO_KINDS) -> list[dict]:
+    """This account's trash of the given kinds (Studio's characters and styles unless named), newest first, with the
+    days left before each item is purged."""
     now = _now() if now is None else now
     out = []
-    for kind in KINDS:
+    for kind in kinds:
         base = trash_root(kind)
         if not base.is_dir():
             continue
@@ -448,6 +509,8 @@ def restore(kind, item_id, by: str, surface: str, now: float | None = None) -> d
         dst = _live_folder(kind, item_id)
         if dst.exists():
             raise ValueError("Something with this id is already back in place.")
+        if kind in MAKE_KINDS:
+            return _restore_make(kind, item_id, src, dst)
         if kind == "style_pack" and len(style_pack_store.list_all()) >= style_pack_store.MAX_PACKS:
             raise ValueError(f"An account keeps at most {style_pack_store.MAX_PACKS} style packs; delete one first.")
         meta = read_json(str(src / "meta.json"), None)
@@ -475,6 +538,29 @@ def restore(kind, item_id, by: str, surface: str, now: float | None = None) -> d
             out.update(_restore_cast(item_id, by, surface, now))
     out["message"] = _restore_message(out)
     return out
+
+
+def _restore_make(kind, item_id, src: Path, dst: Path) -> dict:
+    """A make or design back in place, under its locks (held by restore). No name to free: titles need not be unique."""
+    meta = read_json(str(src / _META[kind]), None)
+    if not isinstance(meta, dict) or meta.get("id") != item_id:
+        raise ValueError("This item in Recently deleted is damaged and cannot be restored.")
+    name = meta.get("title") or ("Untitled design" if kind == "design" else "Untitled")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    _same_account(dst, src)
+    try:
+        os.rename(src, dst)
+    except OSError as error:
+        raise ValueError(f"Kairos could not restore {name} ({error.strerror or error}). Try again.") from None
+    try:
+        (dst / RECORD).unlink()
+    except FileNotFoundError:
+        pass
+    if kind == "make":
+        chat_makes.joined_index(item_id)      # its chat lists it again
+    what = "make" if kind == "make" else "design"
+    return {"kind": kind, "id": item_id, "name": name, "renamed": False, "renamed_from": None, "restored_with": [],
+            "missing": [], "message": f"Restored the {what} {name}."}
 
 
 def _restore_cast(pack_id, by, surface, now) -> dict:
@@ -513,13 +599,13 @@ def _restore_message(out) -> str:
     return text
 
 
-def purge_expired(now: float | None = None) -> list[dict]:
-    """Remove for good every item of this account that has been in the trash for 30 days or more. Never younger: each
-    item is judged again under the content lock and its own lock, from the record in its folder at that moment, so an
-    item restored and deleted again since the list was read is kept."""
+def purge_expired(now: float | None = None, kinds=KINDS) -> list[dict]:
+    """Remove for good every item of this account (of the given kinds: every kind unless named) that has been in the
+    trash for 30 days or more. Never younger: each item is judged again under the content lock and its own lock, from
+    the record in its folder at that moment, so an item restored and deleted again since the list was read is kept."""
     now = _now() if now is None else now
     removed = []
-    for item in list_trash(now):
+    for item in list_trash(now, kinds):
         if item.get("unstamped"):
             _stamp(item["kind"], item["id"], now)
             continue
@@ -542,9 +628,10 @@ def purge_expired(now: float | None = None) -> list[dict]:
 
 
 def purge_now(by: str, surface: str, now: float | None = None) -> list[dict]:
-    """The person's "Remove expired now": the same 30-day rule, run at once for this account."""
+    """The person's "Remove expired now" in Studio: the same 30-day rule, run at once for this account's characters and
+    styles (the prompt names only those; makes and designs go with the daily sweep)."""
     _surface(surface)
-    return purge_expired(now)
+    return purge_expired(now, STUDIO_KINDS)
 
 
 def sweep_all_accounts(now: float | None = None) -> int:

@@ -14,6 +14,9 @@
 // sends goes into the composer for the person to send or not; a link it offers opens only after a click here.
 // A document is Markdown (the same renderer as files), a diagram an SVG shown through <img> (its scripts never run),
 // and code its source with line numbers.
+// Unit D (2026-11-30): an app's storage calls (window.kairos.storage) are answered here for this make only, through the
+// owner-only storage route; an app's Download is its self-contained export (one offline HTML file, decision D3); and
+// tab.startVersion (Library > Makes) opens the make at that version instead of the latest.
 import { api, el } from './api.js';
 import { renderMarkdown, renderSource, loadingSkeleton } from './artifactViewer.js';
 import { resolveTheme } from './botsAppBridge.js';
@@ -35,7 +38,7 @@ const START_MS = 15_000;
 
 // A short plain-language hint for what an app's sandbox does not allow, shown under its error.
 export function sandboxHint(message) {
-  if (/localStorage|sessionStorage|indexedDB|SecurityError|storage/i.test(message)) return 'Apps have no storage yet: they keep their state in memory.';
+  if (/localStorage|sessionStorage|indexedDB|SecurityError|storage/i.test(message)) return 'Apps have no browser storage: they keep their data with kairos.storage instead.';
   if (/connect-src|fetch|XMLHttpRequest|WebSocket|NetworkError/i.test(message)) return 'Apps cannot reach the network.';
   if (/script-src|Could not load https?:/i.test(message)) return 'Apps run offline: they load only the libraries Kairos provides.';
   return '';
@@ -142,7 +145,9 @@ export function mountMake(tab, hooks = {}) {
     const version = meta.versions.find(v => v.n === n);
     tab.detail.textContent = `${{ app: 'App', document: 'Document', diagram: 'Diagram', code: meta.language ? `Code · ${meta.language}` : 'Code' }[meta.type]} · v${n}${version?.by ? ` · by ${version.by}` : ''}`;
     const ext = { app: 'html', document: 'md', diagram: 'svg' }[meta.type] || 'txt';
-    tab.download = { href: `/api/makes/${makeId}/download?v=${n}`, filename: `${meta.title.replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 60) || 'make'}-v${n}.${ext}` };
+    // An app downloads as its export: one HTML file that runs offline on its own (its libraries inlined, unit D).
+    const route = meta.type === 'app' ? 'export' : 'download';
+    tab.download = { href: `/api/makes/${makeId}/${route}?v=${n}`, filename: `${meta.title.replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 60) || 'make'}-v${n}.${ext}` };
     content.copyText = () => state.texts.get(state.n) || '';
     clearError();
     // In a browser, a click on Run lets that version run, and only that one: a later version waits for its own click (N3).
@@ -182,7 +187,8 @@ export function mountMake(tab, hooks = {}) {
       frame.className = 'makes-app-frame';
       frame.setAttribute('partition', MAKE_PARTITION);
       frame.setAttribute('title', state.meta.title);
-      target = { postMessage: message => { try { frame.send('makes', message); } catch { /* not attached yet, or gone */ } } };
+      // send() answers with a promise that rejects when the guest is not attached yet or already gone: caught, not left unhandled.
+      target = { postMessage: message => { try { Promise.resolve(frame.send('makes', message)).catch(() => {}); } catch { /* not attached yet, or gone */ } } };
       frame.addEventListener('ipc-message', event => { if (event.channel === 'makes') state.bridge?.handle({ source: target, data: event.args?.[0] }); });
     } else {
       frame = el('iframe', { class: 'makes-app-frame', sandbox: SANDBOX, title: state.meta.title, referrerpolicy: 'no-referrer', allow: '' });
@@ -195,6 +201,7 @@ export function mountMake(tab, hooks = {}) {
       onError: error => addError(error, n),
       onMessage: line => { if (hooks.draft?.(line, state.meta, n)) say('The app offered a message: it is in your composer as an App message, marked as the app’s.'); },
       onOpen: url => offerLink(url),
+      onStorage: (op, params) => storageCall(op, params),
     });
     if (!hosted) {
       state.listener = event => state.bridge?.handle(event);
@@ -221,6 +228,13 @@ export function mountMake(tab, hooks = {}) {
     preview.replaceChildren(el('div', { class: 'makes-run-gate' }, [
       el('p', { text: 'In a browser, Kairos cannot keep an app off the network or stop it opening other pages inside its frame, so it waits for you. Run it if you trust what it does. Each new version asks again.' }),
       run]));
+  }
+
+  // window.kairos.storage: always this make's own storage (the make this viewer shows; the app never names one).
+  async function storageCall(op, params) {
+    try {
+      return await api(`/api/makes/${makeId}/storage`, { method: 'POST', body: JSON.stringify({ op, ...params }), signal: tab.controller.signal, toast: false });
+    } catch (error) { throw new Error(String(error?.message || 'The storage call failed.').replace(/^\d{3}:\s*/, '')); }
   }
 
   function say(line) { noteBox.textContent = line; noteBox.hidden = !line; }
@@ -277,7 +291,8 @@ export function mountMake(tab, hooks = {}) {
     try { await loadMeta(); } catch { return null; }
     content.replaceChildren(preview, code);
     setViews();
-    try { await show(state.meta.latest); } catch (error) {
+    const start = state.meta.versions.some(v => v.n === tab.startVersion) ? tab.startVersion : state.meta.latest;
+    try { await show(start); } catch (error) {
       if (error.name !== 'AbortError' && !state.disposed) preview.replaceChildren(el('p', { class: 'office-note', text: `This make could not be loaded. ${error.message}` }));
     }
     content.viewerRoot = preview;

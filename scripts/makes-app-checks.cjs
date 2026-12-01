@@ -142,7 +142,7 @@ function startBackend() {
     child.stdout.on('data', chunk => {
       out += chunk;
       const line = out.split('\n').find(l => l.trim().startsWith('{'));
-      if (line) { clearTimeout(timer); resolve(JSON.parse(line).port); }
+      if (line) { clearTimeout(timer); const ready = JSON.parse(line); state.desktop = ready.desktop; resolve(ready.port); }
     });
     child.stderr.on('data', chunk => { err += chunk; });
     child.on('exit', code => { clearTimeout(timer); reject(new Error(`makes_frame_server.py exited (${code}):\n` + err.slice(-2000))); });
@@ -166,11 +166,12 @@ async function call(method, route, body) {
 }
 const addMake = async (sessionId, type, title, content, extra = {}) => (await call('POST', '/__test/makes', { session_id: sessionId, type, title, content, language: extra.language })).id;
 const addVersion = async (id, sessionId, content) => (await call('POST', `/__test/makes/${id}/versions`, { session_id: sessionId, content })).version;
-const state = { turns: [], child: null, model: null };
+const state = { turns: [], child: null, model: null, desktop: null };
 
-// Forward an /api/makes request to the real routes, keeping the Host header so the page's policy names this origin.
+// Forward an /api/makes request to the real routes, keeping the Host header so the page's policy names this origin. Unit D:
+// /api/content-trash too (Library > Makes deletes and restores through the real trash routes, makes_frame_server.py).
 function serve(url, req, res) {
-  if (!url.pathname.startsWith('/api/makes')) return false;
+  if (!url.pathname.startsWith('/api/makes') && !url.pathname.startsWith('/api/content-trash')) return false;
   startBackend().then(port => {
     const upstream = http.request({ host: '127.0.0.1', port, method: req.method, path: url.pathname + url.search, headers: req.headers }, response => {
       res.writeHead(response.statusCode, response.headers);
@@ -416,7 +417,7 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
         const lines = await js(`[...document.querySelectorAll('${active} .makes-error-line')].map(n => n.textContent)`);
         assert.ok(lines.some(l => l.includes('Kaboom from the app')), `the thrown error shows (${where}): ${lines}`);
         assert.ok(lines.some(l => /localStorage|SecurityError|storage/i.test(l)), `using storage fails cleanly and is reported (${where}): ${lines}`);
-        assert.ok((await js(`document.querySelector('${active} .makes-error-hint')?.textContent || ''`)).includes('no storage'), `the storage hint shows (${where})`);
+        assert.ok((await js(`document.querySelector('${active} .makes-error-hint')?.textContent || ''`)).includes('no browser storage'), `the storage hint shows (${where})`);
         assert.equal(await js(`document.querySelector('${active} .makes-try-fix').textContent`), 'Try fixing');
         await close();
 
@@ -520,4 +521,4 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
   return shots;
 }
 
-module.exports = { serve, turn, run, state, stopBackend };
+module.exports = { serve, turn, run, state, stopBackend, call, addMake, addVersion, startBackend };

@@ -1,0 +1,394 @@
+// Library > Makes (Makes unit D, 2026-11-30): one gallery of everything the chats made, from every chat: designs
+// (core/design_store.py, /api/designs) and apps, documents, diagrams and code (core/chat_makes.py, /api/makes/gallery).
+// Filter by type, search by title or chat, sort by when each was last changed. Each card opens the make (a design on its
+// canvas page, any other make on its own page here, at the version the card shows), opens its chat with the make beside
+// it, duplicates it (an independent copy), remixes it in a new chat (the source untouched), exports it (one offline HTML
+// file, decision D3) or deletes it. Delete and restore go through the account's trash (routes/content_trash_routes.py):
+// the page only asks for a one-time code; the desktop shell shows its own prompt naming the make and acts
+// (electron/content-trash.js), so nothing is ever deleted for good from here. Recently deleted lists the person's own.
+//
+// Card pictures: a design's first board and an app come from the desktop app's render worker (an app is drawn only in
+// its guarded make session, electron/designRender.js); without it, as in a browser, they show a placeholder. A diagram is
+// its own SVG through <img> (its scripts never run); a document or code shows the start of its text.
+import { api, el, toast, openPanelDialog, clearSharedReads } from './api.js';
+import { workspaceEmpty as emptyState } from './workspaceParts.js';
+import { segmented } from './kairosParts.js';
+import { mountMake } from './makesViewer.js';
+import { fadeIn } from './makesPane.js';
+
+const go = (tab, options = {}) => document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab, ...options } }));
+export const MAKE_TYPES = [{ value: 'all', text: 'All' }, { value: 'design', text: 'Designs' }, { value: 'app', text: 'Apps' },
+  { value: 'document', text: 'Documents' }, { value: 'diagram', text: 'Diagrams' }, { value: 'code', text: 'Code' }];
+const TYPE_NAME = { design: 'Design', app: 'App', document: 'Document', diagram: 'Diagram', code: 'Code' };
+const TRASH = '/api/content-trash';
+const ago = t => {
+  if (!t) return '';
+  const s = Date.now() / 1000 - t;
+  return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : new Date(t * 1000).toLocaleDateString();
+};
+const safeName = title => (String(title || '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'make');
+
+// -- the data ---------------------------------------------------------------------------------------------------------
+
+// Designs and makes as one list of cards. Either source may fail on its own; the other still shows.
+export async function loadMakes() {
+  const [designs, makes, status] = await Promise.allSettled([api('/api/designs'), api('/api/makes/gallery'), api('/api/designs/render-status')]);
+  const ok = result => result.status === 'fulfilled' && Array.isArray(result.value) ? result.value : null;
+  if (!ok(designs) && !ok(makes)) throw new Error('Makes could not load.');
+  const items = [
+    ...(ok(designs) || []).map(d => ({ kind: 'design', id: d.id, title: d.title || 'Untitled design', updated: d.updated || d.created || 0,
+      version: d.version || 0, sessionId: (d.chat_ids || []).at(-1) || null, chatTitle: d.chat_title || null, boards: d.boards || 0,
+      firstBoard: d.first_board || null, boardTitles: d.board_titles || [] })),
+    ...(ok(makes) || []).map(m => ({ kind: m.type, id: m.id, title: m.title || 'Untitled', updated: m.updated || m.created || 0, version: m.latest,
+      versions: (m.versions || []).length, sessionId: m.session_id || null, chatTitle: m.chat_title || null, language: m.language || null,
+      excerpt: typeof m.excerpt === 'string' ? m.excerpt : '' })),
+  ];
+  return { items, render: status.status === 'fulfilled' && !!status.value?.available };
+}
+
+export function filterMakes(items, { type = 'all', query = '', order = 'newest' } = {}) {
+  const wanted = query.trim().toLocaleLowerCase();
+  const out = items.filter(item => (type === 'all' || item.kind === type)
+    && (!wanted || `${item.title} ${item.chatTitle || ''} ${(item.boardTitles || []).join(' ')}`.toLocaleLowerCase().includes(wanted)));
+  return out.sort((a, b) => order === 'oldest' ? a.updated - b.updated : b.updated - a.updated);
+}
+
+// -- deleting and restoring (core/content_trash.py) ------------------------------------------------------------------
+
+// The page asks for a one-time code; the desktop shell prompts, naming the make, and acts with its own secret. A plain
+// browser has no shell, so it says where to do it and asks for nothing.
+async function trashAct(body) {
+  const shell = window.jarvis?.contentTrash;
+  if (!shell) { toast('Delete and restore makes in the Kairos desktop app or the iPhone app.'); return null; }
+  let asked;
+  try { asked = await api(`${TRASH}/ask`, { method: 'POST', body: JSON.stringify(body) }); } catch { return null; }
+  if (!asked?.nonce) return null;
+  const done = await shell.act({ nonce: asked.nonce });
+  clearSharedReads();   // the shell changed things outside api(), so the next read must not reuse a cached one
+  if (!done?.ok) { if (!done?.cancelled) toast(done?.message || 'That did not work.', 'error'); return null; }
+  return done.result || {};
+}
+
+// -- what a card or the make's page can do -------------------------------------------------------------------------
+
+function download(href, filename) {
+  const link = el('a', { href, download: filename, hidden: true });
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
+// `done(what, result)` follows a duplicate ('duplicate', the copy) or a delete ('delete').
+function actionsFor(item, { done, version } = {}) {
+  const design = item.kind === 'design';
+  const n = version ?? item.version;
+  const chatGone = !item.sessionId || item.chatTitle === null;   // null: the chat was deleted; undefined: not known yet
+  return [
+    { id: 'open', text: 'Open', run: () => openItem(item, n) },
+    { id: 'chat', text: chatGone ? 'Its chat is gone' : `Open its chat`, disabled: chatGone, run: () => openChat(item) },
+    { id: 'duplicate', text: 'Duplicate', run: async () => {
+      const copy = design ? await api(`/api/designs/${item.id}/duplicate`, { method: 'POST', body: '{}' }).catch(() => null)
+        : await api(`/api/makes/${item.id}/duplicate`, { method: 'POST', body: JSON.stringify({ version: n || null }) }).catch(() => null);
+      if (!copy) return;
+      toast(`Made a copy: ${copy.title}.`, 'success');
+      await done?.('duplicate', copy);
+    } },
+    { id: 'remix', text: 'Remix in a new chat', run: () => remix(item, n) },
+    ...(design ? [] : [{ id: 'export', text: 'Export as HTML', run: () => download(`/api/makes/${item.id}/export?v=${n}`, `${safeName(item.title)}-v${n}.html`) }]),
+    { id: 'delete', text: 'Delete', danger: true, run: async () => {
+      const trashed = await trashAct({ action: 'delete', kind: design ? 'design' : 'make', id: item.id });
+      if (!trashed) return;
+      toast(`${item.title} moved to Recently deleted. You can restore it there for 30 days.`);
+      await done?.('delete');
+    } },
+  ];
+}
+
+function openItem(item, version) {
+  if (item.kind === 'design') go('library', { section: 'designs', designId: item.id });
+  else go('library', { section: 'makes', makeId: item.id, version: version || item.version });
+}
+
+function openChat(item) {
+  if (!item.sessionId) return;
+  if (item.kind === 'design') go('chat', { sessionId: item.sessionId, openDesign: item.id, mobileConversation: true });
+  else go('chat', { sessionId: item.sessionId, openMake: item.id, mobileConversation: true });
+}
+
+// A new chat seeded with a copy; the source and its chat are only read.
+async function remix(item, version) {
+  try {
+    if (item.kind === 'design') {
+      const copy = await api(`/api/designs/${item.id}/duplicate`, { method: 'POST', body: '{}' });
+      const chat = await api('/api/designs/chat', { method: 'POST', body: JSON.stringify({ design_id: copy.id, title: `Remix of ${item.title}`.slice(0, 120) }) });
+      go('chat', { sessionId: chat.session_id, openDesign: copy.id, mobileConversation: true });
+      return;
+    }
+    const out = await api(`/api/makes/${item.id}/remix`, { method: 'POST', body: JSON.stringify({ version: version || null }) });
+    go('chat', { sessionId: out.session_id, openMake: out.make.id, mobileConversation: true });
+  } catch { /* api() said why */ }
+}
+
+// A small menu under its button: Escape or a click elsewhere closes it, focus goes back to the button.
+function openMenu(anchor, host, actions, label) {
+  host.querySelectorAll('.makes-card-menu').forEach(menu => menu.remove());
+  const close = () => { menu.remove(); document.removeEventListener('pointerdown', outside, true); anchor.setAttribute('aria-expanded', 'false'); };
+  const outside = event => { if (!menu.contains(event.target) && event.target !== anchor) close(); };
+  const menu = el('div', { class: 'design-menu makes-card-menu rd-menu-in', role: 'menu', 'aria-label': label,
+    onkeydown: event => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); anchor.focus(); }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const items = [...menu.querySelectorAll('button:not(:disabled)')];
+        const at = items.indexOf(document.activeElement);
+        items[(at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+      }
+    } }, actions.map(action => el('button', { type: 'button', role: 'menuitem', class: `design-menu-item${action.danger ? ' danger' : ''}`,
+    'data-action': action.id, text: action.text, disabled: !!action.disabled,
+    onclick: async event => { event.stopPropagation(); close(); await action.run(); } })));
+  host.append(menu);
+  anchor.setAttribute('aria-expanded', 'true');
+  document.addEventListener('pointerdown', outside, true);
+  menu.querySelector('button:not(:disabled)')?.focus();
+}
+
+// -- card pictures ---------------------------------------------------------------------------------------------------
+
+function placeholder(item, note) {
+  return el('span', { class: 'makes-card-placeholder' }, [el('span', { class: 'makes-card-glyph', text: TYPE_NAME[item.kind] || 'Make' }),
+    note ? el('small', { text: note }) : null].filter(Boolean));
+}
+
+function picture(item, render, blobs) {
+  const preview = el('div', { class: 'design-card-preview makes-card-preview', 'aria-hidden': 'true', 'data-picture': 'placeholder' });
+  const image = (src, fallback) => {
+    const img = el('img', { alt: '', loading: 'lazy', src });
+    img.addEventListener('load', () => { preview.dataset.picture = 'image'; }, { once: true });
+    img.addEventListener('error', () => { preview.dataset.picture = 'placeholder'; img.replaceWith(fallback()); }, { once: true });
+    preview.append(img);
+  };
+  if (item.kind === 'design') {
+    const boards = () => el('span', { class: 'design-card-boards', text: item.boardTitles.join(' · ') || 'No boards yet' });
+    if (render && item.firstBoard) image(`/api/designs/${item.id}/boards/${item.firstBoard}/thumb?k=${item.version}`, boards);
+    else preview.append(boards());
+  } else if (item.kind === 'app') {
+    if (render) image(`/api/makes/${item.id}/thumb?k=${item.version}`, () => placeholder(item, 'No picture yet'));
+    else preview.append(placeholder(item, 'Pictures of apps come from the desktop app'));
+  } else if (item.kind === 'diagram') {
+    preview.append(placeholder(item));
+    // Its own SVG through <img>: scripts in it never run, and it loads nothing.
+    api(`/api/makes/${item.id}/versions/${item.version}`).then(data => {
+      if (!preview.isConnected && !preview.parentNode) return;
+      const url = URL.createObjectURL(new Blob([data.content], { type: 'image/svg+xml' }));
+      blobs.push(url);
+      preview.replaceChildren();
+      image(url, () => placeholder(item));
+      preview.classList.add('is-diagram');
+    }).catch(() => {});
+  } else if (item.excerpt) {
+    preview.classList.add('is-text');
+    preview.append(el('pre', { class: 'makes-card-excerpt', text: item.excerpt }));
+    preview.dataset.picture = 'text';
+  } else preview.append(placeholder(item));
+  return preview;
+}
+
+function card(item, render, blobs, refresh) {
+  const kind = TYPE_NAME[item.kind] || 'Make';
+  const detail = item.kind === 'design' ? `${item.boards} board${item.boards === 1 ? '' : 's'}` : `v${item.version}${item.language ? ` · ${item.language}` : ''}`;
+  const more = el('button', { type: 'button', class: 'rd-icon-btn makes-card-more', 'aria-label': `More for ${item.title}`, 'aria-haspopup': 'menu', 'aria-expanded': 'false', text: '⋯' });
+  const open = el('button', { type: 'button', class: 'makes-card-open', 'aria-label': `Open ${item.title}` }, [
+    picture(item, render, blobs),
+    el('span', { class: 'design-card-copy' }, [
+      el('span', { class: 'makes-card-title' }, [el('span', { class: 'makes-badge', text: kind }), el('strong', { text: item.title })]),
+      el('span', { class: 'meta', text: `${kind} · ${detail} · edited ${ago(item.updated)}` }),
+      el('span', { class: 'meta makes-card-chat', text: item.chatTitle ? `From ${item.chatTitle}` : item.sessionId ? 'Its chat is gone' : '' })]),
+  ]);
+  const node = el('article', { class: 'design-card makes-card', role: 'listitem', 'data-make-kind': item.kind, 'data-make-id': item.id }, [open, more]);
+  // One click handler for the whole card (the tests click the card itself), so the open button and the card never both fire.
+  node.addEventListener('click', event => { if (!event.target.closest('.makes-card-more, .makes-card-menu')) openItem(item); });
+  more.addEventListener('click', event => {
+    event.stopPropagation();
+    if (more.getAttribute('aria-expanded') === 'true') { node.querySelector('.makes-card-menu')?.remove(); more.setAttribute('aria-expanded', 'false'); return; }
+    openMenu(more, node, actionsFor(item, { done: () => refresh() }), `${item.title}: actions`);
+  });
+  return node;
+}
+
+// -- the gallery -------------------------------------------------------------------------------------------------------
+
+let galleryCleanup = () => {};
+
+// Library > Makes. `type` starts the filter (Library > Designs opens it on designs). Returns a cleanup.
+export async function renderMakesGallery(host, { type = 'all', onNewDesign, onDesignChat } = {}) {
+  galleryCleanup();
+  const state = { type: MAKE_TYPES.some(t => t.value === type) ? type : 'all', query: '', order: 'newest', items: [], render: false, trash: false };
+  const blobs = [];
+  const search = el('input', { type: 'search', class: 'design-search makes-search', placeholder: 'Search makes', 'aria-label': 'Search makes' });
+  const filter = segmented({ label: 'Type of make', value: state.type, options: MAKE_TYPES, onChange: value => { state.type = value; draw(); } });
+  filter.classList.add('makes-filter');
+  [...filter.querySelectorAll('button')].forEach((button, i) => { button.dataset.makeType = MAKE_TYPES[i].value; });
+  const order = el('select', { class: 'makes-order', 'aria-label': 'Sort makes' }, [
+    el('option', { value: 'newest', text: 'Recently updated' }), el('option', { value: 'oldest', text: 'Oldest updated' })]);
+  order.addEventListener('change', () => { state.order = order.value; draw(); });
+  const trashButton = el('button', { type: 'button', class: 'btn quiet makes-trash-toggle', 'aria-pressed': 'false', text: 'Recently deleted',
+    onclick: () => { state.trash = !state.trash; trashButton.setAttribute('aria-pressed', String(state.trash)); trashButton.textContent = state.trash ? 'Back to makes' : 'Recently deleted'; draw(); } });
+  const create = el('button', { type: 'button', class: 'btn primary', text: 'New design', onclick: event => onNewDesign?.(event.currentTarget) });
+  const withAi = el('button', { type: 'button', class: 'btn', text: 'Design with a model', title: 'A chat in Design mode: describe what you want and the model builds the boards',
+    onclick: () => onDesignChat?.() });
+  const grid = el('div', { class: 'design-grid makes-grid rd-stagger', role: 'list', 'aria-label': 'Makes' });
+  const status = el('p', { class: 'meta makes-gallery-status', role: 'status' });
+  const toolbar = el('div', { class: 'design-home-actions makes-toolbar' }, [search, create, withAi]);
+  const filters = el('div', { class: 'makes-filters' }, [filter, order, trashButton]);
+  host.replaceChildren(el('div', { class: 'makes-gallery' }, [toolbar, filters, status, grid]));
+  search.addEventListener('input', () => { state.query = search.value; draw(); });
+
+  const revoke = () => { blobs.splice(0).forEach(url => URL.revokeObjectURL(url)); };
+  async function refresh() {
+    try { Object.assign(state, await loadMakes()); } catch { status.textContent = 'Makes could not load. Open Library again to retry.'; grid.replaceChildren(); return; }
+    status.textContent = '';
+    await draw();
+  }
+  async function draw() {
+    if (!host.isConnected && host.parentNode === null) return;
+    revoke();
+    filter.hidden = order.hidden = state.trash;
+    grid.setAttribute('aria-label', state.trash ? 'Recently deleted makes' : 'Makes');
+    if (state.trash) { await drawTrash(); return; }
+    const shown = filterMakes(state.items, state);
+    grid.dataset.count = String(shown.length);
+    if (!shown.length) {
+      const query = state.query.trim();
+      grid.replaceChildren(query || state.type !== 'all'
+        ? emptyState({ title: 'No makes match', hint: query ? 'Try another title or chat.' : 'Nothing of this type yet.', actionLabel: 'Show everything',
+          onAction: () => { search.value = ''; state.query = ''; state.type = 'all'; filter.querySelector('[data-make-type="all"]')?.click(); draw(); } })
+        : emptyState({ title: 'No makes yet', hint: 'Apps, documents, diagrams, code and designs that a chat makes appear here.', actionLabel: 'New design',
+          onAction: () => onNewDesign?.(create) }));
+      return;
+    }
+    grid.replaceChildren(...shown.map(item => card(item, state.render, blobs, refresh)));
+  }
+  async function drawTrash() {
+    let listed;
+    try { listed = await api(`${TRASH}?area=makes`); } catch { grid.replaceChildren(el('p', { class: 'meta', text: 'Recently deleted could not load.' })); return; }
+    if (!state.trash) return;
+    const items = listed.items || [];
+    grid.dataset.count = String(items.length);
+    if (!items.length) {
+      grid.replaceChildren(emptyState({ title: 'Nothing deleted', hint: `Makes you delete stay here for ${listed.retention_days || 30} days, then go for good.` }));
+      return;
+    }
+    grid.replaceChildren(...items.map(item => el('article', { class: 'design-card makes-card makes-trash-card', role: 'listitem', 'data-make-kind': item.kind, 'data-make-id': item.id }, [
+      el('span', { class: 'design-card-copy' }, [
+        el('span', { class: 'makes-card-title' }, [el('span', { class: 'makes-badge', text: item.kind === 'design' ? 'Design' : 'Make' }), el('strong', { text: item.name })]),
+        el('span', { class: 'meta', text: `Deleted ${ago(item.deleted_at)} · ${item.days_left} day${item.days_left === 1 ? '' : 's'} left` })]),
+      el('button', { type: 'button', class: 'btn makes-restore', 'aria-label': `Restore ${item.name}`, text: 'Restore', onclick: async () => {
+        const done = await trashAct({ action: 'restore', kind: item.kind, id: item.id });
+        if (!done) return;
+        toast(done.message || `Restored ${item.name}.`, 'success');
+        await refresh();
+      } }),
+    ])));
+  }
+  galleryCleanup = () => { revoke(); galleryCleanup = () => {}; };
+  await refresh();
+  return { refresh, state, dispose: () => galleryCleanup() };
+}
+
+// -- one make, full page in Library -----------------------------------------------------------------------------
+
+let pageCleanup = () => {};
+export function closeMakePage() { pageCleanup(); }
+
+// A make on its own page: its body as in the Makes pane (makesViewer.js), at `version` (the card's) or the latest, with
+// Preview/Code, the version stepper, and the card's actions. Try fixing sends the error to the make's own chat.
+export async function openMakePage(container, makeId, { version = null } = {}) {
+  pageCleanup();
+  const controller = new AbortController();
+  const back = el('button', { type: 'button', class: 'btn quiet design-back', text: 'All makes', 'aria-label': 'All makes, in Library', onclick: () => go('library', { section: 'makes' }) });
+  const title = el('h2', { text: 'Make' });
+  const badge = el('span', { class: 'makes-badge', text: 'Make' });
+  const detail = el('span', { class: 'artifact-detail' });
+  const views = segmented({ label: 'View', value: 'preview', options: [{ value: 'preview', text: 'Preview' }, { value: 'code', text: 'Code' }],
+    onChange: mode => { content.views?.set(mode); fadeIn(content); } });
+  views.classList.add('makes-switch');
+  [...views.querySelectorAll('button')].forEach(button => button.setAttribute('aria-label', button.textContent));
+  const prev = el('button', { type: 'button', class: 'rd-icon-btn makes-step makes-step-prev', 'aria-label': 'Older version', text: '‹', onclick: () => step(-1) });
+  const next = el('button', { type: 'button', class: 'rd-icon-btn makes-step makes-step-next', 'aria-label': 'Newer version', text: '›', onclick: () => step(1) });
+  const label = el('span', { class: 'makes-step-label', 'aria-live': 'polite' });
+  const stepper = el('div', { class: 'makes-stepper', role: 'group', 'aria-label': 'Versions' }, [prev, label, next]);
+  const actionsHost = el('div', { class: 'makes-page-actions' });
+  // On a phone the actions go into a sheet, as a design's options do.
+  const options = el('button', { type: 'button', class: 'btn workspace-phone-only workspace-round makes-page-options', text: '…', 'aria-label': 'Make options',
+    onclick: () => { openPanelDialog({ title: 'Make options', body: actionsHost, owner: container, opener: options, onClose: () => header.append(actionsHost) }).panel.dataset.view = 'library'; } });
+  const header = el('div', { class: 'design-page-header makes-page-header' }, [back,
+    el('div', { class: 'makes-page-identity' }, [el('div', { class: 'makes-title-line' }, [title, badge]), detail]),
+    el('span', { class: 'design-spacer' }), views, stepper, options, actionsHost]);
+  const content = el('div', { class: 'artifact-preview makes-page-content' });
+  const body = el('div', { class: 'artifact-tab-panel makes-page-body' }, [content]);
+  const page = el('div', { class: 'makes-page rd-push-in', 'data-make-id': makeId }, [header, body]);
+  container.replaceChildren(page);
+  container.classList.add('library-make-open');
+  try { history.replaceState(null, '', `#/library/makes/${makeId}`); } catch { /* Not essential. */ }
+
+  const tab = { url: `/makes/${makeId}`, name: 'Make', controller, container: body, content, title, badge, detail, startVersion: Number(version) || null };
+  let item = null;
+  const sync = () => {
+    const make = tab.make;
+    const v = make?.version();
+    stepper.hidden = !v;
+    if (v) { label.textContent = v.label; prev.disabled = !v.canPrev; next.disabled = !v.canNext; }
+    views.hidden = !content.views;
+    if (content.views) {
+      const index = content.views.mode === 'code' ? 1 : 0;
+      views.style.setProperty('--rd-selected', index);
+      [...views.querySelectorAll('button')].forEach((button, i) => { button.setAttribute('aria-checked', String(i === index)); button.tabIndex = i === index ? 0 : -1; });
+    }
+    if (make?.meta) paintActions(make.meta, make.shown);
+  };
+  async function step(delta) { await tab.make?.step(delta); sync(); }
+  function paintActions(meta, shown) {
+    item = { kind: meta.type, id: meta.id, title: meta.title, version: meta.latest, sessionId: meta.session_id, chatTitle: item?.chatTitle };
+    const list = actionsFor(item, { version: shown, done: (what, copy) => what === 'duplicate' && copy?.id
+      ? go('library', { section: 'makes', makeId: copy.id }) : go('library', { section: 'makes' }) })
+      .filter(action => action.id !== 'open');
+    actionsHost.replaceChildren(...list.map(action => el('button', { type: 'button', class: `btn quiet${action.danger ? ' danger' : ''}`, 'data-action': action.id,
+      text: action.id === 'chat' && action.disabled ? 'Chat gone' : action.text.replace('Remix in a new chat', 'Remix'), disabled: !!action.disabled, onclick: () => action.run() })));
+  }
+  body.addEventListener('artifact-views', sync);
+  const make = mountMake(tab, {
+    onChange: sync,
+    onGone: () => { toast('That make is no longer available.'); go('library', { section: 'makes' }); },
+    fixError: report => fixFromPage(report),
+    draft: () => { toast('This app sent a message. Open its chat to add it to yours.'); return false; },
+  });
+  pageCleanup = () => {
+    controller.abort();
+    container.classList.remove('library-make-open');
+    try { if (/^#\/library\/makes\//.test(location.hash)) history.replaceState(null, '', location.pathname); } catch { /* Not essential. */ }
+    pageCleanup = () => {};
+  };
+  // The chat's title, for "Open its chat" (and to know whether the chat is still there).
+  api(`/api/makes/${makeId}`).then(async meta => {
+    const chat = meta.session_id ? await api(`/api/sessions/${meta.session_id}`).catch(() => null) : null;
+    if (item) { item.chatTitle = chat?.title || null; sync(); }
+    else item = { chatTitle: chat?.title || null };
+  }).catch(() => {});
+  await make.ready;
+  sync();
+  return () => pageCleanup();
+
+  // Try fixing from Library: the error goes to the make's own chat as a make_error reference (fenced by the server).
+  async function fixFromPage({ make: meta, version: n, error }) {
+    if (!meta.session_id) { toast('This make has no chat to fix it in.'); return false; }
+    const { startTurn, getInFlight } = await import('./chatStream.js');
+    if (getInFlight(meta.session_id)?.status === 'processing') { toast('That chat is still replying. Try again when it is done.'); return false; }
+    try {
+      startTurn(meta.session_id, item?.chatTitle || 'Chat', 'This app hit an error. Please fix it.', [],
+        [{ kind: 'make_error', make_id: meta.id, version: n, error: error.slice(0, 4000), label: `${meta.title} v${n}` }]);
+    } catch (problem) { toast(problem.message, 'error'); return false; }
+    toast(`Sent to ${item?.chatTitle || 'its chat'}.`, 'success');
+    return true;
+  }
+}
+

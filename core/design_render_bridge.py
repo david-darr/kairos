@@ -243,6 +243,63 @@ async def thumbnail(design_id: str, slug: str) -> Optional[bytes]:
     return png
 
 
+MAKE_THUMB_SIZE = (960, 600)
+
+
+def make_job(make_id: str, version: int) -> dict:
+    """The render job for an app's card picture (Makes unit D): its own frame route at one version, with a fixed channel
+    name. electron/designRender.js loads it only in the make partition, under every guard an app has in the Makes pane
+    (electron/makesFrameGuard.js), with the desktop window's sign-in, so the route's owner check holds as for the pane."""
+    from core import chat_makes
+    if not chat_makes.MAKE_ID.fullmatch(make_id or "") or isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        raise ValueError("Not a make version.")
+    w, h = MAKE_THUMB_SIZE
+    return {"kind": "png", "make": True, "path": f"/api/makes/{make_id}/frame?v={version}&channel=kthumb{make_id[:6]}",
+            "w": w, "h": h, "scale": 1, "grow": False, "paged": False, "min_h": 0, "hide": []}
+
+
+async def make_thumbnail(make_id: str) -> Optional[bytes]:
+    """An app's card picture at its latest version: cached beside the make, rendered again when the version changes.
+    Without the desktop app it is the cached one, or None (the gallery shows a placeholder)."""
+    from core import chat_makes
+    data = chat_makes.get(make_id)
+    if data["type"] != "app":
+        return None
+    path = chat_makes.thumb_path(make_id)
+    stamp = path.with_suffix(".json")
+    current = str(data["latest"])
+    if path.is_file() and stamp.is_file() and stamp.read_text() == current:
+        return path.read_bytes()
+    if not available():
+        return path.read_bytes() if path.is_file() else None
+    job_id = secrets.token_hex(8)
+    future = asyncio.get_running_loop().create_future()
+    _pending[job_id] = future
+    await _q().put({"id": job_id, **make_job(make_id, data["latest"])})
+    try:
+        png = await asyncio.wait_for(future, timeout=JOB_SECONDS)
+    except asyncio.TimeoutError:
+        raise Unavailable("The desktop app did not finish the app's picture in time.") from None
+    finally:
+        _pending.pop(job_id, None)
+    if not png.startswith(b"\x89PNG"):
+        raise RuntimeError("The render window returned something other than a PNG.")
+    try:
+        from PIL import Image
+        image = Image.open(io.BytesIO(png))
+        if image.width > THUMB_WIDTH:
+            image = image.resize((THUMB_WIDTH, max(1, round(image.height * THUMB_WIDTH / image.width))))
+        out = io.BytesIO()
+        image.save(out, "PNG", optimize=True)
+        png = out.getvalue()
+    except Exception:
+        pass
+    if chat_makes.exists(make_id):     # not trashed meanwhile
+        path.write_bytes(png)
+        stamp.write_text(current)
+    return png
+
+
 def _refresh(packet: dict) -> None:
     """After a change, re-render the changed boards' thumbnails (background)."""
     if not available() or _loop is None:
