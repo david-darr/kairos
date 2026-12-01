@@ -109,6 +109,22 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
     assert.equal(phonePill.corner, 'bottom', 'on a phone the pill docks at the bottom');
     assert.ok(phonePill.left === 12 && phonePill.width === 390 - 24, `edge to edge inside a 12 px gutter (${JSON.stringify(phonePill)})`);
     assert.ok(phonePill.clear && phonePill.bottom <= phonePill.inner - 12, `above the composer and the bottom edge (${JSON.stringify(phonePill)} ${await js("JSON.stringify(document.querySelector('.bots-shell .bots-composer')?.getBoundingClientRect())")})`);
+    // A composer that grows or is pushed up with no resize and no animation ending (a second line, a reply bar, its
+    // container changing) moves the pill within two frames, not on the next 1 s tick (2026-12-01: the closing Bots popup
+    // left the page 240 ms after the resize, the composer snapped into view with no event, and the pill sat over it).
+    const pillAfterFrames = change => js(`(async()=>{const c=document.querySelector('.bots-shell .bots-composer'),host=c.parentElement;
+      for(const n of [c,host])n.style.transition='none';${change};
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      const p=${pill}.getBoundingClientRect(),b=c.getBoundingClientRect();return {pillTop:p.top,pillBottom:p.bottom,top:b.top,bottom:b.bottom,height:b.height}})()`);
+    // Once the page's own finite motion is over, so no animation or transition ending can be what moves the pill.
+    await waitFor("document.getAnimations().every(a=>a.effect?.getComputedTiming().iterations===Infinity)");
+    const resting = await pillAfterFrames('');
+    const grown = await pillAfterFrames("c.style.paddingTop='120px'");
+    assert.ok(grown.top < resting.top - 100 && Math.abs(grown.pillBottom - (grown.top - 8)) <= 1, `a composer that grows without motion pushes the pill up within two frames (${JSON.stringify({ resting, grown })})`);
+    const pushed = await pillAfterFrames("c.style.paddingTop='';host.style.paddingBottom='90px'");
+    assert.ok(Math.abs(pushed.height - resting.height) < 1 && pushed.top < resting.top - 80 && Math.abs(pushed.pillBottom - (pushed.top - 8)) <= 1, `a composer its container pushes up moves the pill within two frames (${JSON.stringify({ resting, pushed })})`);
+    const back = await pillAfterFrames("host.style.paddingBottom='';c.style.transition='';host.style.transition=''");
+    assert.ok(Math.abs(back.top - resting.top) < 1 && Math.abs(back.pillTop - resting.pillTop) <= 1 && Math.abs(back.pillBottom - (back.top - 8)) <= 1, `and the pill comes back down with it (${JSON.stringify({ resting, back })})`);
     await capture?.('phone-call-pill');
     await win.setContentSize(...originalSize); await delay(150);
     await js("document.querySelector('.call-pill .call-pill-back').click()");
