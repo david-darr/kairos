@@ -412,6 +412,14 @@
   .kairos-redesign.sidebar-collapsed #sidebar > .rd-needs:hover { background: var(--rd-wash); }
   .kairos-redesign.sidebar-collapsed #sidebar > .rd-needs :is(.rd-needs-avatars, .rd-needs-text) { display: none; }
   .kairos-redesign.sidebar-collapsed #sidebar > .rd-needs .rd-needs-count { min-width: 22px; height: 22px; }
+  /* Each rail button's own content on its centre too (David, 2026-12-01: "not properly aligned within their containers";
+     measured before: the Updates count 15 px right and 11 px up, the All tabs icon 5.5 px left, the Profile avatar 5 px left,
+     the switcher's mark 1 px right and down). The count was still the corner badge it is beside the avatars, which the rail
+     hides; All tabs and Profile kept the gap before their hidden, zero-width labels (the gap rules above lose to the :is()
+     rows' id specificity, so these repeat the ids); the mark is 46 px in a box whose border leaves it 44. */
+  .kairos-redesign.sidebar-collapsed #sidebar > #rd-needs .rd-needs-count { position: static; }
+  .kairos-redesign.sidebar-collapsed #sidebar :is(#rd-all-tabs-btn, .sidebar-user-card) { gap: 0; }
+  .kairos-redesign.sidebar-collapsed #sidebar .rd-brand-mk > .k-mark-svg { margin: -1px; }
 }
 
 /* Forge chats are marked wherever chats are listed: a small tag in the working blue (the mock's .ftag), no
