@@ -23,7 +23,10 @@ Tests, Electron checks and helpers. Every suite runs on its own, with temp data
 - One Electron run at a time machine-wide: create the folder
   `data/electron.lock` (wait if it exists), run, remove it only if you created
   it. The lock is for test runs, never for a window a person opened.
-- The full `ui-smoke.cjs` takes about 20 minutes. While working, run
+- The full `ui-smoke.cjs` takes about 30 minutes, in three parts that run one
+  after another, each its own Electron with its own limit
+  (`ui-smoke-parts.cjs`); the end prints PASS or FAIL and the time of each.
+  Rerun one part with `run-electron-test.cjs ui-smoke --part 2`. While working, run
   `node scripts/run-electron-test.cjs ui-smoke --changed`: it runs only the
   checks for the files this branch changed (`ui-smoke-areas.cjs`; `--list`
   shows the areas, `--dry` prints the plan). It falls back to the full run
