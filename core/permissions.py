@@ -178,10 +178,12 @@ def record_event(entry: dict) -> None:
     _save(data)
 
 
-def record_mode_change(session_id: str, mode: str, user: str) -> None:
+def record_mode_change(session_id: str, mode: str, user: str, via: str | None = None) -> None:
+    """`via` says how, when it was not the header's pill: "text" for the person's own typed words
+    (services/chat_text_controls.py, 2026-11-30)."""
     data = _load()
     _record(data, {"decision": "chat_mode_changed", "session_id": session_id,
-                   "mode": mode, "by": user})
+                   "mode": mode, "by": user, **({"via": via} if via else {})})
     _save(data)
 
 
@@ -807,9 +809,11 @@ def _default_choices(tool: str, target: str | None) -> list[dict]:
     return choices
 
 
-def answer(request_id: str, choice_id: str, user: str) -> bool:
+def answer(request_id: str, choice_id: str, user: str, via: str | None = None) -> bool:
     """Resolve a pending request. Request ids are server-made, so a model
-    cannot answer its own question by guessing one."""
+    cannot answer its own question by guessing one. `via` "text": answered in the
+    person's own typed words (services/chat_text_controls.py), kept in the audit
+    so a typed approval can be told from a clicked one (review L2, 2026-11-30)."""
     request = pending_request(request_id)
     if request is None or request.kind == "question":
         return False
@@ -848,7 +852,7 @@ def answer(request_id: str, choice_id: str, user: str) -> bool:
         _remember(rule, request.surface)
     data = _load()
     _record(data, {"decision": choice["behavior"], "tool": request.tool, "content": request.target,
-                   "scope": choice["scope"], "by": user, "request_id": request_id})
+                   "scope": choice["scope"], "by": user, "request_id": request_id, **({"via": via} if via else {})})
     _save(data)
     reason = ("Allowed by the owner." if choice["behavior"] == "allow"
               else f"{request.tool} was refused by the owner.")

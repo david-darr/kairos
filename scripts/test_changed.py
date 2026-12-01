@@ -65,7 +65,8 @@ UI_FLAGS = {"design": "--design-only", "google": "--google-only", "g3": "--g3-on
             "mobile": "--mobile-only", "mobile-shell": "--mobile-shell-only", "g2": "--g2-only",
             "chat-references": "--chat-references-only", "desktop-layout": "--desktop-layout-only", "home": "--home-only",
             "media-viewer": "--media-viewer-only", "makes": "--makes-only",
-            "settings-desk": "--settings-desk-only", "composer-voice": "--composer-voice-only"}
+            "settings-desk": "--settings-desk-only", "composer-voice": "--composer-voice-only",
+            "text-controls": "--text-controls-only"}
 # Plain-language words for the units named after Part 2 groups, so file names can match them.
 UNIT_WORDS = {"g1": "kip appearance home mascot", "g2": "chat composer attachments voice dictation artifact panes",
               "g3": "agents phone appearance village", "g4": "notes email", "g4-calendar": "calendar", "g5": "library documents vault",
@@ -75,7 +76,8 @@ UNIT_WORDS = {"g1": "kip appearance home mascot", "g2": "chat composer attachmen
               "media-viewer": "chat media viewer images video audio attachments artifact",
               "makes": "makes pane design designs files artifact chat apps react sucrase chart runtime",
               "settings-desk": "settings desk sections connections integrations account",
-              "composer-voice": "composer voice dictate dictation open mic send forge bots chat mobiledictation"}
+              "composer-voice": "composer voice dictate dictation open mic send forge bots chat mobiledictation",
+              "text-controls": "chat composer permission permissions model picker approval text controls"}
 SYNONYMS = {"agents": "bots", "agent": "bots", "bot": "bots", "frontdesk": "fdbot fdwork frontdesk kip", "kip": "frontdesk mascot",
             "redesign": "", "views": ""}
 

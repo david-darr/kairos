@@ -169,6 +169,12 @@ function build(session) {
         showPermissionPrompt(entry.permission, () => { entry.permission = null; });
       }
       const replyCard = replyBody.closest('.msg');
+      // The permission typed in words (services/chat_text_controls.py, 2026-11-30): this pane's mode follows it.
+      if (entry.status === 'done' && entry.textControl?.kind === 'permission') {
+        const mode = entry.textControl.mode === 'auto' ? 'auto' : 'base';
+        modeSelect.value = mode; modeSelect.dataset.saved = mode; modeControl.dataset.mode = mode; modeNotice.hidden = mode !== 'auto';
+        replyCard?.classList.add('msg-text-control');
+      }
       if (entry.status === 'done' && entry.handoffs) { replyCard?.remove(); handoffs.refresh(); }
       if (entry.status === 'failed' && replyCard && !replyCard.classList.contains('msg-failed')) {
         replyCard.classList.add('msg-failed');

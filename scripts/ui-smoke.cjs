@@ -69,6 +69,9 @@ function liveEvent(id, type, value) {
   liveBroadcast({ type, sessionId: id, turnId: run.turnId, revision: run.revision, value });
 }
 function liveFinish(id, status = 'done') { liveChange(id, { status, stopping: false, permission: null, error: null }); }
+// The header's controls in plain words (text-controls-checks.cjs): its stand-in server answers only while demoState.textControls is set.
+const textControls = require('./text-controls-checks.cjs');
+const textControlsBackend = textControls.backend({ state: demoState, liveRuns, liveBroadcast, liveChange, liveChunk, liveFinish });
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   // The site (docs/) may read GitHub's public release data; nothing else leaves.
@@ -156,6 +159,8 @@ const server = http.createServer(async (req, res) => {
         if (active) liveFinish(parsed.session_id, 'stopped');
         res.end(JSON.stringify({ stopping: active })); return;
       }
+      const typedControl = textControlsBackend.mutate(url.pathname, req.method, parsed);
+      if (typedControl !== undefined) { res.end(JSON.stringify(typedControl)); return; }
       const updated = (url.pathname.startsWith('/api/image-provider') && imageBackend.mutate(url.pathname, req.method, parsed)) || botsAnswer(backend => backend.mutate?.(url.pathname, req.method, parsed, Object.fromEntries(url.searchParams)))
         || (demoState.g4Live && g4Backend.mutate(url.pathname, req.method, parsed)) || mutate(url.pathname === '/api/chat/live' ? '/api/chat/stream' : url.pathname,
         req.method, parsed, Object.fromEntries(url.searchParams));
@@ -747,6 +752,13 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['media viewer'], errors }, null, 2));
       console.log('Screenshots: ' + output);
       return;
+    }
+    if (process.argv.includes('--text-controls-only')) {  // The header's controls in plain words, both looks, desktop and phone (text-controls-checks.cjs).
+      await textControls.run({ js, win, waitFor, delay, navigate, capture, demoState, writes, liveRuns });
+      assert.deepEqual(errors, [], 'Text controls renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['text controls'], errors }, null, 2));
+      console.log('PASS: text controls (raising only by the confirm button, Undo, the model by text, an approval answered by typing yes naming its card, focus kept in the composer, the card hidden in another chat and back, a draft answering only the card it began under (begun before the card, card A replaced by B, a failed send then B, a queued message brought back with Edit, a key pressed as the window came back), typing over a held draft, a header command after its turn ended shown as applied, the Full access offer ending and never offered from history, phone sheet answered by typing; Night and Parchment).');
+      console.log('Screenshots: ' + output); return;
     }
     if (process.argv.includes('--chat-popups-only')) {  // Every popup, menu and side panel in a chat (chat-popups-checks.cjs).
       const problems = await require('./chat-popups-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
@@ -3145,7 +3157,7 @@ app.whenReady().then(async () => {
     partDone(2, ["10 empty views and unavailable status", "website desktop/mobile layouts, anchors, images, five preview states, live halftone and fallback, release-driven downloads, phone menu, FAQ, 404 and reduced motion", "site demo from disk", "Agents profile and draft retention", "Agent birth and turns: 12 cases", "Agent appearance and reduced motion", `UI-3 conversation layout: ${agentLayout.checks} assertions`]);
     }  // ==== End of part 2
 
-    if (inPart(3)) {  // ==== Part 3 of the full run: every Bots check
+    if (inPart(3)) {  // ==== Part 3 of the full run: every Bots check, then the header's controls in plain words
     // Every Bots check (scripts/bots-*-checks.cjs), each from a fresh page and the plain demo, leaving it as it found it.
     for (const file of botsChecks) {
       win.setContentSize(1440, 900);
@@ -3155,7 +3167,14 @@ app.whenReady().then(async () => {
       finally { delete demoState.botsLive; delete demoState.botsCore; }
       console.log('PASS: ' + file);
     }
-    partDone(3, botsChecks);
+    // Typed commands and typed approval answers (text-controls-checks.cjs, the same run as --text-controls-only), from
+    // a fresh page. It sets and clears its own stand-in state and puts the look back, so it can run last.
+    win.setContentSize(1440, 900);
+    await win.loadURL(base);
+    await waitFor("!!document.querySelector('.nc-cards')");
+    await textControls.run({ js, win, waitFor, delay, navigate, capture, demoState, writes, liveRuns });
+    console.log('PASS: text controls (Night and Parchment, desktop and phone)');
+    partDone(3, [...botsChecks, 'text controls']);
     }  // ==== End of part 3
     console.log("Screenshots: " + output);
   } catch (error) {

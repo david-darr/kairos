@@ -7,7 +7,8 @@ Domain logic behind the routes. Routes stay thin and call these; these call
 
 - **Chat:** `chat_service.py` (one live brain per session), `chat_live.py`
   (server-owned turns, broadcast to every open client), `chat_background.py`,
-  `chat_summary.py`, `background_tasks.py`.
+  `chat_summary.py`, `background_tasks.py`. The header's permission mode and model: `chat_controls.py`
+  (one path for the header and for words); `chat_text_controls.py` applies a typed header command or approval.
 - **Agents:** `agent_service.py`, `agent_handoff.py`, `agent_calls.py`,
   `agent_memory_upkeep.py`, `swarm_service.py`. Bots mode (2026-10-28): `bot_record.py`
   (fields, upgrade, defaults, presets, configured create), `bot_threads.py` (thread

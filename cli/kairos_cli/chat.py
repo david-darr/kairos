@@ -77,10 +77,26 @@ def model_label(session: dict, choices: list[dict]) -> str:
     return one_line(session.get("model_override") or endpoint.get("model") or endpoint.get("name"), 40)
 
 
-async def start_turn(conn: Connection, session_id: str, text: str, references: list[dict] | None = None) -> str:
-    started = await conn.post("/api/chat/live", {"session_id": session_id, "message": text,
-                                                 "references": references or [], "request_id": uuid.uuid4().hex})
-    return started["turn_id"]
+async def start_turn(conn: Connection, session_id: str, text: str, references: list[dict] | None = None,
+                     *, origin: str = "typed") -> str:
+    """Start a turn. `origin` "script" (kairos -p and pipes) tells Kairos the words are not typed by a person
+    here and now, so they are never read as a header command or an approval (security review M1, 2026-11-30).
+    A send that started no turn raises KairosError with what Kairos said instead (no more KeyError)."""
+    started = await conn.post("/api/chat/live", {"session_id": session_id, "message": text, "origin": origin,
+                                                 "references": references or [], "request_id": uuid.uuid4().hex}) or {}
+    if started.get("turn_id"):
+        return started["turn_id"]
+    control = started.get("text_control") or {}
+    raise KairosError(control.get("line") or "Kairos did not start a reply.")
+
+
+async def answer_in_words(conn: Connection, session_id: str, text: str, approval_id: str) -> dict:
+    """The interactive view's typed answer to the approval it is showing: Kairos answers that approval only,
+    and only while it is the one waiting (security review H2, 2026-11-30). Returns Kairos's whole answer:
+    `text_control` for an answer or a refusal, or `turn_id` when the turn had ended and the words were not a yes or
+    no, so they went to the model as an ordinary message (re-review R-L2)."""
+    return await conn.post("/api/chat/live", {"session_id": session_id, "message": text, "origin": "typed",
+                                              "approval_id": approval_id, "request_id": uuid.uuid4().hex}) or {}
 
 
 async def stop_turn(conn: Connection, session_id: str) -> bool:
