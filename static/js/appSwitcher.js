@@ -14,7 +14,9 @@
 import { el } from './api.js';
 import { appMark, APPS } from './appMarks.js';
 
-const CHEVRON = '<svg class="rd-brand-chev" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+// A switcher's arrow (David, 2026-12-01: change the dropdown arrow): the up-and-down chevrons that say "pick one of
+// several", at the sidebar's own 1.7 line, instead of a lone down caret that read as "expand".
+const CHEVRON = '<svg class="rd-brand-chev" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7.5 9.5 4.5-4.5 4.5 4.5M7.5 14.5l4.5 4.5 4.5-4.5"/></svg>';
 const CHECK = '<svg class="rd-mrow-check" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg>';
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 

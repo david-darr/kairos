@@ -30,8 +30,9 @@
 .kairos-redesign .rd-brandbtn .rd-brand-txt { display: flex; flex-direction: column; min-width: 0; }
 .kairos-redesign .rd-brandbtn .rd-brand-name { font-weight: 600; letter-spacing: .3em; font-size: 16px; white-space: nowrap; }
 .kairos-redesign .rd-brandbtn .rd-brand-sub { margin-top: 1px; font-size: 11px; font-weight: 400; letter-spacing: 0; color: var(--rd-ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kairos-redesign .rd-brandbtn .rd-brand-chev { margin-left: auto; flex: none; width: 13px; height: 13px; color: var(--rd-ink-faint); transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
-.kairos-redesign .rd-brandbtn[aria-expanded="true"] .rd-brand-chev { transform: rotate(180deg); }
+/* The up-and-down chevrons (appSwitcher.js) read the same either way up, so opening darkens them instead of turning them. */
+.kairos-redesign .rd-brandbtn .rd-brand-chev { margin: 0 4px 0 auto; flex: none; width: 16px; height: 16px; color: var(--rd-ink-faint); transition: color var(--rd-dur-fade) var(--rd-ease); }
+.kairos-redesign .rd-brandbtn:is(:hover, [aria-expanded="true"]) .rd-brand-chev { color: var(--rd-ink); }
 .kairos-redesign .rd-brandbtn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
 
 /* -- The app switcher menu: glass, grows from the logo ---------------------------------------------- */
