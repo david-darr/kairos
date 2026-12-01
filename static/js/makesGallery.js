@@ -46,11 +46,18 @@ export async function loadMakes() {
   return { items, render: status.status === 'fulfilled' && !!status.value?.available };
 }
 
+// Each source comes sorted by its server (designs and makes, most recently changed first), so the two are merged by
+// that time and neither is re-sorted: the server's own order stands where times tie.
 export function filterMakes(items, { type = 'all', query = '', order = 'newest' } = {}) {
   const wanted = query.trim().toLocaleLowerCase();
   const out = items.filter(item => (type === 'all' || item.kind === type)
     && (!wanted || `${item.title} ${item.chatTitle || ''} ${(item.boardTitles || []).join(' ')}`.toLocaleLowerCase().includes(wanted)));
-  return out.sort((a, b) => order === 'oldest' ? a.updated - b.updated : b.updated - a.updated);
+  const oldest = order === 'oldest';
+  const lists = [out.filter(item => item.kind === 'design'), out.filter(item => item.kind !== 'design')].map(list => oldest ? list.reverse() : list);
+  const [a, b] = lists, merged = [];
+  let i = 0, j = 0;
+  while (i < a.length && j < b.length) merged.push((oldest ? b[j].updated < a[i].updated : b[j].updated > a[i].updated) ? b[j++] : a[i++]);
+  return merged.concat(a.slice(i), b.slice(j));
 }
 
 // -- deleting and restoring (core/content_trash.py) ------------------------------------------------------------------
