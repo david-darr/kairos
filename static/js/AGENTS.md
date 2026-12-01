@@ -24,11 +24,10 @@ per tab (`views/chat.js`, `views/settings.js`, `views/tool-store.js` and so on).
   view drawn above the HTML, so anything shown over it must hide it.
 - `vendor/`: third-party bundles, built by `scripts/build-chat-vendor.cjs` and
   `scripts/build-forge-vendor.cjs`. Do not edit by hand.
-- The Makes pane: `makesPane.js` (the header), `makesViewer.js` (an app, document, diagram or code) and
-  `makesBridge.js` (an app's only door out of its sandboxed frame), and `makesDraft.js` (a make the model is still
-  writing, shown as text in the Code view). The libraries an app may load live in
-  `static/vendor/makes/`, built by `scripts/build-makes-vendor.cjs`. Library > Makes (every make from every chat,
-  designs included, and one make full page): `makesGallery.js`.
+- The Makes pane: `makesPane.js` (the header), `makesViewer.js` (an app, document, diagram or code),
+  `makesBridge.js` (an app's only door out of its sandboxed frame), `makesDraft.js` (a make the model is still writing,
+  as text in the Code view). An app's libraries: `static/vendor/makes/`, built by `scripts/build-makes-vendor.cjs`.
+  Library > Makes (every make from every chat, designs included, and one make full page): `makesGallery.js`.
 
 ## Rules
 
@@ -54,8 +53,7 @@ per tab (`views/chat.js`, `views/settings.js`, `views/tool-store.js` and so on).
 - `botsTranscript.js`, `views/botsAutomations.js`, `../css/bots-attention.css`, `../css/bots-automation-calendar.css`, `../css/bots-automations.css`.
 - `../css/bots-avatar.css`, `../css/bots-cards.css`, `../css/bots-chat.css`, `../css/bots-composer.css`, `../css/bots-connections.css`.
 - `../css/bots-create.css`, `../css/bots-grants.css`, `../css/bots-kip.css`, `../css/bots-memory-activity.css`, `../css/bots-memory.css`.
-- `../css/bots-panel.css`, `../css/bots-permissions.css`, `../css/bots-shell.css`, `../css/bots-sidebar.css`, `../css/bots-skills.css`.
-- `../css/bots.css`.
+- `../css/bots-panel.css`, `../css/bots-permissions.css`, `../css/bots-shell.css`, `../css/bots-sidebar.css`, `../css/bots-skills.css`, `../css/bots.css`.
 
 Bots Phases 4-6 (teams, front desk, workbench, data, usage, lifecycle, voice, onboarding):
 - `botsAppBridge.js`, `botsAppFrame.js`, `botsBackup.js`, `botsBrowserProfiles.js`, `botsCallBar.js`.
@@ -63,11 +61,9 @@ Bots Phases 4-6 (teams, front desk, workbench, data, usage, lifecycle, voice, on
 - `botsDelegationModel.js`, `botsFrontDesk.js`, `botsFrontDeskCards.js`, `botsFrontDeskModel.js`, `botsGoalCard.js`.
 - `botsHandoffChip.js`, `botsHelpCard.js`, `botsHints.js`, `botsMakeModel.js`, `botsNewRoom.js`.
 - `botsNewTask.js`, `botsNotices.js`, `botsPackageModel.js`, `botsPackagePreview.js`, `botsPeerApprovalCard.js`.
-- `botsPlaceChooser.js`, `botsPlanMeters.js`, `botsPoint.js`, `botsPrefs.js`.
-- `botsQuotaCard.js`, `botsReport.js`, `botsRichRows.js`, `botsRoomMembers.js`, `botsRoomModel.js`.
+- `botsPlaceChooser.js`, `botsPlanMeters.js`, `botsPoint.js`, `botsPrefs.js`, `botsQuotaCard.js`, `botsReport.js`, `botsRichRows.js`, `botsRoomMembers.js`, `botsRoomModel.js`.
 - `botsRoomPanel.js`, `botsRoomStream.js`, `botsRowKinds.js`, `botsSectionMake.js`, `botsSectionReach.js`.
-- `botsSectionSites.js`, `botsSectionTeam.js`, `botsSectionUsage.js`, `botsSectionWatch.js`.
-- `botsSectionWork.js`, `botsSettingsBots.js`, `botsSettingsComputers.js`, `botsSettingsPages.js`, `botsSettingsUsage.js`.
+- `botsSectionSites.js`, `botsSectionTeam.js`, `botsSectionUsage.js`, `botsSectionWatch.js`, `botsSectionWork.js`, `botsSettingsBots.js`, `botsSettingsComputers.js`, `botsSettingsPages.js`, `botsSettingsUsage.js`.
 - `botsSetupCard.js`, `botsSetupChecklist.js`, `botsSpeak.js`, `botsSpotlight.js`, `botsTaskPage.js`.
 - `botsTeamCanvas.js`, `botsTeamChips.js`, `botsTeamDialogs.js`, `botsTeamHost.js`, `botsTeamInstructions.js`.
 - `botsTeamMapModel.js`, `botsTeamMemory.js`, `botsTeamSettings.js`, `botsTeamSetupCard.js`, `botsTemplates.js`.
@@ -76,5 +72,4 @@ Bots Phases 4-6 (teams, front desk, workbench, data, usage, lifecycle, voice, on
 - `botsWorkbenchComputer.js`, `botsWorkbenchData.js`, `botsWorkbenchFiles.js`, `botsWorkbenchHost.js`, `botsWorkbenchModel.js`.
 - `views/botsRoom.js`, `views/botsTeamMap.js`, `../css/bots-data.css`, `../css/bots-delegation.css`, `../css/bots-frontdesk.css`.
 - `../css/bots-lifecycle.css`, `../css/bots-onboarding.css`, `../css/bots-prefs.css`, `../css/bots-rooms.css`, `../css/bots-teams.css`.
-- `../css/bots-usage.css`, `../css/bots-voice.css`, `../css/bots-watch.css`, `../css/bots-widgets.css`, `../css/bots-work.css`.
-- `../css/bots-workbench.css`.
+- `../css/bots-usage.css`, `../css/bots-voice.css`, `../css/bots-watch.css`, `../css/bots-widgets.css`, `../css/bots-work.css`, `../css/bots-workbench.css`.
