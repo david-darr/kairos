@@ -34,6 +34,11 @@ const SHEET_PATH = /^\/api\/characters\/([a-f0-9]{12})\/sheet\?v=[1-9][0-9]{0,2}
 // the navigation guard, no popups, permissions or downloads. The frame route still checks the signed-in owner.
 const MAKE_PATH = /^\/api\/makes\/([a-f0-9]{12})\/frame\?v=[1-9][0-9]{0,5}&channel=kthumb[a-f0-9]{6}$/;
 const MAKE_SETTLE_MS = 700;
+// The whole picture, load to capture, gets this long (fix pass, review M2). An app that never finishes loading (a
+// while(true) loop), never readies its fonts or never runs an animation frame would otherwise hold the one worker for
+// every later job. When the deadline passes, or the backend cancels the job, the window is destroyed (its renderer
+// crashed first, so a page spinning in a loop goes too) and the worker moves on.
+const MAKE_DEADLINE_MS = 15000;
 let activeWindow = null, activeJob = '';
 let running = false, stopped = false, controller = null, configured = false;
 // The content's height: the bottom of the body's last child (the viewer script measures the same way).
@@ -136,16 +141,29 @@ async function renderMake(origin, job) {
   const win = new BrowserWindow({ show: false, width: w, height: h, useContentSize: true, frame: false, paintWhenInitiallyHidden: true,
     webPreferences: { ...makesGuard.guestPreferences({}), offscreen: true, backgroundThrottling: false } });
   activeWindow = win; activeJob = job.id;
+  let timer = null;
+  const ended = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('the app did not draw within 15 seconds')), Number(job.deadline_ms) > 0 ? Math.min(Number(job.deadline_ms), MAKE_DEADLINE_MS) : MAKE_DEADLINE_MS);
+    win.once('closed', () => reject(new Error('the app picture was cancelled')));
+  });
+  ended.catch(() => {});
+  const step = promise => Promise.race([promise, ended]);
   try {
     if (win.webContents.session !== host.session) throw new Error('the app picture window is not in the make partition');
     win.webContents.setAudioMuted(true);
-    await win.loadURL(origin + job.path);
-    await win.webContents.executeJavaScript('document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))).then(() => 1)', true).catch(() => 1);
-    await new Promise(resolve => setTimeout(resolve, MAKE_SETTLE_MS));   // an app draws after its scripts run (React, JSX)
-    const image = (await win.webContents.capturePage()).resize({ width: w, height: h, quality: 'best' });
+    await step(win.loadURL(origin + job.path));
+    // No user gesture for the app's page (review L1): `false`, so its code cannot use the clipboard or other
+    // activation-gated APIs while it is drawn.
+    await step(win.webContents.executeJavaScript('document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))).then(() => 1)', false).catch(() => 1));
+    await step(new Promise(resolve => setTimeout(resolve, MAKE_SETTLE_MS)));   // an app draws after its scripts run (React, JSX)
+    const image = (await step(win.webContents.capturePage())).resize({ width: w, height: h, quality: 'best' });
     return { type: 'image/png', body: image.toPNG() };
   } finally {
-    if (!win.isDestroyed()) win.destroy();
+    clearTimeout(timer);
+    if (!win.isDestroyed()) {
+      try { win.webContents.forcefullyCrashRenderer(); } catch { /* already gone */ }
+      win.destroy();
+    }
     if (activeWindow === win) { activeWindow = null; activeJob = ''; }
   }
 }
@@ -369,4 +387,4 @@ function start({ backendUrl, token }) {
 
 function stop() { stopped = true; controller?.abort(); if (activeWindow && !activeWindow.isDestroyed()) activeWindow.destroy(); }
 
-module.exports = { start, stop, allowedRequest, renderMake, JOB_PATH, VIDEO_PATH, SHEET_PATH, THREE_PATH, MAKE_PATH, KD_ID, HIDE_RULES };
+module.exports = { start, stop, allowedRequest, renderMake, JOB_PATH, VIDEO_PATH, SHEET_PATH, THREE_PATH, MAKE_PATH, MAKE_DEADLINE_MS, KD_ID, HIDE_RULES };

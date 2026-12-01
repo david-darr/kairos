@@ -57,7 +57,7 @@ export function filterMakes(items, { type = 'all', query = '', order = 'newest' 
 
 // The page asks for a one-time code; the desktop shell prompts, naming the make, and acts with its own secret. A plain
 // browser has no shell, so it says where to do it and asks for nothing.
-async function trashAct(body) {
+export async function trashAct(body) {
   const shell = window.jarvis?.contentTrash;
   if (!shell) { toast('Delete and restore makes in the Kairos desktop app or the iPhone app.'); return null; }
   let asked;

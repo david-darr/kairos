@@ -327,6 +327,12 @@ app.whenReady().then(async () => {
     // changing version), whatever the page does first (measured 2026-11-30: removing, blanking or hiding it first all log it).
     // It is Electron's, not Kairos's, so it is kept apart like an app's own console. Exactly that line, nothing wider.
     if (/^Uncaught Error: Invalid guestInstanceId: \d+$/.test(details.message)) { appConsole.push(details.message); return; }
+    // Its promise form (a <webview> removed while Electron's own code still loads its src; Makes unit D fix pass) is
+    // Electron's only when Electron's own bundle logged it; from anywhere else (Kairos's code) it counts, with its source.
+    if (/^Uncaught \(in promise\) Error: Invalid guestInstanceId: \d+$/.test(details.message)) {
+      if (/^node:electron\/js2c\//.test(details.sourceId || '')) { appConsole.push(details.message); console.log(`(Electron's own webview code logged: ${details.message} at ${details.sourceId})`); return; }
+      errors.push(`${details.message} (${details.sourceId}:${details.lineNumber})`); return;
+    }
     if (details.level === 'error' || /ResizeObserver/i.test(details.message))
       errors.push(/ResizeObserver/i.test(details.message) ? `${details.message} after ${lastCapture} (${details.sourceId}:${details.lineNumber})` : details.message);
   });

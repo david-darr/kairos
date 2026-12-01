@@ -7,6 +7,7 @@ app's own:
 
     POST /__test/makes                 {session_id, type, title, content, language?} -> the make (core/chat_makes.create)
     POST /__test/makes/{id}/versions   {session_id, content}                         -> the new version (chat_makes.update)
+    POST /__test/makes/{id}/delete     a make removed outright (the checks' own scratch makes)
     POST /__test/reset                 every make and the trash removed (Makes unit D's gallery checks start clean)
     GET  /__test/sessions/{id}         a chat this server made (a remix's), with its messages
 
@@ -87,6 +88,12 @@ def _create(body: dict = Body(...)):
 def _version(make_id: str, body: dict = Body(...)):
     result = chat_makes.update(make_id, body["session_id"], text=body["content"], by="Scripted model")
     return {"version": result["version"]}
+
+
+@app.post("/__test/makes/{make_id}/delete")
+def _delete(make_id: str):
+    chat_makes.delete(make_id)
+    return {"ok": True}
 
 
 @app.post("/__test/reset")

@@ -58,10 +58,14 @@ async function openDesign(container, designId, options) {
     const copy = await api(`/api/designs/${designId}/duplicate`, { method: 'POST', body: '{}' }).catch(() => null);
     if (copy) go('library', { section: 'designs', designId: copy.id });
   } });
+  // Delete moves the design to the account's trash, as Library > Makes does (makesGallery.js trashAct): the desktop
+  // shell asks with its own prompt and acts; Recently deleted can restore it for 30 days. Never a hard delete here.
   const remove = el('button', { type: 'button', class: 'btn quiet danger', text: 'Delete', onclick: async () => {
-    const ok = await confirmDialog({ title: 'Delete this design?', message: 'Its boards, versions and comments are removed. This cannot be undone.', confirmLabel: 'Delete' });
-    if (!ok) return;
-    await api(`/api/designs/${designId}`, { method: 'DELETE' }); go('library', { section: 'designs' });
+    const { trashAct } = await import('../makesGallery.js');
+    const done = await trashAct({ action: 'delete', kind: 'design', id: designId });
+    if (!done) return;
+    toast(`${design?.title || 'The design'} moved to Recently deleted. You can restore it there for 30 days.`);
+    go('library', { section: 'designs' });
   } });
   const modelHost = el('div', { class: 'design-model-host' });
   const header = el('div', { class: 'design-page-header' }, [back, el('span', { class: 'design-spacer' }),

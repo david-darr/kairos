@@ -6,13 +6,16 @@
 //                         render worker); an app's picture from the render worker (electron/designRender.js renderMake) is
 //                         a real drawing made in the make partition; open shows the make full page at the card's version
 //                         (a link at an older version opens that one); Open its chat opens the chat with the make beside it.
-//                         Night and Parchment at 1440 and 1100, and a phone width.
+//                         Night and Parchment at 1440 and 1100, and a phone width. Fix pass: an app that loops forever,
+//                         never readies its fonts or never runs an animation frame gives up at the worker's deadline with
+//                         its window destroyed, and the next app still draws (review M2); a drawn app has no user gesture (L1).
 //   makes-gallery-filter  the type filter, search (title and chat) and the sort by last update.
 //   makes-remix           Remix in a new chat opens a new chat with a copy beside it, seeded with a reply naming the copy;
 //                         the source, its versions and its chat are untouched; Duplicate adds an independent copy.
 //   makes-delete-restore  Delete goes through the real trash routes and a stand-in desktop shell (the real describe and act
 //                         with the shell's secret, as electron/content-trash.js does): the card goes, Recently deleted lists
 //                         it, Restore brings it back with its storage. Without the shell (a browser) nothing is deleted.
+//                         The design page's own Delete asks the trash too and never sends DELETE /api/designs.
 //   makes-app-storage     an app keeps data with window.kairos.storage: a value survives the app being closed and opened
 //                         again, another make does not see it, and a write past 5 MB is refused while earlier ones stay.
 //
@@ -29,6 +32,16 @@ const HABIT = v => `<!doctype html><html><head><title>Habits</title><style>body{
 const DOC = '# Release notes\n\n- Faster start\n- New gallery';
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60" width="120" height="60"><rect x="4" y="4" width="60" height="30" rx="6" fill="none" stroke="black"/><text x="12" y="24">Start</text></svg>';
 const CODE = 'def tip(bill, pct):\n    return round(bill * pct / 100, 2)\n';
+// Fix pass (review M2): apps that would hold the render worker forever; and (L1) one that paints red once it has a user gesture.
+const HANGS = {
+  loop: '<!doctype html><html><body><p>spin</p><script>while (true) {}</script></body></html>',
+  fonts: "<!doctype html><html><body><p>fonts</p><script>Object.defineProperty(document, 'fonts', { value: { ready: new Promise(function () {}) } });</script></body></html>",
+  frames: '<!doctype html><html><body><p>frames</p><script>window.requestAnimationFrame = function () { return 0; };</script></body></html>',
+};
+const GESTURE = `<!doctype html><html><head><style>html,body{margin:0;height:100%}</style></head><body><script>
+function paint() { document.body.style.background = navigator.userActivation && navigator.userActivation.hasBeenActive ? 'rgb(255, 0, 0)' : 'rgb(0, 128, 0)'; }
+paint(); setInterval(paint, 20);
+</script></body></html>`;
 
 async function run({ js, win, waitFor, capture, delay, navigate, errors, base }) {
   const { webContents: allContents, nativeImage } = require('electron');
@@ -143,6 +156,30 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, base })
     for (let i = 0; i < bitmap.length; i += 4 * 97) colours.add(bitmap.readUInt32LE(i));
     assert.ok(size.width === 960 && size.height === 600 && colours.size > 3, `the app's picture is a real drawing: ${JSON.stringify(size)}, ${colours.size} colours`);
     await assert.rejects(designRender.renderMake(base, { id: 'bad', make: true, kind: 'png', w: 960, h: 600, path: `/api/makes/${habit}/frame?v=3&channel=other123` }), /refused/);
+    // Review M2: an app that never finishes loading, never readies its fonts or never runs an animation frame gives up
+    // at the deadline (shortened here), its window destroyed, and the worker draws the next app normally.
+    const job = id => ({ id: `check-${id}`, make: true, kind: 'png', w: 960, h: 600, deadline_ms: 3000, path: `/api/makes/${id}/frame?v=1&channel=kthumb${id.slice(0, 6)}` });
+    const extraIds = [];
+    for (const [name, html] of Object.entries(HANGS)) {
+      const id = await apps.addMake('s1', 'app', `Hangs ${name}`, html);
+      extraIds.push(id);
+      const started = Date.now();
+      // Raced against 12 s so a worker without the deadline (8b1c3c57) fails here instead of hanging the run.
+      const outer = new Promise((_, reject) => setTimeout(() => reject(new Error('still drawing after 12 s')), 12000));
+      await assert.rejects(Promise.race([designRender.renderMake(base, job(id)), outer]), /did not draw within/, `the ${name} app gives up at the deadline`);
+      assert.ok(Date.now() - started < 9000, `the ${name} app was given up on in time (${Date.now() - started} ms)`);
+      const alive = () => allContents.getAllWebContents().filter(wc => !wc.isDestroyed() && wc.getURL().includes(`/api/makes/${id}/`)).length;
+      for (let i = 0; i < 40 && alive(); i++) await delay(50);    // destroying a page stuck in a loop finishes on a later tick
+      assert.equal(alive(), 0, `the ${name} app's window is gone`);
+    }
+    const after = nativeImage.createFromBuffer((await designRender.renderMake(base, job(habit))).body);
+    assert.equal(after.getSize().width, 960, 'the worker draws the next app after a hung one');
+    // Review L1: drawing gives the app no user gesture (it would paint itself red with one).
+    const gestureId = await apps.addMake('s1', 'app', 'Gesture', GESTURE);
+    const gesture = nativeImage.createFromBuffer((await designRender.renderMake(base, job(gestureId))).body).toBitmap();
+    const middle = (300 * 960 + 480) * 4;     // BGRA
+    assert.ok(gesture[middle + 2] < 60 && gesture[middle + 1] > 90, `the app drawn has no user activation (red ${gesture[middle + 2]}, green ${gesture[middle + 1]})`);
+    for (const id of [...extraIds, gestureId]) await apps.call('POST', `/__test/makes/${id}/delete`, {});   // the gallery's counts below stay as they were
 
     // -- makes-gallery-filter -----------------------------------------------------------------------------------------
     await gallery(total);
@@ -235,6 +272,23 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, base })
     await waitFor(`!!document.querySelector('${card(quiz)}')`);
     assert.equal((await apps.call('POST', `/api/makes/${quiz}/storage`, { op: 'get', key: 'best' })).value, 42, 'restored with its storage');
     assert.ok((await apps.call('GET', '/api/makes?chat=s2')).some(m => m.id === quiz), 'its chat lists it again');
+    // The design page's own Delete goes to the trash too (fix pass): it asks the trash routes for a code, never DELETE /api/designs.
+    const designId = await js("fetch('/api/designs').then(r => r.json()).then(d => d[0].id)");
+    await navigate('library', { section: 'designs', designId });
+    await waitFor(`!!document.querySelector('.design-page[data-design-id="${designId}"]')`, 15000);
+    await js("window.__requests = []; window.__realFetch = window.fetch; window.fetch = (url, init = {}) => { window.__requests.push({ url: String(url), method: (init && init.method) || 'GET', body: (init && init.body) || null }); return window.__realFetch(url, init); }; true");
+    const beforeDesign = errors.length;
+    await js("[...document.querySelectorAll('.design-page button.danger')].find(b => b.textContent === 'Delete').click(); true");
+    await waitFor("window.__requests.some(r => r.url.includes('/api/content-trash/ask'))");
+    await delay(600);
+    const sentByPage = await js('window.__requests');
+    await js('window.fetch = window.__realFetch; delete window.__realFetch; delete window.__requests; true');
+    const designAsk = sentByPage.find(r => r.url.includes('/api/content-trash/ask'));
+    assert.deepEqual(JSON.parse(designAsk.body), { action: 'delete', kind: 'design', id: designId }, 'the design page asks the trash for a code');
+    assert.ok(!sentByPage.some(r => r.method === 'DELETE'), `the design page never hard-deletes: ${JSON.stringify(sentByPage)}`);
+    // The demo's design lives in the fake UI server, not in the real trash routes' store, so the ask answers 404: only that is logged.
+    const designLogged = errors.splice(beforeDesign);
+    assert.ok(designLogged.every(line => /status of 404/.test(line)), `only the ask's 404 was logged: ${designLogged}`);
     await js('delete window.jarvis; delete window.__trashAsked; true');
     console.log('PASS makes delete and restore');
 

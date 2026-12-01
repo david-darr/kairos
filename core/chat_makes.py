@@ -465,6 +465,7 @@ def left_index(make_id: str, session_id: Optional[str]) -> None:
 STORAGE_QUOTA = 5 * 1024 * 1024
 MAX_KEY = 200
 MAX_KEYS = 1000
+MAX_DEPTH = 32          # how deep a stored value's lists and objects may nest
 STORAGE_OPS = ("get", "set", "remove", "keys", "clear")
 
 
@@ -481,8 +482,43 @@ def _storage(make_id: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _storage_text(values: dict) -> bytes:
+    """The stored file exactly: compact JSON, UTF-8. The quota counts these bytes and nothing else is written (fix
+    pass, review M1: an indented, ASCII-escaped file could be many times what was counted)."""
+    return json.dumps(values, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
 def storage_bytes(values: dict) -> int:
-    return len(json.dumps(values, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    return len(_storage_text(values))
+
+
+def _depth_ok(value, depth: int = 0) -> bool:
+    """No list or object nests deeper than MAX_DEPTH (checked without recursion, so a deep value cannot overflow it)."""
+    stack = [(value, depth)]
+    while stack:
+        item, level = stack.pop()
+        if isinstance(item, (list, dict)):
+            if level >= MAX_DEPTH:
+                return False
+            stack.extend((child, level + 1) for child in (item.values() if isinstance(item, dict) else item))
+    return True
+
+
+def _write_storage(make_id: str, data: bytes) -> None:
+    """Atomically replace the storage file with exactly `data`."""
+    import os
+    import tempfile
+    from core.atomic_io import _replace
+    folder = _folder(make_id)
+    fd, tmp = tempfile.mkstemp(dir=str(folder), prefix=".tmp_", suffix=".json")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        _replace(tmp, str(_storage_file(make_id)))
+    except Exception:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
 
 
 def _key(key) -> str:
@@ -510,18 +546,20 @@ def storage(make_id: str, op: str, key=None, value=None) -> dict:
         if op == "remove":
             values.pop(key, None)
         else:
+            if not _depth_ok(value):
+                raise MakeError(f"A stored value nests lists and objects at most {MAX_DEPTH} deep.")
             try:
-                json.dumps(value)
+                json.dumps(value, allow_nan=False)
             except (TypeError, ValueError):
                 raise MakeError("A stored value is plain data: text, numbers, true/false, lists or objects.") from None
             if key not in values and len(values) >= MAX_KEYS:
                 raise QuotaError(f"An app keeps at most {MAX_KEYS} keys.")
             values[key] = value
-        used = storage_bytes(values)
-        if used > STORAGE_QUOTA:
+        data = _storage_text(values)
+        if len(data) > STORAGE_QUOTA:
             raise QuotaError(f"This app's storage is full ({STORAGE_QUOTA // (1024 * 1024)} MB per app). Remove something first.")
-        write_json_atomic(str(_storage_file(make_id)), values)
-        return {"ok": True, "used": used, "quota": STORAGE_QUOTA}
+        _write_storage(make_id, data)
+        return {"ok": True, "used": len(data), "quota": STORAGE_QUOTA}
 
 
 # -- export: one self-contained HTML file (decision D3 a) ----------------------------------------------------------
@@ -552,8 +590,10 @@ _VENDOR_TAG = re.compile(r"""<script\b[^>]*\bsrc\s*=\s*["']?(?:https?://[^/"'\s>
 
 
 def _inline_script(text: str) -> str:
-    """A script's text safe inside <script>: no closing tag, no comment opener (which would change how it parses)."""
-    return text.replace("</script", "<\\/script").replace("</SCRIPT", "<\\/SCRIPT").replace("<!--", "<\\!--")
+    """A script's text safe inside <script>: no closing tag in any letter case (review L5), no comment opener (which
+    would change how it parses)."""
+    text = re.sub(r"</(script)", r"<\\/\1", text, flags=re.I)
+    return text.replace("<!--", "<\\!--")
 
 
 def export_html(make_id: str, n: Optional[int] = None) -> tuple[str, str]:

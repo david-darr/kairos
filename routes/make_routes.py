@@ -124,22 +124,29 @@ async def duplicate(make_id: str, body: CopyBody, user: str = Depends(require_us
 @router.post("/{make_id}/remix")
 async def remix(make_id: str, body: CopyBody, user: str = Depends(require_user)) -> dict:
     """Remix in a new chat: a new chat of this person's, seeded with a copy of the version on show and a first reply
-    that names it, so the model reads and changes the copy there. The source and its chat are only read."""
+    that names it, so the model reads and changes the copy there. The source and its chat are only read.
+
+    The seeded reply is the model's own earlier words, so it holds only Kairos's text: the make's id, type and version,
+    never its model-written title (review L2); the card shows the title from the server. The copy is checked before the
+    chat is made, and a copy that still fails removes the chat again (review L3): no empty chat, no server error."""
     _bind_loop()
     from core.session_manager import session_manager
     data = _own(make_id, user)
     n = body.version or data["latest"]
     try:
-        chat_makes.content(make_id, n)
-    except LookupError as error:
+        chat_makes.validate_content(data["type"], chat_makes.content(make_id, n))
+    except (LookupError, ValueError) as error:
         _copy_failed(error)
     session = session_manager.create_session(f"Remix of {data['title']}"[:80], owner_user=user)
-    new = chat_makes.copy(make_id, owner=user, session_id=session["id"], by="You", version=n, title=data["title"])
-    link_title = new["title"].replace("[", "").replace("]", "")[:60]
+    try:
+        new = chat_makes.copy(make_id, owner=user, session_id=session["id"], by="You", version=n, title=data["title"])
+    except (LookupError, ValueError, OSError) as error:
+        session_manager.delete_session(session["id"])
+        _copy_failed(error if not isinstance(error, OSError) else ValueError("The copy could not be saved. Try again."))
     session_manager.append_message(session["id"], "assistant", (
-        f"This chat remixes the {chat_makes.TYPE_NAMES[new['type']].lower()} \"{link_title}\" (version {n} of the "
-        f"original). It is a separate copy, make {new['id']}: changing it here leaves the original as it was.\n\n"
-        f"[Make: {link_title}](/makes/{new['id']})\n\nTell me what to change."))
+        f"This chat remixes {chat_makes.TYPE_NAMES[new['type']].lower()} make {make_id} (version {n}) from another "
+        f"chat. It is a separate copy, make {new['id']}: changing it here leaves the original as it was.\n\n"
+        f"[Make](/makes/{new['id']})\n\nTell me what to change."))
     return {"session_id": session["id"], "make": chat_makes.summary(new)}
 
 
