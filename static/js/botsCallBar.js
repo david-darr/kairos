@@ -64,9 +64,32 @@ export function mountCallBar({ agent, members = null, snapshot, mute, hangup, re
     }
     return { left: Math.round(Math.max(gap, Math.min(left, innerWidth - r.width - gap))), top: Math.round(top) };
   }
+  // A composer that grows, shrinks or shifts with no resize and no animation ending (the Bots composer taking its phone
+  // form a few hundred ms after the window narrows, a Dictate row, a reply bar, a typed second line) re-places the pill
+  // in the same frame, before it paints (2026-12-01: the pill sat over the phone composer until the 1 s timer). Each
+  // composer and its parent are watched by their border box (padding counts), so a composer moved by its container
+  // changing size counts as well.
+  const sized = typeof ResizeObserver === 'function' ? new ResizeObserver(() => place()) : null;
+  const tracked = new Set();
+  function track() {
+    if (!sized) return;
+    for (const node of tracked) if (!node.isConnected) { sized.unobserve(node); tracked.delete(node); }
+    for (const thing of document.querySelectorAll(BOTTOM_THINGS)) {
+      if (root.contains(thing)) continue;
+      for (const node of [thing, thing.parentElement]) if (node && node !== document.body && !tracked.has(node)) { tracked.add(node); sized.observe(node, { box: 'border-box' }); }
+    }
+  }
+  // A composer added anywhere in the page (a chat opening) is watched from its first layout.
+  const arrivals = new MutationObserver(records => {
+    for (const record of records) for (const node of record.addedNodes) {
+      if (node.nodeType === 1 && !root.contains(node) && (node.matches(BOTTOM_THINGS) || node.querySelector(BOTTOM_THINGS))) { track(); return; }
+    }
+  });
+  arrivals.observe(document.body, { childList: true, subtree: true });
   function place() {
     // Never after destroy(): a frame queued by the page's mutations (or the stylesheet arriving) would put it back.
     if (destroyed || root.hasAttribute('data-dragging')) return;
+    track();
     const host = topDialog() || document.body;
     if (root.parentNode !== host) host.append(root);
     const panels = [...document.querySelectorAll(MODAL_PANELS)].filter(node => !root.contains(node) && node.getClientRects().length).map(node => node.getBoundingClientRect());
@@ -86,8 +109,7 @@ export function mountCallBar({ agent, members = null, snapshot, mute, hangup, re
         chosen = { left: chosen.left, top: Math.round(Math.max(8, sheetTop - r.height - 8)) };
       }
     }
-    root.style.left = `${chosen.left}px`; root.style.top = `${chosen.top}px`;
-  }
+    root.style.left = `${chosen.left}px`; root.style.top = `${chosen.top}px`;  }
   // A sheet opening or closing re-places the pill at once (Settings toggles its scrim's class; dialogs their open).
   let queued = false;
   const watched = { attributes: true, attributeFilter: ['open', 'class'] };
@@ -150,7 +172,7 @@ export function mountCallBar({ agent, members = null, snapshot, mute, hangup, re
   return {
     root, refresh, place,
     level(name, value) { root.style.setProperty(name, value); },
-    destroy() { destroyed = true; clearInterval(timer); watch.disconnect(); document.removeEventListener('keydown', key); removeEventListener('resize', place); document.removeEventListener('animationend', settled, true); document.removeEventListener('transitionend', settled, true); root.remove(); },
+    destroy() { destroyed = true; clearInterval(timer); watch.disconnect(); arrivals.disconnect(); sized?.disconnect(); tracked.clear();document.removeEventListener('keydown', key); removeEventListener('resize', place); document.removeEventListener('animationend', settled, true); document.removeEventListener('transitionend', settled, true); root.remove(); },
   };
 }
 
