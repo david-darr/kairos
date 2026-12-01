@@ -1088,8 +1088,25 @@ async function makes({ js, waitFor, delay, navigate, win, capture, base, errors,
           await waitFor(`!!document.querySelector('${pane} .design-board')`);
           assert.equal(await js("[...document.querySelectorAll('.chat-pane-stack > .chat-stacked-pane')].map(p => p.dataset.paneKind).sort().join()"), 'computer,design', `the design and the Computer pane are stacked (${where})`);
           await capture(`makes-with-computer-${look}-${width}`);
-          await js("import('/static/js/chatComputerPane.js').then(m => m.closeChatComputer(false))");
-          await close();
+          // Closing the last pane under reduced motion: the chat column takes the room back at once, with the composer inside it.
+          // 2026-12-01: style.css's reduced-motion rule gives every property a .01ms transition, and #chat-main's flex-grow went
+          // 0 -> 1 from 0 while its basis jumped to 0%, so for that first frame the column was 0px wide and the composer 26px,
+          // overflowing by its buttons (the "no sideways scroll" failure in ui-smoke part 2, which runs here under reduced motion).
+          // Both panes close and the width is read in one task, so the transition is always at its start (it failed every time).
+          const reducedBefore = await js("matchMedia('(prefers-reduced-motion: reduce)').matches");
+          await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+          try {
+            await delay(100);
+            const closed = await js(`Promise.all([import('/static/js/chatComputerPane.js'), import('/static/js/chatContent.js')]).then(([computer, content]) => {
+              computer.closeChatComputer(false); content.closeArtifact();
+              const m = document.querySelector('#chat-main').getBoundingClientRect(), l = document.querySelector('.chat-layout').getBoundingClientRect(), b = document.querySelector('.chat-input-bar');
+              return { main: Math.round(m.width), gap: Math.round(l.right - m.right), bar: b.clientWidth, scroll: b.scrollWidth }; })`);
+            assert.ok(closed.main >= 380 && Math.abs(closed.gap) <= 2 && closed.scroll <= closed.bar + 2,
+              `closing the last pane under reduced motion gives the chat its width back in the same frame, composer inside: ${JSON.stringify(closed)} (${where})`);
+          } finally {
+            await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: reducedBefore ? [{ name: 'prefers-reduced-motion', value: 'reduce' }] : [] });
+            await delay(100);
+          }
         }
 
         if (overflow) assert.deepEqual(await overflow(), [], `no sideways scroll (${where})`);

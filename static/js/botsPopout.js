@@ -92,7 +92,9 @@ export function openBotsPopout({ opener = document.activeElement } = {}) {
     if (disposed) return;
     disposed = true; current = null;
     panel.removeAttribute('id'); panel.inert = true; panel.classList.remove('is-on');
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { unmountRail(); panel.remove(); }
+    // At phone width its fade rules (desktop only) no longer apply, so waiting for the fade would leave it in the page as
+    // a plain block for 240 ms, pushing the whole page off screen (2026-12-01): it goes at once, as with reduced motion.
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || !desktop.matches) { unmountRail(); panel.remove(); }
     else setTimeout(() => { unmountRail(); panel.remove(); }, motionMs('--rd-dur-fade', 200) + 40); // gone once its fade (redesign-sidebar.css .rd-history) has ended, with slack
     document.removeEventListener('pointerdown', outside, true);
     document.removeEventListener('keydown', onKey);

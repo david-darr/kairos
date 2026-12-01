@@ -61,9 +61,14 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, ca
     assert.equal(await js(`document.querySelector('[aria-label="Chat width"]').value`), 'wide');
     await clickText('[data-bots-settings] button', 'Check setup'); await waitFor("document.querySelectorAll('[data-bots-settings] .bots-setup-row').length===6");
     await win.setContentSize(390, 844);
-    // Wait for the phone layout to settle rather than a fixed 150 ms, which a loaded machine can miss (2026-11-17: it failed
-    // only inside --bots-only, never alone).
-    await waitFor("innerWidth <= 400 && [...document.querySelectorAll('[data-bots-settings] button:not(.bots-switch),[data-bots-settings] input,[data-bots-settings] select,[data-bots-settings] a')].filter(n=>n.getBoundingClientRect().width).every(n=>n.getBoundingClientRect().height>=44)", 4000).catch(() => {});
+    // Measure the settled phone layout (2026-12-01). Settings was opened again just above, so its entrance is still running
+    // here: the page rises 14px on a spring (rd-rise, settingsKit.js staggerEntrance; about 1.1s with the nav's stagger).
+    // getBoundingClientRect includes that transform, and with a fractional offset at y≈1800 its float math reports a 44px
+    // button as 43.9998px. That, not a loaded machine, is what failed in --part 3; the layout box is 44px throughout, so no
+    // person sees a smaller target. The old wait polled the same height test and gave up silently, so it hid this.
+    const settling = "document.getAnimations().filter(a=>a.playState==='running'&&a.effect?.getComputedTiming().endTime!==Infinity&&a.effect?.target?.closest?.('.settings-window'))";
+    await waitFor(`innerWidth <= 400 && ${settling}.length === 0`, 4000);
+    assert.deepEqual(await js(`${settling}.map(a=>a.animationName||a.transitionProperty)`), [], 'the phone targets are measured once Settings has settled');
     // Switches keep their size and get a 44px target from an invisible area around them (bots-prefs.css).
     assert.ok(await js("[...document.querySelectorAll('[data-bots-settings] button:not(.bots-switch),[data-bots-settings] input,[data-bots-settings] select,[data-bots-settings] a')].filter(n=>n.getBoundingClientRect().width).every(n=>n.getBoundingClientRect().height>=44)"));
     await capture?.('phone-bots-onboarding');
