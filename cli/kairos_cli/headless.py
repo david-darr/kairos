@@ -7,7 +7,9 @@ Rich only, no prompt_toolkit, so it starts fast and pipes cleanly.
 - --output-format stream-json: one JSON object per line as things happen.
 
 Permissions: --permissions deny (the default) refuses every prompt the moment
-it arrives, so an unattended run can never hang or silently approve.
+it arrives, so an unattended run can never hang or silently approve. The prompt
+is sent as a script's (origin "script"), so "yes" or "set permission mode to
+auto" in it is never read as an answer or a header command.
 --permissions ask prompts on the terminal, and only when there is one.
 
 Exit codes: 0 done; 1 failed; 2 stopped, or a permission was refused.
@@ -60,7 +62,8 @@ class Headless:
             except asyncio.TimeoutError:
                 raise KairosError("Could not reach Kairos's live feed.")
             started = time.monotonic()
-            turn_id = await chat.start_turn(self.conn, session_id, prompt)
+            # A script's words: never a header command or an approval, whatever they say.
+            turn_id = await chat.start_turn(self.conn, session_id, prompt, origin="script")
             self.emit("started", session_id=session_id, turn_id=turn_id)
             text_parts: list[str] = []
             steps: list[dict] = []

@@ -652,3 +652,33 @@
 /* 2026-11-24: in the Windows app the surface bar's buttons at its right end stop short of the window's own buttons above
    them (style.css --window-controls-w, 0 elsewhere). */
 :root.electron-shell:not(.platform-mac) .forge-workspace > .forge-surface-bar { padding-right: var(--window-controls-w); }
+
+/* 2026-11-30 (David's ask): Dictate is a round glass button immediately left of Send on a desktop, in the Forge Home prompt and in a
+   session's prompt. (It was phone-only; mobileDictation.js now places it before Send when the window is wide.) It is the size of the Send
+   beside it: 36px in Forge Home, 36px in a session pane and 42px in the Forge shell, where Send is 42. Forge has no Open Mic (a session
+   here is started or continued by typing, and there is no voice conversation to open), so Dictate is the only voice button. Each state
+   reads without gold: red while it records, dimmed while it transcribes. The phone's own layout is untouched (ms-composer rules). */
+@media (min-width: 769px) {
+  .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic:not([hidden]) {
+    --rd-press: .9; position: relative; display: grid; place-items: center; flex: none; box-sizing: border-box;
+    width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0; gap: 0; margin: 0;
+    border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill);
+    background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
+    color: var(--rd-ink-dim); cursor: pointer;
+    transition: color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), background var(--rd-dur-spring-snappy) var(--rd-spring-snappy),
+      border-color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+  }
+  .kairos-redesign[data-view="forgeShell"] .forge-transcript-footer > .ms-forge-mic:not([hidden]) { width: 42px; height: 42px; min-width: 42px; min-height: 42px; }
+  .kairos-redesign .ms-forge-mic > svg { width: 16px; height: 16px; }
+  .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic:hover:not(:disabled) { background: var(--rd-surface-2); color: var(--rd-ink); }
+  .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+  .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic.recording {
+    color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); background: color-mix(in srgb, var(--danger) 12%, transparent);
+  }
+  .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic.busy { opacity: .55; }
+  /* Reduced motion: the base rule's selector again, so it wins on specificity: no press shrink, and only colour fades. */
+  @media (prefers-reduced-motion: reduce) {
+    .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic:not([hidden]) { --rd-press: 1; transition: color var(--rd-dur-fade) var(--rd-ease), background var(--rd-dur-fade) var(--rd-ease), border-color var(--rd-dur-fade) var(--rd-ease); }
+    .kairos-redesign :is(.forge-composer .chat-input-right, .forge-transcript-footer) > .ms-forge-mic:not([hidden]):active { transform: none; }
+  }
+}

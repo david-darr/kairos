@@ -21,7 +21,7 @@ import { createRecorder, transcribeBlob, getSpeechStatus, isRecordingSupported }
 import { createOpenMic } from "../openMic.js";
 import { createRealtimeOpenMic } from "../openMicRealtime.js";
 import { createChatActivity } from '../chatActivity.js';
-import { showPermissionPrompt, dismissPermissionPrompt } from '../permissionPrompt.js';
+import { showPermissionPrompt, dismissPermissionPrompt, visiblePermission } from '../permissionPrompt.js';
 import { mountSideChat, openSideChat, closeSideChat, mainOpened, sideChatSessionId, canSplit, SESSION_MIME } from '../sideChat.js';
 import { mountChatFind } from '../chatFind.js';
 import { openWebCapture } from '../screenCapture.js';
@@ -66,7 +66,8 @@ const ICON_PROMPT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none"
 const ICON_PLUS = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
 const ICON_STOP = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
 const ICON_MIC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>';
-const ICON_OPENMIC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M4 4l16 16" opacity="0"/><circle cx="12" cy="12" r="10.5" opacity=".45"/></svg>';
+// 2026-11-30: a waveform, so Open Mic (a live conversation) no longer looks like Dictate (the microphone) beside it in the prompt.
+const ICON_OPENMIC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="10" x2="4" y2="14"/><line x1="8" y1="6" x2="8" y2="18"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="16" y1="7" x2="16" y2="17"/><line x1="20" y1="10" x2="20" y2="14"/></svg>';
 const ICON_SEND = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
 const ICON_X = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>';
 const ICON_CHEVRON = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
@@ -435,6 +436,156 @@ function syncPermissionPill(mode) {
   pill.setAttribute('aria-label', `Permissions: ${PERMISSION_NAMES[mode] || PERMISSION_NAMES.base}`);
   for (const item of document.querySelectorAll('#chat-permission-menu [data-mode]')) item.setAttribute('aria-checked', String(item.dataset.mode === mode));
 }
+
+// The header's controls worked in plain words (services/chat_text_controls.py, 2026-11-30): "switch to supervised",
+// "use Opus", "yes" to the approval card on screen. The server makes the change through the header's own code and
+// the chat shows one short line for it; the header here then follows. Words never raise the permission (security
+// review H4): "set permission mode to auto" gets a line with Switch to Full access, which goes through the
+// permission control itself, and then offers Undo the same way.
+let headerModeSave = null;   // the permission control's save in flight (its change handler sets it)
+const savedMode = () => document.getElementById('chat-permission-mode')?.dataset.saved || 'base';
+async function setModeLikeHeader(sessionId, mode) {
+  const select = document.getElementById('chat-permission-mode');
+  if (!select || sessionId !== activeSessionId || select.disabled) return false;
+  select.value = mode;
+  select.dispatchEvent(new Event('change'));
+  await headerModeSave;
+  return sessionId === activeSessionId && savedMode() === mode;
+}
+function undoButton(sessionId, raised, previous) {
+  const undo = el('button', { type: 'button', class: 'btn quiet msg-text-control-undo', text: 'Undo',
+    'aria-label': `Undo: set permission back to ${PERMISSION_NAMES[previous] || PERMISSION_NAMES.base}` });
+  undo.addEventListener('click', async () => {
+    if (undo.disabled) return;
+    // Checked before saying anything (review L7): only a mode that is still the raised one is undone.
+    if (sessionId !== activeSessionId || savedMode() !== raised) { undo.disabled = true; undo.textContent = 'Nothing to undo'; return; }
+    undo.disabled = true;
+    if (await setModeLikeHeader(sessionId, previous)) undo.textContent = 'Undone';
+    else { undo.disabled = false; toast('The permission did not change. Try the permission control.', 'error'); }
+  });
+  return undo;
+}
+const ICON_SHIELD = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/></svg>';
+const ICON_MODEL = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>';
+// A "Switch to Full access" offer is short-lived (re-review R-L1): it is drawn only when its line arrives live
+// (`offer`), never from history, so a reload or a reopened chat never shows it again; it stays live for the
+// server's `confirm_seconds` (ten minutes) and only while the mode is still the line's `previous`.
+const CONFIRM_DEFAULT_SECONDS = 600;
+function offerEnded(button, words = 'Offer ended. Use the permission control.') {
+  if (!button.isConnected) return;
+  button.replaceWith(el('span', { class: 'msg-text-control-ended', text: words }));
+}
+function textControlLine(card, control, sessionId, { live = true, offer = false } = {}) {
+  card.classList.add('msg-text-control');
+  card.removeAttribute('data-live-turn');
+  card.removeAttribute('aria-busy');
+  const text = el('span', { class: 'msg-text-control-text', text: control.line || '' });
+  const line = el('div', { class: 'msg-text-control-line', role: 'status' }, [text]);
+  line.insertAdjacentHTML('afterbegin', control.kind === 'model' ? ICON_MODEL : ICON_SHIELD);
+  const previous = control.previous === 'auto' ? 'auto' : 'base';
+  if (live && offer && control.kind === 'permission' && control.confirm === 'auto' && savedMode() === previous) {
+    // The confirm step for raising (review H4): a button, never the words alone.
+    const confirm = el('button', { type: 'button', class: 'btn quiet msg-text-control-confirm', text: 'Switch to Full access',
+      'aria-label': 'Confirm: switch this chat to Full access' });
+    const seconds = Number(control.confirm_seconds) > 0 ? Number(control.confirm_seconds) : CONFIRM_DEFAULT_SECONDS;
+    const until = Date.now() + seconds * 1000;
+    const expiry = setTimeout(() => offerEnded(confirm), seconds * 1000);
+    confirm.addEventListener('click', async () => {
+      if (confirm.disabled) return;
+      if (Date.now() >= until) { clearTimeout(expiry); offerEnded(confirm); return; }
+      if (sessionId !== activeSessionId || savedMode() !== previous) {
+        clearTimeout(expiry); offerEnded(confirm, 'Already changed. Use the permission control.'); return;
+      }
+      confirm.disabled = true;
+      if (!await setModeLikeHeader(sessionId, 'auto')) {
+        confirm.disabled = false; toast('The permission did not change. Try the permission control.', 'error'); return;
+      }
+      clearTimeout(expiry);
+      text.textContent = 'Permission set to Full access (Auto): tools in this chat now run without asking.';
+      confirm.replaceWith(undoButton(sessionId, 'auto', previous));
+    });
+    line.append(confirm);
+  } else if (control.kind === 'permission' && control.confirm === 'auto') {
+    line.append(el('span', { class: 'msg-text-control-ended', text: 'Offer ended. Use the permission control.' }));
+  } else if (live && control.kind === 'permission' && control.raised && control.changed && savedMode() === control.mode) {
+    line.append(undoButton(sessionId, control.mode, previous));  // a line saved before the confirm step existed
+  }
+  card.replaceChildren(line);
+  return card;
+}
+function followTextControl(control, sessionId) {
+  if (sessionId !== activeSessionId || !control) return;
+  if (control.kind === 'permission') syncPermissionMode(control.mode);
+  else if (control.kind === 'model' && control.changed) {
+    refreshModelPicker(control.model_endpoint_id, control.model_override ?? null, control.effort ?? null).catch(() => {});
+  }
+}
+// "yes" or "no" to the approval card on screen: the send names that card (approval_id), and the server answers it
+// only while it is the one waiting, with the same choice as Allow once or Reject (security review H2). Anything
+// else answers nothing. Returns {done, line}: done when the card was answered.
+async function answerApprovalInWords(sessionId, text, approvalId) {
+  let result;
+  try {
+    result = await api('/api/chat/live', { method: 'POST', toast: false, body: JSON.stringify({
+      session_id: sessionId, message: text, approval_id: approvalId, origin: 'typed' }) });
+  } catch (error) {
+    return { done: false, line: String(error.message || error).replace(/^\d+: /, '') };
+  }
+  // The turn ended before the words arrived and they were not a yes or no: the server took them as an ordinary
+  // message (re-review R-L2), or applied them as a header command (permission or model, re-review 2 R2-L3). Either
+  // way it started a turn, and the chat shows it from the live stream, the command with its own line.
+  if (result?.turn_id) return { done: true, line: '' };
+  const control = result?.text_control || {};
+  return { done: control.outcome === 'allow' || control.outcome === 'deny', line: control.line || 'Nothing was run.' };
+}
+// The approval card belongs to its chat (review M3): it is hidden, never refused, when the person leaves the chat,
+// and shows again when they come back (the chat's reply reattaches and paints it).
+function hideChatApproval() {
+  if (shownPermission) dismissPermissionPrompt(shownPermission);
+  shownPermission = null; shownPermissionSession = null;
+}
+// A typed answer belongs to the card that was on screen when the person began writing it (re-review R-H1): a
+// "continue" begun before a card appeared, or a "yes" written for card A after card B replaced it, must never
+// answer the card that happens to be showing at Enter. When the composer goes from empty to non-empty, the draft
+// records the card visible in this chat then (or none). Enter answers only if that same card still shows; any other
+// draft is held in the box while a card waits, neither answered nor sent. A failed send keeps its binding.
+// `draftCard`: undefined, no draft; null, begun with no card (or text that came in without being typed); an id.
+// Text put in the box by code (a queue Edit, history recall, the mic: any `input` event that is synthetic or that no
+// real `beforeinput` announced) was not typed under the card: the draft it leaves is unbound and can never answer a
+// card (re-review 2 R2-M1), until the person empties the box or replaces all of it by typing. A keystroke or paste
+// that replaces the whole draft (select all, then type) begins a fresh one, which may bind to the card on screen
+// (R2-L2), so "type your answer again" holds.
+// -- draft binding (scripts/test_composer_draft.cjs runs this block) --
+const DRAFT_SETTLE_MS = 1000;   // a card must have been on screen this long to bind a draft begun under it
+const HOLD_LINE = 'A request is waiting. Answer it with the buttons, or type your answer again.';
+let draftCard, draftSeen = '', draftBefore = null, draftReplacesAll = false;
+function cardForDraft() {
+  const shown = visiblePermission();
+  return shown && shown.sessionId === activeSessionId && Date.now() - shown.shownAt >= DRAFT_SETTLE_MS ? shown.id : null;
+}
+function noteDraft(value, typed = false) {
+  const before = draftBefore ?? draftSeen;
+  // Typed over: all of the old text was selected and none of it is left (a drop or an IME composition that
+  // reports a stale full selection must not carry the old draft into a fresh, bound one).
+  const fresh = !before.trim() || (typed && draftReplacesAll && !value.includes(before));
+  draftBefore = null; draftReplacesAll = false;
+  if (!value.trim()) draftCard = undefined;
+  else if (!typed) draftCard = null;   // code changed the box: whatever it holds now was not typed under the card
+  else if (fresh) draftCard = cardForDraft();
+  else if (draftCard === undefined) draftCard = null;
+  draftSeen = value;
+}
+function resetDraft(value = '') { draftCard = value.trim() ? null : undefined; draftSeen = value; draftBefore = null; draftReplacesAll = false; }
+// The composer's `beforeinput`: the text just before a real keystroke, paste, drop or dictation, and whether it
+// replaces all of it.
+function draftBeforeInput(input, event) {
+  draftBefore = input.value;
+  draftReplacesAll = !!input.value.trim() && /^insert/.test(event.inputType || '')
+    && input.selectionStart === 0 && input.selectionEnd === input.value.length;
+}
+// The composer's `input`: typed only when the browser made it (isTrusted) and a `beforeinput` announced it.
+function draftInput(input, event) { noteDraft(input.value, !!event?.isTrusted && draftBefore !== null); }
+// -- end draft binding --
 let activeProjectFilter = null; // David's ask 2026-09-12 — null = "All Chats"
 let stagedAttachments = []; // [{id, filename}]
 let activeWebCapture = null;
@@ -450,6 +601,7 @@ function clearStagedAttachments() {
 // would keep a listener alive pointing at DOM this view already discarded.
 let activeUnsubscribers = [];
 let shownPermission = null;
+let shownPermissionSession = null;
 
 // Message queue (Hermes-style, 2026-09-25): Enter while a reply is still
 // running queues the message instead of doing nothing. The next one sends
@@ -542,23 +694,42 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
     activity.update(entry);
     // A tool asked for something it has not been granted. Show it here, in
     // the chat that asked, while the reply is still being produced.
-    if (entry.permission && entry.permission.id !== shownPermission) {
+    // Only on its own chat's screen (review M3); the card names the chat it belongs to.
+    if (entry.permission && entry.permission.id !== shownPermission && sessionId === activeSessionId) {
       const request = entry.permission;
-      shownPermission = request.id;
-      showPermissionPrompt(request, () => chatStream.clearPermission(sessionId, request.id), request.kind === 'question' ? { dock: composerRefs?.questionHost } : {});
-    } else if (!entry.permission && shownPermission) {
+      shownPermission = request.id; shownPermissionSession = sessionId;
+      const title = document.querySelector(`.session-item[data-session-id="${CSS.escape(sessionId)}"]`)?.dataset.title || entry.sessionTitle || 'this chat';
+      showPermissionPrompt(request, () => chatStream.clearPermission(sessionId, request.id), request.kind === 'question'
+        ? { dock: composerRefs?.questionHost }
+        : { modeless: true, sessionId, context: `Chat: ${title}`, focus: composerRefs?.input,
+            typed: words => answerApprovalInWords(sessionId, words, request.id) });
+    } else if (!entry.permission && shownPermission && shownPermissionSession === sessionId) {
       dismissPermissionPrompt(shownPermission);
-      shownPermission = null;
+      shownPermission = null; shownPermissionSession = null;
     }
     const follow = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
     const current = sessionId === activeSessionId && replyCard.isConnected;
     if (current) syncChatBusy(entry.status === 'processing');
     replyCard.setAttribute('aria-busy', String(entry.status === 'processing'));
-    if (entry.text) {
+    // An approval answered in words while this reply runs: its line, for every open window (2026-11-30).
+    if (entry.textControlNote && replyCard.dataset.controlNote !== entry.textControlNote) {
+      replyCard.dataset.controlNote = entry.textControlNote;
+      replyCard.querySelector('.msg-text-control-note')?.remove();
+      const note = el('div', { class: 'msg-text-control-note', role: 'status', text: entry.textControlNote });
+      note.insertAdjacentHTML('afterbegin', ICON_SHIELD);
+      replyCard.insertBefore(note, replyBody);
+    }
+    if (entry.text && !entry.textControl) {
       renderMessageBody(replyBody, entry.text, sessionId, true, { live: entry.status === 'processing' });
       if (entry.status === "processing") replyBody.appendChild(cursor);
     }
-    if (entry.status === "done") {
+    if (entry.status === "done" && entry.textControl) {
+      // A header change typed in words: no reply, one line, and the header follows.
+      // The header follows first, so the line knows whether the raised mode is still the saved one (its Undo).
+      followTextControl(entry.textControl, sessionId);
+      textControlLine(replyCard, { ...entry.textControl, line: entry.text || entry.textControl.line }, sessionId, { live: current, offer: current });
+      unsubscribe();
+    } else if (entry.status === "done") {
       replyCard.removeAttribute('data-live-turn');
       cursor.remove();
       if (entry.handoffs) replyCard.remove();
@@ -840,6 +1011,7 @@ export async function render(container, tabId, options = {}) {
 
   // -- composer: top row (textarea + model picker) --------------------
   const input = el("textarea", { id: "chat-input", rows: "1", placeholder: "Ask, build, or describe a change…", "aria-label": "Message Kairos" });
+  resetDraft();  // a new composer starts with no draft (re-review R-H1)
   // One model control (David, 2026-10-14: "a little off visually and UX"). It
   // used to be two buttons stacked in one pill, connection above and version
   // below, each opening its own menu, with nothing telling them apart. Now one
@@ -1068,7 +1240,8 @@ export async function render(container, tabId, options = {}) {
     slashAdmin = !!status.is_admin;
     if (input.isConnected) slashSuggestions.update();
   }).catch(() => {});
-  permissionMode.addEventListener('change', async () => {
+  permissionMode.addEventListener('change', () => { headerModeSave = savePermissionMode(); });
+  async function savePermissionMode() {
     const requested = permissionMode.value;
     const previous = permissionMode.dataset.saved || 'base';
     let target = activeSessionId;
@@ -1085,7 +1258,7 @@ export async function render(container, tabId, options = {}) {
       if (refocusPill && (!document.activeElement || document.activeElement === document.body)) permissionPill.focus();
       refocusPill = false;
     }
-  });
+  }
   // Context meter (David's ask 2026-09-15) — how full THIS chat's context
   // currently is, which is a different question from the Home tab's
   // cumulative token spend. Hidden until a turn actually reports usable
@@ -1100,13 +1273,22 @@ export async function render(container, tabId, options = {}) {
   const inputLeft = el("div", { class: "chat-input-left" }, [overflowWrap, computerWatch, permissionControl, workspacePill, contextPill]);
   // Dictation (David's ask 2026-09-15). Hidden outright when the browser
   // cannot record, rather than offered and then failing on click.
-  const micBtn = el("button", { type: "button", class: "input-icon-btn chat-mic-btn", id: "chat-mic", title: "Dictate", "aria-label": "Dictate a message" });
+  const micBtn = el("button", { type: "button", class: "input-icon-btn chat-mic-btn rd-press", id: "chat-mic", title: "Dictate", "aria-label": "Dictate a message" });
   micBtn.insertAdjacentHTML("beforeend", ICON_MIC);
   micBtn.hidden = !isRecordingSupported();
+  micBtn.setAttribute("aria-pressed", "false");
   const disposeMic = wireMic(micBtn, input);
-  const openMicBtn = el("button", { type: "button", class: "input-icon-btn chat-openmic-btn", id: "chat-openmic", title: "Open Mic", "aria-label": "Start an Open Mic conversation" });
+  const openMicBtn = el("button", { type: "button", class: "input-icon-btn chat-openmic-btn rd-press", id: "chat-openmic", title: "Open Mic", "aria-label": "Start an Open Mic conversation" });
   openMicBtn.insertAdjacentHTML("beforeend", ICON_OPENMIC);
   openMicBtn.hidden = !isRecordingSupported();
+  // Open Mic is a switch, so its state is told to a screen reader too; chat.js flips the "active" class when it starts and ends.
+  openMicBtn.setAttribute("aria-pressed", "false");
+  // The name says what a press does next, as Forge's and Bots' Dictate do, and aria-pressed is the state.
+  new MutationObserver(() => {
+    const live = openMicBtn.classList.contains("active");
+    openMicBtn.setAttribute("aria-pressed", String(live));
+    openMicBtn.setAttribute("aria-label", live ? "Stop the Open Mic conversation" : "Start an Open Mic conversation");
+  }).observe(openMicBtn, { attributes: true, attributeFilter: ["class"] });
   openMicBtn.addEventListener("click", () => {
     if (!isOpenMicActive()) options.onBeforeSend?.();
     setOpenMic(!isOpenMicActive(), openMicBtn);
@@ -1122,15 +1304,12 @@ export async function render(container, tabId, options = {}) {
   composerOptions.append(phoneDictation);
   openMicBtn.append(el('span', { text: 'Open Mic' }));
   const composerDivider = el('div', { class: 'overflow-menu-divider rd-menu-sep' });
-  // Desktop's + menu (desktop redesign): grouped, with dictation in it because
-  // the desktop prompt has no mic button of its own.
+  // Desktop's + menu (desktop redesign): grouped. 2026-11-30: Dictate and Open Mic are no longer rows in it; on desktop they are
+  // the two round buttons beside Send (David's ask), so the same controls are never offered twice in one prompt.
   const menuHeading = text => el('div', { class: 'overflow-menu-heading rd-menu-label', text });
   const addHeading = menuHeading('Add'), tabsHeading = menuHeading('From your tabs'), useHeading = menuHeading('Let Kairos use');
   const agentItem = menuItem(ICONS.agents || ICON_PROMPT, 'Mention an agent', () => { closeMenu(overflowMenu); chatReferences?.openPicker({ kind: 'agent' }); });
   const noteItem = menuItem(ICONS.notes || ICON_DOC, 'Vault note', () => { closeMenu(overflowMenu); chatReferences?.openPicker({ kind: 'note' }); });
-  const desktopDictation = menuItem(ICON_MIC, 'Dictate', () => { closeMenu(overflowMenu); micBtn.click(); });
-  desktopDictation.hidden = micBtn.hidden;
-  const toolsDivider = el('div', { class: 'overflow-menu-divider rd-menu-sep' });
   inputLeft.replaceChildren(overflowWrap, workspacePill);
   mobileHeader.insertBefore(contextPill, mobileHeader.querySelector('.chat-phone-tools'));
   const inputRight = el("div", { class: "chat-input-right" }, [micBtn, sendBtn]);
@@ -1182,6 +1361,8 @@ export async function render(container, tabId, options = {}) {
     if (phoneComposer.matches) {
       permissionWrap.remove(); permissionControl.hidden = false;
       composerOptions.replaceChildren(permissionControl, openMicBtn, phoneDictation, permissionNotice);
+      // Dictate sits where it always did on a phone; Open Mic is the row in More just above.
+      if (micBtn.parentNode !== inputRight) inputRight.insertBefore(micBtn, sendBtn);
       // Phones keep the workspace in the composer and the meter in the header.
       promptContext.remove(); promptFoot.remove();
       inputLeft.append(workspacePill);
@@ -1192,9 +1373,12 @@ export async function render(container, tabId, options = {}) {
     } else {
       overflowMenu.replaceChildren(addHeading, attachItem, captureItem, agentItem, skillItem,
         tabsHeading, noteItem, docItem, useHeading, browseItem, computerBtn,
-        composerDivider, workspaceItem, integrationsItem, designItem, compactBtn, toolsDivider, desktopDictation, openMicBtn);
+        composerDivider, workspaceItem, integrationsItem, designItem, compactBtn);
       // The select stays the saved value; the pill is what shows.
       composerOptions.replaceChildren(permissionControl); permissionControl.hidden = true;
+      // Desktop: Dictate, Open Mic, then Send, as round buttons in that order (2026-11-30). They are the same elements the phone
+      // uses, so their handlers, state and permission prompts come along when the window is resized.
+      inputRight.insertBefore(openMicBtn, sendBtn); inputRight.insertBefore(micBtn, openMicBtn);
       permissionWrap.append(composerOptions); permissionMenu.append(permissionNotice);
       inputLeft.insertBefore(permissionWrap, workspacePill);
       inputLeft.append(computerWatch);
@@ -1245,6 +1429,7 @@ export async function render(container, tabId, options = {}) {
     computerWatch.hidden = true;
     activeUnsubscribers.forEach(unsub => unsub());
     activeUnsubscribers.length = 0;
+    hideChatApproval();
     activeSessionId = null;
     setArtifactContext(null);
     syncPermissionMode();
@@ -1253,6 +1438,7 @@ export async function render(container, tabId, options = {}) {
     chatReferences?.clear();
     renderAttachStrip(attachStrip);
     input.value = '';
+    resetDraft();
     input.style.height = 'auto';
     jump.hidden = true;
     timeline.reset();
@@ -1283,7 +1469,9 @@ export async function render(container, tabId, options = {}) {
     input.style.height = Math.min(input.scrollHeight, 200) + "px";
   };
   const setComposer = (text) => {
+    draftBefore = input.value;
     input.value = text;
+    noteDraft(text);  // a recalled message was not typed under a card: it never binds to one (re-review 2 R2-M1)
     fitComposer();
     input.setSelectionRange(text.length, text.length);
   };
@@ -1310,8 +1498,12 @@ export async function render(container, tabId, options = {}) {
       setComposer(historyIndex === -1 ? historyDraft : past[historyIndex]);
     }
   });
-  input.addEventListener("input", () => {
+  // The text just before a real keystroke, paste or drop: it tells a draft that begins in an emptied box from one
+  // that goes on, even when code emptied the box without saying so (re-review R-H1).
+  input.addEventListener("beforeinput", event => draftBeforeInput(input, event));
+  input.addEventListener("input", event => {
     historyIndex = -1;
+    draftInput(input, event);
     fitComposer();
   });
   input.addEventListener("paste", async event => {
@@ -1434,6 +1626,7 @@ export async function render(container, tabId, options = {}) {
     mountSubscriptions.forEach((unsub) => unsub());
     turnSubscriptions.forEach((unsub) => unsub());
     if (activeUnsubscribers === turnSubscriptions) activeUnsubscribers = [];
+    hideChatApproval();  // the chat's approval card leaves with the chat (review M3); it is not refused
   };
   options.registerCleanup?.(cleanup);
 
@@ -1868,6 +2061,7 @@ function wireMic(micBtn, input) {
     micBtn.style.removeProperty('--mic-level');
     micBtn.title = 'Dictate';
     micBtn.setAttribute('aria-label', 'Dictate a message');
+    micBtn.setAttribute('aria-pressed', 'false');
     micBtn.disabled = false;
   };
 
@@ -1881,6 +2075,7 @@ function wireMic(micBtn, input) {
       recorder = null;
       micBtn.classList.remove('recording');
       micBtn.classList.add('busy');
+      micBtn.setAttribute('aria-pressed', 'false');
       micBtn.disabled = true;
       micBtn.title = 'Transcribing…';
       try {
@@ -1933,6 +2128,7 @@ function wireMic(micBtn, input) {
     micBtn.classList.add('recording');
     micBtn.title = 'Stop and transcribe';
     micBtn.setAttribute('aria-label', 'Stop recording and transcribe');
+    micBtn.setAttribute('aria-pressed', 'true');
   });
   return () => { disposed = true; cancel(); micBtn.removeEventListener('kairos:cancel-dictation', cancel); };
 }
@@ -1962,7 +2158,8 @@ function sendVoiceTurn(text, { onChunk, onDone }) {
 
     const sessionItem = document.querySelector(`.session-item[data-session-id="${activeSessionId}"]`);
     try {
-      chatStream.startTurn(activeSessionId, sessionItem?.dataset.title || 'Chat', text, []);
+      // Spoken words (Open Mic): they can lower the mode or change the model, never raise it or approve (review M2).
+      chatStream.startTurn(activeSessionId, sessionItem?.dataset.title || 'Chat', text, [], [], { origin: 'voice' });
     } catch (error) { reject(error); return; }
     activeUnsubscribers.push(attachToInFlight(activeSessionId, messages, replyCard, replyBody, document.getElementById('chat-send')));
 
@@ -2904,6 +3101,7 @@ async function openSession(sessionId, sessionsList, messages) {
   closeBrowser();
   activeUnsubscribers.forEach(unsub => unsub());
   activeUnsubscribers.length = 0;
+  hideChatApproval();
   activeSessionId = sessionId;
   setArtifactContext(sessionId);
   mainOpened(sessionId);
@@ -2930,10 +3128,18 @@ async function openSession(sessionId, sessionsList, messages) {
   syncPermissionMode(session.permission_mode);
   messages.innerHTML = "";
   messages.dataset.sessionId = sessionId;
-  for (const msg of session.messages) {
+  // A header change typed in words is one line; only the newest such line can still undo (2026-11-30).
+  const lastControl = session.messages.map(msg => msg.kind).lastIndexOf('text_control');
+  session.messages.forEach((msg, index) => {
+    if (msg.kind === 'text_control' && msg.role === 'assistant') {
+      const card = el('div', { class: 'msg assistant' });
+      card.dataset.ts = String(msg.ts || Date.now() / 1000);
+      messages.appendChild(textControlLine(card, { ...(msg.text_control || {}), line: msg.content }, sessionId, { live: index === lastControl }));
+      return;
+    }
     messages.appendChild(messageCard(msg.role, msg.content, msg.ts, msg.status,
       (msg.image_attachment_ids || []).map(id => `/api/chat/images/${encodeURIComponent(sessionId)}/${encodeURIComponent(id)}`), msg));
-  }
+  });
   addRewindActions(messages, session);
   activeTimeline?.update(session);
   // Reattach to a turn still generating (David's ask 2026-09-12) — its
@@ -3014,6 +3220,20 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
   const referenceLabels = references.map(ref => `@${ref.kind}: ${ref.label}`).join('\n');
   const text = [draft, referenceLabels].filter(Boolean).join('\n\n');
   if (chatStream.getInFlight(activeSessionId)?.status === 'processing') {
+    // This chat's approval card is on screen: "yes" or "no" answers that card, naming it; anything else runs
+    // nothing and stays in the box (2026-11-30, security review H2). Enter here never presses a card button.
+    // Only a draft begun while this same card showed may answer it (re-review R-H1); any other draft waits in the
+    // box, neither answered nor queued, and the person decides: the buttons, or typing the answer again.
+    const waiting = chatStream.getInFlight(activeSessionId).permission;
+    const shown = visiblePermission();
+    const cardNow = waiting && waiting.kind !== 'question' && shown && shown.sessionId === activeSessionId && shown.id === waiting.id ? shown.id : null;
+    if (cardNow && (text || stagedAttachments.length) && draftCard !== cardNow) { toast(HOLD_LINE, 'error'); return; }
+    if (cardNow && draft && !references.length && !stagedAttachments.length && !draft.startsWith('/')) {
+      const result = await answerApprovalInWords(activeSessionId, draft, cardNow);
+      if (result.done) { if (input.value.trim() === draft) { input.value = ''; input.style.height = 'auto'; input.dispatchEvent(new Event('input')); } }
+      else toast(result.line, 'error');
+      return;
+    }
     // A reply is still running: queue it (see queuedBySession).
     if (!text) return;
     if (draft.startsWith('/')) { toast('Slash commands run once the reply finishes', 'error'); return; }
@@ -3021,6 +3241,7 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
     if (!queuedBySession.has(activeSessionId)) queuedBySession.set(activeSessionId, []);
     queuedBySession.get(activeSessionId).push({ text: draft, references });
     input.value = '';
+    resetDraft();
     chatReferences?.clear();
     input.style.height = 'auto';
     renderQueue();
@@ -3034,6 +3255,7 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
       return;
     }
     input.value = "";
+    resetDraft();
     input.style.height = "auto";
     chatReferences?.hide();
     activeCommandActions?.hideSuggestions();
@@ -3098,6 +3320,7 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
   renderAttachStrip(attachStrip);
 
   input.value = "";
+  resetDraft();
   chatReferences?.clear();
   input.style.height = "auto";
   messages.appendChild(entering(messageCard("user", text || (imageSources.length ? "" : "(attachment)"),

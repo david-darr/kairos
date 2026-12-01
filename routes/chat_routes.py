@@ -5,6 +5,7 @@ owns the actual turn logic.
 """
 import asyncio
 import json
+from typing import Literal
 
 from fastapi import APIRouter, Depends, UploadFile, HTTPException, Request
 from fastapi.responses import StreamingResponse, FileResponse
@@ -13,7 +14,7 @@ from pydantic import BaseModel, model_validator
 from core import bot_chat_store, attachments, chat_artifacts, chat_files, chat_makes, chat_references, cli_access, office_preview
 from core.auth import auth_manager
 from core.middleware import require_user, get_current_user, phone_device
-from services import chat_live, chat_service
+from services import chat_live, chat_service, chat_text_controls
 from services import chat_summary
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -117,6 +118,12 @@ class ChatRequest(BaseModel):
     attachment_ids: list[str] = []
     references: list[dict] = []
     request_id: str | None = None
+    # The header's controls in words (services/chat_text_controls.py, security review 2026-11-30):
+    # approval_id is the approval card the client is showing, so a typed "yes" answers that card and no other;
+    # origin says how the words came: "typed" by the person, "voice" (Open Mic, never raises or approves) or
+    # "script" (kairos -p, pipes: never read as a command). Unset means typed, except from a terminal's token.
+    approval_id: str | None = None
+    origin: Literal["typed", "voice", "script"] | None = None
 
     @model_validator(mode="after")
     def _app_text_stays_fenced(self):
@@ -245,6 +252,15 @@ async def start_live_chat(body: ChatRequest, request: Request, user: str = Depen
     session = chat_live.require_session(body.session_id, user)
     if session.get("agent_id"):
         return await _start_bot_turn(body, session, user, is_admin, from_phone=phone_device(request) is not None)
+    # The header's controls in the person's own words (2026-11-30): "switch to supervised", "use Opus", or
+    # "yes" to the approval card on screen. Only this message counts, never anything a model read. A terminal
+    # that does not say its words were typed is treated as a script (kairos -p, pipes), whose words are never read.
+    origin = body.origin or ("script" if cli_access.current(request) is not None else "typed")
+    controlled = await chat_text_controls.handle(body.session_id, user, body.message,
+                                                 has_extras=bool(body.attachment_ids or body.references),
+                                                 request_id=body.request_id, approval_id=body.approval_id, origin=origin)
+    if controlled is not None:
+        return controlled
     try:
         chat_service.validate_image_attachments(body.session_id, body.attachment_ids)
         context = await asyncio.to_thread(chat_references.resolve, body.session_id, body.references, is_admin, user)

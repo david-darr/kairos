@@ -71,7 +71,10 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     assert.ok((await text('.bots-citation')).includes('Ready when'), 'citations show as badges');
     assert.equal(await count('.bots-log pre'), 1, 'the fenced block stays one piece');
     assert.equal(await js(`document.querySelector('.bots-composer').dataset.form`), 'simple', 'Simple is the default form');
-    assert.equal(await js(`document.querySelector(${q(PRIMARY)}).dataset.kind`), 'call', 'the round button calls when empty and idle');
+    // 2026-11-30: the desktop Call has its own button beside Dictate, so the empty idle round button rests as a disabled Send.
+    assert.equal(await js(`document.querySelector(${q(PRIMARY)}).dataset.kind`), 'send', 'the round button rests as Send when empty and idle');
+    assert.equal(await js(`document.querySelector(${q(PRIMARY)}).disabled`), true, 'and is disabled until there is something to send');
+    assert.ok(await js("document.querySelector('.bots-composer-call .agent-call-open')?.getClientRects().length > 0"), 'the Call button sits beside Dictate on a desktop');
     await fill(INPUT, 'typing');
     assert.equal(await js(`document.querySelector(${q(PRIMARY)}).dataset.kind`), 'send', 'and sends with content');
     await fill(INPUT, '');
@@ -119,7 +122,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     assert.equal(await js(`document.querySelector(${q(PRIMARY)}).dataset.kind`), 'stop', 'the round button stops while the bot works');
     reply(sid, ' with a conclusion.');
     await waitFor("!document.querySelector('.bots-live') && [...document.querySelectorAll('.bots-msg.bot')].some(n => n.textContent.includes('A partial finding with a conclusion.'))");
-    assert.equal(await js(`document.querySelector(${q(PRIMARY)}).dataset.kind`), 'call', 'idle again');
+    assert.equal(await js(`document.querySelector(${q(PRIMARY)}).dataset.kind`), 'send', 'idle again (a resting Send, as above)');
 
     // -- A refused send frees the text; a lost response retries with the same send ID -------------------
     store().root().failNext = { mode: 'before', status: 503 };
@@ -299,6 +302,41 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     assert.ok((await text('.bots-file-chip')).includes('att-'), 'the sent message shows its file');
     reply(sid, 'Got the file.');
     await waitFor("!document.querySelector('.bots-live')");
+    // A sent video or audio file is a playable tile that streams through the chat's artifact route, not the pictures-only route.
+    store().root().nextUpload = { name: 'clip.webm', mime: 'video/webm' };
+    await attach('clip.webm', 'video-bytes');
+    await waitFor("!!document.querySelector('.bots-staged.ready')");
+    await key(INPUT, 'Enter');
+    await waitFor("!!document.querySelector('.bots-gallery-media video')");
+    const video = await js("(() => { const v = document.querySelector('.bots-gallery-media video'); return { src: v.getAttribute('src'), controls: v.controls }; })()");
+    assert.ok(video.src.startsWith(`/api/chat/artifacts/content?session_id=${encodeURIComponent(sid)}&url=%2Fchat-files%2F`), `the video plays through the artifact route (${video.src})`);
+    assert.ok(!video.src.includes('/api/chat/images/'), 'a video is never asked of the pictures-only route');
+    assert.equal(video.controls, true, 'the video has controls');
+    await waitFor("document.querySelector('.bots-gallery-media video')?.readyState >= 1");
+    assert.ok(await js("document.querySelector('.bots-gallery-media video').duration > 0"), 'the video loads and has a length');
+    reply(sid, 'Nice clip.');
+    await waitFor("!document.querySelector('.bots-live')");
+    // A picture the server cannot serve is a file chip, never a broken picture: one that is not recorded for the chat yet (its
+    // message still queued, or its turn never ran) and a ".png" whose bytes are not an image. A real one stays a picture, loaded from the same route.
+    const pictures = [['harbor.png', '/chat-files/aaaaaaaaaaaaaaaaaaaaaaaa'], ['queued.png', '/chat-files/ffffffffffffffffffffffff'], ['fake.png', '/chat-files/eeeeeeeeeeeeeeeeeeeeeeee']];
+    for (const [i, [name, url]] of pictures.entries()) {
+      store().root().nextUpload = { name, mime: 'image/png', url };
+      await attach(name, 'png-bytes');
+      await waitFor(`document.querySelectorAll('.bots-staged.ready').length === ${i + 1}`);
+    }
+    demoState.staleArtifacts = ['/chat-files/ffffffffffffffffffffffff'];  // not recorded for the chat yet: the server answers 404
+    await key(INPUT, 'Enter');
+    await waitFor("document.querySelectorAll('.bots-gallery-image img').length >= 1");
+    const lastGallery = "[...document.querySelectorAll('.bots-gallery')].pop()";  // the message just sent; earlier ones keep their own chips
+    await waitFor(`[...${lastGallery}.querySelectorAll('.bots-file-name')].map(n => n.textContent).sort().join() === 'fake.png,queued.png'`).catch(async error => {
+      throw new Error(error.message + ' | ' + await js(`[...${lastGallery}.children].map(n => n.className + ':' + (n.textContent || n.querySelector('img')?.getAttribute('src'))).join(' | ')`));
+    });
+    const tiles = await js(`(() => { const g = ${lastGallery}; return { pictures: [...g.querySelectorAll('.bots-gallery-image img')].map(i => ({ src: i.getAttribute('src'), ok: i.complete && i.naturalWidth > 0 })), chips: [...g.querySelectorAll('.bots-file-name')].map(n => n.textContent).sort() }; })()`);
+    assert.equal(tiles.pictures.length, 1, 'only the real picture stays a picture tile');
+    assert.ok(tiles.pictures[0].src.startsWith(`/api/chat/artifacts/content?session_id=${encodeURIComponent(sid)}&url=%2Fchat-files%2F`) && tiles.pictures[0].ok, 'it loads through the chat artifact route');
+    assert.deepEqual(tiles.chips, ['fake.png', 'queued.png'], 'an unserved picture and a not-a-picture file are chips');
+    reply(sid, 'Pictures received.');
+    await waitFor("!document.querySelector('.bots-live')");
     store().root().uploads = false;
 
     // -- Find reaches another version and lands on it --------------------------------------------------------------
@@ -365,6 +403,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
   } finally {
     try { win.setContentSize(originalSize[0], originalSize[1]); } catch { /* The window may be closing. */ }
     live.live = null;
+    demoState.staleArtifacts = [];  // the picture check above keeps one file unrecorded for as long as the page redraws the message
     try { await js("(() => { document.getElementById('chat-scratch')?.remove(); try { import('/static/js/botsUi.js').then(m => m.setAdvanced(false)); } catch {} return true; })()"); } catch { /* Page gone. */ }
     try { await js(`Object.keys(localStorage).filter(k => k.startsWith('kairos:bots-draft:')).forEach(k => localStorage.removeItem(k))`); } catch { /* Page gone. */ }
     if (botId) await call(`/api/agents/${botId}`, 'DELETE').catch(() => {});

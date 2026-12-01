@@ -69,6 +69,9 @@ function liveEvent(id, type, value) {
   liveBroadcast({ type, sessionId: id, turnId: run.turnId, revision: run.revision, value });
 }
 function liveFinish(id, status = 'done') { liveChange(id, { status, stopping: false, permission: null, error: null }); }
+// The header's controls in plain words (text-controls-checks.cjs): its stand-in server answers only while demoState.textControls is set.
+const textControls = require('./text-controls-checks.cjs');
+const textControlsBackend = textControls.backend({ state: demoState, liveRuns, liveBroadcast, liveChange, liveChunk, liveFinish });
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   // The site (docs/) may read GitHub's public release data; nothing else leaves.
@@ -132,7 +135,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/sessions" && sessionDelay) await delay(sessionDelay);
     if (url.pathname === "/api/auth/status" && authStatusDelay) await delay(authStatusDelay);
     if (demoState.sidebarDelay && (url.pathname === "/api/auth/status" || url.pathname === "/api/system/custom-tabs")) await delay(demoState.sidebarDelay);   // shell-speed-checks.cjs: a slow server behind the sidebar
-    if (url.pathname === '/api/chat/artifacts' && (demoState.staleArtifacts || []).includes(url.searchParams.get('url'))) {
+    if (['/api/chat/artifacts', '/api/chat/artifacts/content'].includes(url.pathname) && (demoState.staleArtifacts || []).includes(url.searchParams.get('url'))) {
       res.writeHead(404, { 'Content-Type': 'application/json' }); res.end('{"detail":"File no longer available"}'); return;
     }
     const file = req.method === 'GET' && media(url);
@@ -156,6 +159,8 @@ const server = http.createServer(async (req, res) => {
         if (active) liveFinish(parsed.session_id, 'stopped');
         res.end(JSON.stringify({ stopping: active })); return;
       }
+      const typedControl = textControlsBackend.mutate(url.pathname, req.method, parsed);
+      if (typedControl !== undefined) { res.end(JSON.stringify(typedControl)); return; }
       const updated = (url.pathname.startsWith('/api/image-provider') && imageBackend.mutate(url.pathname, req.method, parsed)) || botsAnswer(backend => backend.mutate?.(url.pathname, req.method, parsed, Object.fromEntries(url.searchParams)))
         || (demoState.g4Live && g4Backend.mutate(url.pathname, req.method, parsed)) || mutate(url.pathname === '/api/chat/live' ? '/api/chat/stream' : url.pathname,
         req.method, parsed, Object.fromEntries(url.searchParams));
@@ -725,6 +730,12 @@ app.whenReady().then(async () => {
       console.log('PASS: Settings desk (grouped list, every section, every control, both looks, two widths).');
       return;
     }
+    if (process.argv.includes('--composer-voice-only')) {  // Dictate and Open Mic beside Send, in every composer with voice (composer-voice-checks.cjs, 2026-11-30)
+      await require('./composer-voice-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes, demoState, base, errors });
+      if (process.env.COMPOSER_VOICE_SHOTS_ONLY !== '1') assert.deepEqual(errors, [], 'No composer voice renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['composer voice'], errors }, null, 2));
+      return;
+    }
     if (process.argv.includes('--a14-settings-only')) {  // A14 Settings panels save/revert/reset (settings-panels-checks.cjs); not in the default run.
       await require('./settings-panels-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, writes, base });
       assert.deepEqual(errors, [], 'a14 settings renderer errors');
@@ -754,6 +765,13 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['media viewer'], errors }, null, 2));
       console.log('Screenshots: ' + output);
       return;
+    }
+    if (process.argv.includes('--text-controls-only')) {  // The header's controls in plain words, both looks, desktop and phone (text-controls-checks.cjs).
+      await textControls.run({ js, win, waitFor, delay, navigate, capture, demoState, writes, liveRuns });
+      assert.deepEqual(errors, [], 'Text controls renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['text controls'], errors }, null, 2));
+      console.log('PASS: text controls (raising only by the confirm button, Undo, the model by text, an approval answered by typing yes naming its card, focus kept in the composer, the card hidden in another chat and back, a draft answering only the card it began under (begun before the card, card A replaced by B, a failed send then B, a queued message brought back with Edit, a key pressed as the window came back), typing over a held draft, a header command after its turn ended shown as applied, the Full access offer ending and never offered from history, phone sheet answered by typing; Night and Parchment).');
+      console.log('Screenshots: ' + output); return;
     }
     if (process.argv.includes('--chat-popups-only')) {  // Every popup, menu and side panel in a chat (chat-popups-checks.cjs).
       const problems = await require('./chat-popups-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
@@ -2491,9 +2509,9 @@ app.whenReady().then(async () => {
     assert.ok(await js(popupLook.split(popupRadius).join(sharedRadius) + "(document.querySelector('#overflow-menu'))"), "+ menu: shared popup look, above the composer");
     assert.ok(await js("[...document.querySelectorAll('.chat-input-bar button')].filter(b => !b.closest('#overflow-menu')).every(b => !b.classList.contains('chat-computer-toggle') && b.id !== 'chat-compact' && !['Capture screen', 'Computer', 'Compact'].includes(b.title) && !['Capture screen', 'Computer', 'Compact'].includes(b.textContent.trim()) && b.getAttribute('aria-label') !== 'Capture from this device')"), "Capture screen, Computer and Compact are absent from the composer bar outside the + menu");
     assert.ok(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item')].some(b => b.textContent.trim() === 'Capture screen' && !b.hidden)"), "+ menu always contains Capture screen");
-    assert.deepEqual(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item:not(.rd-chat-dictation-action)')].map(b => b.textContent.trim())"), ['Attach files', 'Capture screen', 'Mention an agent', 'Use a skill', 'Vault note', 'Documents', 'Browse the web', 'Computer', 'Workspace', 'Integrations', 'Design mode', 'Compact', 'Dictate'], "+ menu keeps the canvas's grouped order (the phone-only Dictate action is excluded)");
+    assert.deepEqual(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item:not(.rd-chat-dictation-action)')].map(b => b.textContent.trim())"), ['Attach files', 'Capture screen', 'Mention an agent', 'Use a skill', 'Vault note', 'Documents', 'Browse the web', 'Computer', 'Workspace', 'Integrations', 'Design mode', 'Compact'], "+ menu keeps the canvas's grouped order (Dictate left it 2026-11-30: it is a round button beside Send; the phone-only Dictate action is excluded)");
     assert.deepEqual(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-heading')].map(n => n.textContent)"), ['Add', 'From your tabs', 'Let Kairos use'], "+ menu groups: Add, From your tabs, Let Kairos use");
-    assert.ok(await js("document.querySelector('#overflow-menu').contains(document.querySelector('#chat-openmic'))"), "Open Mic lives in the desktop + menu");
+    assert.ok(await js("!document.querySelector('#overflow-menu').contains(document.querySelector('#chat-openmic')) && document.querySelector('.chat-input-right').contains(document.querySelector('#chat-openmic'))"), "Open Mic is a round button beside Send on the desktop, no longer a row in the + menu (2026-11-30)");
     assert.ok(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item[hidden]')].every(b => getComputedStyle(b).display === 'none')"), "Hidden + menu items leave no gaps");
     await capture("desktop-plus-menu");
     await js("document.body.click()");
@@ -2717,7 +2735,8 @@ app.whenReady().then(async () => {
     assert.ok(await js("Math.abs(document.querySelector('.chat-header-model').getBoundingClientRect().height - document.querySelector('#chat-permission-pill').getBoundingClientRect().height) <= 2"), 'Model and permission pills are level');
     assert.ok(await js("(() => { const r = document.querySelector('#chat-send').getBoundingClientRect(); const radius = parseFloat(getComputedStyle(document.querySelector('#chat-send')).borderTopLeftRadius); return Math.abs(r.width - r.height) <= 1 && radius >= r.width / 2 - 0.5; })()"), 'Send is a round button (since 2026-11-17; it was a rounded square)');
     assert.equal(await js("document.querySelector('#chat-input').placeholder"), 'Ask, build, or describe a change…', 'The prompt text');
-    assert.equal(await js("getComputedStyle(document.querySelector('#chat-mic')).display"), 'none', 'No mic on the desktop prompt; Dictate is in the + menu');
+    assert.notEqual(await js("getComputedStyle(document.querySelector('#chat-mic')).display"), 'none', 'Dictate is a round button beside Send on the desktop prompt (2026-11-30; it was in the + menu)');
+    assert.ok(await js("document.querySelector('.chat-input-right').contains(document.querySelector('#chat-mic'))"), 'and it sits in the right-hand group of the prompt');
     assert.equal(await js("getComputedStyle(document.querySelector('#model-picker-label')).whiteSpace"), 'nowrap', 'Model label is one line');
     // Keyboard: ArrowDown opens with focus inside; Escape closes and returns focus.
     await js("document.querySelector('#model-picker-btn').focus(); document.querySelector('#model-picker-btn').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))");
@@ -3153,7 +3172,7 @@ app.whenReady().then(async () => {
     partDone(2, ["10 empty views and unavailable status", "website desktop/mobile layouts, anchors, images, five preview states, live halftone and fallback, release-driven downloads, phone menu, FAQ, 404 and reduced motion", "site demo from disk", "Agents profile and draft retention", "Agent birth and turns: 12 cases", "Agent appearance and reduced motion", `UI-3 conversation layout: ${agentLayout.checks} assertions`]);
     }  // ==== End of part 2
 
-    if (inPart(3)) {  // ==== Part 3 of the full run: every Bots check
+    if (inPart(3)) {  // ==== Part 3 of the full run: every Bots check, then the header's controls in plain words
     // Every Bots check (scripts/bots-*-checks.cjs), each from a fresh page and the plain demo, leaving it as it found it.
     for (const file of botsChecks) {
       win.setContentSize(1440, 900);
@@ -3163,7 +3182,14 @@ app.whenReady().then(async () => {
       finally { delete demoState.botsLive; delete demoState.botsCore; }
       console.log('PASS: ' + file);
     }
-    partDone(3, botsChecks);
+    // Typed commands and typed approval answers (text-controls-checks.cjs, the same run as --text-controls-only), from
+    // a fresh page. It sets and clears its own stand-in state and puts the look back, so it can run last.
+    win.setContentSize(1440, 900);
+    await win.loadURL(base);
+    await waitFor("!!document.querySelector('.nc-cards')");
+    await textControls.run({ js, win, waitFor, delay, navigate, capture, demoState, writes, liveRuns });
+    console.log('PASS: text controls (Night and Parchment, desktop and phone)');
+    partDone(3, [...botsChecks, 'text controls']);
     }  // ==== End of part 3
     console.log("Screenshots: " + output);
   } catch (error) {
