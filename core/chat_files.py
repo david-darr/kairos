@@ -76,7 +76,7 @@ def _records(session: dict) -> list[dict]:
     if folder.is_dir() and not folder.is_symlink() and not folder.parent.is_symlink() and folder.resolve().is_relative_to(root):
         for path in folder.iterdir():
             if path.is_file() and not path.is_symlink():
-                if path.relative_to(root).as_posix() in internal:
+                if path.name.startswith(".") or path.relative_to(root).as_posix() in internal:  # hidden: the folder's own bookkeeping
                     continue
                 entry = _local_record(str(root), str(path.relative_to(root)), "attachment", path.stat().st_mtime)
                 if entry["id"] not in seen:

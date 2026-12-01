@@ -135,7 +135,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/sessions" && sessionDelay) await delay(sessionDelay);
     if (url.pathname === "/api/auth/status" && authStatusDelay) await delay(authStatusDelay);
     if (demoState.sidebarDelay && (url.pathname === "/api/auth/status" || url.pathname === "/api/system/custom-tabs")) await delay(demoState.sidebarDelay);   // shell-speed-checks.cjs: a slow server behind the sidebar
-    if (url.pathname === '/api/chat/artifacts' && (demoState.staleArtifacts || []).includes(url.searchParams.get('url'))) {
+    if (['/api/chat/artifacts', '/api/chat/artifacts/content'].includes(url.pathname) && (demoState.staleArtifacts || []).includes(url.searchParams.get('url'))) {
       res.writeHead(404, { 'Content-Type': 'application/json' }); res.end('{"detail":"File no longer available"}'); return;
     }
     const file = req.method === 'GET' && media(url);

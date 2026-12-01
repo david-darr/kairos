@@ -65,9 +65,11 @@ module.exports = ({ state, now }) => {
     if (!items.length) return;
     const item = items[0]; item.state = 'consumed'; s.consumed.push(item.id); s.queueRevision++;
     s.queue = s.queue.filter(q => q.state !== 'consumed');
-    const message = add(sid, s, { role: 'user', content: item.payload.text, attachments: item.payload.attachment_ids.map(id => ({ id, name: id })) });
+    const message = add(sid, s, { role: 'user', content: item.payload.text, attachments: sentFiles(item.payload.attachment_ids) });
     begin(sid, s, message.content);
   }
+  // A sent file as the server returns it (services/bot_chat_service._with_media_fields): id, filename, name, mime and the chat-files link.
+  const sentFiles = ids => ids.map(id => { const up = root().uploaded?.[id]; return up ? { id, filename: up.name, name: up.name, mime: up.mime, url: up.url } : { id, name: id }; });
   const stopCurrent = (sid, s) => {
     complete(sid, 'stopped', hooks.live?.text(sid) || '');
   };
@@ -108,7 +110,9 @@ module.exports = ({ state, now }) => {
     if (r.uploads && route === '/api/chat/attachments' && method === 'POST') {
       const plan = r.nextUpload || {}; r.nextUpload = null;
       if (plan.fail) throw new Refusal(plan.status || 400, plan.detail || 'That file could not be attached');
-      return { id: `att-${++r.counter}`, name: plan.name || 'file.txt' };
+      const id = `att-${++r.counter}`;
+      if (plan.mime) (r.uploaded ||= {})[id] = { name: plan.name, mime: plan.mime, url: plan.url || '/chat-files/dddddddddddddddddddddddd' };
+      return { id, name: plan.name || 'file.txt' };
     }
     if (r.uploads && route === '/api/chat/validate-attachments' && method === 'POST') return { ok: true };
     let m;
@@ -139,7 +143,7 @@ module.exports = ({ state, now }) => {
         s.queue.push(item); s.queueRevision++;
         result = { queued: true, queue_id: item.id, reason: 'busy', _status: 202 };
       } else {
-        const message = add(sid, s, { role: 'user', content: body.text, reply_to_id: body.reply_to_id || null, citations: body.citations || [], attachments: (body.attachment_ids || []).map(id => ({ id, name: id })) });
+        const message = add(sid, s, { role: 'user', content: body.text, reply_to_id: body.reply_to_id || null, citations: body.citations || [], attachments: sentFiles(body.attachment_ids || []) });
         if (body.mode === 'goal') s.goal = { status: 'running', title: body.text.slice(0, 80), step: 1, max_steps: 13 };
         result = { message: present(s, message), turn_id: begin(sid, s, body.text), _status: 202 };
       }
