@@ -109,7 +109,8 @@ export function mountCallBar({ agent, members = null, snapshot, mute, hangup, re
         chosen = { left: chosen.left, top: Math.round(Math.max(8, sheetTop - r.height - 8)) };
       }
     }
-    root.style.left = `${chosen.left}px`; root.style.top = `${chosen.top}px`;  }
+    root.style.left = `${chosen.left}px`; root.style.top = `${chosen.top}px`;
+  }
   // A sheet opening or closing re-places the pill at once (Settings toggles its scrim's class; dialogs their open).
   let queued = false;
   const watched = { attributes: true, attributeFilter: ['open', 'class'] };
@@ -172,7 +173,7 @@ export function mountCallBar({ agent, members = null, snapshot, mute, hangup, re
   return {
     root, refresh, place,
     level(name, value) { root.style.setProperty(name, value); },
-    destroy() { destroyed = true; clearInterval(timer); watch.disconnect(); arrivals.disconnect(); sized?.disconnect(); tracked.clear();document.removeEventListener('keydown', key); removeEventListener('resize', place); document.removeEventListener('animationend', settled, true); document.removeEventListener('transitionend', settled, true); root.remove(); },
+    destroy() { destroyed = true; clearInterval(timer); watch.disconnect(); arrivals.disconnect(); sized?.disconnect(); tracked.clear(); document.removeEventListener('keydown', key); removeEventListener('resize', place); document.removeEventListener('animationend', settled, true); document.removeEventListener('transitionend', settled, true); root.remove(); },
   };
 }
 
