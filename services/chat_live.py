@@ -146,6 +146,39 @@ def _broadcast(packet: dict) -> None:
             queue.put_nowait(packet)
 
 
+_DRAFT_ROOM = 64  # drafts go to a viewer only while its queue holds fewer than this (a quarter of it): review L3
+
+
+def _send_drafts(session_id: str, run: dict, packets: list[dict]) -> None:
+    """make_draft packets (Makes unit C, core/make_drafts.py): the Makes pane's live view of a make being written.
+    Owner-filtered like every turn packet (visible_packet). Never kept: not in the run, so not in a snapshot, and not
+    projected to the phone. A viewer that has fallen behind at all (a quarter of its queue waiting) skips them, so
+    drafts never take more than a quarter of the queue and the turn's real packets (make_changed among them) keep
+    the rest before any reset; the client sees the gap in `seq` and waits for the stored version."""
+    for packet in packets:
+        packet = {**packet, "sessionId": session_id, "turnId": run["turnId"]}
+        for queue in tuple(_subscribers):
+            if queue.qsize() < _DRAFT_ROOM:
+                queue.put_nowait(packet)
+
+
+def _draft(session_id: str, run: dict, value: dict) -> None:
+    """A tool_input item from chat_service: a piece of a drafted call's arguments, or that call starting or finishing."""
+    from core import make_drafts
+    drafts = run.get("_drafts")
+    if drafts is None:
+        drafts = run["_drafts"] = make_drafts.Drafts()
+    call_id = value.get("id") or ""
+    if value.get("phase") == "started":
+        packets = drafts.written(call_id)
+    elif value.get("phase") == "finished":
+        packets = drafts.finished(call_id, bool(value.get("ok")), value.get("output") or "")
+    else:
+        _responded(run)
+        packets = drafts.feed(call_id, value.get("name") or "", value.get("fragment") or "")
+    _send_drafts(session_id, run, packets)
+
+
 APP_ONLY_PACKETS = ("cli_pair", "cli_pair_closed")
 
 
@@ -431,6 +464,8 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                             run["revision"] += 1
                             _broadcast({"type": "tool_step", "sessionId": session_id,
                                         "turnId": run["turnId"], "revision": run["revision"], "value": value})
+                        elif key == "tool_input":
+                            _draft(session_id, run, value)
         if run.get("_filter"):
             held = run["_filter"].flush()
             if held:
@@ -452,6 +487,9 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
             run["_could_not_start"] = chat_service.start_refusal(error)
         _finish(session_id, run, "failed", _client_error(error))
     finally:
+        # A draft whose tool never ran (stopped, failed, or the model gave up on the call) is thrown away.
+        if run.get("_drafts"):
+            _send_drafts(session_id, run, run["_drafts"].drop_all())
         refused = chat_service.START_REFUSED.pop(session_id, None)
         if refused and not run.get("_could_not_start"):
             run["_could_not_start"] = refused

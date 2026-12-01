@@ -176,9 +176,11 @@ class ExternalBrain:
         return await hook_service.around_tool(real, real_args, run, **self._context().hook_context())
 
     def _catalog(self) -> dict[str, dict]:
-        """What the bridge searches: Kairos's deferred tools, then this
-        chat's MCP tools."""
-        return {**self._deferred, **self._mcp_tools}
+        """What the bridge searches: this chat's MCP tools and Kairos's
+        deferred tools. Kairos's own win a name they share (MCP names are
+        mcp__<server>__<tool>, so they should never meet; Makes unit C
+        review L2)."""
+        return {**self._mcp_tools, **self._deferred}
 
     async def _run_tool(self, name: str, args: dict) -> str:
         if name == tool_search.SEARCH:
@@ -199,7 +201,7 @@ class ExternalBrain:
                 return "Tool not available in this chat. Search again for an enabled tool."
             if not isinstance(args.get("arguments"), dict):
                 return f"Tool arguments must be an object. Call {tool_search.DESCRIBE} to see its schema."
-            if selected in self._mcp_tools:
+            if selected in self._mcp_tools and selected not in self._deferred:
                 return await self._call_mcp(selected, args["arguments"])
             return await self._call_registry(selected, args["arguments"])
         if name in self._mcp_tools:

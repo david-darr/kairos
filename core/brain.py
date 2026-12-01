@@ -39,7 +39,7 @@ from core.constants import DATA_DIR, REPO_CODE_DIRS
 from core.middleware import local_api_base
 from core.vault import resolve_vault_dir
 from core.turn_taint import TurnTaint
-from core import bot_tool_catalog, tool_access
+from core import bot_tool_catalog, make_drafts, tool_access
 
 # David's ask 2026-09-03: run_turn_stream() used to await the Claude Code CLI
 # subprocess with no timeout at all, so a hung/crashed subprocess (or a
@@ -778,6 +778,7 @@ class Brain:
 
     async def _message_events(self, response_iter):
         streamed_blocks = {}
+        drafting = {}   # stream block index -> (call id, tool name) for the calls drafted live (Makes unit C)
         has_text = False
         answered_by = None   # the model the CLI says answered (AssistantMessage.model), for pricing
         untrusted_tool_ids: dict[str, str] = {}
@@ -810,6 +811,18 @@ class Brain:
                     event = message.event
                     if event.get("type") == "message_start":
                         streamed_blocks = {}
+                        drafting = {}
+                    elif event.get("type") == "content_block_start":
+                        # A make or a board the model is about to write (Makes unit C): its arguments are passed on
+                        # piece by piece so the Makes pane fills while it writes (core/make_drafts.py). Other tools' are not.
+                        block = event.get("content_block") or {}
+                        if block.get("type") == "tool_use" and block.get("id") and make_drafts.wanted(block.get("name")):
+                            drafting[event.get("index", 0)] = (block["id"], block["name"])
+                            yield runs.tool_input(block["id"], block["name"], "")
+                    elif event.get("type") == "content_block_delta" and event.get("delta", {}).get("type") == "input_json_delta":
+                        call = drafting.get(event.get("index", 0))
+                        if call and event["delta"].get("partial_json"):
+                            yield runs.tool_input(*call, event["delta"]["partial_json"])
                     elif event.get("type") == "content_block_delta" and event.get("delta", {}).get("type") == "text_delta":
                         chunk = event["delta"].get("text", "")
                         index = event.get("index", 0)

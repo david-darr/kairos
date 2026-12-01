@@ -154,6 +154,14 @@ function startBackend() {
 function stopBackend() { try { state.child?.kill(); } catch { /* gone */ } }
 
 async function call(method, route, body) {
+  // The server prints its port once its socket is bound, a moment before uvicorn listens on it: a first call right at
+  // start can be refused (seen with --makes-stream-only, 2026-12-01). Retried for a few seconds, then the error stands.
+  for (let attempt = 0; ; attempt++) {
+    try { return await callOnce(method, route, body); }
+    catch (error) { if (error.code !== 'ECONNREFUSED' || attempt >= 40) throw error; await new Promise(r => setTimeout(r, 250)); }
+  }
+}
+async function callOnce(method, route, body) {
   const port = await startBackend();
   return new Promise((resolve, reject) => {
     const data = body === undefined ? '' : JSON.stringify(body);
@@ -520,4 +528,4 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
   return shots;
 }
 
-module.exports = { serve, turn, run, state, stopBackend };
+module.exports = { serve, turn, run, state, stopBackend, call, addMake, addVersion };  // call, addMake, addVersion: also makes-stream-checks.cjs (unit C)
