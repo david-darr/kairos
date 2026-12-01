@@ -377,7 +377,12 @@
 @media (max-width: 680px) {
   .artifact-panel .btn, .artifact-panel .office-tab { min-height: 44px; min-width: 44px; }
 }
-@media (prefers-reduced-motion: reduce) { .chat-layout.has-pane #chat-main { transition: none !important; } }
+/* Reduced motion: the chat column and what follows its width never transition, with a pane or without one. style.css's reduced-motion
+   rule gives every property a .01ms transition; when the last pane closed (has-pane gone, so the rule here used to stop applying),
+   #chat-main's flex-grow ran 0 -> 1 from 0 while its basis jumped to 0%, and for that first frame the column was 0px wide and the
+   composer crushed to 26px (2026-12-01, the "no sideways scroll" failure in ui-smoke part 2). The dock and the messages follow the
+   column's width, so they snap with it rather than showing a frame at the old width. */
+@media (prefers-reduced-motion: reduce) { .chat-layout #chat-main, .chat-layout .chat-composer-dock, .chat-layout #chat-messages > .msg { transition: none !important; } }
 .artifact-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 18px 20px; border-bottom: 1px solid var(--border); }
 .artifact-header > div { min-width: 0; }
 .artifact-header h2 { font-size: 14px; font-weight: 550; overflow-wrap: anywhere; margin: 0 0 5px; }
