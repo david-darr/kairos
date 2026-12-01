@@ -30,10 +30,11 @@ for (const s of planStops(STOPS, { admin: true, added: [{ tab: 'x', label: 'X' }
     assert.ok(!/[—–]/.test(step.text + step.title), `${s.id}: no em or en dashes`);
   }
 
-// The phone text lists the same tabs, with Forge and Bots only for an admin.
+// The phone text lists the same tabs, with Forge and Bots only for an admin. Tasks is called Automations since d052df3e.
 assert.match(tourText(), /^A quick tour of Kairos:/);
-for (const tab of ['Home', 'Chats', 'Notes', 'Library', 'Calendar', 'Email', 'Tasks', 'Tool Store', 'Cookbook', 'Settings']) assert.ok(tourText().includes(`- ${tab}:`), tab);
+for (const tab of ['Home', 'Chats', 'Notes', 'Library', 'Calendar', 'Email', 'Automations', 'Tool Store', 'Cookbook', 'Settings']) assert.ok(tourText().includes(`- ${tab}:`), tab);
 assert.ok(!tourText().includes('Forge') && tourText({ admin: true }).includes('- Forge:') && tourText({ admin: true }).includes('- Bots:'));
 assert.ok(!/Agents:/.test(tourText({ admin: true })), 'the retired Agents tab is gone');
+assert.ok(!tourText().includes('- Tasks:'), 'the phone text uses the sidebar name, Automations');
 
 console.log('PASS: tour plan for people and admins, added tabs, short plain steps, phone text');
