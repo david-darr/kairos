@@ -194,6 +194,8 @@ class Surface {
   doc.documentElement = new Element('html');
   doc.createDocumentFragment = () => new Element('#fragment');
   doc.createElement = tag => new Element(tag); doc.createComment = () => new Element('#comment');
+  // The phone model sheet looks for a visible opener in the page (b36f6844): the document searches its body, as in a browser.
+  doc.querySelector = selector => doc.body.querySelector(selector); doc.querySelectorAll = selector => doc.body.querySelectorAll(selector);
   context.document = doc;
   const win = new Surface(); win.visualViewport = Object.assign(new Surface(), { height: 500, offsetTop: 20 }); context.window = win;
   const { keyboardLift, watchKeyboard, mountGitDock } = (await load('./mobileDock.js')).namespace;
@@ -410,7 +412,9 @@ class Surface {
   assert.equal(gitMessage.parentNode, git); assert.equal(git.querySelector('.mf-git-dock'), null);
   const css = fs.readFileSync(path.join(__dirname, '../static/css/redesign-mobile.css'), 'utf8');
   assert.match(css, /settings-nav-item \{ min-height: 52px/); assert.match(css, /border-radius: 22px/);
-  assert.match(css, /prefers-reduced-motion: reduce/); assert.match(css, /transition: border-radius 280ms/);
+  assert.match(css, /prefers-reduced-motion: reduce/); assert.match(css, /transition: border-radius var\(--rd-dur-push\)/);
+  // The composer's morph names the push token since 3fe23a3a (one motion language); the token is still 280 ms.
+  assert.match(fs.readFileSync(path.join(__dirname, '../static/css/redesign-motion.css'), 'utf8'), /--rd-dur-push: 280ms;/);
   assert.ok(mutationObservers.every(observer => !observer.active), 'All mounted observers disconnect');
   const source = name => fs.readFileSync(path.join(__dirname, '../static/js', name), 'utf8');
   for (const dir of ['js', 'css']) {
