@@ -2,7 +2,8 @@
 // card and clock. A typed answer belongs to the approval card that was on screen, for at least a second, when its
 // draft began (re-review R-H1). The re-review of 3b959bf4 (text-controls-review.md, "Re-review 2") adds:
 // - R2-M1: text put in the box by code (a queue Edit, the mic, history recall) never binds to a card;
-// - R2-L2: selecting all of a draft and typing over it begins a fresh draft, which may bind.
+// - R2-L2: selecting all of a draft and typing over it begins a fresh draft, which may bind;
+// - re-review 3: only if none of the old text is left in the box (a stale full selection must not count).
 // On 3b959bf4 the block has no draftBeforeInput/draftInput; the test then drives its listeners as they were
 // (`beforeinput` recorded the text, `input` called noteDraft), and the R2-M1 and R2-L2 checks fail there.
 const assert = require('node:assert/strict');
@@ -114,6 +115,16 @@ check('R2-L2: replacing a draft bound to card A with card B on screen binds to B
   assert.equal(context.bound(), 'A');
   type('no', { replaceAll: true });
   assert.equal(context.bound(), 'B');
+});
+
+check('R3: a drop or IME composition reporting a stale full selection does not carry the old draft into a bound one', () => {
+  fresh(); type('continue');        // begun before any card
+  show('B', 100); context.now = 5000;
+  input.selectionStart = 0; input.selectionEnd = input.value.length;   // Chromium reports all of it selected...
+  context.onBeforeInput(input, { inputType: 'insertFromDrop', isTrusted: true });
+  input.value = 'yes ' + input.value;                                // ...but the old text stays: "yes continue"
+  context.onInput(input, { isTrusted: true });
+  assert.equal(context.bound(), null, 'on 2f654822 this bound to card B with "continue" still in the box');
 });
 
 check('emptying the box and typing again begins a fresh draft', () => {

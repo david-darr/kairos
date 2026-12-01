@@ -564,7 +564,9 @@ function cardForDraft() {
 }
 function noteDraft(value, typed = false) {
   const before = draftBefore ?? draftSeen;
-  const fresh = !before.trim() || (typed && draftReplacesAll);
+  // Typed over: all of the old text was selected and none of it is left (a drop or an IME composition that
+  // reports a stale full selection must not carry the old draft into a fresh, bound one).
+  const fresh = !before.trim() || (typed && draftReplacesAll && !value.includes(before));
   draftBefore = null; draftReplacesAll = false;
   if (!value.trim()) draftCard = undefined;
   else if (!typed) draftCard = null;   // code changed the box: whatever it holds now was not typed under the card

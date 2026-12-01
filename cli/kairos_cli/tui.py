@@ -70,8 +70,10 @@ HOLD_LINE = "A request is waiting. Answer it with 1-9 or esc, or type your answe
 
 class DraftBuffer(Buffer):
     """The composer's buffer. Emptying it in code (reset) fires no text-changed event, so it says so itself: a draft
-    typed after that begins afresh (re-review R-H1). A message recalled from history (up and down) was not typed
-    under the box on screen, so it says that too: `recalling` is set while it lands (re-review 2 R2-M1)."""
+    typed after that begins afresh (re-review R-H1). Text that comes back from earlier rather than being typed now is
+    flagged with `recalling` while it lands, so it never binds to the box on screen: history recall (up and down,
+    re-review 2 R2-M1), a word yanked from an earlier message (alt+. and alt+_ through yank_last_arg, alt+ctrl+y
+    through yank_nth_arg) and undo or redo, which can bring back a recalled message (re-review 3 R3-L1)."""
     on_reset = None
     recalling = False
 
@@ -80,19 +82,27 @@ class DraftBuffer(Buffer):
         if self.on_reset:
             self.on_reset()
 
-    def history_backward(self, *args, **kwargs):
+    def _recall(self, step, *args, **kwargs):
         self.recalling = True
         try:
-            super().history_backward(*args, **kwargs)
+            return step(*args, **kwargs)
         finally:
             self.recalling = False
 
+    def history_backward(self, *args, **kwargs):
+        return self._recall(super().history_backward, *args, **kwargs)
+
     def history_forward(self, *args, **kwargs):
-        self.recalling = True
-        try:
-            super().history_forward(*args, **kwargs)
-        finally:
-            self.recalling = False
+        return self._recall(super().history_forward, *args, **kwargs)
+
+    def yank_nth_arg(self, *args, **kwargs):   # yank_last_arg calls this too
+        return self._recall(super().yank_nth_arg, *args, **kwargs)
+
+    def undo(self, *args, **kwargs):
+        return self._recall(super().undo, *args, **kwargs)
+
+    def redo(self, *args, **kwargs):
+        return self._recall(super().redo, *args, **kwargs)
 
 
 def clock(ts: float | None) -> str:
@@ -374,11 +384,13 @@ class KairosApp:
         if not text.strip():
             self.draft_card = NO_DRAFT
         elif self.buffer.recalling:
-            self.draft_card = None   # a recalled message was not typed under the box: it never answers one (R2-M1)
-        elif not before.strip() or (text[0] != before[0] and text[-1] != before[-1]):
+            # Recalled, yanked from an earlier message, or brought back by undo or redo: not typed under the box, so
+            # it never answers one (R2-M1, R3-L1).
+            self.draft_card = None
+        elif not before.strip() or (text[0] != before[0] and text[-1] != before[-1] and before not in text):
             # A draft begins in an empty box, or when one change replaced all of the old text (it kept neither its
-            # first nor its last character: select all, then type). A fresh draft may bind to the box on screen, so
-            # "type your answer again" holds (re-review 2 R2-L2).
+            # first nor its last character, nor the old text anywhere in it: select all, then type). A fresh draft
+            # may bind to the box on screen, so "type your answer again" holds (re-review 2 R2-L2).
             self.draft_card = self.card_for_draft()
         elif self.draft_card is NO_DRAFT:
             self.draft_card = None
@@ -1067,7 +1079,12 @@ class KairosApp:
         self.invalidate()
 
     def close_screen(self) -> None:
+        """Back from an overlay screen (/help, /models...). The box was hidden behind it, so it is only seen from now:
+        the one-second rule counts from here (re-review 3 R3-L2), as it does on a tab switch."""
         self.screen, self.screen_data = None, {}
+        view = self.view
+        if view is not None and view.__dict__.get("modal") is not None:
+            view.__dict__["modal_at"] = time.monotonic()
         self.buffer.reset()
         self.invalidate()
 

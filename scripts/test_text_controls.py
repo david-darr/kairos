@@ -845,6 +845,77 @@ class TerminalDraftBinding(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.app.buffer.text, "")
         self.assertNotIn("A request is waiting", self.app.notice)
 
+    # -- the re-review of 2f654822 (text-controls-review.md, "Re-review 3"). Each fails on 2f654822. --
+
+    async def _sent_earlier(self, word):
+        """`word` was sent earlier, so it is in the composer's history, and then a box comes up and settles."""
+        self.type(word)
+        self.app.buffer.reset(append_to_history=True)
+        self.app.buffer.load_history_if_not_yet_loaded()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        self.show(self.CARD_A)
+
+    async def test_r3_l1_a_word_yanked_from_an_earlier_message_never_answers_the_box(self):
+        await self._sent_earlier("continue")
+        self.app.buffer.yank_last_arg()                 # alt+. (and alt+_): the last word of the last message
+        self.assertEqual(self.app.buffer.text, "continue")
+        await self.app.submit()
+        self.assertEqual(self.conn.posts, [], "a yanked word was not typed under the box")
+        self.assertEqual(self.app.buffer.text, "continue")
+        self.assertIn("A request is waiting", self.app.notice)
+
+    async def test_r3_l1_yank_nth_arg_never_answers_the_box(self):
+        await self._sent_earlier("ok")
+        self.app.buffer.yank_nth_arg(0)                 # alt+ctrl+y
+        self.assertEqual(self.app.buffer.text, "ok")
+        await self.app.submit()
+        self.assertEqual(self.conn.posts, [], "a yanked word was not typed under the box")
+
+    async def test_r3_l1_undo_back_to_a_recalled_message_never_answers_the_box(self):
+        await self._sent_earlier("yes")
+        self.app.buffer.history_backward()              # up: the old "yes", unbound
+        self.app.buffer.save_to_undo_stack()
+        self.app.buffer.text = ""                       # ctrl+u
+        self.app.buffer.undo()                          # ctrl+_: the recalled "yes" comes back
+        self.assertEqual(self.app.buffer.text, "yes")
+        await self.app.submit()
+        self.assertEqual(self.conn.posts, [], "undo brought back words that were never typed under the box")
+        self.assertEqual(self.app.buffer.text, "yes")
+
+    async def test_r3_l1_redo_back_to_a_recalled_message_never_answers_the_box(self):
+        await self._sent_earlier("yes")
+        self.app.buffer.save_to_undo_stack()            # the empty box
+        self.app.buffer.history_backward()              # up: the old "yes", unbound
+        self.app.buffer.undo()                          # ctrl+_: empty again
+        self.assertEqual(self.app.buffer.text, "")
+        self.app.buffer.redo()                          # and the recalled "yes" comes back into an empty box
+        self.assertEqual(self.app.buffer.text, "yes")
+        await self.app.submit()
+        self.assertEqual(self.conn.posts, [], "redo brought back words that were never typed under the box")
+
+    async def test_r3_l2_a_box_behind_an_overlay_screen_counts_from_when_the_screen_closes(self):
+        self.app.open_screen("help")                    # the person is reading /help
+        self.app.set_modal(self.view, self.CARD_A)      # a tool asks behind it
+        self.view.__dict__["modal_at"] = time.monotonic() - 60   # and waits there a minute
+        self.app.close_screen()                         # esc: the box is on screen from now
+        self.type("ok")                                 # typed at once
+        await self.app.submit()
+        self.assertEqual(self.conn.posts, [], "a key pressed on closing the screen is not the box's answer")
+        self.assertEqual(self.app.buffer.text, "ok")
+        self.view.__dict__["modal_at"] = time.monotonic() - 5   # a few seconds later
+        self.type("ok")
+        await self.app.submit()
+        self.assertEqual(self.answered_ids(), ["card-a"])
+
+    async def test_r3_typing_around_a_held_draft_keeps_it_held(self):
+        self.type("continu")
+        self.show(self.CARD_A)
+        self.app.buffer.text = "continue"
+        self.app.buffer.text = "[continue]"             # one change that wraps the old text keeps it: not typed over
+        await self.app.submit()
+        self.assertEqual(self.conn.posts, [], "the old draft is still in the box, so it is still held")
+
 
 class ClientWiring(unittest.TestCase):
     """The page's side of H2, H3, M2 and M3, read from the source. The behaviour itself is proven in the real page
@@ -901,6 +972,20 @@ class ClientWiring(unittest.TestCase):
         self.assertIn("**Only typed text begins a bound draft** (re-review 2 R2-M1)", spec)
         self.assertIn("**Replacing all of the text begins a fresh draft** (R2-L2)", spec)
         self.assertIn("the header command was applied, and its own line arrives on the live stream (R2-L3)", spec)
+
+    def test_r3_typed_over_needs_none_of_the_old_text_left(self):
+        block = self.chat.split("// -- draft binding", 1)[1].split("// -- end draft binding --", 1)[0]
+        self.assertIn("(typed && draftReplacesAll && !value.includes(before))", block)
+
+    def test_r3_l3_the_iphone_recipe_has_send_or_hold_as_its_own_step(self):
+        spec = (ROOT / "specs/phone-api.md").read_text(encoding="utf-8")
+        recipe = spec.split("**The iPhone app's change (kairos-ios, not built here):**", 1)[1].split("\nTests:", 1)[0]
+        self.assertIn("\n2. **Send or hold** (re-review R-H1). In `ChatStore.send`, while `run?.request` is an approval", recipe)
+        self.assertIn("\n3. Decode the answer with `turn_id` optional", recipe)
+        self.assertIn("clears the box or types over it", recipe)
+        self.assertNotIn("clears the box and types again", recipe)
+        self.assertNotIn("first. Then, in `ChatStore.send`", recipe, "the send rule is no longer glued to R2-L2")
+        self.assertIn("none of the old text is left in the box", recipe)
 
     def test_m2_open_mic_sends_as_voice(self):
         voice = self.chat.split("function sendVoiceTurn", 1)[1].split("\n}\n", 1)[0]

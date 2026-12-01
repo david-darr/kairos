@@ -282,25 +282,29 @@ never answers in words. To answer in words:
      message brought back to edit, a restored draft, a recalled message, the app's own mic filling the box) begins
      an unbound draft: it can never answer a card.
    - **Replacing all of the text begins a fresh draft** (R2-L2): select all, then type or paste. It is bound by the
-     same rule as a draft begun in an empty box, so "type your answer again" works without clearing the box first. Then, in `ChatStore.send`, while `run?.request` is an
-   approval (`kind == .approval`, channel `.permission`) and is showing:
+     same rule as a draft begun in an empty box, so "type your answer again" works without clearing the box first.
+     It counts only if none of the old text is left in the box afterwards (re-review 3): an insert that keeps the old
+     words, such as a drop or a dictation reported over a stale selection, leaves the draft unbound.
+2. **Send or hold** (re-review R-H1). In `ChatStore.send`, while `run?.request` is an approval
+   (`kind == .approval`, channel `.permission`) and is showing:
    - if the draft's recorded card is that same `run.request.id` and the text is plain (no staged files), send it now
      instead of queueing: `POST /api/chat/live` with `session_id`, `message`, `approval_id` (the recorded id),
      `origin: "typed"` and a fresh `request_id`;
    - otherwise (the draft began with no card showing, or under a card that has since been replaced) send nothing and
      queue nothing: keep the text in the composer and show one line, "A request is waiting. Answer it with the
-     buttons, or type your answer again." The person answers with the buttons, or clears the box and types again.
+     buttons, or type your answer again." The person answers with the buttons, or clears the box or types over it
+     and answers again.
    Never fill `approval_id` from whatever card shows when Send is pressed: a "continue" begun before a card appeared,
    or a "yes" written for card A after card B replaced it, would then approve a card nobody read.
-2. Decode the answer with `turn_id` optional and an optional `text_control {kind, outcome, line, waiting_id?}`
+3. Decode the answer with `turn_id` optional and an optional `text_control {kind, outcome, line, waiting_id?}`
    (`ChatStartDTO` today requires `turn_id`). `allow` or `deny`: clear the composer; the card clears from the live
    stream (`permission` becomes null). Any answer with a `turn_id` (the turn ended first) was sent: with no
    `text_control` it went out as an ordinary message (R-L2); with a `text_control` of kind `permission` or `model`
    the header command was applied, and its own line arrives on the live stream (R2-L3). Clear the composer and show
    no error. Any other outcome: keep the text in the composer and show `line` as the notice. A `409` keeps the text
    and shows its `detail`.
-3. Dictated text the person did not review before it was sent must go with `origin: "voice"`.
-4. A line whose `text_control.confirm == "auto"` gets a "Switch to Full access" button that posts
+4. Dictated text the person did not review before it was sent must go with `origin: "voice"`.
+5. A line whose `text_control.confirm == "auto"` gets a "Switch to Full access" button that posts
    `POST /api/sessions/{id}/permission-mode {"mode": "auto"}` (re-review R-L1):
    - only on a line that arrived on the live stream while the chat was open, never on one read back from
      `GET /api/sessions/{id}` (a reload, a reopened chat, another device catching up);
