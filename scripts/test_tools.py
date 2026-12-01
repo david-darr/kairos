@@ -75,6 +75,10 @@ CLAUDE_APPROVED_BEFORE = {f"mcp__hive_mind__{name}" for name in (
     # Reviewed 2026-11-29 (Makes unit B): make_read reads only a make the calling chat made (core/make_tools.py), fenced as
     # data, like design_read. make_create and make_update are writes and still ask.
     'make_read '
+    # Email Reader (592f2eb8, build spec "Approval": reads are READ-effect so a routine can read unattended at Ask). Owner's
+    # own inboxes only, a bot gets them only when ticked by name (bot_tool_catalog.OPT_IN, asserted below), everything read
+    # is fenced and taints the turn so a later send_email always asks.
+    'list_email read_email '
     # Reviewed 2026-11-14 (Flat People build spec, unit 4b): the general style list, any chat's read of the account's style
     # packs, their briefs and what they could not match, fenced as data. Proposing a style and rendering its sample are writes
     # and still ask; approving a style or a character is the person's alone.
@@ -137,6 +141,9 @@ class SurfaceTests(unittest.TestCase):
         self.assertNotIn("mcp__hive_mind__agent_ask", tool_registry.claude_preapproved(agent=False))
         for name in ("agent_configure_self", "agent_setup_undo"):
             self.assertNotIn(f"mcp__hive_mind__{name}", tool_registry.claude_preapproved(agent=True))
+        # Reading the inbox is pre-approved only because a bot must be given it by name, never through "*".
+        from core import bot_tool_catalog
+        self.assertLessEqual({"list_email", "read_email"}, bot_tool_catalog.OPT_IN)
 
     def test_every_tool_says_what_it_does(self):
         for spec in tool_registry.specs(tool_registry.OPENAI, True, True) + tool_registry.specs(tool_registry.CLAUDE, True, True):
