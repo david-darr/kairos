@@ -23,15 +23,18 @@ const BEFORE_SPLIT = ['agents-appearance-checks.cjs', 'agents-birth-checks.cjs',
   'lifecycle-calendar-checks.cjs', 'makes-app-checks.cjs', 'mascot-checks.cjs', 'media-viewer-checks.cjs', 'mobile-forge-checks.cjs',
   'mobile-shell-checks.cjs', 'mobile-tabs-checks.cjs', 'model-setup-checks.cjs', 'patch-chat-forge-checks.cjs', 'settings-desk-checks.cjs',
   'settings-integrations-checks.cjs', 'settings-patch-checks.cjs', 'shell-speed-checks.cjs', 'slash-help-checks.cjs', 'vault-checks.cjs'];
-// Check modules added to the flag-less path since the split, each placed in one part.
-const ADDED_SINCE = ['makes-stream-checks.cjs'];  // Makes unit C (2026-11-30), part 2 beside the other Makes checks
 const botsChecks = fs.readdirSync(scripts).filter(file => /^bots-.+-checks\.cjs$/.test(file)).sort();
 
-// The modules a stretch of ui-smoke.cjs loads: require('./x.cjs'), and the two loaded at the top under a name.
+// Added to the full run after the split (2026-11-30): typed commands and typed approval answers, in part 3; and Makes
+// unit C's live drafts (makes-stream-checks.cjs), in part 2 beside the other Makes checks.
+const ADDED_AFTER_SPLIT = ['text-controls-checks.cjs', 'makes-stream-checks.cjs'];
+
+// The modules a stretch of ui-smoke.cjs loads: require('./x.cjs'), and the three loaded at the top under a name.
 function loads(text) {
   const found = new Set([...text.matchAll(/require\('\.\/([\w.-]+\.cjs)'\)/g)].map(m => m[1]));
   if (/\bdesignChecks\.\w+\(/.test(text)) found.add('design-canvas-checks.cjs');
   if (/\bmakesApps\.\w+\(/.test(text)) found.add('makes-app-checks.cjs');
+  if (/\btextControls\.run\(/.test(text)) found.add('text-controls-checks.cjs');
   if (/\brunBotsCheck\(file\)/.test(text)) botsChecks.forEach(file => found.add(file));
   return found;
 }
@@ -47,7 +50,7 @@ const bodies = PARTS.map((_, i) => smoke.slice(starts[i], ends[i]));
 const loaded = bodies.map(loads);
 
 // Every module the one-process run loaded is loaded by exactly one part.
-for (const file of [...BEFORE_SPLIT, ...ADDED_SINCE, ...botsChecks]) {
+for (const file of [...BEFORE_SPLIT, ...ADDED_AFTER_SPLIT, ...botsChecks]) {
   const owners = PARTS.filter((_, i) => loaded[i].has(file)).map(p => p.part);
   assert.equal(owners.length, 1, `${file} is loaded by exactly one part (found: ${owners.join(', ') || 'none'})`);
 }
@@ -57,6 +60,7 @@ const gaps = [...PARTS.slice(1).map((_, i) => smoke.slice(ends[i], starts[i + 1]
 gaps.forEach((gap, i) => assert.deepEqual([...loads(gap)], [], `nothing is loaded outside the parts (after part ${i + 1})`));
 // The Bots checks are part 3.
 assert.ok(botsChecks.length > 0 && botsChecks.every(file => loaded[2].has(file)), 'part 3 runs every Bots check');
+assert.ok(loaded[2].has('text-controls-checks.cjs'), 'part 3 runs the text controls');
 
 // Each part asserts its own renderer errors and writes its own result.json, so nothing checked at the end is lost.
 for (const [i, body] of bodies.entries()) {
@@ -81,4 +85,4 @@ const staleMinutes = Number(runner.match(/> (\d+) \* 60000/)[1]);
 assert.ok(PARTS.every(p => staleMinutes > p.limit), `the stale-lock age (${staleMinutes} min) is longer than every part's limit`);
 assert.ok(/for \(const \{ part, name \} of PARTS\)/.test(runner) && runner.includes("'--part', String(part)"), 'the runner runs every part in order');
 
-console.log(`PASS: ${PARTS.length} ui-smoke parts; ${BEFORE_SPLIT.length + ADDED_SINCE.length} check modules and ${botsChecks.length} Bots checks each in exactly one part.`);
+console.log(`PASS: ${PARTS.length} ui-smoke parts; ${BEFORE_SPLIT.length + ADDED_AFTER_SPLIT.length} check modules and ${botsChecks.length} Bots checks each in exactly one part.`);

@@ -211,7 +211,9 @@ export function clearPermission(sessionId, requestId) {
   _notify(sessionId);
 }
 
-export function startTurn(sessionId, sessionTitle, text, attachmentIds, references = []) {
+// `origin` "voice" marks spoken words (Open Mic): the server never lets them raise the permission or answer an
+// approval (services/chat_text_controls.py, security review M2, 2026-11-30). Unset means typed.
+export function startTurn(sessionId, sessionTitle, text, attachmentIds, references = [], { origin } = {}) {
   if (!source) connect().catch(() => {});
   if (_inflight.get(sessionId)?.status === 'processing') throw new Error('This chat already has a response in progress');
   const entry = { text: '', prompt: text, startedAt: Date.now() / 1000, status: 'processing',
@@ -223,7 +225,8 @@ export function startTurn(sessionId, sessionTitle, text, attachmentIds, referenc
   _notify(sessionId);
   const requestId = crypto.randomUUID();
   const start = () => fetch('/api/chat/live', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: sessionId, message: text, attachment_ids: attachmentIds, references, request_id: requestId }) });
+    body: JSON.stringify({ session_id: sessionId, message: text, attachment_ids: attachmentIds, references, request_id: requestId,
+      ...(origin ? { origin } : {}) }) });
   // A phone can lose the acceptance response. Retry the same request once;
   // the live backend deduplicates it without repeating work.
   const startPromise = start().catch(() => start())

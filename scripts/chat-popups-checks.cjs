@@ -131,7 +131,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
             };
             const menuOpen = () => js(visibleJs(used));
             if (popup.reach === 'plus' && size[0] === 'desktop') {
-              check(await visit("document.activeElement.id === 'chat-openmic'"), `${label}: Open Mic is reachable with the arrow keys`);
+              // Open Mic was the last row until 2026-11-30 (it is beside Send now); the last row is whatever shows last (Compact appears only once the chat has context).
+              check(await visit("(() => { const items = [...document.querySelectorAll('#overflow-menu button, #overflow-menu select, #overflow-menu input, #overflow-menu textarea')].filter(n => n.getClientRects().length && !n.disabled); return items.length > 0 && document.activeElement === items.at(-1); })()"), `${label}: the last row of the + menu is reachable with the arrow keys`);
             }
             if (popup.reach === 'plus' && size[0] === 'phone') {
               check(await visit("document.activeElement.tagName === 'SUMMARY'"), `${label}: More tools is reachable with the arrow keys`);

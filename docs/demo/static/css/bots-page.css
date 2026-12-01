@@ -297,6 +297,18 @@
   [data-app-mode="bots"] .bots-side-sheet { top: 0; right: 0; bottom: 0; width: 100vw; border-radius: 0; }
 }
 
+/* 2026-11-30: a desktop window whose Chat section is narrower than the threads column plus a usable conversation (botsShell.js SHEET_BELOW)
+   opens the threads over the chat exactly as a phone does; the same four rules as the phone block above, kept in step with it. */
+[data-app-mode="bots"] .bots-chatgrid.is-sheet, [data-app-mode="bots"] .bots-chatgrid.is-sheet.is-collapsed { display: block; position: relative; }
+[data-app-mode="bots"] .bots-chatgrid.is-sheet > .bots-convos { position: absolute; z-index: 4; top: 54px; left: 8px; width: min(320px, calc(100% - 16px)); max-height: 70%; box-shadow: var(--rd-elev-float); background: var(--rd-surface-solid); }
+[data-app-mode="bots"] .bots-chatgrid.is-sheet.is-collapsed > .bots-convos { opacity: 0; transform: translateY(-8px); }
+[data-app-mode="bots"] .bots-chatgrid.is-sheet > .bots-convo-card { height: 100%; }
+/* The page picks sheet mode before its first paint (botsShell.js); this keeps that first change from fading the list out. */
+[data-app-mode="bots"] .bots-chatgrid.is-settling > .bots-convos { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  [data-app-mode="bots"] .bots-chatgrid.is-sheet.is-collapsed > .bots-convos { transform: none; }
+}
+
 /* A short landscape phone (or a very short window): the hero folds into one slim row, so the chat and its composer
    keep the height. Face 44, name 22, no meta line, the switch beside the name instead of under it. */
 @media (max-height: 520px) {

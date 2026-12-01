@@ -4,11 +4,11 @@ from pydantic import BaseModel, Field, StrictInt
 from functools import wraps
 from typing import Literal, Optional
 
-from core import attachments, chat_references, workspace, model_catalog, model_endpoints, permissions
+from core import attachments, chat_references, workspace, model_endpoints
 from core.auth import auth_manager
 from core.middleware import require_admin, require_user
 from core.session_manager import session_manager
-from services import chat_service
+from services import chat_controls, chat_service
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 
@@ -163,73 +163,17 @@ async def star_session(session_id: str, body: StarSessionRequest, user: str = De
 
 @router.post("/{session_id}/model")
 async def set_session_model(session_id: str, body: SetModelRequest, user: str = Depends(require_user)) -> dict:
-    """Select a provider and a session-local model variant."""
+    """Select a provider and a session-local model variant (services/chat_controls.py, shared with the same
+    change typed in plain words, 2026-11-30)."""
     _require_owned(session_id, user)
-    endpoint = model_endpoints.get_endpoint(body.model_endpoint_id) if body.model_endpoint_id else None
-    if body.model_endpoint_id and endpoint is None:
-        raise HTTPException(400, "model endpoint not found")
-    override = body.model_override
-    if override is not None:
-        if not endpoint or endpoint["kind"] not in ("claude_cli", "codex_cli", "antigravity_cli", "api"):
-            raise HTTPException(400, "Model versions are available only for CLI and API endpoints")
-        override = override.strip()
-        import re
-        if len(override) > 160 or (override and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/+\[\]-]*", override)):
-            raise HTTPException(400, "Enter a valid model ID (160 characters maximum)")
-    # Reasoning effort (David's ask 2026-09-15). Validated server-side
-    # against what the provider actually advertises for the chosen model,
-    # because the CLI itself won't catch a bad one: `codex exec
-    # --strict-config` rejects unknown config keys but not unknown values,
-    # so an invalid effort would reach the provider and fail the turn with a
-    # far less useful message. The model being validated against is the one
-    # this call is setting, not the session's current one.
-    effort = body.effort
-    if effort is not None:
-        effort = effort.strip() or None
-    if effort is not None:
-        if not endpoint:
-            raise HTTPException(400, "Choose a model before setting a reasoning level")
-        resolved_model = (endpoint.get("model") if override is None else override) or None
-        # 2026-10-14: an attached bot chat inherits its bot's version when
-        # the session has no pin. Validate a new effort against that actual
-        # version, while ordinary sessions keep the connection rule above.
-        if override is None:
-            session = session_manager.get_session(session_id) or {}
-            if session.get("agent_id") and session.get("model_endpoint_id") == body.model_endpoint_id:
-                from services.agent_service import agent_service
-                agent = agent_service.get(session["agent_id"])
-                if agent and agent.get("endpoint_id") == body.model_endpoint_id and agent.get("model_override") is not None:
-                    resolved_model = agent["model_override"] or None
-        if not model_catalog.validate_effort(endpoint["kind"], resolved_model, effort):
-            raise HTTPException(400, "That reasoning level isn't supported by the selected model")
-    async with chat_service.session_operation(session_id):
-        await chat_service.close_session_brain(session_id)
-        previous = session_manager.get_session(session_id)
-        if endpoint and endpoint["kind"] == "codex_cli" and not (endpoint.get("model") if override is None else override) and previous.get("model_override") != override:
-            # A resumed thread may retain its old explicit model. Re-enter
-            # through CLI defaults, with saved transcript replay, when the
-            # user explicitly resets to an unpinned model.
-            session_manager.set_codex_thread_id(session_id, None)
-        if endpoint and endpoint["kind"] == "antigravity_cli" and not (endpoint.get("model") if override is None else override) and previous.get("model_override") != override:
-            session_manager.set_antigravity_conversation_id(session_id, None)
-        session_manager.set_model_endpoint(session_id, body.model_endpoint_id, override, effort)
-    return {"ok": True, "model_endpoint_id": body.model_endpoint_id, "model_override": override, "effort": effort}
+    return await chat_controls.set_model(session_id, body.model_endpoint_id, body.model_override, body.effort)
 
 
 @router.post("/{session_id}/permission-mode")
 @idle_session
 async def set_session_permission_mode(session_id: str, body: SetPermissionModeRequest,
                                       user: str = Depends(require_user)) -> dict:
-    if body.mode == "auto" and not auth_manager.is_admin(user):
-        raise HTTPException(403, "Auto mode is available only to admins")
-    session = session_manager.get_session(session_id)
-    if session is None:
-        raise HTTPException(404, "session not found")
-    if session.get("permission_mode", "base") != body.mode:
-        await chat_service.close_session_brain(session_id)
-        session_manager.set_permission_mode(session_id, body.mode)
-        permissions.record_mode_change(session_id, body.mode, user)
-    return {"mode": body.mode}
+    return await chat_controls.apply_permission_mode(session_id, body.mode, user)
 
 
 @router.post("/{session_id}/fallback")

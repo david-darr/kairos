@@ -11,6 +11,9 @@ makes them actually reachable by the Claude Agent SDK's cwd-scoped file
 tools, regardless of whether a workspace is set.
 """
 import contextlib
+import filecmp
+import hashlib
+import json
 import os
 import shutil
 import uuid
@@ -260,6 +263,126 @@ def openai_image_content(text: str, attachment_ids: list[str]) -> list[dict]:
     return parts
 
 
+def _same_bytes(a: str, b: str) -> bool:
+    try:
+        return os.path.getsize(a) == os.path.getsize(b) and filecmp.cmp(a, b, shallow=False)
+    except OSError:
+        return False
+
+
+def _sha(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _marker_path(dest_dir: str, src_hash: str, candidate: str) -> str:
+    key = hashlib.sha1(candidate.lower().encode("utf-8", "replace")).hexdigest()[:10]
+    return os.path.join(dest_dir, f".src-{src_hash[:32]}-{key}.json")
+
+
+def _read_marker(dest_dir: str, src_hash: str, candidate: str) -> dict | None:
+    """What an earlier turn made of this very file under this very name (its
+    page files, and the warnings it gave), so a retry can reuse them."""
+    path = _marker_path(dest_dir, src_hash, candidate)
+    if os.path.islink(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as handle:
+            record = json.load(handle)
+        parts = [n for n in record["parts"] if isinstance(n, str) and n == os.path.basename(n)]
+        if not parts or len(parts) != len(record["parts"]):
+            return None
+        for part in parts:
+            full = os.path.join(dest_dir, part)
+            if os.path.islink(full) or not os.path.isfile(full):
+                return None
+        return {"parts": parts, "warnings": [w for w in record.get("warnings", []) if isinstance(w, str)]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _write_marker(dest_dir: str, src_hash: str, candidate: str, parts: list[str], warnings: list[str]) -> None:
+    path = _marker_path(dest_dir, src_hash, candidate)
+    tmp = f"{path}.{uuid.uuid4().hex}.tmp"
+    try:
+        with open(tmp, "x", encoding="utf-8") as handle:  # exclusive: never through an existing name or link
+            json.dump({"parts": parts, "warnings": warnings}, handle)
+        os.replace(tmp, path)  # replaces a link at `path` itself, never what it points to
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+
+
+def _try_candidate(dest_dir: str, candidate: str, src: str, hashes: list) -> tuple[str, dict | None]:
+    """One name, one decision. Returns (outcome, prior): "taken" (try the next
+    name), "same" (this name already holds this very file), "reuse" (an earlier
+    turn already made this file's page files under this name; prior says which)
+    or "made" (the name was free and this call created it, exclusively)."""
+    names = os.listdir(dest_dir)
+    # Names are compared without case here, by us, not by whatever the volume does.
+    by_lower = {n.lower(): n for n in names}
+    ext = os.path.splitext(candidate)[1].lower()
+    if any(n.startswith(".src-") for n in names):
+        if not hashes:
+            hashes.append(_sha(src))
+        prior = _read_marker(dest_dir, hashes[0], candidate)
+        if prior:
+            return "reuse", prior
+    actual = by_lower.get(candidate.lower())
+    path = os.path.join(dest_dir, candidate)
+    if actual is not None or os.path.islink(path):
+        # Same spelling, a real file (never a link) and the same bytes: this attachment sent again.
+        if actual == candidate and not os.path.islink(path) and _same_bytes(src, path):
+            return "same", None
+        return "taken", None
+    cand_stem = os.path.splitext(candidate)[0].lower()
+    if ext == ".pdf" and any(n.lower().startswith(cand_stem + "_page") for n in names):
+        return "taken", None  # a scanned or split PDF's page files already sit under this name
+    try:
+        # "xb" fails if anything exists at the path, a dangling link included, so a clash with a
+        # concurrent writer is a retry, never a silent overwrite or a write through a link.
+        with open(path, "xb") as out, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, out)
+    except FileExistsError:
+        return "race", None
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(path)
+        raise
+    return "made", None
+
+
+def _claim_name(dest_dir: str, filename: str, src: str, claimed: set[str]) -> tuple[str, str, dict | None]:
+    """The name a staged file gets in the chat's attachments folder, with the
+    file already in place. Two files called Photo.jpg must not overwrite each
+    other, so a name that holds a different file (or that another attachment of
+    this turn already took) gets a short readable suffix: Photo (2).jpg. A file
+    already there with the same bytes is the same attachment sent again (a
+    retried turn), so it keeps its name; so does a PDF that an earlier turn
+    split or rewrote, which the marker beside it remembers. The copy is created
+    exclusively (open "xb") and a clash retries, so two writers can never share
+    a name. A symlink, dangling or live, is never written through: its name is
+    simply taken. Returns (name, outcome, prior)."""
+    stem, ext = os.path.splitext(filename)
+    hashes: list[str] = []
+    number = 1
+    while True:
+        candidate = filename if number == 1 else f"{stem} ({number}){ext}"
+        if candidate.lower() in claimed:
+            number += 1
+            continue
+        outcome, prior = _try_candidate(dest_dir, candidate, src, hashes)
+        if outcome == "race":
+            continue  # someone made it between the look and the create: look again at the same name
+        if outcome == "taken":
+            number += 1
+            continue
+        return candidate, outcome, prior
+
+
 def resolve_for_turn(attachment_ids: list[str], session_id: str, cwd: str) -> tuple[list[str], list[str]]:
     """Copy staged attachments into <cwd>/.attachments/<session_id>/ so the
     agent's cwd-scoped file tools can read them, and return their filenames
@@ -270,18 +393,30 @@ def resolve_for_turn(attachment_ids: list[str], session_id: str, cwd: str) -> tu
     if not attachment_ids:
         return [], []
     dest_dir = os.path.join(cwd, ".attachments", session_id)
+    for folder in (os.path.dirname(dest_dir), dest_dir):
+        if os.path.islink(folder) or (hasattr(os.path, "isjunction") and os.path.isjunction(folder)):
+            raise ValueError("The attachments folder is a link, so nothing was copied into it.")
     os.makedirs(dest_dir, exist_ok=True)
     names, warnings = [], []
+    claimed: set[str] = set()  # names this turn has already handed out
     for attachment_id in attachment_ids:
         src = _find_staged_path(attachment_id)
         if not src:
             continue
         filename = os.path.basename(src).split("_", 1)[1] if "_" in os.path.basename(src) else os.path.basename(src)
+        filename, outcome, prior = _claim_name(dest_dir, filename, src, claimed)
+        claimed.add(filename.lower())
+        prefix = os.path.join(".attachments", session_id)
+        if outcome == "reuse":
+            # An earlier turn already split or rewrote this very file: use what it made.
+            names.extend(os.path.join(prefix, n) for n in prior["parts"])
+            warnings.extend(prior["warnings"])
+            continue
         dest = os.path.join(dest_dir, filename)
-        shutil.copyfile(src, dest)
+        file_warnings: list[str] = []
         split_names, warning = _split_scanned_pdf(dest)
         if warning:
-            warnings.append(warning)
+            file_warnings.append(warning)
         # A scan is already page images by here; anything still whole gets
         # the size test as well, since a text-layer PDF breaks the transport
         # on bytes alone (see _split_large_pdf).
@@ -290,6 +425,11 @@ def resolve_for_turn(attachment_ids: list[str], session_id: str, cwd: str) -> tu
             part_names, part_warning = _split_large_pdf(os.path.join(dest_dir, split_name))
             resolved.extend(part_names)
             if part_warning:
-                warnings.append(part_warning)
-        names.extend(os.path.join(".attachments", session_id, n) for n in resolved)
+                file_warnings.append(part_warning)
+        warnings.extend(file_warnings)
+        if resolved != [filename] or not _same_bytes(src, dest):
+            # The file was split or rewritten: remember it, so a retry reuses these
+            # pieces instead of making another suffixed copy and doing the work again.
+            _write_marker(dest_dir, _sha(src), filename, resolved, file_warnings)
+        names.extend(os.path.join(prefix, n) for n in resolved)
     return names, warnings

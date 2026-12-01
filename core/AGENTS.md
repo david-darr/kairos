@@ -19,6 +19,8 @@ where state lives. Routes and services call into it; it never imports `tabs/`.
   `try_limits.py` (limits on wrong sign-in and pairing tries),
   `task_scope.py` (trusted owner of a background run), `workspace.py`,
   `secret_storage.py`, and the contained runtimes `sandbox.py` and `computer.py`.
+  `text_controls.py` reads a typed header command ("switch to supervised", "use Opus", "yes" to an
+  approval) from the person's own message; it changes nothing itself.
 - **Sessions and runs:** `session_manager.py` over `session_manager_store.py`
   (SQLite), `runs.py`, `chat_tasks.py`, `file_checkpoints.py`. Usage read from the runs:
   `session_usage.py` (one chat's sums, the context pill's meter), `model_stats.py` (each

@@ -192,7 +192,7 @@ export async function mountBotsChat(host, options) {
       await refreshState();
     },
   });
-  const dictation = { recorder: null };
+  const dictation = { recorder: null, working: false };
   const call_ = { adapter: null };
   const composer = mountBotsComposer(composerHost, {
     draft, name: agent.name, selfId: agent.id, uploader, sendPreference: sendKeyPreference(),
@@ -216,7 +216,7 @@ export async function mountBotsChat(host, options) {
   root.insertBefore(find.root, transcriptHost);
   if (!options.readOnly) {
     call_.adapter = agentCall(agent, {
-      busy: isBusy, sessionId: () => sid, ensureSession: async () => sid,
+      busy: isBusy, sessionId: () => sid, ensureSession: async () => sid, openIcon: () => icon('audio-lines', { size: 18 }),
       summarySaved: async () => { await refreshLatest({ keepPosition: true }); options.onThreadChanged?.(sid, 'call'); },
     });
     composer.callSlot(call_.adapter.button);
@@ -445,17 +445,25 @@ export async function mountBotsChat(host, options) {
     speaker.value.reset?.(); speaker.value.feed(message.content || ''); speaker.value.finish();
   }
   async function toggleDictation(setActive) {
-    if (dictation.recorder) {
-      const active = dictation.recorder; dictation.recorder = null; setActive(false);
-      const blob = await active.stop(); const text = blob ? await transcribeBlob(blob) : '';
-      if (!disposed && text) composer.insert(`${composer.input.value ? ' ' : ''}${text}`);
-      return;
-    }
-    const speech = await getSpeechStatus();
-    if (!speech?.engine_available || !speech.active_model) throw new Error('Set up speech recognition in Settings > Models and voice > Speech and voice.');
-    const recorder = createRecorder(); await recorder.start();
-    if (disposed) { recorder.cancel(); return; }
-    dictation.recorder = recorder; setActive(true);
+    // One press at a time: a press while the last clip is still being transcribed (or while a recorder is starting) does nothing,
+    // so a second recording never starts and the words are never inserted twice.
+    if (dictation.working) return;
+    dictation.working = true;
+    try {
+      if (dictation.recorder) {
+        const active = dictation.recorder; dictation.recorder = null; setActive(false, true);
+        try {
+          const blob = await active.stop(); const text = blob ? await transcribeBlob(blob) : '';
+          if (!disposed && text) composer.insert(`${composer.input.value ? ' ' : ''}${text}`);
+        } finally { setActive(false, false); }
+        return;
+      }
+      const speech = await getSpeechStatus();
+      if (!speech?.engine_available || !speech.active_model) throw new Error('Set up speech recognition in Settings > Models and voice > Speech and voice.');
+      const recorder = createRecorder(); await recorder.start();
+      if (disposed) { recorder.cancel(); return; }
+      dictation.recorder = recorder; setActive(true, false);
+    } finally { dictation.working = false; }
   }
   const mic = composerHost.querySelector('.bots-composer-mic'); if (mic && !isRecordingSupported()) mic.hidden = true;
 

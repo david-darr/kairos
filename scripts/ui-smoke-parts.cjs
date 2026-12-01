@@ -14,7 +14,7 @@
 const PARTS = [
   { part: 1, name: 'chat, Home cards, appearance, artifacts, Settings, Forge, sidebar, every tab, conversation, layout', minutes: 13.4, limit: 27 },
   { part: 2, name: 'empty states, builders, mentions, website and demo, Agents, Design, Makes, phone, app shell, Browse, shell speed', minutes: 14.1, limit: 28 },
-  { part: 3, name: 'every Bots check', minutes: 4.7, limit: 20 },
+  { part: 3, name: 'every Bots check, text controls', minutes: 6.3, limit: 20 },  // 4.7 before the text controls joined
 ];
 
 // Options that pick something other than the full run. Anything else (--mascot-off, --update-doc-images,

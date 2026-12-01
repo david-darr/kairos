@@ -206,7 +206,57 @@ const load = file => import(pathToFileURL(path.join(__dirname, '..', 'static', '
   assert.equal(F.galleryItems(new Array(9).fill({}), { expanded: true }).hidden, 0);
   assert.equal(F.clampAspect(10), 2.4); assert.equal(F.clampAspect(0.1), 0.6); assert.equal(F.clampAspect(NaN), 4 / 3);
   assert.equal(F.kindOf({ mime: 'image/webp' }), 'image'); assert.equal(F.kindOf({ mime: 'video/mp4' }), 'video'); assert.equal(F.kindOf({ mime: 'application/zip' }), 'file'); assert.equal(F.kindOf({ name: 'a.PNG' }), 'image');
+  assert.equal(F.kindOf({ filename: 'clip.MOV' }), 'video'); assert.equal(F.kindOf({ name: 'a.m4a' }), 'audio'); assert.equal(F.kindOf({ filename: 'x.pdf' }), 'file');
+  assert.equal(F.mediaUrl('s 1', { url: '/chat-files/abc' }), '/api/chat/artifacts/content?session_id=s%201&url=%2Fchat-files%2Fabc');
+  assert.equal(F.mediaUrl('s', { url: 'https://evil/x.mp4' }), '', 'only the chat-files link is ever used'); assert.equal(F.mediaUrl('s', {}), '');
   assert.equal(F.fileUrl('s 1', { id: 'a/b' }), '/api/chat/images/s%201/a%2Fb');
+  assert.equal(F.pictureUrl('s', { id: 'p', url: '/chat-files/abc' }), F.mediaUrl('s', { url: '/chat-files/abc' }), 'a recorded picture loads like video does');
+  assert.equal(F.pictureUrl('s', { id: 'p' }), '/api/chat/images/s/p', 'one with no recorded link asks the pictures route');
+
+  // A picture tile is never left broken: a file the server cannot serve (its message still queued, a turn that never ran,
+  // bytes that are not an image) turns into a file chip, and the ones that load stay pictures. A tiny stand-in for the
+  // DOM plays the two routes by their real rules (artifact route: only recorded files; pictures route: only ids of
+  // turns that ran); an image "decodes" only when the served bytes are an image.
+  {
+    const recorded = new Set(['aaaa', 'cccc']), decodable = new Set(['aaaa']), ranIds = new Set(['legacy']);
+    const serve = src => {
+      const art = src.match(/^\/api\/chat\/artifacts\/content\?session_id=[^&]+&url=%2Fchat-files%2F(\w+)$/);
+      if (art) return recorded.has(art[1]) && decodable.has(art[1]) ? 'load' : 'error';
+      const old = src.match(/^\/api\/chat\/images\/[^/]+\/(\w+)$/);
+      return old && ranIds.has(old[1]) ? 'load' : 'error';
+    };
+    class El {
+      constructor(tag) { this.tag = tag; this.attrs = {}; this.kids = []; this.listeners = {}; this.style = {}; this.parentElement = null; this.textContent = ''; }
+      set innerHTML(html) { this.kids = [Object.assign(new El('svg'), { parentElement: this })]; }
+      get firstElementChild() { return this.kids[0]; }
+      setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'src' && this.tag === 'img') queueMicrotask(() => this.emit(serve(String(v)))); }
+      getAttribute(k) { return this.attrs[k]; }
+      addEventListener(t, f) { (this.listeners[t] ||= []).push(f); }
+      emit(t) { for (const f of this.listeners[t] || []) f({}); }
+      append(...nodes) { for (const n of nodes) { n.parentElement = this; this.kids.push(n); } }
+      replaceChildren(...nodes) { this.kids = []; this.append(...nodes); }
+      replaceWith(node) { const at = this.parentElement.kids.indexOf(this); node.parentElement = this.parentElement; this.parentElement.kids[at] = node; this.parentElement = null; }
+      get naturalWidth() { return 4; } get naturalHeight() { return 3; }
+      find(test, out = []) { if (test(this)) out.push(this); this.kids.forEach(k => k.find && k.find(test, out)); return out; }
+    }
+    global.document = { createElement: tag => new El(tag), createTextNode: text => Object.assign(new El('#text'), { textContent: text }) };
+    const sent = (id, name, url) => ({ id, filename: name, name, mime: 'image/png', url });
+    const gallery = F.attachmentGallery([
+      sent('ok', 'harbor.png', '/chat-files/aaaa'),                      // sent, its turn ran, a real picture
+      sent('queued', 'queued.png', '/chat-files/bbbb'),                  // message still queued: not recorded in the chat yet
+      sent('never', 'never-ran.png', '/chat-files/dddd'),                // the turn never ran: not recorded either
+      sent('fake', 'fake.png', '/chat-files/cccc'),                      // recorded, but the bytes are not an image
+      { id: 'legacy', name: 'old.png', mime: 'image/png' },              // an older message with no recorded link
+    ], { sessionId: 's1', beneath: true });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const shown = gallery.kids.map(k => k.tag === 'span' ? `chip:${k.find(n => n.attrs.class === 'bots-file-name')[0].textContent}` : `picture:${k.find(n => n.tag === 'img')[0].attrs.src}`);
+    assert.deepEqual(shown, [
+      `picture:${F.mediaUrl('s1', { url: '/chat-files/aaaa' })}`,
+      'chip:queued.png', 'chip:never-ran.png', 'chip:fake.png',
+      'picture:/api/chat/images/s1/legacy',
+    ]);
+    delete global.document;
+  }
 
   // The uploader: ready state, a retry on a transient failure, failures kept visible, submission blocked while uploading.
   const revoked = [];

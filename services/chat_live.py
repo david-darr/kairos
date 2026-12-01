@@ -550,6 +550,38 @@ async def wait_settled(session_id: str, turn_id: str, timeout: float = 20.0) -> 
     return False
 
 
+def text_control_turn(session_id: str, user: str, prompt: str, line: str, control: dict) -> dict:
+    """A header change typed in words (services/chat_text_controls.py, 2026-11-30), told to every open client
+    as a turn that starts and finishes at once: `started`, the line as one `chunk` (so a client that shows
+    only text, the Kairos CLI, shows it too), an `update` with the change itself as `textControl`, then done.
+    Clients already read those packets; the phone app reads the chat again when a turn ends, which is how its
+    header learns the new mode or model. No model runs and no push is sent (mobile_activity has no record of
+    this turn)."""
+    _prune()
+    if is_processing(session_id):
+        raise HTTPException(409, "This chat is busy. Wait for the current response to finish.")
+    run = {"turnId": uuid.uuid4().hex, "sessionTitle": (chat_service.session_manager.get_session(session_id) or {}).get("title") or "Chat",
+           "prompt": prompt, "text": "", "startedAt": time.time(), "status": "processing", "stopping": False,
+           "permission": None, "toolEvents": [], "toolSteps": [], "handoffs": None, "runId": None, "error": None,
+           "revision": 1, "provider": "", "waitingSince": None, "providerDetail": None, "textControl": None,
+           "_owner": user, "_started": True, "_settled": True}
+    _runs[session_id] = run
+    _broadcast({"type": "started", "sessionId": session_id, "run": _visible(run)})
+    run["text"] = line
+    run["revision"] += 1
+    _broadcast({"type": "chunk", "sessionId": session_id, "turnId": run["turnId"], "revision": run["revision"], "chunk": line})
+    _update(session_id, run, textControl=control)
+    _finish(session_id, run, "done")
+    return {"turn_id": run["turnId"]}
+
+
+def note_text_control(session_id: str, line: str) -> None:
+    """An approval answered in words while its turn runs: a line on the live turn for every open client."""
+    run = _runs.get(session_id)
+    if run and run["status"] == "processing":
+        _update(session_id, run, textControlNote=line)
+
+
 def permission_answered(request_id: str) -> None:
     for session_id, run in _runs.items():
         if run["status"] == "processing" and (run.get("permission") or {}).get("id") == request_id:
