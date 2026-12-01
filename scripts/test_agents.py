@@ -135,12 +135,13 @@ class ProfileAndSoulTests(AgentTestCase):
         before = read_json(module.agents_file(), {})
         self.addCleanup(write_json_atomic, module.agents_file(), before)
         stored = dict(before)
+        # Real bot ids (10 hex, bot_memory_store.BOT_ID since e3a1bf0c), so loading them does not log a failed memory migration.
         face = {'form': 'heart', 'color': '#4778FF', 'finish': 'matte', 'face': 'wink', 'accessory': 'bow'}
-        stored['old1'] = {'id': 'old1', 'name': 'Old face', 'color': '#d99a92', 'created_at': 1, 'avatar': face}
-        stored['old2'] = {'id': 'old2', 'name': 'No face', 'color': '#e88f8f', 'created_at': 2}
+        stored['01d0000001'] = {'id': '01d0000001', 'name': 'Old face', 'color': '#d99a92', 'created_at': 1, 'avatar': face}
+        stored['01d0000002'] = {'id': '01d0000002', 'name': 'No face', 'color': '#e88f8f', 'created_at': 2}
         write_json_atomic(module.agents_file(), stored)
         upgraded = module.AgentService()
-        first, second = upgraded.get('old1'), upgraded.get('old2')
+        first, second = upgraded.get('01d0000001'), upgraded.get('01d0000002')
         self.assertEqual(first['avatar']['color'], '#B9D2E3', 'the dot face colour maps to the nearest pastel')
         self.assertEqual(first['avatar_legacy'], face, 'the old face is kept, unused')
         self.assertEqual(first['color'], '#b9d2e3', "the bot's colour follows its face")
@@ -148,7 +149,7 @@ class ProfileAndSoulTests(AgentTestCase):
         self.assertNotIn('avatar_legacy', second)
         self.assertTrue(all(module.is_ajar(agent['avatar']) for agent in read_json(module.agents_file(), {}).values()))
         again = module.AgentService()
-        self.assertEqual(again.get('old1')['avatar'], first['avatar'], 'the migration runs once and is stable')
+        self.assertEqual(again.get('01d0000001')['avatar'], first['avatar'], 'the migration runs once and is stable')
 
     def soul_path(self):
         from services.agent_service import agents_dir
