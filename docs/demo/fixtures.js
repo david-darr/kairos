@@ -1046,6 +1046,7 @@
     if (url.pathname === '/api/designs') return [];
     // A chat's makes (apps, documents, diagrams, code): none in the demo (an app runs in a frame the backend serves).
     if (url.pathname === '/api/makes') return [];
+    if (url.pathname === '/api/makes/gallery') return [];  // Library > Makes: the demo's designs only
     if (url.pathname === '/api/designs/render-status') return { available: false, message: 'Needs the Kairos desktop app' };
     if (url.pathname === '/api/design-systems') return [{ id: 'kairos', name: 'Kairos', builtin: true }];
     if (url.pathname === '/api/store/catalog') return communityCatalog();

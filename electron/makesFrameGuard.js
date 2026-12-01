@@ -143,6 +143,7 @@ function attachCheck(origin) {
 }
 
 const hosts = new WeakMap();  // electron app -> the installed host
+let installed = null;         // the host this process installed (the render worker's app pictures use its session)
 
 // App-wide, once, before any window loads: the partition's session, and every guest in it guarded as it is created.
 // `cookiesFrom` (the Kairos window's session) lends the guest the sign-in cookies for Kairos's origin, kept in step,
@@ -171,8 +172,13 @@ async function installMakesHost({ app, session, origin, cookiesFrom = null, onRe
   });
   const host = { partition: PARTITION, session: guestSession, sinkPort: sink.address().port };
   hosts.set(app, host);
+  installed = host;
   return host;
 }
+
+// The installed host, or null before installMakesHost has run (Makes unit D: the render worker draws an app's card
+// picture only in this session, so with every guard above; without it, it refuses).
+function installedHost() { return installed; }
 
 // The sign-in cookies for Kairos's origin, copied into the guest's session and kept in step (set and removed).
 async function mirrorCookies(from, to, origin) {
@@ -189,4 +195,4 @@ async function mirrorCookies(from, to, origin) {
 }
 
 module.exports = { MAKE_FRAME, PARTITION, GUEST_PRELOAD, GUEST_ARGUMENTS, WEBRTC_POLICY, makeFrameId, enclosingMake, allowed, installMakesFrameGuard,
-  guestRequestAllowed, proxyConfig, guardGuest, guestPreferences, attachCheck, installMakesHost, mirrorCookies };
+  guestRequestAllowed, proxyConfig, guardGuest, guestPreferences, attachCheck, installMakesHost, installedHost, mirrorCookies };

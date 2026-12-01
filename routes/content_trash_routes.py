@@ -12,6 +12,10 @@ The person's own acts, reachable the way the exact-match choice is (routes/style
 
 A terminal's CLI token never opens any of these (core/cli_access.COOKIE_ONLY), a model's tool token is refused, and no
 model tool reaches core/content_trash.py, so no bot, routine or chat deletes anything.
+
+Library > Makes (Makes unit D, 2026-11-30) deletes and restores a chat's make or a design through the same ask, code and
+desktop prompt (kind "make" or "design"). Those belong to a person: the ask refuses anyone but the owner (or an admin, as
+for designs), and GET ?area=makes lists only the person's own. Studio's list (no area) stays characters and styles.
 """
 from __future__ import annotations
 
@@ -23,7 +27,8 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from core import accounts, character_store, content_trash, style_pack_store
+from core import accounts, character_store, chat_makes, content_trash, design_store, style_pack_store
+from core.auth import auth_manager
 from core.middleware import phone_device, require_user
 
 router = APIRouter(prefix="/api/content-trash", tags=["content-trash"])
@@ -40,7 +45,7 @@ class Body(BaseModel):
 
 class AskBody(Body):
     action: Literal["delete", "restore", "purge", "switch"]
-    kind: Optional[Literal["character", "style_pack"]] = None
+    kind: Optional[Literal["character", "style_pack", "make", "design"]] = None
     id: Optional[str] = Field(None, pattern="^[a-f0-9]{12}$")
     to: Optional[str] = Field(None, min_length=1, max_length=40)
 
@@ -105,12 +110,34 @@ def _call(fn, *args, **kwargs):
 def _item_name(kind, item_id) -> str:
     if kind == "character":
         return character_store.get(item_id)["name"]
+    if kind == "make":
+        return chat_makes.get(item_id)["title"]
+    if kind == "design":
+        return design_store.manifest(item_id).get("title") or "Untitled design"
     return style_pack_store.get(item_id)["name"]
 
 
+def _owned(kind, item_id, user: str) -> None:
+    """A make or design is its owner's to delete and restore (an admin's too, as for designs); nobody else learns it
+    exists."""
+    if kind not in content_trash.MAKE_KINDS:
+        return
+    try:
+        owner = content_trash.owner_of(kind, item_id)
+    except LookupError:
+        raise HTTPException(404, "No such item.") from None
+    if owner != user and not auth_manager.is_admin(user):
+        raise HTTPException(404, "No such item.")
+
+
 @router.get("")
-def list_trash(user: str = Depends(require_user)):
-    """This account's Recently deleted: each item with its days left before it is removed for good."""
+def list_trash(area: Optional[Literal["studio", "makes"]] = None, user: str = Depends(require_user)):
+    """This account's Recently deleted: each item with its days left before it is removed for good. Studio's characters
+    and styles, or with area=makes this person's own makes and designs."""
+    if area == "makes":
+        admin = auth_manager.is_admin(user)
+        items = [i for i in content_trash.list_trash(kinds=content_trash.MAKE_KINDS) if admin or i.get("owner") == user]
+        return {"items": items, "retention_days": content_trash.RETENTION_DAYS}
     return {"items": content_trash.list_trash(), "retention_days": content_trash.RETENTION_DAYS}
 
 
@@ -122,15 +149,22 @@ def ask(body: AskBody, request: Request, user: str = Depends(require_user)):
         raise HTTPException(422, "kind and id are needed.")
     if body.action == "switch" and (body.kind != "style_pack" or not body.to):
         raise HTTPException(422, "Switching is for a style, with the style to switch to.")
+    if body.kind in content_trash.MAKE_KINDS and body.action not in ("delete", "restore"):
+        raise HTTPException(422, "A make or design can be deleted or restored.")
+    if body.kind is not None and body.id is not None:
+        _owned(body.kind, body.id, user)
     out = {"action": body.action, "kind": body.kind, "id": body.id}
     if body.action == "purge":
         expired = [i for i in content_trash.list_trash() if i["days_left"] == 0]
         out.update(name="", expired=len(expired))
     elif body.action == "restore":
-        item = next((i for i in content_trash.list_trash() if i["kind"] == body.kind and i["id"] == body.id), None)
+        item = next((i for i in content_trash.list_trash(kinds=content_trash.KINDS)
+                     if i["kind"] == body.kind and i["id"] == body.id), None)
         if item is None:
             raise HTTPException(404, "No such item in Recently deleted.")
         out.update(name=item["name"])
+    elif body.kind in content_trash.MAKE_KINDS:
+        out.update(name=_call(_item_name, body.kind, body.id), uses=[], switchable=False)   # nothing else needs it
     else:
         name = _call(_item_name, body.kind, body.id)
         uses = _call(content_trash.character_uses if body.kind == "character" else content_trash.style_pack_uses, body.id)

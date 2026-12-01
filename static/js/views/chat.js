@@ -12,7 +12,7 @@ import { runSlashCommand, mountSlashSuggestions } from "../slashCommands.js";
 import { isComposingKey, shouldSendOnEnter } from '../composerKeyboard.js';
 import { registerMobileDrawer } from '../mobileDrawers.js';
 import * as chatStream from "../chatStream.js";
-import { renderMessageBody, copyText, hideArtifact, mountArtifactPane, setArtifactContext, showArtifactPane, openDesignTab } from "../chatContent.js";
+import { renderMessageBody, copyText, hideArtifact, mountArtifactPane, setArtifactContext, showArtifactPane, openDesignTab, openArtifact } from "../chatContent.js";
 import { openBrowser, closeBrowser } from "../browserPane.js";
 import { openChatFiles, closeChatFiles, refreshChatFiles } from "../chatFilesPane.js";
 import { openChatComputer, closeChatComputer, updateChatComputer } from "../chatComputerPane.js";
@@ -1641,6 +1641,8 @@ export async function render(container, tabId, options = {}) {
   if (disposed || !container.isConnected) return cleanup;
   // A design opened beside its chat (Design canvas: Design view, design chats).
   if (options.openDesign && options.sessionId) openDesignTab(options.sessionId, options.openDesign).catch(() => {});
+  // A make opened beside its chat from Library > Makes ("Open its chat", a remix's new chat; Makes unit D).
+  if (/^[a-f0-9]{12}$/.test(options.openMake || '') && options.sessionId) openArtifact(options.sessionId, `/makes/${options.openMake}`, 'Make', null).catch(() => {});
   // Landed: from here on, gaining or losing messages dissolves the background.
   backdropInstant = false;
   main.dispatchEvent(new Event('kairos:chat-landed'));  // redesignChatParts.js mounts deferred New chat cards

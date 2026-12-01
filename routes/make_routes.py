@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
@@ -69,6 +69,134 @@ async def list_makes(chat: str = Query(min_length=1, max_length=100), user: str 
     require_session(chat, user)
     admin = auth_manager.is_admin(user)
     return [chat_makes.summary(d) for d in chat_makes.for_session(chat) if d.get("owner") == user or admin]
+
+
+@router.get("/gallery")
+async def gallery(user: str = Depends(require_user)) -> list[dict]:
+    """Library > Makes (unit D): every make this person owns, from every chat, the most recently changed first, each
+    with its chat's title (None when the chat is gone). Designs come from /api/designs; the page joins the two."""
+    _bind_loop()
+    from core.session_manager import session_manager
+    admin = auth_manager.is_admin(user)
+    titles: dict = {}
+    out = []
+    for data in chat_makes.list_all():
+        if not chat_makes.visible(data, user, admin):
+            continue
+        row = chat_makes.gallery_row(data)
+        sid = row["session_id"]
+        if sid not in titles:
+            titles[sid] = (session_manager.get_session(sid) or {}).get("title") if sid else None
+        row["chat_title"] = titles[sid]
+        out.append(row)
+    return out
+
+
+def _own(make_id: str, user: str) -> dict:
+    """The make, when this person is its owner: copies, remixes and an app's storage are personal (decision D4), so an
+    admin reaching every make does not reach these."""
+    data = _make(make_id, user)
+    if data.get("owner") != user:
+        raise HTTPException(404, "Make not found")
+    return data
+
+
+class CopyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: Optional[int] = Field(default=None, ge=1, le=1_000_000)
+
+
+def _copy_failed(error: Exception):
+    raise HTTPException(404 if isinstance(error, LookupError) else 422, str(error).strip("'\"")) from None
+
+
+@router.post("/{make_id}/duplicate")
+async def duplicate(make_id: str, body: CopyBody, user: str = Depends(require_user)) -> dict:
+    """An independent copy in the same chat: the version on show becomes its version 1 (empty storage)."""
+    _bind_loop()
+    data = _own(make_id, user)
+    try:
+        return chat_makes.summary(chat_makes.copy(make_id, owner=user, session_id=data["session_id"], by="You", version=body.version))
+    except (LookupError, ValueError) as error:
+        _copy_failed(error)
+
+
+@router.post("/{make_id}/remix")
+async def remix(make_id: str, body: CopyBody, user: str = Depends(require_user)) -> dict:
+    """Remix in a new chat: a new chat of this person's, seeded with a copy of the version on show and a first reply
+    that names it, so the model reads and changes the copy there. The source and its chat are only read.
+
+    The seeded reply is the model's own earlier words, so it holds only Kairos's text: the make's id, type and version,
+    never its model-written title (review L2); the card shows the title from the server. The copy is checked before the
+    chat is made, and a copy that still fails removes the chat again (review L3): no empty chat, no server error."""
+    _bind_loop()
+    from core.session_manager import session_manager
+    data = _own(make_id, user)
+    n = body.version or data["latest"]
+    try:
+        chat_makes.validate_content(data["type"], chat_makes.content(make_id, n))
+    except (LookupError, ValueError) as error:
+        _copy_failed(error)
+    session = session_manager.create_session(f"Remix of {data['title']}"[:80], owner_user=user)
+    try:
+        new = chat_makes.copy(make_id, owner=user, session_id=session["id"], by="You", version=n, title=data["title"])
+    except (LookupError, ValueError, OSError) as error:
+        session_manager.delete_session(session["id"])
+        _copy_failed(error if not isinstance(error, OSError) else ValueError("The copy could not be saved. Try again."))
+    session_manager.append_message(session["id"], "assistant", (
+        f"This chat remixes {chat_makes.TYPE_NAMES[new['type']].lower()} make {make_id} (version {n}) from another "
+        f"chat. It is a separate copy, make {new['id']}: changing it here leaves the original as it was.\n\n"
+        f"[Make](/makes/{new['id']})\n\nTell me what to change."))
+    return {"session_id": session["id"], "make": chat_makes.summary(new)}
+
+
+@router.get("/{make_id}/export")
+async def export(make_id: str, v: Optional[int] = Query(default=None, ge=1, le=1_000_000), user: str = Depends(require_user)):
+    """One self-contained HTML file (decision D3 a): offline, its libraries inlined, no address of Kairos in it. A
+    download, never a page at Kairos's origin."""
+    _make(make_id, user)
+    try:
+        name, page = chat_makes.export_html(make_id, v)
+    except LookupError as error:
+        raise HTTPException(404, str(error).strip("'\"")) from None
+    return Response(page.encode("utf-8"), media_type="application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+@router.get("/{make_id}/thumb")
+async def thumb(make_id: str, user: str = Depends(require_user)) -> Response:
+    """An app's card picture from the desktop render worker; 404 without one (the card shows a placeholder)."""
+    _make(make_id, user)
+    from core import design_render_bridge
+    try:
+        png = await design_render_bridge.make_thumbnail(make_id)
+    except (LookupError, ValueError, design_render_bridge.Unavailable, RuntimeError):
+        png = None
+    if not png:
+        raise HTTPException(404, "No picture")
+    return Response(png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+class StorageCall(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    op: str = Field(min_length=1, max_length=10)
+    key: Optional[str] = Field(default=None, max_length=chat_makes.MAX_KEY)
+    value: Any = None
+
+
+@router.post("/{make_id}/storage")
+def storage(make_id: str, body: StorageCall, user: str = Depends(require_user)) -> dict:
+    """An app's own key-value storage (decision D4), called by the Makes pane for the app it shows, never by the app:
+    the make is the one the pane names, so an app reaches only its own. The make's owner only."""
+    _own(make_id, user)
+    try:
+        return chat_makes.storage(make_id, body.op, body.key, body.value)
+    except chat_makes.QuotaError as error:
+        raise HTTPException(413, str(error)) from None
+    except chat_makes.MakeError as error:
+        raise HTTPException(422, str(error)) from None
+    except LookupError:
+        raise HTTPException(404, "Make not found") from None
 
 
 @router.get("/{make_id}")

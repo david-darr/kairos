@@ -12,6 +12,7 @@
 // and the bytes go back to POST /api/design-render/result/<job>. Modelled on
 // forgePreview.js.
 const { BrowserWindow, session } = require('electron');
+const makesGuard = require('./makesFrameGuard');
 
 const PARTITION = 'persist:design-render';
 // Render tokens name the account they were made for (core/design_render.sign): expiry.mac.account.mac.
@@ -26,6 +27,18 @@ const STORY_FONT = '/api/design-fonts/brutalist/archivoblack-0.ttf';
 const THREE_PATH = /^\/static\/vendor\/three\/(three\.module|three\.core|examples\/jsm\/(environments\/RoomEnvironment|lights\/RectAreaLight(UniformsLib|TexturesLib)|postprocessing\/(EffectComposer|RenderPass|ShaderPass|MaskPass|Pass|GTAOPass|OutputPass)|shaders\/(CopyShader|GTAOShader|PoissonDenoiseShader|OutputShader|HorizontalBlurShader|VerticalBlurShader)|math\/SimplexNoise))\.js$/;
 // A character's reference sheet (core/character_sheet.py): a PNG job on its own signed page.
 const SHEET_PATH = /^\/api\/characters\/([a-f0-9]{12})\/sheet\?v=[1-9][0-9]{0,2}&rt=[0-9]{10}\.[A-Za-z0-9_-]{24}\.[a-z0-9]{1,32}\.[A-Za-z0-9_-]{24}$/;
+// An app's card picture (Makes unit D, 2026-11-30, core/design_render_bridge.make_job): its own frame route at one
+// version, with the fixed thumbnail channel. It is NOT loaded in this worker's partition: an app runs scripts, so it is
+// drawn only as a make guest is (renderMake), in the make partition under every guard electron/makesFrameGuard.js
+// gives the Makes pane's guests: the dead-end proxy, the request filter, no WebRTC, no DNS prefetch, the guest preload,
+// the navigation guard, no popups, permissions or downloads. The frame route still checks the signed-in owner.
+const MAKE_PATH = /^\/api\/makes\/([a-f0-9]{12})\/frame\?v=[1-9][0-9]{0,5}&channel=kthumb[a-f0-9]{6}$/;
+const MAKE_SETTLE_MS = 700;
+// The whole picture, load to capture, gets this long (fix pass, review M2). An app that never finishes loading (a
+// while(true) loop), never readies its fonts or never runs an animation frame would otherwise hold the one worker for
+// every later job. When the deadline passes, or the backend cancels the job, the window is destroyed (its renderer
+// crashed first, so a page spinning in a loop goes too) and the worker moves on.
+const MAKE_DEADLINE_MS = 15000;
 let activeWindow = null, activeJob = '';
 let running = false, stopped = false, controller = null, configured = false;
 // The content's height: the bottom of the body's last child (the viewer script measures the same way).
@@ -117,7 +130,46 @@ function configure(origin) {
   return isolated;
 }
 
+async function renderMake(origin, job) {
+  const match = MAKE_PATH.exec(String(job.path || ''));
+  if (!match || job.kind !== 'png' || job.make !== true || !String(job.path).includes(`channel=kthumb${match[1].slice(0, 6)}`)) throw new Error('refused an invalid app picture job');
+  const host = makesGuard.installedHost();
+  if (!host) throw new Error('app pictures need the make host (electron/makesFrameGuard.js)');
+  const w = Math.max(64, Math.min(1920, Number(job.w) || 0)), h = Math.max(64, Math.min(1200, Number(job.h) || 0));
+  // The make guest's own preferences (forced the same way as the pane's), drawn offscreen. Being in the make partition,
+  // installMakesHost's web-contents-created hook gives it the navigation guard, no popups and the WebRTC policy too.
+  const win = new BrowserWindow({ show: false, width: w, height: h, useContentSize: true, frame: false, paintWhenInitiallyHidden: true,
+    webPreferences: { ...makesGuard.guestPreferences({}), offscreen: true, backgroundThrottling: false } });
+  activeWindow = win; activeJob = job.id;
+  let timer = null;
+  const ended = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('the app did not draw within 15 seconds')), Number(job.deadline_ms) > 0 ? Math.min(Number(job.deadline_ms), MAKE_DEADLINE_MS) : MAKE_DEADLINE_MS);
+    win.once('closed', () => reject(new Error('the app picture was cancelled')));
+  });
+  ended.catch(() => {});
+  const step = promise => Promise.race([promise, ended]);
+  try {
+    if (win.webContents.session !== host.session) throw new Error('the app picture window is not in the make partition');
+    win.webContents.setAudioMuted(true);
+    await step(win.loadURL(origin + job.path));
+    // No user gesture for the app's page (review L1): `false`, so its code cannot use the clipboard or other
+    // activation-gated APIs while it is drawn.
+    await step(win.webContents.executeJavaScript('document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))).then(() => 1)', false).catch(() => 1));
+    await step(new Promise(resolve => setTimeout(resolve, MAKE_SETTLE_MS)));   // an app draws after its scripts run (React, JSX)
+    const image = (await step(win.webContents.capturePage())).resize({ width: w, height: h, quality: 'best' });
+    return { type: 'image/png', body: image.toPNG() };
+  } finally {
+    clearTimeout(timer);
+    if (!win.isDestroyed()) {
+      try { win.webContents.forcefullyCrashRenderer(); } catch { /* already gone */ }
+      win.destroy();
+    }
+    if (activeWindow === win) { activeWindow = null; activeJob = ''; }
+  }
+}
+
 async function renderJob(origin, job, backendUrl, token) {
+  if (job.make === true) return renderMake(origin, job);
   const video = job.kind === 'video';
   const sheet = job.kind === 'png' && SHEET_PATH.test(String(job.path || ''));
   const match = (video ? VIDEO_PATH : sheet ? SHEET_PATH : JOB_PATH).exec(String(job.path || ''));
@@ -335,4 +387,4 @@ function start({ backendUrl, token }) {
 
 function stop() { stopped = true; controller?.abort(); if (activeWindow && !activeWindow.isDestroyed()) activeWindow.destroy(); }
 
-module.exports = { start, stop, allowedRequest, JOB_PATH, VIDEO_PATH, SHEET_PATH, THREE_PATH, KD_ID, HIDE_RULES };
+module.exports = { start, stop, allowedRequest, renderMake, JOB_PATH, VIDEO_PATH, SHEET_PATH, THREE_PATH, MAKE_PATH, MAKE_DEADLINE_MS, KD_ID, HIDE_RULES };

@@ -243,6 +243,94 @@ async def thumbnail(design_id: str, slug: str) -> Optional[bytes]:
     return png
 
 
+MAKE_THUMB_SIZE = (960, 600)
+MAKE_JOB_SECONDS = 25   # the worker gives up on an app's picture after 15 s (electron/designRender.js MAKE_DEADLINE_MS)
+
+
+def make_job(make_id: str, version: int) -> dict:
+    """The render job for an app's card picture (Makes unit D): its own frame route at one version, with a fixed channel
+    name. electron/designRender.js loads it only in the make partition, under every guard an app has in the Makes pane
+    (electron/makesFrameGuard.js), with the desktop window's sign-in, so the route's owner check holds as for the pane."""
+    from core import chat_makes
+    if not chat_makes.MAKE_ID.fullmatch(make_id or "") or isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        raise ValueError("Not a make version.")
+    w, h = MAKE_THUMB_SIZE
+    return {"kind": "png", "make": True, "path": f"/api/makes/{make_id}/frame?v={version}&channel=kthumb{make_id[:6]}",
+            "w": w, "h": h, "scale": 1, "grow": False, "paged": False, "min_h": 0, "hide": []}
+
+
+def _failed_path(make_id: str):
+    from core import chat_makes
+    return chat_makes.thumb_path(make_id).with_name("thumb-failed.json")
+
+
+def _remember_failure(make_id: str, version: str) -> None:
+    """This version's picture failed (an app that hangs, throws its window away or never paints): it is not asked for
+    again on every gallery visit, only when the app has a new version (fix pass, review M2)."""
+    try:
+        _failed_path(make_id).write_text(version)
+    except OSError:
+        pass
+
+
+async def make_thumbnail(make_id: str) -> Optional[bytes]:
+    """An app's card picture at its latest version: cached beside the make, rendered again when the version changes.
+    Without the desktop app it is the cached one, or None (the gallery shows a placeholder). A version whose picture
+    failed is not tried again. A job that runs too long is cancelled, so the worker's window for it is destroyed."""
+    from core import chat_makes
+    data = chat_makes.get(make_id)
+    if data["type"] != "app":
+        return None
+    path = chat_makes.thumb_path(make_id)
+    stamp = path.with_suffix(".json")
+    current = str(data["latest"])
+    if path.is_file() and stamp.is_file() and stamp.read_text() == current:
+        return path.read_bytes()
+    failed = _failed_path(make_id)
+    if failed.is_file() and failed.read_text() == current:
+        return path.read_bytes() if path.is_file() else None
+    if not available():
+        return path.read_bytes() if path.is_file() else None
+    job_id = secrets.token_hex(8)
+    future = asyncio.get_running_loop().create_future()
+    _pending[job_id] = future
+    await _q().put({"id": job_id, **make_job(make_id, data["latest"])})
+    try:
+        png = await asyncio.wait_for(future, timeout=MAKE_JOB_SECONDS)
+    except asyncio.TimeoutError:
+        await _q().put({"id": job_id, "kind": "cancel"})     # the worker destroys the window and moves on
+        _remember_failure(make_id, current)
+        raise Unavailable("The desktop app did not finish the app's picture in time.") from None
+    except RuntimeError:
+        _remember_failure(make_id, current)                 # the worker gave up on it (its own deadline, a crash)
+        raise
+    finally:
+        _pending.pop(job_id, None)
+    if not png.startswith(b"\x89PNG"):
+        _remember_failure(make_id, current)
+        raise RuntimeError("The render window returned something other than a PNG.")
+    try:
+        from PIL import Image
+        image = Image.open(io.BytesIO(png))
+        if image.width > THUMB_WIDTH:
+            image = image.resize((THUMB_WIDTH, max(1, round(image.height * THUMB_WIDTH / image.width))))
+        out = io.BytesIO()
+        image.save(out, "PNG", optimize=True)
+        png = out.getvalue()
+    except Exception:
+        pass
+    # The make may have gone to the trash meanwhile (its folder moved): then the picture is returned but not kept (L4).
+    try:
+        with chat_makes._lock(make_id):
+            if chat_makes.exists(make_id):
+                path.write_bytes(png)
+                stamp.write_text(current)
+                failed.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return png
+
+
 def _refresh(packet: dict) -> None:
     """After a change, re-render the changed boards' thumbnails (background)."""
     if not available() or _loop is None:

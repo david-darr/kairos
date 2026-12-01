@@ -332,6 +332,12 @@ app.whenReady().then(async () => {
     // changing version), whatever the page does first (measured 2026-11-30: removing, blanking or hiding it first all log it).
     // It is Electron's, not Kairos's, so it is kept apart like an app's own console. Exactly that line, nothing wider.
     if (/^Uncaught Error: Invalid guestInstanceId: \d+$/.test(details.message)) { appConsole.push(details.message); return; }
+    // Its promise form (a <webview> removed while Electron's own code still loads its src; Makes unit D fix pass) is
+    // Electron's only when Electron's own bundle logged it; from anywhere else (Kairos's code) it counts, with its source.
+    if (/^Uncaught \(in promise\) Error: Invalid guestInstanceId: \d+$/.test(details.message)) {
+      if (/^node:electron\/js2c\//.test(details.sourceId || '')) { appConsole.push(details.message); console.log(`(Electron's own webview code logged: ${details.message} at ${details.sourceId})`); return; }
+      errors.push(`${details.message} (${details.sourceId}:${details.lineNumber})`); return;
+    }
     if (details.level === 'error' || /ResizeObserver/i.test(details.message))
       errors.push(/ResizeObserver/i.test(details.message) ? `${details.message} after ${lastCapture} (${details.sourceId}:${details.lineNumber})` : details.message);
   });
@@ -457,9 +463,16 @@ app.whenReady().then(async () => {
       await designChecks.makes({ js, waitFor, delay, navigate, win, capture, base, errors, overflow });
       await makesApps.run({ js, win, waitFor, capture, delay, navigate, errors, writes, liveBroadcast, appConsole, base });
       await require('./makes-stream-checks.cjs').run({ js, win, waitFor, capture, delay, navigate, errors, liveBroadcast, liveRuns, liveFinish });  // Makes unit C: live drafts
+      await require('./makes-gallery-checks.cjs').run({ js, win, waitFor, capture, delay, navigate, errors, base });  // Makes unit D
       assert.deepEqual(errors, [], 'Makes pane renderer errors');
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['makes pane'], errors }, null, 2));
-      console.log('PASS: makes pane (one pane, picker, Preview/Code, stepper, full screen, restore; apps in their sandbox, isolation, Try fixing, auto-open, the scripted tip-calculator flow; live drafts while the model writes, and a stopped one; Night and Parchment, desktop and 1100px).'); console.log('Screenshots: ' + output); return;
+      console.log('PASS: makes pane (one pane, picker, Preview/Code, stepper, full screen, restore; apps in their sandbox, isolation, Try fixing, auto-open, the scripted tip-calculator flow; live drafts while the model writes, and a stopped one; Library > Makes, remix, delete and restore, app storage; Night and Parchment, desktop and 1100px).'); console.log('Screenshots: ' + output); return;
+    }
+    if (process.argv.includes('--makes-gallery-only')) {  // Library > Makes alone (Makes unit D, makes-gallery-checks.cjs).
+      await require('./makes-gallery-checks.cjs').run({ js, win, waitFor, capture, delay, navigate, errors, base });
+      assert.deepEqual(errors, [], 'Makes gallery renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['makes gallery'], errors }, null, 2));
+      console.log('PASS: makes gallery (Library > Makes, filter, remix, duplicate, delete and restore, app storage).'); console.log('Screenshots: ' + output); return;
     }
     if (process.argv.includes('--makes-stream-only')) {  // Makes unit C alone: live drafts in the pane (makes-stream-checks.cjs); --makes-only runs it too.
       await require('./makes-stream-checks.cjs').run({ js, win, waitFor, capture, delay, navigate, errors, liveBroadcast, liveRuns, liveFinish });
@@ -3142,6 +3155,8 @@ app.whenReady().then(async () => {
     console.log('PASS: makes apps.');
     await require('./makes-stream-checks.cjs').run({ js, win, waitFor, capture, delay, navigate, errors, liveBroadcast, liveRuns, liveFinish });
     console.log('PASS: makes stream.');
+    await require('./makes-gallery-checks.cjs').run({ js, win, waitFor, capture, delay, navigate, errors, base });
+    console.log('PASS: makes gallery.');
     const agentLayout = await require('./agents-layout-checks.cjs')({ js, waitFor, delay, navigate, win, capture, writes, demoState, base, inbox:calendarFixtures.agentInbox });
     await require('./mobile-shell-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes, overflow, demoState });
     console.log('PASS: phone shell.');

@@ -284,7 +284,9 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
   await waitFor("document.querySelectorAll('.design-card').length === 2");
   assert.equal(await js("!!document.querySelector('.nav-item[data-tab=\"design\"]')"), false, 'no Design tab in the sidebar');
   assert.equal(await js("document.querySelector('.nav-item[data-tab=\"library\"]')?.getAttribute('aria-current')"), 'page', 'designs live in Library');
-  assert.equal(await js("document.querySelector('[data-library-section=designs][aria-checked=true], [data-library-section=designs][aria-pressed=true]')?.textContent"), 'Designs');
+  // Library > Makes holds the designs (Makes unit D): Library > Designs is that gallery on its Designs filter.
+  assert.equal(await js("document.querySelector('[data-library-section=makes][aria-checked=true], [data-library-section=makes][aria-pressed=true]')?.textContent"), 'Makes');
+  assert.equal(await js("document.querySelector('.makes-filter [data-make-type=design]')?.getAttribute('aria-checked')"), 'true');
   assert.match(await js("document.querySelector('.design-card').textContent"), /Habit onboarding.*3 boards/);
   await capture('design-library');
   await js("document.querySelector('.design-card').click()");

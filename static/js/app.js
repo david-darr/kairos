@@ -830,6 +830,9 @@ async function startApp() {
   // A design link: #/library/designs/<id>, or the older #/design/<id>; both open in Library > Designs.
   const DESIGN_LINK = /^#\/(?:design|library\/designs)\/([a-f0-9]{12})$/;
   const designLink = DESIGN_LINK.exec(location.hash);
+  // A make's own page in Library > Makes (Makes unit D, makesGallery.js openMakePage).
+  const MAKE_LINK = /^#\/library\/makes\/([a-f0-9]{12})$/;
+  const makeLink = MAKE_LINK.exec(location.hash);
   const STUDIO_LINK = /^#\/studio(?:\/([a-f0-9]{12}))?$/;
   const openStudioLink = async match => {
     if (customViewUrls.studio) await switchTab('studio', { videoId: match[1] });
@@ -844,10 +847,15 @@ async function startApp() {
     if (match && !(activeTab === 'library' && document.querySelector(`.design-page[data-design-id="${match[1]}"]`))) {
       switchTab('library', { section: 'designs', designId: match[1] });
     }
+    const make = MAKE_LINK.exec(location.hash);
+    if (make && !(activeTab === 'library' && document.querySelector(`.makes-page[data-make-id="${make[1]}"]`))) {
+      switchTab('library', { section: 'makes', makeId: make[1] });
+    }
   });
   if (chatWindow) await switchTab('chat', chatWindow);
   else if (STUDIO_LINK.test(location.hash)) await openStudioLink(STUDIO_LINK.exec(location.hash));
   else if (designLink) await switchTab('library', { section: 'designs', designId: designLink[1] });
+  else if (makeLink) await switchTab('library', { section: 'makes', makeId: makeLink[1] });
   else if (!await openNotificationChat(location.href)) {
     const launch = new URL(location.href).searchParams;
     const target = launch.get('newchat') === '1' ? 'chat' : launch.get('view');

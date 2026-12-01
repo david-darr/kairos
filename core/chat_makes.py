@@ -1,7 +1,8 @@
 """Makes: the apps, documents, diagrams and code a chat makes, kept with their versions (Makes unit B, 2026-11-29).
 
-Spec: design-flow-spec, section 4 unit B and section 5 (security), with David's decisions D2 (fully offline), D4 (app
-storage is unit D, so none yet) and D5 (apps cannot call the model).
+Spec: design-flow-spec, section 4 units B and D and section 5 (security), with David's decisions D2 (fully offline), D3
+(export as one self-contained HTML file), D4 (personal per-make storage through the bridge) and D5 (apps cannot call
+the model).
 
     <account>/makes/<id>/make.json     the make: {id, session_id, owner, type, title, language, created, updated,
                                        latest, versions: [{n, at, by, bytes, name, pinned}]}
@@ -16,9 +17,10 @@ version is pinned and never pruned, and the latest is always kept), and tells li
 An app runs in an iframe sandboxed `allow-scripts allow-forms` with no same-origin right, served by the frame route
 with the policy below in its header (sandbox too, so the address opened on its own is still sandboxed). It loads
 scripts only from Kairos's own vendored folder (React, ReactDOM, Sucrase for JSX, KairosChart), connects nowhere,
-opens no frames, has no storage (its origin is opaque) and holds no secret or personal data: the page is exactly the
+opens no frames, has no browser storage (its origin is opaque; it keeps data through the bridge) and holds no secret
+or personal data: the page is exactly the
 model's HTML with Kairos's head placed first. Its only way out is the host bridge (static/js/makesBridge.js): an error
-report, a line put in the composer (never sent by itself), and a link offered after a click.
+report, a line put in the composer (never sent by itself), a link offered after a click, and its own storage.
 """
 from __future__ import annotations
 
@@ -134,7 +136,8 @@ def lint(kind: str, content: str) -> list[str]:
                      f"serves ({VENDOR}react.production.min.js, react-dom.production.min.js, kairos-chart.js, or "
                      "<script type=\"text/jsx\"> for JSX) and inline everything else.")
     if re.search(r"\b(localStorage|sessionStorage|indexedDB)\b", content):
-        notes.append("It uses browser storage, which apps do not have yet (accessing it throws). Keep state in memory.")
+        notes.append("It uses browser storage, which an app does not have (accessing it throws). Keep data with "
+                     "window.kairos.storage instead (get, set, remove, keys, clear; each returns a Promise; 5 MB per app).")
     if re.search(r"\b(fetch|XMLHttpRequest|WebSocket|EventSource)\s*\(", content) or "new WebSocket" in content:
         notes.append("It tries to connect to the network, which an app cannot do. Put the data in the page.")
     if re.search(r"\b(alert|confirm|prompt)\s*\(", content):
@@ -404,6 +407,233 @@ def delete(make_id: str) -> None:
         _index_change(session_id, make_id, False)
 
 
+# -- the gallery, copies and the trash (Makes unit D, 2026-11-30) ----------------------------------------------------
+#
+# Library > Makes lists every make a person owns, from every chat. A duplicate is an independent make in the same chat:
+# the shown version becomes its version 1, with its own history and empty storage. A remix is the same copy in a new
+# chat. A make is deleted only to the account's trash (core/content_trash.py moves its folder, storage and all, and
+# calls left_index/joined_index), never removed here.
+
+EXCERPT_CHARS = 600
+
+
+def visible(data: dict, user: Optional[str], is_admin: bool) -> bool:
+    return user is not None and (is_admin or data.get("owner") == user)
+
+
+def gallery_row(data: dict) -> dict:
+    """A make as a gallery card: its summary, owner, and for a document or code the start of its latest version (the
+    card's picture; a diagram's card loads its SVG, an app's comes from the desktop render worker)."""
+    row = summary(data) | {"owner": data.get("owner")}
+    if data["type"] in ("document", "code"):
+        try:
+            row["excerpt"] = content(data["id"])[:EXCERPT_CHARS]
+        except (LookupError, OSError):
+            row["excerpt"] = ""
+    return row
+
+
+def copy(make_id: str, *, owner: str, session_id: str, by: str, version: Optional[int] = None,
+         title: Optional[str] = None) -> dict:
+    """An independent copy of one version (the latest unless given): a new make, version 1, its own history and no
+    storage. The source is only read."""
+    data = get(make_id)
+    text = content(make_id, version)
+    new, _ = create(session_id, owner, data["type"], title or f"{data['title']} (copy)", text, by=by,
+                    language=data.get("language"))
+    return new
+
+
+def joined_index(make_id: str) -> None:
+    """A make came back from the trash: its chat lists it again."""
+    data = get(make_id)
+    _index_change(data.get("session_id") or "", make_id, True)
+
+
+def left_index(make_id: str, session_id: Optional[str]) -> None:
+    """A make went to the trash: its chat no longer lists it."""
+    _index_change(session_id or "", make_id, False)
+
+
+# -- an app's own storage (decision D4: personal, per make) ------------------------------------------------------
+#
+# An app keeps key-value data through the bridge (window.kairos.storage), never browser storage, which its opaque
+# origin does not have. One file per make (<make>/storage.json), so it moves with the make to the trash and back, and
+# a duplicate or remix starts empty. Only the make's owner reaches it (routes/make_routes.py), and the pane names the
+# make, never the app, so an app reads and writes only its own. 5 MB per make, counted as the stored JSON.
+
+STORAGE_QUOTA = 5 * 1024 * 1024
+MAX_KEY = 200
+MAX_KEYS = 1000
+MAX_DEPTH = 32          # how deep a stored value's lists and objects may nest
+STORAGE_OPS = ("get", "set", "remove", "keys", "clear")
+
+
+class QuotaError(MakeError):
+    """A write that would take the make's storage past its quota; nothing was saved."""
+
+
+def _storage_file(make_id: str) -> Path:
+    return _folder(make_id) / "storage.json"
+
+
+def _storage(make_id: str) -> dict:
+    data = read_json(str(_storage_file(make_id)), None)
+    return data if isinstance(data, dict) else {}
+
+
+def _storage_text(values: dict) -> bytes:
+    """The stored file exactly: compact JSON, UTF-8. The quota counts these bytes and nothing else is written (fix
+    pass, review M1: an indented, ASCII-escaped file could be many times what was counted)."""
+    return json.dumps(values, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def storage_bytes(values: dict) -> int:
+    return len(_storage_text(values))
+
+
+def _depth_ok(value, depth: int = 0) -> bool:
+    """No list or object nests deeper than MAX_DEPTH (checked without recursion, so a deep value cannot overflow it)."""
+    stack = [(value, depth)]
+    while stack:
+        item, level = stack.pop()
+        if isinstance(item, (list, dict)):
+            if level >= MAX_DEPTH:
+                return False
+            stack.extend((child, level + 1) for child in (item.values() if isinstance(item, dict) else item))
+    return True
+
+
+def _write_storage(make_id: str, data: bytes) -> None:
+    """Atomically replace the storage file with exactly `data`."""
+    import os
+    import tempfile
+    from core.atomic_io import _replace
+    folder = _folder(make_id)
+    fd, tmp = tempfile.mkstemp(dir=str(folder), prefix=".tmp_", suffix=".json")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        _replace(tmp, str(_storage_file(make_id)))
+    except Exception:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
+def _key(key) -> str:
+    if not isinstance(key, str) or not key or len(key) > MAX_KEY or "\x00" in key:
+        raise MakeError(f"A storage key is text, 1 to {MAX_KEY} characters.")
+    return key
+
+
+def storage(make_id: str, op: str, key=None, value=None) -> dict:
+    """One storage call: get {key} -> {value}, set {key, value} -> {ok, used}, remove {key} -> {ok, used}, keys ->
+    {keys}, clear -> {ok}. A value is any JSON value. Refused calls (MakeError, QuotaError) change nothing."""
+    if op not in STORAGE_OPS:
+        raise MakeError(f"op is one of {', '.join(STORAGE_OPS)}.")
+    with _lock(make_id):
+        get(make_id)
+        values = _storage(make_id)
+        if op == "get":
+            return {"value": values.get(_key(key))}
+        if op == "keys":
+            return {"keys": sorted(values)}
+        if op == "clear":
+            _storage_file(make_id).unlink(missing_ok=True)
+            return {"ok": True, "used": 0, "quota": STORAGE_QUOTA}
+        key = _key(key)
+        if op == "remove":
+            values.pop(key, None)
+        else:
+            if not _depth_ok(value):
+                raise MakeError(f"A stored value nests lists and objects at most {MAX_DEPTH} deep.")
+            try:
+                json.dumps(value, allow_nan=False)
+            except (TypeError, ValueError):
+                raise MakeError("A stored value is plain data: text, numbers, true/false, lists or objects.") from None
+            if key not in values and len(values) >= MAX_KEYS:
+                raise QuotaError(f"An app keeps at most {MAX_KEYS} keys.")
+            values[key] = value
+        data = _storage_text(values)
+        if len(data) > STORAGE_QUOTA:
+            raise QuotaError(f"This app's storage is full ({STORAGE_QUOTA // (1024 * 1024)} MB per app). Remove something first.")
+        _write_storage(make_id, data)
+        return {"ok": True, "used": len(data), "quota": STORAGE_QUOTA}
+
+
+# -- export: one self-contained HTML file (decision D3 a) ----------------------------------------------------------
+#
+# The file opens on its own, offline, anywhere: the vendored libraries an app needs are inlined, the policy in its
+# head lets it load and connect to nothing, and it carries no Kairos address, token or data (an app's storage stays
+# in Kairos: the exported app starts with empty storage held in memory). A document is rendered from its Markdown with
+# raw HTML off; a diagram is a picture (a data: <img>, so its own scripts never run); code is escaped text.
+
+EXPORT_POLICY = ("default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; "
+                 "img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; "
+                 "child-src 'none'; worker-src 'none'; object-src 'none'; manifest-src 'none'; base-uri 'none'; "
+                 "form-action 'none'")
+EXPORT_STATIC_POLICY = EXPORT_POLICY.replace("script-src 'unsafe-inline' 'unsafe-eval'", "script-src 'none'")
+# window.kairos for the file on its own: storage kept in memory for the visit, the rest does nothing.
+EXPORT_SHIM = ("(function(){var m={};function c(v){return v===undefined?null:JSON.parse(JSON.stringify(v));}"
+               "var s={get:function(k){return Promise.resolve(Object.prototype.hasOwnProperty.call(m,k)?c(m[k]):null);},"
+               "set:function(k,v){m[String(k)]=c(v);return Promise.resolve({ok:true});},"
+               "remove:function(k){delete m[k];return Promise.resolve({ok:true});},"
+               "keys:function(){return Promise.resolve(Object.keys(m).sort());},"
+               "clear:function(){m={};return Promise.resolve({ok:true});}};"
+               "window.kairos={send:function(){},open:function(){},theme:{},storage:s};})();")
+EXPORT_STYLE = (":root{color-scheme:light dark}body{margin:0;font-family:system-ui,sans-serif;line-height:1.55}"
+                "main{max-width:820px;margin:0 auto;padding:32px 24px}pre{overflow:auto;padding:16px;border-radius:8px;"
+                "background:rgba(127,127,127,.12)}code{font-family:ui-monospace,Consolas,monospace}"
+                "img{max-width:100%;height:auto}table{border-collapse:collapse}td,th{border:1px solid rgba(127,127,127,.4);padding:4px 8px}")
+_VENDOR_TAG = re.compile(r"""<script\b[^>]*\bsrc\s*=\s*["']?(?:https?://[^/"'\s>]+)?/static/vendor/makes/([a-z0-9.-]+)["']?[^>]*>\s*</script\s*>""", re.I)
+
+
+def _inline_script(text: str) -> str:
+    """A script's text safe inside <script>: no closing tag in any letter case (review L5), no comment opener (which
+    would change how it parses)."""
+    text = re.sub(r"</(script)", r"<\\/\1", text, flags=re.I)
+    return text.replace("<!--", "<\\!--")
+
+
+def export_html(make_id: str, n: Optional[int] = None) -> tuple[str, str]:
+    """(file name, the self-contained HTML) for one version, the latest unless `n`."""
+    import base64
+    import html as html_lib
+    data = get(make_id)
+    n = data["latest"] if n is None else n
+    text = content(make_id, n)
+    title = html_lib.escape(data["title"])
+    name = (re.sub(r"[^A-Za-z0-9_-]+", "-", data["title"]).strip("-")[:60] or "make") + f"-v{n}.html"
+    meta = '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+    if data["type"] == "app":
+        own = {m.group(1) for m in _VENDOR_TAG.finditer(text)}
+        page = _VENDOR_TAG.sub("", text)
+        wanted = libraries(page, "") + [name_ for name_ in LIBS.values() if name_ in own]
+        ordered = [name_ for name_ in LIBS.values() if name_ in wanted]
+        scripts = "".join("<script>" + _inline_script((VENDOR_DIR / name_).read_text(encoding="utf-8")) + "</script>"
+                          for name_ in ordered)
+        head = (DNS_PREFETCH_OFF + meta + f'<meta http-equiv="Content-Security-Policy" content="{EXPORT_POLICY}">'
+                + "<style>" + BASE_STYLE + "</style><script>" + EXPORT_SHIM + "</script>" + scripts)
+        return name, "<!doctype html><html><head>" + head + "</head>" + page
+    if data["type"] == "document":
+        from markdown_it import MarkdownIt
+        body = MarkdownIt("commonmark", {"html": False}).enable("table").render(text)
+    elif data["type"] == "diagram":
+        body = f'<img alt="{title}" src="data:image/svg+xml;base64,{base64.b64encode(text.encode("utf-8")).decode("ascii")}">'
+    else:
+        body = f"<pre><code>{html_lib.escape(text)}</code></pre>"
+    head = (DNS_PREFETCH_OFF + meta + f'<meta http-equiv="Content-Security-Policy" content="{EXPORT_STATIC_POLICY}">'
+            f"<title>{title}</title><style>{EXPORT_STYLE}</style>")
+    return name, f"<!doctype html><html><head>{head}</head><body><main>{body}</main></body></html>"
+
+
+# -- card pictures (the desktop render worker, as for designs) -------------------------------------------------------
+
+def thumb_path(make_id: str) -> Path:
+    return _folder(make_id) / "thumb.png"
+
+
 # -- the app's frame ----------------------------------------------------------------------------------------------
 
 def csp(origin: str) -> str:
@@ -593,7 +823,8 @@ def sandbox_hints(error: str) -> list[str]:
     """Kairos's own notes on errors an app's sandbox causes (not the app's words), so a fix works with the sandbox."""
     hints = []
     if re.search(r"localStorage|sessionStorage|indexedDB|SecurityError", error):
-        hints.append("Apps have no storage: keep state in memory (browser storage throws in the sandbox).")
+        hints.append("Apps have no browser storage (it throws in the sandbox): keep data with window.kairos.storage "
+                     "(await kairos.storage.get(key), kairos.storage.set(key, value)), or in memory.")
     if re.search(r"connect-src|fetch|XMLHttpRequest|WebSocket", error):
         hints.append("Apps cannot reach the network: put the data in the page.")
     if re.search(r"script-src|Could not load https?:", error):

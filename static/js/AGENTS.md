@@ -27,7 +27,8 @@ per tab (`views/chat.js`, `views/settings.js`, `views/tool-store.js` and so on).
 - The Makes pane: `makesPane.js` (the header), `makesViewer.js` (an app, document, diagram or code) and
   `makesBridge.js` (an app's only door out of its sandboxed frame), and `makesDraft.js` (a make the model is still
   writing, shown as text in the Code view). The libraries an app may load live in
-  `static/vendor/makes/`, built by `scripts/build-makes-vendor.cjs`.
+  `static/vendor/makes/`, built by `scripts/build-makes-vendor.cjs`. Library > Makes (every make from every chat,
+  designs included, and one make full page): `makesGallery.js`.
 
 ## Rules
 

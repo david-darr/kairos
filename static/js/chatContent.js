@@ -150,6 +150,8 @@ export function renderMessageBody(body, text, sessionId, rich = true, { live = f
         el('span', { class: 'artifact-arrow', text: '↗', 'aria-hidden': 'true' }),
       ]);
       api(`/api/makes/${url.match(MAKE_URL)[1]}`).then(m => {
+        // The make's stored title (a link may carry none, as a remix's first reply does).
+        if (m.title) { card.querySelector('.artifact-info strong').textContent = m.title; card.setAttribute('aria-label', `Open ${m.title}`); }
         icon.textContent = (MAKE_BADGES[m.type] || 'Make').slice(0, 4).toUpperCase();
         detail.textContent = `${MAKE_BADGES[m.type] || 'Make'} · v${m.latest} · Open beside the chat`;
       }).catch(() => { detail.textContent = 'No longer available'; });

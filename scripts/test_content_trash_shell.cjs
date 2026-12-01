@@ -19,6 +19,12 @@ const shell = require('../electron/content-trash.js');
   const sw = shell.promptFor({ action: 'switch', kind: 'style_pack', name: 'Old', to_name: 'New' });
   assert.match(sw.message, /Switch everything that uses the style "Old" to "New", then delete "Old"\?/);
   assert.match(shell.promptFor({ action: 'purge' }).detail, /30 days or more/);
+  // Library > Makes (Makes unit D): a make and a design are named as such, and point back to Library > Makes.
+  const make = shell.promptFor({ action: 'delete', kind: 'make', name: 'Tip calculator' });
+  assert.equal(make.message, 'Delete the make "Tip calculator"?');
+  assert.match(make.detail, /Recently deleted in Library > Makes\. You can restore it there for 30 days/);
+  assert.deepEqual([make.buttons, make.defaultId, make.cancelId], [['Cancel', 'Delete'], 0, 0]);
+  assert.equal(shell.promptFor({ action: 'delete', kind: 'design', name: 'Habit app' }).message, 'Delete the design "Habit app"?');
 
   const calls = [];
   const described = { action: 'delete', kind: 'character', id: 'abcdefabcdef', name: 'Pip from the backend', to_name: null };
