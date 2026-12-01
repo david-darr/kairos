@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "712ac944a379c9c2ff86664cf153bd8887c1fedc897b3c5b8a1efa23191d9f74",
+  "app.js": "e14851ed34beb9a1a16d30bf94e442b6e00c614d31da677759eecaf5ac76772d",
   "fixtures.js": "3ad918c88fdb03be3522d6103e09e1b08c2a2e30200bbc6eb9bd0c3deefe6ac6",
   "index.html": "0655f7d72e221ded2bebc7935414b4e50e56fe5262e98052def5abd0cd6b26a5",
   "shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
@@ -1544,7 +1544,7 @@
   "static/js/mobileComposer.js": "cac9b28209ae5608de18b6a93be2dc90de4bc5e049231ea15aa5549d1bc961e6",
   "static/js/mobileDictation.js": "9bfba4dd14af4ca055d5404f48ff4f66a92a6123ccdf83742f5c21b188eecb21",
   "static/js/mobileDock.js": "0044b7298a05232d479253496c19e22b945ff9bc1bbbbf4bf67b38a9676a098b",
-  "static/js/mobileDrawers.js": "6cdd85246055d11cad63360f9c19ba3dd1ae9b6307ffc39e7c06665634e3e474",
+  "static/js/mobileDrawers.js": "c45831951f9421a9c0d73768412730537e3236cc24aec8f96b27c080c35f9e70",
   "static/js/mobileForge.js": "03811b0ead612305e8a003eb49584faf62a3a9f1f8c4049d14f1c82282be36ec",
   "static/js/mobileForgeChanges.js": "12bb6a898c992de7c2cb9c2acb58469340de1a52abdebac2af09aaa105b2b297",
   "static/js/mobileForgeSession.js": "4f2476878ccd0921c6a6db7cb37a556ce958ac65d1b1e80b9ec9eb7071082b1e",
