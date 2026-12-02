@@ -32,8 +32,27 @@ from fastapi.testclient import TestClient  # noqa: E402
 from core import account_migration, accounts, cli_env, cli_sign_ins, middleware, model_endpoints, quota_usage  # noqa: E402
 from core.auth import SESSION_COOKIE_NAME, auth_manager  # noqa: E402
 
-# The machine default (the first admin's first sign-in) points at empty folders here, never a real ~/.claude or ~/.codex.
-FAKE_HOME = {"CLAUDE_CONFIG_DIR": os.path.join(_DATA.name, "machine-claude"), "CODEX_HOME": os.path.join(_DATA.name, "machine-codex")}
+# The fence (review M1). The machine default (the first admin's first sign-in) and the home folder itself point at empty
+# temp folders, never a real ~/.claude, ~/.claude.json or ~/.codex; anything that still reaches the real ones, or starts a
+# real claude or codex, is recorded and fails the test (setUp below).
+_REAL_HOME = Path(os.path.expanduser("~")).resolve()
+_REAL_CLI = [(_REAL_HOME / ".claude").resolve(), (_REAL_HOME / ".claude.json").resolve(), (_REAL_HOME / ".codex").resolve()]
+_FAKE_USER = os.path.join(_DATA.name, "home")
+FAKE_HOME = {"CLAUDE_CONFIG_DIR": os.path.join(_DATA.name, "machine-claude"), "CODEX_HOME": os.path.join(_DATA.name, "machine-codex"),
+             "HOME": _FAKE_USER, "USERPROFILE": _FAKE_USER}
+os.makedirs(_FAKE_USER, exist_ok=True)
+
+
+class FenceBreach(AssertionError):
+    """A test reached David's real CLI folders or a real CLI."""
+
+
+def _real_cli_path(path) -> bool:
+    try:
+        target = Path(os.fspath(path)).resolve()
+    except (TypeError, ValueError, OSError):
+        return False
+    return any(target == real or real in target.parents for real in _REAL_CLI)
 
 
 def _now_ms():
@@ -71,18 +90,42 @@ class ModelAccounts(unittest.TestCase):
         env = patch.dict(os.environ, FAKE_HOME)
         env.start()
         self.addCleanup(env.stop)
-        # No test ever opens a real sign-in window; the one that checks the window's folder replaces this.
-        from services import model_setup
+        self.breaches = []
+        self.addCleanup(lambda: self.assertEqual(self.breaches, [], "the test fence was crossed"))
+        for target, attribute, guard in self._fence():
+            fence = patch.object(target, attribute, guard)
+            fence.start()
+            self.addCleanup(fence.stop)
 
-        real_popen = model_setup.subprocess.Popen
+    def _fence(self):
+        """Every process start and every file open in the suite goes through here: only this suite's own fake CLI
+        (run with this Python) may start, and nothing may open a file in the real ~/.claude, ~/.claude.json or ~/.codex."""
+        import builtins
+        import io
+        import subprocess
+        real_popen, real_open, real_exec = subprocess.Popen, builtins.open, asyncio.create_subprocess_exec
 
-        def no_window(args, *rest, **kwargs):
-            if list(args)[:1] == [sys.executable]:  # this suite's own fake CLI
-                return real_popen(args, *rest, **kwargs)
-            raise AssertionError("a test tried to run a real CLI")
-        window = patch.object(model_setup.subprocess, "Popen", no_window)
-        window.start()
-        self.addCleanup(window.stop)
+        def breach(what):
+            self.breaches.append(what)
+            raise FenceBreach(what)
+
+        class popen(real_popen):  # a subclass, so `subprocess.Popen[bytes]` in a library's annotations still works
+            def __init__(self, args, *rest, **kwargs):
+                if list(args if isinstance(args, (list, tuple)) else [args])[:1] != [sys.executable]:
+                    breach(f"started a process: {args!r}")
+                super().__init__(args, *rest, **kwargs)
+
+        async def exec_(program, *args, **kwargs):
+            if program != sys.executable:
+                breach(f"started a process: {program!r}")
+            return await real_exec(program, *args, **kwargs)
+
+        def opener(file, *args, **kwargs):
+            if not isinstance(file, int) and _real_cli_path(file):
+                breach(f"opened a real CLI file: {file}")
+            return real_open(file, *args, **kwargs)
+        return [(subprocess, "Popen", popen), (asyncio, "create_subprocess_exec", exec_), (builtins, "open", opener),
+                (io, "open", opener)]
 
     def _two_claude(self, account):
         with accounts.as_account(account):
@@ -391,6 +434,112 @@ class ModelAccounts(unittest.TestCase):
                 self.assertEqual(Path(calls["env"]["CLAUDE_CONFIG_DIR"]), Path(cli_env.homes()["CLAUDE_CONFIG_DIR"]))
                 with self.assertRaises(KeyError):
                     model_setup.open_sign_in("claude", "0123456789")
+
+    # -- review fix pass ----------------------------------------------------------------------------------
+
+    def test_the_fence_holds(self):
+        """M1: the home folder is a temp one, claude_json() follows CLAUDE_CONFIG_DIR, and reaching a real CLI file or
+        starting a real CLI is caught."""
+        self.assertEqual(Path(os.path.expanduser("~")), Path(_FAKE_USER))
+        self.assertEqual(Path.home(), Path(_FAKE_USER))
+        with accounts.as_account(self.first):
+            self.assertEqual(cli_env.homes(), {})
+            self.assertEqual(Path(cli_env.claude_json()), Path(FAKE_HOME["CLAUDE_CONFIG_DIR"]) / ".claude.json")
+            self.assertEqual(Path(cli_env.claude_dir()), Path(FAKE_HOME["CLAUDE_CONFIG_DIR"]))
+            self.assertEqual(Path(cli_env.codex_dir()), Path(FAKE_HOME["CODEX_HOME"]))
+            cli_sign_ins.details("claude", cli_sign_ins.FIRST)
+            cli_sign_ins.details("codex", cli_sign_ins.FIRST)
+        self.assertEqual(self.breaches, [], "the first admin's first sign-in reads only temp folders")
+        import subprocess
+        for attempt in (lambda: subprocess.run(["claude", "--version"]), lambda: subprocess.Popen(["codex", "logout"]),
+                        lambda: open(_REAL_HOME / ".claude.json", encoding="utf-8"),
+                        lambda: (_REAL_HOME / ".codex" / "auth.json").read_text(encoding="utf-8"),
+                        lambda: asyncio.run(asyncio.create_subprocess_exec("claude", "auth", "status"))):
+            with self.assertRaises(FenceBreach):
+                attempt()
+        self.assertEqual(len(self.breaches), 5)
+        self.breaches.clear()  # these five were on purpose
+
+    def test_a_removed_sign_in_is_never_brought_back_and_its_chats_close(self):
+        """S1: an open chat on a removed sign-in is closed first, and nothing recreates its folder."""
+        from services import chat_service
+        work, _ = self._two_claude(self.bea)
+        closed = []
+
+        class OpenBrain:
+            def __init__(self, who):
+                self.cli_account = who
+
+            async def disconnect(self):
+                closed.append(self.cli_account)
+        with accounts.as_account(self.bea):
+            ep = self._endpoint(self.bea, work)
+            who = cli_env.account_for_endpoint(ep)
+            folder = Path(cli_sign_ins.folder_of("claude", work["id"]))
+        chat_service._brains.update({"chat-on-work": OpenBrain(who), "chat-on-first": OpenBrain(None)})
+        self.addCleanup(lambda: [chat_service._brains.pop(k, None) for k in ("chat-on-work", "chat-on-first")])
+        client = self._client()
+        self._as(client, "bea")
+        self.assertTrue(client.post(f"/api/model-sign-ins/claude/{work['id']}/remove").json()["ok"])
+        self.assertEqual(closed, [who], "only the chat on the removed sign-in")
+        self.assertNotIn("chat-on-work", chat_service._brains)
+        self.assertIn("chat-on-first", chat_service._brains)
+        self.assertFalse(folder.exists())
+        for call in (lambda: cli_env.homes(who), lambda: cli_env.env_for(who), lambda: cli_env.claude_dir(who)):
+            with self.assertRaises(cli_env.SignInUnavailable):
+                call()
+        self.assertFalse(folder.exists(), "a brain built before the Remove can't bring the folder back")
+
+    def test_imports_and_connectors_can_read_a_chosen_sign_in(self):
+        """S2: homes_for_sign_in for the Connectors page; setup import of MCP servers and skills from one sign-in."""
+        from services import bot_setup_import
+        from services.bot_mcp_config import McpConfigError
+        work, _ = self._two_claude(self.bea)
+        with accounts.as_account(self.bea):
+            folder = Path(cli_sign_ins.folder_of("claude", work["id"]))
+            self.assertEqual(Path(cli_sign_ins.homes_for_sign_in(work["id"])["CLAUDE_CONFIG_DIR"]), folder)
+            self.assertEqual(cli_sign_ins.homes_for_sign_in(cli_sign_ins.FIRST), cli_env.homes())
+            (folder / ".claude.json").write_text(json.dumps({"mcpServers": {"work-docs": {
+                "type": "http", "url": "https://docs.example.com/mcp"}}}), encoding="utf-8")
+            (folder / "skills" / "work-notes").mkdir(parents=True)
+            (folder / "skills" / "work-notes" / "SKILL.md").write_text(
+                "---\nname: work-notes\ndescription: Notes.\n---\n\nWrite notes.\n", encoding="utf-8")
+            found = bot_setup_import.scan(sign_in=work["id"])
+            self.assertEqual([row["name"] for row in found["mcp"]], ["work-docs"])
+            self.assertEqual([row["folder"] for row in found["skills"]], ["work-notes"])
+            plain = bot_setup_import.scan(include_skills=False)
+            self.assertNotIn("work-docs", [row["name"] for row in plain["mcp"]], "the usual import is the first sign-in's")
+        with accounts.as_account(self.cal):
+            with self.assertRaises(KeyError):
+                cli_sign_ins.homes_for_sign_in(work["id"])
+            with self.assertRaises(McpConfigError) as refused:
+                bot_setup_import.scan(sign_in=work["id"])
+            self.assertEqual(refused.exception.status, 404)
+
+    def test_codex_models_are_read_from_each_sign_ins_own_cache(self):
+        """S3: a pinned Codex connection's models and efforts come from its own folder's cache and live list."""
+        from core import model_catalog
+        model_catalog._codex_live.clear()
+        self.addCleanup(model_catalog._codex_live.clear)
+
+        def cache(folder, slug, effort):
+            Path(folder).mkdir(parents=True, exist_ok=True)
+            (Path(folder) / "models_cache.json").write_text(json.dumps({"models": [{"slug": slug, "display_name": slug,
+                "supported_reasoning_levels": [{"effort": effort}], "context_window": 1000}]}), encoding="utf-8")
+        with accounts.as_account(self.bea):
+            row = cli_sign_ins.add("codex", "Work")
+            who = cli_sign_ins.who("codex", row["id"])
+            cache(cli_env.codex_dir(), "first-model", "low")
+            cache(cli_env.codex_dir(who), "work-model", "xhigh")
+            self.assertEqual([m["id"] for m in model_catalog.list_models("codex_cli")], ["first-model"])
+            self.assertEqual([m["id"] for m in model_catalog.list_models("codex_cli", who)], ["work-model"])
+            self.assertTrue(model_catalog.validate_effort("codex_cli", "work-model", "xhigh", who))
+            self.assertFalse(model_catalog.validate_effort("codex_cli", "work-model", "xhigh"))
+            live = [{"id": "work-live", "supported_efforts": [], "context_window": None}]
+            model_catalog.remember_codex_live(live, 300, who)
+            self.assertEqual(model_catalog.list_models("codex_cli", who), live)
+            self.assertEqual([m["id"] for m in model_catalog.list_models("codex_cli")], ["first-model"],
+                             "one sign-in's live list is never another's")
 
     # -- the routes ---------------------------------------------------------------------------------------
 

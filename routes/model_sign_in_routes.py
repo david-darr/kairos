@@ -128,6 +128,10 @@ async def sign_out(kind: Kind, sign_in: str) -> dict:
 async def remove(kind: Kind, sign_in: str) -> dict:
     """Forget an added sign-in, its connection and its own folder. The Settings page asks first."""
     sign_in = _checked(sign_in)
+    if sign_in != cli_sign_ins.FIRST and cli_sign_ins.exists(kind, sign_in):
+        # Chats signed in through it stop first, so nothing still runs in the folder being deleted.
+        from services import chat_service
+        await chat_service.close_sign_in_brains(sign_in)
     try:
         return await asyncio.to_thread(cli_sign_ins.remove, kind, sign_in)
     except KeyError as error:

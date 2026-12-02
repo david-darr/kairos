@@ -86,6 +86,38 @@ def who(kind: str, sign_in: str, account: Optional[str] = None) -> cli_env.Who:
     return cli_env.SignInHome(account, kind, sign_in)
 
 
+def kind_of(sign_in: str, account: Optional[str] = None) -> str:
+    """Which CLI an added sign-in is for (ids are unique across both)."""
+    for item in _load(account).get("sign_ins", []):
+        if item.get("id") == sign_in and item.get("kind") in KINDS:
+            return item["kind"]
+    raise KeyError(sign_in)
+
+
+def homes_for_sign_in(sign_in: str) -> dict:
+    """The CLI folder overrides for one of the current profile's sign-ins, "first" or an added id, in the shape
+    cli_env.homes() gives: hand them to a child process (cli_env.env_for(base=...) or {**env, **homes}) so it runs
+    as that sign-in. For any caller that lists or reads a sign-in's own Claude Code or Codex setup, such as its
+    claude.ai connectors (the Connectors page). Raises KeyError for a sign-in this profile does not hold."""
+    if sign_in == FIRST:
+        return cli_env.homes()
+    return cli_env.homes(who(kind_of(sign_in), sign_in))
+
+
+def import_locations(sign_in: str):
+    """For a setup import from one added sign-in: (its folder, the config files to read MCP servers from, the
+    skills folders), only inside that folder. None for the first sign-in (the import's usual places)."""
+    if sign_in == FIRST:
+        return None
+    kind = kind_of(sign_in)
+    target = who(kind, sign_in)
+    if kind == "claude":
+        folder = Path(cli_env.claude_dir(target))
+        return folder, [("Claude Code", Path(cli_env.claude_json(target)), "json")], [("Claude Code", folder / "skills")]
+    folder = Path(cli_env.codex_dir(target))
+    return folder, [("Codex", folder / "config.toml", "toml")], [("Codex", folder / "skills")]
+
+
 def default_of(kind: str, account: Optional[str] = None) -> str:
     chosen = _load(account).get("default", {}).get(kind)
     return chosen if chosen and (chosen == FIRST or exists(kind, chosen, account)) else FIRST

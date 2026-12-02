@@ -97,7 +97,11 @@ def _ensure_codex_config(folder: str) -> None:
 
 
 def _sign_in_homes(home: SignInHome) -> dict:
-    """The account's usual homes, with this sign-in's CLI pointed at the sign-in's own folder."""
+    """The account's usual homes, with this sign-in's CLI pointed at the sign-in's own folder. A removed sign-in is
+    refused, so a chat built before the Remove can never bring its folder back."""
+    from core import cli_sign_ins
+    if not cli_sign_ins.exists(home.kind, home.sign_in, home.account):
+        raise SignInUnavailable("This sign-in was removed. Choose another model for this chat.")
     folder = sign_in_folder(home.account, home.kind, home.sign_in)
     os.makedirs(folder, exist_ok=True)
     if home.kind == "codex":
@@ -138,8 +142,9 @@ def codex_dir(account_id: Who = None) -> str:
 
 
 def claude_json(account_id: Who = None) -> str:
-    """Claude Code's user settings file (MCP servers): inside the account's folder, or ~/.claude.json."""
-    override = homes(account_id).get(CLAUDE_VAR)
+    """Claude Code's user settings file (MCP servers): inside the account's or sign-in's folder, else inside
+    CLAUDE_CONFIG_DIR when Kairos itself runs with one (as the CLI does), else ~/.claude.json."""
+    override = homes(account_id).get(CLAUDE_VAR) or os.environ.get(CLAUDE_VAR)
     return os.path.join(override, ".claude.json") if override else os.path.join(os.path.expanduser("~"), ".claude.json")
 
 
