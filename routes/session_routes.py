@@ -434,7 +434,10 @@ async def delete_session(session_id: str, children: Optional[Literal["keep", "de
             raise HTTPException(status_code=409, detail={"message": "This chat started other chats. Keep them, or delete them with it?",
                                                           "children": len(chat_family.store.children_of(session_id)),
                                                           "below": len(below)})
-        await chat_family.remove_children(session_id, children)
+        try:
+            await chat_family.remove_children(session_id, children)
+        except chat_family.Refused as problem:
+            raise HTTPException(status_code=409, detail=str(problem))
     from core import computer
     await computer.stop(f"chat:{session_id}")
     await chat_service.close_session_brain(session_id)

@@ -13,7 +13,8 @@ where state lives. Routes and services call into it; it never imports `tabs/`.
 - **Tools:** `tool_registry.py` declares every model tool once, for all
   providers. `tool_search.py` is the search bridge for tools not listed directly;
   `tool_access.py` issues Codex's per-turn tool tokens; `hive_mind_server.py`
-  serves the tools to Claude; `memory_tools.py` holds the shared-memory tools; `chat_family_tools.py`: start_chat, message_chat.
+  serves the tools to Claude; `memory_tools.py` holds the shared-memory tools; `chat_family_tools.py`: start_chat, message_chat
+  (`chat_watch.py`: which nested chats a window has open, so their turns ask there instead of the Inbox).
 - **Safety:** `permissions.py` (the one approval gate), `turn_taint.py` and
   `untrusted.py` (outside content), `middleware.py` and `auth.py` (accounts),
   `phone_devices.py` (the iPhone app's pairing codes and device tokens) and

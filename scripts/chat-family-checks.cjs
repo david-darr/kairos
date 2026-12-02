@@ -55,6 +55,7 @@ function backend({ state, fixture, liveRuns, liveBroadcast, now }) {
     serve(url, req, res) {
       if (!state.chatFamily) return false;
       const json = value => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(value)); return true; };
+      if (url.pathname === '/api/chat/live/watch') return json({ ok: true, every: 15 });   // a family chat open here
       const parts = url.pathname.split('/');
       if (url.pathname === '/api/sessions' && req.method === 'GET' && !url.searchParams.get('agent_id')) {
         return json([...Object.values(family()), ...fixture(url).filter(s => !IDS.includes(s.id))]);

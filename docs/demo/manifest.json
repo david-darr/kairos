@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "fc22fb947e502ffdf12c9f4385b651ca037bb2d0b3d074b4aaec8a09aa3cb98e",
+  "app.js": "0f5d4cc279125dfabf8340b3ffe0d0211c618a70da921b478405a51ad7509ae3",
   "fixtures.js": "df5454a6c628e65fcf3bb5c45a6b33fdecd27ff7d7016ac5777c1b94c863e773",
   "index.html": "fb7914cdd73cdfeb74148fce441eecbd656628948a2a9b81168e8297ce05ed53",
   "shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
@@ -1492,7 +1492,7 @@
   "static/js/chatPaneToolbar.js": "f82c12fbacea592f4fce63a1bf164365001a6a0274a85e0b0278db72af2e13cd",
   "static/js/chatReferences.js": "b2fc8c1cde6842d0086d428f531ce85fe34d527960e70e3a26d56b383d0e9e49",
   "static/js/chatScrollAnchor.js": "11cba2f191c6c8595159d312509d8e5224a2e90c4250c2f16e689dad6e6fa27e",
-  "static/js/chatSessionRail.js": "d48c21026cd0ccb2e32dcaa3b493ced1205fef3650ce2e7933960afdf0c4bd7b",
+  "static/js/chatSessionRail.js": "20cb465e72c409707df940a97beaf276815358b6be3a4bd6655d52c29e6eaa87",
   "static/js/chatStream.js": "51155cb5fa5ba9a059e2e69d0c37c1846a9763d832ce538880226316e790b2e3",
   "static/js/chatTimeline.js": "1aa281988cea3cbb56e01b349b475b6c08f59dd71a30dab01957b0a5d6a59c81",
   "static/js/chatWindowRoute.js": "7984ba67458719aae55bc7b9fdb609f1693ce99be733a2567b37de01ac3d0edf",

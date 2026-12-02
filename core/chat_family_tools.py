@@ -42,7 +42,7 @@ async def _start_chat(args, ctx):
     from services import chat_family
     try:
         child = chat_family.start_child(ctx.session_id, args.get("brief"), title=args.get("title") or "",
-                                        model=args.get("model"), is_admin=ctx.is_admin, tainted=_tainted(ctx))
+                                        model=args.get("model"), tainted=_tainted(ctx))
     except chat_family.Refused as problem:
         return str(problem)
     return (f"Started the chat \"{child['title']}\" (id {child['id']}). It works on its own now; its report arrives "
@@ -65,7 +65,7 @@ async def _message_chat(args, ctx):
     from services import chat_family
     try:
         child = chat_family.message_child(ctx.session_id, args.get("chat_id"), args.get("message"),
-                                          is_admin=ctx.is_admin, tainted=_tainted(ctx))
+                                          tainted=_tainted(ctx))
     except chat_family.Refused as problem:
         return str(problem)
     return f"Sent to \"{child['title']}\" (id {child['id']}). Its report arrives here when its turn ends."

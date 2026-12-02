@@ -1026,11 +1026,10 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
     """
     unattended = UNATTENDED_TURN.get()
     if unattended:
-        # Nobody watches this turn: its requests wait in the owner's Inbox (core/permissions.py background surfaces).
-        queue: asyncio.Queue = asyncio.Queue()
+        # A turn nobody started by hand: its requests show in this chat while the person has it open
+        # (core/chat_watch.py), else wait in the owner's Inbox (core/permissions.py background surfaces).
         permissions.begin_background(f"chat:{session_id}")
-    else:
-        queue = permissions.open_channel(f"chat:{session_id}")
+    queue = permissions.open_channel(f"chat:{session_id}")
     replies = brain.events(full_text)
     next_chunk = asyncio.ensure_future(anext(replies))
     next_ask = asyncio.ensure_future(queue.get())
@@ -1109,10 +1108,9 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
             next_chunk.cancel()
         # When the turn ends, any unanswered request is denied. Browser
         # departures no longer close this channel while the turn is running.
+        permissions.close_channel(f"chat:{session_id}")
         if unattended:
             permissions.end_background(f"chat:{session_id}")
-        else:
-            permissions.close_channel(f"chat:{session_id}")
         await asyncio.gather(next_ask, next_chunk, next_computer, return_exceptions=True)
         await replies.aclose()
 

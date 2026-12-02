@@ -186,6 +186,8 @@ async def lifespan(_app: FastAPI):
     from core import content_trash as _content_trash; _content_trash.start()
     # Bot conversations: reconcile uncertain dispatches and restart waiting queues.
     from services import bot_chat_service; await bot_chat_service.startup()
+    # Nested chats: a child's report that was waiting for its parent when Kairos stopped is delivered now.
+    from services import chat_family; await chat_family.resume_pending()
     from services import bot_skill_library
     bot_skill_library.migrate_global()
     from routes import bot_memory_routes

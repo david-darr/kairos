@@ -163,6 +163,19 @@ _SESSION_COLUMNS = (
     "parent_id", "root_id",
 )
 
+# A nested chat's place in its family is set when the chat is made and changed only by set_family(), at row level:
+# a later save of a whole document someone read earlier can never put an old link back (review N2, 2026-12-02).
+# Reads take these two from the columns.
+FAMILY_COLUMNS = ("parent_id", "root_id")
+
+
+def _family_from_row(doc: dict, row) -> dict:
+    for name in FAMILY_COLUMNS:
+        if row[name] is not None or name in doc:
+            doc[name] = row[name]
+    return doc
+
+
 _SCHEMA = """
 -- Bots acceptance and queue share the transcript's transaction (schema v9).
 CREATE TABLE IF NOT EXISTS bot_send_receipts (
@@ -905,7 +918,7 @@ def save_session(doc: dict, rebuild_messages_from: Optional[int] = ALL_MESSAGES)
                     VALUES (?, ?, {', '.join('?' * len(_SESSION_COLUMNS))})
                     ON CONFLICT(id) DO UPDATE SET
                         doc = excluded.doc,
-                        {', '.join(f'{c} = excluded.{c}' for c in _SESSION_COLUMNS)}""",
+                        {', '.join(f'{c} = excluded.{c}' for c in _SESSION_COLUMNS if c not in FAMILY_COLUMNS)}""",
                 (session_id, payload, *_projection(doc)),
             )
             _write_messages(conn, session_id, doc.get("messages") or [], rebuild_messages_from)
@@ -919,10 +932,10 @@ def get_session(session_id: str) -> Optional[dict]:
     a caller genuinely wants the conversation."""
     with _LOCK:
         conn = _connect()
-        row = conn.execute("SELECT doc FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        row = conn.execute("SELECT doc, parent_id, root_id FROM sessions WHERE id = ?", (session_id,)).fetchone()
         if row is None:
             return None
-        doc = json.loads(row["doc"])
+        doc = _family_from_row(json.loads(row["doc"]), row)
         rows = conn.execute(
             "SELECT doc FROM messages WHERE session_id = ? ORDER BY idx", (session_id,)
         ).fetchall()
@@ -938,11 +951,11 @@ def get_session_header(session_id: str) -> Optional[tuple[dict, int]]:
     with _LOCK:
         conn = _connect()
         row = conn.execute(
-            "SELECT doc, message_count FROM sessions WHERE id = ?", (session_id,)
+            "SELECT doc, message_count, parent_id, root_id FROM sessions WHERE id = ?", (session_id,)
         ).fetchone()
     if row is None:
         return None
-    return json.loads(row["doc"]), row["message_count"]
+    return _family_from_row(json.loads(row["doc"]), row), row["message_count"]
 
 
 def append_message(session_id: str, index: int, message: dict, doc: dict) -> None:

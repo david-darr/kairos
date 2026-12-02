@@ -75,8 +75,24 @@ export function mountSessionRail({ header, host, main, getSessionId, open }) {
     return nodes.some(node => node.status === 'working' || node.status === 'waiting');
   };
 
+  // A chat in a family that is open here says so, so a turn its family starts asks here, not in the Inbox
+  // (core/chat_watch.py). Only while the window is visible.
+  let watching = 0, watched = null;
+  const watch = () => {
+    clearTimeout(watching);
+    const sessionId = getSessionId();
+    if (disposed || !sessionId || !family || document.visibilityState === 'hidden') return;
+    watched = sessionId;
+    api('/api/chat/live/watch', { method: 'POST', toast: false, body: JSON.stringify({ session_id: sessionId }) }).catch(() => null);
+    watching = setTimeout(watch, 15000);
+  };
+  const onVisible = () => { if (document.visibilityState === 'visible') watch(); };
+  document.addEventListener('visibilitychange', onVisible);
+
   function paint() {
     const has = !!(family && (family.parent || family.self.children?.length));
+    if (has && watched !== getSessionId()) watch();
+    if (!has) { clearTimeout(watching); watching = 0; watched = null; }
     toggle.hidden = !has;
     toggle.classList.toggle('has-running', has && busy());
     toggle.setAttribute('aria-expanded', String(isOpen));
@@ -174,7 +190,8 @@ export function mountSessionRail({ header, host, main, getSessionId, open }) {
   return {
     refresh: () => soon(0),
     dispose() {
-      disposed = true; clearTimeout(timer); clearTimeout(poll); detach();
+      disposed = true; clearTimeout(timer); clearTimeout(poll); clearTimeout(watching); detach();
+      document.removeEventListener('visibilitychange', onVisible);
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('kairos:chat-session', onSession);
       width.removeEventListener('change', onWidth);

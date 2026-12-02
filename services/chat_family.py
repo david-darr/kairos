@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 from typing import Optional
 
@@ -40,10 +41,38 @@ LINE_CHARS = 200         # the report line the rail and the card show
 TITLE_CHARS = 80
 BRIEF_CHARS = 20000
 
-# Child turns started per family (root id) since the person last wrote in it. In memory: a restart ends every turn.
-_auto_turns: dict[str, int] = {}
-# Reports on their way to a parent that is busy, by parent id (each delivered by its own waiting task).
+# Reports on their way to a parent that is busy (each delivered by its own waiting task), by report key.
 _delivering: dict[str, asyncio.Task] = {}
+_state_lock = threading.Lock()
+
+
+# -- what outlives a restart (review N1): each family's turn budget and the reports not yet delivered -------------
+# One small file per account (chat_family.json beside its sessions.db): {"budget": {root id: turns},
+# "pending": [report, ...]}. The budget resets only when the person writes in the family; a report waiting for a busy
+# parent is delivered after a restart (resume_pending, run at startup).
+
+def _state_path() -> str:
+    from core import accounts
+    return accounts.path("chat_family.json")
+
+
+def _load() -> dict:
+    from core.atomic_io import read_json
+    data = read_json(_state_path(), {})
+    data = data if isinstance(data, dict) else {}
+    budget = data.get("budget") if isinstance(data.get("budget"), dict) else {}
+    pending = [r for r in data.get("pending") or [] if isinstance(r, dict) and r.get("key") and r.get("parent_id")]
+    return {"budget": {k: int(v) for k, v in budget.items() if isinstance(v, int)}, "pending": pending}
+
+
+def _save(data: dict) -> None:
+    from core.atomic_io import write_json_atomic
+    write_json_atomic(_state_path(), data)
+
+
+def turns_used(root: str) -> int:
+    with _state_lock:
+        return _load()["budget"].get(root, 0)
 
 
 class Refused(Exception):
@@ -81,16 +110,32 @@ def _user_for(owner: Optional[str]) -> str:
 def person_wrote(session_id: str) -> None:
     """The person sent a message in this chat: its family may start MAX_AUTO_TURNS child turns again."""
     header = store.get_session_header(session_id)
-    if header:
-        _auto_turns.pop(root_of({**header[0], "id": session_id}), None)
+    if not header:
+        return
+    root = root_of({**header[0], "id": session_id})
+    with _state_lock:
+        data = _load()
+        if data["budget"].pop(root, None) is not None:
+            _save(data)
 
 
 def _spend_auto_turn(root: str) -> None:
-    used = _auto_turns.get(root, 0)
-    if used >= MAX_AUTO_TURNS:
-        raise Refused(f"Not started: this family of chats has started {MAX_AUTO_TURNS} turns on its own since the "
-                      "person last wrote. Tell the person what is done and wait for them before starting more.")
-    _auto_turns[root] = used + 1
+    with _state_lock:
+        data = _load()
+        used = data["budget"].get(root, 0)
+        if used >= MAX_AUTO_TURNS:
+            raise Refused(f"Not started: this family of chats has started {MAX_AUTO_TURNS} turns on its own since the "
+                          "person last wrote. Tell the person what is done and wait for them before starting more.")
+        data["budget"][root] = used + 1
+        _save(data)
+
+
+def _give_back_turn(root: str) -> None:
+    with _state_lock:
+        data = _load()
+        if data["budget"].get(root):
+            data["budget"][root] -= 1
+            _save(data)
 
 
 def _halted(owner: Optional[str]) -> Optional[str]:
@@ -119,7 +164,7 @@ def _resolve_model(parent: dict, name) -> tuple[Optional[str], Optional[str], Op
 
 # -- starting a child and following up -------------------------------------------------------------------------------
 
-def start_child(parent_id: str, brief: str, *, title: str = "", model=None, is_admin: bool = False,
+def start_child(parent_id: str, brief: str, *, title: str = "", model=None,
                 tainted: bool = False) -> dict:
     """Make a child chat of `parent_id` and start its first turn with `brief`. Returns {id, title}."""
     parent = session_manager.get_session(parent_id)
@@ -158,17 +203,18 @@ def start_child(parent_id: str, brief: str, *, title: str = "", model=None, is_a
     if marked:
         child["untrusted_context"] = marked
     store.save_session(child)
+    store.set_family(child["id"], parent_id, root)   # the link is row-level (store.FAMILY_COLUMNS)
     try:
-        _start_turn(child["id"], brief, is_admin=is_admin, report_to=parent_id,
+        _start_turn(child["id"], brief, report_to=parent_id,
                     extra={"from_parent": {"id": parent_id, "title": parent.get("title") or "Chat"}})
     except Exception:
-        _auto_turns[root] = max(0, _auto_turns.get(root, 1) - 1)
+        _give_back_turn(root)
         raise
     logger.info("chat %s started child chat %s (level %d)", parent_id, child["id"], level + 1)
     return {"id": child["id"], "title": name}
 
 
-def message_child(parent_id: str, child_id: str, text: str, *, is_admin: bool = False, tainted: bool = False) -> dict:
+def message_child(parent_id: str, child_id: str, text: str, *, tainted: bool = False) -> dict:
     """Send a follow-up to one of this chat's own children and start its turn."""
     parent = session_manager.get_session(parent_id)
     child = session_manager.get_session(str(child_id or "").strip()) if child_id else None
@@ -188,20 +234,21 @@ def message_child(parent_id: str, child_id: str, text: str, *, is_admin: bool = 
     _spend_auto_turn(root_of(parent))
     if tainted and not child.get("untrusted_context"):
         session_manager.set_untrusted_context(child["id"], "outside content in the chat that started it")
-    _start_turn(child["id"], text, is_admin=is_admin, report_to=parent_id,
+    _start_turn(child["id"], text, report_to=parent_id,
                 extra={"from_parent": {"id": parent_id, "title": parent.get("title") or "Chat"}})
     return {"id": child["id"], "title": child.get("title") or "Chat"}
 
 
-def _start_turn(session_id: str, text: str, *, is_admin: bool, report_to: Optional[str], extra: dict,
-                reference_context: str = "") -> dict:
-    """A turn nobody started by hand: the message is saved first, then chat_live runs it unattended."""
+def _start_turn(session_id: str, text: str, *, report_to: Optional[str], extra: dict, reference_context: str = "") -> dict:
+    """A turn nobody started by hand: the message is saved first, then chat_live runs it unattended. Always as a
+    non-admin (review N4): the non-admin file fence, and the chat's Auto mode does not apply (permissions.decide
+    reads Auto only for an admin), whatever the parent was. The person's own turns in the chat keep its mode."""
     from services import chat_live, chat_service
     session = session_manager.get_session(session_id) or {}
     chat_service.claim_session(session_id)
     try:
         index = session_manager.append_message(session_id, "user", text, extra=extra)
-        return chat_live.start(session_id, text, [], is_admin, reference_context, [], user=_user_for(_owner(session)),
+        return chat_live.start(session_id, text, [], False, reference_context, [], user=_user_for(_owner(session)),
                                claimed=True, accepted_index=index, unattended=True, report_to=report_to)
     except Exception:
         chat_service.release_session(session_id)
@@ -239,15 +286,52 @@ def turn_ended(session_id: str, run: dict) -> None:
         if status == "done" and reply.get("status") == "failed":
             status = "failed"
         text = reply.get("content") or run.get("error") or ""
-        report = {"id": session_id, "title": child.get("title") or "Chat", "status": status,
+        at = time.time()
+        report = {"key": f"{parent_id}:{session_id}:{at}", "parent_id": parent_id, "id": session_id,
+                  "title": child.get("title") or "Chat", "status": status,
                   "line": _line(text) or {"failed": "It could not finish.", "stopped": "It was stopped."}.get(status, ""),
-                  "text": str(text)[:REPORT_CHARS], "clipped": len(str(text)) > REPORT_CHARS, "at": time.time()}
-        loop = asyncio.get_running_loop()
-        task = loop.create_task(_deliver(parent_id, report))
-        _delivering[f"{parent_id}:{session_id}:{report['at']}"] = task
-        task.add_done_callback(lambda done: [_delivering.pop(k, None) for k, v in list(_delivering.items()) if v is done])
+                  "text": str(text)[:REPORT_CHARS], "clipped": len(str(text)) > REPORT_CHARS, "at": at}
+        with _state_lock:   # kept until it is in the parent, so a restart delivers it (review N1)
+            data = _load()
+            data["pending"].append(report)
+            _save(data)
+        _schedule(report)
     except Exception:
         logger.exception("could not report chat %s to its parent", session_id)
+
+
+def _schedule(report: dict) -> None:
+    if report["key"] in _delivering:
+        return
+    task = asyncio.get_running_loop().create_task(_deliver(report["parent_id"], report))
+    _delivering[report["key"]] = task
+    task.add_done_callback(lambda done, key=report["key"]: _delivering.pop(key, None))
+
+
+def _delivered(report: dict) -> None:
+    with _state_lock:
+        data = _load()
+        kept = [r for r in data["pending"] if r.get("key") != report.get("key")]
+        if len(kept) != len(data["pending"]):
+            data["pending"] = kept
+            _save(data)
+
+
+def pending_reports() -> list[dict]:
+    with _state_lock:
+        return list(_load()["pending"])
+
+
+async def resume_pending() -> int:
+    """After a restart: deliver every report that was still waiting, in every account (app.py, at startup)."""
+    from core import accounts
+    started = 0
+    for account_id in accounts.all_accounts():
+        with accounts.as_account(account_id):
+            for report in pending_reports():
+                _schedule(report)
+                started += 1
+    return started
 
 
 async def _deliver(parent_id: str, report: dict, poll: float = 0.25, wait: float = 6 * 3600) -> None:
@@ -257,11 +341,12 @@ async def _deliver(parent_id: str, report: dict, poll: float = 0.25, wait: float
     deadline = time.monotonic() + wait
     while chat_service.is_busy(parent_id):
         if time.monotonic() > deadline:
-            logger.warning("chat %s stayed busy; the report of %s was not delivered", parent_id, report["id"])
+            logger.warning("chat %s stayed busy; the report of %s waits for the next start", parent_id, report["id"])
             return
         await asyncio.sleep(poll)
     parent = session_manager.get_session(parent_id)
     if parent is None:
+        _delivered(report)
         return
     content = f"Report from \"{report['title']}\": {report['status']}"
     extra = {"child_report": {key: report[key] for key in ("id", "title", "status", "line", "at")}}
@@ -272,6 +357,7 @@ async def _deliver(parent_id: str, report: dict, poll: float = 0.25, wait: float
             session_manager.append_message(parent_id, "user", content, extra=extra)
         finally:
             chat_service.release_session(parent_id)
+        _delivered(report)
         _notify(parent_id)
         return
     from core.untrusted import wrap_untrusted
@@ -280,10 +366,11 @@ async def _deliver(parent_id: str, report: dict, poll: float = 0.25, wait: float
             + wrap_untrusted(f"the answer of your child chat \"{report['title']}\"",
                              report["text"] + ("\n[clipped: the whole answer is in that chat]" if report["clipped"] else "")))
     try:
-        _start_turn(parent_id, content, is_admin=bool(parent.get("execution_admin")),
-                    report_to=parent.get("parent_id") or None, extra=extra, reference_context=note)
+        _start_turn(parent_id, content, report_to=parent.get("parent_id") or None, extra=extra, reference_context=note)
     except Exception:
         logger.exception("could not start chat %s on its child's report", parent_id)
+    finally:
+        _delivered(report)
 
 
 def _notify(session_id: str) -> None:
@@ -381,28 +468,31 @@ def can_delete(session: dict, user: str) -> bool:
 
 async def remove_children(session_id: str, choice: str) -> int:
     """Before a chat is deleted: keep its children as top-level chats ("keep"), or delete every chat below it
-    ("delete"). Returns how many chats were moved or deleted."""
+    ("delete"). Returns how many chats were moved or deleted. Either way, every chat below that is working is stopped
+    first, and its turn has ended before anything is moved or deleted (review N2). Re-parenting is a row-level write
+    (store.set_family) that a later save of the whole document cannot undo."""
     from services import chat_live, chat_service
-    children = store.children_of(session_id)
-    if choice == "keep":
-        for child in children:
-            store.set_family(child, None, None)
-            for below in descendants(child):
-                header = store.get_session_header(below)
-                if header:
-                    store.set_family(below, header[0].get("parent_id"), child)
-        return len(children)
-    if choice != "delete":
+    if choice not in ("keep", "delete"):
         raise Refused("Choose keep or delete for the chats this chat started.")
     below = descendants(session_id)
-    for chat in reversed(below):   # the deepest first; a running turn ends before its chat goes
+    for chat in reversed(below):   # the deepest first, so nothing below a stopped chat reports into it afterwards
         turn = chat_live.current_turn(chat)
         if turn and turn["status"] == "processing" and chat_live.stop(chat, turn["turn_id"], reason="person"):
-            await chat_live.wait_settled(chat, turn["turn_id"], timeout=15)
+            if not await chat_live.wait_settled(chat, turn["turn_id"], timeout=15):
+                raise Refused("A chat it started is still stopping. Try again in a moment.")
+    if choice == "keep":
+        children = store.children_of(session_id)
+        for child in children:
+            store.set_family(child, None, None)
+            for under in descendants(child):
+                header = store.get_session_header(under)
+                if header:
+                    store.set_family(under, header[0].get("parent_id"), child)
+        return len(children)
+    for chat in reversed(below):
         from core import computer, notch_folders
         await computer.stop(f"chat:{chat}")
         await chat_service.close_session_brain(chat)
         session_manager.delete_session(chat)
         notch_folders.forget_session(chat)
     return len(below)
-
