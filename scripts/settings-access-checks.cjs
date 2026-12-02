@@ -238,6 +238,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   // depend on it, so it keeps its 30-second beat. The Home refresh and the sidebar poll pause while Settings is open.
   const idleReadsFrom = reads.length, idleWritesFrom = writes.length; await delay(6000);
   const idle = reads.slice(idleReadsFrom).filter(r => r.path !== '/api/agents/inbox' && r.path !== '/api/rings/pending').length + (writes.length - idleWritesFrom);
+  // Named in the message (2026-12-02: this failed now and then with 4 and no clue which poll it was).
+  const idlePaths = [...reads.slice(idleReadsFrom).filter(r => r.path !== '/api/agents/inbox' && r.path !== '/api/rings/pending'), ...writes.slice(idleWritesFrom)].map(r => (r.method || 'GET') + ' ' + r.path);
   await close();
   // Channels redraws its list every 5 seconds while it is on screen; once Settings is closed nothing should keep asking.
   await open('channels'); await waitFor("document.querySelector('.set-page')?.dataset.page === 'channels' && document.querySelector('.channel-list')"); await delay(400);
@@ -255,7 +257,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   console.log('G7_SETTINGS_COST ' + JSON.stringify({ perOpen: costs, switchTimesMs: switchTimes, switchRequests,
     switchP50: percentile(switchTimes, 0.5), switchP95: percentile(switchTimes, 0.95), idleRequestsIn6s: idle,
     channelsRequestsWhileOpen5_6s: whileOpen, channelsRequestsAfterClose11s: afterClose }));
-  expect(idle === 0, `Settings open on Appearance made ${idle} request(s) in 6 idle seconds`);
+  expect(idle === 0, `Settings open on Appearance made ${idle} request(s) in 6 idle seconds: ${idlePaths.join(', ')}`);
 
   if (priorBotsLive === undefined) delete demoState.botsLive; else demoState.botsLive = priorBotsLive;
 

@@ -7,6 +7,7 @@ import { api, el } from './api.js';
 import { loadQuotas } from './kairosParts.js';
 import { modelLogo } from './notchModelMarks.js';
 import { mountSafetyBanner } from './safetyBanner.js';
+import { settingsOpen } from './settingsOpen.js';
 import { getLayout, saveLayout, homeLayout, setHomeCards, knownHomeCards } from './layout.js';
 import { packBoard, boardCards, customizeGroups, moveCard, placeCard, usageRows, calendarModel, vaultModel,
   overviewCards, customCardView, ringDash, RING, CARD_DEFS } from './homeCardsModel.js';
@@ -440,14 +441,23 @@ export function mountHomeCards({ host }) {
   }
 
   fetchAll(); draw();
-  timer = setInterval(() => { if (!document.hidden && !disposed && !host.hidden) fetchAll(); }, REFRESH_MS);
+  // The minute's refresh pauses while Settings covers the app and catches up with one read when it closes, as
+  // settingsOpen.js promises (2026-12-02: it kept polling behind Settings, the g7 idle check's 4 requests now and then).
+  let missed = false;
+  timer = setInterval(() => {
+    if (document.hidden || disposed || host.hidden) return;
+    if (settingsOpen()) { missed = true; return; }
+    fetchAll();
+  }, REFRESH_MS);
+  const onSettings = event => { if (!event.detail?.open && missed && !disposed) { missed = false; if (!host.hidden && !document.hidden) fetchAll(); } };
+  document.addEventListener('kairos:settings-visibility', onSettings);
   return {
     leave,
     show() { host.hidden = false; shown = true; grid.classList.remove('rd-stagger'); void grid.offsetWidth; grid.classList.add('rd-stagger'); fetchAll(); },
     refresh() { fetchAll(); },
     get editing() { return editing; },
     dispose() {
-      disposed = true; safety.dispose(); clearInterval(timer); document.removeEventListener('kairos:layout', onLayout); document.removeEventListener('keydown', onKey, true);
+      disposed = true; safety.dispose(); clearInterval(timer); document.removeEventListener('kairos:settings-visibility', onSettings); document.removeEventListener('kairos:layout', onLayout); document.removeEventListener('keydown', onKey, true);
       drawer?.node.remove(); drawer = null; document.documentElement.classList.remove('nc-customizing'); host.replaceChildren(); host.classList.remove('nc-cards');
     },
   };

@@ -122,9 +122,8 @@ const RESET = `(globalThis.__a05.calls.length = 0, true)`;
     await until(() => page.evaluate("!!document.querySelector('.browser-panel .browser-viewport')"), 10000, 'the browser panel');
     // BUG probe: the menu opens the pane with an empty address. Typing an address must then load it.
     const submit = url => page.evaluate(`(() => { const f = document.querySelector('.browser-address-form'); f.querySelector('input').value = ${JSON.stringify(url)}; f.requestSubmit(); return true; })()`);
-    // Type once the pane's blank view is up, as a person can (2026-12-02). Submitted in the same moment the panel appears,
-    // the address reaches the main process before the pane's own open() and is refused ("not open"); 1.5 s later it loads.
-    await until(async () => !!(await view()), 5000, 'the blank native view');
+    // Submitted in the same moment the panel appears, before the pane's own open() reaches the main process: the pane
+    // queues it behind that open (browserPane.js, 2026-12-02); it used to be refused ("not open") and lost.
     await submit(`http://site.test:${SITE_PORT}/`);
     const loadedFromBlank = await until(async () => (await view())?.url?.startsWith(`http://site.test:${SITE_PORT}`), 4000, 'blank pane navigation').catch(() => false);
     if (!loadedFromBlank) {
