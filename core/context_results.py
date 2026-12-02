@@ -14,6 +14,8 @@ from core.untrusted import wrap_untrusted
 
 TEXT_LIMIT = 16_000
 IMAGE_LIMIT = 3
+PREVIEW_SIZE = (1280, 960)
+PREVIEW_BYTES = 160_000
 
 
 def _save(session_id, content, suffix):
@@ -46,7 +48,7 @@ def bounded(result, ctx, *, name):
             suffix = "png" if data.startswith(b"\x89PNG") else "jpg"
             urls.append(_save(ctx.session_id, data, suffix))
             if len(previews) < IMAGE_LIMIT:
-                preview = computer_history.jpeg(data, (1280, 960), 160_000)
+                preview = _preview(data)
                 if preview:
                     previews.append(preview)
         text = _text(result.text, ctx)
@@ -56,6 +58,17 @@ def bounded(result, ctx, *, name):
     except (OSError, ValueError, HTTPException, KeyError, Image.DecompressionBombError):
         # Failure to retain a result must not silently discard its only copy.
         return result
+
+
+def _preview(data):
+    """A JPEG the model sees. An image already within PREVIEW_SIZE keeps its pixel size, so coordinates the model
+    reads off it (a 1280x800 computer screenshot, say) still land where it points; only larger ones shrink."""
+    try:
+        with Image.open(io.BytesIO(data)) as source:
+            fits = source.width <= PREVIEW_SIZE[0] and source.height <= PREVIEW_SIZE[1]
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
+    return computer_history.jpeg(data, PREVIEW_SIZE, None if fits else PREVIEW_BYTES)
 
 
 def _text(text, ctx):
@@ -100,7 +113,7 @@ def read(ctx, reference, offset, crop):
                 out = io.BytesIO()
                 region.convert("RGB").save(out, "JPEG", quality=90)
                 data = out.getvalue()
-        preview = computer_history.jpeg(data, (1280, 960), 160_000)
+        preview = _preview(data)
         return ToolResult(f"Image from {reference}", [preview]) if preview else "Image could not be decoded."
     except (OSError, ValueError, HTTPException, Image.DecompressionBombError):
         return "Tool result is unavailable in this chat."
