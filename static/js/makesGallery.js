@@ -5,7 +5,8 @@
 // it, duplicates it (an independent copy), remixes it in a new chat (the source untouched), exports it (one offline HTML
 // file, decision D3) or deletes it. Delete and restore go through the account's trash (routes/content_trash_routes.py):
 // the page only asks for a one-time code; the desktop shell shows its own prompt naming the make and acts
-// (electron/content-trash.js), so nothing is ever deleted for good from here. Recently deleted lists the person's own.
+// (electron/content-trash.js). Recently deleted lists the person's own, with Restore and (2026-12-02) Delete forever for
+// the owner: the shell's own prompt says it cannot be undone, and the make goes now instead of after its 30 days.
 //
 // Card pictures: a design's first board and an app come from the desktop app's render worker (an app is drawn only in
 // its guarded make session, electron/designRender.js); without it, as in a browser, they show a placeholder. A diagram is
@@ -63,12 +64,17 @@ export function filterMakes(items, { type = 'all', query = '', order = 'newest' 
 // -- deleting and restoring (core/content_trash.py) ------------------------------------------------------------------
 
 // The page asks for a one-time code; the desktop shell prompts, naming the make, and acts with its own secret. A plain
-// browser has no shell, so it says where to do it and asks for nothing.
+// browser has no shell, so it says where to do it and asks for nothing. Delete forever asks its own route
+// (`{ action: 'forever', kind, id }` goes to /forever/ask). Null when nothing was done: refused, failed or cancelled.
 export async function trashAct(body) {
   const shell = window.jarvis?.contentTrash;
   if (!shell) { toast('Delete and restore makes in the Kairos desktop app or the iPhone app.'); return null; }
+  const forever = body.action === 'forever';
   let asked;
-  try { asked = await api(`${TRASH}/ask`, { method: 'POST', body: JSON.stringify(body) }); } catch { return null; }
+  try {
+    asked = await api(forever ? `${TRASH}/forever/ask` : `${TRASH}/ask`, { method: 'POST',
+      body: JSON.stringify(forever ? { kind: body.kind, id: body.id } : body) });
+  } catch { return null; }
   if (!asked?.nonce) return null;
   const done = await shell.act({ nonce: asked.nonce });
   clearSharedReads();   // the shell changed things outside api(), so the next read must not reuse a cached one
@@ -285,17 +291,36 @@ export async function renderMakesGallery(host, { type = 'all', onNewDesign, onDe
       grid.replaceChildren(emptyState({ title: 'Nothing deleted', hint: `Makes you delete stay here for ${listed.retention_days || 30} days, then go for good.` }));
       return;
     }
-    grid.replaceChildren(...items.map(item => el('article', { class: 'design-card makes-card makes-trash-card', role: 'listitem', 'data-make-kind': item.kind, 'data-make-id': item.id }, [
+    grid.replaceChildren(...items.map((item, index) => el('article', { class: 'design-card makes-card makes-trash-card', role: 'listitem', 'data-make-kind': item.kind, 'data-make-id': item.id }, [
       el('span', { class: 'design-card-copy' }, [
         el('span', { class: 'makes-card-title' }, [el('span', { class: 'makes-badge', text: item.kind === 'design' ? 'Design' : 'Make' }), el('strong', { text: item.name })]),
         el('span', { class: 'meta', text: `Deleted ${ago(item.deleted_at)} · ${item.days_left} day${item.days_left === 1 ? '' : 's'} left` })]),
-      el('button', { type: 'button', class: 'btn makes-restore', 'aria-label': `Restore ${item.name}`, text: 'Restore', onclick: async () => {
-        const done = await trashAct({ action: 'restore', kind: item.kind, id: item.id });
-        if (!done) return;
-        toast(done.message || `Restored ${item.name}.`, 'success');
-        await refresh();
-      } }),
+      el('div', { class: 'makes-trash-actions' }, [
+        el('button', { type: 'button', class: 'btn makes-restore', 'aria-label': `Restore ${item.name}`, text: 'Restore', onclick: async () => {
+          const done = await trashAct({ action: 'restore', kind: item.kind, id: item.id });
+          if (!done) return;
+          toast(done.message || `Restored ${item.name}.`, 'success');
+          await refresh();
+          focusRow(index);
+        } }),
+        // Only the owner's own rows (an admin sees others' too, but cannot remove them early).
+        item.can_purge ? el('button', { type: 'button', class: 'btn quiet danger makes-purge', 'aria-label': `Delete ${item.name} forever`, text: 'Delete forever',
+          onclick: async event => {
+            const button = event.currentTarget;
+            const done = await trashAct({ action: 'forever', kind: item.kind, id: item.id });
+            if (!done) { if (button.isConnected) button.focus(); return; }    // cancelled or refused: back where it was
+            toast(done.message || `Deleted ${item.name} forever.`, 'success');
+            await refresh();
+            focusRow(index);
+          } }) : null,
+      ].filter(Boolean)),
     ])));
+  }
+  // After a row goes: the row now in its place (or the one before it), else the Recently deleted toggle.
+  function focusRow(index) {
+    const rows = [...grid.querySelectorAll('.makes-trash-card')];
+    const row = rows[Math.min(index, rows.length - 1)];
+    (row?.querySelector('.makes-restore') || trashButton).focus();
   }
   galleryCleanup = () => { revoke(); galleryCleanup = () => {}; };
   await refresh();

@@ -263,6 +263,125 @@ class TrashTests(Base):
         self.assertFalse((Path(chat_makes.makes_dir()).parent / "trash" / "makes" / m["id"]).exists())
 
 
+class DeleteForeverTests(Base):
+    """Delete forever (2026-12-02): the owner removes one trashed make or design now, through the sweep's own removal."""
+
+    def forever(self, kind, item_id):
+        asked = self.client.post("/api/content-trash/forever/ask", json={"kind": kind, "id": item_id})
+        self.assertEqual(asked.status_code, 200, asked.text)
+        nonce = asked.json()["nonce"]
+        described = self.shell_client.post("/api/content-trash/internal/describe", json={"nonce": nonce}, headers={"X-Kairos-Desktop": SECRET})
+        acted = self.shell_client.post("/api/content-trash/internal/act", json={"nonce": nonce}, headers={"X-Kairos-Desktop": SECRET})
+        self.assertEqual(acted.status_code, 200, acted.text)
+        return asked.json(), described.json(), acted.json()
+
+    def trashed_make(self, owner="alice", session=None, title="Quiz"):
+        m = self.make(owner, session or self.alice_chat, title=title, text=APP)
+        chat_makes.update(m["id"], session or self.alice_chat, text=APP.replace("Counter", "Counter 2"), by="Model")
+        chat_makes.storage(m["id"], "set", "best", 42)
+        chat_makes.thumb_path(m["id"]).write_bytes(PNG)
+        content_trash.delete("make", m["id"], owner, "desktop")
+        return m
+
+    def test_the_owner_deletes_a_trashed_make_forever_with_everything_the_sweep_removes(self):
+        m = self.trashed_make()
+        trash = content_trash.trash_root("make") / m["id"]
+        self.assertTrue((trash / "storage.json").is_file() and (trash / "thumb.png").is_file())
+        listed = self.client.get("/api/content-trash", params={"area": "makes"}).json()["items"]
+        self.assertEqual([(i["id"], i["can_purge"]) for i in listed], [(m["id"], True)], "the owner's row offers Delete forever")
+        asked, described, out = self.forever("make", m["id"])
+        self.assertEqual((asked["action"], asked["name"]), ("forever", "Quiz"))
+        self.assertEqual((described["action"], described["kind"], described["name"]), ("forever", "make", "Quiz"), "the shell's prompt names it")
+        self.assertEqual((out["id"], out["message"]), (m["id"], "Deleted the make Quiz forever."))
+        self.assertFalse(trash.exists(), "its folder is gone: versions, storage, picture and the trash record")
+        self.assertFalse(chat_makes.exists(m["id"]))
+        self.assertEqual(self.client.get("/api/content-trash", params={"area": "makes"}).json()["items"], [])
+        self.assertEqual(self.client.post("/api/content-trash/ask", json={"action": "restore", "kind": "make", "id": m["id"]}).status_code, 404)
+        self.assertEqual(chat_makes.for_session(self.alice_chat), [], "its chat does not list it")
+        self.assertEqual(content_trash.purge_expired(time.time() + 40 * content_trash.DAY), [], "nothing left for the sweep")
+
+    def test_a_design_goes_forever_the_same_way(self):
+        data, _ = design_store.create("Habit app", owner="alice", chat_key_=self.alice_chat, by="You",
+                                      boards=[{"title": "Screen 1", "format": "app", "size": "phone", "orientation": "portrait"}])
+        content_trash.delete("design", data["id"], "alice", "desktop")
+        _, described, out = self.forever("design", data["id"])
+        self.assertEqual((described["kind"], out["message"]), ("design", "Deleted the design Habit app forever."))
+        self.assertFalse((content_trash.trash_root("design") / data["id"]).exists())
+        self.assertFalse(design_store.exists(data["id"]))
+
+    def test_another_person_and_an_admin_cannot_and_do_not_learn_it_exists(self):
+        m = self.trashed_make()
+        trash = content_trash.trash_root("make") / m["id"]
+        self.as_user("bob")
+        self.assertEqual(self.client.post("/api/content-trash/forever/ask", json={"kind": "make", "id": m["id"]}).status_code, 404)
+        self.admins.add("carol")
+        self.as_user("carol")
+        rows = self.client.get("/api/content-trash", params={"area": "makes"}).json()["items"]
+        self.assertEqual([(i["id"], i["can_purge"]) for i in rows], [(m["id"], False)], "an admin sees it, without Delete forever")
+        refused = self.client.post("/api/content-trash/forever/ask", json={"kind": "make", "id": m["id"]})
+        self.assertEqual((refused.status_code, refused.json()["detail"]), (404, "No such item in Recently deleted."))
+        for who in ("bob", "carol"):
+            with self.assertRaises(LookupError):
+                content_trash.purge_item("make", m["id"], who, "desktop")
+        self.assertTrue(trash.is_dir(), "still in the trash, restorable by its owner")
+        self.as_user("alice")
+        self.desktop("restore", "make", m["id"])
+        self.assertEqual(chat_makes.storage(m["id"], "get", "best")["value"], 42)
+
+    def test_only_an_item_in_the_trash_and_only_once(self):
+        live = self.make("alice", self.alice_chat, title="Live")
+        self.assertEqual(self.client.post("/api/content-trash/forever/ask", json={"kind": "make", "id": live["id"]}).status_code, 404)
+        with self.assertRaises(LookupError):
+            content_trash.purge_item("make", live["id"], "alice", "desktop")
+        self.assertTrue(chat_makes.exists(live["id"]), "a live make is never removed")
+        self.assertEqual(self.client.post("/api/content-trash/forever/ask", json={"kind": "make", "id": "0" * 12}).status_code, 404)
+        m = self.trashed_make()
+        self.forever("make", m["id"])
+        self.assertEqual(self.client.post("/api/content-trash/forever/ask", json={"kind": "make", "id": m["id"]}).status_code, 404, "already gone")
+        # A code asked for, then the item restored before the act: the act removes nothing.
+        other = self.trashed_make(title="Other")
+        nonce = self.client.post("/api/content-trash/forever/ask", json={"kind": "make", "id": other["id"]}).json()["nonce"]
+        content_trash.restore("make", other["id"], "alice", "desktop")
+        late = self.shell_client.post("/api/content-trash/internal/act", json={"nonce": nonce}, headers={"X-Kairos-Desktop": SECRET})
+        self.assertEqual(late.status_code, 404)
+        self.assertTrue(chat_makes.exists(other["id"]), "restored meanwhile: kept")
+
+    def test_only_through_the_desktop_prompt_or_the_paired_phone(self):
+        m = self.trashed_make()
+        nonce = self.client.post("/api/content-trash/forever/ask", json={"kind": "make", "id": m["id"]}).json()["nonce"]
+        self.assertEqual(self.shell_client.post("/api/content-trash/internal/act", json={"nonce": nonce}).status_code, 404, "no secret")
+        self.assertEqual(self.client.post("/api/content-trash/act", json={"nonce": nonce}).status_code, 403, "not a phone")
+        self.assertEqual(self.client.post("/api/content-trash/forever/ask", json={"kind": "make", "id": m["id"]},
+                                          headers={"X-JARVIS-Tool-Token": "t"}).status_code, 403, "never a model's tool token")
+        with self.assertRaises(PermissionError):
+            content_trash.purge_item("make", m["id"], "alice", "chat")
+        self.assertTrue((content_trash.trash_root("make") / m["id"]).is_dir())
+        with patch.object(content_trash_routes, "phone_device", return_value={"id": "phone-1"}):
+            acted = self.client.post("/api/content-trash/act", json={"nonce": nonce})
+        self.assertEqual(acted.status_code, 200, acted.text)
+        self.assertFalse((content_trash.trash_root("make") / m["id"]).exists(), "the paired phone deletes it forever")
+
+    def test_an_item_left_without_its_record_can_still_go(self):
+        m = self.trashed_make()
+        (content_trash.trash_root("make") / m["id"] / content_trash.RECORD).unlink()     # a crash mid-move
+        self.forever("make", m["id"])
+        self.assertFalse((content_trash.trash_root("make") / m["id"]).exists())
+
+    def test_studios_purge_and_characters_and_styles_are_unchanged(self):
+        m = self.trashed_make()
+        for kind in ("character", "style_pack"):
+            self.assertEqual(self.client.post("/api/content-trash/forever/ask", json={"kind": kind, "id": "a" * 12}).status_code, 422)
+            with self.assertRaises(ValueError):
+                content_trash.purge_item(kind, "a" * 12, "alice", "desktop")
+        self.assertEqual(self.client.post("/api/content-trash/ask", json={"action": "purge", "kind": "make", "id": m["id"]}).status_code, 422,
+                         "the old ask still refuses purging a make")
+        studio = self.client.post("/api/content-trash/ask", json={"action": "purge"})
+        self.assertEqual((studio.status_code, studio.json()["expired"]), (200, 0), "Studio's Remove expired now still asks the same way")
+        self.assertEqual(content_trash.purge_now("alice", "desktop", time.time() + 40 * content_trash.DAY), [], "and leaves makes alone")
+        self.assertTrue((content_trash.trash_root("make") / m["id"]).is_dir())
+        self.assertEqual(self.client.get("/api/content-trash").json()["items"], [], "Studio's list has no makes")
+
+
 class StorageTests(Base):
     def call(self, make_id, **body):
         return self.client.post(f"/api/makes/{make_id}/storage", json=body)
