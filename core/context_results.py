@@ -16,6 +16,8 @@ TEXT_LIMIT = 16_000
 IMAGE_LIMIT = 3
 PREVIEW_SIZE = (1280, 960)
 PREVIEW_BYTES = 160_000
+# Tools that already page their own text (an offset and "read on"): cutting a page again would break that contract.
+SELF_PAGED = frozenset({"read_tool_result", "make_read"})
 
 
 def _save(session_id, content, suffix):
@@ -38,7 +40,7 @@ def _save(session_id, content, suffix):
 def bounded(result, ctx, *, name):
     from core.tool_registry import ToolResult
 
-    if name == "read_tool_result" or not ctx.session_id:
+    if name in SELF_PAGED or not ctx.session_id:
         return result
     try:
         if isinstance(result, str):

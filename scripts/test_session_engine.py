@@ -231,7 +231,8 @@ class AutoCompactTests(ChatCase):
     def fill(self, percent, size=10):
         for i in range(8):
             session_manager.append_message(self.sid, "user" if i % 2 == 0 else "assistant", f"turn {i} " + "x" * size)
-        session_manager.set_context_state(self.sid, {"used_tokens": 1, "percent": percent, "capacity_tokens": 8192})
+        # A reading as the backend saves it: the measured tokens and their share of the window agree.
+        session_manager.set_context_state(self.sid, {"used_tokens": 8192 * percent // 100, "percent": percent, "capacity_tokens": 8192})
 
     async def send(self):
         with patch.object(openai_compatible, "_post_chat", new=tool_turn()):
@@ -247,7 +248,7 @@ class AutoCompactTests(ChatCase):
         self.assertEqual(self.compacted, [2], "folded through the 8 messages held before the new one, minus the tail")
         self.assertEqual(self.kept, chat_service.COMPACTION_TAIL_KEEP, "short messages: the usual six are kept")
         # The next message finds it ready and applies it with no model call; nothing is added to the chat.
-        session_manager.set_context_state(self.sid, {"used_tokens": 1, "percent": 90, "capacity_tokens": 8192})
+        session_manager.set_context_state(self.sid, {"used_tokens": 7372, "percent": 90, "capacity_tokens": 8192})
         shown = [m["content"] for m in session_manager.get_session(self.sid)["messages"]]
         self.assertTrue(await chat_service._compact_if_nearly_full(self.sid))
         session = session_manager.get_session(self.sid)
@@ -279,12 +280,12 @@ class AutoCompactTests(ChatCase):
         self.fill(80)
         await self.send()
         self.assertEqual(self.compacted, [])
-        session_manager.set_context_state(self.sid, {"used_tokens": 1, "percent": 95})
+        session_manager.set_context_state(self.sid, {"used_tokens": 7782, "percent": 95, "capacity_tokens": 8192})
         settings_store.update_settings(auto_compact=False)
         await self.send()
         self.assertEqual(self.compacted, [], "the setting turns it off")
         settings_store.update_settings(auto_compact=True)
-        session_manager.set_context_state(self.sid, {"used_tokens": 1, "percent": 95})
+        session_manager.set_context_state(self.sid, {"used_tokens": 7782, "percent": 95, "capacity_tokens": 8192})
         with patch.object(chat_service, "_resolve_endpoint", return_value=CLAUDE):
             self.assertFalse(await chat_service._compact_if_nearly_full(self.sid), "Claude Code compacts itself")
             chat_service.prepare_compaction_ahead(self.sid)
