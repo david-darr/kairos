@@ -313,7 +313,7 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("Not run", await google_chat_tools.execute("calendar", args, ctx))
             self.assertFalse(self.requests)
 
-    async def test_calendar_chat_reads_taint_and_are_registered_for_all_admin_surfaces(self):
+    async def test_calendar_chat_reads_taint_and_are_registered_for_every_surface(self):
         for action in ("list_calendars", "list_events"):
             ctx = tool_registry.ToolContext(is_admin=True, turn_taint=TurnTaint())
             with patch.object(google_chat_tools.permissions, "decide", AsyncMock()) as decide:
@@ -323,7 +323,8 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
         for surface in tool_registry.ALL:
             admin = {s.name: s for s in tool_registry.specs(surface, is_admin=True)}
             self.assertEqual(admin["google_calendar"].effect, tool_registry.EXTERNAL)
-            self.assertNotIn("google_calendar", {s.name for s in tool_registry.specs(surface, is_admin=False)})
+            # Runs and bots too since 2026-12-02 (owner-scoped; scripts/test_google_runs.py).
+            self.assertIn("google_calendar", {s.name for s in tool_registry.specs(surface, is_admin=False)})
 
     async def test_upcoming_tool_includes_google_and_taints_only_admin(self):
         with patch.object(tool_registry.memory_tools, "list_upcoming_events", return_value=[]):

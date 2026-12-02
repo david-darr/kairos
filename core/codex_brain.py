@@ -716,7 +716,9 @@ class CodexBrain:
                                               timeout=CODEX_MESSAGE_TIMEOUT_SECONDS)
             except asyncio.TimeoutError:
                 # A person's response can take longer than Codex's silence limit.
-                waiting = bool(self.session_id and permissions.waiting(f"chat:{self.session_id}"))
+                # A plain task's request waits in the Inbox under "task:<id>" (Chris item 41).
+                surface = f"chat:{self.session_id}" if self.session_id else permissions.resolve_surface("none")
+                waiting = bool(surface != "none" and permissions.waiting(surface))
                 if waiting or was_waiting:
                     deadline = time.monotonic() + CODEX_SILENT_HARD_LIMIT_SECONDS
                     progress = self._rollout_progress()

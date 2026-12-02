@@ -274,6 +274,14 @@
 .layout-move:disabled { opacity: .35; cursor: default; }
 
 
+/* Settings > General > Safety (settingsSafety.js): the add row wraps on a phone, and every control there is 44 px tall. */
+.safety-panel .safety-add-row .set-row-control { display: flex; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.safety-blocked-input { min-width: 0; flex: 1 1 220px; }
+@media (max-width: 768px) {
+  .safety-panel .safety-blocked-input, .safety-panel .safety-add, .safety-panel .safety-remove { min-height: 44px; }
+  .safety-panel .safety-remove, .safety-panel .safety-add { min-width: 44px; }
+}
+
 /* Shared image connection form. */
 .image-connection { min-width: 0; }
 .image-connection .set-note { overflow-wrap: anywhere; }

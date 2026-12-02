@@ -364,6 +364,22 @@ class TaskService:
                 task["next_run_at"] = _next_daily(task["run_time"], candidate.get("time_zone"), candidate.get("weekdays"))
             elif kind == "interval":
                 task["next_run_at"] = _iso_in(task["interval_seconds"])
+        if "allowed_connectors" in fields:
+            # Which Claude connectors an unattended run may load (core/brain.py). Only the person's own edit sets it:
+            # a tool or a model can never widen what its own runs reach (Chris item 41, 2026-12-02).
+            if not as_person:
+                raise ValueError("only the task's owner chooses its connectors")
+            if task.get("agent_id") or task["schedule_kind"] == "card":
+                raise ValueError("connectors are chosen per bot in its Access, not per task")
+            names = fields["allowed_connectors"] or []
+            if not isinstance(names, list) or len(names) > 20 or not all(
+                    isinstance(n, str) and 0 < len(n.strip()) <= 80 for n in names):
+                raise ValueError("allowed_connectors is a list of up to 20 connector names")
+            cleaned = list(dict.fromkeys(n.strip() for n in names))
+            if cleaned:
+                task["allowed_connectors"] = cleaned
+            else:
+                task.pop("allowed_connectors", None)
         for key in ("name", "prompt", "enabled", "deliver_to_channel", "endpoint_id", "depends_on", "report_when"):
             if key in fields:
                 task[key] = list(fields[key] or []) if key == "depends_on" else fields[key]

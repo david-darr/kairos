@@ -79,6 +79,9 @@ CLAUDE_APPROVED_BEFORE = {f"mcp__hive_mind__{name}" for name in (
     # own inboxes only, a bot gets them only when ticked by name (bot_tool_catalog.OPT_IN, asserted below), everything read
     # is fenced and taints the turn so a later send_email always asks.
     'list_email read_email '
+    # Reviewed 2026-12-02 (Chris's list item 4): one attachment of the owner's own mail, opt-in like read_email; text kinds
+    # come back fenced, anything else is saved to the account's own folder and never opened (core/email_attachments.py).
+    'read_email_attachment '
     # Reviewed 2026-11-14 (Flat People build spec, unit 4b): the general style list, any chat's read of the account's style
     # packs, their briefs and what they could not match, fenced as data. Proposing a style and rendering its sample are writes
     # and still ask; approving a style or a character is the person's alone.
@@ -188,12 +191,15 @@ class RouteTests(unittest.TestCase):
 
     def test_admin_and_agent_come_from_the_token_never_the_request(self):
         plain = tool_access.issue(self.sid, is_admin=False)
-        self.assertEqual(self.call(plain, "google_drive", action="list").json()["result"], "Unknown tool: google_drive")
+        # google_drive was the example until 2026-12-02, when runs and bots got the Google tools; save_skill stays admin-only.
+        self.assertEqual(self.local.post("/api/tools/save_skill", json={"arguments": {"name": "x"}},
+                                         headers={"X-JARVIS-Tool-Token": plain}).json()["result"], "Unknown tool: save_skill")
         self.assertEqual(self.call(plain, "agent_remember", section="Notes", text="x").json()["result"],
                          "Unknown tool: agent_remember")
-        response = self.local.post("/api/tools/google_drive", json={"arguments": {"action": "list"}, "is_admin": True},
+        response = self.local.post("/api/tools/save_skill", json={"arguments": {"name": "x", "description": "x", "body": "x"},
+                                                                  "is_admin": True},
                                    headers={"X-JARVIS-Tool-Token": plain})
-        self.assertEqual(response.json()["result"], "Unknown tool: google_drive", "a claim in the body changes nothing")
+        self.assertEqual(response.json()["result"], "Unknown tool: save_skill", "a claim in the body changes nothing")
 
     def test_a_hook_blocks_a_codex_tool_and_changes_are_audited(self):
         token = tool_access.issue(self.sid, is_admin=False, model="codex-model")
@@ -652,7 +658,8 @@ class CodexMCPTests(unittest.TestCase):
 
     def test_prompt_addendum_is_conditional_and_cli_posts_nested_arguments(self):
         old = (system_prompt._codex_core("py", "cli.py") + system_prompt.UI_DESIGN_DISCIPLINE + system_prompt.DESIGN_CANVAS_LINE
-               + system_prompt.DEVELOPER_LINE + system_prompt._computer_addendum(False, True))
+               + system_prompt.DEVELOPER_LINE + system_prompt._CODEX_GOOGLE_ADDENDUM   # every model since 2026-12-02
+               + system_prompt._computer_addendum(False, True))
         with patch("core.integrations.list_mcp_servers_runtime", return_value={}):
             self.assertEqual(system_prompt.for_codex("py", "cli.py"), old)
         self.assertEqual(system_prompt.for_codex("py", "cli.py", integration_ids=[]), old)

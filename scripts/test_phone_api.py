@@ -8,6 +8,7 @@ Runs the real app against a throwaway data folder. Nothing here reaches a runnin
     .venv\\Scripts\\python.exe -B -X utf8 scripts\\test_phone_api.py
 """
 import asyncio
+import contextlib
 import hashlib
 import hmac
 import json
@@ -35,6 +36,7 @@ os.environ["JARVIS_VAULT_DIR"] = str(Path(_DATA.name) / "vault")
 os.environ["AUTH_ENABLED"] = "true"
 (Path(_DATA.name) / "vault").mkdir(parents=True, exist_ok=True)
 
+import anyio.from_thread  # noqa: E402
 import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -50,18 +52,31 @@ WRONG = {"detail": "That code is not right or has expired."}
 TOO_MANY = {"detail": "Too many tries. Make a new code on your desktop."}
 APNS, APNS2, VOIP = "a1" * 32, "b2" * 32, "c3" * 32
 ACTIVITY_TOKEN = "d4" * 40
+_LOOP = contextlib.ExitStack()
+_PORTAL = None
 
 
-def browser(name=None, address=("testclient", 50000)) -> TestClient:
-    client = TestClient(kairos.app, client=address)
+class Client(TestClient):
+    """A TestClient on the suite's one event loop. A plain one starts a new loop for every request, and on Windows
+    each loop is a loopback TCP pair left in TIME_WAIT: about 600 a run here, part of the port pool that parallel
+    test runs used up, failing this suite with WinError 10055 (routine-flake, 2026-12-02). The app's lifespan is not
+    run, as before."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.portal = _PORTAL
+
+
+def browser(name=None, address=("testclient", 50000)) -> "Client":
+    client = Client(kairos.app, client=address)
     if name:
         r = client.post("/api/auth/login", json={"username": name, "password": PASSWORDS[name]})
         assert r.status_code == 200, r.text
     return client
 
 
-def phone(token, address=("testclient", 50000)) -> TestClient:
-    return TestClient(kairos.app, headers={"Authorization": f"Bearer {token}"}, client=address)
+def phone(token, address=("testclient", 50000)) -> "Client":
+    return Client(kairos.app, headers={"Authorization": f"Bearer {token}"}, client=address)
 
 
 def pair(name, **device):
@@ -69,7 +84,7 @@ def pair(name, **device):
     started = BROWSERS[name].post("/api/phone/pair/start")
     assert started.status_code == 200, started.text
     body = {"code": started.json()["code"], "device_name": "iPhone", "device_model": "iPhone17,1", "app_version": "0.1.0", **device}
-    claimed = TestClient(kairos.app).post("/api/phone/pair/claim", json=body)
+    claimed = Client(kairos.app).post("/api/phone/pair/claim", json=body)
     assert claimed.status_code == 200, claimed.text
     return claimed.json()["token"], claimed.json()["device_id"]
 
@@ -85,15 +100,18 @@ BROWSERS = {}
 
 
 def setUpModule():
+    global _PORTAL
+    _PORTAL = _LOOP.enter_context(anyio.from_thread.start_blocking_portal())
     auth_manager._users = {"users": {}}
     auth_manager._sessions = {}
-    setup = TestClient(kairos.app)
+    setup = Client(kairos.app)
     assert setup.post("/api/auth/setup", json={"username": "ana", "password": PASSWORDS["ana"]}).status_code == 200
     assert setup.post("/api/auth/users", json={"username": "ben", "password": PASSWORDS["ben"]}).status_code == 200
     BROWSERS["ana"], BROWSERS["ben"] = browser("ana"), browser("ben")
 
 
 def tearDownModule():
+    _LOOP.close()
     # Let the throwaway folder go on Windows: the stores and log files the app holds open.
     from services.content_studio import close_all
     close_all()
@@ -121,10 +139,10 @@ class Pairing(Base):
         return r.json()
 
     def claim(self, code, address=("testclient", 50000), **extra):
-        return TestClient(kairos.app, client=address).post("/api/phone/pair/claim", json={"code": code, **extra})
+        return Client(kairos.app, client=address).post("/api/phone/pair/claim", json={"code": code, **extra})
 
     def test_a_code_is_six_digits_for_ten_minutes_and_only_a_signed_in_browser_makes_one(self):
-        self.assertEqual(TestClient(kairos.app).post("/api/phone/pair/start").status_code, 401)
+        self.assertEqual(Client(kairos.app).post("/api/phone/pair/start").status_code, 401)
         started = self.start()
         self.assertRegex(started["code"], r"^[0-9]{6}$")
         self.assertRegex(started["expires_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
@@ -303,9 +321,9 @@ class TokenSignIn(Base):
         unknown = "kph_" + "A" * 43
         for token in (unknown, "kph_short", self.ana_token[:-1], self.ana_token + "x", "kph_" + "!" * 43):
             for path in ("/api/notes", "/api/phone/session", "/api/health", "/api/auth/status", "/api/phone/devices"):
-                r = TestClient(kairos.app, headers={"Authorization": f"Bearer {token}"}).get(path)
+                r = Client(kairos.app, headers={"Authorization": f"Bearer {token}"}).get(path)
                 self.assertEqual((r.status_code, r.json()), (401, {"detail": "authentication required"}), (token[:10], path))
-        self.assertEqual(TestClient(kairos.app, headers={"Authorization": "Bearer something-else"}).get("/api/health").status_code, 200,
+        self.assertEqual(Client(kairos.app, headers={"Authorization": "Bearer something-else"}).get("/api/health").status_code, 200,
                          "another kind of bearer is not ours to judge")
 
     def test_a_token_is_only_read_from_the_authorization_header(self):
@@ -313,15 +331,15 @@ class TokenSignIn(Base):
                                     ({"cookies": {SESSION_COOKIE_NAME: self.ana_token}}, "/api/notes"),
                                     ({"headers": {"X-Authorization": f"Bearer {self.ana_token}"}}, "/api/notes"),
                                     ({"headers": {"Authorization": f"Basic {self.ana_token}"}}, "/api/notes")):
-            r = TestClient(kairos.app, **client_kwargs).get(path)
+            r = Client(kairos.app, **client_kwargs).get(path)
             self.assertEqual(r.status_code, 401, (client_kwargs, path))
 
     def test_a_token_is_judged_alone_never_by_a_cookie_beside_it(self):
         bens_cookie = BROWSERS["ben"].cookies.get(SESSION_COOKIE_NAME)
-        both = TestClient(kairos.app, headers={"Authorization": f"Bearer {self.ana_token}"}, cookies={SESSION_COOKIE_NAME: bens_cookie})
+        both = Client(kairos.app, headers={"Authorization": f"Bearer {self.ana_token}"}, cookies={SESSION_COOKIE_NAME: bens_cookie})
         self.assertEqual(both.get("/api/auth/status").json()["username"], "ana")
         self.assertNotIn("NOTE-OF-BEN", both.get("/api/notes").text)
-        dead = TestClient(kairos.app, headers={"Authorization": "Bearer kph_" + "B" * 43}, cookies={SESSION_COOKIE_NAME: bens_cookie})
+        dead = Client(kairos.app, headers={"Authorization": "Bearer kph_" + "B" * 43}, cookies={SESSION_COOKIE_NAME: bens_cookie})
         self.assertEqual(dead.get("/api/notes").status_code, 401, "a dead token does not fall back to the cookie")
 
     def test_a_non_admins_token_is_never_an_admin(self):
@@ -445,7 +463,7 @@ class TokenSignIn(Base):
         async def notes(user: str = Depends(middleware.require_user)):
             return {"user": user}
 
-        client = TestClient(bare, headers={"Authorization": f"Bearer {self.ana_token}"})
+        client = Client(bare, headers={"Authorization": f"Bearer {self.ana_token}"})
         self.assertEqual(client.get("/api/notes").json(), {"user": "ana"})
         self.assertEqual(client.get("/api/auth/users").status_code, 401)
 
@@ -474,7 +492,7 @@ class TokenSignIn(Base):
             client.get("/api/phone/session")
             client.get("/api/chat/live/snapshot")
             client.post("/api/phone/pair/start")
-            TestClient(kairos.app, headers={"Authorization": f"Bearer {token}x"}).get("/api/notes")
+            Client(kairos.app, headers={"Authorization": f"Bearer {token}x"}).get("/api/notes")
             client.delete(f"/api/phone/devices/{device_id}")
             client.get("/api/notes")
         finally:
@@ -567,13 +585,13 @@ class LiveConnections(Base):
         self.assertLessEqual(len(sent) - at_end, 2)
 
     def test_an_unknown_token_gets_no_stream(self):
-        r = TestClient(kairos.app, headers={"Authorization": "Bearer kph_" + "C" * 43}).get("/api/chat/live/events")
+        r = Client(kairos.app, headers={"Authorization": "Bearer kph_" + "C" * 43}).get("/api/chat/live/events")
         self.assertEqual(r.status_code, 401)
 
     def test_a_token_opens_a_websocket_as_its_own_account_and_unpairing_closes_it(self):
         from starlette.websockets import WebSocketDisconnect
         token, device_id = pair("ben")
-        client = TestClient(self.mini_app())
+        client = Client(self.mini_app())
         with client.websocket_connect("/api/ws", headers={"Authorization": f"Bearer {token}"}) as socket:
             socket.send_text("hello")
             self.assertEqual(socket.receive_text(), f"ben in {auth_manager.account_id('ben')}: hello")
@@ -590,14 +608,14 @@ class LiveConnections(Base):
         phone_devices.revoke("ben", device_id)
         for dead in (token, "kph_" + "D" * 43):
             with self.assertRaises(WebSocketDisconnect):
-                with TestClient(self.mini_app()).websocket_connect("/api/ws", headers={"Authorization": f"Bearer {dead}"}):
+                with Client(self.mini_app()).websocket_connect("/api/ws", headers={"Authorization": f"Bearer {dead}"}):
                     pass
 
     def test_a_token_whose_account_is_deleted_closes_its_websocket_on_the_recheck(self):
         from starlette.websockets import WebSocketDisconnect
         token, device_id = pair("ben")
         with patch.object(middleware, "SESSION_RECHECK_SECONDS", 0.1):
-            with TestClient(self.mini_app()).websocket_connect("/api/ws", headers={"Authorization": f"Bearer {token}"}) as socket:
+            with Client(self.mini_app()).websocket_connect("/api/ws", headers={"Authorization": f"Bearer {token}"}) as socket:
                 socket.send_text("hello")
                 socket.receive_text()
                 # The row is still there, but it no longer matches the account (as after a delete that missed its listener).
@@ -705,7 +723,7 @@ class HomeAndRings(Base):
         cls.ana, cls.ben = phone(cls.ana_token), phone(cls.ben_token)
 
     def test_home_is_one_small_read_of_the_callers_own_things(self):
-        self.assertEqual(TestClient(kairos.app).get("/api/phone/home").status_code, 401)
+        self.assertEqual(Client(kairos.app).get("/api/phone/home").status_code, 401)
         soon = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
         later = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 7200))
         r = self.ana.post("/api/calendar/events", json={"title": "Report due", "start": soon, "end": later})
@@ -772,7 +790,7 @@ class HomeAndRings(Base):
         self.assertTrue(38 <= body["seconds_left"] <= 41, body)
         self.assertNotIn("THE-PRIVATE-REASON", r.text)
         self.assertEqual(self.ben.get(f"/api/rings/{ring['id']}").status_code, 404, "another account's ring is not there")
-        self.assertEqual(TestClient(kairos.app).get(f"/api/rings/{ring['id']}").status_code, 401)
+        self.assertEqual(Client(kairos.app).get(f"/api/rings/{ring['id']}").status_code, 401)
         self.assertEqual(self.ana.get("/api/rings/" + "0" * 32).status_code, 404)
         self.assertEqual(self.ana.get("/api/rings/not-a-ring").status_code, 422)
         self.assertIn("rings", self.ana.get("/api/rings/pending").json(), "the pending list still answers at its own path")
@@ -958,7 +976,7 @@ class Push(Base):
     # -- registration ---------------------------------------------------------------------------------------------
     def test_only_a_paired_phone_registers_and_only_for_itself(self):
         body = {"apns_token": APNS, "environment": "sandbox"}
-        self.assertEqual(TestClient(kairos.app).post("/api/phone/push/register", json=body).status_code, 401)
+        self.assertEqual(Client(kairos.app).post("/api/phone/push/register", json=body).status_code, 401)
         r = BROWSERS["ana"].post("/api/phone/push/register", json=body)
         self.assertEqual((r.status_code, r.json()), (403, {"detail": "Only a paired phone can do this."}))
         self.assertEqual(BROWSERS["ana"].delete("/api/phone/push/register").status_code, 403)

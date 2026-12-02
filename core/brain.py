@@ -18,6 +18,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sys
 import time
 from typing import Optional
@@ -52,6 +53,25 @@ BOT_PROXY_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__
 
 TURN_MESSAGE_TIMEOUT_SECONDS = 180
 FOLLOWUP_GRACE_SECONDS = 15
+# A connector tool a run nobody watches may call without asking: one whose name says it only reads (review M2,
+# 2026-12-02). Everything else a named connector offers (send, reply, share, invite, post, create an event, an unknown
+# verb) waits for the owner's OK in the Inbox, after the blocked-recipient check.
+_CONNECTOR_READ = re.compile(r"^(get|list|search|read|download|fetch|find|query|view|lookup|look_up|describe|count|show)"
+                             r"(?:[_-]|$)", re.I)
+
+
+def connector_key(name: str) -> str:
+    """One spelling for a connector, as an owner writes it ("Gmail", "claude.ai Gmail") or as Claude Code names its
+    server ("claude_ai_Gmail")."""
+    key = "".join(ch if ch.isalnum() else "_" for ch in str(name or "").strip().lower())
+    for prefix in ("claude_ai_", "claudeai_"):
+        key = key.removeprefix(prefix)
+    return key.strip("_")
+
+
+def connector_named(server: str, allowed) -> bool:
+    return bool(server) and connector_key(server) in {connector_key(a) for a in (allowed or []) if connector_key(a)}
+
 
 # The SDK transport's per-JSON-line cap, read by services/chat_service.py as
 # well so the failure message can tell a user which attachment was over it.
@@ -125,6 +145,11 @@ class Brain:
     # The account whose Claude sign-in this brain's turns use; None is the current account. The chat builder
     # sets the OWNER's account on a shared connection (core/cli_env.py).
     cli_account: str | None = None
+    # The claude.ai connectors (or other Claude Code MCP servers) the owner named for this unattended task. A run
+    # nobody watches loads none unless named here (Chris item 41); task_scheduler sets it from the task record.
+    allowed_connectors: list[str] | None = None
+    # The MCP servers Kairos itself handed this connection (_options), which a fenced run may always use.
+    _explicit_servers: frozenset = frozenset()
 
     def __init__(self, vault_dir: str | None = None, cwd_override: str | None = None,
                  integration_ids: list[str] | None = None, session_id: str | None = None,
@@ -194,8 +219,9 @@ class Brain:
         # the natural handle: the chat that asked is the chat that answers. A
         # turn with no session (a scheduled task, say) has no one watching, so
         # the broker denies rather than hanging - see core/permissions.py.
+        # A plain scheduled task asks as itself ("task:<id>"), in its owner's Inbox (Chris item 41, 2026-12-02).
         self.surface = (f"chat:{session_id}" if session_id
-                        else f"agent:{agent_id}" if agent_id else "none")
+                        else f"agent:{agent_id}" if agent_id else permissions.resolve_surface("none"))
         # The Claude Code CLI session to reopen on connect, when this chat has
         # one (services/chat_service.py reads it from the session record).
         # Resuming keeps the real conversation - its turns, tool results and
@@ -215,6 +241,8 @@ class Brain:
         self._proxy_token: str | None = None
         # tool_use_id -> (owner, invocation id) for calls that took a unit of the bot's send allowance.
         self._allowances: dict = {}
+        # tool_use_ids of connector calls the owner allowed from the Inbox in the tool hook (one card per call).
+        self._connector_approved: set = set()
         self._client: ClaudeSDKClient | None = None
         self.turn_taint = TurnTaint()
         self.pending_reference_taint = False
@@ -397,6 +425,12 @@ class Brain:
                 "env": {"JARVIS_TOOL_TOKEN": self._proxy_token, "JARVIS_API_BASE": local_api_base()}}}
         mcp_servers = {**mcp_servers, "hive_mind": hive_mind_server.get_hive_mind_server(
             self.session_id, self.is_admin, self.turn_taint, self.agent_id)}
+        self._explicit_servers = frozenset(mcp_servers)
+        if self._unattended() and not self.agent_id:
+            # No connector tool is pre-approved in a run nobody watches: each call reaches can_use_tool, where a
+            # sending or changing one runs only with the owner's Inbox answer (fix pass 2, S-new-2).
+            allowed_tools = [name for name in allowed_tools if not name.startswith("mcp__")
+                             or name.split("__")[1] in self._explicit_servers]
 
         # A generated file needs somewhere to be built that isn't the vault
         # (David's ask 2026-09-12, after a live test found Claude writing a
@@ -442,7 +476,11 @@ class Brain:
             permission_mode="plan" if self.read_only else "default",
             disallowed_tools=disabled,
             mcp_servers=mcp_servers,
-            strict_mcp_config=self.read_only or bool(self.agent_id),
+            # Bots, and every run nobody watches (a scheduled task, a built-in brief), load only the servers Kairos
+            # hands them: no claude.ai connector such as Gmail, whose send and forward would go round Kairos's own
+            # approvals (Chris item 41). A task whose owner named connectors runs unfenced, and the tool hook
+            # (_unattended_refusal) admits only those, never their send or forward.
+            strict_mcp_config=self.read_only or bool(self.agent_id) or (self._unattended() and not self.allowed_connectors),
             allowed_tools=allowed_tools,
             model=self.model,
             effort=self.effort,
@@ -459,7 +497,8 @@ class Brain:
             # Lifecycle hooks (services/hook_service.py). Through the SDK's
             # own tool hooks, not can_use_tool: pre-approved tools never
             # reach can_use_tool, and a hook must see every call.
-            hooks={"PreToolUse": [HookMatcher(hooks=[self._hook_before_tool])],
+            # A run nobody watches may wait in its hook for the owner's OK on a connector call (up to the unattended wait).
+        hooks={"PreToolUse": [HookMatcher(hooks=[self._hook_before_tool], timeout=self._hook_timeout())],
                    "PostToolUse": [HookMatcher(hooks=[self._hook_after_tool])]},
         )
 
@@ -471,7 +510,12 @@ class Brain:
         if self.read_only and not self._plan_tool(input_data.get('tool_name', '')):
             return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
                     'permissionDecisionReason': 'Forge Plan mode is read-only.'}}
-        refusal = self._grant_refusal(input_data.get('tool_name', ''), input_data.get('tool_input') or {})
+        refusal = (self._unattended_refusal(input_data.get('tool_name', ''))
+                   or self._grant_refusal(input_data.get('tool_name', ''), input_data.get('tool_input') or {})
+                   or self._recipient_refusal(input_data.get('tool_name', ''), input_data.get('tool_input') or {}))
+        if not refusal and self._connector_needs_ok(input_data.get('tool_name', '')):
+            refusal = await self._connector_ok(input_data.get('tool_name', ''), input_data.get('tool_input') or {},
+                                               tool_use_id)
         if refusal:
             return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
                     'permissionDecisionReason': refusal}}
@@ -486,6 +530,84 @@ class Brain:
             return {}
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                        "permissionDecisionReason": f"Blocked by a hook: {reason}"}}
+
+    def _unattended(self) -> bool:
+        """A run nobody is watching: no chat behind it (a scheduled task, a built-in brief, a bot's run)."""
+        return not self.session_id
+
+    def _hook_timeout(self) -> Optional[float]:
+        if self._unattended() and not self.agent_id:
+            from core import bot_policy
+            return float(bot_policy.UNATTENDED_WAIT_SECONDS + 120)
+        return None
+
+    def _connector_needs_ok(self, tool_name: str) -> bool:
+        """A named connector's call in a plain task that is not plainly a read: it waits for the owner (review M2)."""
+        if not self._unattended() or self.agent_id or not tool_name.startswith("mcp__") or tool_name.count("__") < 2:
+            return False
+        server = tool_name.split("__")[1]
+        if server in self._explicit_servers or not connector_named(server, self.allowed_connectors):
+            return False
+        return not _CONNECTOR_READ.search(tool_name.rsplit("__", 1)[-1])
+
+    async def _connector_ok(self, tool_name: str, args: dict, tool_use_id) -> Optional[str]:
+        """Ask the owner in the Inbox (task surface, always asked: no saved rule stands in). None when allowed."""
+        decision = await permissions.decide(
+            surface=self.surface, tool=tool_name, arguments=args if isinstance(args, dict) else {},
+            title=f"Let this scheduled task use {tool_name.split('__')[1]}: {tool_name.rsplit('__', 1)[-1]}",
+            description="A connector step that may send, share, post or change something outside Kairos.",
+            is_admin=self.is_admin, force_prompt=True)
+        if decision.behavior != "allow":
+            return decision.reason or f"{tool_name} was not approved."
+        if tool_use_id:
+            self._connector_approved.add(tool_use_id)
+        return None
+
+    def _recipient_refusal(self, tool_name: str, args: dict) -> Optional[str]:
+        """Any connector or app call (not Kairos's own tools, which check for themselves) that names email recipients is
+        checked against the blocked-recipient list, in every chat and run (review S4)."""
+        if not tool_name.startswith("mcp__") or tool_name.startswith("mcp__hive_mind__") or not isinstance(args, dict):
+            return None
+        from core import safety_controls
+        try:
+            found = safety_controls.recipients_in(args)   # refuses a list past the cap (Re-review 2, N1)
+            if not found:
+                return None
+            safety_controls.check_recipients(found, user=self._owner_user(), what="send")
+        except safety_controls.Blocked as problem:
+            return str(problem)
+        return None
+
+    def _owner_user(self) -> Optional[str]:
+        from core import task_scope
+        owner = task_scope.current_owner(self.agent_id)
+        if owner:
+            return owner
+        if self.session_id:
+            from core.session_manager import session_manager
+            return (session_manager.get_session(self.session_id) or {}).get("owner_user")
+        return None
+
+    def _unattended_refusal(self, tool_name: str) -> Optional[str]:
+        """Checked on every Claude tool call, pre-approved or not (Chris item 41, 2026-12-02): the kill switch holds
+        outside actions (and everything but reading in a run nobody watches), and a plain task reaches only the MCP
+        servers Kairos handed it plus the connectors its owner named, never a connector's send or forward."""
+        from core import safety_controls
+        unattended = self._unattended() or self._self_turn or bool(self.agent_id)   # any bot's work (review S1)
+        if (safety_controls.held_tool(tool_name, unattended=unattended)
+                or (unattended and (not self._plan_tool(tool_name) or tool_name in ("WebFetch", "WebSearch")))):
+            held = safety_controls.halted()
+            if held:
+                return held
+        if not self._unattended() or self.agent_id or not tool_name.startswith("mcp__"):
+            return None
+        server = tool_name.split("__")[1] if tool_name.count("__") >= 2 else ""
+        if server in self._explicit_servers:
+            return None
+        if not connector_named(server, self.allowed_connectors):
+            return (f"{tool_name} is a connector this scheduled task was not given. Runs nobody watches use only "
+                    "Kairos's own tools, which ask in the Inbox; the task's owner can name a connector on the task.")
+        return None   # a named connector: reads go ahead, anything else waits for the owner (_connector_needs_ok)
 
     def _grant_refusal(self, tool_name: str, args: dict):
         """A bot's grants judge every Claude tool call, pre-approved or not, native or Kairos's.
@@ -520,8 +642,20 @@ class Brain:
         guess made in this app. Falling back to a derived scope keeps the
         prompt useful when no suggestion arrives.
         """
-        if self._self_turn:
-            return PermissionResultDeny(message='No approval channel is open for a background turn.', interrupt=False)
+        # A background turn (the CLI's own, after a background job ended) no longer denies everything: its requests
+        # and questions wait in the owner's Inbox (permissions.begin_background, Chris item 8, 2026-12-02).
+        refusal = self._unattended_refusal(tool_name)
+        if refusal:
+            return PermissionResultDeny(message=refusal, interrupt=False)
+        approved_id = getattr(context, "tool_use_id", None)
+        if approved_id and approved_id in self._connector_approved:
+            self._connector_approved.discard(approved_id)   # the owner already allowed this exact call from the Inbox
+            return PermissionResultAllow()
+        if self._connector_needs_ok(tool_name):
+            # Only the owner's Inbox answer lets a connector's sending or changing call run in a run nobody watches:
+            # never a saved rule, and never this path if the tool hook's wait did not come back (fix pass 2, S-new-2).
+            return PermissionResultDeny(message=f"{tool_name} needs the owner's OK in the Inbox and did not get it, "
+                                                "so it did not run.", interrupt=False)
         if tool_name == "AskUserQuestion":
             return await self._ask_person(arguments)
         if self.read_only and not self._plan_tool(tool_name):
@@ -713,6 +847,8 @@ class Brain:
                         type(message).__name__ in ('AssistantMessage', 'UserMessage', 'StreamEvent')):
                     self._self_turn = True
                     self._self_turn_done.clear()
+                    if self.session_id:
+                        permissions.begin_background(self.surface)
                     # One CLI turn can answer several completed tasks. New
                     # notifications observed during it belong to a later turn.
                     self._known_background.difference_update(self._pending_followups)
@@ -734,6 +870,8 @@ class Brain:
                             await self.followup_handler(''.join(tally.parts).strip(), tally,
                                                         {**(tally.finished.data if tally.finished else {}), 'started_at': began})
                     finally:
+                        if self.session_id:
+                            permissions.end_background(self.surface)
                         self._self_turn = False
                         self._self_turn_done.set()
                         self._followup_changed.set()

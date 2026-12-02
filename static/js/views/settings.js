@@ -94,6 +94,7 @@ const NAV_ICONS = {
   "bots": I('<circle cx="12" cy="12" r="7"/><path d="M12 2v3M8 11h.01M16 11h.01M8 16h8"/>'),
   "phone": I('<path d="M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2z"/>'),
   "reach-me": I('<path d="M4 5h16v10H9l-5 4z"/><path d="M8 9h8M8 12h5"/>'),
+  safety: I('<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/>'),
   "bot-voice": I('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>'),
   "file-checkpoints": I('<path d="M3 12a9 9 0 109-9 9 9 0 00-6.4 2.6L3 8"/><path d="M3 3v5h5M12 8v4l3 2"/>'),
 };
@@ -195,6 +196,9 @@ const SECTION_GROUPS = [
       { id: "reach-me", label: "Reach me", render: (body) => import("./settingsReachMe.js").then(m => m.renderReachMePanel(body)),
         description: "Where your bots message and call you, in your order: the app, Telegram, Discord, WhatsApp, iMessage, Signal, texts or a phone call. Quiet hours, each bot, and one STOP for everything.",
         keywords: ["reach me", "message me", "call me", "notify", "telegram", "whatsapp", "discord", "imessage", "signal", "stop", "unsubscribe", "quiet hours", "do not disturb", "voice message"] },
+      { id: "safety", label: "Safety", render: (body) => import("./settingsSafety.js").then(m => m.renderSafetyPanel(body)),
+        description: "A kill switch that stops and holds every bot, task and send, and the people Kairos must never email.",
+        keywords: ["safety", "kill switch", "stop everything", "emergency stop", "hold", "blocked recipients", "block list", "do not email", "blocked domains"] },
       { id: "shortcuts", label: "Shortcuts", render: renderShortcutsPanel,
         description: "Keys and commands that save a trip to the mouse.",
         keywords: ["keyboard", "hotkey", "command palette", "keys"] },
@@ -667,7 +671,7 @@ function visibleSections() {
   // and the phone's Administration group is for admins). "You" is the phone's unlabelled first card (Your account).
   return [
     ['you', 'You', ['account']],
-    ['general', 'General', ['appearance', 'layout', 'notifications', 'reach-me', 'shortcuts']],
+    ['general', 'General', ['appearance', 'layout', 'notifications', 'reach-me', 'safety', 'shortcuts']],
     ['models', 'Models and voice', ['added-models', 'add-models', 'speech', 'bot-voice', 'images']],
     ['connections', 'Connections', ['channels', 'connections', 'remote', 'phone']],
     ['bots', 'Bots', ['bots', 'bot-keys', 'bot-logins', 'bot-about-you', 'bot-skill-library', 'bot-usage', 'bot-housekeeping', 'bot-templates', 'bot-computers']],

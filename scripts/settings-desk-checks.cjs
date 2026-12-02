@@ -220,7 +220,7 @@ module.exports = async function settingsDesk({ js, win, waitFor, delay, navigate
   // -- the checks, in every look at every width ----------------------------------------------------------------------------
   const PHONE_ORDER = [
     ['You', ['account']],
-    ['General', ['appearance', 'layout', 'notifications', 'reach-me', 'shortcuts']],
+    ['General', ['appearance', 'layout', 'notifications', 'reach-me', 'safety', 'shortcuts']],
     ['Models and voice', ['added-models', 'add-models', 'speech', 'bot-voice', 'images']],
     ['Connections', ['channels', 'connections', 'remote', 'phone']],
     ['Bots', ['bots', 'bot-keys', 'bot-logins', 'bot-about-you', 'bot-skill-library', 'bot-usage', 'bot-housekeeping', 'bot-templates', 'bot-computers']],
@@ -228,7 +228,7 @@ module.exports = async function settingsDesk({ js, win, waitFor, delay, navigate
     ['Access', ['permissions', 'agent-tools', 'computer-use', 'forge']],
     ['Administration', ['users', 'logs', 'runs', 'sandbox-changes', 'file-checkpoints', 'hooks', 'system']],
   ];
-  const PHONE_NAMES = { account: 'Your account', appearance: 'Appearance', layout: 'Layout', notifications: 'Notifications', 'reach-me': 'Reach me',
+  const PHONE_NAMES = { account: 'Your account', appearance: 'Appearance', layout: 'Layout', notifications: 'Notifications', 'reach-me': 'Reach me', safety: 'Safety',
     shortcuts: 'Shortcuts', 'added-models': 'Models and connections', 'add-models': 'Add Models', speech: 'Speech and voice', 'bot-voice': 'Bot call voice',
     images: 'Image generation', channels: 'Channels and connectors', connections: 'Integrations', remote: 'Remote access', phone: 'Phone lines',
     bots: 'Bot preferences', 'bot-keys': 'Keys', 'bot-logins': 'Signed-in sites', 'bot-about-you': 'About you', 'bot-skill-library': 'Skill library',

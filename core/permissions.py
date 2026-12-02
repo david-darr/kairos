@@ -52,10 +52,16 @@ class Request:
     choices: list[dict]
     kind: str = "permission"
     questions: list | None = None
+    created_at: float = field(default_factory=time.time)
     expires_at: float = field(default_factory=lambda: time.time() + DEFAULT_TIMEOUT_SECONDS)
     answer: asyncio.Future = field(default_factory=asyncio.Future)
     # Set for a bot's request (core/bot_policy.py): bot_id, thread_id, run_id, owner, command, cwd, provider.
     bot: dict | None = None
+    # A request from work nobody is watching (a plain scheduled task, a chat's background turn): it waits in its
+    # owner's Inbox instead of being denied (Chris items 8 and 41, 2026-12-02). `origin` says where it came from.
+    background: bool = False
+    owner: str | None = None
+    origin: str = ""
 
     def payload(self) -> dict:
         """What the surface shows. Text only - never markup, never executed."""
@@ -333,7 +339,8 @@ def open_channel(surface: str) -> asyncio.Queue:
 
 def close_channel(surface: str) -> None:
     _channels.pop(surface, None)
-    for request in [item for item in _pending.values() if item.surface == surface]:
+    # A background request never needed this window: it waits in the Inbox until answered or timed out.
+    for request in [item for item in _pending.values() if item.surface == surface and not item.background]:
         if not request.answer.done():
             _card_settle(request.id, "unavailable", "The window asking for this closed, so the action did not run.")
             request.answer.set_result(QuestionOutcome("skipped", reason="The window asking for this closed.")
@@ -343,6 +350,112 @@ def close_channel(surface: str) -> None:
 
 def drop_session(surface: str) -> None:
     _session_rules.pop(surface, None)
+
+
+# -- work nobody is watching (Chris items 8 and 41, 2026-12-02) ---------------------------------------------------
+# A plain scheduled task ("task:<id>") and a chat's background turn (the CLI's own turn after a background job ends)
+# used to have every request denied: nobody could be asked. Now such a request waits in its owner's Bots Inbox for up
+# to bot_policy.UNATTENDED_WAIT_SECONDS while the run pauses, and the run carries on with the answer. Unanswered, it
+# is denied and says so. A bot's requests keep the bot's own gate (core/bot_policy.py); nothing here widens them.
+
+_background_surfaces: dict[str, int] = {}
+
+
+def begin_background(surface: str) -> None:
+    """A chat's brain started a turn of its own (core/brain.py): its requests go to the Inbox, not the closed window."""
+    _background_surfaces[surface] = _background_surfaces.get(surface, 0) + 1
+
+
+def end_background(surface: str) -> None:
+    left = _background_surfaces.get(surface, 0) - 1
+    if left > 0:
+        _background_surfaces[surface] = left
+    else:
+        _background_surfaces.pop(surface, None)
+
+
+def resolve_surface(surface: str) -> str:
+    """A tool call with no chat or bot ("none") inside a plain task's run asks as that task. Trusted run scope only
+    (core/task_scope.py), never a model argument."""
+    if not surface or surface == "none":
+        from core import task_scope
+        task_id = task_scope.current_task_id()
+        if task_id:
+            return f"task:{task_id}"
+    return surface or "none"
+
+
+def background_owner(surface: str) -> tuple[str, str] | None:
+    """(owner, where it came from) when this surface is unattended work that may ask in its owner's Inbox, else None."""
+    if surface.startswith("task:"):
+        task_id = surface.removeprefix("task:")
+        from core import task_scope
+        from services.task_service import task_service
+        task = task_service.get_task(task_id)
+        if not task or task.get("agent_id"):
+            return None
+        current = task_scope.current_task()
+        owner = current[1] if current and current[0] == task_id else task_scope.owner_for(task)
+        return (owner, f"the scheduled task \"{str(task.get('name') or 'Untitled')[:80]}\"") if owner else None
+    if surface.startswith("chat:") and surface in _background_surfaces and surface not in _channels:
+        from core.session_manager import session_manager
+        session = session_manager.get_session(surface.removeprefix("chat:")) or {}
+        if not session or session.get("agent_id"):
+            return None   # a bot's conversation keeps the bot's own approval path
+        from services.bot_attention import legacy_owner
+        owner = session.get("owner_user") or legacy_owner()
+        title = str(session.get("title") or "a chat")[:80]
+        return (owner, f"a background step in the chat \"{title}\"") if owner else None
+    return None
+
+
+def background_requests(owner: str) -> list[dict]:
+    """The owner's background requests still waiting, for the Inbox (services/bot_attention.py)."""
+    return [{**request.payload(), "surface": request.surface, "origin": request.origin, "created_at": request.created_at}
+            for request in list(_pending.values())
+            if request.background and request.owner == owner and pending_request(request.id)]
+
+
+def _unattended(surface: str) -> bool:
+    """Work nobody watches: a plain task, a bot's own run, a call with no surface, a chat's background turn. Every
+    other surface (a chat, Forge, the notch, a paired terminal) has the person there."""
+    return surface == "none" or surface.startswith(("task:", "agent:")) or surface in _background_surfaces
+
+
+def _halt_refusal(surface: str, tool: str) -> str | None:
+    """The kill switch (core/safety_controls.py): a run nobody watches, or any bot's work (its chats included, review
+    S1), is held whole; anywhere else, outside actions. The switch is read first: when it is off nothing else is."""
+    from core import safety_controls, tool_registry
+    reason = safety_controls.halted()
+    if not reason:
+        return None
+    unattended = _unattended(surface) or bool(_surface_bot(surface))
+    if not (unattended or tool_registry.outside_tool(tool) or safety_controls.held_tool(tool, unattended=False)):
+        return None
+    if reason:
+        try:
+            data = _load()
+            _record(data, {"decision": "deny", "source": "kill_switch", "surface": surface, "tool": tool})
+            _save(data)
+        except Exception:
+            pass
+    return reason
+
+
+def _background_waiting(surface: str, waiting: bool, title: str = "", origin: str = "") -> None:
+    """The run says it waits for the person (the Automations tab's run record), and the feed says where to answer."""
+    try:
+        if surface.startswith("task:"):
+            from services.task_service import task_service
+            task_service.update_active_run(surface.removeprefix("task:"), waiting=waiting,
+                                           check_note=f"Waiting for you: {title}. Answer it in the Inbox." if waiting else None)
+        if waiting:
+            from core import events
+            events.emit("approval.waiting", f"{origin[:1].upper()}{origin[1:]} is waiting for you: {title}. "
+                                            "Answer it in the Bots Inbox.", level="warning")
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("could not mark the run as waiting")
 
 
 # -- the bot grant ceiling (Bots Phase 2 U4) --------------------------------------------------------
@@ -385,6 +498,14 @@ EXPLICIT_REVIEW_TOOLS = frozenset({"save_skill", "add_mcp_server", "forge_app_st
                                    "dial_someone", "send_email"})
 # send_email joined 2026-11-16 with the email reader: a turn that read outside content (an email above all) asks before
 # any send, at every bot level and in an admin's Auto chat too. A clean turn keeps its usual approval path.
+
+# Google changes that delete, share, publish or invite (core/google_chat_tools.py, 2026-12-02, when runs and bots got the
+# Google tools). A run or a bot always asks a person for these, at Full too; a chat asks after outside content.
+GOOGLE_ALWAYS_ASK = frozenset({
+    "google_drive_delete", "google_drive_trash", "google_drive_share", "google_drive_update_permission",
+    "google_drive_revoke", "google_sheets_clear", "google_sheets_batch_delete", "google_forms_publish",
+    "google_forms_batch_delete", "google_calendar_delete", "google_calendar_invite"})
+EXPLICIT_REVIEW_TOOLS = EXPLICIT_REVIEW_TOOLS | GOOGLE_ALWAYS_ASK
 
 # Tools the person approves at every call, at every level (Full included), with what exactly is approved in the
 # title and description. dial_someone: a bot phoning someone else (build spec step 9, services/outbound_calls.py).
@@ -459,7 +580,7 @@ def cancel_pending(match, reason: str) -> int:
     settle its card. Returns how many it closed."""
     closed = 0
     for request in list(_pending.values()):
-        meta = {"surface": request.surface, **(request.bot or {})}
+        meta = {"surface": request.surface, "owner": request.owner, **(request.bot or {})}
         if request.answer.done() or not match(meta):
             continue
         _card_settle(request.id, "cancelled", reason)
@@ -477,6 +598,10 @@ async def decide(*, surface: str, tool: str, arguments: dict, title: str = "", d
     """Answer from a rule, or ask the person and wait. A bot's grant ceiling is judged first (Auto and
     Full cannot lift it); then its approval level (core/bot_policy.py), which can only narrow what the
     ceiling allows. `bot_context` is trusted caller state: provider, invocation_id, cwd, outer."""
+    surface = resolve_surface(surface)
+    held = _halt_refusal(surface, tool)
+    if held:
+        return Decision("deny", held)
     denied = ceiling_denial(surface, tool, arguments, agent_id, mcp, is_admin)
     if denied is not None:
         return denied
@@ -528,6 +653,11 @@ async def decide(*, surface: str, tool: str, arguments: dict, title: str = "", d
                            "tool": tool, "content": target})
             _save(data)
             return Decision("allow", "Allowed by this chat's Auto mode.")
+    if outcome is None and surface.startswith("task:") and not force_prompt:
+        # A plain task's send or other outside action always waits for the owner's OK in the Inbox (Chris item 41,
+        # the approval queue for outbound email from tasks): no saved "always" lets unattended work send on its own.
+        from core import tool_registry
+        force_prompt = tool_registry.outside_tool(tool)
     # A tainted turn can force a fresh decision without revoking the person's
     # standing grant for future clean turns.
     saved = None if force_prompt else stored_decision(surface, tool, target, is_admin, bot_id, arguments, mcp)
@@ -544,6 +674,7 @@ async def decide(*, surface: str, tool: str, arguments: dict, title: str = "", d
     run = outcome.run if outcome is not None else None
     route = outcome.route if outcome is not None else None
     ask_surface = surface
+    background = None
     if queue is None and route and route.get("thread_id") and _card_service_ready():
         # A teammate's delegated run, or a coordinator's continuation (Bot team approvals, 2026-11-11): nobody
         # watches its own surface, so it asks in a conversation the person owns. The card shows there and in the
@@ -558,8 +689,14 @@ async def decide(*, surface: str, tool: str, arguments: dict, title: str = "", d
         if outcome is not None:
             _bot_log(outcome, "deny", "nobody-to-ask", "policy", target=target)
             return Decision("deny", _cannot_ask(outcome, tool))
-        return Decision("deny", f"{tool} needs permission and this surface cannot ask. "
-                                "Grant it in Settings > Permissions, then try again.")
+        background = background_owner(surface)
+        if background is None:
+            return Decision("deny", f"{tool} needs permission and this surface cannot ask. "
+                                    "Grant it in Settings > Permissions, then try again.")
+        # A plain task or a chat's background turn: the request waits in the owner's Inbox and the run pauses.
+        timeout = max(timeout, _unattended_wait())
+        choices = choices or [{"id": "once", "label": "Allow once", "behavior": "allow", "scope": "once"},
+                              {"id": "reject", "label": "Deny", "behavior": "deny", "scope": "once"}]
     if outcome is not None and run and queue is None and ask_surface == surface:
         timeout = max(timeout, _unattended_wait())
     if outcome is not None:
@@ -580,7 +717,11 @@ async def decide(*, surface: str, tool: str, arguments: dict, title: str = "", d
         request.bot = {"bot_id": outcome.bot_id, "thread_id": outcome.thread_id, "owner": outcome.owner,
                        "run_id": (run or {}).get("run_id"), "provider": outcome.provider, "cwd": outcome.cwd,
                        "command": op.command if op else None, "tool_kind": op.kind if op else None}
+    if background is not None:
+        request.background, request.owner, request.origin = True, background[0], background[1]
     _pending[request.id] = request
+    if background is not None:
+        _background_waiting(surface, True, request.title, request.origin)
     if queue is not None:
         await queue.put(request.payload())
     waiting_task = (run or {}).get("routine_id") or (run or {}).get("task_id")
@@ -593,6 +734,11 @@ async def decide(*, surface: str, tool: str, arguments: dict, title: str = "", d
     ended = "answered"
     try:
         decision = await asyncio.wait_for(asyncio.shield(request.answer), timeout=timeout)
+        if decision.behavior == "allow":
+            # The kill switch may have gone on while it waited, on any surface (review S2, 2026-12-02).
+            again = _halt_refusal(surface, tool)
+            if again:
+                return Decision("deny", again)
         if outcome is not None and decision.behavior == "allow":
             # Execute only after revalidating live scope: the grants, the run and the bot may have changed.
             again = ceiling_denial(surface, tool, arguments, agent_id, mcp, is_admin)
@@ -607,10 +753,16 @@ async def decide(*, surface: str, tool: str, arguments: dict, title: str = "", d
         return decision
     except asyncio.TimeoutError:
         ended = "expired"
-        return Decision("deny", f"Nobody answered the request to use {tool} within "
-                                f"{int(timeout)} seconds, so it was not allowed.")
+        if background is not None:
+            _record_background(request, "expired")
+            return Decision("deny", f"Nobody answered the request to use {tool} within {_minutes(timeout)}, so it was "
+                                    "not allowed. It waited in the person's Inbox; say in your reply that it did not "
+                                    "happen and needs their OK next time.")
+        return Decision("deny", _expired(outcome, tool, timeout, choices=request.choices))
     finally:
         _pending.pop(request.id, None)
+        if background is not None:
+            _background_waiting(surface, False)
         if outcome is not None:
             if not request.answer.done():
                 _card_settle(request.id, "expired" if ended == "expired" else "cancelled")
@@ -625,6 +777,21 @@ async def decide(*, surface: str, tool: str, arguments: dict, title: str = "", d
                      scope=((result.rule or {}).get("scope") if answered and getattr(result, "rule", None) else None))
         if _channels.get(request.surface) is queue and queue is not None:
             queue.put_nowait({"permission_closed": request.id})
+
+
+def _minutes(seconds: float) -> str:
+    minutes = max(1, round(seconds / 60))
+    return f"{minutes} minute{'s' if minutes != 1 else ''}"
+
+
+def _record_background(request: "Request", outcome: str) -> None:
+    try:
+        data = _load()
+        _record(data, {"decision": outcome, "source": "background", "surface": request.surface, "tool": request.tool,
+                       "kind": request.kind, "request_id": request.id})
+        _save(data)
+    except Exception:
+        pass
 
 
 def _delegated_wait() -> float:
@@ -721,7 +888,7 @@ async def _await_joined(request, outcome, surface, tool, arguments, agent_id, mc
         decision = await asyncio.wait_for(asyncio.shield(request.answer), timeout=max(1, request.expires_at - time.time()))
     except asyncio.TimeoutError:
         _bot_log(outcome, "expired", "timeout", "timeout", target=target)
-        return Decision("deny", f"Nobody answered the request to use {tool} in time, so it was not allowed.")
+        return Decision("deny", _expired(outcome, tool, timeout))
     if decision.behavior == "allow":
         again = ceiling_denial(surface, tool, arguments, agent_id, mcp, is_admin)
         if again is not None:
@@ -737,6 +904,36 @@ async def _await_joined(request, outcome, surface, tool, arguments, agent_id, mc
 def _card_service_ready() -> bool:
     from core import bot_policy
     return bot_policy.cards() is not None
+
+
+def _expired(outcome, tool: str, timeout: float, choices: list | None = None) -> str:
+    """A request nobody answered in time, with the setting that lets this step go ahead next time (Chris's list item 2,
+    2026-12-02: a routine's note save "timed out waiting for approval" and said nothing about why or what to change)."""
+    wait = f"{int(timeout) // 60} minutes" if timeout >= 120 else f"{int(timeout)} seconds"
+    said = f"Nobody answered the request to use {tool} within {wait}, so it was not allowed."
+    if outcome is None:
+        if not any(c.get("scope") in ("session", "forever") for c in choices or [] if isinstance(c, dict)):
+            # Its card offered only Allow once or Deny (a step that always asks): no rule would let it go ahead.
+            return f"{said} This kind of step asks every time, so answer its card while it waits."
+        return (f"{said} To let it go ahead without asking, choose Always allow on its card next time, or add an allow "
+                "rule in Settings > Permissions.")
+    from core import bot_policy
+    try:
+        from services.agent_service import agent_service
+        name = (agent_service.get(outcome.bot_id) or {}).get("name") or "this bot"
+    except Exception:  # noqa: BLE001 - the advice still reads without the name
+        name = "this bot"
+    op = outcome.op
+    if op is not None and op.kind in (bot_policy.OUTBOUND, bot_policy.DESTRUCTIVE, bot_policy.OPAQUE) \
+            or getattr(outcome, "mode", None) == "full" or outcome.source == "explicit-review":
+        return (f"{said} This kind of step (a send, a deletion, or an action after reading outside content) asks you at "
+                f"every level, so answer its card in your Inbox while it waits.")
+    if op is not None and op.kind in (bot_policy.EDIT, bot_policy.DRAFT) and op.scope in ("internal", "file", ""):
+        level = "Edits"
+    else:
+        level = "Full"
+    return (f"{said} To let {name} do this without asking, raise its approval level to {level} in {name}'s "
+            "Permissions, or answer its card in your Inbox while it waits.")
 
 
 def _unattended_wait() -> float:
@@ -763,14 +960,27 @@ async def gate_bot_call(ctx, name: str, args: dict | None, provider: str | None 
         return Decision("allow", "")
     from core import bot_policy
     arguments = args if isinstance(args, dict) else {}
+    if name in ("send_email", "draft_email"):
+        from core import email_attachments
+        email_attachments._CARD_PLAN.set(None)   # only this call's own card may hand its file list to the handler
     if bot_policy.classify(name, arguments).kind == bot_policy.READ:
         return Decision("allow", "")
     if name == "send_email" and getattr(getattr(ctx, "turn_taint", None), "tainted", False):
         # Its handler asks with the sender, recipients and message itself (explicit review on a turn that read outside
         # content, with the grant ceiling checked again there); asking here too would put two cards before one send.
         return Decision("allow", "")
+    if name.startswith("google_"):
+        from core import google_chat_tools
+        if google_chat_tools.always_ask_name(name, arguments):
+            # Same as a tainted send: the handler's own card (a deletion, share, publish or invitation) is the one ask.
+            return Decision("allow", "")
     per_call = PER_CALL_REVIEW.get(name)
     title, description = per_call(arguments) if per_call else (f"Let this bot use {name}", "")
+    if name in ("send_email", "draft_email"):
+        # The card says who it goes to and names every attachment with its size (Chris's list item 4, 2026-12-02;
+        # a draft's card too, review S4).
+        from core import email_attachments
+        title, description = await email_attachments.describe_send(ctx, arguments, draft=name == "draft_email")
     return await decide(surface=ctx.permission_surface, tool=name, arguments=arguments,
                         title=title, description=description, is_admin=ctx.is_admin, agent_id=ctx.agent_id,
                         force_prompt=bool(per_call) or bool(getattr(getattr(ctx, "turn_taint", None), "tainted", False)),
@@ -902,13 +1112,22 @@ def normalize_questions(raw) -> list[dict] | None:
 
 def _open_question(*, surface, tool, questions, timeout):
     queue = _channels.get(surface)
-    if queue is None:
+    background = background_owner(surface) if queue is None else None
+    if queue is None and background is None:
         return None, None
+    if background is not None:
+        # Nobody is watching: the question waits in the owner's Inbox, as long as an unattended approval does.
+        timeout = max(timeout, _unattended_wait())
     request = Request(id=uuid.uuid4().hex, surface=surface, tool=tool, target=None,
                       arguments={}, title="Waiting for your response", description="", choices=[],
                       kind="question", questions=questions, expires_at=time.time() + timeout)
+    if background is not None:
+        request.background, request.owner, request.origin = True, background[0], background[1]
     _pending[request.id] = request
-    queue.put_nowait(request.payload())
+    if queue is not None:
+        queue.put_nowait(request.payload())
+    else:
+        _background_waiting(surface, True, "a question", request.origin)
     _question_card(request)
     return request, queue
 
@@ -934,31 +1153,40 @@ def _question_card(request) -> None:
 
 def _close_question(request, queue):
     if request and _pending.pop(request.id, None) is not None:
+        if request.background:
+            _background_waiting(request.surface, False)
         done = request.answer.done() and not request.answer.cancelled()
         status = getattr(request.answer.result(), "status", "") if done else ""
         _card_settle(request.id, status if status in ("answered", "skipped") else "cancelled")
-        if _channels.get(request.surface) is queue:
+        if queue is not None and _channels.get(request.surface) is queue:
             queue.put_nowait({"permission_closed": request.id})
 
 
 async def _wait_question(request, queue, timeout):
     if request is None:
         return QuestionOutcome("unavailable", reason="Nobody is here to answer questions in this run.")
+    timeout = max(1.0, request.expires_at - request.created_at)
     try:
         return await asyncio.wait_for(asyncio.shield(request.answer), timeout=timeout)
     except asyncio.TimeoutError:
+        if request.background:
+            _record_background(request, "expired")
+            return QuestionOutcome("timeout", reason=f"Nobody answered within {_minutes(timeout)}. The question "
+                                                     "waited in the person's Inbox.")
         return QuestionOutcome("timeout", reason="Nobody answered within 30 minutes.")
     finally:
         _close_question(request, queue)
 
 
 async def ask(*, surface, tool, questions, timeout=QUESTION_TIMEOUT_SECONDS) -> QuestionOutcome:
+    surface = resolve_surface(surface)
     request, queue = _open_question(surface=surface, tool=tool, questions=questions, timeout=timeout)
     return await _wait_question(request, queue, timeout)
 
 
 def ask_later(*, surface, agent_id, raw_questions, tool, timeout=QUESTION_TIMEOUT_SECONDS) -> asyncio.Task:
     """Enqueue before returning, then apply the same policy as ask_person."""
+    surface = resolve_surface(surface)
     questions, refusal = _prepare_question(surface, agent_id, raw_questions, tool)
     request, queue = (None, None) if refusal else _open_question(
         surface=surface, tool=tool, questions=questions, timeout=timeout)
@@ -1021,7 +1249,8 @@ def _prepare_question(surface, agent_id, raw_questions, tool):
         from services.content_studio import team as studio_team
         if studio_team.without_prompts(agent_id, bot_policy.run_context(agent_id) or bot_policy.ask_route(surface)):
             return None, QuestionOutcome("unavailable", reason=studio_team.DEFER_WITHOUT_PROMPT)
-    if not surface.startswith("chat:"):
+    surface = resolve_surface(surface)
+    if not surface.startswith("chat:") and background_owner(surface) is None:
         return None, QuestionOutcome("unavailable", reason=_nobody_message(agent_id))
     return questions, None
 
@@ -1031,13 +1260,14 @@ def _question_message(outcome, agent_id):
         return outcome
     messages = {
         "skipped": "The person skipped this question without answering. Continue with your best judgment and say what you assumed, or ask again in plain text.",
-        "timeout": "Nobody answered within 30 minutes. Continue with your best judgment and say what you assumed.",
+        "timeout": f"{outcome.reason or 'Nobody answered within 30 minutes.'} Continue with your best judgment and say what you assumed.",
     }
     return QuestionOutcome(outcome.status, reason=messages.get(outcome.status, _nobody_message(agent_id)))
 
 
 async def ask_person(*, surface: str, agent_id: str | None, raw_questions, tool: str) -> QuestionOutcome:
     """Shared question policy for native Claude and registry tools."""
+    surface = resolve_surface(surface)
     questions, refusal = _prepare_question(surface, agent_id, raw_questions, tool)
     if refusal:
         return refusal

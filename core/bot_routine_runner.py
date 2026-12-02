@@ -480,11 +480,13 @@ def _account() -> str:
 
 async def tick(now: Optional[float] = None) -> None:
     """One pass of the Bots lane. Never waits on a run."""
-    now = _now() if now is None else now
     account_id = _account()
     if account_id not in _started_up:  # once per account per process (Multi-Account group 5)
         _started_up.add(account_id)
         _startup_runs()
+    # Read the clock after the start-up pass: an answer it requeues is due "now", and a time read before it left that
+    # resume waiting a whole tick, or for ever in a test with no next tick (routine-flake, 2026-12-02).
+    now = _now() if now is None else now
     # A pass deciding 100 due routines at once held the loop for about 0.3 s: it gives way every TICK_SLICE.
     slice_started = time.perf_counter()
     for task in list(task_service.list_tasks()):

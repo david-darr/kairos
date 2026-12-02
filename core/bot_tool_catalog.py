@@ -55,12 +55,15 @@ READ_NATIVE = frozenset({"Read", "Glob", "Grep", "LS", "WebFetch", "WebSearch", 
 # multi-action tool that only look.
 NATIVE_APPS = {"google_drive": "google", "google_sheets": "google", "google_forms": "google",
                "google_calendar": "google", "send_email": "email", "list_email_accounts": "email",
-               "list_email": "email", "read_email": "email", "draft_email": "email", "organize_email": "email"}
+               "list_email": "email", "read_email": "email", "draft_email": "email", "organize_email": "email",
+               "read_email_attachment": "email"}
 APP_LABELS = {"google": "Google", "email": "Email"}
 # Tools that stay off for every bot until the person ticks them by name in Access, whatever the app's scope or a
 # saved "all tools" pick: a bot that could already send email does not quietly gain reading the inbox (Email Reader
-# build spec, decision 2, 2026-11-16).
-OPT_IN = frozenset({"list_email", "read_email", "draft_email", "organize_email"})
+# build spec, decision 2, 2026-11-16). The Google tools joined when runs and bots got them (2026-12-02): a bot whose
+# Google app said "all tools" while they were admin-only does not quietly gain Drive, Sheets, Forms or Calendar.
+GOOGLE_TOOLS = frozenset({"google_drive", "google_sheets", "google_forms", "google_calendar"})
+OPT_IN = frozenset({"list_email", "read_email", "draft_email", "organize_email", "read_email_attachment"}) | GOOGLE_TOOLS
 from services import bot_highlevel, bot_x_research
 NATIVE_APPS.update({name: "highlevel" for name in bot_highlevel.TOOLS})
 NATIVE_APPS.update({name: "x" for name in bot_x_research.TOOLS})

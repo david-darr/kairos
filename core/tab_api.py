@@ -147,6 +147,8 @@ def send_email(user, account_id, to, subject, body, in_reply_to=None):
     address = parseaddr(to)[1]
     if "@" not in address or address != to.strip():
         raise ValueError("Enter one recipient address")
+    from core import safety_controls
+    safety_controls.check_recipients([address], user=user)   # the blocked-recipient list (Chris item 41)
     if not body.strip() or len(body) > 50_000:
         raise ValueError("The message must be 1 to 50,000 characters")
     email_service.send_message(account_id, address, subject[:300], body, in_reply_to=in_reply_to or None)

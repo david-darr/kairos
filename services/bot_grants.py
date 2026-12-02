@@ -264,7 +264,9 @@ def _evaluate(scope: Scope, record: dict, ident: dict, args, rev: int) -> Verdic
         if level == "read" and effect != catalog.READ:
             why = "it is not known to be read-only" if effect == catalog.UNKNOWN else "this app is read-only for this bot"
             return _refuse("read_only", f"{name} is blocked because {why}.", rev, app, effect)
-    if kind == "native" and name in catalog.OPT_IN:
+    # The Google tools are opt-in only where they are newly unlocked (2026-12-02): unattended runs and non-admin chats.
+    # In an admin's chat a bot keeps exactly what it had before ("all tools" still covers them); nothing is migrated.
+    if kind == "native" and name in catalog.OPT_IN and (name not in catalog.GOOGLE_TOOLS or not scope.is_admin):
         picked = (record.get("connector_tools") or {}).get(app) if mode_explicit else None
         tools = (picked or {}).get("tools")
         if not (isinstance(tools, list) and name in tools):
@@ -280,7 +282,7 @@ def _evaluate(scope: Scope, record: dict, ident: dict, args, rev: int) -> Verdic
         if accounts and kind == "native":
             chosen = args.get("account") or args.get("from_account")
             if name in catalog.OPT_IN and isinstance(chosen, str):
-                chosen = _mailbox_id(chosen) or chosen
+                chosen = (_google_account_id(chosen) if app == "google" else _mailbox_id(chosen)) or chosen
             if not isinstance(chosen, str) or chosen not in accounts:
                 return _refuse("account", "name one of the accounts this bot may use.", rev, app, effect)
     return Verdict(True, "", "ok", rev, app, effect)
@@ -292,6 +294,17 @@ def _mailbox_id(address: str):
         from services.email_service import email_service
         wanted = address.strip().lower()
         return next((a["id"] for a in email_service.list_accounts() if (a.get("email") or "").lower() == wanted), None)
+    except Exception:  # noqa: BLE001 - no match fails closed
+        return None
+
+
+def _google_account_id(address: str):
+    """The Google account id for an address, for a bot's account pick (the Google tools name accounts by address)."""
+    try:
+        from core import google_workspace
+        wanted = address.strip().lower()
+        return next((ident for ident, item in (google_workspace._state().get("accounts") or {}).items()
+                     if (item.get("email") or "").lower() == wanted), None)
     except Exception:  # noqa: BLE001 - no match fails closed
         return None
 

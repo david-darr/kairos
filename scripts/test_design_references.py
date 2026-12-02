@@ -21,7 +21,6 @@ import io
 import os
 import random
 import re
-import shutil
 import sys
 import unittest
 import uuid
@@ -31,8 +30,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-environment = Path(__file__).resolve().parents[1] / (".refs-test-" + uuid.uuid4().hex[:12])
-environment.mkdir()
+from scripts.test_data_support import TestDataDirectory, held_by_this_process, remove_tree  # noqa: E402
+# System temp, not the checkout: a teardown that failed used to leave .refs-test-* folders in the repo.
+_DATA = TestDataDirectory("kairos-refs-")
+environment = Path(_DATA.name)
 os.environ["JARVIS_DATA_DIR"] = str(environment)
 
 from fastapi import FastAPI  # noqa: E402
@@ -290,7 +291,12 @@ class ChatToolTests(unittest.TestCase):
 def tearDownModule():
     from core import session_manager_store
     session_manager_store.close()
-    shutil.rmtree(environment)
+    # Under load, Windows' scanner held one of the 150 new images for a moment (WinError 32 on files\r8.png; no
+    # process of ours had it open). A file this test or the app left open is a leak and fails here; another
+    # process's brief hold is waited out.
+    leaked = held_by_this_process(environment)
+    assert not leaked, f"still open in this process: {leaked}"
+    remove_tree(environment)
 
 
 if __name__ == "__main__":

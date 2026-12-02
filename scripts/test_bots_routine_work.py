@@ -879,6 +879,22 @@ class StaleStop(StuckResume):
         self.assertFalse(any("you stopped the run" in n for n in self.notes(thread)))
 
 
+class StartupClock(RoutineCase):
+    async def test_the_first_pass_after_a_restart_starts_the_answer_it_requeues_with_a_clock_that_moved(self):
+        # The flake (2026-12-02): the pass read the time before the start-up sweep requeued the answer "now", so the
+        # requeue was due a hair later than the pass's time and waited a whole tick. A coarse clock hid it most runs.
+        task, item = await ResumeRaces.ask(self, "Fine clock")
+        with patch.object(runner, "_spawn", lambda t, s: None):
+            agent_service.answer_item(item["id"], "reply", "Blue.")
+        runner._started_up.clear()
+        clock = iter(range(10 ** 6))
+        FakeBrain.script = [step("Used blue.", "completed")]
+        with patch.object(runner, "_now", lambda: time.time() + next(clock) * 1e-3):
+            await self.tick(task_id=task["id"])
+        self.assertEqual(FakeBrain.started, 2, "the requeued answer ran in the same pass")
+        self.assertIn("Blue.", FakeBrain.prompts[-1])
+
+
 class StartSlotWindow(RoutineCase):
     async def test_a_run_that_takes_the_lock_while_a_resume_waits_for_a_slot_leaves_the_slot_free(self):
         FakeBrain.script = [step("Looked.\nNeeds input: which?", "needs-input")]

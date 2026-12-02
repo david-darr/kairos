@@ -49,7 +49,8 @@ def _app_page_script_hashes() -> str:
     from core import three_vendor
     from core.constants import STATIC_DIR
     try:
-        page = open(f"{STATIC_DIR}/index.html", encoding="utf-8").read()
+        with open(f"{STATIC_DIR}/index.html", encoding="utf-8") as handle:
+            page = handle.read()
     except OSError:
         return ""
     return " " + three_vendor.csp_hash() if three_vendor.IMPORT_MAP_TAG in page else ""

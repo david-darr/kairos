@@ -67,6 +67,8 @@ def validate(args: dict, user: str) -> dict:
         raise ValueError("Enter at least one recipient")
     if len(to) + len(cc) > MAX_RECIPIENTS:
         raise ValueError(f"Send to at most {MAX_RECIPIENTS} addresses at once")
+    from core import safety_controls
+    safety_controls.check_recipients(to + cc, user=user)   # the blocked-recipient list, for every model (Chris item 41)
     reply = args.get("in_reply_to") or None
     for value in (subject, reply or ""):
         if not isinstance(value, str) or _HEADER_UNSAFE.search(value):
@@ -84,6 +86,12 @@ def validate(args: dict, user: str) -> dict:
 
 
 async def send(message: dict, user: str) -> dict:
+    # Checked again right before sending: the list or the kill switch may have changed while the approval waited.
+    from core import safety_controls
+    safety_controls.check_recipients(message["to"] + message["cc"], user=user)
+    held = safety_controls.halted(user)
+    if held:
+        raise ValueError(held)
     # The switch may have been turned off while the approval waited (2026-11-16): checked again right before sending.
     current = next((a for a in accounts(user) if a["id"] == message["account_id"] and a["via"] == message["via"]), None)
     if current is None:   # removed, or no longer this user's, while the approval waited
@@ -93,7 +101,8 @@ async def send(message: dict, user: str) -> dict:
         raise ValueError(f"Sending is turned off for {message['from']}")
     if message["via"] == "Google":
         return await google.send_gmail(message["account_id"], message["to"], message["subject"], message["body"],
-                                       cc=message["cc"], in_reply_to=message["in_reply_to"], user=user)
+                                       cc=message["cc"], in_reply_to=message["in_reply_to"], user=user,
+                                       attachments=message.get("attachments"))
     # Approval may have waited while the account was removed or changed.
     if not any(a["id"] == message["account_id"] and a["via"] == "Email tab"
                and a["email"] == message["from"] for a in accounts(user)):
@@ -118,5 +127,6 @@ async def send(message: dict, user: str) -> dict:
             raise ValueError(f"Not sent: {problem}")
     await asyncio.to_thread(email_service.send_message, message["account_id"], ", ".join(message["to"]),
                             message["subject"], message["body"], in_reply_to=message["in_reply_to"],
-                            cc=", ".join(message["cc"]) or None, before_send=before_send)
+                            cc=", ".join(message["cc"]) or None, before_send=before_send,
+                            attachments=message.get("attachments"))
     return {"from": message["from"]}
