@@ -140,8 +140,12 @@ def parse_claude_list(text: str) -> list[dict]:
     return rows[:100]
 
 
-def claude_connectors(runner=None) -> dict:
-    """Run `claude mcp list` with this account's own Claude sign-in and return its rows. Never raises."""
+def claude_connectors(runner=None, homes: Optional[dict] = None) -> dict:
+    """Run `claude mcp list` with this account's own Claude sign-in and return its rows. Never raises.
+
+    `homes` picks another of the account's Claude sign-ins: the CLI-home overrides (CLAUDE_CONFIG_DIR) of that sign-in,
+    as feat/model-accounts' homes_for_sign_in(id) returns them; None is the account's first sign-in, as before.
+    Trusted caller state only, never a path from a request."""
     import subprocess
     from core import claude_cli, cli_env
     exe = claude_cli.preferred_cli_path()
@@ -151,11 +155,13 @@ def claude_connectors(runner=None) -> dict:
         exe = bundled if os.path.exists(bundled) else None
     if not exe and runner is None:
         return {"available": False, "connectors": [], "error": "Claude Code is not installed here."}
-    run = runner or (lambda: subprocess.run([exe, "mcp", "list"], capture_output=True, text=True, encoding="utf-8",
-                                            errors="replace", timeout=CLAUDE_LIST_SECONDS, env=cli_env.env_for(),
-                                            stdin=subprocess.DEVNULL, cwd=os.path.expanduser("~")))
+    env = cli_env.env_for()
+    env.update(homes or {})
+    run = runner or (lambda env: subprocess.run([exe, "mcp", "list"], capture_output=True, text=True, encoding="utf-8",
+                                                errors="replace", timeout=CLAUDE_LIST_SECONDS, env=env,
+                                                stdin=subprocess.DEVNULL, cwd=os.path.expanduser("~")))
     try:
-        done = run()
+        done = run(env)
     except subprocess.TimeoutExpired:
         return {"available": True, "connectors": [], "error": f"Claude Code did not list its connectors within {CLAUDE_LIST_SECONDS} seconds."}
     except OSError as error:

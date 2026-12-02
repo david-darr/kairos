@@ -398,12 +398,18 @@ class ClaudeOwnConnectors(unittest.TestCase):
 
     def test_a_failed_or_slow_listing_says_so(self):
         import subprocess
-        ok = connector_page.claude_connectors(runner=lambda: SimpleNamespace(stdout=self.LISTING, returncode=0))
+        seen = []
+        ok = connector_page.claude_connectors(runner=lambda env: seen.append(env.get("CLAUDE_CONFIG_DIR")) or SimpleNamespace(stdout=self.LISTING, returncode=0))
         self.assertEqual((ok["available"], ok["error"], len(ok["connectors"])), (True, "", 4))
-        bad = connector_page.claude_connectors(runner=lambda: SimpleNamespace(stdout="", returncode=1))
+        # Another of the account's Claude sign-ins is listed with its own CLI home (feat/model-accounts).
+        connector_page.claude_connectors(runner=lambda env: seen.append(env.get("CLAUDE_CONFIG_DIR")) or SimpleNamespace(stdout="", returncode=0),
+                                         homes={"CLAUDE_CONFIG_DIR": "/accounts/a/cli/claude-work"})
+        self.assertEqual(seen[1], "/accounts/a/cli/claude-work")
+        self.assertNotEqual(seen[0], seen[1], "the default stays the first sign-in")
+        bad = connector_page.claude_connectors(runner=lambda env: SimpleNamespace(stdout="", returncode=1))
         self.assertIn("could not list", bad["error"])
 
-        def slow():
+        def slow(env):
             raise subprocess.TimeoutExpired("claude", 90)
         self.assertIn("did not list", connector_page.claude_connectors(runner=slow)["error"])
 
