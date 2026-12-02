@@ -46,19 +46,30 @@ and the model still has its earlier tool results. They used to exist only
 in this module's local copy of the history and were dropped after every
 turn. Appended as they happen, not at the end, so a stopped turn still
 records the tools that actually ran.
+
+Streamed tool rounds, 2026-12-02 (David: live Makes drafts for API and local
+models): a caller can pass `tool_stream`, a per-model state dict, and the
+tool rounds are then streamed requests whose tool calls' argument pieces go
+out as runs.tool_input events while the model writes them. The round's reply
+is rebuilt to exactly what the plain request returns, and a server that
+cannot stream a tool round gets the plain request instead, once; the state
+dict remembers it. See core/providers/tool_stream.py.
 """
 import asyncio
 import base64
 import contextlib
 import json
+import logging
 import re
 from typing import Awaitable, AsyncIterator, Callable, Optional
 from urllib.parse import urlparse
 
 import httpx
 
-from core import ollama_client, runs, tool_registry
-from core.providers import native_api
+from core import make_drafts, ollama_client, runs, tool_registry
+from core.providers import native_api, tool_stream as streamed_rounds
+
+logger = logging.getLogger(__name__)
 
 TIMEOUT_SECONDS = 120
 MAX_TOOL_ROUNDS = 4  # bounded so a model that keeps calling tools can't loop forever
@@ -341,6 +352,25 @@ async def _post_chat(client: httpx.AsyncClient, base_url: str, api_key: Optional
     return resp.json()
 
 
+def _streams_tools(base_url: str, num_ctx: Optional[int]) -> bool:
+    """Can this endpoint's tool rounds be streamed? All but a capped Ollama endpoint, which goes through Ollama's own
+    /api/chat (see _post_chat) and hands a tool call over whole anyway."""
+    return bool(native_api.mode(base_url)) or not (num_ctx and ollama_client.is_ollama_url(base_url))
+
+
+def _stream_round(client: httpx.AsyncClient, base_url: str, api_key: Optional[str], body: dict, out: dict,
+                  round_num: int) -> AsyncIterator[tuple]:
+    """The streamed form of _post_chat for a tool round: yields (call id, tool name, argument piece) and puts what
+    _post_chat would have returned in out["data"]. The same transport choice and the same num_ctx handling."""
+    num_ctx = body.pop("num_ctx", None)
+    if native_api.mode(base_url):
+        return native_api.stream(client, base_url, body["model"], api_key, body["messages"], body.get("tools"), out,
+                                 max_tokens=body.get('max_tokens'))
+    if num_ctx:
+        body["num_ctx"] = num_ctx
+    return streamed_rounds.compat_stream(client, f"{base_url}/chat/completions", _headers(api_key), body, out, round_num)
+
+
 async def run_turn(base_url: str, model: str, api_key: Optional[str], messages: list[dict],
                     tools: Optional[list[dict]] = None, tool_executor: Optional[Callable[[str, dict], Awaitable[str]]] = None,
                     on_usage: Optional[Callable[[dict], None]] = None, num_ctx: Optional[int] = None,
@@ -436,19 +466,23 @@ async def turn_events(base_url: str, model: str, api_key: Optional[str], message
                       tools: Optional[list[dict]] = None, tool_executor: Optional[Callable[[str, dict], Awaitable[str]]] = None,
                       on_usage: Optional[Callable[[dict], None]] = None, num_ctx: Optional[int] = None,
                       rounds: Optional[list[dict]] = None, stream: bool = True,
-                      _tally: Optional[dict] = None, supports_images: bool = False) -> AsyncIterator[runs.RunEvent]:
+                      _tally: Optional[dict] = None, supports_images: bool = False,
+                      tool_stream: Optional[dict] = None) -> AsyncIterator[runs.RunEvent]:
     """One turn as typed events (core/runs.py): text, each tool call started
     and finished, one usage event per provider call that reported usage
     (2026-10-05: a turn used to keep only its last call's, so tool turns
-    under-counted), then RESULT. Tool-calling rounds (if any) are resolved
-    non-streamed first — a tool call has no incremental text of its own to
-    stream — then only the final round streams token-by-token, same
-    real-time feel as before for the common no-tool-call case.
+    under-counted), then RESULT. With tools, every round is one whole reply
+    whose text shows only once the round called no tool; with tool_stream,
+    those rounds are streamed requests and a drafted call's argument pieces
+    (runs.tool_input) go out on the way. Without tools, the reply streams
+    token-by-token.
 
     on_usage, rounds: see run_turn's docstring.
     stream: False for a caller that wants the whole reply (run_turn, a task,
     a channel message): a turn without tools, and the fallback when a server
     rejects them, is then one plain request rather than a token stream.
+    tool_stream: see the module docstring. None (the default): tool rounds
+    are plain requests, as they always were.
     num_ctx: see module docstring. The streamed plain branch below is SSE-
     based and can't go through _post_chat()/chat_capped() — for a detected
     capped-Ollama endpoint, or a native API, it instead makes one
@@ -521,8 +555,34 @@ async def turn_events(base_url: str, model: str, api_key: Optional[str], message
             body = {"model": model, "messages": _request_messages(base_url, model, working_messages), "tools": tools}
             if num_ctx:
                 body["num_ctx"] = num_ctx
+            data = None
+            if tool_stream is not None and tool_stream.get("ok", True) and _streams_tools(base_url, num_ctx):
+                # Streamed: the pieces of a call core/make_drafts.py drafts go out as the model writes them.
+                out: dict = {}
+                opened: dict[str, str] = {}
+                try:
+                    async with contextlib.aclosing(_stream_round(client, base_url, api_key, dict(body), out,
+                                                                 round_num)) as pieces:
+                        async for call_id, name, piece in pieces:
+                            if call_id not in opened:
+                                if not make_drafts.wanted(name):
+                                    continue
+                                opened[call_id] = name
+                            yield runs.tool_input(call_id, name, piece)
+                    data = out["data"]
+                except Exception as exc:
+                    if not streamed_rounds.falls_back(exc):
+                        raise
+                    # This server cannot stream a tool round: today's plain request instead, and no more streams
+                    # for this model in this session.
+                    tool_stream["ok"] = False
+                    logger.info("Tool round not streamed for %s (%s); asking again without streaming", model,
+                                type(exc).__name__)
+                    for call_id, name in opened.items():
+                        yield runs.tool_input_dropped(call_id, name)
             try:
-                data = await _post_chat(client, base_url, api_key, body)
+                if data is None:
+                    data = await _post_chat(client, base_url, api_key, body)
             except httpx.HTTPStatusError as e:
                 if e.response.status_code in (400, 422):
                     # This endpoint doesn't understand `tools` at all — retry
