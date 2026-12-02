@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "fa94df2b488af9c8f63f43f420c02a4cb6098947192cbd2c284adf2ef3291209",
+  "app.js": "91fb5eceae871739086c88347c69c1be82dfab96ea2e6a6801a0e1c626533b8e",
   "fixtures.js": "3b996ca6e50e8bdf536b082f9e4611cdb9e506cc4f2cfb0b7e437be2822b2607",
   "index.html": "8d885210a511178325dfd20a96f501bac9398ac709965d5e512bca93a136c8a7",
   "shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
@@ -1535,6 +1535,7 @@
   "static/js/libraryShare.js": "8bfcf990b1df57bd50acfe90d0ff693bcf820f291ac7f05ef3ff1c2e4f556072",
   "static/js/makesBridge.js": "2fc00423b70463efc8a211a4052b3b4d05fb70c7432c8dcfb3c4080b9addaeaf",
   "static/js/makesDraft.js": "2f4f0b85df1f856ff98a095a8b2549ab232cc35faea47050f2b3a407a35b89b0",
+  "static/js/makesExportStorage.js": "0f495b73623148cc2a22b89ff8de885d5b8d366f78ff35d1cb78f100f3e6d3cf",
   "static/js/makesGallery.js": "f40aed72571b2aff7ef33c6efb252c2e79415c54d91f6b36a7f8ddd17e35f959",
   "static/js/makesPane.js": "91fa3eb0bec0d79be6c1d2a7caf2bd802bb4ced959b3d061ace51e6f01c49150",
   "static/js/makesViewer.js": "e5b43707fafd56fb31b2ffc49787cfb74f9c75b18d6eab93fba0c9b290b8465b",
