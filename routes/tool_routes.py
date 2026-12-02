@@ -166,7 +166,8 @@ async def call_tool(name: str, request: Request, body: dict = Body(default={})) 
         if result.images and folder:
             folder.mkdir(parents=True, exist_ok=True)
             for image in result.images:
-                path = folder / f"{uuid.uuid4().hex}.png"
+                suffix = "jpg" if image.startswith(b"\xff\xd8") else "png"
+                path = folder / f"{uuid.uuid4().hex}.{suffix}"
                 path.write_bytes(image)
                 text += f"\nScreenshot saved: {path.resolve()}. Look at it with view_image."
         return {"result": text}

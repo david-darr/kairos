@@ -132,7 +132,7 @@ LEGACY_INDEX_FILE = os.path.join(DATA_DIR, "sessions_index.json")
 LEGACY_CHANNEL_FILE = os.path.join(DATA_DIR, "channel_sessions.json")
 LEGACY_BACKUP_DIR = os.path.join(DATA_DIR, "sessions.pre-sqlite-backup")
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 # Columns schema v8 added to `runs`, for upgrading an older database.
 RUN_V8_COLUMNS = (("input_tokens", "INTEGER"), ("output_tokens", "INTEGER"), ("cache_write_tokens", "INTEGER"),
                   ("first_output_at", "REAL"), ("last_output_at", "REAL"))
@@ -276,11 +276,21 @@ CREATE TABLE IF NOT EXISTS runs (
     cost_status        TEXT,
     cost_source        TEXT,
     priced_as_of       TEXT,
-    compaction         TEXT
+    compaction         TEXT,
+    usage_status       TEXT,
+    fresh_input_tokens INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_runs_session ON runs (session_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_runs_started ON runs (started_at);
+
+CREATE TABLE IF NOT EXISTS verified_usage_history (
+    endpoint_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    fresh_tokens INTEGER NOT NULL,
+    cache_read_tokens INTEGER NOT NULL,
+    PRIMARY KEY (endpoint_id, day)
+);
 
 -- The channel outbox (schema v5, core/outbox.py). `key` says what a message
 -- is (which run, which channel), so the same message queued twice is one row.
@@ -468,6 +478,16 @@ def _upgrade_schema(conn: sqlite3.Connection) -> None:
             for name, kind in RUN_V10_COLUMNS:
                 if name not in columns:
                     conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {kind}")
+
+    if version < 11:
+        from core.usage_upgrade import upgrade
+        with _atomic(conn):
+            columns = {r["name"] for r in conn.execute("PRAGMA table_info(runs)")}
+            if "usage_status" not in columns:
+                conn.execute("ALTER TABLE runs ADD COLUMN usage_status TEXT")
+            if "fresh_input_tokens" not in columns:
+                conn.execute("ALTER TABLE runs ADD COLUMN fresh_input_tokens INTEGER")
+            upgrade(conn)
 
     with _atomic(conn):
         conn.execute(
@@ -1100,7 +1120,7 @@ def delete_all_sessions() -> None:
 _RUN_COLUMNS = ("id", "parent_id", "surface", "session_id", "agent_id", "task_id", "endpoint_id", "model",
                 "started_at", "ended_at", "outcome", "stop_confirmed", "tool_calls", "total_tokens",
                 "cache_read_tokens", "usage_complete", "detail", "input_tokens", "output_tokens",
-                "cache_write_tokens", "first_output_at", "last_output_at", *(name for name, _ in RUN_V10_COLUMNS))
+                "cache_write_tokens", "first_output_at", "last_output_at", "usage_status", "fresh_input_tokens", *(name for name, _ in RUN_V10_COLUMNS))
 
 
 def record_run(run: dict, timeline: Optional[list] = None) -> None:
@@ -1124,6 +1144,11 @@ def record_run(run: dict, timeline: Optional[list] = None) -> None:
                 marks = ", ".join("?" for _ in old)
                 conn.execute(f"DELETE FROM run_events WHERE run_id IN ({marks})", old)
                 conn.execute(f"DELETE FROM runs WHERE id IN ({marks})", old)
+
+
+def backfilled_usage() -> list[dict]:
+    with _LOCK:
+        return [dict(row) for row in _connect().execute("SELECT * FROM verified_usage_history")]
 
 
 def run_events(run_id: str) -> list[dict]:

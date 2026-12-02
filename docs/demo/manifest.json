@@ -1,7 +1,7 @@
 {
  "built": {
-  "app.js": "92af8d064225620f6c7d23ce9aba61e8f2e44288c32da34b8bbe79255c61069c",
-  "fixtures.js": "df5454a6c628e65fcf3bb5c45a6b33fdecd27ff7d7016ac5777c1b94c863e773",
+  "app.js": "52ecb9ad5b94203c3e6f6d786e3168eec783653575efcf86cea189f36b3dfb0d",
+  "fixtures.js": "9c7f44ba5e7dd9e0eba1124658e0bdf846c9780fd9f344677a12d2db3612900d",
   "index.html": "8d885210a511178325dfd20a96f501bac9398ac709965d5e512bca93a136c8a7",
   "shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
   "static/css/account-switcher.css": "2c49551975602d8eeadefea2e1fbf4c649964326ddbb93a9819eafb5c7536926",
@@ -1146,7 +1146,7 @@
   "tabs/studio/view.css": "8a0ccf87630e1d16eacdaa7dc9cc2d0ebcaae0aaabf9751b01a254a3de955c68"
  },
  "sources": {
-  "demo/fixtures.js": "df5454a6c628e65fcf3bb5c45a6b33fdecd27ff7d7016ac5777c1b94c863e773",
+  "demo/fixtures.js": "9c7f44ba5e7dd9e0eba1124658e0bdf846c9780fd9f344677a12d2db3612900d",
   "demo/shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
   "scripts/build_site_demo.py": "69fea13943a91f66bd093563849db98a8e3617381e80d7da2847f8f9c6802ed3",
   "static/css/account-switcher.css": "2c49551975602d8eeadefea2e1fbf4c649964326ddbb93a9819eafb5c7536926",
@@ -1642,7 +1642,7 @@
   "static/js/taskActivity.js": "729ee06df10c02d967b311f6efad3fee7a9f58e9eed70a816484e35c29a52681",
   "static/js/turnEndpoint.js": "bda0823d8196632b1db02cac31be9427b9538a7cbaaf755e302721308879e6e6",
   "static/js/usage-overlay.js": "6a134ef6210778afb3c3a6c641a0676fe19a11840660edb4e4dc4fcf0c9cba2b",
-  "static/js/usageMeter.js": "f526d02460e4463f9236461e08ca61590537c2673517547aca9cacd078d78d84",
+  "static/js/usageMeter.js": "fa089bddc6993f23da5007729765a12b4aa04d3134bd3067bafff8dd12450ffc",
   "static/js/vaultEditor.js": "9e1f3794db0e8e412cbe6e8ff21ddcda80fce20e58b9fd9e9875e68f8febf463",
   "static/js/vaultExplorer.js": "94cf12cf65a1eb9b7eec58897a5d360817e3ef76c4fcd0851fd1457a7cc5aae1",
   "static/js/vaultGraph.js": "4a9e913285296b69bef61066b063a212449347aa301224124ab673436db87d0d",
@@ -1864,7 +1864,7 @@
   "static/js/views/botsTeamMap.js": "4568709d075e7c98c448c0f459fc341bbc5baacbfbc19376fbd96854c38910c7",
   "static/js/views/browse.js": "1bc84368aceb740ca6c1ff4864fa3d52fa85c63c0f8a4e92b210a00cc0812c7d",
   "static/js/views/calendar.js": "8d720b2c348044369d513b96192f19442b87210ccc37cf9ebb3d6038b5d86050",
-  "static/js/views/chat.js": "17148e94ee9918f8c43a2261b3ee351884bda972bd6900c8a2706e59129adbf3",
+  "static/js/views/chat.js": "9d29851e2e437be78108ca9db15692eac8ecb1f686a804c8346a62868a863b45",
   "static/js/views/cookbook.js": "193fb4e480ab427a131af4844daa2df3d778350dd9abaf5599f54bde2a0736a9",
   "static/js/views/design.js": "1979ff3dff6c49a14684b1e1d0955dcea2da1d24d2933e14e3759294d7048156",
   "static/js/views/email.js": "9345136a858791524518113c58ce4d1591b40c2f30c737f94496281cc85a29ef",
@@ -1876,7 +1876,7 @@
   "static/js/views/mobileLaunch.js": "a5872b9d87e27c219b140095c39655e1b3622c3a03cd1c945ffc7c57c85c5c16",
   "static/js/views/notes.js": "6691d323ca3aa03b0d8422ab4b368cc70076dc57b217e53f420283361d2642be",
   "static/js/views/phonePanel.js": "459a4fd3a6ce2e0a4094f3a018f3e6e469b1497009bc83520b73e3ccefcfb143",
-  "static/js/views/settings.js": "65d95789cc3987e3e2789ed4a321f86dfcd26e7e8fa6d0fd88f4ffd7f3c84b58",
+  "static/js/views/settings.js": "f4fc7535e260b5c85fb3786974b7d8ce55ff738f2d5fa62bd4e5718c221bf926",
   "static/js/views/settingsChannels.js": "118b4f29eed4668ebe0ba1f0e05d039cbc5fb43427d4de9b9ce229e3d5ca8a02",
   "static/js/views/settingsHooks.js": "aff3d447199c55e266cbc4f20dbe734c6cf526d9dc3bd750ef5e60da645293a8",
   "static/js/views/settingsNotifications.js": "18df61204a29010921e1f528c18af53b669f3b0fb102cfb6aecfb1415806d1a4",

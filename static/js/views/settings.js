@@ -1044,13 +1044,31 @@ async function renderAddedModelsPanel(body, status, page) {
 
   const kinds = [["claude_cli", "Claude Code CLI"], ["codex_cli", "Codex CLI"], ["antigravity_cli", "Antigravity"], ["local", "Local"], ["api", "API"]];
   const settings = await api("/api/settings").catch(() => ({}));
-  // Roadmap phase 3 (2026-10-05): local and API models have small windows
-  // and never compact themselves (services/chat_service.py).
+  const compactTokens = el("input", { type: "number", min: "100000", max: "1000000", step: "1",
+    value: settings.auto_compact_tokens ?? "", placeholder: "Automatic", "aria-label": "Compaction token limit" });
+  const saveCompactTokens = el("button", { type: "button", class: "btn btn-secondary", text: "Save", onclick: async () => {
+    if (!compactTokens.reportValidity()) return;
+    saveCompactTokens.disabled = true;
+    try {
+      const saved = await api("/api/settings/auto-compact", { method: "POST",
+        body: JSON.stringify({ tokens: compactTokens.value === "" ? null : compactTokens.valueAsNumber }) });
+      compactTokens.value = saved.auto_compact_tokens ?? "";
+      toast("Compaction limit saved", "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      saveCompactTokens.disabled = false;
+    }
+  } });
   const longChats = group({ title: "Long chats", cls: "long-chats" }, [row({
     title: "Compact local and API chats automatically",
-    description: "When a chat fills 85% of the model's context window, Kairos summarises its earlier part in the background, so your next message does not wait. Only what is sent to the model shrinks: the whole conversation stays in the chat, the last messages stay word for word, and nothing is deleted. Chat details shows when it happened. Claude Code and Codex manage their own.",
+    description: "Kairos prepares a shorter context in the background. Smaller windows use the 85% trigger. The full conversation stays visible.",
     control: toggle({ checked: settings.auto_compact !== false, label: "Compact local and API chats automatically",
       onChange: (on) => api("/api/settings/auto-compact", { method: "POST", body: JSON.stringify({ enabled: on }) }) }),
+  }), row({
+    title: "Compaction token limit",
+    description: "Leave blank for the model default. Claude Code treats the value as a window and reserves room for its reply. Smaller model windows can trigger sooner.",
+    control: el("div", { class: "set-row-actions" }, [compactTokens, saveCompactTokens]),
   })]);
   // Helpers (roadmap phase 5, 2026-10-06; core/helpers.py): the model the
   // delegate tool's read-only helpers run on. Never Claude or Codex, whose own

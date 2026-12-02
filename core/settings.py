@@ -43,6 +43,7 @@ DEFAULTS: dict[str, Any] = {
     # Compact a local/API chat near a full context window before its next
     # message (roadmap phase 3, 2026-10-05; services/chat_service.py).
     "auto_compact": True,
+    "auto_compact_tokens": None,
     # A local/API chat on any window gets the core tools and finds the rest
     # through the tool search (2026-10-28): the whole list resent every turn
     # was about 11,000 tokens. Off restores the full list on a large window.
@@ -147,7 +148,7 @@ def update_settings(**fields) -> dict:
 # The first admin keeps them in the install's settings.json, as before. Everything else is "This Kairos".
 ACCOUNT_KEYS = {"vault_dir", "auto_enabled_builtins", "seeded_skills", "seeded_skill_hashes",
                 "vault_pins", "vault_daily_folder", "vault_daily_template", "forge_root", "design_default_look",
-                "onboarding_complete", "auto_compact", "helper_endpoint_id", "computer_steps_days",
+                "onboarding_complete", "auto_compact", "auto_compact_tokens", "helper_endpoint_id", "computer_steps_days",
                 "ring_preference"}
 
 

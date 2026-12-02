@@ -71,7 +71,11 @@ async def call_tool(name, args, spec, integration_ids, ctx, *, rea_client=None, 
             else:
                 result = await mcp_client.call_tool(config, spec["name"], args)
         ctx.turn_taint.mark(f"MCP result: {name}")
-        return result
+        from core import context_results
+        from core.untrusted import wrap_untrusted
+        if isinstance(result, str) and not result.startswith(("Not run:", "Tool error:")):
+            result = wrap_untrusted(f"MCP result: {name}", result)
+        return context_results.bounded(result, ctx, name=name)
     except Exception as e:
         result = f"Tool error: {e}"
         return result

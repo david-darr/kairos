@@ -80,19 +80,16 @@ _CLAUDE_EFFORT_DESCRIPTIONS = {
     "max": "Maximum reasoning depth",
 }
 
-# Curated, and labelled as such everywhere it surfaces. Context windows are
-# the documented standard sizes; the SDK's 1M-token context is a separate
-# opt-in beta (ClaudeAgentOptions.betas) this app does not enable, so the
-# standard figure is the honest one to show.
+# Curated model IDs with published native windows. Claude Code uses a separate compaction window.
 _CLAUDE_MODELS = (
     {"id": "claude-opus-5-5", "display_name": "Opus 5.5", "alias": "opus",
-     "description": "Most capable Claude model for complex work.", "context_window": 200_000},
+     "description": "Most capable Claude model for complex work.", "context_window": 1_000_000},
     {"id": "claude-sonnet-5-5", "display_name": "Sonnet 5.5", "alias": "sonnet",
-     "description": "Balanced capability and speed.", "context_window": 200_000},
+     "description": "Balanced capability and speed.", "context_window": 1_000_000},
     {"id": "claude-fable-5-1", "display_name": "Fable 5.1", "alias": "fable",
-     "description": "Latest Fable generation.", "context_window": 200_000},
+     "description": "Latest Fable generation.", "context_window": 1_000_000},
     {"id": "claude-haiku-5-5", "display_name": "Haiku 5.5", "alias": None,
-     "description": "Fastest, lightest Claude model.", "context_window": 200_000},
+     "description": "Fastest, lightest Claude model.", "context_window": 1_000_000},
 )
 
 
@@ -196,7 +193,8 @@ def _load_codex_models() -> list[dict]:
             "description": m.get("description") or "",
             "default_effort": m.get("default_reasoning_level"),
             "supported_efforts": efforts,
-            "context_window": m.get("context_window"),
+            "context_window": m.get("context_window") or m.get("max_context_window"),
+            "auto_compact_token_limit": m.get("auto_compact_token_limit"),
             "effective_context_percent": m.get("effective_context_window_percent"),
             "source": "cli_cache",
             "estimated": False,
@@ -284,6 +282,25 @@ def validate_effort(kind: str, model_id: str | None, effort: str | None) -> bool
     if kind not in CATALOG_KINDS:
         return False
     return effort in supported_efforts(kind, model_id)
+
+
+def api_context_capacity(base_url, model):
+    from core.providers.native_api import mode
+
+    provider = mode(base_url or "")
+    if provider == "anthropic":
+        entry = get_model("claude_cli", model)
+        window = entry["context_window"] if entry else None
+        source = "anthropic_model_specs"
+    elif provider == "openai":
+        window = 1_050_000 if model in {
+            "gpt-6-astra", "gpt-6.1-astra", "gpt-6.2-astra",
+            "gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
+        } else None
+        source = "openai_model_specs"
+    else:
+        return None
+    return {"window": window, "effective": window, "estimated": False, "source": source} if window else None
 
 
 def context_capacity(kind: str, model_id: str | None) -> dict | None:

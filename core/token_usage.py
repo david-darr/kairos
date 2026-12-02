@@ -85,11 +85,14 @@ def build_context_state(usage: dict | None, capacity: dict | None, model_id: str
     and a known capacity exist; a known token count with an unknown capacity
     still returns the count, with percent None, so the UI can show "12,400
     tokens" instead of either a guess or a blank."""
+    if usage and usage.get("input_summed"):
+        return None
     used = extract_context_tokens(usage)
     if used is None:
         return None
     state = {
         "used_tokens": used,
+        "measurement": "request",
         "model": model_id,
         "capacity_tokens": None,
         "percent": None,
@@ -105,14 +108,9 @@ def build_context_state(usage: dict | None, capacity: dict | None, model_id: str
     if capacity and capacity.get("effective"):
         effective = int(capacity["effective"])
         state["capacity_tokens"] = effective
-        state["percent"] = round(min(used / effective, 1.0) * 100, 1)
+        state["percent"] = round(used / effective * 100, 1)
         state["estimated_capacity"] = bool(capacity.get("estimated"))
         state["capacity_source"] = capacity.get("source")
-        # A reading the provider marks as summed over a turn's model calls (Codex with tool steps, core/codex_brain.py)
-        # is not one prompt; past the window it says nothing about fullness (707,646 against 258,400, seen 2026-11-02),
-        # so it keeps its count and gets no percent rather than claim the chat is full.
-        if usage.get("input_summed") and used > effective:
-            state["percent"], state["measurement"] = None, "summed"
     return state
 
 
@@ -145,7 +143,17 @@ def record_usage(endpoint_id: str, usage: "Usage | dict | None") -> None:
 _RECORD_LOCK = threading.Lock()
 
 
+_CLI_VERIFIED_PREFIX = "verified:"
+
+
+def _cli_endpoints():
+    from core import model_endpoints
+    return {ep["id"] for ep in model_endpoints.list_endpoints() if ep["kind"] in ("claude_cli", "codex_cli")}
+
+
 def _record(endpoint_id: str, normalized: Usage) -> None:
+    if endpoint_id in _cli_endpoints():
+        endpoint_id = _CLI_VERIFIED_PREFIX + endpoint_id
     total = normalized.total_tokens
     cache_read = normalized.cache_read_tokens or 0
     data = read_json(usage_file(), {})
@@ -177,14 +185,26 @@ def get_recent_usage(today: date | None = None) -> dict[str, dict]:
     today = today or date.today()
     monday = (today - timedelta(days=today.weekday())).isoformat()
     recent: dict[str, dict] = {}
+    cli = _cli_endpoints()
+
+    def add(endpoint_id, day, tokens):
+        entry = recent.setdefault(endpoint_id, {"today_tokens": 0, "week_tokens": 0})
+        entry["week_tokens"] += tokens
+        if day == today.isoformat():
+            entry["today_tokens"] += tokens
+
     for day, totals in read_json(daily_file(), {}).items():
         if day < monday or day > today.isoformat() or not isinstance(totals, dict):
             continue
         for endpoint_id, tokens in totals.items():
-            entry = recent.setdefault(endpoint_id, {"today_tokens": 0, "week_tokens": 0})
-            entry["week_tokens"] += int(tokens or 0)
-            if day == today.isoformat():
-                entry["today_tokens"] += int(tokens or 0)
+            if endpoint_id not in cli:
+                add(endpoint_id.removeprefix(_CLI_VERIFIED_PREFIX), day, int(tokens or 0))
+    if cli:
+        from core.session_manager_store import backfilled_usage
+        for row in backfilled_usage():
+            day = row["day"]
+            if monday <= day <= today.isoformat():
+                add(row["endpoint_id"], day, row["fresh_tokens"])
     return recent
 
 
@@ -197,9 +217,21 @@ def get_usage_summary() -> dict[str, dict]:
     comes from the provider, never from these counts. An endpoint that has
     never reported usage is absent, not shown at zero."""
     summary = {}
-    for endpoint_id, value in read_json(usage_file(), {}).items():
-        entry = _entry(value)
-        entry["total_tokens"] = sum(entry.values())
-        if entry["total_tokens"] > 0:
-            summary[endpoint_id] = entry
-    return summary
+    cli = _cli_endpoints()
+    for key, value in read_json(usage_file(), {}).items():
+        entry = summary.setdefault(key.removeprefix(_CLI_VERIFIED_PREFIX), _entry(None))
+        numbers = _entry(value)
+        if key in cli:
+            entry["has_unverified_history"] = sum(numbers.values()) > 0
+        else:
+            for field, count in numbers.items():
+                entry[field] += count
+    if cli:
+        from core.session_manager_store import backfilled_usage
+        for row in backfilled_usage():
+            entry = summary.setdefault(row["endpoint_id"], _entry(None))
+            entry["fresh_tokens"] += row["fresh_tokens"]
+            entry["cache_read_tokens"] += row["cache_read_tokens"]
+    for entry in summary.values():
+        entry["total_tokens"] = sum(entry[key] for key in ("fresh_tokens", "cache_read_tokens", "unsplit_tokens"))
+    return {key: entry for key, entry in summary.items() if entry["total_tokens"] or entry.get("has_unverified_history")}

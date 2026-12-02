@@ -2353,9 +2353,9 @@ async function refreshContextMeter(sessionId) {
     if (sessionId !== activeSessionId || !pill.isConnected) return;
     if (!usage || !usage.runs) { pill.hidden = true; return; }
     delete pill.dataset.level;
-    pill.replaceChildren(el('span', { class: 'context-text', text: 'Usage' }));
-    pill.title = 'No context reading for this chat yet. Open for its recorded usage.';
-    pill.setAttribute('aria-label', 'Chat usage');
+    pill.replaceChildren(el('span', { class: 'context-text', text: 'Context unavailable' }));
+    pill.title = 'Context unavailable. Open Chat details for recorded usage.';
+    pill.setAttribute('aria-label', 'Context unavailable. Open Chat details');
     pill.hidden = false;
     return;
   }
@@ -2375,18 +2375,18 @@ async function refreshContextMeter(sessionId) {
     // Purely visual thresholds for "getting full" — they change the colour,
     // never the reported number.
     pill.dataset.level = percent >= 90 ? 'high' : percent >= 70 ? 'warn' : 'ok';
-    pill.append(ring, el('span', { class: 'context-text', text: `${percent}%` }));
+    pill.append(ring, el('span', { class: 'context-text', text: `Context ${percent}%` }));
     const basis = state.estimated_capacity ? 'estimated capacity' : 'reported by the provider';
-    pill.title = `Context: ${used.toLocaleString()} of about ${capacity.toLocaleString()} tokens (${basis}).`
-      + `\nThis is the current conversation size, not total usage. It drops when the conversation is compacted.`;
+    pill.title = `Context: ${used.toLocaleString()} of ${capacity.toLocaleString()} tokens (${basis}).`;
+    if (state.estimated_occupancy) pill.title += ' Context use estimated by the provider after compaction.';
   } else {
     // Real measurement, unknown ceiling: show the honest absolute number
     // rather than inventing a denominator to make a percentage out of.
     delete pill.dataset.level;
-    pill.append(el('span', { class: 'context-text', text: `${formatTokens(used)} ctx` }));
-    pill.title = `Context: ${used.toLocaleString()} tokens in this conversation.`
-      + `\nNo context capacity is published for this model, so no percentage is shown.`;
+    pill.append(el('span', { class: 'context-text', text: `Context ${formatTokens(used)}` }));
+    pill.title = `Context: ${used.toLocaleString()} tokens. No context capacity is published for this model.`;
   }
+  if (Number.isFinite(state.updated_at)) pill.title += `\nMeasured ${new Date(state.updated_at * 1000).toLocaleString()}.`;
   pill.setAttribute('aria-label', pill.title);
   pill.hidden = false;
 }

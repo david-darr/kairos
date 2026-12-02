@@ -101,7 +101,10 @@ def _for_client(session: dict) -> dict:
     not the chat window, and can be large - a whole file read, say - so they
     stay on the server."""
     messages = [{k: v for k, v in m.items() if k != "tool_rounds"} for m in session.get("messages") or []]
-    return {**session, "messages": messages} if "messages" in session else session
+    result = {**session, "messages": messages} if "messages" in session else dict(session)
+    if "compactions" in result:
+        result["compactions"] = [{k: v for k, v in c.items() if k != "native"} for c in result["compactions"]]
+    return result
 
 
 @router.get("")

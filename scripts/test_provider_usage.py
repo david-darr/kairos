@@ -1,0 +1,268 @@
+"""Provider usage and compaction protocol fixtures. No provider CLI or network."""
+import asyncio
+import io
+import json
+import re
+import os
+from pathlib import Path
+from types import SimpleNamespace
+import sqlite3
+import sys
+import unittest
+from unittest.mock import patch
+
+from test_data_support import TestDataDirectory
+
+data = TestDataDirectory("kairos-provider-usage-")
+os.environ["JARVIS_DATA_DIR"] = data.name
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import httpx
+
+from claude_agent_sdk import AssistantMessage, ResultMessage
+from core import compaction_limits, provider_usage, runs, session_usage, token_usage, usage_upgrade
+from core import context_results, session_manager_store, tool_registry
+from core.session_manager import session_manager
+from core.turn_taint import TurnTaint
+from core.providers import native_api
+from core.brain import Brain
+from core.codex_brain import CodexBrain
+from core.codex_compaction import compact_thread
+from services import chat_service
+
+THREAD = "8f41417f-4cc8-4242-896b-ba8ed8340f48"
+
+
+def usage(inp, out, read, write=0):
+    return {"input_tokens": inp, "output_tokens": out, "cached_input_tokens": read,
+            "cache_write_input_tokens": write, "total_tokens": inp + out}
+
+
+class ProviderUsageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_claude_multi_call_counts_duplicate_blocks_once(self):
+        # Report B: 290,210 input across six calls, with a 54,332-token final request.
+        request_usage = [
+            {"input_tokens": 4, "cache_creation_input_tokens": 30_287, "cache_read_input_tokens": 0, "output_tokens": 349},
+            *[{"input_tokens": 2, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 51_395,
+               "output_tokens": 400} for _ in range(3)],
+            {"input_tokens": 2, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 51_394, "output_tokens": 400},
+            {"input_tokens": 2, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 54_330, "output_tokens": 400},
+        ]
+        expected = {key: sum(raw[key] for raw in request_usage) for key in request_usage[0]}
+
+        async def messages():
+            for n, raw in enumerate(request_usage):
+                for _ in range(2):
+                    yield AssistantMessage([], "claude-sonnet-5-5", message_id=f"msg-{n}", usage=raw)
+            yield ResultMessage("success", 1, 1, False, 6, "test-session", usage=expected)
+
+        brain = Brain(vault_dir=data.name)
+        events = [event async for event in brain._message_events(messages())]
+        billed = events[-2].data["usage"]
+        self.assertEqual((billed.prompt_tokens, billed.cache_read_tokens, billed.cache_write_tokens, billed.output_tokens),
+                         (290_210, 259_909, 30_287, 2_349))
+        self.assertEqual(billed.requests, 6)
+        self.assertEqual(token_usage.extract_context_tokens(brain.last_usage), 54_332)
+        self.assertTrue(events[-1].data["usage_complete"])
+
+    async def test_summary_only_claude_usage_cannot_supply_context(self):
+        async def messages():
+            yield ResultMessage("success", 1, 1, False, 1, "test-session", usage={"input_tokens": 54_332})
+
+        brain = Brain(vault_dir=data.name)
+        events = [event async for event in brain._message_events(messages())]
+        self.assertIsNone(brain.last_usage)
+        self.assertFalse(events[-1].data["usage_complete"])
+
+    def test_codex_resumed_one_call_with_cold_or_warm_cache(self):
+        for inp, out, read in [(273_996, 210, 0), (272_022, 1_539, 271_232)]:
+            per_request = usage(inp, out, read)
+            payload = {"thread_id": THREAD, "turn_id": "new-turn", "response_id": "resp_one", "usage": per_request,
+                       "turn_token_usage": per_request, "thread_token_usage": usage(15_528_052, 200_000, 12_000_000)}
+            frame = {"type": "token_usage_record", "payload": payload}
+            records = list(provider_usage.codex_requests([frame, frame], THREAD))
+            measured = provider_usage.codex_total(records)
+            self.assertEqual((measured.prompt_tokens, measured.total_tokens, measured.cache_read_tokens),
+                             (inp, inp + out, read))
+            self.assertEqual(measured.requests, 1)
+            self.assertIsNone(provider_usage.codex_total(list(provider_usage.codex_requests([frame], "different-thread"))))
+            self.assertIsNone(provider_usage.codex_total([{**payload, "turn_token_usage": payload["thread_token_usage"]}]))
+
+    def test_resumed_codex_read_starts_at_the_invocation_boundary(self):
+        def row(ident, raw):
+            return {"type": "token_usage_record", "payload": {
+                "thread_id": THREAD, "turn_id": ident, "response_id": ident, "usage": raw, "turn_token_usage": raw,
+                "thread_token_usage": usage(15_528_052, 500_000, 12_000_000)}}
+
+        path = Path(data.name) / "resumed.jsonl"
+        first = (json.dumps(row("older", usage(272_022, 1539, 271_232))) + "\n").encode()
+        current = row("last", usage(273_996, 210, 0))
+        token_count = {"type": "event_msg", "payload": {"type": "token_count", "info": {"model_context_window": 475_000}}}
+        path.write_bytes(first + ("\n".join(map(json.dumps, [current, token_count])) + "\n").encode())
+        brain = CodexBrain(vault_dir=data.name)
+        brain.thread_id = THREAD
+        brain._rollout_file = str(path)
+        brain._rollout_start = (THREAD, str(path), len(first))
+        with patch.object(brain, "_rollout_progress", return_value=(path.stat().st_size, 0)):
+            brain._read_turn_usage(fresh=False)
+        self.assertEqual(brain.context_window, 475_000)
+        self.assertEqual(token_usage.extract_context_tokens(brain.last_usage), 273_996)
+        self.assertEqual(brain.last_turn_usage.total_tokens, 274_206)
+
+    def test_unverified_history_never_enters_session_totals(self):
+        rows = [{"id": "one", "surface": "chat", "outcome": "finished", "input_tokens": 15_528_052,
+                 "usage_status": "unverified"}, {"id": "two", "surface": "chat", "outcome": "finished",
+                 "started_at": 3, "input_tokens": 273_996, "cache_read_tokens": 0, "cache_write_tokens": 0,
+                 "output_tokens": 210, "total_tokens": 274_206}]
+        result = session_usage.summarize({}, rows)
+        self.assertEqual(result["unverified_runs"], 1)
+        self.assertEqual(result["fresh_input_tokens"], 273_996)
+        self.assertEqual(result["last_reply"]["output_tokens"], 210)
+
+    def test_backfill_only_reconciled_historical_rollouts(self):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        self.addCleanup(conn.close)
+        conn.executescript(session_manager_store._SCHEMA)
+        session = {"id": "s1", "model_endpoint_id": "codex", "codex_thread_id": THREAD,
+                   "context_state": {"used_tokens": 15_528_052, "model": "gpt-6.1-sol"}}
+        conn.execute("INSERT INTO sessions (id, doc) VALUES (?, ?)", ("s1", json.dumps(session)))
+        before = usage(15_528_052, 200_000, 12_000_000)
+        conn.executemany(
+            "INSERT INTO runs (id, surface, session_id, endpoint_id, started_at, ended_at, outcome, "
+            "input_tokens, output_tokens, total_tokens, cache_read_tokens) VALUES (?, 'chat', 's1', 'codex', ?, ?, 'finished', ?, ?, ?, ?)",
+            [(run, start, end, before["input_tokens"], before["output_tokens"], before["total_tokens"], before["cached_input_tokens"])
+             for run, start, end in [("known", 100, 120), ("unknown", 10, 20)]],
+        )
+        one = usage(273_996, 210, 0)
+        trace = Path(data.name) / "history.jsonl"
+        trace.write_text(json.dumps({"timestamp": "1970-01-01T00:01:50Z", "type": "token_usage_record",
+                         "payload": {"thread_id": THREAD, "turn_id": "matched", "response_id": "r1",
+                         "usage": one, "turn_token_usage": one, "thread_token_usage": before}}), encoding="utf-8")
+        with patch.object(usage_upgrade.model_endpoints, "list_endpoints", return_value=[{"id": "codex", "kind": "codex_cli"}]), \
+                patch.object(provider_usage, "find_rollout", return_value=trace):
+            usage_upgrade.upgrade(conn)
+        rows = {row["id"]: row for row in conn.execute("SELECT * FROM runs")}
+        self.assertEqual(rows["known"]["total_tokens"], 274_206)
+        self.assertEqual(rows["known"]["usage_status"], "backfilled")
+        self.assertIsNone(rows["unknown"]["total_tokens"])
+        self.assertEqual(rows["unknown"]["usage_status"], "unverified")
+        self.assertEqual(conn.execute("SELECT fresh_tokens FROM verified_usage_history").fetchone()[0], 274_206)
+        self.assertEqual(json.loads(conn.execute("SELECT doc FROM sessions").fetchone()[0])["context_state"]["used_tokens"], 273_996)
+
+    async def test_native_compaction_replays_signed_and_encrypted_payloads(self):
+        messages = [{"role": "system", "content": "Stable instructions"}, {"role": "user", "content": "Please remember."}]
+        signed = {"type": "compaction", "content": "Remembered", "signature": "sig"}
+        encrypted = {"type": "compaction", "encrypted_content": "encrypted"}
+        requests = []
+
+        def respond(request):
+            requests.append((request, json.loads(request.content)))
+            if request.url.host == "api.anthropic.com":
+                return httpx.Response(200, json={"stop_reason": "compaction", "content": [signed],
+                                               "usage": {"iterations": [{"type": "compaction", "input_tokens": 100,
+                                                                         "output_tokens": 10}]}})
+            return httpx.Response(200, json={"output": [{"role": "user", "content": "Please remember."}, encrypted],
+                                            "usage": {"input_tokens": 100, "output_tokens": 10}})
+        tally = []
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            anthropic = await native_api.compact(client, "anthropic", "fixture", "fake", messages, [], tally.append)
+            openai = await native_api.compact(client, "openai", "fixture", "fake", messages, [], tally.append)
+
+        body = native_api._anthropic_body("fixture", [messages[0], anthropic["message"], messages[1]], [], None)
+        self.assertEqual(body["messages"][0]["content"], [signed])
+        self.assertEqual(body["system"][0]["cache_control"], {"type": "ephemeral"})
+        self.assertEqual(native_api._anthropic_headers("fake", body)["anthropic-beta"], "compact-2026-09-04")
+        self.assertEqual(native_api._responses_input([openai["message"], messages[1]])[1], encrypted)
+        self.assertEqual(requests[-1][0].url.path, "/v1/responses/compact")
+        self.assertEqual(requests[-1][1]["instructions"], "Stable instructions")
+        self.assertEqual(sum(runs.normalize_usage(x).total_tokens for x in tally), 220)
+
+    def test_tool_result_excerpts_retain_chat_scoped_originals(self):
+        from PIL import Image
+
+        session_id = session_manager.create_session("tool output")["id"]
+        other_id = session_manager.create_session("another chat")["id"]
+        ctx = tool_registry.ToolContext(session_id=session_id, turn_taint=TurnTaint())
+        other = tool_registry.ToolContext(session_id=other_id, turn_taint=TurnTaint())
+        original = "A" * context_results.TEXT_LIMIT + "second page"
+        excerpt = context_results.bounded(original, ctx, name="fixture")
+        reference = re.search(r"/chat-files/[a-f0-9]+", excerpt)[0]
+        self.assertNotIn("second page", excerpt)
+        self.assertIn("second page", context_results.read(ctx, reference, context_results.TEXT_LIMIT, None))
+        self.assertIn("unavailable", context_results.read(other, reference, 0, None))
+
+        stream = io.BytesIO()
+        Image.new("RGB", (1600, 1200), "blue").save(stream, "PNG")
+        image = stream.getvalue()
+        preview = context_results.bounded(tool_registry.ToolResult("A picture", [image]), ctx, name="fixture")
+        reference = re.search(r"/chat-files/[a-f0-9]+", preview.text)[0]
+        from core.chat_files import resolve_local
+        self.assertEqual(resolve_local(session_id, reference.split("/")[-1]).read_bytes(), image)
+        with Image.open(io.BytesIO(preview.images[0])) as resized:
+            self.assertEqual(resized.size, (1280, 960))
+        crop = context_results.read(ctx, reference, 0, [1400, 1000, 200, 200])
+        with Image.open(io.BytesIO(crop.images[0])) as detail:
+            self.assertEqual(detail.size, (200, 200))
+
+    def test_limits(self):
+        meta = {"id": "gpt-test", "context_window": 500_000, "auto_compact_token_limit": 400_000}
+        with patch.object(compaction_limits, "override", return_value=None), \
+                patch.object(compaction_limits.model_catalog, "get_model", side_effect=lambda kind, model:
+                             meta if model == meta["id"] and kind == "codex_cli" else
+                             {"context_window": 1_000_000} if model == "sonnet" and kind == "claude_cli" else None):
+            self.assertEqual(compaction_limits.claude_window("sonnet"), 400_000)
+            self.assertEqual(compaction_limits.codex_threshold("gpt-test", 475_000), 400_000)
+            self.assertEqual(compaction_limits.external_threshold("gpt-test", 500_000), 400_000)
+            self.assertEqual(compaction_limits.external_threshold("local", 16_384), 13_926)
+
+    async def test_ahead_result_is_applied_only_to_its_original_branch(self):
+        fold = {"prior_through": 0, "compactions": [], "through_index": 2, "key": "original"}
+        job = {"task": asyncio.get_running_loop().create_future(), "selection": ("api", None), "leaf": "branch-1"}
+        job["task"].set_result({"fold": fold, "summary": "remember this", "endpoint_id": "api"})
+        with patch.object(chat_service, "_fold_view", return_value={**fold, "messages": [{"bot_message_id": "branch-1"}]}) as current, \
+                patch.object(chat_service, "_fold_key", return_value="original"), \
+                patch.object(chat_service.session_manager, "get_session",
+                             return_value={"model_endpoint_id": "api"}):
+            self.assertEqual(chat_service._ready_fold("chat", job)["summary"], "remember this")
+            current.return_value["messages"] = [{"bot_message_id": "branch-2"}]
+            self.assertIsNone(chat_service._ready_fold("chat", job))
+            failed = asyncio.get_running_loop().create_future()
+            failed.set_exception(RuntimeError("Provider failure"))
+            self.assertIsNone(chat_service._ready_fold("chat", {**job, "task": failed}))
+
+    async def test_codex_compaction_requires_same_thread_and_completed_item(self):
+        async def drive(applied, status):
+            events = [
+                {"id": 1, "result": {}},
+                {"id": 2, "result": {"thread": {"id": THREAD}}},
+                {"id": 3, "result": {}},
+                {"method": "turn/started", "params": {"threadId": THREAD, "turn": {"id": "compact"}}},
+                {"method": "item/completed", "params": {"threadId": THREAD if applied else "other",
+                                                        "turnId": "compact", "item": {"type": "contextCompaction"}}},
+                {"method": "thread/tokenUsage/updated", "params": {"threadId": THREAD, "turnId": "compact",
+                                                                  "tokenUsage": {"last": {"inputTokens": 0, "outputTokens": 0, "totalTokens": 6_100}}}},
+                {"method": "turn/completed", "params": {"threadId": THREAD, "turn": {"id": "compact", "status": status}}},
+            ]
+            reader = asyncio.StreamReader()
+            reader.feed_data("\n".join(map(json.dumps, events)).encode() + b"\n")
+            reader.feed_eof()
+            sent = []
+
+            async def drain():
+                pass
+
+            proc = SimpleNamespace(stdin=SimpleNamespace(write=lambda raw: sent.append(json.loads(raw)), drain=drain),
+                                   stdout=reader)
+            result = await compact_thread(proc, THREAD, data.name)
+            self.assertEqual(sent[-1], {"method": "thread/compact/start", "id": 3, "params": {"threadId": THREAD}})
+            return result
+
+        self.assertEqual(await drive(True, "completed"), (6_100, "compact"))
+        for applied, status in [(False, "completed"), (True, "failed")]:
+            with self.assertRaises(RuntimeError):
+                await drive(applied, status)
+
+
+if __name__ == "__main__":
+    unittest.main()

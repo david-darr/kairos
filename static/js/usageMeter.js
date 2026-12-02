@@ -39,9 +39,12 @@ export function formatPercent(p) {
 // read as the whole.
 export function coverageNote(usage) {
   if (!usage || !usage.runs) return '';
-  if (usage.reported_runs === usage.runs) return '';
-  if (!usage.reported_runs) return 'The provider reported no token counts for this chat.';
-  return `Token counts cover ${usage.reported_runs} of ${usage.runs} recorded runs; the others reported none.`;
+  const notes = [];
+  if (usage.unverified_runs) notes.push(`${usage.unverified_runs} older run(s) have unverified usage.`);
+  if (usage.partial_runs) notes.push(`${usage.partial_runs} run(s) have partial usage.`);
+  if (!usage.reported_runs && !usage.unverified_runs) notes.push('The provider reported no token counts for this chat.');
+  else if (usage.reported_runs !== usage.runs) notes.push(`Token counts cover ${usage.reported_runs} of ${usage.runs} recorded runs.`);
+  return notes.join(' ');
 }
 
 // The Context card's parts: [key, label, tokens, estimated]. Until the window is split by part, the whole
@@ -50,7 +53,8 @@ export function contextParts(context) {
   if (!context || !Number.isFinite(context.used_tokens)) return [];
   const parts = Array.isArray(context.parts) ? context.parts.filter(p => Number.isFinite(p.tokens)) : [];
   if (parts.length) return parts.map(p => [p.key, p.label, p.tokens, !!p.estimated]);
-  return [['whole', 'Whole prompt', context.used_tokens, false]];
+  return [['whole', context.measurement === 'occupancy' ? 'Context in use' : 'Whole prompt',
+    context.used_tokens, Boolean(context.estimated_occupancy)]];
 }
 
 // The Model card's rows: [label, value].
@@ -78,11 +82,11 @@ export function sideCalls(usage) {
 const COMPACTED_BY = { auto: 'Automatic', manual: 'By you', cli: 'By Claude Code' };
 export function lastCompaction(record) {
   if (!record) return ['none', 'This chat has not been compacted'];
-  const who = COMPACTED_BY[record.trigger] || 'Automatic';
+  const who = record.by ? `By ${record.by}` : COMPACTED_BY[record.trigger] || 'Automatic';
   const before = Number.isFinite(record.tokens_before) ? formatShort(record.tokens_before) : null;
   const after = Number.isFinite(record.tokens_after) ? `${record.tokens_after_estimated ? '~' : ''}${formatShort(record.tokens_after)}` : null;
   const size = before && after ? `, ${before} to ${after} tokens` : before ? `, from ${before} tokens` : '';
-  const hint = record.method === 'cli' ? 'Claude Code shortened its own context during a reply'
+  const hint = record.method === 'cli' ? `${record.by || 'Claude Code'} compacted its own context`
     : record.method === 'prune' ? 'Older tool results were shortened for the model, with no model call'
     : record.written_ahead ? 'Summarised in the background before it was needed, so no message waited for it'
     : 'Older turns were summarised for the model';
@@ -97,20 +101,26 @@ export function usageRows(usage) {
   return [
     ['Calls', formatCount(usage.runs), 'Every recorded model run in this chat'],
     ['Turns', formatCount(usage.turns), 'Your messages and the replies to them'],
-    ['Input', formatCount(usage.input_tokens), 'Every token the requests carried, cached part included'],
-    ['Output', formatCount(usage.output_tokens)],
-    ['Cache read', formatCount(usage.cache_read_tokens)],
-    ['Cache write', formatCount(usage.cache_write_tokens)],
+    ...tokenRows(usage),
     ['Cache hit', formatPercent(usage.cache_hit_percent), 'Cache reads over input, for runs that reported both'],
     ['Tool calls', formatCount(usage.tool_calls)],
     ['Compactions', formatCount(usage.compactions)],
-    ['Last compaction', compacted, compactedHint],
+    ['Context compacted', compacted, compactedHint],
     ['Helper runs', formatCount(usage.helper_runs)],
     ['Side calls', sideCalls(usage), 'Model calls that were not a turn: compactions, summaries'],
     ['Side call tokens', formatCount(usage.parts?.side?.total_tokens), 'Included in the totals above'],
     ['First output', last ? formatSeconds(last.ttft_seconds) : NA, 'Last reply: time from sending to the first visible text'],
     ['Speed', last ? formatRate(last.tokens_per_second) : NA, 'Last reply; n/a when it arrived in one piece'],
     ['Cost', usage.cost ? costText(usage.cost) : NA, costSource(usage.cost) || 'Priced when each run is recorded'],
+  ];
+}
+
+function tokenRows(usage) {
+  return [
+    ['Fresh input', formatCount(usage.fresh_input_tokens)],
+    ['Cache write', formatCount(usage.cache_write_tokens)],
+    ['Cache read', formatCount(usage.cache_read_tokens)],
+    ['Output', formatCount(usage.output_tokens)],
   ];
 }
 
@@ -131,7 +141,7 @@ function rowList(rows, kind) {
 
 function contextCard(context, kind = null) {
   if (!context || !Number.isFinite(context.used_tokens)) {
-    return card('Context', [el('p', { class: 'usage-meter-empty', text: 'No context reading for this chat yet.' })]);
+    return card('Context', [el('p', { class: 'usage-meter-empty', text: 'Context unavailable.' })]);
   }
   const capacity = Number.isFinite(context.capacity_tokens) ? context.capacity_tokens : null;
   const percent = Number.isFinite(context.percent) ? context.percent : null;
@@ -157,7 +167,9 @@ function contextCard(context, kind = null) {
   ])));
   const split = parts.length > 1 ? 'Parts are estimated from what Kairos sends; the total is measured.'
     : SELF_BUILT.includes(kind) ? 'This model builds its own requests, so only the total is known.' : '';
-  const basis = [context.estimated_capacity ? 'Window size estimated.' : capacity ? 'Window size reported by the provider.' : '', split]
+  const measured = Number.isFinite(context.updated_at) ? `Measured ${new Date(context.updated_at * 1000).toLocaleString()}.` : '';
+  const basis = [measured, context.estimated_occupancy ? 'Context use estimated by the provider after compaction.' : '',
+    context.estimated_capacity ? 'Window size estimated.' : capacity ? 'Window size reported by the provider.' : '', split]
     .filter(Boolean).join(' ');
   return card('Context', [head, bar, list, ...(basis ? [el('p', { class: 'usage-meter-source', text: basis })] : [])]);
 }
@@ -176,7 +188,13 @@ export function renderUsage(usage, { context = null, compact = null } = {}) {
     const note = coverageNote(usage);
     if (note) usageChildren.push(el('p', { class: 'usage-meter-note', text: note }));
   }
-  body.append(card('Usage', usageChildren));
+  if (usage?.last_reply) {
+    const reply = usage.last_reply;
+    const note = coverageNote(reply);
+    body.append(card('This reply', [rowList(tokenRows(reply), 'reply'),
+      ...(note ? [el('p', { class: 'usage-meter-note', text: note })] : [])]));
+  }
+  body.append(card('Session total', usageChildren));
   body.append(el('p', { class: 'usage-meter-source', text: 'Source: this chat\'s recorded runs, as each provider reported them. n/a means not reported.' }));
   if (compact) body.append(compact);
   return body;

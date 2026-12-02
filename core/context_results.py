@@ -1,0 +1,106 @@
+"""Send bounded tool excerpts and previews while retaining chat-scoped originals."""
+from dataclasses import replace
+from hashlib import sha256
+from pathlib import Path
+import io
+import os
+import tempfile
+
+from fastapi import HTTPException
+from PIL import Image
+
+from core import accounts, chat_files, computer_history
+from core.untrusted import wrap_untrusted
+
+TEXT_LIMIT = 16_000
+IMAGE_LIMIT = 3
+
+
+def _save(session_id, content, suffix):
+    root = Path(accounts.path("tool_results")).resolve()
+    name = f"{sha256(content).hexdigest()}.{suffix}"
+    root.mkdir(parents=True, exist_ok=True)
+    target = root / name
+    if not target.exists():
+        with tempfile.NamedTemporaryFile(dir=root, delete=False) as stream:
+            staged = Path(stream.name)
+            stream.write(content)
+        try:
+            os.replace(staged, target)
+        finally:
+            staged.unlink(missing_ok=True)
+    chat_files.record_local(session_id, str(root), name, "created", f"Tool result {name[:8]}.{suffix}")
+    return chat_files.local_url(str(root), name)
+
+
+def bounded(result, ctx, *, name):
+    from core.tool_registry import ToolResult
+
+    if name == "read_tool_result" or not ctx.session_id:
+        return result
+    try:
+        if isinstance(result, str):
+            return _text(result, ctx)
+        urls, previews = [], []
+        for data in result.images:
+            suffix = "png" if data.startswith(b"\x89PNG") else "jpg"
+            urls.append(_save(ctx.session_id, data, suffix))
+            if len(previews) < IMAGE_LIMIT:
+                preview = computer_history.jpeg(data, (1280, 960), 160_000)
+                if preview:
+                    previews.append(preview)
+        text = _text(result.text, ctx)
+        if urls:
+            text += "\nOriginal images (use read_tool_result for detail): " + ", ".join(urls)
+        return replace(result, text=text, images=previews)
+    except (OSError, ValueError, HTTPException, KeyError, Image.DecompressionBombError):
+        # Failure to retain a result must not silently discard its only copy.
+        return result
+
+
+def _text(text, ctx):
+    if len(text) <= TEXT_LIMIT:
+        return text
+    url = _save(ctx.session_id, text.encode("utf-8"), "txt")
+    if ctx.turn_taint:
+        ctx.turn_taint.mark("tool result excerpt")
+    return (wrap_untrusted("tool result excerpt", text[:TEXT_LIMIT])
+            + f"\nFull result: {url}. Use read_tool_result with this reference and an offset.")
+
+
+def read(ctx, reference, offset, crop):
+    from core.tool_registry import ToolResult
+
+    if not ctx.session_id or not reference.startswith("/chat-files/"):
+        return "Tool result is unavailable in this chat."
+    try:
+        path = chat_files.resolve_local(ctx.session_id, reference.removeprefix("/chat-files/"))
+        if path.parent != Path(accounts.path("tool_results")).resolve():
+            return "Tool result is unavailable in this chat."
+        if ctx.turn_taint:
+            ctx.turn_taint.mark("saved tool result")
+        if path.suffix == ".txt":
+            with path.open(encoding="utf-8") as stream:
+                remaining = offset
+                while remaining:
+                    segment = stream.read(min(TEXT_LIMIT, remaining))
+                    if not segment:
+                        break
+                    remaining -= len(segment)
+                text = stream.read(TEXT_LIMIT + 1)
+            more = f"\nNext offset: {offset + TEXT_LIMIT}." if len(text) > TEXT_LIMIT else ""
+            return wrap_untrusted("saved tool result", text[:TEXT_LIMIT]) + more
+        data = path.read_bytes()
+        if crop:
+            with Image.open(io.BytesIO(data)) as image:
+                x, y, width, height = crop
+                if x >= image.width or y >= image.height or width < 1 or height < 1:
+                    return "Crop is outside the image or empty."
+                region = image.crop((x, y, min(x + width, image.width), min(y + height, image.height)))
+                out = io.BytesIO()
+                region.convert("RGB").save(out, "JPEG", quality=90)
+                data = out.getvalue()
+        preview = computer_history.jpeg(data, (1280, 960), 160_000)
+        return ToolResult(f"Image from {reference}", [preview]) if preview else "Image could not be decoded."
+    except (OSError, ValueError, HTTPException, Image.DecompressionBombError):
+        return "Tool result is unavailable in this chat."

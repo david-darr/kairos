@@ -495,6 +495,11 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
         if refused and not run.get("_could_not_start"):
             run["_could_not_start"] = refused
         chat_service.release_session(session_id)
+        if run.get("status") == "done":
+            try:
+                chat_service.prepare_native_compaction(session_id)
+            except Exception:
+                logger.exception("could not schedule idle compaction for %s", session_id)
 
 
 def stop(session_id: str, turn_id: str | None = None, reason: str = "person") -> bool:
