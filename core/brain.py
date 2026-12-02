@@ -1062,9 +1062,10 @@ class Brain:
                     self.last_turn_usage = runs.total(runs.normalize_usage(raw) for raw in requests.values())
                     reported = runs.normalize_usage(message.usage)
                     # No per-request usage seen (an SDK that sends none): the result's own total is the reply's
-                    # usage, as it always was; it is a sum over calls, so it never becomes a context reading.
+                    # usage, as it always was, marked partial since no request confirmed it; it is a sum over
+                    # calls, so it never becomes a context reading.
                     complete = (same_usage(self.last_turn_usage, reported) if self.last_turn_usage is not None
-                                else reported is not None)
+                                else False)
                     if self.last_turn_usage is None:
                         self.last_turn_usage = reported
                     self.cli_session_id = message.session_id or self.cli_session_id
