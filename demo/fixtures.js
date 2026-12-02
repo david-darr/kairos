@@ -317,7 +317,34 @@
     }
     return undefined;
   }
+  // Settings > Safety (core/safety_controls.py): the kill switch and the blocked-recipient list, off and empty to start.
+  function safety() {
+    state.safety = state.safety || { kill_switch: { on: false }, all_accounts: { on: false }, blocked: [], blocked_all: [] };
+    const s = state.safety;
+    const held = s.all_accounts.on ? "An admin turned on the kill switch for every account." : s.kill_switch.on ? "The kill switch is on." : null;
+    return { ...s, held, is_admin: state.isAdmin !== false };
+  }
+  function safetyMutate(route, method, body) {
+    const s = (safety(), state.safety);
+    if (route === "/api/safety/kill-switch" && method === "POST") {
+      s[body.scope === "all" ? "all_accounts" : "kill_switch"] = body.on ? { on: true, at: Date.now() / 1000, by: "Alex" } : { on: false };
+      return { ...safety(), stopped: 0, denied: 0 };
+    }
+    if (route === "/api/safety/blocked" && method === "PUT") {
+      const cleaned = [];
+      for (const raw of body.entries || []) {
+        const value = String(raw).trim().toLowerCase();
+        if (!value) continue;
+        const entry = value.includes("@") && !value.startsWith("@") ? value : "@" + value.replace(/^@/, "");
+        if (!cleaned.includes(entry)) cleaned.push(entry);
+      }
+      s[body.scope === "all" ? "blocked_all" : "blocked"] = cleaned;
+      return safety();
+    }
+    return undefined;
+  }
   function mutate(route, method, body = {}, query = {}) {
+    if (route.startsWith("/api/safety/")) { const answer = safetyMutate(route, method, body); if (answer !== undefined) return answer; }
     if (route.startsWith("/api/reach-me")) { const answer = reachMeMutate(route, method, body); if (answer !== undefined) return answer; }
     if (route.startsWith("/api/vault/") || route.startsWith("/api/file-checkpoints/vault-")) { const answer = vaultMutate(route, method, body); if (answer !== undefined) return answer; }
     const organization = route.match(/^\/api\/agents\/conversations\/(agent|team)\/([^/]+)$/);
@@ -1448,6 +1475,7 @@
     if (route === "/api/notifications") return { devices: [] };
     if (route === "/api/rings/pending") return { rings: [], outbound: 0 };
     if (route === "/api/reach-me") return reachMe();
+    if (route === "/api/safety") return safety();
     // Settings > Connections > Phone lines (phone calls): not set up in the demo.
     if (route === "/api/phone") return { connection: { configured: false }, fields: { twilio: ["account_sid", "auth_token"], telnyx: ["api_key", "public_key", "connection_id"] } };
     if (route === "/api/agent-calls/choices") return [];

@@ -351,6 +351,22 @@ async function refresh(list) {
     // but nothing in this view ever displayed it. Fixed by showing the
     // most recent run's output/error directly in the card.
     const runsHost = el("div", { style: "margin-top:8px;" });
+    // The Claude connectors this task may use when nobody is watching (Chris item 41, 2026-12-02): none by default, so a
+    // run cannot reach claude.ai Gmail and the like; named ones load, but never their send or forward (core/brain.py).
+    if (!task.builtin_action && task.schedule_kind !== "card" && !task.agent_id) {
+      const names = (task.allowed_connectors || []).join(", ");
+      const connectors = el("input", { type: "text", class: "task-connectors", value: names, placeholder: "None",
+        "aria-label": `Claude connectors ${task.name} may use`, "data-task-connectors": task.id, autocomplete: "off", spellcheck: "false" });
+      connectors.addEventListener("change", async () => {
+        const list = connectors.value.split(",").map((s) => s.trim()).filter(Boolean);
+        try {
+          await api(`/api/tasks/${task.id}`, { method: "PATCH", body: JSON.stringify({ allowed_connectors: list }) });
+          toast(list.length ? `${task.name} may use ${list.join(", ")}` : `${task.name} uses no Claude connectors`, "success");
+        } catch (problem) { toast(problem.message, "error"); connectors.value = names; }
+      });
+      runsHost.append(el("label", { class: "meta task-connectors-row", style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;" }, [
+        el("span", { text: "Claude connectors it may use (comma-separated, e.g. Gmail). Sends and forwards stay off:" }), connectors]));
+    }
 
     const card = el("div", { class: "glass bracket card has-row-actions", "data-task": task.id, "data-enabled": String(Boolean(task.enabled)), "data-mobile-row": "" }, [
       el("div", { class: "card-row" }, [

@@ -1,0 +1,381 @@
+"""Safety controls and background approvals (Chris's list, items 8 and 41, 2026-12-02).
+
+- Every run nobody watches loads no claude.ai connector unless its owner named one, and never a connector's send.
+- The blocked-recipient list: exact addresses and whole domains, checked in code for sends and drafts.
+- The kill switch: run admission, every outside action, and a send right before it goes.
+- Background approvals: a plain task's request, or a chat's background turn, waits in the owner's Inbox and the run
+  carries on with the answer; unanswered, it is denied and says so. Nobody else can answer it.
+
+No real email or model call: fakes only. Run: python scripts/test_safety_approvals.py
+"""
+import asyncio
+import os
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+_DATA = tempfile.TemporaryDirectory(prefix="kairos-safety-", ignore_cleanup_errors=True)
+os.environ["JARVIS_DATA_DIR"] = _DATA.name
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import httpx  # noqa: E402
+from fastapi import FastAPI  # noqa: E402
+from fastapi import HTTPException  # noqa: E402
+
+from core import bot_policy, email_send, email_write, permissions, safety_controls, task_scope, tool_registry  # noqa: E402
+from core.auth import SINGLE_USER  # noqa: E402
+from core.brain import Brain, connector_key, connector_named  # noqa: E402
+from core.turn_taint import TurnTaint  # noqa: E402
+from routes import safety_routes  # noqa: E402
+from services import bot_attention  # noqa: E402
+from services.agent_service import AdmissionDenied  # noqa: E402
+from services.task_service import task_service  # noqa: E402
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def clean_state():
+    permissions._session_rules.clear()
+    permissions._channels.clear()
+    permissions._pending.clear()
+    permissions._background_surfaces.clear()
+    for path in (safety_controls._account_path(), safety_controls._global_path()):
+        if os.path.exists(path):
+            os.remove(path)
+
+
+class BlockedRecipients(unittest.TestCase):
+    def setUp(self):
+        clean_state()
+
+    def test_entries_are_addresses_or_whole_domains(self):
+        self.assertEqual(safety_controls.normalize_list([" Ann@Example.com ", "rival.com", "@Spam.io", "*@x.org", ""]),
+                         ["ann@example.com", "@rival.com", "@spam.io", "@x.org"])
+        for bad in ("not an address", "@", "a@b", "x@@y.com"):
+            with self.assertRaises(ValueError, msg=bad):
+                safety_controls.normalize_entry(bad)
+
+    def test_exact_address_domain_and_subdomain_match_and_nothing_else(self):
+        safety_controls.set_blocked(["boss@acme.com", "@rival.com"], by="test")
+        self.assertEqual(safety_controls.blocked_entry("BOSS@acme.com"), "boss@acme.com")
+        self.assertIsNone(safety_controls.blocked_entry("other@acme.com"))
+        self.assertEqual(safety_controls.blocked_entry("a@rival.com"), "@rival.com")
+        self.assertEqual(safety_controls.blocked_entry("a@mail.rival.com"), "@rival.com")
+        self.assertIsNone(safety_controls.blocked_entry("a@notrival.com"), "a look-alike domain is not covered")
+
+    def test_the_org_wide_list_adds_to_the_accounts_own(self):
+        safety_controls.set_blocked(["@everyone-blocked.com"], scope="all", by="admin")
+        self.assertEqual(safety_controls.blocked_entry("x@everyone-blocked.com"), "@everyone-blocked.com")
+
+    def test_a_model_send_to_a_blocked_address_fails_clearly_and_is_audited(self):
+        safety_controls.set_blocked(["@rival.com"], by="test")
+        args = {"from_account": "me@mine.com", "to": "ok@fine.com", "cc": "spy@rival.com", "subject": "Hi", "body": "Hello"}
+        with self.assertRaises(ValueError) as caught:
+            email_send.validate(args, SINGLE_USER)
+        self.assertIn("blocked-recipient list", str(caught.exception))
+        self.assertIn("spy@rival.com", str(caught.exception))
+        self.assertTrue(any(e.get("decision") == "blocked_recipient" and e.get("content") == "spy@rival.com"
+                            for e in permissions.audit()))
+
+    def test_the_send_is_checked_again_right_before_it_goes(self):
+        message = {"from": "me@mine.com", "via": "Google", "account_id": "g1", "to": ["late@rival.com"], "cc": [],
+                   "subject": "Hi", "body": "x", "in_reply_to": None}
+        safety_controls.set_blocked(["late@rival.com"], by="test")   # added while the approval waited
+        with self.assertRaises(ValueError):
+            run(email_send.send(message, SINGLE_USER))
+
+    def test_a_draft_to_a_blocked_address_is_refused_before_any_inbox_is_touched(self):
+        safety_controls.set_blocked(["@rival.com"], by="test")
+        with patch.object(email_write, "_pick", side_effect=AssertionError("no inbox may be opened")):
+            with self.assertRaises(email_write.ReadRefused) as caught:
+                run(email_write.draft(SINGLE_USER, to="a@rival.com", subject="s", body="b"))
+        self.assertIn("nothing was drafted", str(caught.exception))
+
+
+class KillSwitch(unittest.TestCase):
+    def setUp(self):
+        clean_state()
+
+    def tearDown(self):
+        clean_state()
+
+    def test_on_and_off_for_the_account_and_for_every_account(self):
+        self.assertIsNone(safety_controls.halted())
+        safety_controls.set_halt(True, by="me")
+        self.assertIn("kill switch", safety_controls.halted())
+        safety_controls.set_halt(False, by="me")
+        self.assertIsNone(safety_controls.halted())
+        safety_controls.set_halt(True, scope="all", by="admin")
+        self.assertIn("every account", safety_controls.halted())
+        decisions = [e["decision"] for e in permissions.audit() if e.get("source") == "safety"]
+        self.assertIn("kill_switch_on", decisions)
+        self.assertIn("kill_switch_off", decisions)
+
+    def test_an_outside_tool_is_held_for_every_provider(self):
+        safety_controls.set_halt(True, by="me")
+        ctx = tool_registry.ToolContext(session_id=None, is_admin=True, turn_taint=TurnTaint())
+        result = run(tool_registry.call("send_email", {"from_account": "a@b.com", "to": "c@d.com", "subject": "s",
+                                                       "body": "b"}, ctx, tool_registry.CLAUDE))
+        self.assertTrue(str(result).startswith("Not run:"), result)
+        self.assertIn("kill switch", str(result))
+
+    def test_the_gate_holds_outside_actions_in_a_chat_and_everything_in_unattended_work(self):
+        safety_controls.set_halt(True, by="me")
+        chat = run(permissions.decide(surface="chat:abc", tool="send_email", arguments={}, timeout=1))
+        self.assertEqual(chat.behavior, "deny")
+        self.assertIn("kill switch", chat.reason)
+        task = run(permissions.decide(surface="task:t1", tool="Write", arguments={"file_path": "x"}, timeout=1))
+        self.assertIn("kill switch", task.reason)
+
+    def test_a_send_right_before_it_goes_is_held(self):
+        safety_controls.set_halt(True, by="me")
+        message = {"from": "me@mine.com", "via": "Google", "account_id": "g1", "to": ["a@fine.com"], "cc": [],
+                   "subject": "Hi", "body": "x", "in_reply_to": None}
+        with self.assertRaises(ValueError) as caught:
+            run(email_send.send(message, SINGLE_USER))
+        self.assertIn("kill switch", str(caught.exception))
+
+    def test_no_task_or_bot_run_is_admitted(self):
+        from core import task_scheduler
+        from services.agent_service import agent_service
+        task = task_service.create_task("Held", "do it", "interval", interval_seconds=3600)
+        safety_controls.set_halt(True, by="me")
+        with self.assertRaises(AdmissionDenied):
+            run(task_scheduler._run_task(task, "manual"))
+        with self.assertRaises(AdmissionDenied):
+            with agent_service.run("any-bot"):
+                pass
+        task_service.delete_task(task["id"])
+
+    def test_turning_it_on_stops_running_work_and_denies_waiting_requests(self):
+        from core import task_scheduler
+
+        async def scenario():
+            task = task_service.create_task("Long", "wait", "interval", interval_seconds=3600)
+            work = asyncio.get_running_loop().create_task(asyncio.sleep(30))
+            task_scheduler._running[task["id"]] = work
+            with task_scope.bind(task):
+                asking = asyncio.create_task(permissions.decide(surface="none", tool="Write",
+                                                                arguments={"file_path": "a/b.txt"}))
+                await asyncio.sleep(0.05)
+            result = safety_controls.set_halt(True, by=SINGLE_USER)
+            self.assertEqual(result["stopped"], 1)
+            self.assertEqual(result["denied"], 1)
+            decision = await asyncio.wait_for(asking, 2)
+            self.assertEqual(decision.behavior, "deny")
+            await asyncio.gather(work, return_exceptions=True)
+            self.assertTrue(work.cancelled())
+            task_scheduler._running.pop(task["id"], None)
+            task_service.delete_task(task["id"])
+        run(scenario())
+
+
+class BackgroundApprovals(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        clean_state()
+        self.task = task_service.create_task("Morning mail", "send the summary", "interval", interval_seconds=3600)
+
+    def tearDown(self):
+        task_service.delete_task(self.task["id"])
+        clean_state()
+
+    async def test_a_plain_tasks_request_waits_in_its_owners_inbox_and_the_run_carries_on(self):
+        with task_scope.bind(self.task):
+            self.assertEqual(permissions.resolve_surface("none"), f"task:{self.task['id']}")
+            asking = asyncio.create_task(permissions.decide(surface="none", tool="Write",
+                                                            arguments={"file_path": "notes/today.md"}, timeout=1))
+            await asyncio.sleep(0.05)
+        waiting = permissions.background_requests(SINGLE_USER)
+        self.assertEqual(len(waiting), 1)
+        self.assertGreater(waiting[0]["expires_at"] - waiting[0]["created_at"], 3000, "an unattended wait, not 1 s")
+        self.assertIn("Morning mail", waiting[0]["origin"])
+        self.assertEqual([c["id"] for c in waiting[0]["choices"]], ["once", "reject"], "no standing grant from here")
+        self.assertEqual(permissions.background_requests("someone-else"), [])
+        rows = [r for r in bot_attention.inbox(SINGLE_USER)["rows"] if r.get("background")]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["sender"]["id"], "kairos")
+        self.assertEqual(rows[0]["actions"], ["allow", "deny"])
+        self.assertEqual(rows[0]["bucket"], "needs-you")
+        with self.assertRaises(HTTPException) as caught:   # another person cannot answer it
+            bot_attention.respond("intruder", rows[0]["id"], action="allow", expected_revision=rows[0]["revision"])
+        self.assertEqual(caught.exception.status_code, 404)
+        bot_attention.respond(SINGLE_USER, rows[0]["id"], action="allow", expected_revision=rows[0]["revision"])
+        decision = await asyncio.wait_for(asking, 2)
+        self.assertEqual(decision.behavior, "allow")
+        self.assertEqual(permissions.background_requests(SINGLE_USER), [])
+
+    async def test_an_unanswered_request_is_denied_and_says_so(self):
+        with patch.object(bot_policy, "UNATTENDED_WAIT_SECONDS", 0.2), task_scope.bind(self.task):
+            decision = await permissions.decide(surface="none", tool="Write", arguments={"file_path": "x/y"}, timeout=0.1)
+        self.assertEqual(decision.behavior, "deny")
+        self.assertIn("Nobody answered", decision.reason)
+        self.assertIn("Inbox", decision.reason)
+        self.assertTrue(any(e.get("source") == "background" and e.get("decision") == "expired" for e in permissions.audit()))
+
+    async def test_a_tasks_send_always_waits_even_with_a_saved_always_rule(self):
+        data = permissions._load()
+        data["rules"].append({"id": "r1", "tool": "send_email", "content": "me@mine.com", "behavior": "allow",
+                              "scope": "forever", "source": "asked"})
+        permissions._save(data)
+        with task_scope.bind(self.task):
+            asking = asyncio.create_task(permissions.decide(surface="none", tool="send_email", arguments={},
+                                                            target="me@mine.com", timeout=1))
+            await asyncio.sleep(0.05)
+        self.assertEqual(len(permissions.background_requests(SINGLE_USER)), 1, "queued, not sent on the old rule")
+        request = permissions.background_requests(SINGLE_USER)[0]
+        self.assertTrue(permissions.answer(request["id"], "reject", SINGLE_USER))
+        self.assertEqual((await asyncio.wait_for(asking, 2)).behavior, "deny")
+
+    async def test_a_question_from_a_plain_task_waits_in_the_inbox_and_comes_back_answered(self):
+        questions = [{"question": "Which list?", "options": [{"label": "A"}, {"label": "B"}]}]
+        with task_scope.bind(self.task):
+            asking = asyncio.create_task(permissions.ask_person(surface="none", agent_id=None, raw_questions=questions,
+                                                                tool="AskUserQuestion"))
+            await asyncio.sleep(0.05)
+        rows = [r for r in bot_attention.inbox(SINGLE_USER)["rows"] if r.get("background")]
+        self.assertEqual(rows[0]["kind"], "question")
+        bot_attention.respond(SINGLE_USER, rows[0]["id"], action="respond", expected_revision=rows[0]["revision"],
+                              answers={"Which list?": "B"})
+        outcome = await asyncio.wait_for(asking, 2)
+        self.assertEqual(outcome.status, "answered")
+        self.assertEqual(outcome.answers, {"Which list?": "B"})
+
+    async def test_outside_a_task_and_off_a_background_turn_nothing_changes(self):
+        decision = await permissions.decide(surface="none", tool="Write", arguments={"file_path": "a"}, timeout=1)
+        self.assertEqual(decision.behavior, "deny")
+        self.assertIn("cannot ask", decision.reason)
+        self.assertEqual(permissions.background_requests(SINGLE_USER), [])
+
+    async def test_a_chats_background_turn_asks_in_the_inbox_and_a_closing_window_does_not_cancel_it(self):
+        from core.session_manager import session_manager
+        session = session_manager.create_session(title="Research")
+        surface = f"chat:{session['id']}"
+        permissions.begin_background(surface)
+        try:
+            asking = asyncio.create_task(permissions.decide(surface=surface, tool="Write",
+                                                            arguments={"file_path": "a/b"}, timeout=1))
+            await asyncio.sleep(0.05)
+            waiting = permissions.background_requests(SINGLE_USER)
+            self.assertEqual(len(waiting), 1)
+            self.assertIn("background step", waiting[0]["origin"])
+            permissions.close_channel(surface)   # the window's last turn ending must not deny it
+            self.assertFalse(asking.done())
+            self.assertTrue(permissions.answer(waiting[0]["id"], "once", SINGLE_USER))
+            self.assertEqual((await asyncio.wait_for(asking, 2)).behavior, "allow")
+        finally:
+            permissions.end_background(surface)
+        self.assertNotIn(surface, permissions._background_surfaces)
+
+    async def test_the_kill_switch_turned_on_while_waiting_wins_over_a_late_allow(self):
+        with task_scope.bind(self.task):
+            asking = asyncio.create_task(permissions.decide(surface="none", tool="Write",
+                                                            arguments={"file_path": "a/b"}, timeout=1))
+            await asyncio.sleep(0.05)
+        request = permissions.background_requests(SINGLE_USER)[0]
+        safety_controls.set_halt(True, by="nobody-in-particular")   # another owner: this request stays live
+        self.assertTrue(permissions.answer(request["id"], "once", SINGLE_USER))
+        decision = await asyncio.wait_for(asking, 2)
+        self.assertEqual(decision.behavior, "deny")
+        self.assertIn("kill switch", decision.reason)
+
+
+class UnattendedConnectors(unittest.TestCase):
+    def setUp(self):
+        clean_state()
+
+    def test_connector_names_match_however_the_owner_writes_them(self):
+        self.assertEqual(connector_key("claude.ai Gmail"), "gmail")
+        self.assertEqual(connector_key("claude_ai_Gmail"), "gmail")
+        self.assertTrue(connector_named("claude_ai_Gmail", ["Gmail"]))
+        self.assertFalse(connector_named("claude_ai_Gmail", []))
+        self.assertFalse(connector_named("claude_ai_Gmail", None))
+
+    def test_a_plain_task_is_strict_and_a_chat_is_unchanged(self):
+        task = Brain()
+        self.assertTrue(task._options().strict_mcp_config, "no claude.ai connector in a run nobody watches")
+        chat = Brain(session_id="s-safety")
+        self.assertFalse(chat._options().strict_mcp_config, "an interactive chat keeps its connectors")
+
+    def test_a_named_connector_loads_but_only_it_and_never_its_send_or_forward(self):
+        brain = Brain()
+        brain.allowed_connectors = ["Gmail"]
+        self.assertFalse(brain._options().strict_mcp_config)
+        self.assertIsNone(brain._unattended_refusal("mcp__claude_ai_Gmail__search_threads"))
+        self.assertIn("would send or forward", brain._unattended_refusal("mcp__claude_ai_Gmail__send_message"))
+        self.assertIn("would send or forward", brain._unattended_refusal("mcp__claude_ai_Gmail__forward"))
+        self.assertIn("was not given", brain._unattended_refusal("mcp__claude_ai_Slack__post_message"))
+        self.assertIsNone(brain._unattended_refusal("mcp__hive_mind__send_email"), "Kairos's own tool asks itself")
+        self.assertIsNone(Brain(session_id="s2")._unattended_refusal("mcp__claude_ai_Gmail__send_message"),
+                          "interactive chats are unchanged")
+
+    def test_the_kill_switch_holds_a_runs_shell_and_any_connector_in_a_chat(self):
+        safety_controls.set_halt(True, by="me")
+        try:
+            self.assertIn("kill switch", Brain()._unattended_refusal("Bash"))
+            self.assertIsNone(Brain()._unattended_refusal("Read"), "reading goes on")
+            self.assertIn("kill switch", Brain(session_id="s3")._unattended_refusal("mcp__claude_ai_Gmail__search"))
+            self.assertIsNone(Brain(session_id="s3")._unattended_refusal("Bash"), "a person's own chat shell is theirs")
+        finally:
+            clean_state()
+
+    def test_only_the_person_names_a_tasks_connectors(self):
+        task = task_service.create_task("Digest", "read mail", "interval", interval_seconds=3600)
+        try:
+            with self.assertRaises(ValueError):
+                task_service.update_task(task["id"], allowed_connectors=["Gmail"])   # a tool's edit
+            updated = task_service.update_task(task["id"], as_person=True, allowed_connectors=["Gmail", "Gmail", " Drive "])
+            self.assertEqual(updated["allowed_connectors"], ["Gmail", "Drive"])
+            updated = task_service.update_task(task["id"], as_person=True, allowed_connectors=[])
+            self.assertNotIn("allowed_connectors", updated)
+        finally:
+            task_service.delete_task(task["id"])
+
+    def test_a_tasks_brain_carries_its_named_connectors(self):
+        from core import task_scheduler
+        brain = task_scheduler._task_brain({"id": "t", "allowed_connectors": ["Gmail"]})
+        self.assertEqual(brain.allowed_connectors, ["Gmail"])
+        self.assertEqual(task_scheduler._task_brain({"id": "t"}).allowed_connectors, [])
+
+
+class Routes(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        clean_state()
+        self.app = FastAPI()
+        self.app.include_router(safety_routes.router)
+        self.user = "member"
+        from core.middleware import require_user
+        self.app.dependency_overrides[require_user] = lambda: self.user
+
+    def tearDown(self):
+        clean_state()
+
+    async def call(self, method, path, **kw):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://t") as client:
+            return await client.request(method, path, **kw)
+
+    async def test_an_owner_changes_their_own_and_only_an_admin_changes_every_account(self):
+        with patch.object(safety_routes, "_is_admin", lambda user: user == "admin"):
+            response = await self.call("POST", "/api/safety/kill-switch", json={"on": True, "scope": "all"})
+            self.assertEqual(response.status_code, 403)
+            response = await self.call("PUT", "/api/safety/blocked", json={"entries": ["@x.com"], "scope": "all"})
+            self.assertEqual(response.status_code, 403)
+            response = await self.call("PUT", "/api/safety/blocked", json={"entries": ["nope"], "scope": "account"})
+            self.assertEqual(response.status_code, 400)
+            response = await self.call("PUT", "/api/safety/blocked", json={"entries": ["A@B.com"]})
+            self.assertEqual(response.json()["blocked"], ["a@b.com"])
+            response = await self.call("POST", "/api/safety/kill-switch", json={"on": True})
+            self.assertTrue(response.json()["kill_switch"]["on"])
+            self.assertTrue(response.json()["held"])
+            self.user = "admin"
+            response = await self.call("POST", "/api/safety/kill-switch", json={"on": True, "scope": "all"})
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.json()["all_accounts"]["on"])
+
+
+if __name__ == "__main__":
+    unittest.main()

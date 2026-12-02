@@ -87,7 +87,10 @@ def _task_brain(task: dict, *, session_id: Optional[str] = None):
     if not endpoint_id:
         if agent:
             return Brain(session_id=session_id, agent_id=agent["id"], integration_ids=agent.get("integration_ids"))
-        return Brain()
+        brain = Brain()
+        # Only the connectors the owner named on this task (core/brain.py; none by default, Chris item 41).
+        brain.allowed_connectors = list(task.get("allowed_connectors") or [])
+        return brain
     from core import model_endpoints
     from services.chat_service import _build_brain
     endpoint = model_endpoints.get_endpoint(endpoint_id)
@@ -287,6 +290,11 @@ async def _run_task(task: dict, source: str = "manual") -> Optional[bool]:
     try:
         if source == "schedule" and not card and task_service.skip_overdue_occurrence(task["id"]):
             return False
+        from core import safety_controls
+        held = safety_controls.halted()
+        if held:
+            # The kill switch (Chris item 41): nothing starts while it is on, whoever asks.
+            raise AdmissionDenied(held)
         if task.get("agent_id"):
             from services.bot_spend import check
             check(task["agent_id"])
@@ -674,6 +682,12 @@ def _page_reads_due(loop) -> None:
 
 
 async def _tick_account(loop, account_id: str) -> None:
+    from core import safety_controls
+    if safety_controls.halted():
+        # The kill switch holds new runs and queued channel sends for this account until it is turned off. Runs
+        # that come due meanwhile start when it is off, or are skipped as overdue by the usual rule.
+        await _memory_tick()
+        return
     if _lane_free("schedule", account_id):
         try:
             has_due = any(not t.get("routine") for t in task_service.due_tasks())
@@ -786,7 +800,9 @@ async def _bots_loop() -> None:
         for account_id in accounts.all_accounts():  # each account's routines and bots (Multi-Account group 5)
             try:
                 with accounts.as_account(account_id):
-                    await bot_routine_runner.tick()
+                    from core import safety_controls
+                    if not safety_controls.halted():   # the kill switch holds routines too
+                        await bot_routine_runner.tick()
             except Exception:
                 logger.exception("routine lane iteration failed")
         await asyncio.sleep(bot_routine_runner.TICK_SECONDS)

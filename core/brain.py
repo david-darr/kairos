@@ -18,6 +18,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sys
 import time
 from typing import Optional
@@ -52,6 +53,23 @@ BOT_PROXY_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__
 
 TURN_MESSAGE_TIMEOUT_SECONDS = 180
 FOLLOWUP_GRACE_SECONDS = 15
+# A connector tool that sends or forwards (claude.ai Gmail's send_email, forward_message...): never in a run nobody
+# watches (Chris item 41, 2026-12-02).
+_CONNECTOR_SEND = re.compile(r"send|forward", re.I)
+
+
+def connector_key(name: str) -> str:
+    """One spelling for a connector, as an owner writes it ("Gmail", "claude.ai Gmail") or as Claude Code names its
+    server ("claude_ai_Gmail")."""
+    key = "".join(ch if ch.isalnum() else "_" for ch in str(name or "").strip().lower())
+    for prefix in ("claude_ai_", "claudeai_"):
+        key = key.removeprefix(prefix)
+    return key.strip("_")
+
+
+def connector_named(server: str, allowed) -> bool:
+    return bool(server) and connector_key(server) in {connector_key(a) for a in (allowed or []) if connector_key(a)}
+
 
 # The SDK transport's per-JSON-line cap, read by services/chat_service.py as
 # well so the failure message can tell a user which attachment was over it.
@@ -125,6 +143,11 @@ class Brain:
     # The account whose Claude sign-in this brain's turns use; None is the current account. The chat builder
     # sets the OWNER's account on a shared connection (core/cli_env.py).
     cli_account: str | None = None
+    # The claude.ai connectors (or other Claude Code MCP servers) the owner named for this unattended task. A run
+    # nobody watches loads none unless named here (Chris item 41); task_scheduler sets it from the task record.
+    allowed_connectors: list[str] | None = None
+    # The MCP servers Kairos itself handed this connection (_options), which a fenced run may always use.
+    _explicit_servers: frozenset = frozenset()
 
     def __init__(self, vault_dir: str | None = None, cwd_override: str | None = None,
                  integration_ids: list[str] | None = None, session_id: str | None = None,
@@ -194,8 +217,9 @@ class Brain:
         # the natural handle: the chat that asked is the chat that answers. A
         # turn with no session (a scheduled task, say) has no one watching, so
         # the broker denies rather than hanging - see core/permissions.py.
+        # A plain scheduled task asks as itself ("task:<id>"), in its owner's Inbox (Chris item 41, 2026-12-02).
         self.surface = (f"chat:{session_id}" if session_id
-                        else f"agent:{agent_id}" if agent_id else "none")
+                        else f"agent:{agent_id}" if agent_id else permissions.resolve_surface("none"))
         # The Claude Code CLI session to reopen on connect, when this chat has
         # one (services/chat_service.py reads it from the session record).
         # Resuming keeps the real conversation - its turns, tool results and
@@ -397,6 +421,7 @@ class Brain:
                 "env": {"JARVIS_TOOL_TOKEN": self._proxy_token, "JARVIS_API_BASE": local_api_base()}}}
         mcp_servers = {**mcp_servers, "hive_mind": hive_mind_server.get_hive_mind_server(
             self.session_id, self.is_admin, self.turn_taint, self.agent_id)}
+        self._explicit_servers = frozenset(mcp_servers)
 
         # A generated file needs somewhere to be built that isn't the vault
         # (David's ask 2026-09-12, after a live test found Claude writing a
@@ -442,7 +467,11 @@ class Brain:
             permission_mode="plan" if self.read_only else "default",
             disallowed_tools=disabled,
             mcp_servers=mcp_servers,
-            strict_mcp_config=self.read_only or bool(self.agent_id),
+            # Bots, and every run nobody watches (a scheduled task, a built-in brief), load only the servers Kairos
+            # hands them: no claude.ai connector such as Gmail, whose send and forward would go round Kairos's own
+            # approvals (Chris item 41). A task whose owner named connectors runs unfenced, and the tool hook
+            # (_unattended_refusal) admits only those, never their send or forward.
+            strict_mcp_config=self.read_only or bool(self.agent_id) or (self._unattended() and not self.allowed_connectors),
             allowed_tools=allowed_tools,
             model=self.model,
             effort=self.effort,
@@ -471,7 +500,8 @@ class Brain:
         if self.read_only and not self._plan_tool(input_data.get('tool_name', '')):
             return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
                     'permissionDecisionReason': 'Forge Plan mode is read-only.'}}
-        refusal = self._grant_refusal(input_data.get('tool_name', ''), input_data.get('tool_input') or {})
+        refusal = (self._unattended_refusal(input_data.get('tool_name', ''))
+                   or self._grant_refusal(input_data.get('tool_name', ''), input_data.get('tool_input') or {}))
         if refusal:
             return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
                     'permissionDecisionReason': refusal}}
@@ -486,6 +516,33 @@ class Brain:
             return {}
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                        "permissionDecisionReason": f"Blocked by a hook: {reason}"}}
+
+    def _unattended(self) -> bool:
+        """A run nobody is watching: no chat behind it (a scheduled task, a built-in brief, a bot's run)."""
+        return not self.session_id
+
+    def _unattended_refusal(self, tool_name: str) -> Optional[str]:
+        """Checked on every Claude tool call, pre-approved or not (Chris item 41, 2026-12-02): the kill switch holds
+        outside actions (and everything but reading in a run nobody watches), and a plain task reaches only the MCP
+        servers Kairos handed it plus the connectors its owner named, never a connector's send or forward."""
+        from core import safety_controls
+        unattended = self._unattended() or self._self_turn
+        if safety_controls.held_tool(tool_name, unattended=unattended) or (unattended and not self._plan_tool(tool_name)):
+            held = safety_controls.halted()
+            if held:
+                return held
+        if not self._unattended() or self.agent_id or not tool_name.startswith("mcp__"):
+            return None
+        server = tool_name.split("__")[1] if tool_name.count("__") >= 2 else ""
+        if server in self._explicit_servers:
+            return None
+        if not connector_named(server, self.allowed_connectors):
+            return (f"{tool_name} is a connector this scheduled task was not given. Runs nobody watches use only "
+                    "Kairos's own tools, which ask in the Inbox; the task's owner can name a connector on the task.")
+        if _CONNECTOR_SEND.search(tool_name.rsplit("__", 1)[-1]):
+            return (f"{tool_name} would send or forward through a connector, which runs nobody watches may not do. "
+                    "Use Kairos's send_email: it checks the blocked-recipient list and waits for the owner's OK.")
+        return None
 
     def _grant_refusal(self, tool_name: str, args: dict):
         """A bot's grants judge every Claude tool call, pre-approved or not, native or Kairos's.
@@ -520,8 +577,11 @@ class Brain:
         guess made in this app. Falling back to a derived scope keeps the
         prompt useful when no suggestion arrives.
         """
-        if self._self_turn:
-            return PermissionResultDeny(message='No approval channel is open for a background turn.', interrupt=False)
+        # A background turn (the CLI's own, after a background job ended) no longer denies everything: its requests
+        # and questions wait in the owner's Inbox (permissions.begin_background, Chris item 8, 2026-12-02).
+        refusal = self._unattended_refusal(tool_name)
+        if refusal:
+            return PermissionResultDeny(message=refusal, interrupt=False)
         if tool_name == "AskUserQuestion":
             return await self._ask_person(arguments)
         if self.read_only and not self._plan_tool(tool_name):
@@ -713,6 +773,8 @@ class Brain:
                         type(message).__name__ in ('AssistantMessage', 'UserMessage', 'StreamEvent')):
                     self._self_turn = True
                     self._self_turn_done.clear()
+                    if self.session_id:
+                        permissions.begin_background(self.surface)
                     # One CLI turn can answer several completed tasks. New
                     # notifications observed during it belong to a later turn.
                     self._known_background.difference_update(self._pending_followups)
@@ -734,6 +796,8 @@ class Brain:
                             await self.followup_handler(''.join(tally.parts).strip(), tally,
                                                         {**(tally.finished.data if tally.finished else {}), 'started_at': began})
                     finally:
+                        if self.session_id:
+                            permissions.end_background(self.surface)
                         self._self_turn = False
                         self._self_turn_done.set()
                         self._followup_changed.set()
