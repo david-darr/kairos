@@ -11,6 +11,7 @@ OpenAI-compatible endpoint) and real processes where stopping is the point:
 - Swarm's event kinds are the contract's.
 """
 import asyncio
+import contextlib
 import json
 import os
 import sys
@@ -62,6 +63,13 @@ def assert_well_formed(test, items):
             started.add(item.data["id"])
         elif item.kind is K.TOOL_FINISHED:
             test.assertIn(item.data["id"], started, "a tool finished that never started")
+
+
+@contextlib.asynccontextmanager
+async def no_checkpoint(*args, **kwargs):
+    """A chat turn first snapshots its roots, the app's own checkout among them: cold, that read the whole repository
+    (6 s alone, past the stop test's 20 s under a parallel run; routine-flake 2026-12-02). Not what these test."""
+    yield
 
 
 def usage_summary():
@@ -360,6 +368,7 @@ class HomeUsageTests(unittest.IsolatedAsyncioTestCase):
         patch.object(chat_service, "_resolve_endpoint", return_value=LOCAL).start()
         patch("core.model_endpoints.resolve_runtime", return_value=("http://fake", "local-model", None, None)).start()
         patch.object(chat_service, "_run_context", side_effect=lambda *a: runs.RunContext("chat")).start()
+        patch.object(chat_service.file_checkpoints, "around_turn", no_checkpoint).start()
 
     async def asyncTearDown(self):
         patch.stopall()
@@ -455,7 +464,8 @@ class ChatStopTests(unittest.IsolatedAsyncioTestCase):
                 pass
 
         with patch.object(chat_service, "_resolve_endpoint", return_value=LOCAL), \
-             patch.object(chat_service, "_get_brain", return_value=(Slow(), False)):
+             patch.object(chat_service, "_get_brain", return_value=(Slow(), False)), \
+             patch.object(chat_service.file_checkpoints, "around_turn", no_checkpoint):
             task = asyncio.create_task(consume())
             ready = asyncio.create_task(streaming.wait())
             await asyncio.wait({task, ready}, timeout=20, return_when=asyncio.FIRST_COMPLETED)

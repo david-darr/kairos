@@ -8,6 +8,7 @@ import asyncio
 import copy
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -69,7 +70,9 @@ def bounds(start=None, end=None):
             return dt.replace(tzinfo=dt.tzinfo or timezone.utc).timestamp()
         except (ValueError, TypeError, AttributeError):
             raise ValueError("Use an ISO date or timestamp") from None
-    end = parse(end, time.time())
+    # The default end takes in "now" itself: a run stamped in the clock's current tick (15.6 ms on Windows) sat
+    # exactly at an exclusive end and was left out (routine-flake, 2026-12-02).
+    end = parse(end, math.nextafter(time.time(), math.inf))
     start = parse(start, end - 30 * 86400)
     if not (0 <= start <= end and end - start <= 366 * 86400):
         raise ValueError("Choose a range of at most 366 days")
