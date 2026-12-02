@@ -7,7 +7,8 @@ where state lives. Routes and services call into it; it never imports `tabs/`.
 
 - **Turns (one brain per provider):** `brain.py` (Claude Agent SDK),
   `codex_brain.py`, `external_brain.py` (API and local models),
-  `antigravity_brain.py`; `providers/` holds the wire clients. What every model
+  `antigravity_brain.py`; `providers/` holds the wire clients (`tool_stream.py`: an API or local model's tool
+  rounds streamed while a live turn's make is drafted, rebuilt to the plain request's exact reply). What every model
   is told first: `system_prompt.py`.
 - **Tools:** `tool_registry.py` declares every model tool once, for all
   providers. `tool_search.py` is the search bridge for tools not listed directly;

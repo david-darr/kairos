@@ -6,6 +6,9 @@
 //                        left in the composer; 20 text packets grow the Code view (line numbered, as text) while Preview
 //                        waits; the draft is never in the pane's saved state; then the tool runs (make_changed) and done
 //                        shows the stored make: Preview, v1, the app running in its sandbox, and the draft gone.
+//   makes-stream-api     (2026-12-02) the same for an API model: packets from the real streamed tool loop reading the
+//                        OpenAI-compatible, Anthropic and Responses fixture streams open the pane within a second and
+//                        fill Code to exactly the call's content, then done shows the stored make.
 //   makes-stream-cancel  with a document showing, a turn starts a new app's draft and is stopped half way (the Stop button):
 //                        the draft goes, the pane shows the document again, and no make or version was saved. And with
 //                        the pane closed, a whole-content make_update of that document stopped half way (with no dropped
@@ -118,6 +121,42 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, liveBro
         liveFinish('s1');
         if (width === 1440) { await capture(`makes-c-done-${look}`); shots.push(`makes-c-done-${look}`); }
         await close(); await delay(120);
+
+        // makes-stream-api (2026-12-02): an API model's make opens and fills the pane exactly as Claude Code's does. Its
+        // packets come from the REAL streamed tool loop (core/providers/openai_compatible.py) reading each provider's
+        // fixture stream: OpenAI-compatible chat completions, Anthropic Messages and OpenAI Responses.
+        for (const provider of ['openai_compatible', 'anthropic', 'responses']) {
+          await focusComposer();
+          live = startRun('s1');
+          await waitFor("document.getElementById('chat-send')?.dataset.mode === 'stop'");
+          const api = await makesApps.call('POST', '/__test/api-drafts', { provider, output: '[Make: x](/makes/000000000000)' });
+          const ap = api.packets;
+          assert.equal(ap[0].phase, 'start', `${provider}: the call starts the draft`);
+          assert.deepEqual(ap.slice(-2).map(p => p.phase), ['written', 'done'], `${provider}: then written and done`);
+          assert.ok(ap.filter(p => p.phase === 'text').length >= 5, `${provider}: the content arrives in pieces`);
+          const asked = Date.now();
+          send('s1', live, ap[0]);
+          await waitFor(`!!document.querySelector('${active}[data-draft-state] .makes-draft-source')`, 3000);
+          const took = Date.now() - asked;
+          assert.ok(took < 1000, `${provider}: the pane opened within a second of the call starting (${took} ms, ${where})`);
+          assert.ok(await composerFocused(), `${provider}: focus stays in the composer (${where})`);
+          assert.equal(await js(`document.querySelector('${active} .makes-view-btn[data-view=code]')?.getAttribute('aria-checked')`), 'true', `${provider}: the draft shows Code (${where})`);
+          const grown = [];
+          for (const packet of ap.slice(1, -2)) { send('s1', live, packet); await delay(25); grown.push((await sourceText() || '').length); }
+          assert.ok(grown.every((n, i) => !i || n >= grown[i - 1]) && new Set(grown).size >= 5, `${provider}: the Code view grew piece by piece (${where}): ${grown}`);
+          assert.equal(await sourceText(), api.content, `${provider}: the draft shows exactly what the model wrote (${where})`);
+          assert.equal(await js(`document.querySelector('${active} h2')?.textContent`), api.title, `${provider}: named by the call's title (${where})`);
+          if (width === 1440 && provider === 'anthropic') { await capture(`makes-api-stream-${look}`); shots.push(`makes-api-stream-${look}`); }
+          assert.equal(await js(`document.querySelectorAll('${pane} iframe, ${pane} webview').length`), 0, `${provider}: nothing of the draft runs (${where})`);
+          send('s1', live, ap.at(-2));
+          const madeId = await makesApps.addMake('s1', 'app', api.title, TIP);   // what the tool saved
+          liveBroadcast({ type: 'make_changed', makeId: madeId, sessionId: 's1', version: 1, makeType: 'app', title: api.title, by: api.model });
+          send('s1', live, { ...ap.at(-1), makeId: madeId });
+          await waitFor(`!document.querySelector('${draftTab}') && document.querySelector('${active} h2')?.textContent === ${JSON.stringify(api.title)}`, 10000);
+          assert.ok(await composerFocused(), `${provider}: focus stayed in the composer throughout (${where})`);
+          liveFinish('s1');
+          await close(); await delay(120);
+        }
 
         // makes-stream-cancel: a new app's draft, stopped half way, with a document showing --------------------------
         // After Stop, this check goes on as a server would if the turn had NOT stopped: the rest of the call, then the tool
