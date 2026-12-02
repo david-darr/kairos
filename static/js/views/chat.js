@@ -1396,14 +1396,23 @@ export async function render(container, tabId, options = {}) {
   main.append(messages, dock);
   const timeline = mountChatTimeline(main, messages, () => activeSessionId);
   activeTimeline = timeline;
-  // The header floats over the transcript (redesign-chat.css): its height is the space the transcript keeps above its first
-  // message and below which its scroll bar starts. Both heights are written only when one of them changes size.
-  const dockObserver = new ResizeObserver(() => {
-    main.style.setProperty('--composer-height', `${dock.offsetHeight}px`);
-    main.style.setProperty('--chat-head-h', `${mobileHeader.offsetHeight}px`);
-  });
+  const dockObserver = new ResizeObserver(() => main.style.setProperty('--composer-height', `${dock.offsetHeight}px`));
   dockObserver.observe(dock);
-  dockObserver.observe(mobileHeader);
+  // The header floats over the transcript (redesign-chat.css): its height is the space the transcript keeps above its first
+  // message and below which its scroll bar starts. Written in the next frame and only when it changed, never inside the
+  // observer's own delivery, so the layout it moves can never make a ResizeObserver loop.
+  let headFrame = 0, headShown = '';
+  const headObserver = new ResizeObserver(() => {
+    if (headFrame) return;
+    headFrame = requestAnimationFrame(() => {
+      headFrame = 0;
+      const height = `${mobileHeader.offsetHeight}px`;
+      if (height === headShown) return;
+      headShown = height;
+      main.style.setProperty('--chat-head-h', height);
+    });
+  });
+  headObserver.observe(mobileHeader);
   const jump = el('button', { type: 'button', class: 'chat-jump btn', text: '↓ Latest', hidden: true, onclick: () => messages.scrollTo({ top: messages.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' }) });
   main.append(jump);
   messages.addEventListener('scroll', () => { jump.hidden = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 160; });
@@ -1630,6 +1639,8 @@ export async function render(container, tabId, options = {}) {
     toolsObserver.disconnect();
     menuStateObserver.disconnect();
     dockObserver.disconnect();
+    headObserver.disconnect();
+    cancelAnimationFrame(headFrame);
     dock.getAnimations().forEach(animation => animation.cancel());
     closeSessionMenu();
     closeDocumentsMenu?.();
