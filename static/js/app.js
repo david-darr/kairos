@@ -174,7 +174,7 @@ function switchTabNow(tabId, options) {
   // Home and Chats are one surface (the New chat start screen): moving between them does not fade; opening a conversation does.
   if (['home', 'chat'].includes(tabId) && ['home', 'chat'].includes(activeTab) && !options.sessionId) return performSwitch(tabId, options);
   // Every other tab change cross-fades (below); the phone shell changes tabs without it.
-  if (!isPhoneShell() && activeTab && tabId !== activeTab && document.startViewTransition) return fadeSwitch(tabId, options);
+  if (!isPhoneShell() && activeTab && tabId !== activeTab && document.startViewTransition) return fadeSwitch(tabId, options, navigationRequests);
   return performSwitch(tabId, options);
 }
 
@@ -190,7 +190,7 @@ let fadeRun = 0;
 const FIRST_DRAW_WAIT = 80;
 // A sidebar rebuild that logs its failure (the console check of the UI tests sees it) instead of hiding it.
 const rebuildSidebar = () => buildSidebar().catch(error => { console.error('Sidebar rebuild failed', error); });
-function fadeSwitch(tabId, options) {
+function fadeSwitch(tabId, options, request) {
   const root = document.documentElement;
   root.classList.add("tab-fade");
   const run = ++fadeRun;   // a quick second change skips the first transition; only the latest may end the fade
@@ -198,6 +198,10 @@ function fadeSwitch(tabId, options) {
     let transition;
     try {
       transition = document.startViewTransition(() => {
+        // The transition calls back a frame later. A navigation asked for in the meantime has already run (Home from
+        // Chats does not fade) or is queued after this one; either way it is where the person is going, so this one is
+        // dropped. Without this a quick Forge then Kairos switched to Kairos Home and then back to Forge (2026-12-01).
+        if (request !== navigationRequests) { resolve(); return; }
         const ctx = {};
         const run = performSwitchNow(tabId, options, ctx);
         run.then(() => ctx.rebuild).then(resolve, resolve);
