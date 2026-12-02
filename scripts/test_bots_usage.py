@@ -73,8 +73,10 @@ class UsageTests(unittest.TestCase):
     def test_a_run_recorded_in_the_clocks_current_tick_is_read_back(self):
         # The flake (2026-12-02): the default range ended at "now", exclusive, so a run stamped in the same tick of a
         # coarse clock (15.6 ms on Windows) was left out.
-        with patch("time.time", return_value=time.time()):
-            context = runs.RunContext("chat", agent_id="usage-bot", model="unknown")
+        tick = time.time()
+        with patch("time.time", return_value=tick):
+            # started_at's default factory holds the real clock, which the patch does not reach.
+            context = runs.RunContext("chat", agent_id="usage-bot", model="unknown", started_at=tick)
             runs.record(context, runs.Tally(), "finished")
             self.assertEqual([r["run_id"] for r in bot_usage.rows()], [context.run_id])
 
