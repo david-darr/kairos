@@ -115,10 +115,13 @@ def bot_drive_refusal(owner: str, agent_id, is_admin: bool, drive_account) -> Op
             f"{' for that account' if verdict.code == 'account' else ''}. {verdict.reason}").strip()
 
 
-async def collect(owner: str, items, session_id=None, agent_id=None, is_admin: bool = False) -> list[dict]:
-    """Each attachment as {name, mime, data, size, source}, refused as a whole when any one is not allowed or the total
-    is too big. `items`: a list of {"path": ...} or {"drive_file_id": ..., "drive_account": ...} (a bare string is a path).
-    A bot's Drive file needs its own google_drive grant and account (bot_drive_refusal)."""
+async def plan(owner: str, items, session_id=None, agent_id=None, is_admin: bool = False) -> list[dict]:
+    """What will be attached, from metadata only (review N3, 2026-12-02): nothing is downloaded or read, so no file's
+    bytes are held while an approval card waits. Each entry: {kind: "path"|"drive", name, size (0 when a Google Doc is
+    exported at send time), source, and the real path, or the Drive file id, account id and mime type}. Refused as a
+    whole when any one is not allowed or the known sizes pass the cap. `items`: a list of {"path": ...} or
+    {"drive_file_id": ..., "drive_account": ...} (a bare string is a path). A bot's Drive file needs its own
+    google_drive grant and account (bot_drive_refusal)."""
     if items in (None, "", []):
         return []
     if not isinstance(items, list) or len(items) > SEND_MAX_FILES:
@@ -132,24 +135,72 @@ async def collect(owner: str, items, session_id=None, agent_id=None, is_admin: b
         path, drive = item.get("path"), item.get("drive_file_id")
         if bool(path) == bool(drive) or not isinstance(path or drive, str):
             raise AttachmentRefused("Each attachment names one path or one drive_file_id.")
-        room = SEND_MAX_TOTAL - total
         if path:
             file = own_file(path, session_id, agent_id)
-            if file.stat().st_size > room:
-                raise AttachmentRefused(f"{file.name} would take the attachments past {size_text(SEND_MAX_TOTAL)}.")
-            data = await asyncio.to_thread(file.read_bytes)
-            got = {"name": safe_name(file.name), "mime": _mime(file.name), "data": data, "source": "your files"}
+            entry = {"kind": "path", "path": str(file), "name": safe_name(file.name), "size": file.stat().st_size,
+                     "source": "your files"}
         else:
             refusal = bot_drive_refusal(owner, agent_id, is_admin, item.get("drive_account"))
             if refusal:
                 raise AttachmentRefused(refusal)
             try:
                 ident = google.resolve_own_account(owner, item.get("drive_account"))
-                found = await google.drive_attachment(drive, ident, max_bytes=room)
+                info = await google.file_info(drive, ident)
             except google.GoogleError as problem:
                 raise AttachmentRefused(f"Drive file {drive[:80]}: {problem}")
-            got = {"name": safe_name(found["name"]), "mime": _mime(found["name"], found["mime"]), "data": found["data"],
-                   "source": "Google Drive"}
+            mime, name = str(info.get("mimeType") or ""), safe_name(info.get("name") or "file")
+            if mime in google.DRIVE_EXPORTS:
+                extension = google.DRIVE_EXPORTS[mime][1]
+                name, size = (name if name.lower().endswith(extension) else name + extension), 0
+            elif mime.startswith("application/vnd.google-apps."):
+                raise AttachmentRefused(f"{name} is a Google {mime.rsplit('.', 1)[-1]}, which can't be attached. "
+                                        "Share its link instead.")
+            else:
+                size = int(info.get("size") or 0)
+            entry = {"kind": "drive", "file_id": drive, "account": ident, "mime": mime, "name": name, "size": size,
+                     "source": f"Google Drive {(google.account_info(ident) or {}).get('email') or ''}".strip()}
+        total += entry["size"]
+        if total > SEND_MAX_TOTAL:
+            raise AttachmentRefused(f"{entry['name']} would take the attachments past {size_text(SEND_MAX_TOTAL)}.")
+        out.append(entry)
+    return out
+
+
+def _changed(entry: dict, why: str) -> AttachmentRefused:
+    return AttachmentRefused(f"{entry['name']} changed after the approval ({why}), so nothing was sent. Ask again to "
+                             "send the file as it is now.")
+
+
+async def fetch(owner: str, planned: list[dict]) -> list[dict]:
+    """Read the planned files, only now (after the approval), and check each still is what the card showed: the same
+    real file and size on disk, the same Drive file, account, kind and size (an exported Google Doc: within the cap).
+    Returns {name, mime, data, size, source}; refuses with plain words on any difference."""
+    from core import google_workspace as google
+    out, total = [], 0
+    for entry in planned:
+        if entry["kind"] == "path":
+            try:
+                data = await asyncio.to_thread(Path(entry["path"]).read_bytes)
+            except OSError:
+                raise _changed(entry, "it is no longer there")
+            if len(data) != entry["size"]:
+                raise _changed(entry, f"it is {size_text(len(data))} now, not {size_text(entry['size'])}")
+            got = {"name": entry["name"], "mime": _mime(entry["name"]), "data": data, "source": entry["source"]}
+        else:
+            if not google.owns(owner, entry["account"]):
+                raise _changed(entry, "its Google account is no longer yours to use")
+            try:
+                found = await google.drive_attachment(entry["file_id"], entry["account"],
+                                                      max_bytes=SEND_MAX_TOTAL - total)
+            except google.GoogleError as problem:
+                raise AttachmentRefused(f"{entry['name']}: {problem}")
+            exported = entry["mime"] in google.DRIVE_EXPORTS
+            if (not exported and found["mime"] != entry["mime"]) or safe_name(found["name"]) != entry["name"]:
+                raise _changed(entry, "it was renamed or replaced in Drive")
+            if not exported and len(found["data"]) != entry["size"]:
+                raise _changed(entry, f"it is {size_text(len(found['data']))} now, not {size_text(entry['size'])}")
+            got = {"name": entry["name"], "mime": _mime(entry["name"], found["mime"]), "data": found["data"],
+                   "source": entry["source"]}
         got["size"] = len(got["data"])
         total += got["size"]
         if total > SEND_MAX_TOTAL:
@@ -158,13 +209,19 @@ async def collect(owner: str, items, session_id=None, agent_id=None, is_admin: b
     return out
 
 
+async def collect(owner: str, items, session_id=None, agent_id=None, is_admin: bool = False) -> list[dict]:
+    """plan() then fetch() at once, for a draft (nothing waits for an approval in between)."""
+    return await fetch(owner, await plan(owner, items, session_id, agent_id, is_admin))
+
+
 def summary(files: list[dict]) -> str:
-    """What an approval card says about the files: every name, size and source."""
+    """What an approval card says about the files: every name, size and source (from plan(): no bytes needed)."""
     if not files:
         return ""
     total = sum(f["size"] for f in files)
     return (f"Attachments ({len(files)}, {size_text(total)} in all):\n"
-            + "\n".join(f"- {f['name']} ({size_text(f['size'])}, from {f['source']})" for f in files))
+            + "\n".join(f"- {f['name']} ({size_text(f['size']) if f['size'] else 'exported when sent'}, "
+                        f"from {f['source']}{', id ' + f['file_id'] if f.get('file_id') else ''})" for f in files))
 
 
 async def describe_send(ctx, args: dict, draft: bool = False) -> tuple[str, str]:

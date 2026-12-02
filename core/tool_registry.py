@@ -1448,12 +1448,15 @@ _ATTACHMENTS = {"type": "array", "maxItems": 10, "description":
                                   "drive_account": _str("The Google account it is in; omit for the default")})}
 
 
-async def _attachments_or_refusal(args, ctx, owner):
-    """The checked files for a send or a draft, or the words that say why not."""
+async def _attachments_or_refusal(args, ctx, owner, step: str = "collect", planned=None):
+    """The checked files for a send or a draft, or the words that say why not. step "plan" reads metadata only (for the
+    approval card); "fetch" reads the planned files after the approval; "collect" does both at once (a draft)."""
     from core import email_attachments
     try:
-        return await email_attachments.collect(owner, args.get("attachments"), ctx.session_id, ctx.agent_id,
-                                               ctx.is_admin), None
+        if step == "fetch":
+            return await email_attachments.fetch(owner, planned or []), None
+        run = email_attachments.plan if step == "plan" else email_attachments.collect
+        return await run(owner, args.get("attachments"), ctx.session_id, ctx.agent_id, ctx.is_admin), None
     except email_attachments.AttachmentRefused as problem:
         return None, str(problem)
 
@@ -1510,11 +1513,12 @@ async def _send_email(args, ctx):
         message = email_send.validate(args, owner)
     except ValueError as problem:
         return f"Not sent: {problem}"
-    files, refusal = await _attachments_or_refusal(args, ctx, owner)
+    # The card is built from metadata only; the files are read after the approval (review N3), so nothing is held while
+    # a card waits, and what is sent is checked against what the card showed.
+    planned, refusal = await _attachments_or_refusal(args, ctx, owner, "plan")
     if refusal:
         return f"Not sent: {refusal}"
-    message["attachments"] = files
-    attached = email_attachments.summary(files)
+    attached = email_attachments.summary(planned)
     decision = await permissions.decide(
         surface=ctx.permission_surface, tool="send_email", arguments=args, target=message["from"],
         title=f"Send email from {message['from']}",
@@ -1523,6 +1527,10 @@ async def _send_email(args, ctx):
         is_admin=ctx.is_admin, force_prompt=bool(ctx.turn_taint and ctx.turn_taint.tainted))
     if decision.behavior != "allow":
         return f"Not sent: {decision.reason or 'not approved'}"
+    files, refusal = await _attachments_or_refusal(args, ctx, owner, "fetch", planned)
+    if refusal:
+        return f"Not sent: {refusal}"
+    message["attachments"] = files
     try:
         result = await email_send.send(message, owner)
     except Exception as problem:  # surface transport errors to the model, never claim success
