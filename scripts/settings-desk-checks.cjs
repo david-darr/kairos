@@ -128,7 +128,7 @@ module.exports = async function settingsDesk({ js, win, waitFor, delay, navigate
   // The fewest visible controls a page must show before it counts as loaded: what was recorded from dev for it, or while recording,
   // the floor above (one for every page that has any).
   const floorFor = (id, bag = 'controls') => {
-    if (before) return (((before[bag] || {})[id]) || []).filter(c => c.visible).length;
+    if (before) return renamed(((before[bag] || {})[id]) || [], bag === 'controls' ? id : '').filter(c => c.visible).length;   // less what was retired on purpose
     return RECORD_FLOORS[id] || (bag === 'authControls' ? 5 : NO_CONTROLS.has(id) ? 0 : 1);
   };
   // A page is settled when its controls are the same three polls in a row (250 ms apart), it shows at least the controls it is meant to
