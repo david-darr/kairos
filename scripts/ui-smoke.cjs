@@ -737,6 +737,13 @@ app.whenReady().then(async () => {
       console.log('PASS: Settings desk (grouped list, every section, every control, both looks, two widths).');
       return;
     }
+    if (process.argv.includes('--model-accounts-only')) {  // several Claude and ChatGPT sign-ins: Settings and the model menu, desktop and phone (model-accounts-checks.cjs)
+      await require('./model-accounts-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, writes, overflow });
+      assert.deepEqual(errors, [], 'model accounts renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['model accounts'], errors }, null, 2));
+      console.log('PASS: model sign-ins (Settings list, email, plan, usage, add, sign in, default, rename, remove asks; the model menu names them; desktop and phone).');
+      console.log('Screenshots: ' + output); return;
+    }
     if (process.argv.includes('--composer-voice-only')) {  // Dictate and Open Mic beside Send, in every composer with voice (composer-voice-checks.cjs, 2026-11-30)
       await require('./composer-voice-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes, demoState, base, errors });
       if (process.env.COMPOSER_VOICE_SHOTS_ONLY !== '1') assert.deepEqual(errors, [], 'No composer voice renderer errors');
@@ -919,6 +926,7 @@ app.whenReady().then(async () => {
     win.setContentSize(1440, 900); await delay(350);
     await js("document.getElementById('onboarding-overlay').classList.add('hidden')");
     await require('./model-setup-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, writes });
+    await require('./model-accounts-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, writes, overflow });
     await require('./slash-help-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, writes });
     console.log('PASS: model setup desktop/phone onboarding, install approval/progress, sign-ins, API test, local background handoff, skip and re-entry.');
     // Forge Preview uses the same fixture backend, navigation and popup checks.

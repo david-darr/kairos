@@ -31,7 +31,9 @@ export function renderMobileCatalogMenu(menu, { endpoints, endpointId, model, ef
   const fragment = document.createDocumentFragment();
   const connections = el('div', { class: 'model-connection-list' });
   for (const endpoint of endpoints) {
-    const row = button(endpoint.name, () => onConnection(endpoint.id), `model-picker-item model-connection-item${endpoint.id === endpointId ? ' active' : ''}`);
+    // The sign-in, when the profile has more than one and the name does not already say it (Settings > Models and connections).
+    const signIn = endpoint.sign_in && !String(endpoint.name || '').includes(endpoint.sign_in) ? ` · ${endpoint.sign_in}` : '';
+    const row = button(endpoint.name + signIn, () => onConnection(endpoint.id), `model-picker-item model-connection-item${endpoint.id === endpointId ? ' active' : ''}`);
     row.dataset.endpointId = endpoint.id;
     row.dataset.endpointName = endpoint.name;
     row.dataset.provider = endpoint.provider || ({ claude_cli: 'Claude', codex_cli: 'Codex', antigravity_cli: 'Antigravity', api: 'API connections' }[endpoint.kind] || endpoint.kind);

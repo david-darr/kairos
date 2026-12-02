@@ -40,7 +40,8 @@ where state lives. Routes and services call into it; it never imports `tabs/`.
 - **Background work:** `task_scheduler.py`, `helpers.py`, `swarm/`, `events.py`,
   `outbox.py`.
 - **Models:** `model_endpoints.py`, `model_catalog.py`, `model_discovery.py`,
-  `ollama_client.py`, `llamacpp_engine.py`, `claude_cli.py`, `codex_cli.py`.
+  `ollama_client.py`, `llamacpp_engine.py`, `claude_cli.py`, `codex_cli.py`; whose CLI sign-in a turn uses:
+  `cli_env.py` (each profile's homes), `cli_sign_ins.py` (several named sign-ins, each its own folder and connection).
 - **Design canvas:** the `design_*.py` files. **Makes** (a chat's apps, documents, diagrams and code, with versions;
   an app runs in a sandboxed frame): `chat_makes.py` (store, frame policy and page, copies, an app's storage, the
   self-contained export, whose app keeps its storage in the browser), `make_tools.py` (the tools) and `make_drafts.py` (a make shown live while the model writes it:

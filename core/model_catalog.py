@@ -114,12 +114,13 @@ def _claude_efforts() -> tuple[str, ...]:
     return _CLAUDE_EFFORT_FALLBACK
 
 
-def _codex_cache_path() -> str:
+def _codex_cache_path(account_id=None) -> str:
     """`$CODEX_HOME` is Codex's own documented override (its `-c` help text
     refers to `$CODEX_HOME/config.toml`), so honour it rather than assuming
-    the default location."""
+    the default location. `account_id` is anything cli_env takes: an added
+    sign-in (a SignInHome) reads its own folder's cache."""
     from core import cli_env
-    return os.path.join(cli_env.codex_dir(), "models_cache.json")
+    return os.path.join(cli_env.codex_dir(account_id), "models_cache.json")
 
 
 # (mtime, size) -> parsed models. The cache file is ~220KB and the picker can
@@ -143,20 +144,20 @@ def _antigravity_models():
         for level in ("low", "medium", "high")), source="curated")
 
 
-# (expires, models, the Codex folder they were read for): one account's live list is never another's.
-_codex_live: tuple[float, list[dict], str] | None = None
+# The Codex folder the live list was read for -> (expires, models): one account's or one sign-in's live list is never
+# another's (core/cli_sign_ins.py: each sign-in has its own folder, and its plan may offer other models).
+_codex_live: dict[str, tuple[float, list[dict]]] = {}
 
 
-def remember_codex_live(models: list[dict], ttl_seconds: int = 300, account_id: str | None = None) -> None:
+def remember_codex_live(models: list[dict], ttl_seconds: int = 300, account_id=None) -> None:
     """Share the app-server's current effort/capacity data with validation."""
-    global _codex_live
     from core import cli_env
-    _codex_live = (time.monotonic() + ttl_seconds, models, cli_env.codex_dir(account_id))
+    _codex_live[cli_env.codex_dir(account_id)] = (time.monotonic() + ttl_seconds, models)
 
 
-def _load_codex_models() -> list[dict]:
+def _load_codex_models(account_id=None) -> list[dict]:
     global _codex_cache
-    path = _codex_cache_path()
+    path = _codex_cache_path(account_id)
     try:
         stat = os.stat(path)
     except OSError:
@@ -226,7 +227,7 @@ def _claude_catalog() -> list[dict]:
     } for m in _CLAUDE_MODELS]
 
 
-def list_models(kind: str) -> list[dict]:
+def list_models(kind: str, account_id=None) -> list[dict]:
     """Selectable models for an endpoint kind. Empty list (not an error) for
     a kind with no catalog, or when Codex's cache isn't present — the custom
     model-ID field stays available either way, so the picker degrades to
@@ -235,41 +236,47 @@ def list_models(kind: str) -> list[dict]:
         return _antigravity_models()
     if kind == "codex_cli":
         from core import cli_env
-        if _codex_live and time.monotonic() < _codex_live[0] and _codex_live[2] == cli_env.codex_dir():
-            return _codex_live[1]
-        return _load_codex_models()
+        live = _codex_live.get(cli_env.codex_dir(account_id))
+        if live and time.monotonic() < live[0]:
+            return live[1]
+        return _load_codex_models(account_id)
     if kind == "claude_cli":
         return _claude_catalog()
     return []
 
 
-def get_model(kind: str, model_id: str | None) -> dict | None:
+def _models(kind: str, account_id=None) -> list[dict]:
+    """list_models, naming a sign-in only when there is one (so a one-argument stand-in still fits)."""
+    return list_models(kind) if account_id is None else list_models(kind, account_id)
+
+
+def get_model(kind: str, model_id: str | None, account_id=None) -> dict | None:
     if not model_id:
         return None
-    for entry in list_models(kind):
+    for entry in _models(kind, account_id):
         if entry["id"] == model_id or entry.get("alias") == model_id:
             return entry
     return None
 
 
-def supported_efforts(kind: str, model_id: str | None) -> list[str]:
+def supported_efforts(kind: str, model_id: str | None, account_id=None) -> list[str]:
     """Effort values valid for a specific model. A model that isn't in the
     catalog (a custom ID the user typed) has no advertised list, so the
     provider-wide union is used — see validate_effort() for why that's the
     honest ceiling rather than either rejecting outright or accepting
     anything."""
-    entry = get_model(kind, model_id)
+    entry = get_model(kind, model_id, account_id)
     if entry:
         return [e["effort"] for e in entry["supported_efforts"]]
     union: list[str] = []
-    for m in list_models(kind):
+    for m in _models(kind, account_id):
         for e in m["supported_efforts"]:
             if e["effort"] not in union:
                 union.append(e["effort"])
     return union
 
 
-def validate_effort(kind: str, model_id: str | None, effort: str | None) -> bool:
+def validate_effort(kind: str, model_id: str | None, effort: str | None, account_id=None) -> bool:
     """None is always valid — it means "send no effort at all", the
     pre-existing behaviour. Otherwise the value must be one this provider
     actually advertises.
@@ -283,10 +290,10 @@ def validate_effort(kind: str, model_id: str | None, effort: str | None) -> bool
         return True
     if kind not in CATALOG_KINDS:
         return False
-    return effort in supported_efforts(kind, model_id)
+    return effort in supported_efforts(kind, model_id, account_id)
 
 
-def context_capacity(kind: str, model_id: str | None) -> dict | None:
+def context_capacity(kind: str, model_id: str | None, account_id=None) -> dict | None:
     """Capacity denominator for the context indicator, or None when nothing
     trustworthy is known (the indicator then reports "unavailable" rather
     than inventing a percentage).
@@ -296,7 +303,7 @@ def context_capacity(kind: str, model_id: str | None) -> dict | None:
     the usable share before its own truncation kicks in, so showing the raw
     number would understate how full the context really is.
     """
-    entry = get_model(kind, model_id)
+    entry = get_model(kind, model_id, account_id)
     if not entry or not entry.get("context_window"):
         return None
     window = int(entry["context_window"])

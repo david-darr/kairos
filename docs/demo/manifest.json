@@ -1,7 +1,7 @@
 {
  "built": {
-  "app.js": "92af8d064225620f6c7d23ce9aba61e8f2e44288c32da34b8bbe79255c61069c",
-  "fixtures.js": "df5454a6c628e65fcf3bb5c45a6b33fdecd27ff7d7016ac5777c1b94c863e773",
+  "app.js": "a6f0eda9fd0667ea75cf999826a4daacbd0dfc366347e821d2f0203187a1e701",
+  "fixtures.js": "b1c4f96fb39b4eccb1dae503b2fabf9557b15988c8fd7a0f3cc3a4f0cb40b89a",
   "index.html": "8d885210a511178325dfd20a96f501bac9398ac709965d5e512bca93a136c8a7",
   "shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
   "static/css/account-switcher.css": "2c49551975602d8eeadefea2e1fbf4c649964326ddbb93a9819eafb5c7536926",
@@ -1146,7 +1146,7 @@
   "tabs/studio/view.css": "8a0ccf87630e1d16eacdaa7dc9cc2d0ebcaae0aaabf9751b01a254a3de955c68"
  },
  "sources": {
-  "demo/fixtures.js": "df5454a6c628e65fcf3bb5c45a6b33fdecd27ff7d7016ac5777c1b94c863e773",
+  "demo/fixtures.js": "b1c4f96fb39b4eccb1dae503b2fabf9557b15988c8fd7a0f3cc3a4f0cb40b89a",
   "demo/shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
   "scripts/build_site_demo.py": "69fea13943a91f66bd093563849db98a8e3617381e80d7da2847f8f9c6802ed3",
   "static/css/account-switcher.css": "2c49551975602d8eeadefea2e1fbf4c649964326ddbb93a9819eafb5c7536926",
@@ -1557,7 +1557,7 @@
   "static/js/mobileForgeSession.js": "4f2476878ccd0921c6a6db7cb37a556ce958ac65d1b1e80b9ec9eb7071082b1e",
   "static/js/mobileForgeSessions.js": "9dcdb600cfdf98dff59c3384c3fbd84ff8cbf02d0a2a84e7a23185c099571408",
   "static/js/mobileHistory.js": "619b7b9d2fae461fc44bfe6dd54936d641794862770a34404eb53238568b285e",
-  "static/js/mobileModelSheet.js": "17a4bcde19f56b066358e98d506320caf2609b8c20e213343be3f9cbaddde609",
+  "static/js/mobileModelSheet.js": "39ed3671f2c6ff022889a9e5ff23ad5deac11a4a81c7d555718e78fc3e05619d",
   "static/js/mobileNotifications.js": "c85afe698f9e6c775f5a8c088ceac3ae1506e6402d779aea494a9d25255224b2",
   "static/js/mobilePageSearch.js": "edb8a3365ca7e2a0677867257eb21583127f7657df17631f6428d20422c4dc76",
   "static/js/mobilePager.js": "07e043d26ea3cbec9992a2584f2973b9a64764fdaea6b1b8ba27e6e2c2b5c74a",
@@ -1617,6 +1617,7 @@
   "static/js/settingsIntegrations.js": "ba9775833c4ec52ff4edb3ebbf478451c787413181261e4a5e600874eba5e8b8",
   "static/js/settingsKit.js": "3f221d97f63798143b3f71b3eca99488572317e9d660c191895b8730a69e6ca6",
   "static/js/settingsOpen.js": "8f54617086e1a55c15416e98c8aa2cd2298387284ffd6ab81ee448335c4ba1d9",
+  "static/js/settingsSignIns.js": "28ebf70b518d406d0dbdcde55ba6815e8bb98de63b1860562d5b4896e1547224",
   "static/js/sharedDesignCanvas.js": "8f3666c53ec5d5bd9de51044629beb85b74970cb4a39f5727f4d2f10cb0142b0",
   "static/js/shortcuts.js": "c18a14adbb68a964be9f762d9b359b3a84930aa3823e88038b00a4e5330eaf0c",
   "static/js/sideChat.js": "062076fc329b1b02da5106ca3f2adab87467b7013369a6538aaf2fa28a84cdcc",
@@ -1864,7 +1865,7 @@
   "static/js/views/botsTeamMap.js": "4568709d075e7c98c448c0f459fc341bbc5baacbfbc19376fbd96854c38910c7",
   "static/js/views/browse.js": "1bc84368aceb740ca6c1ff4864fa3d52fa85c63c0f8a4e92b210a00cc0812c7d",
   "static/js/views/calendar.js": "8d720b2c348044369d513b96192f19442b87210ccc37cf9ebb3d6038b5d86050",
-  "static/js/views/chat.js": "17148e94ee9918f8c43a2261b3ee351884bda972bd6900c8a2706e59129adbf3",
+  "static/js/views/chat.js": "1ce2eae50459a0dd99013081c677d497ba66569e5db1e84f3858dec870ecf8d4",
   "static/js/views/cookbook.js": "193fb4e480ab427a131af4844daa2df3d778350dd9abaf5599f54bde2a0736a9",
   "static/js/views/design.js": "1979ff3dff6c49a14684b1e1d0955dcea2da1d24d2933e14e3759294d7048156",
   "static/js/views/email.js": "9345136a858791524518113c58ce4d1591b40c2f30c737f94496281cc85a29ef",
@@ -1876,7 +1877,7 @@
   "static/js/views/mobileLaunch.js": "a5872b9d87e27c219b140095c39655e1b3622c3a03cd1c945ffc7c57c85c5c16",
   "static/js/views/notes.js": "6691d323ca3aa03b0d8422ab4b368cc70076dc57b217e53f420283361d2642be",
   "static/js/views/phonePanel.js": "459a4fd3a6ce2e0a4094f3a018f3e6e469b1497009bc83520b73e3ccefcfb143",
-  "static/js/views/settings.js": "65d95789cc3987e3e2789ed4a321f86dfcd26e7e8fa6d0fd88f4ffd7f3c84b58",
+  "static/js/views/settings.js": "774f84626f0a059ce5b3c1414f752c3192ea2b6c4c60cfdac3ede94298bb04ff",
   "static/js/views/settingsChannels.js": "118b4f29eed4668ebe0ba1f0e05d039cbc5fb43427d4de9b9ce229e3d5ca8a02",
   "static/js/views/settingsHooks.js": "aff3d447199c55e266cbc4f20dbe734c6cf526d9dc3bd750ef5e60da645293a8",
   "static/js/views/settingsNotifications.js": "18df61204a29010921e1f528c18af53b669f3b0fb102cfb6aecfb1415806d1a4",

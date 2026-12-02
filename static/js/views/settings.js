@@ -957,6 +957,10 @@ async function renderAddedModelsPanel(body, status, page) {
     }));
   }
   page.actions([el("button", { class: "btn", text: "Test all", onclick: () => tests.forEach((run) => run()) })]);
+  // Several Claude and ChatGPT sign-ins per profile (settingsSignIns.js): their groups lead the page.
+  const signIns = await import("../settingsSignIns.js")
+    .then((m) => m.signInGroups({ endpoints, refresh: () => selectSection("added-models") }))
+    .catch(() => ({ groups: [], nameFor: () => null }));
 
   function endpointRow(ep) {
     const result = el("span", { class: "set-row-result" });
@@ -981,7 +985,7 @@ async function renderAddedModelsPanel(body, status, page) {
     // Shared by someone else: a name and a model, never an address or key, and not the member's to remove.
     const meta = ep.shared ? [ep.model || "CLI default", `Shared by ${ep.shared_by || "another account"}`].join(" · ")
       : ep.kind === "claude_cli" || ep.kind === "codex_cli" || ep.kind === "antigravity_cli"
-      ? `Model: ${ep.model || "CLI default"}`
+      ? [`Model: ${ep.model || "CLI default"}`, signIns.nameFor(ep.id) ? `Sign-in: ${signIns.nameFor(ep.id)}` : null].filter(Boolean).join(" · ")
       : [ep.model, ep.base_url, ep.has_api_key ? "key saved" : null, ep.kind === "local" && ep.num_ctx ? `context ${ep.num_ctx}` : null].filter(Boolean).join(" · ");
     const controls = [result];
     // Kairos's own instructions and core tools take about 2,100 tokens of
@@ -1007,7 +1011,7 @@ async function renderAddedModelsPanel(body, status, page) {
       below = shares.panel;
     }
     controls.push(el("button", { class: "btn", text: "Test", onclick: runTest }));
-    if (!ep.shared) controls.push(remove);
+    if (!ep.shared && !ep.cli_sign_in) controls.push(remove);  // a sign-in's own connection goes with the sign-in
     const speed = speedLine(measured[ep.id]);
     if (speed) below = [el("div", { class: "set-row-description model-stats-line", text: speed, title: statsTitle(measured[ep.id]) }), below];
     return row({ title: [modelMark(ep.mark, ep.name), el("span", { text: ep.name })].filter(Boolean), description: meta, control: controls, below,
@@ -1075,7 +1079,7 @@ async function renderAddedModelsPanel(body, status, page) {
   })]);
   const sharedList = endpoints.filter((e) => e.shared);
   const ownKinds = status?.is_admin || endpoints.some((e) => !e.shared) ? kinds : [];
-  body.replaceChildren(...ownKinds.map(([kind, title]) => {
+  body.replaceChildren(...signIns.groups, ...ownKinds.map(([kind, title]) => {
     const list = endpoints.filter((e) => e.kind === kind && !e.shared);
     return group({ title }, list.length ? list.map(endpointRow) : [empty("None added")]);
   }), ...(sharedList.length ? [group({ title: "Shared with you", description: "Connections other accounts on this Kairos let you use." }, sharedList.map(endpointRow))] : []),

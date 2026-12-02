@@ -86,6 +86,8 @@ def _masked(ep: dict) -> dict:
         "realtime_provider": ep.get("realtime_provider"),
         "realtime_model": ep.get("realtime_model"),
         "free_tier": bool(ep.get("free_tier")),
+        # The added sign-in a Claude or Codex connection is pinned to (core/cli_sign_ins.py); None: the first.
+        "cli_sign_in": ep.get("cli_sign_in"),
     }
 
 
@@ -112,7 +114,8 @@ def _shared_with_me() -> dict:
                 ep = _load().get(share["endpoint_id"])
         except Exception:
             ep = None
-        if ep is not None:
+        # A connection pinned to one of the owner's own sign-ins is never another profile's to use.
+        if ep is not None and not ep.get("cli_sign_in"):
             found[ep["id"]] = {**ep, "shared": True, "owner_account": share["owner"]}
     return found
 
@@ -154,6 +157,8 @@ def set_shares(endpoint_id: str, grantees: list[str]) -> list[str]:
     me = _current_account()
     if not me or endpoint_id not in _load():
         raise KeyError(endpoint_id)
+    if grantees and _load()[endpoint_id].get("cli_sign_in"):
+        raise ValueError("A sign-in belongs to one profile and can't be shared.")
     grantees = sorted({g for g in grantees if g and g != me})
     data = read_json(shares_file(), {})
     key = _share_key(me, endpoint_id)
@@ -166,7 +171,8 @@ def set_shares(endpoint_id: str, grantees: list[str]) -> list[str]:
 
 
 def create_endpoint(name: str, base_url: str = "", model: str = "", api_key: Optional[str] = None,
-                     kind: str = "api", num_ctx: Optional[int] = None, supports_images: bool = False) -> dict:
+                     kind: str = "api", num_ctx: Optional[int] = None, supports_images: bool = False,
+                     cli_sign_in: Optional[str] = None) -> dict:
     from core import accounts
     if kind in ("local", "api") and base_url:
         accounts.refuse_host_only_address(base_url, "connect to a model server")
@@ -174,6 +180,11 @@ def create_endpoint(name: str, base_url: str = "", model: str = "", api_key: Opt
         raise ValueError("kind must be 'local', 'api', 'claude_cli', 'codex_cli', or 'antigravity_cli'")
     if kind not in ("claude_cli", "codex_cli", "antigravity_cli") and not base_url:
         raise ValueError("base_url is required for local/api endpoints")
+    if cli_sign_in is not None:
+        from core import cli_env, cli_sign_ins
+        sign_in_kind = cli_env.ENDPOINT_KIND.get(kind)
+        if not sign_in_kind or not cli_sign_ins.exists(sign_in_kind, cli_sign_in):
+            raise ValueError("That sign-in is not one of this profile's.")
     data = _load()
     endpoint_id = uuid.uuid4().hex[:12]
     data[endpoint_id] = {
@@ -193,8 +204,27 @@ def create_endpoint(name: str, base_url: str = "", model: str = "", api_key: Opt
         # don't recognize the field just ignore it). None for api/claude_cli.
         "num_ctx": (num_ctx if num_ctx is not None else DEFAULT_LOCAL_NUM_CTX) if kind == "local" else None,
     }
+    if cli_sign_in is not None:
+        data[endpoint_id]["cli_sign_in"] = cli_sign_in
     write_json_atomic(endpoints_file(), data)
     return _masked(data[endpoint_id])
+
+
+def rename_sign_in_endpoints(sign_in: str, name: str) -> None:
+    """A sign-in's new name on the connections pinned to it (core/cli_sign_ins.py)."""
+    data = _load()
+    for ep in data.values():
+        if ep.get("cli_sign_in") == sign_in:
+            ep["name"] = name
+    write_json_atomic(endpoints_file(), data)
+
+
+def delete_sign_in_endpoints(sign_in: str) -> list[str]:
+    """Remove the connections pinned to a removed sign-in; their ids."""
+    gone = [ep["id"] for ep in _load().values() if ep.get("cli_sign_in") == sign_in]
+    for endpoint_id in gone:
+        delete_endpoint(endpoint_id)
+    return gone
 
 
 def set_image_support(endpoint_id: str, enabled: bool) -> dict:

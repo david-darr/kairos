@@ -120,15 +120,19 @@ def parse_codex_limits(data):
     return windows
 
 
-def _key(name):
+def _key(name, who=None):
     """The cache slot of a provider reading: the name for the machine default's sign-in, else the name plus
-    the current account's own folder, so one account's quota is never shown to another."""
+    the current account's own folder, so one account's quota is never shown to another. An added sign-in
+    (core/cli_sign_ins.py) has its own slot: its own folder."""
+    if isinstance(who, cli_env.SignInHome):
+        folder = cli_env.homes(who)[cli_env.CLAUDE_VAR if who.kind == "claude" else cli_env.CODEX_VAR]
+        return f"{name}@{folder}"
     folder = cli_env.homes().get(cli_env.CLAUDE_VAR)
     return f"{name}@{folder}" if folder else name
 
 
-def _claude_windows():
-    path = Path(cli_env.claude_dir()) / ".credentials.json"
+def _claude_windows(who=None):
+    path = Path(cli_env.claude_dir(who)) / ".credentials.json"
     credentials = json.loads(path.read_text(encoding="utf-8"))
     oauth = credentials.get("claudeAiOauth") or {}
     token = oauth.get("accessToken")
@@ -140,7 +144,7 @@ def _claude_windows():
             "Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20",
         })
     if response.status_code == 429:
-        _retry_after[_key("claude")] = time.monotonic() + 300
+        _retry_after[_key("claude", who)] = time.monotonic() + 300
         raise RateLimited("Claude usage is rate limited")
     if response.status_code == 401:
         raise SignInNeeded("Claude Code sign-in was refused")
@@ -162,11 +166,11 @@ def _kill_tree(process):
         process.kill()
 
 
-def _codex_windows():
+def _codex_windows(who=None):
     codex = shutil.which("codex")
     if not codex:
         raise RuntimeError("Codex CLI is unavailable")
-    process = subprocess.Popen([codex, "app-server"], stdin=subprocess.PIPE, env=cli_env.env_for(),
+    process = subprocess.Popen([codex, "app-server"], stdin=subprocess.PIPE, env=cli_env.env_for(who),
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                text=True, encoding="utf-8", bufsize=1,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -204,12 +208,12 @@ def _failed(name, old, status):
     return {"provider": name, "windows": [], "stale": True, "status": status, "note": NOTES[status]}
 
 
-def _provider(name, reader, force=False):
+def _provider(name, reader, force=False, slot=None):
     """One provider's reading: cached for REFRESH_SECONDS, or fetched now when
     `force` is set (a click on its ring). Every result carries a `status` -
     ok, stale, needs_sign_in, rate_limited or unavailable - and a fixed note."""
     now = time.monotonic()
-    slot = _key(name)
+    slot = slot or _key(name)
     old = _cache.get(slot)
     if force and old and now - old["checked"] < FORCED_REFRESH_SECONDS:
         raise RefreshThrottled(name)
@@ -296,6 +300,25 @@ def _antigravity_windows():
 
 READERS = {"claude": ("claude_cli", lambda: _claude_windows()), "codex": ("codex_cli", lambda: _codex_windows()),
            "antigravity": ("antigravity_cli", lambda: _antigravity_windows())}
+SIGN_IN_READERS = {"claude": _claude_windows, "codex": _codex_windows}
+
+
+def sign_in_reading(kind, who, force=False):
+    """One sign-in's own reading. The first sign-in (who is None) is the provider's usual reading; an added
+    one (a cli_env.SignInHome) reads its own folder into its own cache slot."""
+    if not isinstance(who, cli_env.SignInHome):
+        return _provider(kind, READERS[kind][1], force=force)
+    return _provider(kind, lambda: SIGN_IN_READERS[kind](who), force=force, slot=_key(kind, who))
+
+
+def _default_who(kind):
+    """The profile's default sign-in for a CLI (core/cli_sign_ins.py): None when it is the first one."""
+    from core import cli_sign_ins
+    try:
+        chosen = cli_sign_ins.default_of(kind)
+        return None if chosen == cli_sign_ins.FIRST else cli_sign_ins.who(kind, chosen)
+    except (KeyError, ValueError, cli_env.SignInUnavailable):
+        return None
 
 
 # Subscriptions first (in READERS order), then local models, then APIs.
@@ -331,17 +354,32 @@ def get_usage_overlay(force_provider=None):
     `force_provider` refreshes that one now (raises RefreshThrottled if it was
     read moments ago); the rest come from cache as usual."""
     endpoints = model_endpoints.list_endpoints()
-    kinds = {endpoint["kind"] for endpoint in endpoints}
+    kinds = {endpoint["kind"] for endpoint in endpoints if not endpoint.get("cli_sign_in")}
     readings, providers = {}, []
     for name, (kind, reader) in READERS.items():
         if kind in kinds:
             reading = _provider(name, reader, force=(name == force_provider))
             readings[kind] = reading
-            # Only a provider with windows gets a ring; every model is in `models`.
-            if name != 'antigravity' or reading.get('windows'):
-                providers.append(reading)
+    # The ring shows the profile's default sign-in; each model below shows its own sign-in's reading.
+    by_sign_in = {}
+    for endpoint in endpoints:
+        sign_in = endpoint.get("cli_sign_in")
+        name = cli_env.ENDPOINT_KIND.get(endpoint["kind"])
+        if sign_in and name and (name, sign_in) not in by_sign_in:
+            try:
+                who = cli_env.account_for_endpoint(endpoint)
+                by_sign_in[(name, sign_in)] = sign_in_reading(name, who, force=(name == force_provider))
+            except cli_env.SignInUnavailable:
+                by_sign_in[(name, sign_in)] = None
+    for name, (kind, reader) in READERS.items():
+        who = _default_who(name) if name in SIGN_IN_READERS else None
+        ring = by_sign_in.get((name, who.sign_in)) if who else readings.get(kind)
+        # Only a provider with windows gets a ring; every model is in `models`.
+        if ring and (name != 'antigravity' or ring.get('windows')):
+            providers.append(ring)
     totals, recent = token_usage.get_usage_summary(), token_usage.get_recent_usage()
-    models = [_model_entry(endpoint, readings.get(endpoint["kind"]), totals, recent)
+    models = [_model_entry(endpoint, by_sign_in.get((cli_env.ENDPOINT_KIND.get(endpoint["kind"]), endpoint["cli_sign_in"]))
+                           if endpoint.get("cli_sign_in") else readings.get(endpoint["kind"]), totals, recent)
               for endpoint in sorted(endpoints, key=lambda e: KIND_ORDER.get(e["kind"], len(KIND_ORDER)))]
     return {"providers": providers, "models": models}
 

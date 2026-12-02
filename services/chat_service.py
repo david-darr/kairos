@@ -266,7 +266,8 @@ def _build_brain(endpoint: dict, session_id: Optional[str], is_admin: bool = Fal
         # 2026-10-14: a session's level was validated against the connection
         # default. If the bot supplies a different version, an incompatible
         # level must not reach the provider; keep the bot's supported level.
-        if effort is None or not model_catalog.validate_effort(endpoint["kind"], cli_model or None, effort):
+        if effort is None or not model_catalog.validate_effort(endpoint["kind"], cli_model or None, effort,
+                                                               cli_env.account_for_endpoint(endpoint)):
             effort = agent.get("model_effort")
     # A turn on a connection shared with this account signs in as the OWNER (core/cli_env.py); fixed here, when
     # the brain is built, so a reconnect later in some other context cannot change whose login it uses.
@@ -1525,6 +1526,17 @@ async def close_session_brain(session_id: str) -> None:
     brain = _brains.pop(session_id, None)
     if brain is not None:
         await brain.disconnect()
+
+
+async def close_sign_in_brains(sign_in: str) -> list[str]:
+    """Close every open chat brain signed in through one sign-in (core/cli_sign_ins.py), before it is removed:
+    its CLI stops using the folder, and the chat's next turn finds the connection gone. The chats' ids."""
+    from core.cli_env import SignInHome
+    closing = [sid for sid, brain in list(_brains.items())
+               if isinstance(getattr(brain, "cli_account", None), SignInHome) and brain.cli_account.sign_in == sign_in]
+    for session_id in closing:
+        await close_session_brain(session_id)
+    return closing
 
 
 async def shutdown() -> None:
