@@ -70,6 +70,14 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(next(bot_usage.rows())["run_id"], context.run_id)
         self.assertEqual(next(bot_usage.rows())["cost_usd"], None)
 
+    def test_a_run_recorded_in_the_clocks_current_tick_is_read_back(self):
+        # The flake (2026-12-02): the default range ended at "now", exclusive, so a run stamped in the same tick of a
+        # coarse clock (15.6 ms on Windows) was left out.
+        with patch("time.time", return_value=time.time()):
+            context = runs.RunContext("chat", agent_id="usage-bot", model="unknown")
+            runs.record(context, runs.Tally(), "finished")
+            self.assertEqual([r["run_id"] for r in bot_usage.rows()], [context.run_id])
+
     def test_observation_never_breaks_record_and_is_off_loop(self):
         context = runs.RunContext("chat", agent_id="usage-bot")
         with patch("services.bot_usage.observe", side_effect=RuntimeError("disk full")):
