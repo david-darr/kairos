@@ -10,6 +10,7 @@ per tab (`views/chat.js`, `views/settings.js`, `views/tool-store.js` and so on).
   server, `chatActivity.js` draws the activity chip.
 - `mobile*` and `phone*`: the phone layout. `redesign*`: the desktop redesign.
 - `iphonePairing.js`: "Pair the iPhone app" in Settings > Remote Access (the native app, not the phone layout).
+  `settingsSignIns.js`: the Claude and ChatGPT sign-ins on Settings > Models and connections.
 - Settings > Connectors is `botsSectionConnections.js` with `connectorTools.js` (Allowed / Ask / Off), `connectorsCustom.js`
   (Add custom connector), `connectorsClaude.js` (what Claude's own sign-in brings) and `connectorsMessaging.js` (channels).
 - `bots*` and `views/botsHome.js`, `views/botsShell.js`: the Bots mode (2026-10-28):

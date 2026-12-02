@@ -22,6 +22,7 @@ NAME_RULE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}")
 HEADER_RULE = re.compile(r"[A-Za-z0-9-]{1,64}")
 MAX_URL = 2000
 MAX_TOKEN = 8192
+RESERVED_HEADERS = {"host", "content-length", "transfer-encoding", "connection", "cookie", "upgrade", "te", "trailer"}
 
 def _taken(name: str) -> bool:
     """A name another connector of this account has, in any spelling Claude Code would turn into the same tool prefix."""
@@ -51,6 +52,7 @@ def clean_url(url) -> str:
     if parts.username or parts.password:
         raise ValueError("Leave sign-in details out of the address; use the token box instead.")
     mcp_oauth.secure_url(url, "The address")
+    integrations.refuse_private_mcp(url, "add a connector")   # this computer or its network: not for an account without machine access
     return url
 
 
@@ -64,6 +66,8 @@ def clean_token(token, header_name) -> tuple[Optional[str], dict]:
     header = str(header_name or "Authorization").strip()
     if not HEADER_RULE.fullmatch(header):
         raise ValueError("A header name is letters, digits and dashes.")
+    if header.lower() in RESERVED_HEADERS:
+        raise ValueError(f"{header} is set by the connection itself. Use another header name.")
     if header.lower() == "authorization":
         token = re.sub(r"(?i)^bearer(\s+|$)", "", token)
         if not token:

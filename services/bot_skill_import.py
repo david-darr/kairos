@@ -319,12 +319,12 @@ def scan_setup_skills(home=None, *, seconds=2, clock=time.monotonic, locations=N
     return {"skills": found, "limited": limited}
 
 
-def apply_setup_skills(bot_id, selections, *, home=None):
+def apply_setup_skills(bot_id, selections, *, home=None, locations=None):
     """Import the chosen folders (by folder name and tool) as disabled skills. Re-scans first."""
     wanted = {(s.get("tool"), s.get("folder")) for s in selections} if isinstance(selections, list) else set()
     if not wanted or len(wanted) > MAX_SKILLS:
         raise SkillError("Choose between 1 and 30 skills to import.")
-    scan = scan_setup_skills(home, seconds=10)
+    scan = scan_setup_skills(home, seconds=10, locations=locations)
     candidates = []
     for item in scan["skills"]:
         if (item["tool"], item["folder"]) not in wanted or item["status"] != "ready":

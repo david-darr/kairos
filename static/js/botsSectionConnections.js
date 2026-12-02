@@ -364,6 +364,7 @@ export function mount(host, ctx = {}) {
           el('span', { class: 'bots-row-hint', text: (server.mcp_type === 'stdio' ? [server.command, ...(server.args || [])].join(' ') : server.url) }),
         ]),
         ...serverBadges(server).map(b => chip(b.text, b.tone)),
+        server.address_moved ? chip('Address moved: sign in again', 'warn') : null,
         chip(health.text, health.tone),
         el('button', { type: 'button', role: 'switch', class: 'bots-switch', 'aria-checked': server.enabled ? 'true' : 'false', 'aria-label': `${server.enabled ? 'Turn off' : 'Turn on'} ${server.name}`, disabled: !!busy, onclick: () => toggle(server, !server.enabled) }),
       ]),

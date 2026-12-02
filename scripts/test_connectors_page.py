@@ -121,9 +121,37 @@ class ToolModes(unittest.TestCase):
         self.assertEqual({n: r["mode"] for n, r in rows.items()},
                          {"search_notes": "allow", "get_note": "allow", "send_message": "ask", "delete_note": "ask", "frobnicate": "ask"})
         self.assertEqual(rows["send_message"]["kind"], "write")
-        # The same read test as the scheduled-task connector fence in core/brain.py.
-        from core import brain
-        self.assertIs(brain._CONNECTOR_READ, connector_modes.READ_RE)
+
+    def test_the_server_annotations_win_and_risky_reads_ask(self):
+        # Review S2: query, fetch and download are not plain reads; the server's own annotations decide when given.
+        integrations.record_check(self.item["id"], tools=[
+            {"name": "search_notes", "description": "s", "schema": {"type": "object", "properties": {"query": {"type": "string"}}}},
+            {"name": "get_note", "description": "g", "schema": {"type": "object", "properties": {"id": {"type": "string"}}}},
+            {"name": "query_db", "description": "q"}, {"name": "fetch_url", "description": "f"}, {"name": "download_file", "description": "d"},
+            {"name": "frobnicate", "description": "x", "read_only": True},
+            {"name": "get_secret", "description": "x", "destructive": True},
+            {"name": "search_web", "description": "x", "open_world": True}])
+        item = integrations.get_integration(self.item["id"])
+        rows = {r["name"]: r["mode"] for r in connector_modes.tool_rows(item)}
+        for name in ("query_db", "fetch_url", "download_file", "get_secret", "search_web"):
+            self.assertEqual(rows[name], "ask", name)
+        self.assertEqual((rows["frobnicate"], rows["get_note"], rows["search_notes"]), ("allow", "allow", "allow"))
+        # In a turn that read outside text, an Allowed read that takes free text asks again; one that takes an id does not.
+        self.assertEqual(connector_modes.effective_for(item, "search_notes", tainted=True), "ask")
+        self.assertEqual(connector_modes.effective_for(item, "get_note", tainted=True), "allow")
+        self.assertEqual(connector_modes.effective_for(item, "search_notes", tainted=False), "allow")
+        connector_modes.set_modes(self.item["id"], {"search_web": "allow"})
+        self.assertEqual(connector_modes.effective_for(integrations.get_integration(self.item["id"]), "search_web", tainted=True), "ask",
+                         "an open-world tool the person allowed still asks after outside text")
+
+    def test_the_scheduled_run_fence_uses_the_same_split(self):
+        from core.brain import Brain
+        brain = Brain()
+        brain.allowed_connectors = ["Gmail"]
+        needs = lambda tool: brain._connector_needs_ok(f"mcp__claude_ai_Gmail__{tool}")
+        self.assertFalse(needs("search_threads"))
+        for tool in ("fetch_message", "query_mail", "download_attachment", "send_message"):
+            self.assertTrue(needs(tool), f"{tool} waits for the owner in a run nobody watches")
 
     def test_modes_are_checked_and_a_default_is_not_stored(self):
         with self.assertRaises(ValueError):
@@ -172,6 +200,7 @@ class ToolModes(unittest.TestCase):
     def test_a_tainted_turn_asks_again_before_an_allowed_write(self):
         self.assertEqual(connector_modes.effective("allow", "send_message", tainted=True), "ask")
         self.assertEqual(connector_modes.effective("allow", "search_notes", tainted=True), "allow")
+        self.assertEqual(connector_modes.effective("allow", "fetch_url", tainted=True), "ask")
         self.assertEqual(connector_modes.effective("allow", "send_message", tainted=False), "allow")
         self.assertEqual(connector_modes.effective("off", "search_notes", tainted=True), "off")
 
@@ -414,6 +443,53 @@ class ClaudeOwnConnectors(unittest.TestCase):
         self.assertIn("did not list", connector_page.claude_connectors(runner=slow)["error"])
 
 
+class PrivateAddresses(unittest.TestCase):
+    """Review S1: an account without machine access may not point a connector at this computer or its network,
+    as written or as the name resolves."""
+
+    def setUp(self):
+        clear()
+        integrations._resolved.clear()
+        self.addCleanup(integrations._resolved.clear)
+
+    def resolving(self, address):
+        return patch("socket.getaddrinfo", lambda host, *a, **k: [(2, 1, 6, "", (address, 0))])
+
+    def test_a_member_cannot_reach_this_computer_or_its_network(self):
+        from core import accounts
+        with patch.object(accounts, "has_machine_access", lambda *a, **k: False), self.resolving("93.184.216.34"):
+            for url in ("https://127.0.0.1/mcp", "https://10.0.0.5/mcp", "https://169.254.169.254/latest", "https://router.lan/mcp",
+                        "https://[::1]/mcp", "https://192.168.1.9/mcp", "https://localhost/mcp"):
+                with self.assertRaises(ValueError, msg=url):
+                    connector_page.create_custom("Inside", url)
+            self.assertEqual(connector_page.create_custom("Outside", "https://mcp.example.test/mcp")["url"], "https://mcp.example.test/mcp")
+            # The paste editor and an import store through save_mcp_config: the same rule.
+            with self.assertRaises(ValueError):
+                integrations.save_mcp_config({"name": "pasted", "mcp_type": "http", "url": "https://10.1.1.1/mcp", "http_kind": "http"})
+        with patch.object(accounts, "has_machine_access", lambda *a, **k: False), self.resolving("10.9.8.7"):
+            with self.assertRaises(ValueError):
+                connector_page.create_custom("Rebound", "https://sneaky.example.test/mcp")
+            integrations._resolved.clear()
+            self.assertNotIn("Outside", integrations.list_mcp_servers_runtime(),
+                             "a saved name that now resolves inside is never handed to a model")
+        with self.resolving("10.9.8.7"):
+            self.assertEqual(connector_page.create_custom("Admin LAN", "https://10.0.0.5/mcp")["url"], "https://10.0.0.5/mcp",
+                             "an account with machine access may")
+
+    def test_reserved_headers_are_refused(self):
+        for header in ("Host", "Content-Length", "Cookie", "transfer-encoding"):
+            with self.assertRaises(ValueError):
+                connector_page.create_custom("Hdr", "https://h.example.test/mcp", "token", TOKEN, header)
+
+    def test_a_moved_address_keeps_a_key_on_the_same_host(self):
+        made = integrations.create_mcp_server("Datadog", "http", url="https://mcp.datadoghq.com/api/unstable/mcp-server/mcp", api_key="dd-key-1234")
+        moved = integrations.follow_moved(made["id"])
+        self.assertEqual(moved["url"], "https://mcp.datadoghq.com/v1/mcp")
+        self.assertTrue(moved.get("api_key_encrypted"), "same host: the saved key stays")
+        other = integrations.create_mcp_server("Netlify", "http", url="https://netlify-mcp.netlify.app/mcp", api_key="nl-key-1234")
+        self.assertFalse(integrations.follow_moved(other["id"]).get("api_key_encrypted"), "a new host: the key is not sent there")
+
+
 class Routes(unittest.TestCase):
     """The page's routes through the real app, two accounts: david (admin) and bea."""
 
@@ -498,6 +574,43 @@ class Routes(unittest.TestCase):
         # Still there for their owners, untouched.
         self.assertEqual(self.clients["david"].get(f"/api/mcp-connectors/{theirs}/tools").status_code, 200)
         self.assertEqual(self.clients["bea"].get(f"/api/mcp-connectors/{hers}/tools").json()["tools"][1]["mode"], "allow")
+
+
+    def test_the_claude_check_needs_machine_access_one_at_a_time_and_the_chosen_sign_in(self):
+        from core import cli_env, phone_devices
+        from routes import connectors_page_routes
+        self.assertTrue(any(r.fullmatch("/api/mcp-connectors/claude/check") for r in phone_devices.DESKTOP_ONLY), "never from a paired phone")
+        self.assertEqual(self.clients["bea"].post("/api/mcp-connectors/claude/check", json={}).status_code, 403, "a member without machine access")
+        seen = []
+        with patch.object(connector_page, "claude_connectors", lambda runner, homes: seen.append(homes) or {"available": True, "connectors": [], "error": ""}):
+            r = self.clients["david"].post("/api/mcp-connectors/claude/check", json={"sign_in": "first"})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(self.clients["david"].post("/api/mcp-connectors/claude/check", json={"sign_in": "abcdef0123"}).status_code, 404)
+            self.assertEqual(self.clients["david"].post("/api/mcp-connectors/claude/check", json={"sign_in": "../../x"}).status_code, 422)
+            from core.auth import auth_manager
+            key = auth_manager.account_id("david")
+            connectors_page_routes._claude_running.add(key)
+            try:
+                busy = self.clients["david"].post("/api/mcp-connectors/claude/check", json={}).json()
+            finally:
+                connectors_page_routes._claude_running.clear()
+        self.assertEqual(len(seen), 1, "a second run while one is going does not start Claude Code again")
+        self.assertTrue(busy["busy"])
+
+    def test_the_import_carries_both_confirm_and_sign_in(self):
+        from services import bot_setup_import
+        got = {}
+
+        def fake(selections, *, home=None, bot_id=None, sign_in=None):
+            got.update(selections=selections, sign_in=sign_in)
+            return {"mcp": [], "skills": []}
+        with patch.object(bot_setup_import, "apply", fake):
+            r = self.clients["david"].post("/api/bots/setup-import", json={"mcp": [{"tool": "Claude Code", "name": "x"}],
+                                                                          "confirm": [{"tool": "Claude Code", "name": "x", "command_line": "npx x"}],
+                                                                          "sign_in": "first"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(got["selections"]["confirm"], [{"tool": "Claude Code", "name": "x", "command_line": "npx x"}])
+        self.assertEqual(got["sign_in"], "first")
 
 
 if __name__ == "__main__":

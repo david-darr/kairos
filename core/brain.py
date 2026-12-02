@@ -56,8 +56,8 @@ FOLLOWUP_GRACE_SECONDS = 15
 # A connector tool a run nobody watches may call without asking: one whose name says it only reads (review M2,
 # 2026-12-02). Everything else a named connector offers (send, reply, share, invite, post, create an event, an unknown
 # verb) waits for the owner's OK in the Inbox, after the blocked-recipient check.
-# One rule with the Connectors page's default tool modes (core/connector_modes.py), so it is kept there.
-_CONNECTOR_READ = connector_modes.READ_RE
+# One rule with the Connectors page's default tool modes (core/connector_modes.plain_read): a looking verb, and not
+# query, fetch or download (review S2), so a named connector's database query or fetch of any address waits too.
 
 
 def connector_key(name: str) -> str:
@@ -549,7 +549,7 @@ class Brain:
         server = tool_name.split("__")[1]
         if server in self._explicit_servers or not connector_named(server, self.allowed_connectors):
             return False
-        return not _CONNECTOR_READ.search(tool_name.rsplit("__", 1)[-1])
+        return not connector_modes.plain_read(tool_name.rsplit("__", 1)[-1])
 
     async def _connector_ok(self, tool_name: str, args: dict, tool_use_id) -> Optional[str]:
         """Ask the owner in the Inbox (task surface, always asked: no saved rule stands in). None when allowed."""
@@ -692,9 +692,8 @@ class Brain:
         use_id = getattr(context, "tool_use_id", None)
         # A connector tool's mode from the Connectors page (core/connector_modes.py): Off refuses, Ask always asks, Allowed
         # runs without asking in a chat the person is in. A bot's tools come through its proxy, judged by its grants.
-        connector_mode = None if self.agent_id else connector_modes.effective(
-            connector_modes.claude_mode(tool_name, self.integration_ids), tool_name.rsplit("__", 1)[-1],
-            self.turn_taint.tainted)
+        connector_mode = None if self.agent_id else connector_modes.claude_mode(
+            tool_name, self.integration_ids, self.turn_taint.tainted)
         decision = await permissions.decide(
             surface=self.surface,
             tool=tool_name,

@@ -2511,6 +2511,9 @@ async function loadModelCatalog(endpoint) {
   return value || [];
 }
 
+// The sign-in a connection uses, unless its name already says it ("Claude Code (Work)").
+const signInLabel = ep => ep.sign_in && !String(ep.name || '').includes(ep.sign_in) ? ep.sign_in : '';
+
 let modelPickerGeneration = 0;
 async function refreshModelPicker(currentEndpointId, modelOverride = null, modelEffort = null) {
   const generation = ++modelPickerGeneration;
@@ -2561,9 +2564,11 @@ async function refreshModelPicker(currentEndpointId, modelOverride = null, model
         } catch (_) { /* api() displays the mutation error */ }
       },
     }, [el("span", { class: "model-connection-text" }, [
-      el("span", { class: "model-connection-name", text: ep.name }),
+      // Which Claude or ChatGPT sign-in, when the profile has more than one (Settings > Models and connections).
+      el("span", { class: "model-connection-name", text: [ep.name, signInLabel(ep)].filter(Boolean).join(" · ") }),
       el("span", { class: "model-connection-sub", text: ep.model || "Default model" }),
     ])]);
+    if (ep.sign_in) { item.dataset.signIn = ep.sign_in; item.title = [ep.name, signInLabel(ep)].filter(Boolean).join(" · "); }
     if (isCurrent) item.setAttribute('aria-current', 'true');
     item.querySelector('.model-connection-text').append(el('span', { class: 'model-connection-note', hidden: true }));
     const itemMark = modelMark(ep.mark, optName);

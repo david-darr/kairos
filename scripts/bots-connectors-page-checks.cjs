@@ -35,6 +35,8 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
   try {
     demoState.botsLive = true;
     demoState.isAdmin = true;
+    demoState.modelAccounts = true;   // a second Claude sign-in, Work (feat/model-accounts' fixture)
+    delete demoState.signIns;
     win.setContentSize(1440, 900);
     await win.loadURL(base);
     await waitFor("!!document.querySelector('.nc-cards')");
@@ -88,8 +90,16 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
 
     // -- Connectors through Claude's own sign-in, only on a click --------------------------------------------------------------
     assert.equal(store.claudeChecks || 0, 0, 'opening the page does not start Claude Code');
+    await waitFor("!!document.querySelector('[data-field=claude-sign-in]')");
+    assert.deepEqual(await js("[...document.querySelectorAll('[data-field=claude-sign-in] option')].map(o => o.textContent)"), ['Personal (default)', 'Work'],
+      "the profile's Claude sign-ins, the default first");
     await click('[data-act=check-claude]');
     await waitFor("document.querySelectorAll('[data-claude-connector]').length === 2");
+    assert.deepEqual(JSON.parse(lastWrite('POST', /\/api\/mcp-connectors\/claude\/check$/).body), { sign_in: 'first' });
+    await js("(() => { const p = document.querySelector('[data-field=claude-sign-in]'); p.value = p.options[1].value; p.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await click('[data-act=check-claude]');
+    await waitFor("document.querySelectorAll('[data-claude-connector]').length === 2");
+    assert.notEqual(JSON.parse(lastWrite('POST', /\/api\/mcp-connectors\/claude\/check$/).body).sign_in, 'first', 'the chosen sign-in is the one listed');
     assert.match(await text('[data-claude-connector="claude.ai Gmail"]'), /Connected/);
     assert.match(await text('[data-claude-connector="claude.ai Slack"]'), /Needs authentication/);
     assert.match(await text('[data-claude-connector="claude.ai Slack"]'), /\/mcp/, 'with the hint to sign in from Claude Code');
@@ -184,6 +194,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await js('(() => { if (window.__connHadJarvis) window.jarvis.browser = window.__connBrowser; else delete window.jarvis; return true; })()').catch(() => {});
     await js("document.querySelector(\".settings-titlebar-btn[title='Close']\")?.click(); true").catch(() => {});
     delete demoState.isAdmin;
+    delete demoState.modelAccounts; delete demoState.signIns; delete demoState.signInDefaults; delete demoState.setupConnections; delete demoState.signInNext;
     await restore();
   }
 };

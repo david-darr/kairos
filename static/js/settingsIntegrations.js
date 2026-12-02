@@ -1,11 +1,12 @@
 // The chat and calendar side of Settings > Connections (moved out of views/settings.js on 2026-11-17, when "Integrations" and
 // "Connected apps" became one page). These are the same things the old Integrations page offered, with the same requests:
 // API services, CalDAV calendars, iCal feeds, CardDAV contacts, MCP tool servers kept for chats (sign-in, sync, remove), the
-// GitHub token row, synced contacts and the MCP catalog. Nothing here changed what is sent or when; only the rows are drawn
+// GitHub token row and synced contacts. Nothing here changed what is sent or when; only the rows are drawn
 // in the Bots row kit so both halves of the page look alike.
 //
 // createIntegrations({ onChange, closeSettings }) returns a controller the page (botsSectionConnections.js) drives:
-//   load()              reads /api/integrations, /api/integrations/contacts (only when there are items) and /api/integrations/catalog
+//   load()              reads /api/integrations and /api/integrations/contacts (only when there are items). The MCP catalog is the
+//                       page's app list (2026-12-02, Connectors): its old admin-only Catalog card here is gone (REA stays in Tool Store).
 //   cards({query,mode,hideMcp}) the cards to show for the page's one search and filter; hideMcp leaves tool servers to the bots
 //                       half (one row per server: /api/bots/mcp and /api/integrations read the same records by id)
 //   keys()              the ids of what it lists, so the page can tell what is new
@@ -16,7 +17,6 @@
 // Secrets stay masked: every key, token and password box is type=password with autocomplete off, never filled back in.
 import { api, el, customSelect, toast, confirmDialog } from './api.js';
 import { openOutside } from './browserPane.js';
-import { addReaIntegration } from './reaSetup.js';
 import { Button, Card } from './botsUi.js';
 import { chip, field, statusBox } from './botsSectionConnections.js';
 
@@ -52,7 +52,7 @@ const rowMain = (title, hint) => el('span', { class: 'bots-conn-main static' }, 
 
 export function createIntegrations({ onChange, onRedraw, closeSettings, arrive = node => node, beforeForm } = {}) {
   let destroyed = false;
-  const state = { items: [], contacts: [], catalog: [], error: '', form: null, catalogOpen: false, catalogQuery: '', github: null };
+  const state = { items: [], contacts: [], error: '', form: null, github: null };
   const signing = new Map();   // item id -> the sign-in link while its browser sign-in is being waited on
   const changed = async (options) => { if (!destroyed) await onChange?.(options); };
 
@@ -60,8 +60,7 @@ export function createIntegrations({ onChange, onRedraw, closeSettings, arrive =
     state.error = '';
     try {
       state.items = await api('/api/integrations');
-      const [contacts, catalog] = await Promise.all([state.items.length ? api('/api/integrations/contacts') : [], api('/api/integrations/catalog')]);
-      state.contacts = contacts; state.catalog = catalog;
+      state.contacts = state.items.length ? await api('/api/integrations/contacts') : [];
     } catch (problem) { state.error = errorText(problem); }
   }
 
@@ -162,72 +161,6 @@ export function createIntegrations({ onChange, onRedraw, closeSettings, arrive =
         chip('Not connected', 'quiet'), el('div', { class: 'bots-conn-actions' }, [pat, connect])]),
       err,
     ]);
-  }
-
-  // The MCP catalog (Hermes track 2026-09-23): known servers from core/mcp_catalog.json. Those needing no sign-in add in one
-  // step; the rest are added as sign-in servers and go straight to signing in.
-  function catalogCard() {
-    const details = el('details', { class: 'mcp-catalog' });
-    details.open = state.catalogOpen;
-    details.addEventListener('toggle', () => { state.catalogOpen = details.open; });
-    const search = el('input', { type: 'search', class: 'mcp-catalog-search', placeholder: 'Search servers', 'aria-label': 'Search catalog servers', value: state.catalogQuery });
-    const list = el('div', { class: 'mcp-catalog-list' });
-    const draw = () => {
-      const q = search.value.trim().toLowerCase();
-      state.catalogQuery = search.value;
-      const shown = state.catalog
-        .filter(s => !q || `${s.name} ${s.description}`.toLowerCase().includes(q))
-        .sort((a, b) => (a.auth === 'none' ? 0 : 1) - (b.auth === 'none' ? 0 : 1) || a.name.localeCompare(b.name));
-      list.replaceChildren(...shown.map(server => {
-        let action;
-        if (server.added) action = chip('Added', 'good');
-        else if (server.id === 'rea') {
-          action = Button({ label: 'Add', onClick: async event => {
-            const button = event.currentTarget;
-            button.disabled = true;
-            try {
-              const item = await addReaIntegration();
-              if (item) { toast('REA added', 'success'); await changed(); }
-              else button.disabled = false;
-            } catch (problem) { toast(errorText(problem), 'error'); button.disabled = false; }
-          } });
-        } else if (server.auth === 'none') {
-          action = Button({ label: 'Add', onClick: async event => {
-            const button = event.currentTarget;
-            button.disabled = true;
-            try {
-              await api('/api/integrations/mcp-server', { method: 'POST', body: JSON.stringify({ name: server.name, mcp_type: 'http', url: server.url }) });
-              toast(`${server.name} added`, 'success');
-              await changed();
-            } catch (problem) { toast(problem.message, 'error'); button.disabled = false; }
-          } });
-        } else {
-          action = el('span', { class: 'bots-conn-actions' });
-          action.append(Button({ label: 'Add and sign in', onClick: async event => {
-            const button = event.currentTarget;
-            button.disabled = true;
-            let item;
-            try {
-              item = await api('/api/integrations/mcp-server', { method: 'POST', body: JSON.stringify({ name: server.name, mcp_type: 'http', url: server.url, auth: 'oauth' }) });
-            } catch (problem) { toast(problem.message, 'error'); button.disabled = false; return; }
-            await signIn(item.id, server.name);
-          } }));
-        }
-        return el('div', { class: 'bots-conn-item mcp-catalog-row', 'data-server': server.id }, [el('div', { class: 'bots-row bots-conn-row' }, [
-          mark('mcp_server'),
-          rowMain(server.name, [server.description, server.docs ? el('a', { class: 'bots-row-hint', href: server.docs, target: '_blank', rel: 'noopener', text: ' Documentation' }) : null]),
-          action])]);
-      }));
-      if (!shown.length) list.append(el('div', { class: 'bots-conn-empty' }, [el('div', { class: 'bots-row-hint', text: 'No server matches.' })]));
-    };
-    search.addEventListener('input', draw);
-    details.append(
-      el('summary', { text: `Browse the MCP catalog (${state.catalog.length} servers)` }),
-      el('p', { class: 'bots-row-hint mcp-catalog-note', text: 'Added tool servers are available in chats: Claude directly, and local and API models through Kairos. Codex can use REA through Kairos\'s bridge. Select REA in each chat or Forge session. Tool calls follow the chat\'s permission mode. Sign-in, when needed, happens in a browser on this computer.' }),
-      el('div', { class: 'mcp-catalog-tools' }, [search]), list,
-    );
-    draw();
-    return Card({ label: 'Catalog', children: [details] });
   }
 
   // -- forms --------------------------------------------------------------------------------------------------------------
@@ -381,7 +314,7 @@ export function createIntegrations({ onChange, onRedraw, closeSettings, arrive =
     // Nothing to show for a search or filter means no card at all, so the page can say once that nothing matches.
     if (total === 0 ? mode === 'all' && !query : list.length) {
       out.push(Card({ label: `Your integrations${total ? ` (${total})` : ''}`, className: 'integrations-list', children: total === 0
-        ? [el('div', { class: 'bots-conn-empty' }, [el('div', { class: 'bots-row-hint', text: 'No integrations yet. Add one, or pick a server from the catalog below.' })])]
+        ? [el('div', { class: 'bots-conn-empty' }, [el('div', { class: 'bots-row-hint', text: 'No integrations yet. Add one, or connect an app from the list above.' })])]
         : list.map(itemRow) }));
     }
     if (mode === 'all' && state.contacts.length) {
@@ -390,7 +323,6 @@ export function createIntegrations({ onChange, onRedraw, closeSettings, arrive =
         ...contacts.map(c => el('div', { class: 'bots-conn-item' }, [el('div', { class: 'bots-row bots-conn-row' }, [
           rowMain(c.name, [c.email, c.phone].filter(Boolean).join(' · '))])]))] }));
     }
-    if (['all', 'mcp'].includes(mode) && !query) out.push(catalogCard());
     return out;
   }
 

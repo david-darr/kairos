@@ -315,6 +315,7 @@ app.include_router(email_routes.router)
 app.include_router(settings_routes.router)
 app.include_router(model_routes.router)
 app.include_router(model_setup_routes.router)
+from routes import model_sign_in_routes; app.include_router(model_sign_in_routes.router)  # Settings > Model sign-ins
 app.include_router(speech_routes.router)
 app.include_router(call_routes.router)
 from routes import voice_engine_routes; app.include_router(voice_engine_routes.router)

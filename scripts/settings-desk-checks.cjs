@@ -33,7 +33,12 @@ const SHOT_SECTIONS = ['added-models', 'connections', 'bot-usage'];
 const MOVED = { channels: 'connections' };
 // Controls renamed since the recording: the Connectors page's last filter (2026-12-02) was "Tool servers".
 const RENAMED = { 'button Tool servers': 'button Connectors' };
-const renamed = (list) => (list || []).map(c => ({ ...c, key: RENAMED[c.key] || c.key }));
+// Controls removed on purpose since the recording: the admin-only Catalog card (2026-12-02), whose servers are the app list now.
+const RETIRED = { connections: ['summary Browse the MCP catalog (# servers)', 'input:search Search catalog servers', 'a Documentation', 'a Documentation',
+  'button Add', 'button Add and sign in'] };
+const renamed = (list, id) => { const out = (list || []).map(c => ({ ...c, key: RENAMED[c.key] || c.key }));
+  for (const key of RETIRED[id] || []) { const at = out.findIndex(c => c.key === key && c.visible); if (at >= 0) out.splice(at, 1); }
+  return out; };
 
 // What a control is called: its own label, else its text, else its placeholder. Digits are masked so a count or a time of day
 // in a label does not make two runs differ.
@@ -325,7 +330,7 @@ module.exports = async function settingsDesk({ js, win, waitFor, delay, navigate
       for (const id of before.sections) {
         const where = MOVED[id] || id;
         if (!seen[where]) { missing.push(`section ${id}`); continue; }
-        for (const m of missingControls(renamed(before.controls[id]), seen[where].controls)) missing.push(`${id}: ${m}`);
+        for (const m of missingControls(renamed(before.controls[id], id), seen[where].controls)) missing.push(`${id}: ${m}`);
       }
       assert.deepEqual(missing, [], label + ' every control that was there is still there');
       // Every page that has controls has them now: a page that came up blank has none.
@@ -350,7 +355,7 @@ module.exports = async function settingsDesk({ js, win, waitFor, delay, navigate
         label + ' the Integrations search is one pill with one ring ' + JSON.stringify(conn));
       const catalog = await js(`(() => { const d = document.querySelector('.mcp-catalog'); if (d) d.open = true; const i = document.querySelector('.mcp-catalog-search'); if (!i) return null;
         const c = getComputedStyle(i), r = i.getBoundingClientRect(); return { radius: parseFloat(c.borderTopLeftRadius), h: r.height }; })()`);
-      expect(catalog && catalog.radius >= catalog.h / 2 - 1, label + ' the catalog search is a pill ' + JSON.stringify(catalog));
+      expect(catalog === null, label + ' the old Catalog card is gone: the app list is the directory ' + JSON.stringify(catalog));
       await js(`document.querySelector('.settings-nav-item[data-section="bot-usage"]').click()`);
       await settled('bot-usage'); await delay(300);
       const cap = await js(`(() => { const i = document.querySelector('input[aria-label="Monthly cap in USD"]'); const save = [...document.querySelectorAll('#settings-content .btn, #settings-content button')].find(b => b.textContent.trim() === 'Save cap');

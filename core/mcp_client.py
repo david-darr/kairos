@@ -57,9 +57,9 @@ def _client(config: dict, timeout: float):
     return Client(_target(config), read_timeout_seconds=timeout)
 
 
-def _read_only(tool) -> Optional[bool]:
-    """The server's own read-only claim for a tool, or None when it made none."""
-    hint = getattr(getattr(tool, "annotations", None), "read_only_hint", None)
+def _read_only(tool, name: str = "read_only_hint") -> Optional[bool]:
+    """The server's own claim for a tool (read-only, destructive, open-world), or None when it made none."""
+    hint = getattr(getattr(tool, "annotations", None), name, None)
     return hint if isinstance(hint, bool) else None
 
 
@@ -68,7 +68,8 @@ async def list_tools(config: dict, timeout: float = LIST_TIMEOUT_SECONDS) -> lis
     async with _client(config, timeout) as client:
         result = await client.list_tools()
     return [{"name": t.name, "description": t.description or "",
-             "schema": t.input_schema or {"type": "object", "properties": {}}, "read_only": _read_only(t)}
+             "schema": t.input_schema or {"type": "object", "properties": {}}, "read_only": _read_only(t),
+             "destructive": _read_only(t, "destructive_hint"), "open_world": _read_only(t, "open_world_hint")}
             for t in result.tools]
 
 
@@ -287,6 +288,8 @@ async def check(item_id: str) -> Optional[dict]:
         from core import accounts
         if not accounts.has_machine_access():
             return integrations.record_check(item_id, error=accounts.MACHINE_ACCESS_MESSAGE)
+    if not integrations.reachable(item):   # this computer or its network, for an account without machine access
+        return integrations.record_check(item_id, error="This account can't reach an address on this computer or its network.")
     config = integrations.list_mcp_servers_runtime([item_id]).get(item["name"])
     if config is None:  # an OAuth server not signed in is left out until it is
         return integrations.record_check(item_id, signed_out=True)

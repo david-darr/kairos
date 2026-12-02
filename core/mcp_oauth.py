@@ -199,6 +199,7 @@ async def start_sign_in(item_id: str, redirect_uri: str) -> dict:
     if item.get("mcp_type") != "http" or not item.get("url"):
         raise ValueError("only an http MCP server can be signed in to")
     secure_url(item["url"], "The server address")
+    integrations.refuse_private_mcp(item["url"], "sign in to a server")   # review S1: as written and as resolved now
     secure_url(redirect_uri, "The sign-in return address")
     if item.get("auth") != "oauth":
         data = integrations._load()

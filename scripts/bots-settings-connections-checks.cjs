@@ -229,7 +229,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await filter('Connectors');
     await waitFor("!document.querySelector('[data-app=google]')");
     assert.equal(await count('.bots-conn-item[data-server=Notion]'), 1, 'Connectors lists each server once');
-    assert.ok(await has('.mcp-catalog') && !await has('[data-integration]'), 'with the catalog, and not the calendars or API services');
+    assert.ok(!await has('.mcp-catalog') && !await has('[data-integration]'), 'not the calendars or API services, and no second catalog (the app list is the directory)');
     await filter('All');
     await fill('.bots-conn-search', 'notion');
     await waitFor("!document.querySelector('[data-server=Sentry]')");
@@ -295,28 +295,6 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await delay(300);
     await open('connections');
     await ready();
-
-    // -- The catalog ---------------------------------------------------------------------------------------------------------
-    await js("document.querySelector('.mcp-catalog').open = true");
-    assert.ok(await js("[...document.querySelectorAll('[data-server=deepwiki] .bots-btn')].some(b => b.textContent === 'Add')"), 'a no-sign-in server offers Add');
-    assert.ok(await js("[...document.querySelectorAll('[data-server=linear] .bots-btn')].some(b => b.textContent === 'Add and sign in')"), 'a sign-in server offers Add and sign in');
-    assert.match(await text('[data-server=context7]'), /Added/);
-    await fill('.mcp-catalog-search', 'linear');
-    assert.equal(await count('.mcp-catalog-row'), 1, 'catalog search filters');
-    await fill('.mcp-catalog-search', '');
-    await clickText('[data-server=deepwiki] .bots-btn', 'Add');
-    await delay(300);
-    assert.deepEqual(JSON.parse(lastWrite('POST', /\/api\/integrations\/mcp-server$/).body), { name: 'DeepWiki', mcp_type: 'http', url: 'https://mcp.deepwiki.com/mcp' });
-    assert.ok(await js("document.querySelector('.mcp-catalog').open"), 'the catalog stays open across the redraw');
-    await stub([{ method: 'POST', path: '/api/integrations/mcp-server', body: { id: 'i-linear', name: 'Linear' } },
-      { method: 'POST', path: '/api/integrations/i-linear/oauth/start', body: { signed_in: true } }]);
-    await clickText('[data-server=linear] .bots-btn', 'Add and sign in');
-    await delay(300);
-    await unstub();
-    // (the stub answers these, so the page's own requests are read back from it)
-    const sent = await js('window.__stubbed');
-    assert.deepEqual(sent.find(r => r.method === 'POST' && /\/api\/integrations\/mcp-server$/.test(r.path)).body, { name: 'Linear', mcp_type: 'http', url: 'https://mcp.linear.app/mcp', auth: 'oauth' });
-    assert.ok(sent.some(r => r.method === 'POST' && /\/api\/integrations\/i-linear\/oauth\/start$/.test(r.path)), 'then it goes straight to signing in');
 
     // -- An app opens inline; no entrance replays on a redraw -----------------------------------------------------------------
     await click('[data-app=google] .bots-conn-main');

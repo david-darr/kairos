@@ -49,13 +49,45 @@ async def _added(item: dict) -> dict:
     return out
 
 
+class ClaudeCheckBody(BaseModel):
+    sign_in: str = Field("first", pattern=r"^(first|[0-9a-f]{10})$")   # one of this profile's Claude sign-ins
+
+
 @router.post("/claude/check")
-async def claude_connectors(user: str = Depends(require_user)) -> dict:
-    """The connectors a Claude chat gets through this account's own Claude sign-in, from `claude mcp list`, with each
-    one's state. A POST, run only when the person asks: it starts Claude Code, which checks each connector over the
-    network."""
+async def claude_connectors(body: Optional[ClaudeCheckBody] = None, user: str = Depends(require_user)) -> dict:
+    """The connectors a Claude chat gets through one of this profile's Claude sign-ins (core/cli_sign_ins.py), from
+    `claude mcp list`, with each one's state. A POST, run only when the person asks: it starts Claude Code, which
+    checks each connector over the network. Another profile's sign-in, or a ChatGPT one, is not found (404)."""
     import asyncio
-    return await asyncio.to_thread(connector_page.claude_connectors)
+    from core import accounts, cli_sign_ins
+    # Claude Code health-checks every server in that sign-in's setup, which starts its local commands on this computer:
+    # only for an account with machine access (review S3), and one run per account at a time.
+    try:
+        accounts.require_machine_access("Checking Claude's connectors")
+    except accounts.MachineAccessDenied as error:
+        raise HTTPException(status_code=403, detail=str(error))
+    sign_in = (body or ClaudeCheckBody()).sign_in
+    try:
+        if sign_in != cli_sign_ins.FIRST and cli_sign_ins.kind_of(sign_in) != "claude":
+            raise KeyError(sign_in)
+        homes = cli_sign_ins.homes_for_sign_in(sign_in)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="No such Claude sign-in.")
+    key = accounts.current_account() or ""
+    if key in _claude_running:
+        return {**_claude_last.get(key, {"available": True, "connectors": []}), "busy": True, "sign_in": sign_in,
+                "error": "A check is already running. Try again when it finishes."}
+    _claude_running.add(key)
+    try:
+        result = {**await asyncio.to_thread(connector_page.claude_connectors, None, homes), "sign_in": sign_in}
+    finally:
+        _claude_running.discard(key)
+    _claude_last[key] = result
+    return result
+
+
+_claude_running: set = set()   # accounts with a `claude mcp list` in progress
+_claude_last: dict = {}        # account -> its last result, answered while another run is in progress
 
 
 @router.post("/custom")

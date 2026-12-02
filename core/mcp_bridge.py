@@ -39,11 +39,11 @@ async def call_tool(name, args, spec, integration_ids, ctx, *, rea_client=None, 
     if refusal:
         return refusal
     # The tool's mode from the Connectors page (core/connector_modes.py); a bot is judged by its own grants and level.
-    mode = connector_modes.mode_for(spec["server"], spec["name"], integration_ids)
+    taint = getattr(ctx, "turn_taint", None)
+    mode = connector_modes.mode_for(spec["server"], spec["name"], integration_ids, bool(getattr(taint, "tainted", False)))
     if mode == connector_modes.OFF:
         return f"Not run: {spec['server']}'s {spec['name']} is turned off in Settings > Connectors."
-    taint = getattr(ctx, "turn_taint", None)
-    mode = None if ctx.agent_id else connector_modes.effective(mode, spec["name"], bool(getattr(taint, "tainted", False)))
+    mode = None if ctx.agent_id else mode
     decision = await permissions.decide(
         surface=ctx.permission_surface,
         tool=name, arguments=args if isinstance(args, dict) else {},
