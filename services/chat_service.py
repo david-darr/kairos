@@ -34,7 +34,7 @@ from core.antigravity_brain import AntigravityBrain
 from core.external_brain import ExternalBrain
 from core import session_manager_store as session_store
 from core import tool_registry
-from core.session_manager import sent_text, session_manager
+from core.session_manager import family_note, sent_text, session_manager
 from core.vault import resolve_vault_dir
 
 logger = logging.getLogger(__name__)
@@ -74,6 +74,11 @@ async def session_operation(session_id: str):
 # Set by services/chat_live.py for the turns it runs: their tool steps go out
 # on the live feed for every chat, not only Forge's.
 LIVE_STEPS: contextvars.ContextVar[bool] = contextvars.ContextVar("chat_live_steps", default=False)
+
+# Set by services/chat_live.py for a turn nobody started by hand (a nested chat's turn, a report waking its parent,
+# services/chat_family.py): its approvals and questions wait in the owner's Bots Inbox instead of the chat window,
+# and a Claude brain built for it loads no claude.ai connectors (core/brain.py). This task's own context only.
+UNATTENDED_TURN: contextvars.ContextVar[bool] = contextvars.ContextVar("chat_unattended_turn", default=False)
 
 # Sessions whose turn could not begin although it raised nothing (no model chosen): session id -> why, in words
 # for the person. chat_live reads and clears it when the turn ends (Bots B3c, 2026-11-17).
@@ -154,7 +159,9 @@ async def _get_brain(session_id: str, endpoint: dict, is_admin: bool = False) ->
     brain = _brains.get(session_id)
     session = session_manager.get_session(session_id) or {}
     plan = (session.get('forge') or {}).get('mode') == 'plan'
-    if brain is not None and (principal_changed or brain.is_admin != is_admin or (getattr(brain, 'read_only', False) is True) != plan):
+    unattended = UNATTENDED_TURN.get()
+    if brain is not None and (principal_changed or brain.is_admin != is_admin or (getattr(brain, 'read_only', False) is True) != plan
+                              or bool(getattr(brain, 'unattended_turn', False)) != unattended):
         await close_session_brain(session_id)
         brain = None
     # 2026-10-14: a profile save can change a bot's inherited model while
@@ -190,6 +197,7 @@ async def _get_brain(session_id: str, endpoint: dict, is_admin: bool = False) ->
         await close_session_brain(session_id)
 
     brain = _build_brain(endpoint, session_id=session_id, is_admin=is_admin)
+    brain.unattended_turn = unattended  # fixed for the brain's life: an attended turn later builds a new one
     try:
         await brain.connect()
     except Exception:
@@ -552,6 +560,13 @@ BOT_SETUP_INSTRUCTIONS = (
 )
 
 
+def session_manager_store_message(session_id: str, index: int) -> Optional[dict]:
+    try:
+        return session_store.get_message(session_id, index)
+    except Exception:
+        return None
+
+
 def _prepare_sent_text(session_id: str, index: int, text: str, attachment_ids: list[str] | None,
                        reference_context: str = "", turn_note: str = "") -> str:
     """The user message as the model receives it - the attachment note and
@@ -575,6 +590,10 @@ def _prepare_sent_text(session_id: str, index: int, text: str, attachment_ids: l
         agent = agent_service.get(session_manager.get_session(session_id)["agent_id"])
         if agent:
             model_text = bot_setup.brief(agent, job.strip())
+    # A nested chat's brief or report header (services/chat_family.py) goes out as an attributed note, as every
+    # replay of it does (session_manager.family_note), never as the person's words.
+    stored = session_manager_store_message(session_id, index)
+    model_text = (family_note(stored) if stored else None) or model_text
     sent = _apply_open_mic_discipline(session_id, _apply_attachments(session_id, model_text, attachment_ids) + reference_context)
     sent += turn_note  # a private instruction for this turn only (goal mode), kept with the message
     if (session_manager.get_session(session_id) or {}).get('forge'):
@@ -1006,6 +1025,11 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
     The brain's turn is read as events (core/runs.py): text goes out, and
     every event is counted into `tally` (usage, tools, the result).
     """
+    unattended = UNATTENDED_TURN.get()
+    if unattended:
+        # A turn nobody started by hand: its requests show in this chat while the person has it open
+        # (core/chat_watch.py), else wait in the owner's Inbox (core/permissions.py background surfaces).
+        permissions.begin_background(f"chat:{session_id}")
     queue = permissions.open_channel(f"chat:{session_id}")
     replies = brain.events(full_text)
     next_chunk = asyncio.ensure_future(anext(replies))
@@ -1086,6 +1110,8 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
         # When the turn ends, any unanswered request is denied. Browser
         # departures no longer close this channel while the turn is running.
         permissions.close_channel(f"chat:{session_id}")
+        if unattended:
+            permissions.end_background(f"chat:{session_id}")
         await asyncio.gather(next_ask, next_chunk, next_computer, return_exceptions=True)
         await replies.aclose()
 
@@ -1668,7 +1694,7 @@ def _compaction_transcript(messages: list[dict]) -> list[str]:
     for m in messages:
         parts = []
         if m.get("content"):
-            parts.append(f'{m["role"]}: {m["content"]}')
+            parts.append(f'{m["role"]}: {family_note(m) or m["content"]}')
         for name, result in session_store.tool_round_entries(m):
             result = " ".join(str(result).split())
             if len(result) > COMPACTION_TOOL_RESULT_CLIP:

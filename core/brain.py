@@ -150,6 +150,8 @@ class Brain:
     allowed_connectors: list[str] | None = None
     # The MCP servers Kairos itself handed this connection (_options), which a fenced run may always use.
     _explicit_servers: frozenset = frozenset()
+    # Built for a chat turn nobody started by hand (a nested chat's, services/chat_family.py): fenced like a task.
+    unattended_turn: bool = False
 
     def __init__(self, vault_dir: str | None = None, cwd_override: str | None = None,
                  integration_ids: list[str] | None = None, session_id: str | None = None,
@@ -532,8 +534,9 @@ class Brain:
                                        "permissionDecisionReason": f"Blocked by a hook: {reason}"}}
 
     def _unattended(self) -> bool:
-        """A run nobody is watching: no chat behind it (a scheduled task, a built-in brief, a bot's run)."""
-        return not self.session_id
+        """A run nobody is watching: no chat behind it (a scheduled task, a built-in brief, a bot's run), or a nested
+        chat's turn that no person started (services/chat_family.py)."""
+        return not self.session_id or self.unattended_turn
 
     def _hook_timeout(self) -> Optional[float]:
         if self._unattended() and not self.agent_id:

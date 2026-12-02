@@ -11,6 +11,7 @@
 import { api, el, toast } from './api.js';
 import { ICONS } from './icons.js';
 import * as chatStream from './chatStream.js';
+import { familyOrder, foldButton, placeRow, onFoldChange } from './chatFamilyTree.js';
 import { getLayout, setPinned, setTop, FIXED_TOP, MAX_TOP } from './layout.js';
 import { appMark, APPS } from './appMarks.js';
 import { showConversationMenu } from './redesignConversations.js';
@@ -303,13 +304,21 @@ export function renderDesktopNav({ nav, items, groups, pinned, top = [], apps = 
     if (forge) button.append(forgeTag());
     return button;
   };
+  // A chat a chat started sits under it (chatFamilyTree.js); a chat with children carries its fold button beside it.
+  const familyRows = (list, running) => familyOrder(list).map(entry => {
+    const button = placeRow(row(entry.session, running), entry);
+    if (!entry.childCount) return button;
+    button.removeAttribute('role');
+    button.hidden = false;
+    return el('div', { class: 'rd-chat-family', role: 'listitem', hidden: entry.hidden }, [foldButton(entry), button]);
+  });
   const paint = () => {
     if (disposed) return;
     const running = new Map(chatStream.listInFlight().filter(entry => entry.status === 'processing').map(entry => [entry.sessionId, entry]));
     const active = [...running.values()].map(entry => sessions.find(s => s.id === entry.sessionId) || { id: entry.sessionId, title: entry.sessionTitle || 'Chat' });
     const today = sessions.filter(s => !running.has(s.id) && sameDay(s.updated_at)).slice(0, 6);
-    activeList.replaceChildren(...active.slice(0, 6).map(s => row(s, true)));
-    todayList.replaceChildren(...today.map(s => row(s, false)));
+    activeList.replaceChildren(...familyRows(active.slice(0, 6), true));
+    todayList.replaceChildren(...familyRows(today, false));
     activeSection.hidden = !active.length; todaySection.hidden = !today.length;
   };
   const load = async () => {
@@ -328,6 +337,7 @@ export function renderDesktopNav({ nav, items, groups, pinned, top = [], apps = 
   });
   const onChats = () => { clearTimeout(timer); timer = setTimeout(load, 200); };
   document.addEventListener('kairos:chat-session', onChats);
+  const offFold = onFoldChange(() => paint());
   load();
 
   // -- All tabs: every shown tab, by group, then the apps, in a glass panel that grows from the button's corner
@@ -380,7 +390,7 @@ export function renderDesktopNav({ nav, items, groups, pinned, top = [], apps = 
   cleanup = () => {
     disposed = true; clearTimeout(timer); clearTimeout(hideTimer); unsubscribe();
     watchPrimary.disconnect(); watchPage.disconnect(); watchRail.disconnect();
-    document.removeEventListener('kairos:chat-session', onChats); document.removeEventListener('kairos:chat-session', syncFresh);
+    document.removeEventListener('kairos:chat-session', onChats); document.removeEventListener('kairos:chat-session', syncFresh); offFold();
     document.removeEventListener('kairos:chat-history', onHistory);
     document.removeEventListener('click', outside); document.removeEventListener('keydown', onKey);
     removeEventListener('resize', place);

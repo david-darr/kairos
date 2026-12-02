@@ -84,6 +84,11 @@ labelled run of its own), its error class and retries, tool-call quality, cost p
 compaction's record (RUN_V10_COLUMNS). Spec: the vault note "Session Usage and Model Tracking - Hermes Study
 (Build Spec)".
 
+Nested chats (schema v11, 2026-12-02)
+-------------------------------------
+`sessions` mirrors each chat's `parent_id` (the chat that started it) and `root_id` (the top of its family) out
+of its document (services/chat_family.py). Older chats keep null: none of them has a parent.
+
 Upgrades
 --------
 Before an older database is upgraded, it is copied whole with SQLite's backup
@@ -132,7 +137,7 @@ LEGACY_INDEX_FILE = os.path.join(DATA_DIR, "sessions_index.json")
 LEGACY_CHANNEL_FILE = os.path.join(DATA_DIR, "channel_sessions.json")
 LEGACY_BACKUP_DIR = os.path.join(DATA_DIR, "sessions.pre-sqlite-backup")
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 # Columns schema v8 added to `runs`, for upgrading an older database.
 RUN_V8_COLUMNS = (("input_tokens", "INTEGER"), ("output_tokens", "INTEGER"), ("cache_write_tokens", "INTEGER"),
                   ("first_output_at", "REAL"), ("last_output_at", "REAL"))
@@ -155,7 +160,21 @@ _LOCK = threading.RLock()
 _SESSION_COLUMNS = (
     "title", "starred", "created_at", "updated_at",
     "message_count", "model_endpoint_id", "project_id", "open_mic", "agent_id",
+    "parent_id", "root_id",
 )
+
+# A nested chat's place in its family is set when the chat is made and changed only by set_family(), at row level:
+# a later save of a whole document someone read earlier can never put an old link back (review N2, 2026-12-02).
+# Reads take these two from the columns.
+FAMILY_COLUMNS = ("parent_id", "root_id")
+
+
+def _family_from_row(doc: dict, row) -> dict:
+    for name in FAMILY_COLUMNS:
+        if row[name] is not None or name in doc:
+            doc[name] = row[name]
+    return doc
+
 
 _SCHEMA = """
 -- Bots acceptance and queue share the transcript's transaction (schema v9).
@@ -197,7 +216,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     model_endpoint_id TEXT,
     project_id        TEXT,
     open_mic          INTEGER NOT NULL DEFAULT 0,
-    agent_id          TEXT
+    agent_id          TEXT,
+    parent_id         TEXT,
+    root_id           TEXT
 );
 
 -- list_sessions() orders starred-first then newest-updated; this is that
@@ -373,10 +394,26 @@ def _connect() -> sqlite3.Connection:
     # recursing into a second one.
     _conns[path] = _conn = conn
     _upgrade_schema(conn)
+    _ensure_family_columns(conn)
     if _legacy_owner(path):
         _migrate_if_needed(conn)
     _migrate_compaction_data(conn)
     return conn
+
+
+def _ensure_family_columns(conn: sqlite3.Connection) -> None:
+    """Nested chats' columns (schema v11), by what the table has, not by the version number: a database another
+    branch already stamped 11 or later (its own v11 block, review M1, 2026-12-02) still gets them. Older chats keep
+    null. The index is made only once the column is there."""
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+    missing = [name for name in ("parent_id", "root_id") if name not in columns]
+    if missing:
+        with _atomic(conn):
+            for name in missing:
+                conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} TEXT")
+        logger.info("session store: added %s to sessions (nested chats)", ", ".join(missing))
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions (parent_id)")
+    conn.commit()
 
 
 def _stored_version(conn: sqlite3.Connection) -> Optional[int]:
@@ -760,6 +797,8 @@ def _projection(doc: dict) -> tuple:
         # A chat with an agent (services/agent_service.py) lives in the
         # Agents tab; the column lets the Chats list leave it out cheaply.
         doc.get("agent_id"),
+        doc.get("parent_id"),
+        doc.get("root_id"),
     )
 
 
@@ -879,7 +918,7 @@ def save_session(doc: dict, rebuild_messages_from: Optional[int] = ALL_MESSAGES)
                     VALUES (?, ?, {', '.join('?' * len(_SESSION_COLUMNS))})
                     ON CONFLICT(id) DO UPDATE SET
                         doc = excluded.doc,
-                        {', '.join(f'{c} = excluded.{c}' for c in _SESSION_COLUMNS)}""",
+                        {', '.join(f'{c} = excluded.{c}' for c in _SESSION_COLUMNS if c not in FAMILY_COLUMNS)}""",
                 (session_id, payload, *_projection(doc)),
             )
             _write_messages(conn, session_id, doc.get("messages") or [], rebuild_messages_from)
@@ -893,10 +932,10 @@ def get_session(session_id: str) -> Optional[dict]:
     a caller genuinely wants the conversation."""
     with _LOCK:
         conn = _connect()
-        row = conn.execute("SELECT doc FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        row = conn.execute("SELECT doc, parent_id, root_id FROM sessions WHERE id = ?", (session_id,)).fetchone()
         if row is None:
             return None
-        doc = json.loads(row["doc"])
+        doc = _family_from_row(json.loads(row["doc"]), row)
         rows = conn.execute(
             "SELECT doc FROM messages WHERE session_id = ? ORDER BY idx", (session_id,)
         ).fetchall()
@@ -912,11 +951,11 @@ def get_session_header(session_id: str) -> Optional[tuple[dict, int]]:
     with _LOCK:
         conn = _connect()
         row = conn.execute(
-            "SELECT doc, message_count FROM sessions WHERE id = ?", (session_id,)
+            "SELECT doc, message_count, parent_id, root_id FROM sessions WHERE id = ?", (session_id,)
         ).fetchone()
     if row is None:
         return None
-    return json.loads(row["doc"]), row["message_count"]
+    return _family_from_row(json.loads(row["doc"]), row), row["message_count"]
 
 
 def append_message(session_id: str, index: int, message: dict, doc: dict) -> None:
@@ -1028,7 +1067,7 @@ def list_sessions(agent_id: Optional[str] = None, include_agents: bool = False,
         conn = _connect()
         rows = conn.execute(
             f"""SELECT id, title, starred, created_at, updated_at, message_count,
-                       model_endpoint_id, project_id, open_mic, agent_id,
+                       model_endpoint_id, project_id, open_mic, agent_id, parent_id, root_id,
                        json_extract(doc, '$.forge') AS forge,
                        json_extract(doc, '$.launch_dir') AS launch_dir,
                        json_extract(doc, '$.thread') AS thread
@@ -1047,6 +1086,9 @@ def list_sessions(agent_id: Optional[str] = None, include_agents: bool = False,
             "project_id": r["project_id"],
             "open_mic": bool(r["open_mic"]),
             "agent_id": r["agent_id"],
+            # A nested chat's parent and family root (services/chat_family.py); null on a top-level chat.
+            "parent_id": r["parent_id"],
+            "root_id": r["root_id"],
             "is_forge": bool(r["forge"]),
             "launch_dir": r["launch_dir"],
             # A bot's conversation-list record (services/bot_threads.py); null on a chat that has none.
@@ -1054,6 +1096,39 @@ def list_sessions(agent_id: Optional[str] = None, include_agents: bool = False,
         }
         for r in rows
     ]
+
+
+def family_rows(root_id: str) -> list[dict]:
+    """Every chat of one family (the root and all it started), without message bodies: id, title, parent, root,
+    owner, when it changed and how many messages it has. Oldest first, so a parent precedes its children."""
+    with _LOCK:
+        rows = _connect().execute(
+            """SELECT id, title, parent_id, root_id, created_at, updated_at, message_count,
+                      json_extract(doc, '$.owner_user') AS owner_user
+                 FROM sessions WHERE id = ? OR root_id = ? ORDER BY created_at, id""", (root_id, root_id)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def children_of(session_id: str) -> list[str]:
+    """The chats this chat started directly, oldest first."""
+    with _LOCK:
+        rows = _connect().execute("SELECT id FROM sessions WHERE parent_id = ? ORDER BY created_at, id",
+                                  (session_id,)).fetchall()
+    return [r["id"] for r in rows]
+
+
+def set_family(session_id: str, parent_id: Optional[str], root_id: Optional[str]) -> None:
+    """Move a chat within (or out of) a family: its document and both mirrored columns in one statement."""
+    with _LOCK:
+        conn = _connect()
+        with _atomic(conn):
+            row = conn.execute("SELECT doc FROM sessions WHERE id = ?", (session_id,)).fetchone()
+            if row is None:
+                return
+            doc = json.loads(row["doc"])
+            doc["parent_id"], doc["root_id"] = parent_id, root_id
+            conn.execute("UPDATE sessions SET doc = ?, parent_id = ?, root_id = ? WHERE id = ?",
+                         (json.dumps(doc, ensure_ascii=False), parent_id, root_id, session_id))
 
 
 def session_count() -> int:

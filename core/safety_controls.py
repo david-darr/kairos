@@ -489,7 +489,8 @@ def _stop_bot_work(scope: str) -> int:
         from core.session_manager import session_manager
         from services import chat_live
         for session_id, run in list(chat_live._runs.items()):
-            if run.get("status") != "processing" or not run.get("_agent_id"):
+            # A bot's turn, or a nested chat's turn nobody started by hand (services/chat_family.py).
+            if run.get("status") != "processing" or not (run.get("_agent_id") or run.get("_unattended")):
                 continue
             if scope == "all" or session_manager.get_session(session_id) is not None:
                 stopped += bool(chat_live.stop(session_id, reason="person"))   # pauses its queue too
