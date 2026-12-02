@@ -147,7 +147,7 @@ _CLI_VERIFIED_PREFIX = "verified:"
 
 
 def _cli_endpoints():
-    """Codex connections, whose counters before schema v11 summed resumed-thread snapshots. Their new usage is
+    """Codex connections, whose counters before schema v12 summed resumed-thread snapshots. Their new usage is
     kept under a verified: key and the old key is ignored. Claude's old counters were right and stay as they are."""
     from core import model_endpoints
     return {ep["id"] for ep in model_endpoints.list_endpoints() if ep["kind"] == "codex_cli"}

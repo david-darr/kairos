@@ -132,7 +132,7 @@ LEGACY_INDEX_FILE = os.path.join(DATA_DIR, "sessions_index.json")
 LEGACY_CHANNEL_FILE = os.path.join(DATA_DIR, "channel_sessions.json")
 LEGACY_BACKUP_DIR = os.path.join(DATA_DIR, "sessions.pre-sqlite-backup")
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 # Columns schema v8 added to `runs`, for upgrading an older database.
 RUN_V8_COLUMNS = (("input_tokens", "INTEGER"), ("output_tokens", "INTEGER"), ("cache_write_tokens", "INTEGER"),
                   ("first_output_at", "REAL"), ("last_output_at", "REAL"))
@@ -479,7 +479,9 @@ def _upgrade_schema(conn: sqlite3.Connection) -> None:
                 if name not in columns:
                     conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {kind}")
 
-    if version < 11:
+    # v12 (token usage): v11 is feat/nested-chats' own step, so this one checks its columns rather than trusting
+    # the number, and works whether or not that step has run.
+    if version < 12:
         from core.usage_upgrade import upgrade
         with _atomic(conn):
             columns = {r["name"] for r in conn.execute("PRAGMA table_info(runs)")}
