@@ -568,12 +568,11 @@ class Brain:
         checked against the blocked-recipient list, in every chat and run (review S4)."""
         if not tool_name.startswith("mcp__") or tool_name.startswith("mcp__hive_mind__") or not isinstance(args, dict):
             return None
-        from core.safety_controls import recipients_in
-        found = recipients_in(args)
-        if not found:
-            return None
         from core import safety_controls
         try:
+            found = safety_controls.recipients_in(args)   # refuses a list past the cap (Re-review 2, N1)
+            if not found:
+                return None
             safety_controls.check_recipients(found, user=self._owner_user(), what="send")
         except safety_controls.Blocked as problem:
             return str(problem)
