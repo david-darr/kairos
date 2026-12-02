@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "fa94df2b488af9c8f63f43f420c02a4cb6098947192cbd2c284adf2ef3291209",
+  "app.js": "c85979030029abff96a9e4d1ace87d43d6246dd351c76101c23476fb0d8abe3c",
   "fixtures.js": "3b996ca6e50e8bdf536b082f9e4611cdb9e506cc4f2cfb0b7e437be2822b2607",
   "index.html": "8d885210a511178325dfd20a96f501bac9398ac709965d5e512bca93a136c8a7",
   "shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
@@ -1296,7 +1296,7 @@
   "static/js/agentProfile.js": "b0f9f570f3851f6414fd3ecbbb23ac41c28c5354be7d35c89634c72768837c24",
   "static/js/agentsMessenger.js": "38b24c0e6a33bc166572f4bfbfb1208fe86dcc05029a765d5cdc2d3e2e887d70",
   "static/js/api.js": "e4402a7eb064143cb6ee3f0be4f3ffa87da62e076dc3e906136efa01ca7a5b10",
-  "static/js/app.js": "686418b109260766f12f492978f5b21ae54c731e87ed3ccb85a3641bbfcf59ac",
+  "static/js/app.js": "a565cffbc31d71981b0bd8604af4bd45c6db01faba9a7ca25f2d9a7bb461beee",
   "static/js/appMarks.js": "d05433f8f68b923c3840b43c62f13c8cdc5e3e1663bf19e8f2e55abf749e49e9",
   "static/js/appModes.js": "e8363680ba489e423d8a1ab59627b9667fdd55af249017087541127bebac31ea",
   "static/js/appSwitcher.js": "b893c38c28df2f564f492b2f597f5b87c3faed060f046b59d7a838c30f74addf",

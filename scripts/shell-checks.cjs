@@ -71,7 +71,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
     const n = (el, sel) => getComputedStyle(el.querySelector(sel)).animationName;
     const out = [n(forge, '.k-mark-flame'), n(forge, '.k-mark-eye'), n(forge, '.k-mark-body'), n(browse, '.k-mark-mer'), n(browse, '.k-mark-gaze'), n(browse, '.k-mark-moon'), getComputedStyle(forge.querySelector('.k-mark-spark')).display];
     host.remove(); return out; })()`);
-  assert.deepEqual(calm, ['none', 'none', 'none', 'none', 'none', false, 'none'], 'reduced motion stops every loop, the moon\'s SMIL path included (it is drawn at rest)');
+  // The moon is a CSS orbit since e0bf72b0 (it was a SMIL path), so it is read like the other loops.
+  assert.deepEqual(calm, ['none', 'none', 'none', 'none', 'none', 'none', 'none'], 'reduced motion stops every loop, the moon\'s orbit included (it is drawn at rest)');
   await reduced(false);
   // Keyboard: arrows move, Esc closes and returns focus to the logo.
   await press('ArrowDown');
