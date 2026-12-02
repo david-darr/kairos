@@ -138,6 +138,11 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
   await size(390, 844); await delay(500);
   await reload(11);
   await js("document.querySelector('.ms-launch .nc-cards')?.scrollIntoView({block:'start'})");
+  // Measure the settled phone page (2026-12-02): after a reload the launch composer and the page still play their
+  // entrance, and a read mid-entrance put the board above the composer once in a full test_changed run.
+  const settling = "document.getAnimations().filter(a => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity && a.effect?.target?.nodeType === 1)";
+  await waitFor(`${settling}.length === 0`, 4000);
+  assert.deepEqual(await js(`${settling}.map(a => a.animationName || a.transitionProperty || 'a script animation')`), [], 'The phone board is measured once the page has settled');
   await symmetric('phone board');
   assert.ok(await js("[...document.querySelectorAll('.nc-grid > .nc-card')].every(n => n.getBoundingClientRect().width > document.querySelector('.nc-grid').getBoundingClientRect().width - 2)"), 'One column on a phone');
   assert.ok(await js("document.querySelector('.nc-cards').getBoundingClientRect().top >= document.querySelector('.ms-launch-composer, #chat-input').getBoundingClientRect().bottom - 2"), 'The phone board is below the composer');
