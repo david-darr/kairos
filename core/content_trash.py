@@ -11,7 +11,7 @@ store, so every check lives here and no caller can skip one:
 - Trash, not removal. Deleting moves the item's whole folder, with one rename, into the account's own trash folder
   (<account>/trash/characters/<id>, <account>/trash/style_packs/<id>): the same account, the same disk, never another
   account's. Restore renames it back; a name taken meanwhile gets a free one ("Pip 2"), and the answer says so.
-- Purge. An item is removed for good only when it has been in the trash for RETENTION_SECONDS (30 days) or more:
+- Purge. A character or style is removed for good only when it has been in the trash for RETENTION_SECONDS (30 days) or more:
   at startup and once a day for every account (start/stop, sweep_all_accounts), or when the person asks for the
   expired ones now (purge_expired). Nothing younger than 30 days is ever purged. The clock is injectable (`now`).
 - One lock. Every check-and-move here holds the account's content lock (core/content_lock.py), which every path that
@@ -26,6 +26,8 @@ store, so every check lives here and no caller can skip one:
   no unique name, so a restore never renames. Each belongs to a person (`owner`, kept in the record): the routes show
   and act on a person's own only. Studio's list and its "Remove expired now" stay on characters and styles
   (STUDIO_KINDS); the daily sweep purges every kind after 30 days.
+- Delete forever (2026-12-02). Its owner, and nobody else (not an admin), may remove one make or design already in the
+  trash before its 30 days are up (purge_item), through the same removal the sweep uses (_remove_locked).
 """
 from __future__ import annotations
 
@@ -612,19 +614,59 @@ def purge_expired(now: float | None = None, kinds=KINDS) -> list[dict]:
         if now - item["deleted_at"] < RETENTION_SECONDS:
             continue
         with content_lock.held(), _lock(item["kind"], item["id"]):
-            folder = _trash_folder(item["kind"], item["id"])
-            if not folder.is_dir() or folder.resolve().parent != trash_root(item["kind"]).resolve():
-                continue
-            record = read_json(str(folder / RECORD), None)
-            stamp = record.get("deleted_at") if isinstance(record, dict) and record.get("id") == item["id"] else None
-            if not isinstance(stamp, (int, float)) or isinstance(stamp, bool) or now - stamp < RETENTION_SECONDS:
-                continue
             try:
-                shutil.rmtree(folder)
-                removed.append(_public({**record, "kind": item["kind"]}, now))
+                gone = _remove_locked(item["kind"], item["id"], now, early=False)
             except OSError:
                 logger.warning("content trash: could not remove %s %s yet", item["kind"], item["id"])
+                continue
+            if gone:
+                removed.append(gone)
     return removed
+
+
+def _remove_locked(kind, item_id, now, early: bool) -> dict | None:
+    """The one removal for good, shared by the sweep and Delete forever; the caller holds the content lock and the item's
+    lock. The item's whole folder in this account's trash goes: every version, an app's storage, its pictures and the
+    trash record. Without `early` only an item whose own record says it has been in the trash 30 days or more; with it,
+    any item still in the trash. None when there is nothing to remove; OSError when the folder could not be removed."""
+    folder = _trash_folder(kind, item_id)
+    if not folder.is_dir() or folder.resolve().parent != trash_root(kind).resolve():
+        return None
+    record = read_json(str(folder / RECORD), None)
+    if not _valid_record(record, item_id):
+        if not early:
+            return None
+        record = _read_record(folder, kind, now)          # a crash mid-move left no record: it is still in the trash
+        if record is None:
+            return None
+    elif not early and now - record["deleted_at"] < RETENTION_SECONDS:
+        return None
+    shutil.rmtree(folder)
+    return _public({**record, "kind": kind}, now)
+
+
+def purge_item(kind, item_id, by: str, surface: str, now: float | None = None) -> dict:
+    """Delete forever (2026-12-02): one make or design of the person's own, already in Recently deleted, removed now
+    instead of after its 30 days, the same way the sweep removes it. Only its owner, never an admin for someone else
+    (LookupError, as if it were not there); never a live item, a character or a style (Studio's purge is unchanged)."""
+    _surface(surface)
+    if kind not in MAKE_KINDS:
+        raise ValueError("Delete forever is for a make or a design.")
+    now = _now() if now is None else now
+    with content_lock.held(), _lock(kind, item_id):
+        folder = _trash_folder(kind, item_id)
+        meta = read_json(str(folder / _META[kind]), None)
+        if not folder.is_dir() or not isinstance(meta, dict) or meta.get("id") != item_id or meta.get("owner") != by:
+            raise LookupError("No such item in Recently deleted.")
+        try:
+            gone = _remove_locked(kind, item_id, now, early=True)
+        except OSError as error:
+            raise ValueError(f"Kairos could not remove it yet ({error.strerror or error}). Close anything using it and "
+                             "try again.") from None
+        if gone is None:
+            raise LookupError("No such item in Recently deleted.")
+    what = "make" if kind == "make" else "design"
+    return {**gone, "message": f"Deleted the {what} {gone['name']} forever."}
 
 
 def purge_now(by: str, surface: str, now: float | None = None) -> list[dict]:

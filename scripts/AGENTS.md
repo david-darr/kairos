@@ -43,6 +43,11 @@ Tests, Electron checks and helpers. Every suite runs on its own, with temp data
 - `test_changed.py` runs only what a change touches (`--list` shows the pick);
   `--full` is the release gate. Its `STALE` lists name checks skipped because
   they fail on unchanged `dev`; keep them empty.
+- It reads every `--<area>-only` flag from `ui-smoke.cjs`, and which check
+  modules each flag (and each `--part`) runs. A helper (a fixture, a backend a
+  check starts, `overlap-check.cjs`) picks whatever loads or starts it. A new
+  plain-Node check named `*-checks.cjs` goes in its `NODE_CHECKS`; a new
+  standalone Electron suite goes in `ELECTRON_SUITES` and `run-electron-test.cjs`.
 
 ## Bots (Phases 1 to 6)
 

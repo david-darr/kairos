@@ -5,7 +5,7 @@
 // naming the item, and sends the code with the per-launch desktop secret the page never sees, like electron/exact-choice.js.
 // Only the app window's own top frame may ask: never a webview, the side browser, Browse or a frame inside the app.
 
-const ACTIONS = new Set(["delete", "restore", "purge", "switch"]);
+const ACTIONS = new Set(["delete", "restore", "purge", "switch", "forever"]);
 
 function valid(request) {
   return !!request && typeof request === "object" && typeof request.nonce === "string"
@@ -15,9 +15,17 @@ function valid(request) {
 // The shell's own words, filled only with what the backend says the code is for.
 function promptFor(described) {
   const name = String(described.name || "").slice(0, 80);
-  // A make or a design from Library > Makes (Makes unit D, 2026-11-30): only deleted and restored, never purged here.
+  // A make or a design from Library > Makes (Makes unit D, 2026-11-30): deleted, restored, or (2026-12-02) deleted
+  // forever from Recently deleted by its owner. The batch "Remove expired now" stays Studio's.
   if (described.kind === "make" || described.kind === "design") {
     const thing = described.kind === "make" ? "make" : "design";
+    if (described.action === "forever") {
+      return { type: "warning", buttons: ["Cancel", "Delete forever"], defaultId: 0, cancelId: 0, noLink: true, title: `Delete ${thing} forever`,
+        message: `Delete the ${thing} "${name}" forever?`,
+        detail: thing === "make"
+          ? "Every version, its saved data and its pictures are removed now. This cannot be undone."
+          : "Every board, version and picture is removed now. This cannot be undone." };
+    }
     return { type: "warning", buttons: ["Cancel", "Delete"], defaultId: 0, cancelId: 0, noLink: true, title: `Delete ${thing}`,
       message: `Delete the ${thing} "${name}"?`,
       detail: "It moves to Recently deleted in Library > Makes. You can restore it there for 30 days; after that it is removed for good." };

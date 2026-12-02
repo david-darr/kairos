@@ -42,6 +42,11 @@ async def draft(user: str, *, account: Optional[str] = None, to=None, cc=None, s
     subject, body = _text(subject, "subject", 300), _text(body, "body", 50_000)
     if not body.strip() and not subject.strip():
         raise ReadRefused("A draft needs a subject or a body.")
+    from core import safety_controls
+    try:   # the blocked-recipient list holds drafts too (Chris item 41)
+        safety_controls.check_recipients(to_list + cc_list, user=user, what="draft")
+    except safety_controls.Blocked as problem:
+        raise ReadRefused(str(problem))
     via = "Google" if (reply_to or "").startswith("g.") else "Email tab" if (reply_to or "").startswith("i.") else None
     box = _pick(user, account, via=via, kind="write")
     spend("write")

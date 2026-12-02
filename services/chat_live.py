@@ -414,6 +414,7 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                       turn_note: str = "") -> None:
     run["_started"] = True
     chat_service.LIVE_STEPS.set(True)  # this task's own context only
+    runs.DRAFTS_WATCHED.set(True)      # and so its API or local model streams its tool rounds (core/providers/tool_stream.py)
     try:
         stream = chat_service.stream_message(session_id, run["prompt"], attachment_ids, is_admin,
                                              reference_context, references, claimed=True,

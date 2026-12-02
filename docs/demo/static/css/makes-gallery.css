@@ -53,9 +53,13 @@
   font: 500 12px/1.4 var(--rd-font-ui); letter-spacing: .08em; text-transform: uppercase;
 }
 
-/* Recently deleted: the name, how long is left, Restore. */
+/* Recently deleted: the name, how long is left, Restore and (the owner's own) Delete forever. */
 .kairos-redesign [data-view="library"] .makes-trash-card { cursor: default; justify-content: space-between; padding: 14px; }
-.kairos-redesign .makes-trash-card .makes-restore { align-self: flex-start; min-height: 36px; border-radius: var(--rd-radius-pill); }
+.kairos-redesign .makes-trash-actions { display: flex; flex-wrap: wrap; gap: 8px; align-self: flex-start; }
+.kairos-redesign .makes-trash-card :is(.makes-restore, .makes-purge) { min-height: 36px; border-radius: var(--rd-radius-pill); }
+.kairos-redesign .makes-trash-card .makes-purge { border: 1px solid rgba(var(--danger-rgb), .45); color: var(--danger); background: transparent; }
+.kairos-redesign .makes-trash-card .makes-purge:hover:not(:disabled) { background: rgba(var(--danger-rgb), .08); }
+.kairos-redesign .makes-trash-card .makes-purge:focus-visible { outline: 2px solid var(--danger); outline-offset: 2px; }
 
 /* One make, full page: the header (back, title, Preview/Code, versions, actions), then the make as in the Makes pane. */
 .view.library-make-open { display: flex; flex-direction: column; overflow: hidden; }
@@ -91,6 +95,7 @@
   .kairos-redesign .makes-trash-toggle { margin-left: 0; flex: none; }
   .kairos-redesign .makes-card-more { top: 12px; right: 12px; width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
   .kairos-redesign .makes-card-menu .design-menu-item { min-height: 44px; }
+  .kairos-redesign .makes-trash-card :is(.makes-restore, .makes-purge) { min-height: 44px; }
   .kairos-redesign .makes-page-identity h2 { font-size: 22px; }
   .kairos-redesign .makes-page .makes-switch button { min-height: 44px; min-width: 44px; }
   .kairos-redesign .makes-page .makes-stepper { height: 44px; }

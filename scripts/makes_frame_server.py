@@ -10,6 +10,8 @@ app's own:
     POST /__test/makes/{id}/delete     a make removed outright (the checks' own scratch makes)
     POST /__test/reset                 every make and the trash removed (Makes unit D's gallery checks start clean)
     GET  /__test/sessions/{id}         a chat this server made (a remix's), with its messages
+    POST /__test/api-drafts            {provider, output?, chunk?}                   -> an API model's make_draft packets, from
+                                       the REAL streamed tool loop on a fixture stream (scripts/api_stream_fixture.py)
     POST /__test/drafts                {name, arguments, pieces, output, stop?}      -> the make_draft packets the REAL
                                        encoder (core/make_drafts.py) makes of those arguments written in that many pieces
                                        (Makes unit C: scripts/makes-stream-checks.cjs broadcasts them in order)
@@ -134,6 +136,37 @@ def _drafts(body: dict = Body(...)):
         packets += drafts.feed(body.get("call_id") or "call-1", name, part)
     packets += drafts.written(body.get("call_id") or "call-1")
     return packets + drafts.finished(body.get("call_id") or "call-1", True, body.get("output") or "")
+
+
+@app.post("/__test/api-drafts")
+async def _api_drafts(body: dict = Body(...)):
+    """The packets an API model's make gives (2026-12-02): the REAL tool loop (core/providers/openai_compatible.py)
+    streams one `provider` fixture turn from scripts/fixtures/api_tool_streams.json off a fake server (no network),
+    and its tool_input, tool started and finished events become packets as services/chat_service.py and chat_live do.
+    Returns {packets, content}: the make_create call's packets, and what its content should read."""
+    from core import runs
+    from scripts.api_stream_fixture import FIXTURES, MAKE, REPLIES, FakeServer, run_turn
+    clock = [0.0]
+
+    def tick():
+        clock[0] += 1.0
+        return clock[0]
+    drafts = make_drafts.Drafts(tick)
+    replies = {**REPLIES, "make_create": body.get("output") or REPLIES["make_create"]}
+    server = FakeServer(body["provider"], chunk=int(body.get("chunk") or 64))
+    events, _, _ = await run_turn(server, {"ok": True}, replies=replies)
+    packets, drafted = [], set()
+    for event in events:
+        call_id = event.data.get("id") if isinstance(event.data, dict) else None
+        if event.kind is runs.EventKind.TOOL_INPUT:
+            drafted.add(call_id)
+            packets += drafts.feed(call_id, event.data["name"], event.data["fragment"])
+        elif call_id in drafted and event.kind is runs.EventKind.TOOL_STARTED:
+            packets += drafts.written(call_id)
+        elif call_id in drafted and event.kind is runs.EventKind.TOOL_FINISHED:
+            packets += drafts.finished(call_id, bool(event.data.get("ok")), event.data.get("output") or "")
+    assert len(server.stream_requests()) == 2, "both rounds were streamed"
+    return {"packets": packets, "content": MAKE["content"], "title": MAKE["title"], "model": FIXTURES[body["provider"]]["model"]}
 
 
 def main():

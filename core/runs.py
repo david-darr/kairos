@@ -122,6 +122,18 @@ def tool_input(call_id: str, name: str, fragment: str) -> RunEvent:
     return RunEvent(EventKind.TOOL_INPUT, {"id": call_id, "name": name, "fragment": fragment or ""})
 
 
+def tool_input_dropped(call_id: str, name: str) -> RunEvent:
+    """A call whose pieces went out will never run under that id: its streamed request failed and the provider loop
+    asked again without streaming (core/providers/tool_stream.py). Its draft closes."""
+    return RunEvent(EventKind.TOOL_INPUT, {"id": call_id, "name": name, "fragment": "", "dropped": True})
+
+
+# True in a turn whose tool_input events someone is watching (services/chat_live.py sets it for the turns it runs):
+# an API or local model then streams its tool rounds, so a make's draft shows while it is written
+# (core/providers/tool_stream.py). Anywhere else the pieces would go unread, so the rounds stay plain requests.
+DRAFTS_WATCHED: contextvars.ContextVar[bool] = contextvars.ContextVar("drafts_watched", default=False)
+
+
 def tool_finished(call_id: str, ok: bool, output) -> RunEvent:
     return RunEvent(EventKind.TOOL_FINISHED, {"id": call_id, "ok": bool(ok), "output": clip(output or "")})
 

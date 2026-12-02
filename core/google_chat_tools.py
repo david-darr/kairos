@@ -7,7 +7,7 @@ account from before ownership), a non-admin's or a bot's upload reads only the p
 (core/email_attachments.own_file), bots get these tools only when ticked by name in Access (bot_tool_catalog.OPT_IN),
 and every change asks through core/permissions.py with the caller's own admin flag. Deleting, trashing, sharing,
 publishing and invitations (ALWAYS_ASK) ask a person every time, at every bot level and in an Auto chat after outside
-content; a run nobody watches cannot do them.
+content; a plain scheduled task's request waits in the owner's Inbox (core/permissions.py background requests).
 """
 from __future__ import annotations
 
@@ -86,8 +86,7 @@ async def execute(area: str, args: dict, ctx: ToolContext) -> str:
         )
         if decision.behavior != "allow":
             return f"Not run: {decision.reason or 'not approved'}" + (
-                " Deleting, sharing, publishing and invitations always need a person's OK; do this from a chat."
-                if always and unattended and not ctx.agent_id else "")
+                " Deleting, sharing, publishing and invitations always need a person's OK." if always else "")
     try:
         with google.use_account(account, owner):
             return await _run(area, action, args, ctx, account)

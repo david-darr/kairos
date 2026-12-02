@@ -92,12 +92,17 @@ class ToolContext:
     owner_user: Optional[str] = None
     # One id per model request, so a tool can tell a repeated call from a new one (Bots Phase 3).
     invocation_id: Optional[str] = None
+    # The plain scheduled task this call runs for (trusted run scope, never a model argument): its approvals and
+    # questions wait in the owner's Inbox (core/permissions.py, Chris item 41).
+    task_id: Optional[str] = None
 
     @property
     def permission_surface(self) -> str:
         """Who the broker asks (core/permissions.py)."""
         if self.agent_id and not self.session_id:
             return f"agent:{self.agent_id}"
+        if not self.session_id and self.task_id:
+            return f"task:{self.task_id}"
         return f"chat:{self.session_id}" if self.session_id else "none"
 
     def hook_context(self) -> dict:
@@ -279,6 +284,12 @@ def read_tool(name: str) -> bool:
     return bool(spec and spec.effect == READ)
 
 
+def outside_tool(name: str) -> bool:
+    """A Kairos tool that reaches another service or person (a send, a post): what the kill switch holds."""
+    spec = _REGISTRY.get(name.removeprefix('mcp__hive_mind__'))
+    return bool(spec and spec.effect == EXTERNAL)
+
+
 async def call(name: str, args: dict, ctx: ToolContext, surface: str) -> str | ToolResult:
     from core import addons
     if not addons.tool_available(name):
@@ -309,6 +320,23 @@ async def call(name: str, args: dict, ctx: ToolContext, surface: str) -> str | T
         if name in bot_maker_tools.NAMES:
             _audit(spec, args, ctx, refusal)  # a refused attempt to make a bot is on the record too
         return refusal
+    if spec.effect == EXTERNAL:
+        # The kill switch holds every outside action, for every provider (core/safety_controls.py, Chris item 41).
+        from core import safety_controls
+        held = safety_controls.halted(ctx.owner_user)
+        if held:
+            _audit(spec, args, ctx, f"Not run: {held}")
+            return f"Not run: {held}"
+        if name not in ("send_email", "draft_email") and isinstance(args, dict):
+            # Calendar invitations, Drive shares and any other outside tool that names people: the blocked list holds
+            # there too (review note N5). send_email and draft_email check it themselves, with their own wording.
+            found = safety_controls.recipients_in(args) + (
+                safety_controls.recipients_in(args["event"]) if isinstance(args.get("event"), dict) else [])
+            try:
+                safety_controls.check_recipients(found, user=ctx.owner_user, what="send")
+            except safety_controls.Blocked as problem:
+                _audit(spec, args, ctx, f"Not run: {problem}")
+                return f"Not run: {problem}"
     from core import permissions
     gate = await permissions.gate_bot_call(ctx, name, args)
     if gate.behavior != "allow":
@@ -1425,7 +1453,8 @@ async def _attachments_or_refusal(args, ctx, owner):
     """The checked files for a send or a draft, or the words that say why not."""
     from core import email_attachments
     try:
-        return await email_attachments.collect(owner, args.get("attachments"), ctx.session_id, ctx.agent_id), None
+        return await email_attachments.collect(owner, args.get("attachments"), ctx.session_id, ctx.agent_id,
+                                               ctx.is_admin), None
     except email_attachments.AttachmentRefused as problem:
         return None, str(problem)
 

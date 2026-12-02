@@ -1,8 +1,8 @@
 """Live drafts of a make while the model writes it (Makes unit C, 2026-11-30).
 
 A model writes a make_create / make_update `content`, or a design_create / design_add_board board's `html`, as the
-arguments of a tool call. A provider that streams tool arguments (core/brain.py: Claude Code's input_json_delta)
-hands them over piece by piece as runs.tool_input events; this module turns those pieces into `make_draft` packets
+arguments of a tool call. A provider that streams tool arguments (core/brain.py: Claude Code's input_json_delta; API
+and local models through core/providers/tool_stream.py, 2026-12-02) hands them over piece by piece as runs.tool_input events; this module turns those pieces into `make_draft` packets
 for the live feed (services/chat_live.py), so the Makes pane's Code view fills while the model writes.
 
 What a draft is and is not:

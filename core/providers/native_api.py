@@ -6,9 +6,12 @@ loop. This keeps model discovery separate from the agent's memory tools.
 from __future__ import annotations
 
 import json
+from typing import AsyncIterator
 from urllib.parse import urlparse
 
 import httpx
+
+from core.providers.tool_stream import StreamFailed, anthropic_input, sse_data
 
 
 def mode(base_url: str) -> str | None:
@@ -59,8 +62,7 @@ def _anthropic_messages(messages: list[dict]) -> tuple[str, list[dict]]:
     return "\n\n".join(system), converted
 
 
-async def _anthropic_post(client: httpx.AsyncClient, model: str, key: str,
-                          messages: list[dict], tools: list[dict] | None, max_tokens: int | None = None) -> dict:
+def _anthropic_body(model: str, messages: list[dict], tools: list[dict] | None, max_tokens: int | None) -> dict:
     system, converted = _anthropic_messages(messages)
     body: dict = {"model": model, "max_tokens": max_tokens or 4096, "messages": converted}
     if system:
@@ -70,11 +72,12 @@ async def _anthropic_post(client: httpx.AsyncClient, model: str, key: str,
                           "description": t["function"].get("description", ""),
                           "input_schema": t["function"]["parameters"]}
                          for t in tools if t.get("type") == "function"]
-    response = await client.post(
-        "https://api.anthropic.com/v1/messages",
-        headers={"x-api-key": key, "anthropic-version": "2023-06-01"}, json=body)
-    response.raise_for_status()
-    data = response.json()
+    return body
+
+
+def _anthropic_shape(data: dict) -> dict:
+    """A Messages reply in the Chat Completions shape the tool loop reads. The streamed path (anthropic_stream) builds
+    the same reply from its events and passes it through here too, so both give the same call."""
     text = "".join(block.get("text", "") for block in data.get("content", []) if block.get("type") == "text")
     calls = [{"id": block["id"], "type": "function",
               "function": {"name": block["name"], "arguments": json.dumps(block.get("input") or {})}}
@@ -87,6 +90,21 @@ async def _anthropic_post(client: httpx.AsyncClient, model: str, key: str,
     return {"choices": [{"message": {"role": "assistant", "content": text, "tool_calls": calls,
                                      "_anthropic_content": data.get("content") or []}}],
             "usage": {**parts, "total_tokens": sum(parts.values())}}
+
+
+_ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
+
+
+def _anthropic_headers(key: str) -> dict:
+    return {"x-api-key": key, "anthropic-version": "2023-06-01"}
+
+
+async def _anthropic_post(client: httpx.AsyncClient, model: str, key: str,
+                          messages: list[dict], tools: list[dict] | None, max_tokens: int | None = None) -> dict:
+    body = _anthropic_body(model, messages, tools, max_tokens)
+    response = await client.post(_ANTHROPIC_URL, headers=_anthropic_headers(key), json=body)
+    response.raise_for_status()
+    return _anthropic_shape(response.json())
 
 
 def _responses_input(messages: list[dict]) -> list[dict]:
@@ -111,8 +129,7 @@ def _responses_input(messages: list[dict]) -> list[dict]:
     return items
 
 
-async def _openai_post(client: httpx.AsyncClient, model: str, key: str,
-                       messages: list[dict], tools: list[dict] | None, max_tokens: int | None = None) -> dict:
+def _openai_body(model: str, messages: list[dict], tools: list[dict] | None, max_tokens: int | None) -> dict:
     body: dict = {"model": model, "input": _responses_input(messages), "store": False,
                   "include": ["reasoning.encrypted_content"]}
     if max_tokens:
@@ -122,10 +139,12 @@ async def _openai_post(client: httpx.AsyncClient, model: str, key: str,
                           "description": t["function"].get("description", ""),
                           "parameters": t["function"]["parameters"]}
                          for t in tools if t.get("type") == "function"]
-    response = await client.post("https://api.openai.com/v1/responses",
-                                 headers={"Authorization": f"Bearer {key}"}, json=body)
-    response.raise_for_status()
-    data = response.json()
+    return body
+
+
+def _openai_shape(data: dict) -> dict:
+    """A Responses reply in the Chat Completions shape. The streamed path (openai_stream) passes the final response
+    object its response.completed event carries through here too."""
     text_parts: list[str] = []
     calls: list[dict] = []
     for item in data.get("output") or []:
@@ -140,6 +159,17 @@ async def _openai_post(client: httpx.AsyncClient, model: str, key: str,
             "usage": data.get("usage") or {}}
 
 
+_OPENAI_URL = "https://api.openai.com/v1/responses"
+
+
+async def _openai_post(client: httpx.AsyncClient, model: str, key: str,
+                       messages: list[dict], tools: list[dict] | None, max_tokens: int | None = None) -> dict:
+    body = _openai_body(model, messages, tools, max_tokens)
+    response = await client.post(_OPENAI_URL, headers={"Authorization": f"Bearer {key}"}, json=body)
+    response.raise_for_status()
+    return _openai_shape(response.json())
+
+
 async def post(client: httpx.AsyncClient, base_url: str, model: str, key: str | None,
                messages: list[dict], tools: list[dict] | None = None, *, max_tokens: int | None = None) -> dict:
     if not key:
@@ -149,4 +179,113 @@ async def post(client: httpx.AsyncClient, base_url: str, model: str, key: str | 
         return await _anthropic_post(client, model, key, messages, tools, max_tokens)
     if provider == "openai":
         return await _openai_post(client, model, key, messages, tools, max_tokens)
+    raise ValueError("Not a native API connection")
+
+
+# Streamed tool rounds (core/providers/tool_stream.py). Each streamer yields (call id, tool name, argument piece) as the
+# pieces arrive, and puts in out["data"] exactly what post() would have returned for the same request.
+
+_BLOCK_DELTAS = {"text_delta": ("text", "text"), "thinking_delta": ("thinking", "thinking"),
+                 "signature_delta": ("signature", "signature")}
+
+
+async def anthropic_stream(client: httpx.AsyncClient, model: str, key: str, messages: list[dict],
+                           tools: list[dict] | None, out: dict, max_tokens: int | None = None) -> AsyncIterator[tuple]:
+    """A Messages request with stream: its content blocks rebuilt from content_block_start, the deltas
+    (input_json_delta for a tool's arguments) and content_block_stop, its usage from message_start and message_delta.
+    An error event, an unknown delta or a stream that ends before message_stop fails it."""
+    body = {**_anthropic_body(model, messages, tools, max_tokens), "stream": True}
+    blocks: dict[int, dict] = {}
+    pending: dict[int, str] = {}
+    usage: dict = {}
+    stopped = False
+    async with client.stream("POST", _ANTHROPIC_URL, headers=_anthropic_headers(key), json=body) as response:
+        response.raise_for_status()
+        try:
+            async for event in sse_data(response):
+                kind = event.get("type")
+                if kind == "message_start":
+                    usage = dict((event.get("message") or {}).get("usage") or {})
+                elif kind == "content_block_start":
+                    index, block = event["index"], dict(event["content_block"])
+                    blocks[index] = block
+                    if block.get("type") in ("tool_use", "server_tool_use"):
+                        pending[index] = ""
+                        if block.get("type") == "tool_use":
+                            yield block["id"], block["name"], ""
+                elif kind == "content_block_delta":
+                    index, delta = event["index"], event["delta"]
+                    block = blocks[index]
+                    if delta.get("type") == "input_json_delta":
+                        piece = delta.get("partial_json") or ""
+                        pending[index] += piece
+                        if piece and block.get("type") == "tool_use":
+                            yield block["id"], block["name"], piece
+                    elif delta.get("type") in _BLOCK_DELTAS:
+                        field, source = _BLOCK_DELTAS[delta["type"]]
+                        block[field] = (block.get(field) or "") + (delta.get(source) or "")
+                    elif delta.get("type") == "citations_delta":
+                        block["citations"] = list(block.get("citations") or []) + [delta.get("citation")]
+                    else:
+                        raise StreamFailed(f"an unknown delta: {delta.get('type')!r}")
+                elif kind == "content_block_stop":
+                    index = event["index"]
+                    if index in pending:
+                        blocks[index]["input"] = anthropic_input(pending.pop(index), blocks[index])
+                elif kind == "message_delta":
+                    usage.update({k: v for k, v in (event.get("usage") or {}).items() if v is not None})
+                elif kind == "message_stop":
+                    stopped = True
+                elif kind == "error":
+                    raise StreamFailed(f"the server sent an error mid-stream: {str(event.get('error'))[:200]}")
+        except (KeyError, TypeError, AttributeError, IndexError) as exc:
+            raise StreamFailed(f"an unreadable stream event: {exc!r}") from exc
+    if not stopped or pending:
+        raise StreamFailed("the stream ended before the reply did")
+    out["data"] = _anthropic_shape({"content": [blocks[i] for i in sorted(blocks)], "usage": usage})
+
+
+async def openai_stream(client: httpx.AsyncClient, model: str, key: str, messages: list[dict],
+                        tools: list[dict] | None, out: dict, max_tokens: int | None = None) -> AsyncIterator[tuple]:
+    """A Responses request with stream. The final event (response.completed, or response.incomplete as a plain
+    request would return it too) carries the whole response, which is what post() reads; the function_call items
+    and their argument deltas name the pieces on the way. response.failed or an error event fails it."""
+    body = {**_openai_body(model, messages, tools, max_tokens), "stream": True}
+    calls: dict = {}   # item id, or ("at", output index) -> (call id, name)
+    async with client.stream("POST", _OPENAI_URL, headers={"Authorization": f"Bearer {key}"}, json=body) as response:
+        response.raise_for_status()
+        try:
+            async for event in sse_data(response):
+                kind = event.get("type")
+                if kind == "response.output_item.added" and (event.get("item") or {}).get("type") == "function_call":
+                    item = event["item"]
+                    call = (item["call_id"], item["name"])
+                    calls[item.get("id")] = calls[("at", event.get("output_index"))] = call
+                    yield call[0], call[1], ""
+                    if item.get("arguments"):
+                        yield call[0], call[1], item["arguments"]
+                elif kind == "response.function_call_arguments.delta":
+                    call = calls.get(event.get("item_id")) or calls.get(("at", event.get("output_index")))
+                    if call and event.get("delta"):
+                        yield call[0], call[1], event["delta"]
+                elif kind in ("response.completed", "response.incomplete"):
+                    out["data"] = _openai_shape(event["response"])
+                elif kind in ("response.failed", "error"):
+                    raise StreamFailed(f"the server sent {kind} mid-stream: {str(event)[:200]}")
+        except (KeyError, TypeError, AttributeError, IndexError) as exc:
+            raise StreamFailed(f"an unreadable stream event: {exc!r}") from exc
+    if "data" not in out:
+        raise StreamFailed("the stream ended before the reply did")
+
+
+def stream(client: httpx.AsyncClient, base_url: str, model: str, key: str | None, messages: list[dict],
+           tools: list[dict] | None, out: dict, *, max_tokens: int | None = None) -> AsyncIterator[tuple]:
+    """The streamed form of post(), for a tool round."""
+    if not key:
+        raise ValueError("This API connection needs a saved API key")
+    provider = mode(base_url)
+    if provider == "anthropic":
+        return anthropic_stream(client, model, key, messages, tools, out, max_tokens)
+    if provider == "openai":
+        return openai_stream(client, model, key, messages, tools, out, max_tokens)
     raise ValueError("Not a native API connection")

@@ -50,6 +50,20 @@ def bind(task):
         _current.reset(token)
 
 
+def current_task():
+    """(task id, owner) of the plain task (no bot) this code runs inside, or None (Chris item 41: its approvals go
+    to the owner's Inbox instead of being denied)."""
+    scope = _current.get()
+    if not scope or not scope["active"] or scope["agent_id"]:
+        return None
+    return scope["task_id"], scope["owner"]
+
+
+def current_task_id():
+    found = current_task()
+    return found[0] if found else None
+
+
 def current_owner(agent_id=None, task_id=None):
     scope = _current.get()
     if (not scope or not scope["active"] or scope["agent_id"] != agent_id

@@ -252,7 +252,7 @@ class GoogleTools(Fixture):
             self.assertEqual(decide.call_args.kwargs["tool"], name)
             self.assertTrue(decide.call_args.kwargs["force_prompt"], name)
             self.assertIn(name, permissions.EXPLICIT_REVIEW_TOOLS, "asks at Full and in Auto too")
-            self.assertIn("do this from a chat", text)
+            self.assertIn("always need a person's OK", text)
             self.assertFalse([r for r in self.requests if r.method != "GET"], name)
         # A plain batch with no delete stays an ordinary change.
         self.assertIsNone(google_chat_tools.always_ask_name("google_sheets", {"action": "batch", "requests": [{"addSheet": {}}]}))
@@ -292,9 +292,15 @@ class GoogleTools(Fixture):
 
     def test_an_expired_approval_names_the_setting(self):
         from core import bot_policy
-        plain = permissions._expired(None, "save_note", 3600)
+        offered = permissions._default_choices("save_note", "notes")
+        plain = permissions._expired(None, "save_note", 3600, offered)
         self.assertIn("60 minutes", plain)
         self.assertIn("Settings > Permissions", plain)
+        # A step whose card offers only Allow once or Deny (review S3): no rule would help, so none is suggested.
+        once = [c for c in offered if c["scope"] == "once"]
+        always_asks = permissions._expired(None, "google_drive_delete", 3600, once)
+        self.assertIn("asks every time", always_asks)
+        self.assertNotIn("Always allow", always_asks)
         op = bot_policy.Operation(bot_policy.EDIT, "internal", "create_note", "create_note", None, None, None)
         outcome = SimpleNamespace(bot_id="b1", op=op, mode="ask", source="ask")
         with patch("services.agent_service.agent_service.get", lambda bot: {"name": "Scout"}):
@@ -322,6 +328,20 @@ class ReadingAttachments(Fixture):
         self.assertEqual(Path(image["saved_to"]).read_bytes(), PNG)
         program = await email_attachments.read("chris", "g.m1", "setup.exe", account="chris@psa.com")
         self.assertTrue(program["saved_to"].endswith("setup.exe.blocked"), "it no longer opens with a double-click")
+        self.assertFalse(image["saved_to"].endswith(".blocked"), "a picture keeps its name")
+        if os.name == "nt":
+            for saved in (image["saved_to"], program["saved_to"]):
+                with open(saved + ":Zone.Identifier", encoding="ascii") as mark:
+                    self.assertIn("ZoneId=3", mark.read(), "marked as downloaded from the internet")
+
+    def test_macro_and_installer_kinds_are_blocked_and_old_saves_are_removed(self):
+        for name in ("report.doc", "budget.xls", "deck.ppt", "tool.xlam", "addin.xll", "help.chm", "app.msix",
+                     "app.appx", "x.scf", "setup.inf", "work.rdp", "notes.one", "bundle.cab", "a.zip", "page.html"):
+            self.assertTrue(email_attachments.save(name, b"x").endswith(".blocked"), name)
+        old = email_attachments.save("old.png", b"x")
+        os.utime(old, (1, 1))
+        email_attachments.save("new.png", b"x")
+        self.assertFalse(os.path.exists(old), "saved attachments are removed after 30 days")
 
     async def test_size_cap_owner_and_reading_switch(self):
         with self.assertRaises(email_read.ReadRefused) as caught:
@@ -483,12 +503,57 @@ class SendingAttachments(Fixture):
         self.assertEqual([p.get_filename() for p in email.message_from_bytes(raw, policy=email.policy.default).iter_attachments()], ["Cheat sheet.pdf"])
         self.assertFalse(any(r.url.path.endswith("/send") for r in self.requests), "a draft never sends")
 
+    async def test_a_bots_drive_attachment_needs_its_drive_grant_and_account(self):
+        from services import bot_grants
+        judged = []
+
+        def verdict(scope, tool, args=None, **kw):   # this bot may use google_drive on chris@psa.com only
+            judged.append((scope.bot_id, tool, dict(args or {})))
+            ok = tool == "google_drive" and (args or {}).get("account") == "chris@psa.com"
+            return SimpleNamespace(allowed=ok, code="ok" if ok else "account", reason="" if ok else "Not allowed: name one.")
+        with patch.object(bot_grants, "verdict", verdict):
+            for attachment in ({"drive_file_id": "vid1"}, {"drive_file_id": "vid1", "drive_account": "legacy@psa.com"}):
+                self.requests.clear()
+                text, decide = await self.send(self.base(attachments=[attachment]), agent_id="b1")
+                self.assertIn("google_drive", text, attachment)
+                decide.assert_not_awaited()
+                self.assertFalse(self.requests, "nothing read from Drive for a bot without that access")
+            text, _ = await self.send(self.base(attachments=[{"drive_file_id": "vid1", "drive_account": "chris@psa.com"}]),
+                                      agent_id="b1")
+            self.assertIn("with Drill.mp4", text)
+            ctx = SimpleNamespace(agent_id="b1", session_id=None, turn_taint=None, permission_surface="agent:b1",
+                                  is_admin=False, invocation_id=None, owner_user="chris")
+            self.requests.clear()
+            seen = AsyncMock(return_value=SimpleNamespace(behavior="allow"))
+            with patch.object(permissions, "decide", seen), \
+                    patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "chris"):
+                await permissions.gate_bot_call(ctx, "send_email", self.base(attachments=[{"drive_file_id": "vid1"}]))
+            self.assertIn("refused: this bot has no access", seen.call_args.kwargs["description"])
+            self.assertFalse(self.requests, "the card reads no Drive details for a bot without that access")
+        self.assertEqual(judged[0][:2], ("b1", "google_drive"))
+        # Not a bot: no grant to check.
+        self.assertIsNone(email_attachments.bot_drive_refusal("chris", None, False, None))
+
+    async def test_a_bots_draft_card_lists_the_files(self):
+        path = self.own_file("Agenda.txt", b"agenda")
+        ctx = SimpleNamespace(agent_id="b1", session_id=None, turn_taint=None, permission_surface="agent:b1",
+                              is_admin=False, invocation_id=None, owner_user="chris")
+        seen = AsyncMock(return_value=SimpleNamespace(behavior="allow"))
+        with patch.object(permissions, "decide", seen), patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "chris"):
+            await permissions.gate_bot_call(ctx, "draft_email", {"account": "chris@psa.com", "to": "a@b.c", "subject": "s",
+                                                                 "body": "b", "attachments": [{"path": path}]})
+        self.assertIn("save an email draft in chris@psa.com", seen.call_args.kwargs["title"])
+        self.assertIn("Agenda.txt (1 KB, from your files)", seen.call_args.kwargs["description"])
+
     async def test_a_bots_send_card_lists_the_files(self):
         path = self.own_file("Plan.pdf", PDF)
         ctx = SimpleNamespace(agent_id="b1", session_id=None, turn_taint=None, permission_surface="agent:b1",
                               is_admin=False, invocation_id=None, owner_user="chris")
         seen = AsyncMock(return_value=SimpleNamespace(behavior="allow"))
-        with patch.object(permissions, "decide", seen), patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "chris"):
+        from services import bot_grants
+        granted = lambda *a, **k: SimpleNamespace(allowed=True, code="ok", reason="")  # noqa: E731 - it has google_drive
+        with patch.object(permissions, "decide", seen), patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "chris"), \
+                patch.object(bot_grants, "verdict", granted):
             await permissions.gate_bot_call(ctx, "send_email", self.base(attachments=[{"path": path},
                                                                                      {"drive_file_id": "vid1"}]))
         card = seen.call_args.kwargs["description"]

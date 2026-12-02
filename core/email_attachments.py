@@ -3,8 +3,9 @@
 Reading: read_email_attachment (core/tool_registry.py) fetches one attachment of a message in an inbox the person turned
 reading on for (the same mailboxes and daily limit as read_email, core/email_read.py). PDF, Word, Excel, PowerPoint, CSV
 and plain-text files come back as text; anything else (images, archives, programs) is saved to the account's own
-email_attachments folder and only its path is returned. Kairos never opens or runs a saved file, and a file type that
-runs when double-clicked gets ".blocked" added to its name. Everything is outside content: the caller fences it and
+email_attachments folder and only its path is returned. Kairos never opens or runs a saved file; it carries Windows's
+internet zone mark, anything but a viewer-only kind gets ".blocked" added to its name, and it is removed after 30 days.
+Everything is outside content: the caller fences it and
 marks the turn, so a send later in that turn always asks a person.
 
 Sending: send_email and draft_email take `attachments`, each a file in the person's own folders (the chat's workspace or
@@ -34,10 +35,12 @@ SEND_MAX_FILES = 10
 TEXT_CAP = 40_000            # characters of extracted text per read
 OFFICE = (".docx", ".xlsx", ".pptx")
 TEXT = (".txt", ".md", ".csv", ".tsv", ".json", ".xml", ".html", ".htm", ".ics", ".vcf", ".log", ".yaml", ".yml")
-# Saved under a name that no longer opens with a double-click: these run code, or hold macros.
-RUNS_WHEN_OPENED = frozenset(""".exe .com .bat .cmd .msi .msp .scr .pif .cpl .dll .ps1 .psm1 .vbs .vbe .js .jse .wsf .wsh
-.hta .lnk .url .reg .jar .msc .gadget .application .appref-ms .sh .py .pyw .docm .xlsm .pptm .dotm .xltm .iso .img .vhd
-.vhdx""".split())
+# A saved attachment keeps its own name only when it is one of these kinds, which open in a viewer and run nothing;
+# everything else (programs, scripts, installers, links, legacy Office files and add-ins that carry macros, archives,
+# help files ...) gets ".blocked" added so it no longer opens with a double-click (review S2, 2026-12-02).
+KEEPS_ITS_NAME = frozenset(""".png .jpg .jpeg .gif .webp .bmp .tif .tiff .heic .pdf .txt .md .csv .tsv .json .ics .vcf
+.log .docx .xlsx .pptx .mp3 .m4a .wav .ogg .mp4 .mov .webm""".split())
+SAVED_DAYS = 30            # saved attachments older than this are removed the next time one is saved
 
 
 class AttachmentRefused(ValueError):
@@ -95,9 +98,27 @@ def own_file(raw, session_id=None, agent_id=None) -> Path:
 
 # -- attaching to a send or a draft ----------------------------------------------------------------------------------
 
-async def collect(owner: str, items, session_id=None, agent_id=None) -> list[dict]:
+def bot_drive_refusal(owner: str, agent_id, is_admin: bool, drive_account) -> Optional[str]:
+    """Why a bot may not attach a Drive file, or None (review S1): it needs its own google_drive grant, and the account
+    must be one it is pinned to (a pinned bot names it). Not a bot: None."""
+    if not agent_id:
+        return None
+    from services import bot_grants
+    args = {"action": "info", **({"account": drive_account} if drive_account else {})}
+    try:
+        verdict = bot_grants.verdict(bot_grants.Scope(agent_id, owner, bool(is_admin)), "google_drive", args)
+    except Exception:  # noqa: BLE001 - a grant that cannot be judged refuses
+        return "This bot's Google Drive access could not be checked."
+    if verdict.allowed:
+        return None
+    return (f"Attaching a Drive file needs this bot's Google Drive (google_drive) access in Access"
+            f"{' for that account' if verdict.code == 'account' else ''}. {verdict.reason}").strip()
+
+
+async def collect(owner: str, items, session_id=None, agent_id=None, is_admin: bool = False) -> list[dict]:
     """Each attachment as {name, mime, data, size, source}, refused as a whole when any one is not allowed or the total
-    is too big. `items`: a list of {"path": ...} or {"drive_file_id": ..., "drive_account": ...} (a bare string is a path)."""
+    is too big. `items`: a list of {"path": ...} or {"drive_file_id": ..., "drive_account": ...} (a bare string is a path).
+    A bot's Drive file needs its own google_drive grant and account (bot_drive_refusal)."""
     if items in (None, "", []):
         return []
     if not isinstance(items, list) or len(items) > SEND_MAX_FILES:
@@ -119,6 +140,9 @@ async def collect(owner: str, items, session_id=None, agent_id=None) -> list[dic
             data = await asyncio.to_thread(file.read_bytes)
             got = {"name": safe_name(file.name), "mime": _mime(file.name), "data": data, "source": "your files"}
         else:
+            refusal = bot_drive_refusal(owner, agent_id, is_admin, item.get("drive_account"))
+            if refusal:
+                raise AttachmentRefused(refusal)
             try:
                 ident = google.resolve_own_account(owner, item.get("drive_account"))
                 found = await google.drive_attachment(drive, ident, max_bytes=room)
@@ -143,9 +167,10 @@ def summary(files: list[dict]) -> str:
             + "\n".join(f"- {f['name']} ({size_text(f['size'])}, from {f['source']})" for f in files))
 
 
-async def describe_send(ctx, args: dict) -> tuple[str, str]:
-    """A bot's send card (core/permissions.py gate_bot_call): who it goes to and every attachment with its size, read
-    without downloading. Never raises: what cannot be checked says so, and the send itself checks again."""
+async def describe_send(ctx, args: dict, draft: bool = False) -> tuple[str, str]:
+    """A bot's send or draft card (core/permissions.py gate_bot_call): who it goes to and every attachment with its
+    size, read without downloading (a Drive file's details only when the bot may use that Drive). Never raises: what
+    cannot be checked says so, and the send itself checks again."""
     args = args if isinstance(args, dict) else {}
     lines = [f"To: {str(args.get('to') or '')[:500]}", f"Subject: {str(args.get('subject') or '')[:300]}"]
     items = args.get("attachments") if isinstance(args.get("attachments"), list) else []
@@ -160,7 +185,13 @@ async def describe_send(ctx, args: dict) -> tuple[str, str]:
             elif item.get("drive_file_id"):
                 from core import google_workspace as google
                 from core.tool_registry import _tab_task_owner
-                ident = google.resolve_own_account(_tab_task_owner(ctx), item.get("drive_account"))
+                owner = _tab_task_owner(ctx)
+                if bot_drive_refusal(owner, getattr(ctx, "agent_id", None), getattr(ctx, "is_admin", False),
+                                     item.get("drive_account")):
+                    lines.append(f"- Drive file {safe_name(item['drive_file_id'])} (refused: this bot has no access "
+                                 "to that Google Drive)")
+                    continue
+                ident = google.resolve_own_account(owner, item.get("drive_account"))
                 info = await google.file_info(str(item["drive_file_id"]), ident)
                 size = int(info.get("size") or 0)
                 lines.append(f"- {safe_name(info.get('name'))} ({size_text(size) if size else 'exported when sent'}, "
@@ -173,6 +204,9 @@ async def describe_send(ctx, args: dict) -> tuple[str, str]:
     body = str(args.get("body") or "")
     lines.append("")
     lines.append(body[:1500])
+    if draft:
+        where = str(args.get("account") or "its first writable inbox")[:200]
+        return f"Let this bot save an email draft in {where}", "\n".join(lines)
     return f"Let this bot send email from {str(args.get('from_account') or '')[:200]}", "\n".join(lines)
 
 
@@ -219,16 +253,35 @@ def extract_text(name: str, data: bytes) -> Optional[str]:
 
 
 def save(name: str, data: bytes) -> str:
-    """Write a non-text attachment into the account's own folder under a fresh name, never overwriting, never opened."""
+    """Write a non-text attachment into the account's own folder under a fresh name, never overwriting, never opened.
+    On Windows it carries the internet zone mark, so SmartScreen and Office's Protected View treat it as downloaded."""
     folder = saved_dir()
     os.makedirs(folder, exist_ok=True)
+    _prune(folder)
     clean = safe_name(name)
-    if os.path.splitext(clean)[1].lower() in RUNS_WHEN_OPENED:
+    if os.path.splitext(clean)[1].lower() not in KEEPS_ITS_NAME:
         clean += ".blocked"
     path = os.path.join(folder, f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}-{clean}")
     with open(path, "xb") as handle:
         handle.write(data)
+    if os.name == "nt":
+        try:
+            with open(path + ":Zone.Identifier", "w", encoding="ascii") as mark:
+                mark.write("[ZoneTransfer]\r\nZoneId=3\r\n")
+        except OSError:   # a drive without alternate streams (FAT, some network shares): the .blocked rule still holds
+            pass
     return path
+
+
+def _prune(folder: str) -> None:
+    """Remove saved attachments older than SAVED_DAYS (review N5)."""
+    cutoff = time.time() - SAVED_DAYS * 86400
+    try:
+        for entry in os.scandir(folder):
+            if entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime < cutoff:
+                os.remove(entry.path)
+    except OSError:
+        pass
 
 
 async def read(owner: str, ref: str, which, *, account: Optional[str] = None) -> dict:
