@@ -245,3 +245,14 @@
   .kairos-redesign[data-view=mobileLaunch] .ms-shell:not(.ms-live-chat) .ms-launch:has(.nc-cards:not([hidden])) .ms-launch-bottom { order: 2; position: sticky; bottom: 0; z-index: 2; flex-shrink: 0; }
   .kairos-redesign[data-view=mobileLaunch] .ms-shell:not(.ms-live-chat) .ms-launch:has(.nc-cards:not([hidden])) .ms-intro { flex-shrink: 0; }
 }
+
+/* The kill switch's line over the cards (safetyBanner.js, Chris item 41): only while it is on. */
+.nc-safety { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; padding: 10px 12px 10px 14px; border-radius: 14px;
+  border: 1px solid rgba(var(--danger-rgb, 220, 80, 60), .45); background: rgba(var(--danger-rgb, 220, 80, 60), .1); color: var(--rd-ink, var(--text)); font: 500 13px var(--rd-font-ui, inherit); }
+.nc-safety[hidden] { display: none; }
+.nc-safety-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); flex: none; }
+.nc-safety-text { flex: 1; min-width: 0; }
+.nc-safety-off { flex: none; min-height: 34px; padding: 0 16px; border-radius: var(--rd-radius-pill, 999px); }
+.nc-safety-off[hidden] { display: none; }
+.nc-safety-off:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
+@media (max-width: 768px) { .nc-safety-off { min-height: 44px; min-width: 44px; } }

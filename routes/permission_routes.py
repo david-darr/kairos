@@ -47,7 +47,12 @@ async def answer(request_id: str, body: Answer, request: Request, user: str = De
         raise HTTPException(404, "request not found")
     if pending and pending.tool == "creative_tools" and pending.arguments.get("account_owner") != user:
         raise HTTPException(403, "Only this creative account's owner can approve the request.")
-    if pending and pending.surface.startswith("chat:"):
+    if pending and pending.background:
+        # Work nobody watched asks its owner only (a plain task, a chat's background turn): no other admin answers
+        # it (review S3, 2026-12-02).
+        if pending.owner != user:
+            raise HTTPException(404, "request not found")
+    elif pending and pending.surface.startswith("chat:"):
         from services.chat_live import require_session
         require_session(pending.surface.removeprefix("chat:"), user)
     elif pending:
@@ -83,6 +88,8 @@ async def respond(request_id: str, body: Response, user: str = Depends(require_u
     missing = "That question is no longer waiting for an answer."
     pending = permissions.pending_request(request_id)
     if not pending or pending.kind != "question" or not pending.surface.startswith("chat:"):
+        raise HTTPException(404, missing)
+    if pending.background and pending.owner != user:   # a background turn's question is its owner's (review S3)
         raise HTTPException(404, missing)
     session = chat_live.chat_service.session_manager.get_session(pending.surface.removeprefix("chat:"))
     if not session:

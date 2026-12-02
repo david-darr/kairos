@@ -19,7 +19,7 @@ per tab (`views/chat.js`, `views/settings.js`, `views/tool-store.js` and so on).
   The cards under the composer are `homeCards.js` (drawing, Customize, the leave animation) over `homeCardsModel.js` (pure: the
   packer, data shaping, a tab's card contract; tested by `scripts/test_home_cards.cjs`) and `static/css/redesign-newchat.css`.
   Card choice and order live in `layout.js` (`home`, `hiddenHome`). A tab's card is data from its `home_cards` hook, never markup
-  (`skill_templates/build-home-card`). Weeks run Sunday to Saturday: `calendarWeek.js` is the one rule (Calendar tab and card).
+  (`skill_templates/build-home-card`). The kill switch's line over the cards: `safetyBanner.js` (Settings: `views/settingsSafety.js`). Weeks run Sunday to Saturday: `calendarWeek.js` is the one rule (Calendar tab and card).
 - `browserPane.js`: the side browser. In the desktop app its page is a native
   view drawn above the HTML, so anything shown over it must hide it.
 - `vendor/`: third-party bundles, built by `scripts/build-chat-vendor.cjs` and
