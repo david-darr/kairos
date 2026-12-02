@@ -95,8 +95,11 @@ export function mountChatTimeline(main, messages, getSessionId) {
   }
   summaryButton.addEventListener('click', openSummary);
 
+  // The space the transcript keeps under a header that floats over it (redesign-chat.css, scroll-padding-top).
+  const headerRoom = () => parseFloat(getComputedStyle(messages).scrollPaddingTop) || 0;
+
   function syncCurrent() {
-    const position = messages.scrollTop + 64;
+    const position = messages.scrollTop + headerRoom() + 64;
     let current = 0;
     entries.forEach((entry, index) => {
       const target = entry.card.getBoundingClientRect().top - messages.getBoundingClientRect().top + messages.scrollTop;
@@ -144,7 +147,7 @@ export function mountChatTimeline(main, messages, getSessionId) {
         title: `${date} · ${snippet}`, 'aria-label': `Jump to message ${entry.index + 1}: ${snippet}` });
       button.append(el('span', { class: 'chat-timeline-preview', text: snippet }));
       button.addEventListener('click', () => {
-        const top = entry.card.getBoundingClientRect().top - messages.getBoundingClientRect().top + messages.scrollTop - 20;
+        const top = entry.card.getBoundingClientRect().top - messages.getBoundingClientRect().top + messages.scrollTop - headerRoom() - 20;
         messages.scrollTo({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
       });
       track.append(button);

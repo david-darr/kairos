@@ -39,6 +39,21 @@ from services import chat_service  # noqa: E402
 # covered by scripts/test_cli_access.py.
 cli_access.PAIRS_PER_MINUTE = int(os.environ.get("KAIROS_TEST_PAIRS_PER_MINUTE", cli_access.PAIRS_PER_MINUTE))
 
+# A real turn also checkpoints the app's own source when it is a Git checkout (core/file_checkpoints._roots). Here
+# that source is the checkout the tests run from, which no scripted turn touches, and this backend's data folder is
+# new, so its first checkpoint read and stored every file of it: 5 s with the files in cache, 41 s in a fresh clone,
+# longer than the live tests wait for a turn (test_kairos_cli_live's Forge test, measured 2026-12-01). Scripted
+# turns checkpoint what they can change: the vault and the session's folder.
+_app_roots = file_checkpoints._roots
+_app_source = Path(file_checkpoints.BASE_DIR).resolve()
+
+
+def _roots_without_app_source(workspace=None, bot=False):
+    return [root for root in _app_roots(workspace, bot) if root != _app_source]
+
+
+file_checkpoints._roots = _roots_without_app_source
+
 FAKE_NAME = "Scripted model"
 if not any(e.get("name") == FAKE_NAME for e in model_endpoints.list_endpoints()):
     model_endpoints.create_endpoint(FAKE_NAME, base_url="http://127.0.0.1:9/v1", model="scripted-1", kind="api")
