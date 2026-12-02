@@ -96,7 +96,10 @@ const RESET = `(globalThis.__a05.calls.length = 0, true)`;
     page = await Cdp.connect(target.webSocketDebuggerUrl);
     main = await Cdp.connect((await until(async () => (await fetch(`http://127.0.0.1:${inspectPort}/json/list`).then(r => r.json()))[0], 30000, 'the main inspector')).webSocketDebuggerUrl);
 
-    // Skip first-run setup through the app's own API, then load the real app shell.
+    // Skip first-run setup through the app's own API, then load the real app shell. Wait for the app's own page first
+    // (2026-12-02): on a loaded machine the window was still showing "Starting Kairos" and moving on to the app, and
+    // the request died with that page ("Failed to fetch").
+    await until(() => page.evaluate("document.readyState === 'complete' && !!document.getElementById('app')").catch(() => false), 60000, 'the app page');
     await page.evaluate("fetch('/api/settings/onboarding-complete', { method: 'POST' }).then(r => r.status)");
     await page.evaluate('location.reload()').catch(() => {}); await sleep(1500);
     const shellReady = () => page.evaluate("!!document.querySelector('.sidebar-settings-btn') && !!document.querySelector('.nav-item[data-tab=chat]')");
