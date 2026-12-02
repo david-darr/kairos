@@ -131,6 +131,8 @@ class KillSwitch(unittest.TestCase):
         self.assertIn("kill switch", chat.reason)
         task = run(permissions.decide(surface="task:t1", tool="Write", arguments={"file_path": "x"}, timeout=1))
         self.assertIn("kill switch", task.reason)
+        forge = run(permissions.decide(surface="forge:s1", tool="Write", arguments={"file_path": "x"}, timeout=1))
+        self.assertNotIn("kill switch", forge.reason, "a surface the person is at keeps its own edits")
 
     def test_a_send_right_before_it_goes_is_held(self):
         safety_controls.set_halt(True, by="me")

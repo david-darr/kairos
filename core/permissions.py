@@ -417,7 +417,9 @@ def background_requests(owner: str) -> list[dict]:
 
 
 def _unattended(surface: str) -> bool:
-    return not surface.startswith("chat:") or surface in _background_surfaces
+    """Work nobody watches: a plain task, a bot's own run, a call with no surface, a chat's background turn. Every
+    other surface (a chat, Forge, the notch, a paired terminal) has the person there."""
+    return surface == "none" or surface.startswith(("task:", "agent:")) or surface in _background_surfaces
 
 
 def _halt_refusal(surface: str, tool: str) -> str | None:
