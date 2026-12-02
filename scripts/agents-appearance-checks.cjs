@@ -10,6 +10,12 @@ module.exports = async ({ js, waitFor, navigate, capture, win, demoState, base, 
   const saved = await js("import('/static/js/appearance.js').then(m => { const a=m.getAppearance(); return {mode:a.mode,color:a.color}; })");
   const restore = await isolateBotsCheck({ js, demoState });
   const check = async (surface, text, dark) => {
+    // Measure settled colours (2026-12-02): right after the look changes, the text and surface are still on their colour
+    // transition, and a read mid-way gave the rail's names 1.20:1 once in a test_changed run.
+    const settling = `document.getAnimations().filter(a => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity && a.effect?.target?.nodeType === 1
+      && [document.querySelector(${q(surface)}), document.querySelector(${q(text)})].some(n => n && (n.contains(a.effect.target) || a.effect.target.contains(n))))`;
+    await waitFor(`${settling}.length === 0`, 4000);
+    assert.deepEqual(await js(`${settling}.map(a => a.animationName || a.transitionProperty || 'a script animation')`), [], `${text} is measured once its colours have settled`);
     const result = await js(`(() => {
       const parse = value => { const n = (value.match(/[\\d.]+/g) || []).map(Number); return { c: n.slice(0, 3).map(v => value.startsWith('color(srgb') ? v : v / 255), a: n.length > 3 ? n[3] : 1 }; };
       // Composite translucent surfaces over what sits behind them.

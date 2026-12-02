@@ -528,10 +528,15 @@ async function run() {
   assert.match(await js("document.querySelector('#notch-takeover .n-panel').innerText"), /Reply ready[\s\S]*Q4 summary/);
   assert.equal(await kipState(), 'success');
   assert.equal(await js("document.getElementById('notch-takeover').dataset.glow"), 'sage');
+  // Done shows for 6 s (notchShell.js DONE_MS), so the collapsed check comes first and the pictures after it (2026-12-02:
+  // three screenshots first took over 6 s on a loaded machine, and the collapsed Kip read 'idle').
+  await collapseNow();
+  assert.equal(await js("document.getElementById('notch-kip').getAttribute('state')"), 'success', 'the collapsed Kip shows done too');
+  await shot('notch-done-collapsed.png');
+  await expandNow();
   await shot('notch-done-expanded-light.png');
   await js("document.body.classList.remove('notch-light')"); await shot('notch-done-expanded-dark.png'); await js("document.body.classList.add('notch-light')");
-  await move(-1, -1); await delay(450); await shot('notch-done-collapsed.png');
-  assert.equal(await js("document.getElementById('notch-kip').getAttribute('state')"), 'success', 'the collapsed Kip shows done too');
+  await move(-1, -1); await delay(450);
   await delay(6000);
   assert.equal(await js("document.querySelector('#notch-takeover .n-panel')?.dataset.kind || ''"), '', 'Done leaves after 6 s');
   assert.equal(posts.length, 3, 'the notch sent exactly the three deliberate answers above');
