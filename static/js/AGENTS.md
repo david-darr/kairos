@@ -26,7 +26,8 @@ per tab (`views/chat.js`, `views/settings.js`, `views/tool-store.js` and so on).
   `scripts/build-forge-vendor.cjs`. Do not edit by hand.
 - The Makes pane: `makesPane.js` (the header), `makesViewer.js` (an app, document, diagram or code),
   `makesBridge.js` (an app's only door out of its sandboxed frame), `makesDraft.js` (a make the model is still writing,
-  as text in the Code view). An app's libraries: `static/vendor/makes/`, built by `scripts/build-makes-vendor.cjs`.
+  as text in the Code view), `makesExportStorage.js` (window.kairos in an exported app's file: its storage kept in
+  the browser's localStorage, one entry per make, Kairos's limits). An app's libraries: `static/vendor/makes/`, built by `scripts/build-makes-vendor.cjs`.
   Library > Makes (every make from every chat, designs included, and one make full page): `makesGallery.js`.
 
 ## Rules

@@ -565,23 +565,40 @@ def storage(make_id: str, op: str, key=None, value=None) -> dict:
 # -- export: one self-contained HTML file (decision D3 a) ----------------------------------------------------------
 #
 # The file opens on its own, offline, anywhere: the vendored libraries an app needs are inlined, the policy in its
-# head lets it load and connect to nothing, and it carries no Kairos address, token or data (an app's storage stays
-# in Kairos: the exported app starts with empty storage held in memory). A document is rendered from its Markdown with
-# raw HTML off; a diagram is a picture (a data: <img>, so its own scripts never run); code is escaped text.
+# head lets it load and connect to nothing, and it carries no Kairos address, token or data (the values an app saved
+# in Kairos stay there: the exported app starts empty, then keeps its own in the browser, see export_shim). A
+# document is rendered from its Markdown with raw HTML off; a diagram is a picture (a data: <img>, so its own
+# scripts never run); code is escaped text.
 
 EXPORT_POLICY = ("default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; "
                  "img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; "
                  "child-src 'none'; worker-src 'none'; object-src 'none'; manifest-src 'none'; base-uri 'none'; "
                  "form-action 'none'")
 EXPORT_STATIC_POLICY = EXPORT_POLICY.replace("script-src 'unsafe-inline' 'unsafe-eval'", "script-src 'none'")
-# window.kairos for the file on its own: storage kept in memory for the visit, the rest does nothing.
-EXPORT_SHIM = ("(function(){var m={};function c(v){return v===undefined?null:JSON.parse(JSON.stringify(v));}"
-               "var s={get:function(k){return Promise.resolve(Object.prototype.hasOwnProperty.call(m,k)?c(m[k]):null);},"
-               "set:function(k,v){m[String(k)]=c(v);return Promise.resolve({ok:true});},"
-               "remove:function(k){delete m[k];return Promise.resolve({ok:true});},"
-               "keys:function(){return Promise.resolve(Object.keys(m).sort());},"
-               "clear:function(){m={};return Promise.resolve({ok:true});}};"
-               "window.kairos={send:function(){},open:function(){},theme:{},storage:s};})();")
+# window.kairos for the file on its own: the text lives once, in static/js/makesExportStorage.js between its SHIM
+# markers. storage keeps the same API and limits as in Kairos in the browser's localStorage, under one entry per make
+# (fix/makes-export-storage, 2026-12-01); send and open do nothing.
+_EXPORT_SHIM_FILE = Path(STATIC_DIR) / "js" / "makesExportStorage.js"
+EXPORT_MESSAGE_BYTES = 1_000_000     # the bridge's cap on one call (static/js/botsAppBridge.js BRIDGE_LIMITS.maxBytes)
+
+
+def export_namespace(make_id: str) -> str:
+    """The localStorage entry an exported app keeps its values in: one per make (every version and every export of it
+    share it; a copy or remix is a new make, so it gets its own), derived from the id so the file names no make."""
+    import hashlib
+    return "kairos-make:" + hashlib.sha256(f"kairos-export:{make_id}".encode("utf-8")).hexdigest()[:16]
+
+
+def export_shim(make_id: str) -> str:
+    source = _EXPORT_SHIM_FILE.read_text(encoding="utf-8")
+    text = source[source.index("/*SHIM-START*/") + len("/*SHIM-START*/"):source.index("/*SHIM-END*/")]
+    for name, value in (("__NS__", json.dumps(export_namespace(make_id))), ("__QUOTA__", str(STORAGE_QUOTA)),
+                        ("__MAX_KEYS__", str(MAX_KEYS)), ("__KEY_CHARS__", str(MAX_KEY)),
+                        ("__MAX_DEPTH__", str(MAX_DEPTH)), ("__MAX_MESSAGE__", str(EXPORT_MESSAGE_BYTES))):
+        text = text.replace(name, value)
+    return _inline_script(text)
+
+
 EXPORT_STYLE = (":root{color-scheme:light dark}body{margin:0;font-family:system-ui,sans-serif;line-height:1.55}"
                 "main{max-width:820px;margin:0 auto;padding:32px 24px}pre{overflow:auto;padding:16px;border-radius:8px;"
                 "background:rgba(127,127,127,.12)}code{font-family:ui-monospace,Consolas,monospace}"
@@ -614,7 +631,7 @@ def export_html(make_id: str, n: Optional[int] = None) -> tuple[str, str]:
         scripts = "".join("<script>" + _inline_script((VENDOR_DIR / name_).read_text(encoding="utf-8")) + "</script>"
                           for name_ in ordered)
         head = (DNS_PREFETCH_OFF + meta + f'<meta http-equiv="Content-Security-Policy" content="{EXPORT_POLICY}">'
-                + "<style>" + BASE_STYLE + "</style><script>" + EXPORT_SHIM + "</script>" + scripts)
+                + "<style>" + BASE_STYLE + "</style><script>" + export_shim(make_id) + "</script>" + scripts)
         return name, "<!doctype html><html><head>" + head + "</head>" + page
     if data["type"] == "document":
         from markdown_it import MarkdownIt
