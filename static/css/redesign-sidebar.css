@@ -30,8 +30,9 @@
 .kairos-redesign .rd-brandbtn .rd-brand-txt { display: flex; flex-direction: column; min-width: 0; }
 .kairos-redesign .rd-brandbtn .rd-brand-name { font-weight: 600; letter-spacing: .3em; font-size: 16px; white-space: nowrap; }
 .kairos-redesign .rd-brandbtn .rd-brand-sub { margin-top: 1px; font-size: 11px; font-weight: 400; letter-spacing: 0; color: var(--rd-ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kairos-redesign .rd-brandbtn .rd-brand-chev { margin-left: auto; flex: none; width: 13px; height: 13px; color: var(--rd-ink-faint); transition: transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy); }
-.kairos-redesign .rd-brandbtn[aria-expanded="true"] .rd-brand-chev { transform: rotate(180deg); }
+/* The up-and-down chevrons (appSwitcher.js) read the same either way up, so opening darkens them instead of turning them. */
+.kairos-redesign .rd-brandbtn .rd-brand-chev { margin: 0 4px 0 auto; flex: none; width: 16px; height: 16px; color: var(--rd-ink-faint); transition: color var(--rd-dur-fade) var(--rd-ease); }
+.kairos-redesign .rd-brandbtn:is(:hover, [aria-expanded="true"]) .rd-brand-chev { color: var(--rd-ink); }
 .kairos-redesign .rd-brandbtn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
 
 /* -- The app switcher menu: glass, grows from the logo ---------------------------------------------- */
@@ -411,6 +412,14 @@
   .kairos-redesign.sidebar-collapsed #sidebar > .rd-needs:hover { background: var(--rd-wash); }
   .kairos-redesign.sidebar-collapsed #sidebar > .rd-needs :is(.rd-needs-avatars, .rd-needs-text) { display: none; }
   .kairos-redesign.sidebar-collapsed #sidebar > .rd-needs .rd-needs-count { min-width: 22px; height: 22px; }
+  /* Each rail button's own content on its centre too (David, 2026-12-01: "not properly aligned within their containers";
+     measured before: the Updates count 15 px right and 11 px up, the All tabs icon 5.5 px left, the Profile avatar 5 px left,
+     the switcher's mark 1 px right and down). The count was still the corner badge it is beside the avatars, which the rail
+     hides; All tabs and Profile kept the gap before their hidden, zero-width labels (the gap rules above lose to the :is()
+     rows' id specificity, so these repeat the ids); the mark is 46 px in a box whose border leaves it 44. */
+  .kairos-redesign.sidebar-collapsed #sidebar > #rd-needs .rd-needs-count { position: static; }
+  .kairos-redesign.sidebar-collapsed #sidebar :is(#rd-all-tabs-btn, .sidebar-user-card) { gap: 0; }
+  .kairos-redesign.sidebar-collapsed #sidebar .rd-brand-mk > .k-mark-svg { margin: -1px; }
 }
 
 /* Forge chats are marked wherever chats are listed: a small tag in the working blue (the mock's .ftag), no

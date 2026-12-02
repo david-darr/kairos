@@ -168,6 +168,23 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   assert.ok(!tidy.gear && !tidy.accounts, 'the gear and the account avatars leave the rail');
   assert.ok(tidy.toggleLast, 'the expand button is last, under the account');
   assert.equal(tidy.scrollBar, 0, 'no scroll bar in the rail');
+  // And what each button shows sits on the button's own centre (David, 2026-12-01: Updates, All tabs, Profile and the switcher
+  // were off by 1 to 15 px inside their boxes): the count, the icons, the avatar and the mark, within 1 px both ways.
+  const inner = await js(`(() => { const shown = n => n && getComputedStyle(n).display !== 'none' && n.getBoundingClientRect().width > 0;
+    const pairs = [['#rd-needs', '.rd-needs-count'], ['#rd-search', 'svg'], ['#rd-all-tabs-btn', 'svg'], ['#sidebar .sidebar-user-card', '.sidebar-avatar'],
+      ['#sidebar .rd-brand-mk', '.k-mark-svg'], ['#sidebar-toggle', 'svg'], ['#rd-primary .nav-item[data-tab=home]', 'svg'], ['#nav .rd-pin', 'svg']];
+    const seen = [], off = [];
+    for (const [box, part] of pairs) {
+      const b = document.querySelector(box), p = b?.querySelector(part);
+      if (!shown(b) || !shown(p)) continue;
+      seen.push(box);
+      const r = b.getBoundingClientRect(), q = p.getBoundingClientRect();
+      const dx = (q.left + q.right) / 2 - (r.left + r.right) / 2, dy = (q.top + q.bottom) / 2 - (r.top + r.bottom) / 2;
+      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) off.push([box, Math.round(dx * 10) / 10, Math.round(dy * 10) / 10]);
+    }
+    return { seen, off }; })()`);
+  assert.deepEqual(inner.off, [], 'each rail button\'s content is centred in it: ' + JSON.stringify(inner));
+  assert.ok(['#rd-needs', '#rd-all-tabs-btn', '#sidebar .sidebar-user-card', '#sidebar .rd-brand-mk'].every(box => inner.seen.includes(box)), 'Updates, All tabs, Profile and the switcher were measured: ' + JSON.stringify(inner.seen));
   await js("document.querySelector('#rd-primary .rd-bots-row').click()");
   await waitFor("document.documentElement.dataset.appMode === 'bots' && !!document.querySelector('.bots-home')");
   assert.equal(await js("document.getElementById('view-content').dataset.view"), 'botsHome', 'from the rail the row opens Bots home');
@@ -265,9 +282,31 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   await js("import('/static/js/layout.js').then(m => m.resetSidebarLayout())");
   await waitFor("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab).join() === 'notes,library,calendar,email,tasks'");
   // -- Any tab can join Home, Chats and Bots at the top (David, 2026-11-17): right-click a pin, Move to top ------------------
-  await js("document.querySelector('#nav .rd-pin[data-tab=calendar]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 300 }))");
-  await waitFor("[...document.querySelectorAll('.bots-menu .bots-menu-row')].some(n => n.textContent.includes('Move to top'))");
-  await js("[...document.querySelectorAll('.bots-menu .bots-menu-row')].find(n => n.textContent.includes('Move to top')).click()");
+  // The menu is the app's own small popup at the pointer (David, 2026-12-01: it was an unstyled strip at the foot of the window):
+  // within a few px of where the click was, wholly on screen, focus on its first row; Escape closes it and puts focus back.
+  const pointAt = "(() => { const r = document.querySelector('#nav .rd-pin[data-tab=calendar]').getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()";
+  const [px, py] = await js(pointAt);
+  await js(`document.querySelector('#nav .rd-pin[data-tab=calendar]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: ${px}, clientY: ${py} }))`);
+  await waitFor("[...document.querySelectorAll('.rd-conversation-menu [role=menuitem]')].some(n => n.textContent.includes('Move to top'))");
+  const tabPop = await js(`(() => { const m = document.querySelector('.rd-conversation-menu'), r = m.getBoundingClientRect(), s = getComputedStyle(m);
+    return { label: m.getAttribute('aria-label'), position: s.position, near: Math.abs(r.left - ${px}) <= 4 && Math.abs(r.top - ${py}) <= 4, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+      small: r.width <= 260 && r.height <= 160, rows: [...m.querySelectorAll('[role=menuitem]')].map(n => n.textContent), focus: document.activeElement?.closest('.rd-conversation-menu') === m,
+      bots: !!document.querySelector('.bots-menu') }; })()`);
+  assert.deepEqual(tabPop, { label: 'Calendar options', position: 'fixed', near: true, inside: true, small: true, rows: ['Move to top', 'Unpin'], focus: true, bots: false },
+    'right-click on a pinned tab opens a small popup at the pointer');
+  await capture('shell-pin-menu-night');
+  await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+  await waitFor("!document.querySelector('.rd-conversation-menu')");
+  assert.equal(await js("document.activeElement?.dataset.tab"), 'calendar', 'Escape closes it and focus goes back to the tab');
+  // Near the window's corner it stays on screen.
+  await js("document.querySelector('#nav .rd-pin[data-tab=calendar]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: innerWidth - 2, clientY: innerHeight - 2 }))");
+  await waitFor("!!document.querySelector('.rd-conversation-menu')");
+  assert.ok(await js("(() => { const r = document.querySelector('.rd-conversation-menu').getBoundingClientRect(); return r.right <= innerWidth && r.bottom <= innerHeight && r.left >= 0 && r.top >= 0; })()"), 'a menu opened at the corner is kept on screen');
+  await js("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))");
+  await waitFor("!document.querySelector('.rd-conversation-menu')");
+  await js(`document.querySelector('#nav .rd-pin[data-tab=calendar]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: ${px}, clientY: ${py} }))`);
+  await waitFor("!!document.querySelector('.rd-conversation-menu')");
+  await js("[...document.querySelectorAll('.rd-conversation-menu [role=menuitem]')].find(n => n.textContent.includes('Move to top')).click()");
   await waitFor("!!document.querySelector('#rd-primary .rd-top-cell .nav-item[data-tab=calendar]')");
   const topped = await js(`(() => ({ order: [...document.querySelectorAll('#rd-primary .nav-item')].map(n => n.dataset.tab || n.getAttribute('aria-label')),
     inGrid: !!document.querySelector('#nav .rd-pin[data-tab=calendar]') }))()`);

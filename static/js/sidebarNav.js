@@ -13,6 +13,7 @@ import { ICONS } from './icons.js';
 import * as chatStream from './chatStream.js';
 import { getLayout, setPinned, setTop, FIXED_TOP, MAX_TOP } from './layout.js';
 import { appMark, APPS } from './appMarks.js';
+import { showConversationMenu } from './redesignConversations.js';
 
 let cleanup = () => {};
 let focusEditNext = false;   // after a minus unpins a tile, the rebuild puts focus on Done
@@ -72,6 +73,15 @@ const sameDay = (seconds, now = new Date()) => {
   return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
 };
 
+// The tab menu's line icons, at the menu glyph's 16 px.
+const MI = body => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+const MENU_ICONS = {
+  up: MI('<path d="M12 19V5M6 11l6-6 6 6"/>'),
+  down: MI('<path d="M12 5v14M6 13l6 6 6-6"/>'),
+  pin: MI('<path d="M9 4h6l-1 6 3 3H7l3-3-1-6z"/><path d="M12 16v4"/>'),
+  unpin: MI('<path d="M9 4h6l-1 6 3 3H7l3-3-1-6z"/><path d="M12 16v4M4 4l16 16"/>'),
+};
+
 const MINUS = '<svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 12h12"/></svg>';
 
 /**
@@ -112,19 +122,24 @@ export function renderDesktopNav({ nav, items, groups, pinned, top = [], apps = 
     return el('div', { class: 'rd-top-cell', 'data-top': id }, [row]);
   });
   const primary = el('div', { id: 'rd-primary', class: 'rd-primary', role: 'group', 'aria-label': 'Main actions' }, [cap, tabButton(home, go('home')), history, ...(bots ? [botsButton(tabButton(bots, openBots || go('botsHome'), 'rd-bots-row'), !!openBots)] : []), ...topCells]);
-  // Right-click any tab (a top row, a pin, an All tabs tile) to move it to the top or back, or pin or unpin it.
-  const tabMenu = (id, anchor) => {
+  // Right-click any tab (a top row, a pin, an All tabs tile) to move it to the top or back, or pin or unpin it. It is the
+  // app's own context menu (the conversation menu, redesignConversations.js): a small popup at the pointer, kept on screen,
+  // closed by Escape, a pick or a click outside, with focus back on the tab. (It was Bots' menu, which is styled only in
+  // Bots mode, so in Kairos it fell to the foot of the page as an unstyled strip; David, 2026-12-01.)
+  const tabMenu = (id, anchor, event) => {
     if (FIXED_TOP.includes(id) || !items.has(id)) return;
-    const saved = getLayout(), up = saved.top.includes(id), pin = saved.pinned.includes(id);
-    import('./botsUi.js').then(({ openMenu }) => openMenu(anchor, [
-      up ? { label: 'Remove from top', iconName: 'pin', onSelect: () => setTop(saved.top.filter(t => t !== id)) }
-        : { label: 'Move to top', iconName: 'pin', disabled: saved.top.length >= MAX_TOP, meta: saved.top.length >= MAX_TOP ? `Up to ${MAX_TOP}` : '',
-          onSelect: () => setTop([...saved.top, id]) },
-      pin ? { label: 'Unpin', onSelect: () => setPinned(saved.pinned.filter(p => p !== id)) }
-        : { label: 'Pin', onSelect: () => setPinned([...saved.pinned, id]) },
-    ]));
+    const saved = getLayout(), up = saved.top.includes(id), pin = saved.pinned.includes(id), full = saved.top.length >= MAX_TOP;
+    // The keyboard's menu key has no pointer: the menu opens under the tab instead.
+    const box = anchor.getBoundingClientRect(), pointer = event && (event.clientX || event.clientY);
+    showConversationMenu({ row: anchor, label: `${items.get(id).label} options`,
+      x: pointer ? event.clientX : box.left, y: pointer ? event.clientY : box.bottom + 4, actions: [
+        up ? { label: 'Remove from top', svg: MENU_ICONS.down, run: () => setTop(saved.top.filter(t => t !== id)) }
+          : { label: full ? `Move to top (up to ${MAX_TOP})` : 'Move to top', svg: MENU_ICONS.up, disabled: full, run: () => setTop([...saved.top, id]) },
+        pin ? { label: 'Unpin', svg: MENU_ICONS.unpin, run: () => setPinned(saved.pinned.filter(p => p !== id)) }
+          : { label: 'Pin', svg: MENU_ICONS.pin, run: () => setPinned([...saved.pinned, id]) },
+      ] });
   };
-  const withMenu = (node, id) => { node.addEventListener('contextmenu', event => { if (!FIXED_TOP.includes(id)) { event.preventDefault(); tabMenu(id, node); } }); return node; };
+  const withMenu = (node, id) => { node.addEventListener('contextmenu', event => { if (!FIXED_TOP.includes(id)) { event.preventDefault(); tabMenu(id, node, event); } }); return node; };
   topCells.forEach(cell => withMenu(cell.firstChild, cell.dataset.top));
   document.getElementById('rd-primary')?.remove();
   const removeSearchRow = mountSearchRow(openSearch);
