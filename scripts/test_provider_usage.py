@@ -150,6 +150,19 @@ class ProviderUsageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(conn.execute("SELECT fresh_tokens FROM verified_usage_history").fetchone()[0], 274_206)
         self.assertEqual(json.loads(conn.execute("SELECT doc FROM sessions").fetchone()[0])["context_state"]["used_tokens"], 273_996)
 
+    def test_codex_snapshot_fallback_only_within_one_thread(self):
+        brain = CodexBrain(vault_dir=data.name)
+        brain.thread_id = THREAD
+        brain._snapshot_fallback({"input_tokens": 1000, "cached_input_tokens": 800, "output_tokens": 50}, True)
+        self.assertEqual(brain.last_turn_usage.total_tokens, 1050)
+        brain.last_turn_usage = None
+        brain._snapshot_fallback({"input_tokens": 3000, "cached_input_tokens": 2500, "output_tokens": 80}, False)
+        self.assertEqual((brain.last_turn_usage.prompt_tokens, brain.last_turn_usage.output_tokens), (2000, 30))
+        brain.last_turn_usage, brain.thread_id = None, "another-thread"
+        brain._snapshot_fallback({"input_tokens": 9000, "cached_input_tokens": 0, "output_tokens": 9}, False)
+        self.assertIsNone(brain.last_turn_usage, "a snapshot of another thread is never subtracted")
+        self.assertIsNone(brain.last_usage, "a summed figure is never a context reading")
+
     def test_claude_history_keeps_its_already_correct_turn_totals(self):
         conn = sqlite3.connect(":memory:")
         conn.row_factory = sqlite3.Row
