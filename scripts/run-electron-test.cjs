@@ -87,13 +87,26 @@ function runSuite(name, args) {
 // The full ui-smoke (no --*-only, --changed, --list or --part): its parts one at a time, never side by side (timing
 // checks such as shell-speed-checks.cjs measure frames), under one lock for the whole sequence so no other run slips
 // in between. A failed part does not stop the next, so one run shows every failing part. Exit 1 if any part failed.
+// The part's status file (ui-smoke.cjs partDone writes it); null when the part never got that far.
+const statusFile = path.join(require('node:os').tmpdir(), `kairos-smoke-status-${process.pid}.json`);
+function readStatus() { try { return JSON.parse(fs.readFileSync(statusFile, 'utf8')); } catch { return null; } finally { try { fs.rmSync(statusFile, { force: true }); } catch {} } }
 function runFullUiSmoke(args) {
+  process.env.KAIROS_SMOKE_STATUS = statusFile;
   takeLock();
   const results = [];
   for (const { part, name } of PARTS) {
     console.log(`\n== ui-smoke part ${part} of ${PARTS.length}: ${name}`);
     const started = Date.now();
-    const status = runSuite('ui-smoke', [...args, '--part', String(part)]);
+    let status = runSuite('ui-smoke', [...args, '--part', String(part)]);
+    // One retry, for one failure only (2026-12-02): every renderer error is a fetch that failed outright ("TypeError:
+    // Failed to fetch") while Chromium's GPU process died. That is the machine under load, not Kairos; anything else, or a
+    // second time, stands.
+    const external = readStatus();
+    if (status !== 0 && external && external.gpuGone > 0 && external.errors.length && external.errors.every(e => /TypeError: Failed to fetch$/.test(e))) {
+      console.log(`
+ui-smoke part ${part}: its only failures were ${external.errors.length} "Failed to fetch" renderer error(s) after Chromium's GPU process died; running the part once more.`);
+      status = runSuite('ui-smoke', [...args, '--part', String(part)]);
+    }
     results.push({ part, status, seconds: Math.round((Date.now() - started) / 1000) });
   }
   console.log('');

@@ -267,6 +267,9 @@ const server = http.createServer(async (req, res) => {
         : botsRead === undefined && url.pathname === '/api/bot-lifecycle/templates' ? { teams: [], ready: [] }
         // An open chat's approval cards can still be loading when a check leaves Bots mode.
         : botsRead === undefined && url.pathname === '/api/bot-cards' ? { cards: [], pending: 0 }
+        // ...and so can its routine-change receipts (botsAutomationChangeCard.js, the card's sibling, which only
+        // bots-cards-backend.cjs answers). 2026-12-02: part 3 failed once on "No fixture for /api/bot-automation-changes".
+        : botsRead === undefined && url.pathname === '/api/bot-automation-changes' ? { changes: [] }
         // Bots home asks whether the front desk exists (Phase 5); outside the Bots lanes it does, so no notice shows.
         : botsRead === undefined && url.pathname === '/api/front-desk/state' ? { bot_id: 'front-desk', main_thread_id: '', connected: {}, needs_input_count: 0 } : undefined;
       res.end(JSON.stringify(botsRead !== undefined ? botsRead : attentionIdle !== undefined ? attentionIdle : g4Read !== undefined ? g4Read : fixture(url)));
@@ -326,6 +329,9 @@ app.whenReady().then(async () => {
   await require('../electron/makesFrameGuard.js').installMakesHost({ app, session, origin: base, onRequest: details => { if (details.url.startsWith(base + '/')) cover(details.url); } });
   const win = new BrowserWindow({ width: 1440, height: 900, show: false, useContentSize: true, webPreferences: { offscreen: true, contextIsolation: true, nodeIntegration: false, webviewTag: true } });
   let lastCapture = 'startup';
+  let gpuGone = 0;  // times Chromium's GPU process ended during this run (2026-12-02: seen under load with a renderer 'Failed to fetch')
+  app.on('child-process-gone', (_event, details) => { if (details.type === 'GPU') { gpuGone++; console.log(`(Chromium's GPU process ended during ${stage}: ${details.reason})`); } });
+  let stage = 'startup';  // the check running now, printed with each renderer error (2026-12-02: part 3 errors named no check)
   win.webContents.on("console-message", (details) => {
     if (details.frame?.url?.includes('/api/makes/')) { appConsole.push(details.message); return; }
     // Electron 43 logs this from its own <webview> code whenever a webview leaves the page (a make's app closing or
@@ -338,6 +344,7 @@ app.whenReady().then(async () => {
       if (/^node:electron\/js2c\//.test(details.sourceId || '')) { appConsole.push(details.message); console.log(`(Electron's own webview code logged: ${details.message} at ${details.sourceId})`); return; }
       errors.push(`${details.message} (${details.sourceId}:${details.lineNumber})`); return;
     }
+    if (details.level === 'error' || /ResizeObserver/i.test(details.message)) console.log(`(renderer error during ${stage}: ${details.message})`);
     if (details.level === 'error' || /ResizeObserver/i.test(details.message))
       errors.push(/ResizeObserver/i.test(details.message) ? `${details.message} after ${lastCapture} (${details.sourceId}:${details.lineNumber})` : details.message);
   });
@@ -576,8 +583,9 @@ app.whenReady().then(async () => {
         win.setContentSize(1440, 900);
         await win.loadURL(base);
         await waitFor("!!document.querySelector('.nc-cards')");
+        stage = file;
         try { await runBotsCheck(file); }
-        finally { delete demoState.botsLive; delete demoState.botsCore; }
+        finally { delete demoState.botsLive; delete demoState.botsCore; stage = 'after ' + file; }
         console.log('PASS: ' + file);
       }
       assert.deepEqual(errors, [], 'Bots renderer errors');
@@ -817,6 +825,9 @@ app.whenReady().then(async () => {
     // every check module is in exactly one part. Each part ends with partDone: no renderer errors, and its result.json.
     const checksDone = [];
     const partDone = (n, checks) => {
+      // For the runner's one narrow retry (run-electron-test.cjs): the part's renderer errors and whether Chromium's GPU
+      // process died during the run, so it can tell a GPU-process loss under load from a real failure.
+      if (process.env.KAIROS_SMOKE_STATUS) fs.writeFileSync(process.env.KAIROS_SMOKE_STATUS, JSON.stringify({ part: n, errors, gpuGone }));
       assert.deepEqual(errors, [], `Part ${n} renderer errors`);
       checksDone.push(...checks);
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, part: part || 'all', checks: checksDone, docImagesUpdated: updateDocImages, errors, writes }, null, 2));
@@ -3194,8 +3205,9 @@ app.whenReady().then(async () => {
       win.setContentSize(1440, 900);
       await win.loadURL(base);
       await waitFor("!!document.querySelector('.nc-cards')");
+      stage = file;
       try { await runBotsCheck(file); }
-      finally { delete demoState.botsLive; delete demoState.botsCore; }
+      finally { delete demoState.botsLive; delete demoState.botsCore; stage = 'after ' + file; }
       console.log('PASS: ' + file);
     }
     // Typed commands and typed approval answers (text-controls-checks.cjs, the same run as --text-controls-only), from

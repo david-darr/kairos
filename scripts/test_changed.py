@@ -403,8 +403,7 @@ def node_tests(changed):
 # `dev`: never picked until fixed; --list names them when a change touches their area. Empty since 2026-11-10
 # (fix/test-bar): g3 and interface were brought up to date; mobile, mobile-chrome, g8, g10, a14-settings, g6 and
 # g7 pass on dev again (fixed by later work).
-# 2026-12-02 (fix/test-gaps-2): g7 fails on unchanged dev 34f18b13. Only a tooling change or --full ran it, so nobody saw.
-STALE = {"g7": "Settings open on Appearance made 4 requests in 6 idle seconds (settings-access-checks.cjs:280)"}
+STALE = {}
 
 # Units the default (flag-less) ui-smoke run already goes through, read from scripts/ui-smoke.cjs (the Bots checks
 # are all in it too). Every other unit only runs behind its own flag, so --full runs it after the full ui-smoke:
@@ -560,13 +559,7 @@ def ui_selection(changed, units, coverage):
 
 # Electron suites that fail on unchanged `dev`; skipped and named until fixed. Empty since 2026-11-10: roblox-smoke
 # (a stale shared read in the Roblox tab) and bg-tasks-smoke (its harness hashed the whole checkout) are fixed.
-# 2026-12-02 (fix/test-gaps-2): these four fail on unchanged dev 34f18b13 the same way; a tooling change ran them all.
-STALE_SUITES = {
-    "usage-overlay-smoke": "times out waiting for the notch at top-centre with two readings (usage-overlay-smoke.cjs:238)",
-    "studio-content-checks": "Phone targets in overview-analytics: some under 44px",
-    "motion-engine-checks": "the sample player gives no kdInfo (motion-engine-checks.cjs:124)",
-    "bot-reports-checks": "the team's Options for Content Studio button never shows (bot-reports-checks.cjs:90)",
-}
+STALE_SUITES = {}
 
 
 def electron_selection(changed):

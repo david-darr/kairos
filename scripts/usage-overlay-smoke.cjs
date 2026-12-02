@@ -60,6 +60,17 @@ const files = {
 for (const name of ['notchShell', 'notchIcons', 'notchModelMarks', 'notchQuiet', 'notchSide', 'notchSteps', 'notchGlow', 'notchPanels', 'notchDrop', 'notchComposer',
   'kipStyle', 'activityModel', 'chatStream', 'mascot', 'agentAvatar', 'dither', 'kip']) files[`/static/js/${name}.js`] = [`static/js/${name}.js`, 'text/javascript'];
 for (const name of ['kairos-theme', 'mascot']) files[`/static/css/${name}.css`] = [`static/css/${name}.css`, 'text/css'];
+// Every module the overlay's own import graph reaches, followed from usage-overlay.js (2026-12-02: the fixed list above
+// missed motionTokens.js, imported since 3fe23a3a, so the page never started and the first wait timed out on a blank page).
+(function addImports(file, seen = new Set()) {
+  if (seen.has(file)) return; seen.add(file);
+  let text; try { text = fs.readFileSync(path.join(root, file), 'utf8'); } catch { return; }
+  files['/' + file] ||= [file, 'text/javascript'];
+  for (const [, spec] of text.matchAll(/(?:import\s[^'"]*?from\s*|import\s*\(\s*|export\s[^'"]*?from\s*)['"]([^'"]+)['"]/g)) {
+    if (spec.startsWith('.')) addImports(path.posix.normalize(path.posix.join(path.posix.dirname(file), spec)), seen);
+    else if (spec.startsWith('/static/')) addImports(spec.slice(1), seen);
+  }
+})('static/js/usage-overlay.js');
 // Phase 3: what the composer and the drop zone asked the stub backend for.
 const backend = { sessions: [], models: [], dropped: [], live: [], deleted: [], uploads: [], folderAsks: [] };
 let failNextLive = false, folderStream = null;
@@ -213,7 +224,9 @@ async function run() {
       preload: path.join(root, 'electron/usage-overlay-preload.js') } });
   await win.loadURL(`http://127.0.0.1:${server.address().port}/usage-overlay`);
   const js = code => win.webContents.executeJavaScript(code);
-  const waitFor = async (cond) => { for (let i = 0; i < 60; i++) { if (await js(cond)) return; await delay(50); } throw new Error('Timed out: ' + cond); };
+  // On a timeout, say what the page shows (2026-12-02: the first wait timed out with no clue why).
+  const waitFor = async (cond) => { for (let i = 0; i < 60; i++) { if (await js(cond)) return; await delay(50); }
+    throw new Error('Timed out: ' + cond + ' ' + JSON.stringify(await js("({ edge: document.body.dataset.edge, readings: document.querySelectorAll('#notch-usage .n-reading').length, text: document.body.innerText.slice(0, 200) })"))); };
   const move = (x, y) => js(`document.dispatchEvent(new MouseEvent('mousemove',{clientX:${x},clientY:${y},bubbles:true}))`);
   const collapsedPage = async () => {
     assert.equal(await js("document.body.dataset.edge === 'top-centre' && !document.getElementById('notch-shell').classList.contains('expanded')"), true);

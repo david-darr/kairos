@@ -477,8 +477,15 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     // A cron block opens its editor instead of moving.
     await ensure('.bots-cal-event[data-routine-id="r3"][data-draggable]');
     mark = writes.length;
-    await drag('.bots-cal-event[data-routine-id="r3"][data-draggable]', { dy: 64 });
-    await waitSel('.bots-ed-dialog input[name="cron"]');
+    const dragged = await drag('.bots-cal-event[data-routine-id="r3"][data-draggable]', { dy: 64 });
+    // 2026-12-02: this timed out once in a loaded full run and never alone (8 of 8); say what was on screen if it does again.
+    try { await waitSel('.bots-ed-dialog input[name="cron"]'); }
+    catch (error) {
+      throw new Error(error.message + ' ' + JSON.stringify({ dragged, writes: writes.slice(mark).map(w => w.method + ' ' + w.path), state: await js(`({
+        dialogs: [...document.querySelectorAll('dialog[open], .bots-ed-dialog, .bots-choose-dialog, .modal-panel')].map(n => n.className),
+        r3: [...document.querySelectorAll('.bots-cal-event[data-routine-id="r3"]')].map(n => [n.dataset.kind, n.hasAttribute('data-draggable'), n.style.top, n.parentElement?.dataset?.day]),
+        toast: document.querySelector('.toast, .bots-toast')?.textContent || '', title: document.querySelector('.bots-cal-bar h2, .bots-cal-title')?.textContent || '' })`) }));
+    }
     assert.equal(writes.slice(mark).some(w => w.method === 'PATCH'), false, 'dragging cron moved nothing');
     await js("document.querySelector('.bots-ed-dialog .modal-close-btn').click()");
     await gone('.bots-ed-dialog');
