@@ -381,13 +381,26 @@ def _connect() -> sqlite3.Connection:
     # recursing into a second one.
     _conns[path] = _conn = conn
     _upgrade_schema(conn)
-    # After the upgrade, which adds the column to an older database (schema v11).
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions (parent_id)")
-    conn.commit()
+    _ensure_family_columns(conn)
     if _legacy_owner(path):
         _migrate_if_needed(conn)
     _migrate_compaction_data(conn)
     return conn
+
+
+def _ensure_family_columns(conn: sqlite3.Connection) -> None:
+    """Nested chats' columns (schema v11), by what the table has, not by the version number: a database another
+    branch already stamped 11 or later (its own v11 block, review M1, 2026-12-02) still gets them. Older chats keep
+    null. The index is made only once the column is there."""
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+    missing = [name for name in ("parent_id", "root_id") if name not in columns]
+    if missing:
+        with _atomic(conn):
+            for name in missing:
+                conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} TEXT")
+        logger.info("session store: added %s to sessions (nested chats)", ", ".join(missing))
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions (parent_id)")
+    conn.commit()
 
 
 def _stored_version(conn: sqlite3.Connection) -> Optional[int]:
@@ -479,14 +492,6 @@ def _upgrade_schema(conn: sqlite3.Connection) -> None:
             for name, kind in RUN_V10_COLUMNS:
                 if name not in columns:
                     conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {kind}")
-
-    if version < 11:
-        # v11 mirrors a nested chat's parent and family root (services/chat_family.py). Older chats keep null.
-        columns = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
-        with _atomic(conn):
-            for name in ("parent_id", "root_id"):
-                if name not in columns:
-                    conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} TEXT")
 
     with _atomic(conn):
         conn.execute(

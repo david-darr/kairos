@@ -34,7 +34,7 @@ from core.antigravity_brain import AntigravityBrain
 from core.external_brain import ExternalBrain
 from core import session_manager_store as session_store
 from core import tool_registry
-from core.session_manager import sent_text, session_manager
+from core.session_manager import family_note, sent_text, session_manager
 from core.vault import resolve_vault_dir
 
 logger = logging.getLogger(__name__)
@@ -559,6 +559,13 @@ BOT_SETUP_INSTRUCTIONS = (
 )
 
 
+def session_manager_store_message(session_id: str, index: int) -> Optional[dict]:
+    try:
+        return session_store.get_message(session_id, index)
+    except Exception:
+        return None
+
+
 def _prepare_sent_text(session_id: str, index: int, text: str, attachment_ids: list[str] | None,
                        reference_context: str = "", turn_note: str = "") -> str:
     """The user message as the model receives it - the attachment note and
@@ -582,6 +589,10 @@ def _prepare_sent_text(session_id: str, index: int, text: str, attachment_ids: l
         agent = agent_service.get(session_manager.get_session(session_id)["agent_id"])
         if agent:
             model_text = bot_setup.brief(agent, job.strip())
+    # A nested chat's brief or report header (services/chat_family.py) goes out as an attributed note, as every
+    # replay of it does (session_manager.family_note), never as the person's words.
+    stored = session_manager_store_message(session_id, index)
+    model_text = (family_note(stored) if stored else None) or model_text
     sent = _apply_open_mic_discipline(session_id, _apply_attachments(session_id, model_text, attachment_ids) + reference_context)
     sent += turn_note  # a private instruction for this turn only (goal mode), kept with the message
     if (session_manager.get_session(session_id) or {}).get('forge'):
@@ -1673,7 +1684,7 @@ def _compaction_transcript(messages: list[dict]) -> list[str]:
     for m in messages:
         parts = []
         if m.get("content"):
-            parts.append(f'{m["role"]}: {m["content"]}')
+            parts.append(f'{m["role"]}: {family_note(m) or m["content"]}')
         for name, result in session_store.tool_round_entries(m):
             result = " ".join(str(result).split())
             if len(result) > COMPACTION_TOOL_RESULT_CLIP:
