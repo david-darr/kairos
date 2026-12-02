@@ -150,6 +150,30 @@ class ProviderUsageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(conn.execute("SELECT fresh_tokens FROM verified_usage_history").fetchone()[0], 274_206)
         self.assertEqual(json.loads(conn.execute("SELECT doc FROM sessions").fetchone()[0])["context_state"]["used_tokens"], 273_996)
 
+    def test_claude_history_keeps_its_already_correct_turn_totals(self):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        self.addCleanup(conn.close)
+        conn.executescript(session_manager_store._SCHEMA)
+        session = {"id": "s1", "model_endpoint_id": "claude", "claude_session_id": THREAD,
+                   "context_state": {"used_tokens": 290_210, "model": "claude-opus-5-5"}}
+        conn.execute("INSERT INTO sessions (id, doc) VALUES (?, ?)", ("s1", json.dumps(session)))
+        conn.execute("INSERT INTO runs (id, surface, session_id, endpoint_id, model, started_at, ended_at, outcome, "
+                     "input_tokens, output_tokens, total_tokens, cache_read_tokens, usage_complete) "
+                     "VALUES ('r', 'chat', 's1', 'claude', 'claude-opus-5-5', 1, 2, 'finished', 290210, 2349, 292559, 259909, 1)")
+        with patch.object(usage_upgrade.model_endpoints, "list_endpoints",
+                          return_value=[{"id": "claude", "kind": "claude_cli"}]), \
+                patch.object(provider_usage, "find_claude_log", return_value=None):
+            usage_upgrade.upgrade(conn)
+        row = conn.execute("SELECT * FROM runs").fetchone()
+        self.assertEqual((row["total_tokens"], row["usage_complete"], row["usage_status"]), (292_559, 1, None))
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM verified_usage_history").fetchone()[0], 0)
+        # The footer's old reading was the whole reply's input, not one request: it is cleared, never kept.
+        self.assertIsNone(json.loads(conn.execute("SELECT doc FROM sessions").fetchone()[0])["context_state"])
+        # The footer measures a Claude Code chat against the window Claude Code compacts in, not the model's 1M.
+        with patch.object(compaction_limits, "override", return_value=None):
+            self.assertEqual(usage_upgrade._claude_capacity("claude-opus-5-5")["effective"], 400_000)
+
     async def test_native_compaction_replays_signed_and_encrypted_payloads(self):
         messages = [{"role": "system", "content": "Stable instructions"}, {"role": "user", "content": "Please remember."}]
         signed = {"type": "compaction", "content": "Remembered", "signature": "sig"}
@@ -201,6 +225,13 @@ class ProviderUsageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resolve_local(session_id, reference.split("/")[-1]).read_bytes(), image)
         with Image.open(io.BytesIO(preview.images[0])) as resized:
             self.assertEqual(resized.size, (1280, 960))
+        # A computer screenshot keeps its 1280x800 pixel grid however busy it is, so clicks land where the model points.
+        busy = Image.frombytes("RGB", (1280, 800), os.urandom(1280 * 800 * 3))
+        stream = io.BytesIO()
+        busy.save(stream, "PNG")
+        shot = context_results.bounded(tool_registry.ToolResult("screen", [stream.getvalue()]), ctx, name="computer")
+        with Image.open(io.BytesIO(shot.images[0])) as seen:
+            self.assertEqual(seen.size, (1280, 800))
         crop = context_results.read(ctx, reference, 0, [1400, 1000, 200, 200])
         with Image.open(io.BytesIO(crop.images[0])) as detail:
             self.assertEqual(detail.size, (200, 200))

@@ -1585,6 +1585,11 @@ def _record_turn_telemetry(session_id: str, endpoint: dict, brain, turn_usage) -
                     if endpoint.get("kind") == "api" else model_catalog.context_capacity(endpoint.get("kind"), model_id))
         if type(window) is int and window > 0:
             capacity = {"effective": window, "source": "provider_thread", "estimated": False}
+        compact_window = getattr(getattr(brain, "actual", brain), "auto_compact_window", None)
+        if capacity and endpoint.get("kind") == "claude_cli" and type(compact_window) is int and 0 < compact_window < capacity["effective"]:
+            # Claude Code is told to treat this as its window (CLAUDE_CODE_AUTO_COMPACT_WINDOW) and compacts near it,
+            # so the footer measures against it rather than the model's 1M, or a chat would compact at "37%".
+            capacity = {**capacity, "effective": compact_window, "source": "claude_code_window"}
         if capacity is None and endpoint.get("kind") == "local" and endpoint.get("num_ctx"):
             # A local endpoint's configured num_ctx IS its real context
             # ceiling (core/model_endpoints.py sets and enforces it), so
