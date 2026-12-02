@@ -64,3 +64,59 @@ class TestDataDirectory:
                 else:
                     time.sleep(.05 * (attempt + 1))
         atexit.unregister(self.cleanup)
+
+
+def held_by_this_process(root) -> list[str]:
+    """Files under root that this test process still has open (a real leak: an Image or document never closed).
+    Windows only, through the Restart Manager, which names every process holding a file; [] elsewhere."""
+    if os.name != 'nt':
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    class Unique(ctypes.Structure):
+        _fields_ = [('pid', wintypes.DWORD), ('started', wintypes.FILETIME)]
+
+    class Info(ctypes.Structure):
+        _fields_ = [('process', Unique), ('app', wintypes.WCHAR * 256), ('service', wintypes.WCHAR * 64),
+                    ('kind', ctypes.c_int), ('status', wintypes.ULONG), ('session', wintypes.DWORD),
+                    ('restartable', wintypes.BOOL)]
+
+    manager = ctypes.WinDLL('rstrtmgr')
+    held = []
+    for current, _, files in os.walk(root):
+        for name in files:
+            path = os.path.join(current, name)
+            session, key = wintypes.DWORD(), ctypes.create_unicode_buffer(33)
+            if manager.RmStartSession(ctypes.byref(session), 0, key):
+                continue
+            try:
+                manager.RmRegisterResources(session, 1, (wintypes.LPCWSTR * 1)(path), 0, None, 0, None)
+                needed, count, reasons = wintypes.UINT(), wintypes.UINT(0), wintypes.DWORD()
+                manager.RmGetList(session, ctypes.byref(needed), ctypes.byref(count), None, ctypes.byref(reasons))
+                if needed.value:
+                    infos, count = (Info * needed.value)(), wintypes.UINT(needed.value)
+                    manager.RmGetList(session, ctypes.byref(needed), ctypes.byref(count), infos, ctypes.byref(reasons))
+                    if any(info.process.pid == os.getpid() for info in infos[:count.value]):
+                        held.append(path)
+            finally:
+                manager.RmEndSession(session)
+    return held
+
+
+def remove_tree(root, wait: float = 3.0) -> None:
+    """Delete a test folder, waiting out a brief hold by another process (on Windows, the on-access scanner or the
+    search indexer opens a freshly written file for a moment: seen holding one of 150 new images, 2026-12-02). Check
+    held_by_this_process first, so a leak of the test's own fails rather than being waited out. Raises if the
+    folder is still held after `wait` seconds."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            shutil.rmtree(root)
+            return
+        except FileNotFoundError:
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.1)
