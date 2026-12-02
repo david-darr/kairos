@@ -470,7 +470,14 @@ async function buildSidebar({ fresh = false } = {}) {
   // Cleared before rebuilding — buildSidebar() now also runs whenever
   // Approved and enabled tabs supply their own sidebar manifests.
   for (const id of Object.keys(customViewUrls)) { delete customViewUrls[id]; delete customStyleUrls[id]; delete customStyleModes[id]; }
-  nav.innerHTML = "";
+  // Bots is a mode of Kairos, entered from its own row under Home (2026-11-17) and from All tabs, so on a
+  // desktop Kairos sidebar it is a tab like the rest. It is not in the logo's app menu. Phones have their own.
+  // On a desktop, Bots shows this same Kairos sidebar, with its rail in a popup beside it (botsPopout.js, 2026-11-20).
+  const kairosSidebar = (appMode === 'kairos' || appMode === 'bots') && desktopSidebar.matches;
+  // The desktop Kairos sidebar replaces #nav's children itself (renderDesktopNav), after noting which tab has keyboard
+  // focus so the rebuild can keep it there. Emptying #nav here first threw that focus away; the check only passed while
+  // the rebuild waited on the network (before 2b2e2e7b), and has failed since (2026-12-01).
+  if (!kairosSidebar) nav.innerHTML = "";
   const items = new Map(NAV.map((item) => [item.id, { id: item.id, label: item.label, svg: ICONS[item.icon] || "" }]));
   for (const item of customTabs) {
     if (items.has(item.id)) continue;
@@ -479,10 +486,6 @@ async function buildSidebar({ fresh = false } = {}) {
     if (item.style === 'own') customStyleModes[item.id] = 'own';
     items.set(item.id, { id: item.id, label: item.label, svg: item.icon_svg || ICONS.library });
   }
-  // Bots is a mode of Kairos, entered from its own row under Home (2026-11-17) and from All tabs, so on a
-  // desktop Kairos sidebar it is a tab like the rest. It is not in the logo's app menu. Phones have their own.
-  // On a desktop, Bots shows this same Kairos sidebar, with its rail in a popup beside it (botsPopout.js, 2026-11-20).
-  const kairosSidebar = (appMode === 'kairos' || appMode === 'bots') && desktopSidebar.matches;
   if (kairosSidebar) items.set('botsHome', { id: 'botsHome', label: 'Bots', svg: ICONS.agents, mark: 'bots' });
   setKnownTabs([...items.values()]);
   // Groups, order and hidden tabs: Settings > Layout (layout.js).
