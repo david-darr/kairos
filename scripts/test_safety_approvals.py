@@ -119,6 +119,27 @@ class BlockedRecipients(unittest.TestCase):
         with self.assertRaises(safety_controls.Blocked):
             safety_controls.check_recipients(safety_controls.recipients_in({"msg": {"forward_to": "spy\uff20u.com"}}))
 
+    def test_a_recipient_list_past_the_cap_is_refused_not_partly_checked(self):
+        # Notes fix (Re-review 2, N1).
+        safety_controls.set_blocked(["@rival.com"], by="test")
+        many = [f"p{i}@fine.com" for i in range(201)]
+        for args in ({"to": many}, {"to": ", ".join(many)}, {"message": {"toRecipients": many}}):
+            with self.assertRaises(safety_controls.Blocked) as caught:
+                safety_controls.recipients_in(args)
+            self.assertIn("more than 200", str(caught.exception))
+        self.assertEqual(len(safety_controls.recipients_in({"to": many[:200]})), 200, "200 is still fine")
+        # A recipient field past item 200 of an ordinary list is still found (the walk no longer stops at 200).
+        rows = [{"note": "x"}] * 250 + [{"to": "spy@rival.com"}]
+        self.assertEqual(safety_controls.recipients_in({"batch": rows}), ["spy@rival.com"])
+        chat = Brain(session_id="s-many")
+        refused = run(chat._hook_before_tool({"tool_name": "mcp__claude_ai_Gmail__send_message",
+                                              "tool_input": {"to": many + ["spy@rival.com"]}}, "u", None))
+        self.assertEqual(refused["hookSpecificOutput"]["permissionDecision"], "deny")
+        ctx = tool_registry.ToolContext(session_id=None, is_admin=True, turn_taint=TurnTaint())
+        result = run(tool_registry.call("google_calendar", {"action": "create", "event": {"attendees": [
+            {"email": e} for e in many]}}, ctx, tool_registry.CLAUDE))
+        self.assertIn("more than 200", str(result))
+
     def test_the_org_wide_list_adds_to_the_accounts_own(self):
         safety_controls.set_blocked(["@everyone-blocked.com"], scope="all", by="admin")
         self.assertEqual(safety_controls.blocked_entry("x@everyone-blocked.com"), "@everyone-blocked.com")
@@ -256,6 +277,27 @@ class KillSwitch(unittest.TestCase):
         self.assertEqual(safety_controls.blocked_lists()["all"], ["@spam.io", "boss@acme.com"])
         self.assertTrue([n for n in os.listdir(os.path.dirname(path)) if n.startswith("safety_global.json.unreadable-")])
         self.assertIsNone(safety_controls.halted())
+
+    def test_recovering_a_damaged_file_keeps_the_switch_on_unless_it_was_plainly_off(self):
+        # Notes fix (Re-review 2, N2): saving the list over a damaged file must not quietly turn a held switch off.
+        path = safety_controls._global_path()
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write('{"blocked": ["@spam.io"], "halt": {"on": true, "at": 1, "by": "ad')
+        safety_controls.set_blocked(["@spam.io", "x@y.com"], scope="all", by="admin")
+        self.assertTrue(safety_controls.halt_state()["all"]["on"], "still held after the list was saved")
+        self.assertIn("every account", safety_controls.halted())
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write('{"blocked": ["@spam.io"], "halt": null, "oops')
+        safety_controls.set_blocked(["@spam.io"], scope="all", by="admin")
+        self.assertIsNone(safety_controls.halt_state()["all"], "a file that plainly said off stays off")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write('{"blocked": ["@spam.io"], "halt": {"on": false}, "oops')
+        safety_controls.set_blocked(["@spam.io"], scope="all", by="admin")
+        self.assertIsNone(safety_controls.halt_state()["all"])
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write('{"blocked": ["@spam.io"], "ha')   # cut off before the switch: held, to be safe
+        safety_controls.set_blocked(["@spam.io"], scope="all", by="admin")
+        self.assertTrue(safety_controls.halt_state()["all"]["on"])
 
     def test_a_momentary_read_error_is_tried_again_before_failing_closed(self):
         safety_controls.set_blocked(["a@b.com"], by="test")
@@ -631,6 +673,18 @@ class Routes(unittest.IsolatedAsyncioTestCase):
     async def call(self, method, path, **kw):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://t") as client:
             return await client.request(method, path, **kw)
+
+    async def test_a_safety_file_that_cannot_be_opened_gives_the_plain_message(self):
+        # Notes fix (Re-review 2, N3): 503 with the message, not a bare 500, on both save routes.
+        busy = safety_controls.SafetyFileBusy("Kairos could not open its safety settings (locked), so nothing was "
+                                              "changed. Try again in a moment.")
+        with patch.object(safety_controls, "_read_for_save", side_effect=busy):
+            response = await self.call("POST", "/api/safety/kill-switch", json={"on": True})
+            self.assertEqual(response.status_code, 503)
+            self.assertIn("could not open its safety settings", response.json()["detail"])
+            response = await self.call("PUT", "/api/safety/blocked", json={"entries": ["a@b.com"]})
+            self.assertEqual(response.status_code, 503)
+            self.assertIn("nothing was changed", response.json()["detail"])
 
     async def test_an_owner_changes_their_own_and_only_an_admin_changes_every_account(self):
         with patch.object(safety_routes, "_is_admin", lambda user: user == "admin"):

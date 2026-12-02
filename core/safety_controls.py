@@ -41,6 +41,13 @@ class Blocked(ValueError):
     """A recipient on a blocked-recipient list."""
 
 
+class SafetyFileBusy(ValueError):
+    """The safety file could not be opened for a save; nothing was changed (routes answer 503)."""
+
+
+MAX_RECIPIENTS = 200   # one recipient field holds at most this many; more is refused, never partly checked
+
+
 # -- storage -------------------------------------------------------------------------------------------------
 
 def _account_path(account_id: Optional[str] = None) -> str:
@@ -126,8 +133,8 @@ def _read_for_save(path: str) -> dict:
         with open(path, encoding="utf-8-sig", errors="replace") as handle:
             text = handle.read()
     except OSError as problem:
-        raise ValueError(f"Kairos could not open its safety settings ({problem}), so nothing was changed. "
-                         "Try again in a moment.") from None
+        raise SafetyFileBusy(f"Kairos could not open its safety settings ({problem}), so nothing was changed. "
+                             "Try again in a moment.") from None
     import shutil
     try:
         shutil.copy2(path, f"{path}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}")
@@ -142,8 +149,14 @@ def _read_for_save(path: str) -> dict:
             continue
         if entry not in recovered and ("@" in raw):
             recovered.append(entry)
-    _audit({"decision": "safety_file_recovered", "path": os.path.basename(path), "entries": len(recovered)})
-    return {"blocked": recovered[:MAX_ENTRIES], "halt": None}
+    # The switch stays ON unless the damaged text plainly says it was off (Re-review 2, N2): recovering the list must
+    # never quietly turn a held account, or every account, back on.
+    tail = text.split('"halt"', 1)[1] if '"halt"' in text else ""
+    was_off = bool(re.match(r'\s*:\s*null', tail) or re.match(r'\s*:\s*\{[^}]*"on"\s*:\s*false', tail))
+    halt = None if was_off else {"on": True, "at": time.time(), "by": "", "recovered": True}
+    _audit({"decision": "safety_file_recovered", "path": os.path.basename(path), "entries": len(recovered),
+            "switch": "off" if was_off else "on"})
+    return {"blocked": recovered[:MAX_ENTRIES], "halt": halt}
 
 
 def _account(account_id: Optional[str] = None) -> dict:
@@ -335,15 +348,22 @@ def recipients_in(args) -> list[str]:
         if depth > _MAX_DEPTH:
             return
         if isinstance(value, str):
-            found.extend(split_recipients(value))
+            parts = split_recipients(value)
+            if len(parts) > MAX_RECIPIENTS:
+                raise too_many()
+            found.extend(parts)
         elif isinstance(value, dict):
-            for key, inner in list(value.items())[:200]:
+            if len(value) > MAX_RECIPIENTS:
+                raise too_many()
+            for key, inner in value.items():
                 if isinstance(key, str) and key.lower() in RECIPIENT_FIELDS:
                     take(inner, depth + 1)
                 elif isinstance(inner, (dict, list)):
                     walk(inner, depth + 1)
         elif isinstance(value, list):
-            for item in value[:200]:
+            if len(value) > MAX_RECIPIENTS:
+                raise too_many()
+            for item in value:
                 take(item, depth + 1)
 
     def walk(value, depth):
@@ -351,14 +371,18 @@ def recipients_in(args) -> list[str]:
         if depth > _MAX_DEPTH:
             return
         if isinstance(value, dict):
-            for key, inner in list(value.items())[:200]:
+            for key, inner in value.items():
                 if isinstance(key, str) and key.lower() in RECIPIENT_FIELDS:
                     take(inner, depth + 1)
                 elif isinstance(inner, (dict, list)):
                     walk(inner, depth + 1)
         elif isinstance(value, list):
-            for item in value[:200]:
+            for item in value:   # every item: a recipient field past item 200 is still found (Re-review 2, N1)
                 walk(item, depth + 1)
+
+    def too_many():
+        return Blocked(f"A recipient list here has more than {MAX_RECIPIENTS} entries, so it could not all be checked "
+                       "against the blocked-recipient list and nothing was sent. Send to fewer people at once.")
     walk(args, 0)
     return found
 

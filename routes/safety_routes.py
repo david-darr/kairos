@@ -55,7 +55,10 @@ async def get_safety(user: str = Depends(require_user)) -> dict:
 @router.post("/kill-switch")
 async def kill_switch(body: SwitchBody, user: str = Depends(require_user)) -> dict:
     _check_scope(body.scope, user)
-    result = safety_controls.set_halt(body.on, scope=body.scope, by=user)
+    try:
+        result = safety_controls.set_halt(body.on, scope=body.scope, by=user)
+    except safety_controls.SafetyFileBusy as problem:   # a locked file: the plain message, not a bare 500
+        raise HTTPException(503, str(problem))
     return {**view(user), "stopped": result.get("stopped", 0), "denied": result.get("denied", 0)}
 
 
@@ -64,6 +67,8 @@ async def save_blocked(body: BlockedBody, user: str = Depends(require_user)) -> 
     _check_scope(body.scope, user)
     try:
         safety_controls.set_blocked(body.entries, scope=body.scope, by=user)
+    except safety_controls.SafetyFileBusy as problem:
+        raise HTTPException(503, str(problem))
     except ValueError as problem:
         raise HTTPException(400, str(problem))
     return view(user)
