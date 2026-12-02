@@ -2093,9 +2093,11 @@ app.whenReady().then(async () => {
       await require('./settings-integrations-checks.cjs').run({ js, waitFor, capture, overflow, label });
       // -- Channels (redesign 2026-10-05): one list of every channel with its
       // live state; a row opens that channel's page; adding starts from a
-      // picker of platform tiles, not an 18-item dropdown. Since 2026-12-02 it is the Messaging card on Connectors, and the
-      // old id opens that page fresh.
-      await js("import('/static/js/views/settings.js').then(m => m.openSettingsWindow('channels'))");
+      // picker of platform tiles, not an 18-item dropdown. Since 2026-12-02 it is the Messaging card on Connectors (the nav
+      // row is clicked, not openSettingsWindow, which would leave the phone's full-screen Settings).
+      await js("document.querySelector('[data-section=appearance]').click()");
+      await waitFor("document.querySelector('.set-page')?.dataset.page === 'appearance'");
+      await js("document.querySelector('[data-section=connections]').click()");
       await waitFor("document.querySelector('.set-page')?.dataset.page === 'connections' && document.querySelectorAll('.conn-messaging .channel-row').length === 2", 15000);
       await js("document.querySelector('.conn-messaging').scrollIntoView({ block: 'start', behavior: 'instant' })");
       assert.equal(await js("document.querySelector('.channel-row[data-state=error] .set-pill').textContent"), "Problem", label + " a failing connector says so");
