@@ -2093,9 +2093,11 @@ app.whenReady().then(async () => {
       await require('./settings-integrations-checks.cjs').run({ js, waitFor, capture, overflow, label });
       // -- Channels (redesign 2026-10-05): one list of every channel with its
       // live state; a row opens that channel's page; adding starts from a
-      // picker of platform tiles, not an 18-item dropdown.
-      await js("document.querySelector('[data-section=channels]').click()");
-      await waitFor("document.querySelectorAll('.channel-row').length === 2");
+      // picker of platform tiles, not an 18-item dropdown. Since 2026-12-02 it is the Messaging card on Connectors, and the
+      // old id opens that page fresh.
+      await js("import('/static/js/views/settings.js').then(m => m.openSettingsWindow('channels'))");
+      await waitFor("document.querySelector('.set-page')?.dataset.page === 'connections' && document.querySelectorAll('.conn-messaging .channel-row').length === 2", 15000);
+      await js("document.querySelector('.conn-messaging').scrollIntoView({ block: 'start', behavior: 'instant' })");
       assert.equal(await js("document.querySelector('.channel-row[data-state=error] .set-pill').textContent"), "Problem", label + " a failing connector says so");
       assert.ok(await js("document.querySelector('.channel-row[data-state=error]').textContent.includes('failed (401)')"), label + " and why");
       assert.ok(await js("document.querySelectorAll('.channel-row')[1].textContent.includes('send only')"), label + " send-only is labelled");
@@ -2109,7 +2111,7 @@ app.whenReady().then(async () => {
       await capture(label + "-channel-page");
       await js("document.querySelector('.set-back').click()");
       await waitFor("document.querySelectorAll('.channel-row').length === 2");
-      await js("[...document.querySelectorAll('.set-header .btn')].find(b => b.textContent === 'Add a channel').click()");
+      await js("[...document.querySelectorAll('.conn-messaging-actions .btn')].find(b => b.textContent === 'Add a channel').click()");
       await waitFor("!!document.querySelector('.set-tile[data-kind=discord]') && !!document.querySelector('.set-tile[data-kind=ntfy]')");
       assert.deepEqual(await overflow(), [], label + " channel picker overflow");
       await capture(label + "-channel-picker");
