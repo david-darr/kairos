@@ -2,7 +2,11 @@
 // Node waits for Electron and propagates the actual suite result.
 const { spawnSync, execFileSync } = require('node:child_process');
 const path = require('node:path');
-const SUITES = ['bg-tasks-smoke', 'browser-smoke', 'preview-smoke', 'video-render-smoke', 'studio-checks', 'studio-content-checks', 'motion-engine-checks', 'chat-smoke', 'ui-smoke', 'usage-overlay-smoke', 'crm-smoke', 'custom-tab-shots', 'roblox-smoke', 'mobile-tabs-checks', 'ask-user-checks', 'chat-scroll-checks', 'chat-speed-checks', 'account-switcher-checks', 'browse-media-checks', 'chat-bot-maker-checks', 'bot-reports-checks'];
+const SUITES = ['bg-tasks-smoke', 'browser-smoke', 'preview-smoke', 'video-render-smoke', 'studio-checks', 'studio-content-checks', 'motion-engine-checks', 'chat-smoke', 'ui-smoke', 'usage-overlay-smoke', 'crm-smoke', 'custom-tab-shots', 'roblox-smoke', 'mobile-tabs-checks', 'ask-user-checks', 'chat-scroll-checks', 'chat-speed-checks', 'account-switcher-checks', 'browse-media-checks', 'chat-bot-maker-checks', 'bot-reports-checks',
+  'chat-typing-latency-checks', 'context-menu-checks', 'flat-people-checks', 'electron-main-checks', 'side-browser-native-checks', 'phone-header-checks'];
+// 2026-12-02: these start their own Electron or headless Chrome from plain Node, so the runner starts them with Node
+// (under the same lock); every other suite is given to Electron.
+const NODE_SUITES = ['electron-main-checks', 'side-browser-native-checks', 'phone-header-checks'];
 // 2026-10-13: accept the documented script path as well as its short name.
 const requestedSuite = path.basename(process.argv[2] || '').replace(/\.cjs$/, '');
 // The phone sidebar checks share the mobile-tabs synthetic backend and layout helpers.
@@ -63,7 +67,7 @@ function runSuite(name, args) {
     require('node:fs').accessSync(path.join(__dirname, '..', 'tabs', 'crm', 'view.js'));
     require('node:fs').accessSync(path.join(__dirname, '..', 'tabs', 'crm', 'view.css'));
   }
-  const electronBinary = process.env.JARVIS_ELECTRON_BINARY || require('../electron/node_modules/electron');
+  const electronBinary = NODE_SUITES.includes(name) ? process.execPath : process.env.JARVIS_ELECTRON_BINARY || require('../electron/node_modules/electron');
   const part = name === 'ui-smoke' ? partOf(args) : null;
   const result = spawnSync(electronBinary,
     [path.join(__dirname, name + '.cjs'), ...args],

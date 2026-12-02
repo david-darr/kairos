@@ -70,9 +70,11 @@ async function main() {
     for (const [width, height, safeTop] of [[393, 852, 59], [390, 844, 47]]) {
       await cdp('Emulation.setDeviceMetricsOverride', { width, height: height - safeTop, deviceScaleFactor: 1, mobile: false });
       await js(`document.documentElement.style.cssText += ';--ms-page-height:${height}px;--native-safe-top:${safeTop}px;--native-safe-bottom:34px;--ms-ios-nudge:12px'`);
-      for (const tab of ['home', 'notes', 'calendar', 'email', 'tasks', 'cookbook', 'school', 'tool-store', 'agents', 'forgeHome']) {
+      // The same tabs as mobile-tabs-checks.cjs (2026-12-02): Home is the launch page on a phone, with no page title
+      // (chat-header-checks.cjs checks its header), and Bots is its own mode with its own header checks.
+      for (const tab of ['notes', 'calendar', 'email', 'tasks', 'cookbook', 'school', 'tool-store', 'forgeHome']) {
         await navigate(tab);
-        await titleRow(`${width}×${height}: ${tab}`, safeTop + 12 + (['home', 'agents'].includes(tab) ? 6 : 18));
+        await titleRow(`${width}×${height}: ${tab}`, safeTop + 12 + 18);
       }
       for (const section of ['all', 'vault', 'documents', 'google', 'designs']) {
         await navigate('library', { section });

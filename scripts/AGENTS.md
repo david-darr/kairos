@@ -47,7 +47,12 @@ Tests, Electron checks and helpers. Every suite runs on its own, with temp data
   modules each flag (and each `--part`) runs. A helper (a fixture, a backend a
   check starts, `overlap-check.cjs`) picks whatever loads or starts it. A new
   plain-Node check named `*-checks.cjs` goes in its `NODE_CHECKS`; a new
-  standalone Electron suite goes in `ELECTRON_SUITES` and `run-electron-test.cjs`.
+  standalone Electron suite goes in `ELECTRON_SUITES` and `run-electron-test.cjs`
+  (its `NODE_SUITES` when the script starts Electron or Chrome itself).
+- While another run holds the Electron lock, `test_changed.py` says so every
+  10 minutes and keeps waiting; it clears a lock whose run is gone.
+- A check that turns on an emulated setting (reduced motion, a colour scheme)
+  turns it off before the next check, or later checks never see the default.
 
 ## Bots (Phases 1 to 6)
 
