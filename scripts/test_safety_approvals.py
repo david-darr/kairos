@@ -95,6 +95,30 @@ class BlockedRecipients(unittest.TestCase):
             with self.assertRaises(ValueError, msg=ascii(to)):
                 email_send.validate(args, SINGLE_USER)
 
+    def test_a_display_name_recipient_is_read_as_its_address(self):
+        # Fix pass 2, S-new-1: "Ann Smith <ann@x.com>" is an ordinary recipient, not hidden characters.
+        safety_controls.set_blocked(["@rival.com"], by="test")
+        safety_controls.check_recipients(["Ann Smith <ann@fine.com>", '"Smith, Ann" <ann@fine.com>'])
+        with self.assertRaises(safety_controls.Blocked) as caught:
+            safety_controls.check_recipients(["Boss <boss+x@Rival.com>"])
+        self.assertIn("blocked-recipient list", str(caught.exception))
+        self.assertNotIn("hidden characters", str(caught.exception))
+        with self.assertRaises(safety_controls.Blocked) as caught:   # hidden characters still never pass
+            safety_controls.check_recipients(["Ann <ann@fine.com\u200b>"])
+        self.assertIn("hidden characters", str(caught.exception))
+
+    def test_recipient_fields_are_found_at_any_depth_and_with_a_fullwidth_at_sign(self):
+        # Fix pass 2, S4 note: nested message.to / event.attendees / toRecipients, and NFKC before the "@" test.
+        found = safety_controls.recipients_in({
+            "to": "Ann Smith <ann@x.com>, bob@y.com",
+            "message": {"toRecipients": [{"emailAddress": {"address": "c@z.com"}}], "body": "write to e@v.com"},
+            "event": {"attendees": [{"email": "d@w.com"}]},
+            "forward_to": "f\uff20u.com", "replyTo": ["g\ufe6bt.com"], "subject": "not h@s.com"})
+        self.assertEqual(found, ["ann@x.com", "bob@y.com", "c@z.com", "d@w.com", "f@u.com", "g@t.com"])
+        safety_controls.set_blocked(["@u.com"], by="test")
+        with self.assertRaises(safety_controls.Blocked):
+            safety_controls.check_recipients(safety_controls.recipients_in({"msg": {"forward_to": "spy\uff20u.com"}}))
+
     def test_the_org_wide_list_adds_to_the_accounts_own(self):
         safety_controls.set_blocked(["@everyone-blocked.com"], scope="all", by="admin")
         self.assertEqual(safety_controls.blocked_entry("x@everyone-blocked.com"), "@everyone-blocked.com")
@@ -216,6 +240,36 @@ class KillSwitch(unittest.TestCase):
             self.assertIn("kill switch", decision.reason)
             permissions.close_channel("chat:late")
         run(scenario())
+
+    def test_switching_the_kill_switch_never_rewrites_the_blocked_list(self):
+        # Fix pass 2, N1 follow-up: a real data-loss bug before.
+        safety_controls.set_blocked(["keep@me.com", "@rival.com"], by="test")
+        safety_controls.set_halt(True, by="me")
+        safety_controls.set_halt(False, by="me")
+        self.assertEqual(safety_controls.blocked_lists()["account"], ["keep@me.com", "@rival.com"])
+        # An unparseable file: turning the switch off keeps the entries it can recover and a copy of the original.
+        path = safety_controls._global_path()
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write('{"blocked": ["@spam.io", "boss@acme.com"], "halt": {"on": tr')
+        self.assertIn("could not read its safety settings", safety_controls.halted())
+        safety_controls.set_halt(False, scope="all", by="admin")
+        self.assertEqual(safety_controls.blocked_lists()["all"], ["@spam.io", "boss@acme.com"])
+        self.assertTrue([n for n in os.listdir(os.path.dirname(path)) if n.startswith("safety_global.json.unreadable-")])
+        self.assertIsNone(safety_controls.halted())
+
+    def test_a_momentary_read_error_is_tried_again_before_failing_closed(self):
+        safety_controls.set_blocked(["a@b.com"], by="test")
+        safety_controls._cache.clear()
+        real_open, calls = open, {"n": 0}
+
+        def flaky(path, *a, **k):
+            if str(path).endswith(safety_controls.ACCOUNT_FILE) and calls["n"] == 0:
+                calls["n"] += 1
+                raise PermissionError("being replaced")
+            return real_open(path, *a, **k)
+        with patch("builtins.open", flaky):
+            self.assertIsNone(safety_controls.halted(), "one refused read is retried, not treated as broken")
+        self.assertEqual(calls["n"], 1)
 
     def test_a_broken_safety_file_holds_work_instead_of_letting_it_go(self):
         # Review N1: fail closed.
@@ -427,6 +481,26 @@ class UnattendedConnectors(unittest.TestCase):
         finally:
             task_service.delete_task(task["id"])
 
+    def test_an_unattended_connector_write_runs_only_with_an_inbox_answer(self):
+        # Fix pass 2, S-new-2: can_use_tool denies it without the Inbox approval, whatever saved rule exists, and no
+        # connector tool is pre-approved in a run nobody watches.
+        data = permissions._load()
+        data["rules"].append({"id": "always-reply", "tool": "mcp__claude_ai_Gmail__reply", "content": None,
+                              "behavior": "allow", "scope": "forever", "source": "settings"})
+        permissions._save(data)
+        brain = Brain()
+        brain.allowed_connectors = ["Gmail"]
+        context = types.SimpleNamespace(suggestions=[], tool_use_id="never-approved", title="x", description="")
+        result = run(brain._permission("mcp__claude_ai_Gmail__reply", {"body": "hi"}, context))
+        self.assertEqual(type(result).__name__, "PermissionResultDeny")
+        self.assertIn("Inbox", result.message)
+        with patch.object(Brain, "_tool_config", lambda self: ([], ["mcp__claude_ai_Gmail__reply", "Read",
+                                                                     "mcp__claude_ai_Gmail__search_threads"], {})):
+            allowed = brain._options().allowed_tools
+        self.assertNotIn("mcp__claude_ai_Gmail__reply", allowed)
+        self.assertNotIn("mcp__claude_ai_Gmail__search_threads", allowed)
+        self.assertIn("Read", allowed)
+
     def test_a_connector_call_to_a_blocked_recipient_is_refused_in_any_chat(self):
         safety_controls.set_blocked(["@rival.com"], by="test")
         try:
@@ -440,6 +514,12 @@ class UnattendedConnectors(unittest.TestCase):
             self.assertEqual(invite["hookSpecificOutput"]["permissionDecision"], "deny")
             self.assertEqual(run(chat._hook_before_tool({"tool_name": "mcp__claude_ai_Gmail__send_message",
                                                          "tool_input": {"to": "ok@fine.com"}}, "u", None)), {})
+            self.assertEqual(run(chat._hook_before_tool({"tool_name": "mcp__claude_ai_Gmail__send_message",
+                                                         "tool_input": {"to": "Ann Smith <ann@fine.com>"}}, "u", None)),
+                             {}, "a display name is an ordinary recipient")
+            nested = run(chat._hook_before_tool({"tool_name": "mcp__claude_ai_Outlook__send_mail", "tool_input": {
+                "message": {"toRecipients": [{"emailAddress": {"address": "x@rival.com"}}]}}}, "u", None))
+            self.assertEqual(nested["hookSpecificOutput"]["permissionDecision"], "deny")
         finally:
             clean_state()
 

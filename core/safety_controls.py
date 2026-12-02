@@ -56,33 +56,94 @@ def _global_path() -> str:
 _cache: dict[str, tuple] = {}   # path -> (mtime_ns, size, data): read once per change, not on every tool call (N6)
 
 
-def _read(path: str) -> dict:
-    """The store, or an empty one when absent. A file that is there but cannot be read fails CLOSED (review N1): the
-    switch reads as on, so a broken safety file never quietly lets everything go. Saving the switch rewrites it."""
+class Unreadable(Exception):
+    """A safety file that is there but cannot be read, even after a short retry."""
+
+
+READ_TRIES = 4
+READ_RETRY_SECONDS = 0.05
+
+
+def _load(path: str) -> dict:
+    """The store as saved, or an empty one when absent. Raises Unreadable when the file is there but cannot be read.
+    A read that fails is tried again briefly first: Windows can refuse a read for a moment while another save replaces
+    the file (fix pass 2, N1 follow-up). Saves are atomic (core/atomic_io.write_json_atomic: temp file, then replace)."""
     import copy
     import json
+    problem = None
+    for attempt in range(READ_TRIES):
+        try:
+            stat = os.stat(path)
+        except FileNotFoundError:
+            return {"blocked": [], "halt": None}
+        except OSError as error:
+            problem = error
+        else:
+            key = (stat.st_mtime_ns, stat.st_size)
+            cached = _cache.get(path)
+            if cached and cached[0] == key:
+                return copy.deepcopy(cached[1])
+            try:
+                with open(path, encoding="utf-8-sig") as handle:
+                    data = json.load(handle)
+                if not isinstance(data, dict):
+                    raise ValueError("not an object")
+                data.setdefault("blocked", [])
+                data.setdefault("halt", None)
+                _cache[path] = (key, copy.deepcopy(data))
+                return data
+            except FileNotFoundError:
+                return {"blocked": [], "halt": None}
+            except (OSError, ValueError) as error:
+                problem = error
+        if attempt + 1 < READ_TRIES:
+            time.sleep(READ_RETRY_SECONDS)
+    raise Unreadable(str(problem))
+
+
+def _read(path: str) -> dict:
+    """For checking: an unreadable file fails CLOSED (review N1): the switch reads as on, so a broken safety file never
+    quietly lets everything go."""
     try:
-        stat = os.stat(path)
-    except OSError:
-        return {"blocked": [], "halt": None}
-    key = (stat.st_mtime_ns, stat.st_size)
-    cached = _cache.get(path)
-    if cached and cached[0] == key:
-        return copy.deepcopy(cached[1])
-    try:
-        with open(path, encoding="utf-8-sig") as handle:
-            data = json.load(handle)
-        if not isinstance(data, dict):
-            raise ValueError("not an object")
-    except (OSError, ValueError) as problem:
+        return _load(path)
+    except Unreadable as problem:
         import logging
         logging.getLogger(__name__).error("safety settings %s could not be read (%s); holding work until fixed", path,
                                           problem)
         return {"blocked": [], "halt": {"on": True, "at": time.time(), "by": "", "unreadable": True}}
-    data.setdefault("blocked", [])
-    data.setdefault("halt", None)
-    _cache[path] = (key, copy.deepcopy(data))
-    return data
+
+
+def _read_for_save(path: str) -> dict:
+    """For a save: the stored settings, never the fail-closed stand-in, so changing one setting never rewrites the other
+    (fix pass 2: turning the switch off used to save an empty blocked list over an unreadable file). A file that cannot
+    be parsed is copied aside first and its list entries are recovered from the text; a file that cannot be opened at
+    all is not touched, and the save says so."""
+    try:
+        return _load(path)
+    except Unreadable:
+        pass
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace") as handle:
+            text = handle.read()
+    except OSError as problem:
+        raise ValueError(f"Kairos could not open its safety settings ({problem}), so nothing was changed. "
+                         "Try again in a moment.") from None
+    import shutil
+    try:
+        shutil.copy2(path, f"{path}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}")
+    except OSError:
+        pass
+    recovered = []
+    section = text.split('"halt"', 1)[0] if '"blocked"' in text else text
+    for raw in re.findall(r'"([^"\\]{3,254})"', section):
+        try:
+            entry = normalize_entry(raw)
+        except ValueError:
+            continue
+        if entry not in recovered and ("@" in raw):
+            recovered.append(entry)
+    _audit({"decision": "safety_file_recovered", "path": os.path.basename(path), "entries": len(recovered)})
+    return {"blocked": recovered[:MAX_ENTRIES], "halt": None}
 
 
 def _account(account_id: Optional[str] = None) -> dict:
@@ -195,7 +256,7 @@ def set_blocked(entries, *, scope: str = "account", by: str = "") -> list[str]:
     cleaned = normalize_list(entries)
     with _lock:
         path = _global_path() if scope == "all" else _account_path()
-        data = _read(path)
+        data = _read_for_save(path)
         data["blocked"] = cleaned
         write_json_atomic(path, data)
     _audit({"decision": "blocked_list_changed", "scope": scope, "count": len(cleaned), "by": by})
@@ -220,10 +281,15 @@ def _matches(entry: str, address: str) -> bool:
 def blocked_entry(address: str, user: Optional[str] = None) -> Optional[str]:
     """The list entry that blocks this address, or None. An address that cannot be read as one (hidden characters,
     no domain) is reported as blocked by "unreadable": the list cannot vouch for it."""
-    if "@" not in (address or ""):
+    text = unicodedata.normalize("NFKC", address or "")
+    if "@" not in text:
         return None
+    from email.utils import parseaddr
+    parsed = parseaddr(text)[1]
+    if parsed and "@" in parsed and not _hidden(text):
+        text = parsed   # "Ann Smith <ann@x.com>": the address inside the brackets (fix pass 2, S-new-1)
     try:
-        canonical = canonical_address(address)
+        canonical = canonical_address(text)
     except ValueError:
         return UNREADABLE
     for entry in list(_account(_account_for(user))["blocked"]) + list(_global()["blocked"]):
@@ -233,27 +299,67 @@ def blocked_entry(address: str, user: Optional[str] = None) -> Optional[str]:
 
 
 # Fields of a tool or connector call that name people it will reach (review S4).
-RECIPIENT_FIELDS = ("to", "cc", "bcc", "recipient", "recipients", "attendees", "emails", "email", "invitees",
-                     "email_address", "emailAddress", "share_with", "user_email")
+RECIPIENT_FIELDS = frozenset(name.lower() for name in (
+    "to", "cc", "bcc", "recipient", "recipients", "toRecipients", "ccRecipients", "bccRecipients", "attendees",
+    "guests", "emails", "email", "invitees", "email_address", "emailAddress", "share_with", "user_email", "forward_to",
+    "reply_to", "replyTo", "sendTo", "send_to", "address", "addresses"))
+# Containers a recipient field may sit in (message.to, event.attendees, a list of such objects).
+_MAX_DEPTH = 6
 
 
-def recipients_in(args: dict) -> list[str]:
-    """Email addresses a tool or connector call names in its recipient fields: strings (comma-separated), lists, or objects
-    with an "email" field, one level deep."""
+def split_recipients(value: str) -> list[str]:
+    """The addresses in one recipient string: NFKC first (a fullwidth or small at sign becomes "@"), then the mail
+    header rules (email.utils.getaddresses), so "Ann Smith <ann@x.com>, bob@y.com" gives both addresses. A part that
+    is not a plain address is kept whole, so it is refused rather than skipped."""
+    from email.utils import getaddresses
+    text = unicodedata.normalize("NFKC", value or "")
+    if "@" not in text:
+        return []
+    found = []
+    for name, address in getaddresses([text]):
+        if address and "@" in address:
+            found.append(address.strip())
+        elif "@" in (name or ""):
+            found.append(name.strip())
+    if not found:
+        found = [part.strip() for part in re.split(r"[,;]", text) if "@" in part]
+    return found
+
+
+def recipients_in(args) -> list[str]:
+    """Email addresses a tool or connector call names in a recipient-like field anywhere in its arguments: strings,
+    lists, and objects (an "email" or "address" inside them), at any depth up to a few levels (fix pass 2)."""
     found: list[str] = []
 
-    def take(value):
+    def take(value, depth):
+        if depth > _MAX_DEPTH:
+            return
         if isinstance(value, str):
-            found.extend(part.strip() for part in re.split(r"[,;]", value) if "@" in part)
+            found.extend(split_recipients(value))
         elif isinstance(value, dict):
-            for key in ("email", "emailAddress", "address"):
-                take(value.get(key))
+            for key, inner in list(value.items())[:200]:
+                if isinstance(key, str) and key.lower() in RECIPIENT_FIELDS:
+                    take(inner, depth + 1)
+                elif isinstance(inner, (dict, list)):
+                    walk(inner, depth + 1)
         elif isinstance(value, list):
             for item in value[:200]:
-                take(item)
-    for key in RECIPIENT_FIELDS:
-        if key in args:
-            take(args[key])
+                take(item, depth + 1)
+
+    def walk(value, depth):
+        """Look for recipient fields inside a container that is not one itself (message.to, event.attendees)."""
+        if depth > _MAX_DEPTH:
+            return
+        if isinstance(value, dict):
+            for key, inner in list(value.items())[:200]:
+                if isinstance(key, str) and key.lower() in RECIPIENT_FIELDS:
+                    take(inner, depth + 1)
+                elif isinstance(inner, (dict, list)):
+                    walk(inner, depth + 1)
+        elif isinstance(value, list):
+            for item in value[:200]:
+                walk(item, depth + 1)
+    walk(args, 0)
     return found
 
 
@@ -305,7 +411,7 @@ def set_halt(on: bool, *, scope: str = "account", by: str = "") -> dict:
     record = {"on": True, "at": time.time(), "by": by} if on else None
     with _lock:
         path = _global_path() if scope == "all" else _account_path()
-        data = _read(path)
+        data = _read_for_save(path)   # the blocked list is kept exactly as stored
         data["halt"] = record
         write_json_atomic(path, data)
     _audit({"decision": "kill_switch_on" if on else "kill_switch_off", "scope": scope, "by": by})

@@ -426,6 +426,11 @@ class Brain:
         mcp_servers = {**mcp_servers, "hive_mind": hive_mind_server.get_hive_mind_server(
             self.session_id, self.is_admin, self.turn_taint, self.agent_id)}
         self._explicit_servers = frozenset(mcp_servers)
+        if self._unattended() and not self.agent_id:
+            # No connector tool is pre-approved in a run nobody watches: each call reaches can_use_tool, where a
+            # sending or changing one runs only with the owner's Inbox answer (fix pass 2, S-new-2).
+            allowed_tools = [name for name in allowed_tools if not name.startswith("mcp__")
+                             or name.split("__")[1] in self._explicit_servers]
 
         # A generated file needs somewhere to be built that isn't the vault
         # (David's ask 2026-09-12, after a live test found Claude writing a
@@ -647,6 +652,11 @@ class Brain:
         if approved_id and approved_id in self._connector_approved:
             self._connector_approved.discard(approved_id)   # the owner already allowed this exact call from the Inbox
             return PermissionResultAllow()
+        if self._connector_needs_ok(tool_name):
+            # Only the owner's Inbox answer lets a connector's sending or changing call run in a run nobody watches:
+            # never a saved rule, and never this path if the tool hook's wait did not come back (fix pass 2, S-new-2).
+            return PermissionResultDeny(message=f"{tool_name} needs the owner's OK in the Inbox and did not get it, "
+                                                "so it did not run.", interrupt=False)
         if tool_name == "AskUserQuestion":
             return await self._ask_person(arguments)
         if self.read_only and not self._plan_tool(tool_name):
