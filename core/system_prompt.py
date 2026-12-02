@@ -199,15 +199,13 @@ def _codex_commands(is_admin: bool, agent: bool, session_id=None) -> str:
     looked up with `<command> --help`."""
     from core import tool_registry
     lines = []
-    other = []
     for spec in tool_registry.specs(tool_registry.CODEX, is_admin, agent, session_id=session_id):
         if spec.core:
             first = spec.description.split(". ")[0].rstrip(".")
             lines.append(f"  {tool_registry.cli_usage(spec)}\n      {first}.")
         else:
-            other.append(spec.name)
-    if other:
-        lines.append("Other commands (use --help for the tool description): " + ", ".join(other))
+            lines.append(f"  {spec.name}")
+    lines.append("Commands listed by name only: `<command> --help` gives what they do and their arguments.")
     return "\n".join(lines)
 
 
