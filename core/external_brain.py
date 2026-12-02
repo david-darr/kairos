@@ -28,7 +28,7 @@ import contextlib
 import logging
 from typing import AsyncIterator
 
-from core import attachments, integrations, mcp_client, mcp_bridge, permissions, projects, runs, settings as settings_store, system_prompt, tool_registry, tool_search
+from core import attachments, integrations, make_drafts, mcp_client, mcp_bridge, permissions, projects, runs, settings as settings_store, system_prompt, tool_registry, tool_search
 from core.providers import openai_compatible
 from core.session_manager import sent_text
 from core.turn_taint import TurnTaint
@@ -124,6 +124,9 @@ class ExternalBrain:
         self.last_tool_rounds: list[dict] = []
         # The tool that was running when this turn was stopped, if one was.
         self.interrupted_tool: str | None = None
+        # Streamed tool rounds (core/providers/tool_stream.py): "ok" turns False for the rest of this brain's life,
+        # which is this chat's session with this one model, once the endpoint fails to stream a tool round.
+        self._tool_stream: dict = {"ok": True}
 
     @staticmethod
     def _seed(history: list[dict], endpoint_id: str | None, supports_images: bool = False) -> list[dict]:
@@ -328,7 +331,7 @@ class ExternalBrain:
             self.base_url, self.model, self.api_key, self._messages,
             tools=self.tools, tool_executor=self._execute_tool, supports_images=self.supports_images,
             on_usage=lambda u: setattr(self, "last_usage", u), num_ctx=self.num_ctx,
-            rounds=self.last_tool_rounds, stream=stream,
+            rounds=self.last_tool_rounds, stream=stream, tool_stream=self._streamed_rounds(stream),
         )) as items:
             async for item in items:
                 if item.kind is runs.EventKind.TEXT:
@@ -337,6 +340,15 @@ class ExternalBrain:
                     self._messages.extend(self.last_tool_rounds)
                     self._messages.append({"role": "assistant", "content": "".join(parts)})
                 yield item
+
+    def _streamed_rounds(self, stream: bool) -> dict | None:
+        """Stream this turn's tool rounds? Only where a make's draft can show: a streamed turn someone is watching
+        live (runs.DRAFTS_WATCHED) with a tool that drafts (core/make_drafts.py) on offer. Anywhere else the rounds
+        stay the plain requests they always were."""
+        if not stream or not runs.DRAFTS_WATCHED.get():
+            return None
+        offered = (tool.get("function", {}).get("name") for tool in self.tools if tool.get("type") == "function")
+        return self._tool_stream if any(make_drafts.wanted(name) for name in offered) else None
 
     async def cancel(self) -> runs.StopResult:
         """Nothing of this brain runs on its own once its turn is closed, so

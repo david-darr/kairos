@@ -1061,7 +1061,12 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
                 # chat_live runs reads them; any other reader of this stream never sees the key.
                 if live_drafts:
                     call_id = item.data.get("id")
-                    if item.kind is runs.EventKind.TOOL_INPUT and call_id:
+                    if item.kind is runs.EventKind.TOOL_INPUT and call_id and item.data.get("dropped"):
+                        # An API model's streamed round that failed and was asked again plainly
+                        # (core/providers/tool_stream.py): this call id never runs, so its draft closes as a failed call's.
+                        drafted.discard(call_id)
+                        yield {"tool_input": {"id": call_id, "phase": "finished", "ok": False, "output": ""}}
+                    elif item.kind is runs.EventKind.TOOL_INPUT and call_id:
                         drafted.add(call_id)
                         yield {"tool_input": {"id": call_id, "name": item.data.get("name") or "",
                                               "fragment": item.data.get("fragment") or ""}}
