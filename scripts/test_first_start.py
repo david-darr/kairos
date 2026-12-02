@@ -12,6 +12,7 @@ and the backup walker went through Windows junctions).
 
 Runs on throwaway folders under the system temp folder; real junctions on Windows.
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -21,6 +22,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -194,6 +196,27 @@ def run_child(data_dir: Path, mode: str) -> dict:
     return json.loads(lines[-1][len("RESULT "):])
 
 
+@contextlib.contextmanager
+def held_open(path: Path, seconds: float):
+    """Hold the file open with no sharing, as Windows or a scanner can just after a kill; let go after `seconds`."""
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                     wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel32.CreateFileW(str(path), 0x80000000, 0, None, 3, 0x80, None)   # GENERIC_READ, no sharing
+    if handle is None or handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    timer = threading.Timer(seconds, kernel32.CloseHandle, (handle,))
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.join()
+
+
 def where_it_stopped(data_dir: Path) -> str:
     layout = data_dir / ".layout"
     names = os.listdir(layout) if layout.is_dir() else []
@@ -202,7 +225,7 @@ def where_it_stopped(data_dir: Path) -> str:
     if (layout / "journal.json.tmp").exists() and not journal.exists():
         return "writing the journal"
     if journal.exists():
-        state = json.loads(journal.read_text(encoding="utf-8"))
+        state = migration._read_journal(str(journal))   # waits out the brief hold a kill can leave, as the app does
         marks = {m["mark"] for m in state["moves"] if m.get("mark")}
         if state["state"] == "rolling-back":
             return "undoing a failed run"
@@ -297,6 +320,42 @@ class Interruption(unittest.TestCase):
 
     def test_killed_anywhere_a_failing_run_is_always_undone(self):
         self.kill_rounds("failing", 0)
+
+    def cut_off_with_a_journal(self, n: int) -> Path:
+        """A run killed while its journal is in place: the next start has to read it."""
+        data = self.fresh(n)
+        proc = start_child(data, "slow")
+        self.assertEqual(proc.stdout.readline().strip(), "READY")
+        journal = data / ".layout" / "journal.json"
+        deadline = time.monotonic() + 30
+        while not journal.exists() and time.monotonic() < deadline:
+            time.sleep(0.005)
+        proc.kill()
+        proc.wait(timeout=30)
+        proc.stdout.close()
+        self.assertTrue(journal.exists(), "the run was killed after writing its journal")
+        return data
+
+    def test_a_journal_held_for_a_moment_after_the_kill_is_read_and_the_move_finishes(self):
+        # Seen under load (routine-flake-2, 2026-12-02): just after the kill the journal was still held, and a read
+        # then took it for damage ("can't be read", left for a person).
+        data = self.cut_off_with_a_journal(900)
+        with held_open(data / ".layout" / "journal.json", seconds=0.4):
+            result = run_child(data, "slow-fast")
+        self.assertTrue(result["ok"], result)
+        self.check(data, FINAL)
+        shutil.rmtree(data)
+
+    def test_a_journal_held_past_the_wait_is_still_left_for_a_person(self):
+        data = self.cut_off_with_a_journal(901)
+        with held_open(data / ".layout" / "journal.json", seconds=4):
+            result = run_child(data, "slow-fast")
+        self.assertFalse(result["ok"])
+        self.assertIn("can't be read", result["error"])
+        self.assertTrue((data / ".layout" / "journal.json").exists(), "nothing moved; the journal stays")
+        self.assertTrue(run_child(data, "slow-fast")["ok"], "once let go, the next start finishes")
+        self.check(data, FINAL)
+        shutil.rmtree(data)
 
 
 class SafetyNet(unittest.TestCase):
