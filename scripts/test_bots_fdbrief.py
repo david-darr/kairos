@@ -9,6 +9,9 @@ from zoneinfo import ZoneInfo
 from test_bots_fdwatch import Harness
 from core import front_desk_checks as checks, front_desk_watch_adapter as adapter
 from services import front_desk_watch as watch, front_desk_brief as brief, front_desk_ledger as ledger, front_desk_drafts as drafts
+# front_desk_brief imports chat_live inside its functions, so the patches below replace is_processing on chat_live
+# itself; the module must be loaded for "services.chat_live" to resolve (it failed alone, by import order).
+from services import chat_live  # noqa: F401,E402
 
 
 class BriefTests(Harness):
