@@ -75,6 +75,11 @@ async def session_operation(session_id: str):
 # on the live feed for every chat, not only Forge's.
 LIVE_STEPS: contextvars.ContextVar[bool] = contextvars.ContextVar("chat_live_steps", default=False)
 
+# Set by services/chat_live.py for a turn nobody started by hand (a nested chat's turn, a report waking its parent,
+# services/chat_family.py): its approvals and questions wait in the owner's Bots Inbox instead of the chat window,
+# and a Claude brain built for it loads no claude.ai connectors (core/brain.py). This task's own context only.
+UNATTENDED_TURN: contextvars.ContextVar[bool] = contextvars.ContextVar("chat_unattended_turn", default=False)
+
 # Sessions whose turn could not begin although it raised nothing (no model chosen): session id -> why, in words
 # for the person. chat_live reads and clears it when the turn ends (Bots B3c, 2026-11-17).
 START_REFUSED: dict[str, str] = {}
@@ -154,7 +159,9 @@ async def _get_brain(session_id: str, endpoint: dict, is_admin: bool = False) ->
     brain = _brains.get(session_id)
     session = session_manager.get_session(session_id) or {}
     plan = (session.get('forge') or {}).get('mode') == 'plan'
-    if brain is not None and (principal_changed or brain.is_admin != is_admin or (getattr(brain, 'read_only', False) is True) != plan):
+    unattended = UNATTENDED_TURN.get()
+    if brain is not None and (principal_changed or brain.is_admin != is_admin or (getattr(brain, 'read_only', False) is True) != plan
+                              or bool(getattr(brain, 'unattended_turn', False)) != unattended):
         await close_session_brain(session_id)
         brain = None
     # 2026-10-14: a profile save can change a bot's inherited model while
@@ -190,6 +197,7 @@ async def _get_brain(session_id: str, endpoint: dict, is_admin: bool = False) ->
         await close_session_brain(session_id)
 
     brain = _build_brain(endpoint, session_id=session_id, is_admin=is_admin)
+    brain.unattended_turn = unattended  # fixed for the brain's life: an attended turn later builds a new one
     try:
         await brain.connect()
     except Exception:
@@ -1005,7 +1013,13 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
     The brain's turn is read as events (core/runs.py): text goes out, and
     every event is counted into `tally` (usage, tools, the result).
     """
-    queue = permissions.open_channel(f"chat:{session_id}")
+    unattended = UNATTENDED_TURN.get()
+    if unattended:
+        # Nobody watches this turn: its requests wait in the owner's Inbox (core/permissions.py background surfaces).
+        queue: asyncio.Queue = asyncio.Queue()
+        permissions.begin_background(f"chat:{session_id}")
+    else:
+        queue = permissions.open_channel(f"chat:{session_id}")
     replies = brain.events(full_text)
     next_chunk = asyncio.ensure_future(anext(replies))
     next_ask = asyncio.ensure_future(queue.get())
@@ -1084,7 +1098,10 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
             next_chunk.cancel()
         # When the turn ends, any unanswered request is denied. Browser
         # departures no longer close this channel while the turn is running.
-        permissions.close_channel(f"chat:{session_id}")
+        if unattended:
+            permissions.end_background(f"chat:{session_id}")
+        else:
+            permissions.close_channel(f"chat:{session_id}")
         await asyncio.gather(next_ask, next_chunk, next_computer, return_exceptions=True)
         await replies.aclose()
 

@@ -2308,6 +2308,7 @@ register_resource_tools()
 from core import bot_team_tools  # noqa: E402,F401
 from core import bot_content_studio_tools  # noqa: E402,F401
 from core import bot_maker_tools  # noqa: E402,F401  (create_bot, update_bot: a bot made from a chat)
+from core import chat_family_tools  # noqa: E402,F401  (start_chat, message_chat: nested chats)
 
 
 def _register_bots_tool_data() -> None:

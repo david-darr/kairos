@@ -7,7 +7,8 @@ per tab (`views/chat.js`, `views/settings.js`, `views/tool-store.js` and so on).
 ## Where things are (by name prefix)
 
 - `chat*`: the chat surface; `chatStream.js` mirrors live turns from the
-  server, `chatActivity.js` draws the activity chip.
+  server, `chatActivity.js` draws the activity chip. Nested chats: `chatFamilyTree.js` (nesting and folding in
+  every chat list), `chatSessionRail.js` (the Session Rail), `chatFamilyDelete.js`; styles in `../css/chat-family.css`.
 - `mobile*` and `phone*`: the phone layout. `redesign*`: the desktop redesign.
 - `iphonePairing.js`: "Pair the iPhone app" in Settings > Remote Access (the native app, not the phone layout).
 - `bots*` and `views/botsHome.js`, `views/botsShell.js`: the Bots mode (2026-10-28):

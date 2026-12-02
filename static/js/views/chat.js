@@ -1,6 +1,9 @@
 import { keepReadingPosition } from '../chatScrollAnchor.js';
 import { mountBackgroundTasks } from '../backgroundTasks.js';
 import { mountChatPaneToolbar } from '../chatPaneToolbar.js';
+import { mountSessionRail } from '../chatSessionRail.js';
+import { familyOrder, placeRow, foldButton, onFoldChange, familyCaption } from '../chatFamilyTree.js';
+import { deleteFamilyChoice } from '../chatFamilyDelete.js';
 import { showConversationMenu, closeConversationMenu } from '../redesignConversations.js';
 import { mountMobileVoiceRow } from '../mobileVoiceRow.js';
 import { creativeSelectionButton } from '../creativeConnections.js';
@@ -115,6 +118,9 @@ function messageCard(role, text, ts, status = 'complete', imageSources = [], fai
 
   const card = el("div", { class: `msg ${role}` }, [body, actions]);
   if (failure?.background_followup) card.insertBefore(el('div', { class: 'bg-followup-caption', text: 'After background work' }), body);
+  // A nested chat's brief or report (chatFamilyTree.js): says which chat sent it, not the person.
+  const family = role === 'user' && familyCaption(failure, id => openSessionById(id));
+  if (family) { card.classList.add('msg-family', family.classList.contains('is-report') ? 'msg-child-report' : 'msg-parent-brief'); card.insertBefore(family, body); }
   if (role === 'assistant') {
     const mark = el('span', { class: 'chat-author-mark', 'aria-hidden': 'true' });
     mark.innerHTML = KAIROS_MARK;
@@ -1331,6 +1337,10 @@ export async function render(container, tabId, options = {}) {
   const backgroundTasks = activeBackgroundTasks = mountBackgroundTasks({ host: bgHost, messages, getSessionId: () => activeSessionId, onOpenComputer: () => { syncComputer().then(showComputer); } });
   const disposePaneToolbar = mountChatPaneToolbar({ header: mobileHeader, host: container, getSessionId: () => activeSessionId,
     backgroundTasks, getComputer: () => computerInfo, openComputer: showComputer, menu: phoneToolsMenu });
+  // Nested chats (2026-12-02): this chat's parent and children in a rail beside it (chatSessionRail.js).
+  const sessionRail = mountSessionRail({ header: mobileHeader, host: container, main, getSessionId: () => activeSessionId,
+    open: id => openSession(id, sessionsList, messages) });
+  const offFold = onFoldChange(() => { if (sessionsList.isConnected) refreshSessions(sessionsList, messages, true); });
   const backgroundFollowup = event => { if (event.detail.sessionId === activeSessionId) { const msg = event.detail.message; messages.appendChild(messageCard('assistant', msg.content, msg.ts, 'complete', [], msg)); } };
   document.addEventListener('kairos:bg-followup', backgroundFollowup);
   const questionHost = el('div', { class: 'chat-question-host', hidden: true, 'aria-live': 'polite' });
@@ -1611,6 +1621,7 @@ export async function render(container, tabId, options = {}) {
     if (disposed) return;
     disposed = true;
     disposePaneToolbar();
+    sessionRail.dispose(); offFold();
     backgroundTasks.dispose(); if (activeBackgroundTasks === backgroundTasks) activeBackgroundTasks = null; document.removeEventListener('kairos:bg-followup', backgroundFollowup);
     disposeVoiceRow(); disposeMic(); disposeMobileChat(); disposeMobileComposer(); mobileModelSheet.dispose();
     document.removeEventListener('kairos:models-changed', onModelsChanged);
@@ -2904,7 +2915,9 @@ async function refreshSessions(sessionsList, messages, allowRecent = false) {
   if (sessions.length === 0) {
     sessionsList.appendChild(el("div", { class: "empty-state", text: activeProjectFilter === null ? "No chats yet" : "No chats in this project yet" }));
   }
-  for (const session of sessions) {
+  // A chat a chat started sits under it, foldable (chatFamilyTree.js).
+  for (const entry of familyOrder(sessions)) {
+    const session = entry.session;
     const item = el("button", {
       type: "button",
       class: "session-item" + (session.id === activeSessionId ? " active" : ""),
@@ -2930,7 +2943,8 @@ async function refreshSessions(sessionsList, messages, allowRecent = false) {
     item.appendChild(document.createTextNode(session.title));
     if (session.forge) item.appendChild(el('small', { class: 'forge-chat-tag', text: 'Forge' }));
     item.title = session.title;
-    sessionsList.appendChild(item);
+    if (entry.childCount) item.prepend(foldButton(entry, { inline: true }));
+    sessionsList.appendChild(placeRow(item, entry));
     if (session.id === activeSessionId) syncChatLayout(messages, session.title);
   }
   sessionsList.dispatchEvent(new Event('kairos:conversations'));
@@ -3049,13 +3063,16 @@ function showSessionMenu(x, y, session, item, sessionsList, messages) {
 // Shared by history rows and the phone actions capsule. Keep confirmation,
 // stream ownership, side-chat cleanup and mutation feedback in one path.
 export async function deleteSession(session) {
-  const ok = await confirmDialog({
+  // A chat that started other chats asks what happens to them first (chatFamilyDelete.js); null is Cancel.
+  const family = await deleteFamilyChoice(session);
+  if (family === null) return false;
+  const ok = family ? true : await confirmDialog({
     title: "Delete this chat?",
     message: `"${session.title}" and its full message history will be permanently deleted. This can't be undone.`,
     confirmLabel: "Delete chat",
   });
   if (!ok) return false;
-  await api(`/api/sessions/${session.id}`, { method: "DELETE" });
+  await api(`/api/sessions/${session.id}${family ? `?children=${family}` : ''}`, { method: "DELETE" });
   if (sideChatSessionId() === session.id) closeSideChat();
   if (activeSessionId === session.id) {
     activeSessionId = null; activeTimeline?.reset();

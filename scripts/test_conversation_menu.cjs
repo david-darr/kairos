@@ -6,8 +6,8 @@ const path = require('node:path');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 class Node {
   constructor(tag, attrs = {}, children = []) {
-    this.tag = tag; this.attrs = attrs; this.children = []; this.listeners = {}; this.dataset = {}; this.style = {};
-    this.text = attrs.text || ''; this.classList = { add() {}, contains: () => true };
+    this.tag = tag; this.attrs = attrs; this.children = []; this.listeners = {}; this.dataset = {}; this.style = { setProperty() {} };
+    this.text = attrs.text || ''; this.classList = { add() {}, toggle() {}, contains: () => true };
     for (const [key, value] of Object.entries(attrs)) {
       if (key.startsWith('on')) this.addEventListener(key.slice(2), value);
       if (key.startsWith('data-')) this.dataset[key.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = value;
@@ -49,6 +49,8 @@ const context = vm.createContext({
   startRename: (_row, session) => { renamed = session.id; }, deleteSession: async session => { deleted = session.id; return false; },
   setTimeout: fn => fn(),
 });
+// The chat lists' nesting (chatFamilyTree.js) is shared by both files below; loaded as it is.
+vm.runInContext(read('static/js/chatFamilyTree.js').replace(/^import .*;\r?\n/gm, '').replace(/export /g, ''), context);
 const source = read('static/js/redesignConversations.js').replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
 vm.runInContext(source, context);
 const chat = read('static/js/views/chat.js');

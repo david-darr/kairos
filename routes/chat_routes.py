@@ -261,6 +261,8 @@ async def start_live_chat(body: ChatRequest, request: Request, user: str = Depen
                                                  request_id=body.request_id, approval_id=body.approval_id, origin=origin)
     if controlled is not None:
         return controlled
+    from services import chat_family
+    chat_family.person_wrote(body.session_id)   # its family of nested chats may start turns on its own again
     try:
         chat_service.validate_image_attachments(body.session_id, body.attachment_ids)
         context = await asyncio.to_thread(chat_references.resolve, body.session_id, body.references, is_admin, user)

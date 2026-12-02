@@ -1,0 +1,408 @@
+"""Nested chats (David, 2026-12-02: "a chat session can create another chat session that will be then sorted as a
+nested chat session").
+
+A chat starts a child with the start_chat tool (core/chat_family_tools.py): a real chat of its own, with its own
+brief, model (the parent's by default) and title, that runs one turn on its own and can be opened, read and answered
+like any other. When a turn its parent started ends, the child's final answer comes back to the parent as a short
+report: a message in the parent ("Report from ...") that starts a parent turn, so the parent can act on it or send its
+child a follow-up (message_chat, to its own children only). Families go three levels deep at most.
+
+Rules that hold here, never as a model argument:
+- Owner and account. A child is made in the parent's account (the session store is per account) with the parent's
+  owner; message_chat finds only a chat of this account whose parent is the calling chat and whose owner is the same.
+- Same gates. A child copies the parent's model choice, permission mode, workspace, project and connectors, and the
+  parent's taint (a brief written in a turn that read outside content marks the child as carrying it). Turns nobody
+  started by hand (a child's turn, a report waking its parent) are unattended: their approvals and questions wait in
+  the owner's Bots Inbox (core/permissions.py background surfaces), Claude loads no claude.ai connectors there
+  (core/brain.py), and the kill switch holds them whole and stops them (core/safety_controls.py).
+- Bounds. MAX_DEPTH levels, MAX_CHILDREN children per chat, and MAX_AUTO_TURNS child turns per family since the
+  person last wrote in it, so two chats cannot keep each other busy. A report is never refused: it is what lets the
+  person see what happened.
+- Distinct from helpers (core/helpers.py): helpers are short read-only jobs you cannot open; these are chats.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Optional
+
+from core import session_manager_store as store
+from core.session_manager import session_manager
+
+logger = logging.getLogger(__name__)
+
+MAX_DEPTH = 3            # a top-level chat is level 1; its grandchildren are level 3
+MAX_CHILDREN = 8         # chats one chat may start
+MAX_AUTO_TURNS = 12      # child turns one family may start between two messages from the person
+REPORT_CHARS = 4000      # what the parent's model reads of a child's answer (the child keeps all of it)
+LINE_CHARS = 200         # the report line the rail and the card show
+TITLE_CHARS = 80
+BRIEF_CHARS = 20000
+
+# Child turns started per family (root id) since the person last wrote in it. In memory: a restart ends every turn.
+_auto_turns: dict[str, int] = {}
+# Reports on their way to a parent that is busy, by parent id (each delivered by its own waiting task).
+_delivering: dict[str, asyncio.Task] = {}
+
+
+class Refused(Exception):
+    """Said to the model as the tool's answer, and to the person as a route's 4xx."""
+
+
+# -- the family ----------------------------------------------------------------------------------------------------
+
+def depth(session: dict) -> int:
+    """1 for a top-level chat, 2 for its child, 3 for a grandchild. A missing parent ends the walk."""
+    level, seen, current = 1, set(), session
+    while current and current.get("parent_id") and current["parent_id"] not in seen and level <= MAX_DEPTH + 1:
+        seen.add(current["parent_id"])
+        current = store.get_session_header(current["parent_id"])
+        current = current[0] if current else None
+        if current is None:
+            break
+        level += 1
+    return level
+
+
+def root_of(session: dict) -> str:
+    return session.get("root_id") or session["id"]
+
+
+def _owner(session: dict) -> Optional[str]:
+    return session.get("owner_user")
+
+
+def _user_for(owner: Optional[str]) -> str:
+    from core.auth import SINGLE_USER
+    return owner or SINGLE_USER
+
+
+def person_wrote(session_id: str) -> None:
+    """The person sent a message in this chat: its family may start MAX_AUTO_TURNS child turns again."""
+    header = store.get_session_header(session_id)
+    if header:
+        _auto_turns.pop(root_of({**header[0], "id": session_id}), None)
+
+
+def _spend_auto_turn(root: str) -> None:
+    used = _auto_turns.get(root, 0)
+    if used >= MAX_AUTO_TURNS:
+        raise Refused(f"Not started: this family of chats has started {MAX_AUTO_TURNS} turns on its own since the "
+                      "person last wrote. Tell the person what is done and wait for them before starting more.")
+    _auto_turns[root] = used + 1
+
+
+def _halted(owner: Optional[str]) -> Optional[str]:
+    from core import safety_controls
+    return safety_controls.halted(owner)
+
+
+def _resolve_model(parent: dict, name) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    """(endpoint id, model version, effort) for the child: the parent's own unless a connection is named."""
+    if name is None or (isinstance(name, str) and not name.strip()):
+        return parent.get("model_endpoint_id"), parent.get("model_override"), parent.get("model_effort")
+    if not isinstance(name, str):
+        raise Refused("Not started: model is the name of one of the person's model connections.")
+    from core import model_endpoints
+    endpoints = model_endpoints.list_endpoints()
+    wanted = name.strip()
+    found = [e for e in endpoints if e.get("id") == wanted] or \
+        [e for e in endpoints if str(e.get("name") or "").strip().casefold() == wanted.casefold()]
+    if len(found) != 1:
+        listed = ", ".join(str(e.get("name")) for e in endpoints) or "none yet"
+        raise Refused(f"Not started: {'more than one' if found else 'no'} model connection called {wanted!r}. "
+                      f"The person's model connections: {listed}.")
+    same = found[0]["id"] == parent.get("model_endpoint_id")
+    return found[0]["id"], parent.get("model_override") if same else None, parent.get("model_effort") if same else None
+
+
+# -- starting a child and following up -------------------------------------------------------------------------------
+
+def start_child(parent_id: str, brief: str, *, title: str = "", model=None, is_admin: bool = False,
+                tainted: bool = False) -> dict:
+    """Make a child chat of `parent_id` and start its first turn with `brief`. Returns {id, title}."""
+    parent = session_manager.get_session(parent_id)
+    if parent is None:
+        raise Refused("Not started: this chat no longer exists.")
+    if parent.get("agent_id") or parent.get("forge"):
+        raise Refused("Not started: only a plain chat can start other chats (not a bot's conversation or Forge).")
+    brief = str(brief or "").strip()
+    if not brief:
+        raise Refused("Not started: give the new chat a brief, the whole job in your own words.")
+    if len(brief) > BRIEF_CHARS:
+        raise Refused(f"Not started: keep the brief under {BRIEF_CHARS:,} characters.")
+    level = depth(parent)
+    if level >= MAX_DEPTH:
+        raise Refused(f"Not started: chats nest {MAX_DEPTH} levels deep at most, and this chat is already at level "
+                      f"{level}. Do the work here, or report back so the chat above can start it.")
+    if len(store.children_of(parent_id)) >= MAX_CHILDREN:
+        raise Refused(f"Not started: this chat already started {MAX_CHILDREN} chats. Follow up with one of them "
+                      "using message_chat instead.")
+    held = _halted(_owner(parent))
+    if held:
+        raise Refused(f"Not started: {held}")
+    endpoint_id, override, effort = _resolve_model(parent, model)
+    root = root_of(parent)
+    _spend_auto_turn(root)
+    name = " ".join(str(title or "").split())[:TITLE_CHARS] or " ".join(brief.split())[:60]
+    child = session_manager.create_session(name, owner_user=_owner(parent))
+    child.update({
+        "model_endpoint_id": endpoint_id, "model_override": override, "model_effort": effort,
+        "permission_mode": parent.get("permission_mode") or "base",
+        "workspace_dir": parent.get("workspace_dir"), "project_id": parent.get("project_id"),
+        "enabled_integration_ids": parent.get("enabled_integration_ids"),
+        "parent_id": parent_id, "root_id": root,
+    })
+    marked = parent.get("untrusted_context") or ("outside content in the chat that started it" if tainted else None)
+    if marked:
+        child["untrusted_context"] = marked
+    store.save_session(child)
+    try:
+        _start_turn(child["id"], brief, is_admin=is_admin, report_to=parent_id,
+                    extra={"from_parent": {"id": parent_id, "title": parent.get("title") or "Chat"}})
+    except Exception:
+        _auto_turns[root] = max(0, _auto_turns.get(root, 1) - 1)
+        raise
+    logger.info("chat %s started child chat %s (level %d)", parent_id, child["id"], level + 1)
+    return {"id": child["id"], "title": name}
+
+
+def message_child(parent_id: str, child_id: str, text: str, *, is_admin: bool = False, tainted: bool = False) -> dict:
+    """Send a follow-up to one of this chat's own children and start its turn."""
+    parent = session_manager.get_session(parent_id)
+    child = session_manager.get_session(str(child_id or "").strip()) if child_id else None
+    if parent is None or child is None or child.get("parent_id") != parent_id or _owner(child) != _owner(parent):
+        raise Refused("Not sent: that is not a chat this chat started. message_chat reaches only your own children.")
+    text = str(text or "").strip()
+    if not text:
+        raise Refused("Not sent: the message is empty.")
+    if len(text) > BRIEF_CHARS:
+        raise Refused(f"Not sent: keep the message under {BRIEF_CHARS:,} characters.")
+    from services import chat_service
+    if chat_service.is_busy(child["id"]):
+        raise Refused(f"Not sent: \"{child.get('title')}\" is still working. Its report arrives here when it ends.")
+    held = _halted(_owner(child))
+    if held:
+        raise Refused(f"Not sent: {held}")
+    _spend_auto_turn(root_of(parent))
+    if tainted and not child.get("untrusted_context"):
+        session_manager.set_untrusted_context(child["id"], "outside content in the chat that started it")
+    _start_turn(child["id"], text, is_admin=is_admin, report_to=parent_id,
+                extra={"from_parent": {"id": parent_id, "title": parent.get("title") or "Chat"}})
+    return {"id": child["id"], "title": child.get("title") or "Chat"}
+
+
+def _start_turn(session_id: str, text: str, *, is_admin: bool, report_to: Optional[str], extra: dict,
+                reference_context: str = "") -> dict:
+    """A turn nobody started by hand: the message is saved first, then chat_live runs it unattended."""
+    from services import chat_live, chat_service
+    session = session_manager.get_session(session_id) or {}
+    chat_service.claim_session(session_id)
+    try:
+        index = session_manager.append_message(session_id, "user", text, extra=extra)
+        return chat_live.start(session_id, text, [], is_admin, reference_context, [], user=_user_for(_owner(session)),
+                               claimed=True, accepted_index=index, unattended=True, report_to=report_to)
+    except Exception:
+        chat_service.release_session(session_id)
+        raise
+
+
+# -- reports ---------------------------------------------------------------------------------------------------------
+
+def _line(text: str) -> str:
+    for line in str(text or "").splitlines():
+        line = line.strip().lstrip("#>*- ").strip()
+        if line:
+            return line[:LINE_CHARS]
+    return ""
+
+
+def _last_reply(session: dict) -> dict:
+    for message in reversed(session.get("messages") or []):
+        if message.get("role") == "assistant":
+            return message
+    return {}
+
+
+def turn_ended(session_id: str, run: dict) -> None:
+    """chat_live calls this when a turn it ran for a parent ends: the report goes to the parent."""
+    parent_id = run.get("_report_to")
+    if not parent_id:
+        return
+    try:
+        child = session_manager.get_session(session_id)
+        if child is None:
+            return
+        reply = _last_reply(child)
+        status = {"done": "done", "failed": "failed", "stopped": "stopped"}.get(run.get("status"), "failed")
+        if status == "done" and reply.get("status") == "failed":
+            status = "failed"
+        text = reply.get("content") or run.get("error") or ""
+        report = {"id": session_id, "title": child.get("title") or "Chat", "status": status,
+                  "line": _line(text) or {"failed": "It could not finish.", "stopped": "It was stopped."}.get(status, ""),
+                  "text": str(text)[:REPORT_CHARS], "clipped": len(str(text)) > REPORT_CHARS, "at": time.time()}
+        loop = asyncio.get_running_loop()
+        task = loop.create_task(_deliver(parent_id, report))
+        _delivering[f"{parent_id}:{session_id}:{report['at']}"] = task
+        task.add_done_callback(lambda done: [_delivering.pop(k, None) for k, v in list(_delivering.items()) if v is done])
+    except Exception:
+        logger.exception("could not report chat %s to its parent", session_id)
+
+
+async def _deliver(parent_id: str, report: dict, poll: float = 0.25, wait: float = 6 * 3600) -> None:
+    """Wait until the parent is free, then save the report there and start the parent's turn on it (or only save it
+    when the kill switch is on or the person stopped the child)."""
+    from services import chat_service
+    deadline = time.monotonic() + wait
+    while chat_service.is_busy(parent_id):
+        if time.monotonic() > deadline:
+            logger.warning("chat %s stayed busy; the report of %s was not delivered", parent_id, report["id"])
+            return
+        await asyncio.sleep(poll)
+    parent = session_manager.get_session(parent_id)
+    if parent is None:
+        return
+    content = f"Report from \"{report['title']}\": {report['status']}"
+    extra = {"child_report": {key: report[key] for key in ("id", "title", "status", "line", "at")}}
+    wake = report["status"] != "stopped" and not _halted(_owner(parent))
+    if not wake:
+        chat_service.claim_session(parent_id)   # free a moment ago, and nothing awaited since: never contested
+        try:
+            session_manager.append_message(parent_id, "user", content, extra=extra)
+        finally:
+            chat_service.release_session(parent_id)
+        _notify(parent_id)
+        return
+    from core.untrusted import wrap_untrusted
+    note = ("\n\n[Not from the person: a chat you started finished a turn. Its answer is below. Tell the person what "
+            "matters, or follow up with it using message_chat (chat id " + report["id"] + ").]\n"
+            + wrap_untrusted(f"the answer of your child chat \"{report['title']}\"",
+                             report["text"] + ("\n[clipped: the whole answer is in that chat]" if report["clipped"] else "")))
+    try:
+        _start_turn(parent_id, content, is_admin=bool(parent.get("execution_admin")),
+                    report_to=parent.get("parent_id") or None, extra=extra, reference_context=note)
+    except Exception:
+        logger.exception("could not start chat %s on its child's report", parent_id)
+
+
+def _notify(session_id: str) -> None:
+    """A report saved without a turn: open windows read the chat again (the same packet a background reply uses)."""
+    try:
+        from services import chat_live
+        message = (session_manager.get_session(session_id) or {}).get("messages", [])[-1]
+        chat_live.broadcast_followup(session_id, message)
+    except Exception:
+        pass
+
+
+# -- the Session Rail ----------------------------------------------------------------------------------------------
+
+def _status(session_id: str, owner: Optional[str], header: dict) -> tuple[str, str]:
+    """(status, last line) of one chat: working, waiting (on the person), done, failed, stopped or idle."""
+    from core import permissions
+    from services import chat_live
+    run = chat_live._runs.get(session_id)
+    if run and run.get("status") == "processing":
+        owners = {_user_for(owner)} | ({_legacy()} if owner is None else set())
+        waiting = bool(run.get("permission")) or any(request.get("surface") == f"chat:{session_id}"
+                                                     for who in owners for request in permissions.background_requests(who))
+        return ("waiting" if waiting else "working"), _line(run.get("text") or "")
+    session = session_manager.get_session(session_id) or {}
+    reply = _last_reply(session)
+    if run and run.get("status") in ("done", "failed", "stopped"):
+        return run["status"], _line(reply.get("content") or run.get("error") or "")
+    if not reply:
+        return "idle", ""
+    status = {"failed": "failed", "interrupted": "stopped"}.get(reply.get("status") or "", "done")
+    return status, _line(reply.get("content") or "")
+
+
+def _legacy() -> str:
+    try:
+        from services.bot_attention import legacy_owner
+        return legacy_owner() or ""
+    except Exception:
+        return ""
+
+
+def family(session_id: str) -> dict:
+    """This chat's family for the rail: its parent, itself and every chat below it, each with its live status and
+    last line. Only chats with the same owner are listed."""
+    session = session_manager.get_session(session_id)
+    if session is None:
+        raise KeyError(session_id)
+    owner = _owner(session)
+    rows = [row for row in store.family_rows(root_of(session)) if row.get("owner_user") == owner]
+    by_parent: dict[Optional[str], list[dict]] = {}
+    for row in rows:
+        by_parent.setdefault(row.get("parent_id"), []).append(row)
+
+    def node(row: dict, level: int) -> dict:
+        status, line = _status(row["id"], owner, row)
+        return {"id": row["id"], "title": row.get("title") or "Chat", "parent_id": row.get("parent_id"),
+                "level": level, "status": status, "line": line, "updated_at": row.get("updated_at"),
+                "children": [node(child, level + 1) for child in by_parent.get(row["id"], [])]}
+
+    level = depth(session)
+    parent = None
+    parent_row = next((row for row in rows if row["id"] == session.get("parent_id")), None)
+    if parent_row:
+        status, line = _status(parent_row["id"], owner, parent_row)
+        parent = {"id": parent_row["id"], "title": parent_row.get("title") or "Chat", "level": level - 1,
+                  "status": status, "line": line, "updated_at": parent_row.get("updated_at"), "children": []}
+    me = next((row for row in rows if row["id"] == session_id), {"id": session_id, "title": session.get("title")})
+    return {"id": session_id, "root_id": root_of(session), "level": level, "max_depth": MAX_DEPTH,
+            "parent": parent, "self": node(me, level)}
+
+
+def has_family(session: dict) -> bool:
+    return bool(session.get("parent_id")) or bool(store.children_of(session["id"]))
+
+
+# -- stopping and deleting -----------------------------------------------------------------------------------------
+
+def descendants(session_id: str) -> list[str]:
+    """Every chat below this one, children before their own children."""
+    found, queue = [], [session_id]
+    while queue and len(found) < MAX_CHILDREN ** MAX_DEPTH:
+        children = store.children_of(queue.pop(0))
+        found.extend(children)
+        queue.extend(children)
+    return found
+
+
+def can_delete(session: dict, user: str) -> bool:
+    """Only the owner deletes a chat that has children (the single local user owns chats that name nobody)."""
+    from core.auth import SINGLE_USER, auth_manager
+    owner = _owner(session)
+    return owner == user or (owner is None and (user == SINGLE_USER or auth_manager.is_admin(user)))
+
+
+async def remove_children(session_id: str, choice: str) -> int:
+    """Before a chat is deleted: keep its children as top-level chats ("keep"), or delete every chat below it
+    ("delete"). Returns how many chats were moved or deleted."""
+    from services import chat_live, chat_service
+    children = store.children_of(session_id)
+    if choice == "keep":
+        for child in children:
+            store.set_family(child, None, None)
+            for below in descendants(child):
+                header = store.get_session_header(below)
+                if header:
+                    store.set_family(below, header[0].get("parent_id"), child)
+        return len(children)
+    if choice != "delete":
+        raise Refused("Choose keep or delete for the chats this chat started.")
+    below = descendants(session_id)
+    for chat in reversed(below):   # the deepest first; a running turn ends before its chat goes
+        turn = chat_live.current_turn(chat)
+        if turn and turn["status"] == "processing" and chat_live.stop(chat, turn["turn_id"], reason="person"):
+            await chat_live.wait_settled(chat, turn["turn_id"], timeout=15)
+        from core import computer, notch_folders
+        await computer.stop(f"chat:{chat}")
+        await chat_service.close_session_brain(chat)
+        session_manager.delete_session(chat)
+        notch_folders.forget_session(chat)
+    return len(below)
+

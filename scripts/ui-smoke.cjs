@@ -72,6 +72,9 @@ function liveFinish(id, status = 'done') { liveChange(id, { status, stopping: fa
 // The header's controls in plain words (text-controls-checks.cjs): its stand-in server answers only while demoState.textControls is set.
 const textControls = require('./text-controls-checks.cjs');
 const textControlsBackend = textControls.backend({ state: demoState, liveRuns, liveBroadcast, liveChange, liveChunk, liveFinish });
+// Nested chats and the Session Rail (chat-family-checks.cjs): its stand-in family answers only while demoState.chatFamily is set.
+const chatFamily = require('./chat-family-checks.cjs');
+const chatFamilyBackend = chatFamily.backend({ state: demoState, fixture, liveRuns, liveBroadcast, now });
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   // The site (docs/) may read GitHub's public release data; nothing else leaves.
@@ -90,6 +93,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET') reads.push({ path: url.pathname, query: Object.fromEntries(url.searchParams) });
     if (designChecks.serve(url, req, res)) return;  // The Design canvas (design-canvas-checks.cjs).
     if (makesApps.serve(url, req, res)) return;  // A chat's makes and an app's sandboxed frame (makes-app-checks.cjs).
+    if (chatFamilyBackend.serve(url, req, res)) return;  // Nested chats (chat-family-checks.cjs), only while it runs.
     // A chat's background tasks (static/js/backgroundTasks.js): none in the demo.
     if (/^\/api\/chat\/background\/[^/]+$/.test(url.pathname)) {
       res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ items: [], notes: [] })); return;
@@ -780,6 +784,13 @@ app.whenReady().then(async () => {
       console.log('PASS: text controls (raising only by the confirm button, Undo, the model by text, an approval answered by typing yes naming its card, focus kept in the composer, the card hidden in another chat and back, a draft answering only the card it began under (begun before the card, card A replaced by B, a failed send then B, a queued message brought back with Edit, a key pressed as the window came back), typing over a held draft, a header command after its turn ended shown as applied, the Full access offer ending and never offered from history, phone sheet answered by typing; Night and Parchment).');
       console.log('Screenshots: ' + output); return;
     }
+    if (process.argv.includes('--chat-family-only')) {  // Nested chats and the Session Rail (chat-family-checks.cjs).
+      await chatFamily({ js, win, waitFor, delay, navigate, writes, family: chatFamilyBackend, root });
+      assert.deepEqual(errors, [], 'No nested chats renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['nested chats'], errors }, null, 2));
+      console.log('Screenshots: ' + output);
+      return;
+    }
     if (process.argv.includes('--chat-popups-only')) {  // Every popup, menu and side panel in a chat (chat-popups-checks.cjs).
       const problems = await require('./chat-popups-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
       if (process.env.POPUPS_SOFT === '1') console.log('Renderer errors: ' + JSON.stringify(errors));
@@ -834,6 +845,8 @@ app.whenReady().then(async () => {
     // The full run also opens every chat popup (chat-popups-checks.cjs); each --x-only run keeps to its own area.
     if (!process.argv.some(arg => /^--.+-only$/.test(arg))) {
       await require('./chat-popups-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
+      // Nested chats and the Session Rail (the same run as --chat-family-only); it puts the window and look back.
+      await chatFamily({ js, win, waitFor, delay, navigate, writes, family: chatFamilyBackend, root });
     }
     if (process.argv.includes('--desktop-layout-only')) {  // Desktop Notes, Vault home and Tasks layouts alone.
       await require('./desktop-layout-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState });
