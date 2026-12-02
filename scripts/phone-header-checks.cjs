@@ -18,8 +18,8 @@ async function main() {
   const harness = new Module(path.join(__dirname, 'phone-header-fixtures.cjs'), module);
   harness.filename = path.join(__dirname, 'phone-header-fixtures.cjs');
   harness.paths = Module._nodeModulePaths(__dirname);
-  harness._compile(source + '\nmodule.exports = { server, errors };', harness.filename);
-  const { server, errors } = harness.exports;
+  harness._compile(source + '\nmodule.exports = { server, errors, makesApps };', harness.filename);
+  const { server, errors, makesApps } = harness.exports;
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const base = 'http://127.0.0.1:' + server.address().port;
   const chromePath = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -95,6 +95,9 @@ async function main() {
     socket?.close();
     chrome?.kill(); // Only the child process owned by this test, by PID.
     server.closeAllConnections(); server.close();
+    // The fixture server starts makes_frame_server.py the first time a page asks for a chat's makes. ui-smoke's Electron
+    // exit ends it; this plain Node process waited on it forever (2026-12-02: the run passed, then timed out at 7 min).
+    makesApps.stopBackend();
   }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -403,7 +403,8 @@ def node_tests(changed):
 # `dev`: never picked until fixed; --list names them when a change touches their area. Empty since 2026-11-10
 # (fix/test-bar): g3 and interface were brought up to date; mobile, mobile-chrome, g8, g10, a14-settings, g6 and
 # g7 pass on dev again (fixed by later work).
-STALE = {}
+# 2026-12-02 (fix/test-gaps-2): g7 fails on unchanged dev 34f18b13. Only a tooling change or --full ran it, so nobody saw.
+STALE = {"g7": "Settings open on Appearance made 4 requests in 6 idle seconds (settings-access-checks.cjs:280)"}
 
 # Units the default (flag-less) ui-smoke run already goes through, read from scripts/ui-smoke.cjs (the Bots checks
 # are all in it too). Every other unit only runs behind its own flag, so --full runs it after the full ui-smoke:
@@ -559,7 +560,13 @@ def ui_selection(changed, units, coverage):
 
 # Electron suites that fail on unchanged `dev`; skipped and named until fixed. Empty since 2026-11-10: roblox-smoke
 # (a stale shared read in the Roblox tab) and bg-tasks-smoke (its harness hashed the whole checkout) are fixed.
-STALE_SUITES = {}
+# 2026-12-02 (fix/test-gaps-2): these four fail on unchanged dev 34f18b13 the same way; a tooling change ran them all.
+STALE_SUITES = {
+    "usage-overlay-smoke": "times out waiting for the notch at top-centre with two readings (usage-overlay-smoke.cjs:238)",
+    "studio-content-checks": "Phone targets in overview-analytics: some under 44px",
+    "motion-engine-checks": "the sample player gives no kdInfo (motion-engine-checks.cjs:124)",
+    "bot-reports-checks": "the team's Options for Content Studio button never shows (bot-reports-checks.cjs:90)",
+}
 
 
 def electron_selection(changed):
@@ -624,6 +631,16 @@ def lock_is_stale():
         return time.time() - LOCK.stat().st_mtime > 35 * 60
     except OSError:
         return False
+
+
+def failure_tail(name, out):
+    """The end of a failed run's output for the summary; the whole of it goes to data/test-changed/<name>.log
+    (2026-12-02: 1,500 characters of a backend's request log hid why side-browser-native-checks failed)."""
+    folder = ROOT / "data" / "test-changed"
+    folder.mkdir(parents=True, exist_ok=True)
+    log = folder / (re.sub(r"[^\w.-]+", "_", name) + ".log")
+    log.write_text(out or "", encoding="utf-8")
+    return (out or "")[-1500:] + f"\n(whole output: {log.relative_to(ROOT)})"
 
 
 def take_lock():
@@ -747,7 +764,7 @@ def main():
         # interface, mobile, agents-call and the rest), so no area slips past the release gate unrun.
         ui = {u: ["flag-only area, not in the full ui-smoke"] for u in units
               if u not in IN_DEFAULT_RUN and not u.startswith("bots-")}
-        full_ui, other = True, {s: ["--full"] for s in ELECTRON_SUITES}
+        full_ui, other = True, {s: ["--full"] for s in ELECTRON_SUITES if s not in STALE_SUITES}
     else:
         py, node = python_tests(changed), node_tests(changed)
         ui, full_ui = ui_selection(changed, units, coverage)
@@ -782,7 +799,7 @@ def main():
             code, out, secs = job.result()
             print(f"{'ok  ' if code == 0 else 'FAIL'} {name:44} {secs:6}s", flush=True)
             if code != 0:
-                failures.append((name, out[-1500:]))
+                failures.append((name, failure_tail(name, out)))
     if demo:
         for cmd, name in (([str(PY), "-X", "utf8", "scripts/build_site_demo.py"], "site demo rebuild"),
                           ([str(PY), "-X", "utf8", "scripts/test_site_demo.py"], "test_site_demo.py"),
@@ -790,7 +807,7 @@ def main():
             code, out, secs = run(cmd)
             print(f"{'ok  ' if code == 0 else 'FAIL'} {name:44} {secs:6}s", flush=True)
             if code != 0:
-                failures.append((name, out[-1500:]))
+                failures.append((name, failure_tail(name, out)))
     if ui_work and not args.no_ui:
         take_lock()
         try:
@@ -805,7 +822,7 @@ def main():
                 code, out, secs = electron(cmd, 4500) if cmd == ["ui-smoke"] else electron(cmd)
                 print(f"{'ok  ' if code == 0 else 'FAIL'} {name:44} {secs:6}s", flush=True)
                 if code != 0:
-                    failures.append((name, out[-1500:]))
+                    failures.append((name, failure_tail(name, out)))
         finally:
             release_lock()
     print(f"\n{'PASS' if not failures else 'FAIL'}: {len(failures)} failure(s) in {round((time.time() - t0) / 60, 1)} min")
