@@ -301,6 +301,7 @@ class CodexBrain:
         # that keeps a silent-but-working Codex turn from being killed.
         self._rollout_file: str | None = None
         self._rollout_thread: str | None = None
+        self._thread_snapshot = None  # (thread id, its last turn.completed usage): _snapshot_fallback()
         self._rollout_start = None
         self._stop_confirmed = True
         self._cancelled = False
@@ -707,7 +708,9 @@ class CodexBrain:
         if not self.thread_id:
             return None
         if self._rollout_thread != self.thread_id:
-            self._rollout_file = None
+            # A file found for another thread is not this one's; a file set before any thread was seen is kept.
+            if self._rollout_thread is not None:
+                self._rollout_file = None
             self._rollout_thread = self.thread_id
         if self._rollout_file is None:
             home = cli_env.codex_dir(self.cli_account)
@@ -768,6 +771,7 @@ class CodexBrain:
         has_text = False
         completed = False
         failure = None
+        snapshot = None
         open_tools: set[str] = set()
         while True:
             line = await self._next_line(proc)
@@ -802,6 +806,7 @@ class CodexBrain:
                     yield runs.tool_finished(item_id, *_codex_tool_outcome(item))
             elif etype == "turn.completed":
                 completed = True
+                snapshot = event.get("usage")
             elif etype in ("error", "turn.failed"):
                 failure = event.get("message") or (event.get("error") or {}).get("message") or "Codex could not complete this turn"
                 logger.error("codex (chat %s) reported %s: %s", self.session_id, etype, failure)
@@ -851,10 +856,32 @@ class CodexBrain:
                                + (_reported_suffix(failure, stderr_tail)
                                   or " Check the selected model and CLI connection."))
         await asyncio.to_thread(self._read_turn_usage, is_fresh_thread)
+        self._snapshot_fallback(snapshot, is_fresh_thread)
         usage = runs.usage_event(self.last_turn_usage)
         if usage:
             yield usage
         yield runs.result(usage is not None, thread_id=self.thread_id)
+
+    def _snapshot_fallback(self, snapshot, fresh):
+        """turn.completed's usage is the thread's running total, not this turn's. Without the rollout's per-turn
+        records it still gives the turn: whole on a thread this process started, else the difference from this
+        thread's previous snapshot when every counter grew. Never a context reading (a sum, not one request)."""
+        previous, self._thread_snapshot = self._thread_snapshot, None
+        keys = ("input_tokens", "cached_input_tokens", "output_tokens")
+        if not isinstance(snapshot, dict) or not all(type(snapshot.get(k, 0)) is int for k in keys):
+            return
+        self._thread_snapshot = (self.thread_id, snapshot)
+        if self.last_turn_usage is not None:
+            return
+        if fresh:
+            turn = snapshot
+        elif previous and previous[0] == self.thread_id and all(
+                snapshot.get(k, 0) >= previous[1].get(k, 0) for k in keys):
+            turn = {k: snapshot.get(k, 0) - previous[1].get(k, 0) for k in keys if k in snapshot}
+        else:
+            return
+        self.last_turn_usage = runs.normalize_usage(
+            {**turn, "total_tokens": turn.get("input_tokens", 0) + turn.get("output_tokens", 0)})
 
     def _read_turn_usage(self, fresh):
         from pathlib import Path
