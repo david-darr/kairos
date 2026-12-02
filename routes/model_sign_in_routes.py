@@ -3,11 +3,12 @@
 import asyncio
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from core import accounts, cli_env, cli_sign_ins
-from core.middleware import require_user
+from core import phone_devices
+from core.middleware import phone_device, require_user
 from services import model_setup
 
 router = APIRouter(prefix="/api/model-sign-ins", tags=["model-sign-ins"], dependencies=[Depends(require_user)])
@@ -55,7 +56,11 @@ async def list_sign_ins() -> dict:
 
 
 @router.post("")
-async def add(body: AddRequest) -> dict:
+async def add(body: AddRequest, request: Request) -> dict:
+    # Like sign in, sign out and remove (phone_devices.DESKTOP_ONLY): a new Claude or ChatGPT login folder on this
+    # computer is made from Kairos on the desktop, never from a paired phone (review N3). Listing stays open.
+    if phone_device(request) is not None:
+        raise HTTPException(403, phone_devices.DESKTOP_ONLY_MESSAGE)
     try:
         row = await asyncio.to_thread(cli_sign_ins.add, body.kind, body.name)
     except ValueError as error:

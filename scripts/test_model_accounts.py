@@ -541,6 +541,79 @@ class ModelAccounts(unittest.TestCase):
             self.assertEqual([m["id"] for m in model_catalog.list_models("codex_cli")], ["first-model"],
                              "one sign-in's live list is never another's")
 
+    def test_switching_codex_sign_in_starts_a_new_thread(self):
+        """N1: a Codex thread is never resumed under another sign-in. Each sign-in is its own connection, and a chat
+        moved to another connection forgets its thread, so the next turn starts a new one in the new folder."""
+        from core.session_manager import session_manager
+        from services import chat_service
+        with accounts.as_account(self.bea):
+            work, personal = cli_sign_ins.add("codex", "Work"), cli_sign_ins.add("codex", "Personal")
+            work_ep, personal_ep = (model_endpoints.get_endpoint(r["endpoint_ids"][0]) for r in (work, personal))
+            session = session_manager.create_session("Codex chat", owner_user="bea")
+            self.addCleanup(lambda: session_manager.delete_session(session["id"]) if hasattr(session_manager, "delete_session") else None)
+            session_manager.set_model_endpoint(session["id"], work_ep["id"])
+            session_manager.set_codex_thread_id(session["id"], "thread-made-under-work")
+            brain = chat_service._build_brain(work_ep, session_id=session["id"])
+            self.assertEqual(brain.thread_id, "thread-made-under-work", "the same sign-in resumes its own thread")
+            self.assertEqual(brain.cli_account.sign_in, work["id"])
+            session_manager.set_model_endpoint(session["id"], work_ep["id"])
+            self.assertEqual(session_manager.get_session(session["id"])["codex_thread_id"], "thread-made-under-work",
+                             "choosing the same sign-in again keeps it")
+            session_manager.set_model_endpoint(session["id"], personal_ep["id"])
+            self.assertIsNone(session_manager.get_session(session["id"])["codex_thread_id"])
+            brain = chat_service._build_brain(personal_ep, session_id=session["id"])
+            self.assertIsNone(brain.thread_id, "a new thread under Personal")
+            self.assertEqual(Path(cli_env.codex_dir(brain.cli_account)), Path(cli_sign_ins.folder_of("codex", personal["id"])))
+
+    def test_remove_signs_the_sign_in_out_first(self):
+        """N4: Remove runs the CLI's own logout in that sign-in's folder (a fake CLI here), then deletes the folder."""
+        work, personal = self._two_claude(self.bea)
+        marker = Path(_DATA.name, "logout-marker.txt")
+        marker.unlink(missing_ok=True)
+        fake = Path(_DATA.name, "fake_claude_logout_marker.py")
+        fake.write_text(textwrap.dedent("""
+            import os, pathlib
+            home = pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"])
+            pathlib.Path(os.environ["KAIROS_TEST_LOGOUT_MARKER"]).write_text(str(home))
+            (home / ".credentials.json").unlink(missing_ok=True)
+        """), encoding="utf-8")
+        with accounts.as_account(self.bea):
+            folders = {r["id"]: Path(cli_sign_ins.folder_of("claude", r["id"])) for r in (work, personal)}
+            for folder in folders.values():
+                (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {
+                    "accessToken": "t", "refreshToken": "r", "expiresAt": _now_ms() + 3_600_000}}), encoding="utf-8")
+            with patch.object(cli_sign_ins, "_logout_command", return_value=[sys.executable, str(fake)]), \
+                 patch.dict(os.environ, {"KAIROS_TEST_LOGOUT_MARKER": str(marker)}), patch("platform.system", return_value="Linux"):
+                result = cli_sign_ins.remove("claude", work["id"])
+                self.assertTrue(result["signed_out"])
+                self.assertEqual(Path(marker.read_text()), folders[work["id"]], "logged out in that folder only")
+                self.assertFalse(folders[work["id"]].exists(), "then its folder is gone")
+                self.assertTrue(cli_sign_ins.details("claude", personal["id"])["signed_in"], "the other stays signed in")
+                marker.unlink()
+                # not signed in: nothing to log out of, nothing run
+                (folders[personal["id"]] / ".credentials.json").unlink()
+                self.assertIsNone(cli_sign_ins.remove("claude", personal["id"])["signed_out"])
+                self.assertFalse(marker.exists())
+            # no CLI on this computer: the Remove still goes through
+            third = cli_sign_ins.add("claude", "Third")
+            (Path(cli_sign_ins.folder_of("claude", third["id"])) / ".credentials.json").write_text(json.dumps(
+                {"claudeAiOauth": {"refreshToken": "r"}}), encoding="utf-8")
+            with patch.object(cli_sign_ins, "_logout_command", return_value=[]):
+                self.assertTrue(cli_sign_ins.remove("claude", third["id"])["ok"])
+
+    def test_a_paired_phone_cannot_add_a_sign_in(self):
+        """N3: adding is desktop-only like sign in, sign out and remove; listing still works from a phone."""
+        from routes import model_sign_in_routes
+        client = self._client()
+        self._as(client, "bea")
+        with patch.object(model_sign_in_routes, "phone_device", return_value={"id": "d_" + "0" * 24, "account": self.bea}):
+            refused = client.post("/api/model-sign-ins", json={"kind": "claude", "name": "Work"})
+            self.assertEqual(refused.status_code, 403)
+            self.assertEqual(client.get("/api/model-sign-ins").status_code, 200)
+        with accounts.as_account(self.bea):
+            self.assertEqual([r["id"] for r in cli_sign_ins.list_sign_ins("claude")], [cli_sign_ins.FIRST], "nothing was added")
+        self.assertEqual(client.post("/api/model-sign-ins", json={"kind": "claude", "name": "Work"}).status_code, 200)
+
     # -- the routes ---------------------------------------------------------------------------------------
 
     def _client(self):

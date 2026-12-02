@@ -242,6 +242,14 @@ def remove(kind: str, sign_in: str) -> dict:
     if folder.parent != own:
         raise PermissionError("That folder is not this profile's own.")
     with _store, lock_for(str(folder)):
+        # Sign out first with the CLI's own logout (review N4), so the login is ended at the provider where the CLI
+        # does that, not only forgotten here. Best effort: a missing CLI or a failed logout never blocks the Remove.
+        signed_out = None
+        if details(kind, sign_in)["signed_in"] and _logout_command(kind):
+            try:
+                signed_out = _logout(kind, who(kind, sign_in)).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                signed_out = False
         removed = model_endpoints.delete_sign_in_endpoints(sign_in)
         data = _load()
         data["sign_ins"] = [s for s in data.get("sign_ins", []) if not (s.get("kind") == kind and s["id"] == sign_in)]
@@ -250,7 +258,7 @@ def remove(kind: str, sign_in: str) -> dict:
         _save(data)
         if folder.is_dir():
             shutil.rmtree(folder, ignore_errors=True)
-    return {"ok": True, "removed_connections": removed, "folder_left": folder.is_dir()}
+    return {"ok": True, "removed_connections": removed, "folder_left": folder.is_dir(), "signed_out": signed_out}
 
 
 # -- What each sign-in shows in Settings: read from the CLI's own files, never a token returned ------------
@@ -338,9 +346,14 @@ def sign_out(kind: str, sign_in: str) -> dict:
     folder = folder_of(kind, sign_in)
     with lock_for(folder):
         try:
-            result = subprocess.run(command, env=cli_env.env_for(target), stdin=subprocess.DEVNULL,
-                                    capture_output=True, timeout=30, shell=False,
-                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            result = _logout(kind, target)
         except (OSError, subprocess.SubprocessError) as error:
             raise ValueError("Signing out did not finish. Try again.") from error
     return {"ok": result.returncode == 0, **details(kind, sign_in)}
+
+
+def _logout(kind: str, target) -> subprocess.CompletedProcess:
+    """The CLI's own logout, run in one sign-in's folder only. The caller holds that folder's lock."""
+    return subprocess.run(_logout_command(kind), env=cli_env.env_for(target), stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=30, shell=False,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
