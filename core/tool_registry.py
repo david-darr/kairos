@@ -327,6 +327,16 @@ async def call(name: str, args: dict, ctx: ToolContext, surface: str) -> str | T
         if held:
             _audit(spec, args, ctx, f"Not run: {held}")
             return f"Not run: {held}"
+        if name not in ("send_email", "draft_email") and isinstance(args, dict):
+            # Calendar invitations, Drive shares and any other outside tool that names people: the blocked list holds
+            # there too (review note N5). send_email and draft_email check it themselves, with their own wording.
+            found = safety_controls.recipients_in(args) + (
+                safety_controls.recipients_in(args["event"]) if isinstance(args.get("event"), dict) else [])
+            try:
+                safety_controls.check_recipients(found, user=ctx.owner_user, what="send")
+            except safety_controls.Blocked as problem:
+                _audit(spec, args, ctx, f"Not run: {problem}")
+                return f"Not run: {problem}"
     from core import permissions
     gate = await permissions.gate_bot_call(ctx, name, args)
     if gate.behavior != "allow":

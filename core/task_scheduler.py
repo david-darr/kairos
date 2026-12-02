@@ -97,7 +97,11 @@ def _task_brain(task: dict, *, session_id: Optional[str] = None):
     if endpoint is None:
         where = f"{agent['name']}'s page" if agent else "Tasks"
         raise ValueError(f"the model this runs on has been removed; pick another on {where}")
-    return _build_brain(endpoint, session_id=session_id, is_admin=False, agent_id=agent["id"] if agent else None)
+    brain = _build_brain(endpoint, session_id=session_id, is_admin=False, agent_id=agent["id"] if agent else None)
+    if not agent and isinstance(brain, Brain):
+        # A plain task on an explicit Claude connection honours its named connectors too (review S5).
+        brain.allowed_connectors = list(task.get("allowed_connectors") or [])
+    return brain
 
 
 def task_endpoint_id(task: dict) -> Optional[str]:

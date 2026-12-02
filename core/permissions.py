@@ -423,12 +423,15 @@ def _unattended(surface: str) -> bool:
 
 
 def _halt_refusal(surface: str, tool: str) -> str | None:
-    """The kill switch (core/safety_controls.py): a run nobody watches is held whole; anywhere else, outside actions."""
+    """The kill switch (core/safety_controls.py): a run nobody watches, or any bot's work (its chats included, review
+    S1), is held whole; anywhere else, outside actions. The switch is read first: when it is off nothing else is."""
     from core import safety_controls, tool_registry
-    unattended = _unattended(surface)
+    reason = safety_controls.halted()
+    if not reason:
+        return None
+    unattended = _unattended(surface) or bool(_surface_bot(surface))
     if not (unattended or tool_registry.outside_tool(tool) or safety_controls.held_tool(tool, unattended=False)):
         return None
-    reason = safety_controls.halted()
     if reason:
         try:
             data = _load()
@@ -723,8 +726,9 @@ async def decide(*, surface: str, tool: str, arguments: dict, title: str = "", d
     ended = "answered"
     try:
         decision = await asyncio.wait_for(asyncio.shield(request.answer), timeout=timeout)
-        if background is not None and decision.behavior == "allow":
-            again = _halt_refusal(surface, tool)   # the kill switch may have gone on while it waited
+        if decision.behavior == "allow":
+            # The kill switch may have gone on while it waited, on any surface (review S2, 2026-12-02).
+            again = _halt_refusal(surface, tool)
             if again:
                 return Decision("deny", again)
         if outcome is not None and decision.behavior == "allow":

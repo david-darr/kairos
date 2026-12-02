@@ -20,17 +20,19 @@ import os
 import re
 import threading
 import time
+import unicodedata
 from typing import Iterable, Optional
 
-from core.atomic_io import read_json, write_json_atomic
+from core.atomic_io import write_json_atomic
 
 ACCOUNT_FILE = "safety_controls.json"
 GLOBAL_FILE = "safety_global.json"
 MAX_ENTRIES = 500
 _lock = threading.RLock()
-_ADDRESS = re.compile(r"[^\s@<>,;\"']+@[^\s@<>,;\"']+\.[^\s@<>,;\"']+")
-_DOMAIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
+# Any dotted host name, as loose as the send path's own address check (a one-letter top level passes there too).
+_HOST = re.compile(r"(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
+UNREADABLE = "unreadable"
 HALT_MESSAGE = ("The kill switch is on, so Kairos is holding this. Turn it off in Settings > Safety (or on Home) "
                 "to let bots, tasks and sends go again.")
 
@@ -51,11 +53,35 @@ def _global_path() -> str:
     return os.path.join(DATA_DIR, GLOBAL_FILE)
 
 
+_cache: dict[str, tuple] = {}   # path -> (mtime_ns, size, data): read once per change, not on every tool call (N6)
+
+
 def _read(path: str) -> dict:
-    data = read_json(path, {})
-    data = data if isinstance(data, dict) else {}
+    """The store, or an empty one when absent. A file that is there but cannot be read fails CLOSED (review N1): the
+    switch reads as on, so a broken safety file never quietly lets everything go. Saving the switch rewrites it."""
+    import copy
+    import json
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return {"blocked": [], "halt": None}
+    key = (stat.st_mtime_ns, stat.st_size)
+    cached = _cache.get(path)
+    if cached and cached[0] == key:
+        return copy.deepcopy(cached[1])
+    try:
+        with open(path, encoding="utf-8-sig") as handle:
+            data = json.load(handle)
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+    except (OSError, ValueError) as problem:
+        import logging
+        logging.getLogger(__name__).error("safety settings %s could not be read (%s); holding work until fixed", path,
+                                          problem)
+        return {"blocked": [], "halt": {"on": True, "at": time.time(), "by": "", "unreadable": True}}
     data.setdefault("blocked", [])
     data.setdefault("halt", None)
+    _cache[path] = (key, copy.deepcopy(data))
     return data
 
 
@@ -81,21 +107,69 @@ def _account_for(user: Optional[str]) -> Optional[str]:
 
 # -- the blocked-recipient list ------------------------------------------------------------------------------
 
+_GMAIL_DOMAINS = frozenset({"gmail.com", "googlemail.com"})
+
+
+def _hidden(value: str) -> bool:
+    """A control or invisible formatting character (zero-width space, bidi marks): never part of a real address."""
+    return any(unicodedata.category(ch) in ("Cc", "Cf") for ch in value)
+
+
+def canonical_domain(raw: str) -> str:
+    """One spelling for a domain: NFKC, lowercase, no trailing dot, IDNA (UTS 46) so fullwidth or Unicode letters fold
+    to what the mail system actually reaches. Raises ValueError for something that is not a domain."""
+    value = unicodedata.normalize("NFKC", raw or "").strip().lower().rstrip(".")
+    if not value or _hidden(value):
+        raise ValueError("not a domain")
+    try:
+        import idna
+        value = idna.encode(value, uts46=True).decode("ascii")
+    except Exception:
+        try:
+            value = value.encode("idna").decode("ascii")
+        except Exception:
+            raise ValueError("not a domain") from None
+    value = value.lower().rstrip(".")
+    if not _HOST.fullmatch(value) or len(value) > 253:
+        raise ValueError("not a domain")
+    return value
+
+
+def canonical_address(raw: str) -> str:
+    """One spelling for an address, for matching: the domain as canonical_domain, the local part NFKC and lowercase
+    with any +tag removed (and, at Gmail, the dots, which Gmail ignores). Raises ValueError when it is not an address
+    or carries hidden characters."""
+    value = unicodedata.normalize("NFKC", raw or "").strip()
+    if _hidden(value) or "@" not in value:
+        raise ValueError("not an address")
+    local, _, domain = value.rpartition("@")
+    local = local.strip().lower()
+    domain = canonical_domain(domain)
+    if not local or any(ch.isspace() or ch in "@<>,;\"'" for ch in local):
+        raise ValueError("not an address")
+    local = local.split("+", 1)[0] or local
+    if domain in _GMAIL_DOMAINS:
+        local = local.replace(".", "") or local
+    return f"{local}@{domain}"
+
+
 def normalize_entry(raw) -> str:
-    """One list entry: an exact address, or a whole domain written "@example.com" or "example.com"."""
+    """One list entry: an exact address, or a whole domain written "@example.com" or "example.com". Stored in the
+    canonical spelling, so every equivalent spelling of a recipient matches it (review M1, 2026-12-02)."""
     if not isinstance(raw, str):
         raise ValueError("Each entry is an address or a domain.")
-    value = raw.strip().lower().strip(",;")
+    shown = raw.strip()[:80]
+    value = unicodedata.normalize("NFKC", raw).strip().strip(",;")
     if value.startswith("*@"):
         value = value[1:]
-    if "@" in value and not value.startswith("@"):
-        if not _ADDRESS.fullmatch(value) or len(value) > 254:
-            raise ValueError(f"'{raw.strip()[:80]}' is not an email address or a domain.")
-        return value
-    domain = value.removeprefix("@").removeprefix("*.")
-    if not _DOMAIN.fullmatch(domain) or len(domain) > 253:
-        raise ValueError(f"'{raw.strip()[:80]}' is not an email address or a domain.")
-    return "@" + domain
+    try:
+        if "@" in value and not value.startswith("@"):
+            if len(value) > 254:
+                raise ValueError
+            return canonical_address(value)
+        return "@" + canonical_domain(value.removeprefix("@").removeprefix("*."))
+    except ValueError:
+        raise ValueError(f"'{shown}' is not an email address or a domain.") from None
 
 
 def normalize_list(entries) -> list[str]:
@@ -129,27 +203,69 @@ def set_blocked(entries, *, scope: str = "account", by: str = "") -> list[str]:
 
 
 def _matches(entry: str, address: str) -> bool:
+    """`address` is canonical. An old entry saved before canonical spellings is canonicalized here too."""
     if entry.startswith("@"):
+        try:
+            entry = "@" + canonical_domain(entry[1:])
+        except ValueError:
+            return False
         domain = address.rsplit("@", 1)[-1]
         return domain == entry[1:] or domain.endswith("." + entry[1:])
-    return address == entry
+    try:
+        return address == canonical_address(entry)
+    except ValueError:
+        return False
 
 
 def blocked_entry(address: str, user: Optional[str] = None) -> Optional[str]:
-    """The list entry that blocks this address, or None."""
-    address = (address or "").strip().lower()
-    if "@" not in address:
+    """The list entry that blocks this address, or None. An address that cannot be read as one (hidden characters,
+    no domain) is reported as blocked by "unreadable": the list cannot vouch for it."""
+    if "@" not in (address or ""):
         return None
+    try:
+        canonical = canonical_address(address)
+    except ValueError:
+        return UNREADABLE
     for entry in list(_account(_account_for(user))["blocked"]) + list(_global()["blocked"]):
-        if _matches(entry, address):
+        if _matches(entry, canonical):
             return entry
     return None
+
+
+# Fields of a tool or connector call that name people it will reach (review S4).
+RECIPIENT_FIELDS = ("to", "cc", "bcc", "recipient", "recipients", "attendees", "emails", "email", "invitees",
+                     "email_address", "emailAddress", "share_with", "user_email")
+
+
+def recipients_in(args: dict) -> list[str]:
+    """Email addresses a tool or connector call names in its recipient fields: strings (comma-separated), lists, or objects
+    with an "email" field, one level deep."""
+    found: list[str] = []
+
+    def take(value):
+        if isinstance(value, str):
+            found.extend(part.strip() for part in re.split(r"[,;]", value) if "@" in part)
+        elif isinstance(value, dict):
+            for key in ("email", "emailAddress", "address"):
+                take(value.get(key))
+        elif isinstance(value, list):
+            for item in value[:200]:
+                take(item)
+    for key in RECIPIENT_FIELDS:
+        if key in args:
+            take(args[key])
+    return found
 
 
 def check_recipients(addresses: Iterable[str], *, user: Optional[str] = None, what: str = "send") -> None:
     """Raise Blocked when any recipient is on the account's or the org-wide list; the refusal is audited."""
     for address in addresses or []:
         entry = blocked_entry(address, user)
+        if entry == UNREADABLE:
+            _audit({"decision": "blocked_recipient", "tool": what, "content": repr(address)[:120], "entry": entry,
+                    "by": user or ""})
+            raise Blocked(f"{address!r} has hidden characters or is not a plain address, so nothing was {_past(what)}. "
+                          "Write the address plainly.")
         if entry:
             kind = "the domain " + entry[1:] if entry.startswith("@") else entry
             _audit({"decision": "blocked_recipient", "tool": what, "content": address.lower(), "entry": entry,
@@ -175,6 +291,9 @@ def halted(user: Optional[str] = None) -> Optional[str]:
         state = halt_state(user)
     except Exception:
         return None
+    if (state["all"] or {}).get("unreadable") or (state["account"] or {}).get("unreadable"):
+        return ("Kairos could not read its safety settings, so it is holding this to be safe. Turn the kill switch "
+                "off in Settings > Safety to write them again.")
     if (state["all"] or {}).get("on"):
         return "An admin turned on the kill switch for every account. " + HALT_MESSAGE
     if (state["account"] or {}).get("on"):
@@ -211,12 +330,43 @@ def _stop_held_work(scope: str, by: str) -> dict:
         for task_id in list(task_scheduler._running):
             if scope == "all" or task_service.get_task(task_id) is not None:
                 stopped += bool(task_scheduler.stop_run(task_id))
+        stopped += _stop_bot_work(scope)
         denied = permissions.cancel_pending(lambda meta: scope == "all" or (bool(by) and meta.get("owner") == by),
                                             "The kill switch was turned on, so this did not run.")
     except Exception:
         import logging
         logging.getLogger(__name__).exception("the kill switch could not stop every run")
     return {"stopped": stopped, "denied": denied}
+
+
+def _stop_bot_work(scope: str) -> int:
+    """Bots' work that is not a scheduled run (review S1): admitted background runs (hand-offs, room turns, routine
+    continuations) and bot conversation turns going right now, of this account or of every account."""
+    from core import accounts
+    from services.agent_service import agent_service
+    stopped = 0
+    for account_id in (accounts.all_accounts() if scope == "all" else [None]):
+        try:
+            if account_id is None:
+                stopped += agent_service.stop_background_runs()
+            else:
+                with accounts.as_account(account_id):
+                    stopped += agent_service.stop_background_runs()
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("could not stop a bot's background runs")
+    try:
+        from core.session_manager import session_manager
+        from services import chat_live
+        for session_id, run in list(chat_live._runs.items()):
+            if run.get("status") != "processing" or not run.get("_agent_id"):
+                continue
+            if scope == "all" or session_manager.get_session(session_id) is not None:
+                stopped += bool(chat_live.stop(session_id, reason="person"))   # pauses its queue too
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("could not stop a bot's conversation turn")
+    return stopped
 
 
 # What the kill switch holds besides Kairos's own outside tools (the registry checks their effect itself).

@@ -1235,3 +1235,5 @@
 /* A task's Claude connectors (tasks.js, Chris item 41): a plain field that wraps under its label on a phone. */
 .task-connectors { flex: 1 1 160px; min-width: 0; max-width: 320px; }
 @media (max-width: 768px) { .task-connectors { min-height: 44px; max-width: none; } }
+
+.task-connectors-row[hidden] { display: none !important; }

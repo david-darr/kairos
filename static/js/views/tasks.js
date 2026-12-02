@@ -364,8 +364,13 @@ async function refresh(list) {
           toast(list.length ? `${task.name} may use ${list.join(", ")}` : `${task.name} uses no Claude connectors`, "success");
         } catch (problem) { toast(problem.message, "error"); connectors.value = names; }
       });
-      runsHost.append(el("label", { class: "meta task-connectors-row", style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;" }, [
-        el("span", { text: "Claude connectors it may use (comma-separated, e.g. Gmail). Sends and forwards stay off:" }), connectors]));
+      // Only a task that runs on Claude (Claude Code) has connectors; on another model the field would promise nothing.
+      const onClaude = (id) => !id || models.find((m) => m.id === id)?.kind === "claude_cli";
+      const connectorsRow = el("label", { class: "meta task-connectors-row", style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;" }, [
+        el("span", { text: "Claude connectors it may use (comma-separated, e.g. Gmail). It reads freely; anything that sends, shares or changes waits for your OK in the Inbox:" }), connectors]);
+      connectorsRow.hidden = !onClaude(task.endpoint_id);
+      modelSelect.addEventListener("change", () => { connectorsRow.hidden = !onClaude(modelSelect.value); });
+      runsHost.append(connectorsRow);
     }
 
     const card = el("div", { class: "glass bracket card has-row-actions", "data-task": task.id, "data-enabled": String(Boolean(task.enabled)), "data-mobile-row": "" }, [
