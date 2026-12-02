@@ -343,7 +343,78 @@
     }
     return undefined;
   }
+  // Settings > Models and connections: the profile's Claude and ChatGPT sign-ins (core/cli_sign_ins.py). Nothing
+  // signs in for real; `state.modelAccounts` starts with a second Claude sign-in, Work, and its connection.
+  function signIns() {
+    if (!state.signIns) {
+      state.signIns = [
+        { id: "first", kind: "claude", name: "Personal", first: true, endpoint_ids: ["m1"], signed_in: true, email: "alex@example.com", plan: "Max", organization: null },
+        { id: "first", kind: "codex", name: "First sign-in", first: true, endpoint_ids: ["m2"], signed_in: true, email: "alex@example.com", plan: "Plus", organization: null },
+      ];
+      state.signInDefaults = { claude: "first", codex: "first" };
+      if (state.modelAccounts) addSignIn("claude", "Work", { signed_in: true, email: "alex@work.example", plan: "Team", organization: "Example Co" });
+    }
+    const rows = state.signIns.map((row) => ({ ...row, default: state.signInDefaults[row.kind] === row.id }));
+    return ["claude", "codex"].flatMap((kind) => rows.filter((r) => r.kind === kind).sort((a, b) => b.default - a.default));
+  }
+  function addSignIn(kind, name, extra = {}) {
+    const id = (state.signInNext = (state.signInNext || 0) + 1).toString(16).padStart(10, "a");
+    const endpoint = { id: "m-" + id, name: `${kind === "claude" ? "Claude Code" : "ChatGPT with Codex"} (${name})`, model: "", kind: kind + "_cli",
+      mark: kind === "claude" ? "claude" : "openai", cli_sign_in: id };
+    state.setupConnections = (state.setupConnections || []).concat(endpoint);
+    const row = { id, kind, name, first: false, endpoint_ids: [endpoint.id], signed_in: false, email: null, plan: null, organization: null, ...extra };
+    state.signIns.push(row);
+    return row;
+  }
+  function signInNames() {
+    const names = {};
+    for (const row of signIns()) if (signIns().filter((r) => r.kind === row.kind).length > 1) for (const id of row.endpoint_ids) names[id] = row.name;
+    return names;
+  }
+  function signInMutate(route, method, body) {
+    signIns();
+    if (route === "/api/model-sign-ins" && method === "POST") {
+      const name = String(body.name || "").trim();
+      if (!name || state.signIns.some((r) => r.kind === body.kind && r.name.toLowerCase() === name.toLowerCase())) return { _status: 400, detail: "Another sign-in already has that name." };
+      return addSignIn(body.kind, name);
+    }
+    const match = route.match(/^\/api\/model-sign-ins\/(claude|codex)\/([^/]+)(?:\/([a-z-]+))?$/);
+    const row = match && state.signIns.find((r) => r.kind === match[1] && r.id === match[2]);
+    if (!row) return undefined;
+    const action = match[3];
+    if (!action && method === "PATCH") {
+      if (body.name) {
+        row.name = body.name;  // its connection takes the new name, as core/cli_sign_ins.py rename does
+        for (const c of state.setupConnections || []) if (row.endpoint_ids.includes(c.id)) c.name = `${row.kind === "claude" ? "Claude Code" : "ChatGPT with Codex"} (${row.name})`;
+      }
+      if (body.default) state.signInDefaults[row.kind] = row.id;
+      return signIns().find((r) => r.kind === row.kind && r.id === row.id);
+    }
+    if (action === "sign-in") { row.pending = true; return { ok: true, message: "Finish signing in in the window that opened." }; }
+    if (action === "sign-out") { Object.assign(row, { signed_in: false, email: null, plan: null, organization: null }); return { ok: true, signed_in: false }; }
+    if (action === "remove" && !row.first) {
+      state.signIns = state.signIns.filter((r) => r !== row);
+      state.setupConnections = (state.setupConnections || []).filter((c) => !row.endpoint_ids.includes(c.id));
+      if (state.signInDefaults[row.kind] === row.id) state.signInDefaults[row.kind] = "first";
+      return { ok: true, removed_connections: row.endpoint_ids, folder_left: false };
+    }
+    return undefined;
+  }
+  function signInRead(route) {
+    if (route === "/api/model-sign-ins") return { sign_ins: signIns() };
+    const match = route.match(/^\/api\/model-sign-ins\/(claude|codex)\/([^/]+)\/(usage|wait)$/);
+    const row = match && (signIns(), state.signIns.find((r) => r.kind === match[1] && r.id === match[2]));
+    if (!row) return undefined;
+    if (match[3] === "wait") {
+      if (row.pending) Object.assign(row, { pending: false, signed_in: true, email: `alex+${row.name.toLowerCase().replace(/\W+/g, "")}@example.com`, plan: row.kind === "claude" ? "Pro" : "Plus" });
+      return { signed_in: row.signed_in };
+    }
+    const used = row.first ? [34, 61] : [12, 18];
+    return { provider: row.kind, status: "ok", note: "", stale: false, updated_at: Date.now() / 1000,
+      windows: [{ name: "5-hour", used_percent: used[0], resets_at: null }, { name: "Weekly", used_percent: used[1], resets_at: null }] };
+  }
   function mutate(route, method, body = {}, query = {}) {
+    if (route.startsWith("/api/model-sign-ins")) { const answer = signInMutate(route, method, body); if (answer !== undefined) return answer; }
     if (route.startsWith("/api/safety/")) { const answer = safetyMutate(route, method, body); if (answer !== undefined) return answer; }
     if (route.startsWith("/api/reach-me")) { const answer = reachMeMutate(route, method, body); if (answer !== undefined) return answer; }
     if (route.startsWith("/api/vault/") || route.startsWith("/api/file-checkpoints/vault-")) { const answer = vaultMutate(route, method, body); if (answer !== undefined) return answer; }
@@ -1141,7 +1212,7 @@
     }
     const setup = state.modelSetup ||= { claude: { available: true, source: 'bundled', signed_in: true },
       codex: { installed: false, version: null, path: null, signed_in: false }, node: { npm: true } };
-    const allModels = () => [...list(models), ...(state.setupConnections || [])];
+    const allModels = () => (signIns(), [...list(models), ...(state.setupConnections || [])]);  // sign-ins first: one may add its connection
     if (route === '/api/model-setup/status') return { ...setup,
       connections: Object.fromEntries(['claude_cli', 'codex_cli', 'api', 'local'].map(kind => [kind, allModels().filter(m => m.kind === kind)])) };
     if (route === '/api/model-setup/codex/install/setup-install') {
@@ -1545,7 +1616,8 @@
         deliver_to_channel: task?.deliver_to_channel || null, uses_model: true, default_daily_time: "07:00" };
     });
     if (route === "/api/models") return allModels();
-    if (route === "/api/models/choices") return allModels().map((m) => ({ ...m, supports_images: m.kind !== "local" }));
+    if (route === "/api/models/choices") { const names = signInNames(); return allModels().map((m) => ({ ...m, supports_images: m.kind !== "local", sign_in: names[m.id] || null })); }
+    if (route.startsWith("/api/model-sign-ins")) { const answer = signInRead(route); if (answer !== undefined) return answer; }
     if (route === "/api/speech/status") return { engine_available: true, active_model: null, models: [
       { name: "tiny.en", label: "Tiny", size_mb: 75, description: "Fastest, roughest.", downloaded: false },
       { name: "base.en", label: "Base", size_mb: 142, description: "A good balance for dictation.", downloaded: true },

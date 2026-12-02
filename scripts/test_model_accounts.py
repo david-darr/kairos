@@ -1,0 +1,465 @@
+"""Several Claude and ChatGPT (Codex) sign-ins per Kairos profile (feat/model-accounts, 2026-12-02).
+
+Covers core/cli_sign_ins.py, the SignInHome side of core/cli_env.py and routes/model_sign_in_routes.py: two
+sign-ins each with its own folder and connection, the folder every turn and every reader uses, usage read
+per sign-in, signing out with a fake CLI, removing, and the multi-account rules (a sign-in is one profile's).
+Runs on a throwaway data folder; never touches a real ~/.claude or ~/.codex, never runs a real CLI.
+
+    .venv\\Scripts\\python.exe -B -X utf8 scripts\\test_model_accounts.py
+"""
+import asyncio
+import base64
+import json
+import os
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from scripts.tab_test_support import TemporaryDirectory  # noqa: E402
+
+_DATA = TemporaryDirectory(prefix="kairos-model-accounts-", dir=tempfile.gettempdir())
+os.environ["JARVIS_DATA_DIR"] = _DATA.name
+
+from fastapi import FastAPI  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from core import account_migration, accounts, cli_env, cli_sign_ins, middleware, model_endpoints, quota_usage  # noqa: E402
+from core.auth import SESSION_COOKIE_NAME, auth_manager  # noqa: E402
+
+# The machine default (the first admin's first sign-in) points at empty folders here, never a real ~/.claude or ~/.codex.
+FAKE_HOME = {"CLAUDE_CONFIG_DIR": os.path.join(_DATA.name, "machine-claude"), "CODEX_HOME": os.path.join(_DATA.name, "machine-codex")}
+
+
+def _now_ms():
+    return int(time.time() * 1000)
+
+
+def _id_token(claims):
+    body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return f"e30.{body}.sig"
+
+
+class ModelAccounts(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        account_migration.run(_DATA.name)
+
+    def setUp(self):
+        auth_manager._users = {"users": {}}
+        auth_manager._sessions = {}
+        auth_manager.create_user("david-darr", "password-one-1", is_admin=True)
+        auth_manager.create_user("bea", "password-two-2")
+        auth_manager.create_user("cal", "password-three-3")
+        self.first, self.bea, self.cal = (auth_manager.account_id(n) for n in ("david-darr", "bea", "cal"))
+        quota_usage._cache.clear()
+        quota_usage._retry_after.clear()
+
+        def clean():
+            for account in (self.first, self.bea, self.cal):
+                folder = Path(accounts.ACCOUNTS_DIR, account)
+                (folder / "model_endpoints.json").unlink(missing_ok=True)
+                (folder / cli_sign_ins.FILE).unlink(missing_ok=True)
+            Path(model_endpoints.shares_file()).unlink(missing_ok=True)
+        clean()
+        self.addCleanup(clean)
+        env = patch.dict(os.environ, FAKE_HOME)
+        env.start()
+        self.addCleanup(env.stop)
+        # No test ever opens a real sign-in window; the one that checks the window's folder replaces this.
+        from services import model_setup
+
+        real_popen = model_setup.subprocess.Popen
+
+        def no_window(args, *rest, **kwargs):
+            if list(args)[:1] == [sys.executable]:  # this suite's own fake CLI
+                return real_popen(args, *rest, **kwargs)
+            raise AssertionError("a test tried to run a real CLI")
+        window = patch.object(model_setup.subprocess, "Popen", no_window)
+        window.start()
+        self.addCleanup(window.stop)
+
+    def _two_claude(self, account):
+        with accounts.as_account(account):
+            model_endpoints.create_endpoint("Claude Code", kind="claude_cli")
+            work = cli_sign_ins.add("claude", "Work")
+            personal = cli_sign_ins.add("claude", "Personal")
+        return work, personal
+
+    def _endpoint(self, account, row):
+        with accounts.as_account(account):
+            return model_endpoints.get_endpoint(row["endpoint_ids"][0])
+
+    # -- the store ------------------------------------------------------------------------------------
+
+    def test_two_sign_ins_get_their_own_folders_and_connections_and_the_first_is_untouched(self):
+        work, personal = self._two_claude(self.first)
+        with accounts.as_account(self.first):
+            self.assertEqual(cli_env.homes(), {}, "the first admin's first sign-in is still the machine default")
+            rows = cli_sign_ins.list_sign_ins("claude")
+            self.assertEqual([r["name"] for r in rows], ["First sign-in", "Work", "Personal"])
+            self.assertEqual([r["default"] for r in rows], [True, False, False])
+            cli_root = Path(accounts.account_dir(), "cli")
+            for row in (work, personal):
+                folder = cli_root / f"claude-{row['id']}"
+                self.assertTrue(folder.is_dir())
+                self.assertEqual(len(row["endpoint_ids"]), 1)
+                endpoint = model_endpoints.get_endpoint(row["endpoint_ids"][0])
+                self.assertEqual(endpoint["cli_sign_in"], row["id"])
+                self.assertEqual(endpoint["kind"], "claude_cli")
+                self.assertEqual(Path(cli_sign_ins.folder_of("claude", row["id"])), folder)
+            self.assertEqual(model_endpoints.get_endpoint(work["endpoint_ids"][0])["name"], "Claude Code (Work)")
+            self.assertEqual(len(rows[0]["endpoint_ids"]), 1, "the existing connection is the first sign-in's")
+            names = cli_sign_ins.names_by_endpoint()
+            self.assertEqual(names[work["endpoint_ids"][0]], "Work")
+            self.assertEqual(names[rows[0]["endpoint_ids"][0]], "First sign-in")
+            with self.assertRaises(ValueError):
+                cli_sign_ins.add("claude", "work")  # same name, any case
+            with self.assertRaises(ValueError):
+                cli_sign_ins.add("claude", "x" * 41)
+            with self.assertRaises(ValueError):
+                cli_sign_ins.add("gemini", "Work")
+
+    def test_a_codex_sign_in_keeps_its_login_in_its_folder(self):
+        with accounts.as_account(self.bea):
+            row = cli_sign_ins.add("codex", "Work")
+            folder = Path(cli_sign_ins.folder_of("codex", row["id"]))
+            self.assertEqual(folder.name, f"codex-{row['id']}")
+            self.assertIn('cli_auth_credentials_store = "file"', (folder / "config.toml").read_text(encoding="utf-8"))
+            who = cli_sign_ins.who("codex", row["id"])
+            homes = cli_env.homes(who)
+            self.assertEqual(Path(homes["CODEX_HOME"]), folder)
+            self.assertEqual(Path(homes["CLAUDE_CONFIG_DIR"]), Path(cli_env.homes()["CLAUDE_CONFIG_DIR"]),
+                             "only Codex moves; Claude stays the profile's own")
+
+    def test_adds_at_the_same_time_keep_both(self):
+        import threading
+        errors = []
+
+        def add(name):
+            try:
+                with accounts.as_account(self.bea):
+                    cli_sign_ins.add("claude", name)
+            except Exception as error:  # noqa: BLE001
+                errors.append(error)
+        threads = [threading.Thread(target=add, args=(f"N{i}",)) for i in range(6)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        self.assertEqual(errors, [])
+        with accounts.as_account(self.bea):
+            self.assertEqual(len(cli_sign_ins.list_sign_ins("claude")), 7)
+            self.assertEqual(len([e for e in model_endpoints.list_endpoints() if e.get("cli_sign_in")]), 6)
+
+    def test_rename_default_and_menu_names(self):
+        work, _ = self._two_claude(self.bea)
+        with accounts.as_account(self.bea):
+            cli_sign_ins.rename("claude", work["id"], "Office")
+            self.assertEqual(model_endpoints.get_endpoint(work["endpoint_ids"][0])["name"], "Claude Code (Office)")
+            cli_sign_ins.rename("claude", cli_sign_ins.FIRST, "Home")
+            with self.assertRaises(ValueError):
+                cli_sign_ins.rename("claude", work["id"], "home")
+            cli_sign_ins.set_default("claude", work["id"])
+            rows = cli_sign_ins.list_sign_ins("claude")
+            self.assertEqual((rows[0]["name"], rows[0]["default"]), ("Office", True), "the default is listed first")
+            self.assertEqual(sum(r["default"] for r in rows), 1, "one default per profile")
+            with self.assertRaises(KeyError):
+                cli_sign_ins.set_default("claude", "0123456789")
+
+    # -- every turn and every reader uses the chosen sign-in's folder --------------------------------------
+
+    def test_each_turn_runs_in_its_sign_ins_folder_even_at_the_same_time(self):
+        from services import chat_service, chat_summary
+        work, personal = self._two_claude(self.bea)
+        with accounts.as_account(self.bea):
+            codex = cli_sign_ins.add("codex", "Work")
+        captured = []
+
+        class FakeClient:
+            def __init__(self, options):
+                self.env = options.env
+
+            async def connect(self):
+                await asyncio.sleep(0.02)  # both turns are open at once
+                captured.append(self.env["CLAUDE_CONFIG_DIR"])
+                raise RuntimeError("stop here")
+
+            async def disconnect(self):
+                pass
+
+        async def fake_exec(*args, env=None, **kwargs):
+            captured.append(env["CODEX_HOME"])
+            raise RuntimeError("stop here")
+
+        async def both(endpoints):
+            return await asyncio.gather(*(chat_summary._model_summary(e, None, "hi") for e in endpoints),
+                                        return_exceptions=True)
+
+        with accounts.as_account(self.bea):
+            endpoints = [model_endpoints.get_endpoint(r["endpoint_ids"][0]) for r in (work, personal, codex)]
+            first = model_endpoints.get_endpoint(cli_sign_ins.list_sign_ins("claude")[0]["endpoint_ids"][0])
+            brain = chat_service._build_brain(endpoints[0], session_id=None)
+            self.assertEqual(brain.cli_account, cli_env.SignInHome(self.bea, "claude", work["id"]))
+            from core import claude_cli
+            with patch.object(claude_cli, "preferred_cli_path", return_value=None):
+                env = brain._options().env
+            self.assertEqual(Path(env["CLAUDE_CONFIG_DIR"]), Path(cli_sign_ins.folder_of("claude", work["id"])))
+            self.assertEqual(chat_service._build_brain(endpoints[2], session_id=None).cli_account.sign_in, codex["id"])
+            self.assertIsNone(chat_service._build_brain(first, session_id=None).cli_account, "the first: unchanged")
+            with patch.object(chat_summary, "ClaudeSDKClient", FakeClient), \
+                 patch.object(chat_summary.shutil, "which", return_value="codex"), \
+                 patch.object(chat_summary.asyncio, "create_subprocess_exec", fake_exec):
+                asyncio.run(both(endpoints))
+        with accounts.as_account(self.bea):
+            expected = {cli_sign_ins.folder_of("claude", work["id"]), cli_sign_ins.folder_of("claude", personal["id"]),
+                        cli_sign_ins.folder_of("codex", codex["id"])}
+        self.assertEqual(set(captured), expected, "three turns, three folders, none shared")
+
+    def test_connectors_login_and_models_read_the_chosen_sign_ins_folder(self):
+        from core import model_discovery
+        work, personal = self._two_claude(self.bea)
+        with accounts.as_account(self.bea):
+            for row, token, email in ((work, "work-token", "me@work.example"), (personal, "home-token", "me@home.example")):
+                folder = Path(cli_sign_ins.folder_of("claude", row["id"]))
+                (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {
+                    "accessToken": token, "refreshToken": "r", "expiresAt": _now_ms() + 3_600_000,
+                    "subscriptionType": "max"}}), encoding="utf-8")
+                (folder / ".claude.json").write_text(json.dumps({"oauthAccount": {"emailAddress": email}}), encoding="utf-8")
+            with patch("platform.system", return_value="Linux"):
+                ep = self._endpoint(self.bea, work)
+                who = cli_env.account_for_endpoint(ep)
+                self.assertEqual(Path(cli_env.claude_json(who)), Path(cli_sign_ins.folder_of("claude", work["id"])) / ".claude.json",
+                                 "Claude Code's MCP and connector settings file is the sign-in's own")
+                self.assertEqual(model_discovery._claude_cli_token(who), "work-token")
+                self.assertEqual(model_discovery._claude_cli_token(cli_env.account_for_endpoint(self._endpoint(self.bea, personal))),
+                                 "home-token")
+                self.assertIsNone(model_discovery._claude_cli_token(), "the first sign-in is not signed in")
+                details = cli_sign_ins.details("claude", work["id"])
+            self.assertEqual(details, {"signed_in": True, "email": "me@work.example", "plan": "Max", "organization": None})
+            self.assertNotIn("work-token", json.dumps(details))
+
+    def test_codex_details_come_from_its_id_token_never_returned(self):
+        with accounts.as_account(self.bea):
+            row = cli_sign_ins.add("codex", "Work")
+            folder = Path(cli_sign_ins.folder_of("codex", row["id"]))
+            token = _id_token({"email": "me@work.example", "https://api.openai.com/auth": {"chatgpt_plan_type": "plus"}})
+            (folder / "auth.json").write_text(json.dumps({"tokens": {"id_token": token, "access_token": "secret-a"}}), encoding="utf-8")
+            details = cli_sign_ins.details("codex", row["id"])
+            self.assertEqual((details["signed_in"], details["email"], details["plan"]), (True, "me@work.example", "Plus"))
+            self.assertNotIn("secret-a", json.dumps(details))
+            (folder / "auth.json").write_text("{not json", encoding="utf-8")
+            self.assertFalse(cli_sign_ins.details("codex", row["id"])["signed_in"])
+
+    def test_usage_is_read_per_sign_in_and_the_ring_follows_the_default(self):
+        work, personal = self._two_claude(self.bea)
+        percent = {"work-token": 70, "home-token": 10}
+
+        class FakeResponse:
+            def __init__(self, token):
+                self.status_code, self.token = 200, token
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"five_hour": {"utilization": percent[self.token], "resets_at": None}}
+
+        class FakeClient:
+            def __init__(self, *a, **k):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def get(self, url, headers):
+                return FakeResponse(headers["Authorization"].split()[1])
+
+        with accounts.as_account(self.bea):
+            for row, token in ((work, "work-token"), (personal, "home-token")):
+                (Path(cli_sign_ins.folder_of("claude", row["id"])) / ".credentials.json").write_text(json.dumps(
+                    {"claudeAiOauth": {"accessToken": token, "expiresAt": _now_ms() + 3_600_000}}), encoding="utf-8")
+            with patch.object(quota_usage.httpx, "Client", FakeClient):
+                self.assertEqual(cli_sign_ins.usage("claude", work["id"])["windows"][0]["used_percent"], 70)
+                self.assertEqual(cli_sign_ins.usage("claude", personal["id"])["windows"][0]["used_percent"], 10)
+                overlay = quota_usage.get_usage_overlay()
+                by_endpoint = {m["id"]: m for m in overlay["models"]}
+                self.assertEqual(by_endpoint[work["endpoint_ids"][0]]["quota"]["windows"][0]["used_percent"], 70)
+                self.assertEqual(by_endpoint[personal["endpoint_ids"][0]]["quota"]["windows"][0]["used_percent"], 10)
+                self.assertEqual(len(overlay["providers"]), 1)
+                self.assertNotEqual(overlay["providers"][0]["status"], "ok", "ring: the first sign-in, not signed in")
+                cli_sign_ins.set_default("claude", work["id"])
+                ring = quota_usage.get_usage_overlay()["providers"]
+                self.assertEqual(ring[0]["windows"][0]["used_percent"], 70, "the ring shows the default sign-in")
+
+    def test_signing_out_runs_the_cli_in_that_folder_only(self):
+        work, personal = self._two_claude(self.bea)
+        fake = Path(_DATA.name, "fake_claude_logout.py")
+        fake.write_text(textwrap.dedent("""
+            import os, pathlib, sys
+            home = pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"])
+            (home / ".credentials.json").unlink(missing_ok=True)
+            (home / "logout-args.txt").write_text(" ".join(sys.argv[1:]))
+        """), encoding="utf-8")
+        with accounts.as_account(self.bea):
+            folders = {r["id"]: Path(cli_sign_ins.folder_of("claude", r["id"])) for r in (work, personal)}
+            for folder in folders.values():
+                (folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {
+                    "accessToken": "t", "refreshToken": "r", "expiresAt": _now_ms() + 3_600_000}}), encoding="utf-8")
+            with patch.object(cli_sign_ins, "_logout_command", return_value=[sys.executable, str(fake), "auth", "logout"]), \
+                 patch("platform.system", return_value="Linux"):
+                result = cli_sign_ins.sign_out("claude", work["id"])
+                self.assertTrue(result["ok"])
+                self.assertFalse(result["signed_in"])
+                self.assertTrue(cli_sign_ins.details("claude", personal["id"])["signed_in"], "the other sign-in stays")
+            self.assertEqual((folders[work["id"]] / "logout-args.txt").read_text(), "auth logout")
+            self.assertFalse((folders[personal["id"]] / "logout-args.txt").exists())
+
+    def test_remove_forgets_the_sign_in_its_connection_and_its_folder(self):
+        work, personal = self._two_claude(self.bea)
+        with accounts.as_account(self.bea):
+            folder = Path(cli_sign_ins.folder_of("claude", work["id"]))
+            (folder / ".credentials.json").write_text("{}", encoding="utf-8")
+            cli_sign_ins.set_default("claude", work["id"])
+            result = cli_sign_ins.remove("claude", work["id"])
+            self.assertEqual(result["removed_connections"], work["endpoint_ids"])
+            self.assertFalse(folder.exists())
+            self.assertIsNone(model_endpoints.get_endpoint(work["endpoint_ids"][0]))
+            self.assertEqual(cli_sign_ins.default_of("claude"), cli_sign_ins.FIRST, "default falls back to the first")
+            self.assertTrue(Path(cli_sign_ins.folder_of("claude", personal["id"])).is_dir(), "the other stays")
+            with self.assertRaises(ValueError):
+                cli_sign_ins.remove("claude", cli_sign_ins.FIRST)
+            with self.assertRaises(KeyError):
+                cli_sign_ins.remove("claude", work["id"])
+            with self.assertRaises(cli_env.SignInUnavailable):
+                cli_env.sign_in_folder(self.bea, "claude", "../../x")
+            # a chat still on the removed connection: refused, never another folder
+            with self.assertRaises(cli_env.SignInUnavailable):
+                cli_env.account_for_endpoint({"id": "gone", "kind": "claude_cli", "cli_sign_in": work["id"]})
+
+    # -- multi-account: a sign-in is one profile's ---------------------------------------------------------
+
+    def test_another_profile_cannot_see_use_or_remove_a_sign_in(self):
+        work, _ = self._two_claude(self.bea)
+        bea_endpoint = self._endpoint(self.bea, work)
+        with accounts.as_account(self.bea):
+            with self.assertRaises(ValueError):
+                model_endpoints.set_shares(bea_endpoint["id"], [self.cal, self.first])
+        # even a share written by hand does not hand the connection over
+        Path(model_endpoints.shares_file()).write_text(json.dumps({f"{self.bea}:{bea_endpoint['id']}": {
+            "owner": self.bea, "endpoint_id": bea_endpoint["id"], "grantees": [self.cal, self.first]}}), encoding="utf-8")
+        for other in (self.cal, self.first):  # the admin included
+            with accounts.as_account(other):
+                self.assertEqual([r["id"] for r in cli_sign_ins.list_sign_ins("claude")], [cli_sign_ins.FIRST])
+                self.assertIsNone(model_endpoints.get_endpoint(bea_endpoint["id"]))
+                self.assertNotIn(bea_endpoint["id"], [e["id"] for e in model_endpoints.list_endpoints()])
+                with self.assertRaises(cli_env.SignInUnavailable):
+                    cli_env.account_for_endpoint(bea_endpoint)  # a record carried over by hand
+                with self.assertRaises(cli_env.SignInUnavailable):
+                    cli_env.account_for_endpoint({**bea_endpoint, "shared": True, "owner_account": self.bea})
+                with self.assertRaises(KeyError):
+                    cli_sign_ins.remove("claude", work["id"])
+                with self.assertRaises(ValueError):
+                    model_endpoints.create_endpoint("Mine", kind="claude_cli", cli_sign_in=work["id"])
+        with accounts.as_account(self.bea):
+            self.assertTrue(Path(cli_sign_ins.folder_of("claude", work["id"])).is_dir(), "bea's folder untouched")
+
+    def test_a_bot_on_another_profiles_connection_has_no_connection(self):
+        from core import task_scheduler  # noqa: F401  (bots resolve their connection in their owner's account)
+        work, _ = self._two_claude(self.bea)
+        with accounts.as_account(self.cal):
+            self.assertIsNone(model_endpoints.get_endpoint(work["endpoint_ids"][0]))
+
+    def test_open_sign_in_points_the_window_at_the_sign_ins_folder(self):
+        from services import model_setup
+        with accounts.as_account(self.bea):
+            row = cli_sign_ins.add("claude", "Work")
+            calls = {}
+            with patch.object(model_setup, "_claude_path", return_value=("claude-fake", "separate")), \
+                 patch.object(model_setup.platform, "system", return_value="Windows"), \
+                 patch.object(model_setup.subprocess, "CREATE_NEW_CONSOLE", 16, create=True), \
+                 patch.object(model_setup.subprocess, "Popen", lambda args, **kw: calls.update(args=args, **kw)):  # fake
+                model_setup.open_sign_in("claude", row["id"])
+                self.assertEqual(Path(calls["env"]["CLAUDE_CONFIG_DIR"]), Path(cli_sign_ins.folder_of("claude", row["id"])))
+                model_setup.open_sign_in("claude")
+                self.assertEqual(Path(calls["env"]["CLAUDE_CONFIG_DIR"]), Path(cli_env.homes()["CLAUDE_CONFIG_DIR"]))
+                with self.assertRaises(KeyError):
+                    model_setup.open_sign_in("claude", "0123456789")
+
+    # -- the routes ---------------------------------------------------------------------------------------
+
+    def _client(self):
+        from routes import model_sign_in_routes
+        app = FastAPI()
+        app.include_router(model_sign_in_routes.router)
+        app.add_middleware(middleware.AccountContextMiddleware)
+        patcher = patch.object(middleware, "auth_enabled", return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return TestClient(app)
+
+    def _as(self, client, name):
+        client.cookies.clear()
+        client.cookies.set(SESSION_COOKIE_NAME, auth_manager.create_session(name))
+
+    def test_routes_are_the_callers_own(self):
+        client = self._client()
+        self._as(client, "bea")
+        added = client.post("/api/model-sign-ins", json={"kind": "claude", "name": "Work"})
+        self.assertEqual(added.status_code, 200, added.text)
+        work = added.json()
+        self.assertFalse(work["signed_in"])
+        self.assertEqual(client.post("/api/model-sign-ins", json={"kind": "claude", "name": "Work"}).status_code, 400)
+        self.assertEqual(client.post("/api/model-sign-ins", json={"kind": "claude", "name": "x", "home": "C:/"}).status_code, 422)
+        changed = client.patch(f"/api/model-sign-ins/claude/{work['id']}", json={"name": "Office", "default": True})
+        self.assertEqual((changed.json()["name"], changed.json()["default"]), ("Office", True))
+        rows = client.get("/api/model-sign-ins").json()["sign_ins"]
+        self.assertEqual([r["name"] for r in rows if r["kind"] == "claude"], ["Office", "First sign-in"])
+        self.assertEqual(client.post(f"/api/model-sign-ins/claude/{'..%2F..'}/remove").status_code, 404)
+        for name in ("cal", "david-darr"):
+            self._as(client, name)
+            self.assertNotIn(work["id"], json.dumps(client.get("/api/model-sign-ins").json()))
+            self.assertEqual(client.post(f"/api/model-sign-ins/claude/{work['id']}/remove").status_code, 404)
+            self.assertEqual(client.patch(f"/api/model-sign-ins/claude/{work['id']}", json={"default": True}).status_code, 404)
+            self.assertEqual(client.get(f"/api/model-sign-ins/claude/{work['id']}/usage").status_code, 404)
+        self._as(client, "bea")
+        from services import model_setup
+        opened = []
+        with patch.object(model_setup, "open_sign_in", lambda kind, sign_in=None: opened.append((kind, sign_in)) or {"ok": True}):
+            with patch.object(accounts, "has_machine_access", return_value=False):
+                self.assertEqual(client.post(f"/api/model-sign-ins/claude/{work['id']}/sign-in").status_code, 403,
+                                 "opening a sign-in window needs machine access")
+                self.assertEqual(client.post(f"/api/model-sign-ins/claude/{work['id']}/sign-out").status_code, 403)
+            with patch.object(accounts, "has_machine_access", return_value=True):
+                self.assertEqual(client.post(f"/api/model-sign-ins/claude/{work['id']}/sign-in").status_code, 200)
+                self.assertEqual(client.post("/api/model-sign-ins/claude/first/sign-in").status_code, 200)
+        self.assertEqual(opened, [("claude", work["id"]), ("claude", None)])
+        self.assertEqual(client.post("/api/model-sign-ins/claude/first/remove").status_code, 400)
+        self.assertTrue(client.post(f"/api/model-sign-ins/claude/{work['id']}/remove").json()["ok"])
+
+    def test_a_paired_phone_cannot_sign_in_out_or_remove(self):
+        from core import phone_devices
+        for path in ("/api/model-sign-ins/claude/0123456789/sign-in", "/api/model-sign-ins/codex/first/sign-out",
+                     "/api/model-sign-ins/claude/0123456789/remove"):
+            self.assertFalse(phone_devices.phone_may_open(path) if hasattr(phone_devices, "phone_may_open")
+                             else not any(rule.fullmatch(path) for rule in phone_devices.DESKTOP_ONLY), path)
+        self.assertFalse(any(rule.fullmatch("/api/model-sign-ins") for rule in phone_devices.DESKTOP_ONLY))
+
+    def test_choices_name_the_sign_in_only_when_there_is_more_than_one(self):
+        from routes import model_routes
+        with accounts.as_account(self.bea):
+            model_endpoints.create_endpoint("Claude Code", kind="claude_cli")
+            self.assertEqual({c["sign_in"] for c in asyncio.run(model_routes.model_choices("bea"))}, {None})
+            cli_sign_ins.add("claude", "Work")
+            choices = asyncio.run(model_routes.model_choices("bea"))
+            self.assertEqual(sorted(c["sign_in"] for c in choices), ["First sign-in", "Work"])
+
+
+if __name__ == "__main__":
+    unittest.main()

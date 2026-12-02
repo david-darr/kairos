@@ -46,9 +46,12 @@ async def list_endpoints(user: str = Depends(require_user)) -> list[dict]:
 
 @router.get("/choices")
 async def model_choices(user: str = Depends(require_user)) -> list[dict]:
-    """Model-picker metadata, without connection URLs or credential state."""
+    """Model-picker metadata, without connection URLs or credential state. `sign_in` names the Claude or
+    Codex sign-in a connection uses when the profile has more than one of that kind (core/cli_sign_ins.py)."""
+    from core import cli_sign_ins
+    names = cli_sign_ins.names_by_endpoint()
     return [{key: endpoint[key] for key in ("id", "name", "model", "kind", "supports_images")}
-            | {"mark": model_marks.mark_for(endpoint)}
+            | {"mark": model_marks.mark_for(endpoint), "sign_in": names.get(endpoint["id"])}
             for endpoint in model_endpoints.list_endpoints()]
 
 
@@ -146,6 +149,8 @@ async def delete_endpoint(endpoint_id: str, user: str = Depends(require_user)) -
     endpoint = model_endpoints.get_endpoint(endpoint_id)
     if endpoint is None or endpoint.get("shared"):
         raise HTTPException(status_code=404, detail="endpoint not found")
+    if endpoint.get("cli_sign_in"):
+        raise HTTPException(status_code=400, detail="This connection belongs to a sign-in. Remove the sign-in instead.")
     model_endpoints.delete_endpoint(endpoint_id)
     return {"ok": True}
 
@@ -180,6 +185,8 @@ async def put_shares(endpoint_id: str, body: SharesRequest, user: str = Depends(
         model_endpoints.set_shares(endpoint_id, accounts_for)
     except KeyError:
         raise HTTPException(404, "endpoint not found")
+    except ValueError as error:
+        raise HTTPException(400, str(error))
     names = [auth_manager.username_for_account(a) for a in model_endpoints.shares_of(endpoint_id)]
     return {"usernames": sorted(n for n in names if n)}
 
