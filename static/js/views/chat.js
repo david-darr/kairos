@@ -1396,14 +1396,20 @@ export async function render(container, tabId, options = {}) {
   main.append(messages, dock);
   const timeline = mountChatTimeline(main, messages, () => activeSessionId);
   activeTimeline = timeline;
-  const dockObserver = new ResizeObserver(() => main.style.setProperty('--composer-height', `${dock.offsetHeight}px`));
+  // The header floats over the transcript (redesign-chat.css): its height is the space the transcript keeps above its first
+  // message and below which its scroll bar starts. Both heights are written only when one of them changes size.
+  const dockObserver = new ResizeObserver(() => {
+    main.style.setProperty('--composer-height', `${dock.offsetHeight}px`);
+    main.style.setProperty('--chat-head-h', `${mobileHeader.offsetHeight}px`);
+  });
   dockObserver.observe(dock);
+  dockObserver.observe(mobileHeader);
   const jump = el('button', { type: 'button', class: 'chat-jump btn', text: '↓ Latest', hidden: true, onclick: () => messages.scrollTo({ top: messages.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' }) });
   main.append(jump);
   messages.addEventListener('scroll', () => { jump.hidden = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 160; });
-  // Messages dissolve under the header (David, 2026-12-01: no hard cut under the chat name): one blur layer under the
-  // header and one mask on the transcript, both in CSS (redesign-chat.css). They grow with the first 64 px scrolled, so a
-  // chat read from its top shows its first message whole; --chat-top-fade (0 to 1) is the only thing written, once a frame.
+  // Messages run to the top and dissolve under the header (David, 2026-12-01): one blur layer behind the header and one
+  // mask on the transcript, both in CSS (redesign-chat.css). They grow with the first 64 px scrolled, so a chat read from
+  // its top shows its first message whole; --chat-top-fade (0 to 1) is the only thing written, once a frame.
   const topFade = el('div', { class: 'chat-top-fade', 'aria-hidden': 'true' });
   mobileHeader.append(topFade);
   let fadeFrame = 0, fadeShown = -1;

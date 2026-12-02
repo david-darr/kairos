@@ -666,27 +666,46 @@
   }
 }
 
-/* -- Messages dissolve under the header (David, 2026-12-01: "a faded blur that gets stronger as it goes up") ------------------
-   Two layers for the whole transcript, never one per message: the transcript's own mask fades it out toward the header, and
-   one blur layer hanging under the header (.chat-top-fade, views/chat.js) blurs what is left, more toward the top. Both use only
-   alpha, so they work over every look and backdrop, and they grow over the first 64 px scrolled (--chat-top-fade, 0 to 1), so a
-   chat read from its top keeps its first message whole. The layer takes no pointer, and the header stays above it, so every
-   header button keeps its whole target. The 12 px scroll bar is left out of the mask so the thumb never fades. Nothing here
-   animates; under reduced transparency the blur goes and the fade stays. */
+/* -- Messages run to the top of the window and dissolve under the header (David, 2026-12-01: "a faded blur that gets stronger
+   as it goes up", then "i want the blur to start at the top of the screen, so the chat messages are pretty much full screen").
+   The header no longer takes its own row: it floats over the transcript, which starts at the top of #chat-main and keeps a
+   header-tall space before its first message (--chat-head-h, the header's measured height, views/chat.js), so a chat read from
+   its top still shows that message whole and below the header. Two layers for the whole transcript, never one per message: the
+   transcript's own mask fades it out from a little below the header up to the top edge, and one blur layer behind the header
+   (.chat-top-fade) blurs what is left, strongest at the top. Both use only alpha, so they hold over every look and backdrop, and
+   they grow over the first 64 px scrolled (--chat-top-fade, 0 to 1). The header has no band, so its title and icons read over
+   the faded, blurred text in every look; the layer takes no pointer and sits under the header's buttons, so each keeps its whole
+   target. The scroll bar's track starts below the header and the 12 px bar is left out of the mask, so the thumb never fades or
+   hides under a button; the timeline rail (chat.css, from 82 px) stays outside the blur. Nothing animates; under reduced
+   transparency the blur goes and the fade stays. */
 .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-main > .chat-mobile-header { position: relative; z-index: 5; }
-.kairos-redesign .chat-top-fade {
-  position: absolute; left: 0; right: 12px; top: 100%; height: 64px; pointer-events: none;
-  opacity: var(--chat-top-fade, 0); visibility: hidden;
-  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
-  -webkit-mask-image: linear-gradient(to bottom, var(--rd-ink), transparent); mask-image: linear-gradient(to bottom, var(--rd-ink), transparent);
+.kairos-redesign:is([data-view=chat], [data-view=home], [data-view=mobileLaunch]) #chat-main:not(.is-empty) > .chat-mobile-header {
+  position: relative; z-index: 5; margin-bottom: calc(-1 * var(--chat-head-h, 0px));
 }
-.kairos-redesign #chat-main.has-top-fade .chat-top-fade { visibility: visible; }
+.kairos-redesign .ms-conversation #chat-main:not(.is-empty) > .chat-mobile-header { background: transparent; }
+.kairos-redesign:is([data-view=chat], [data-view=home], [data-view=mobileLaunch]) #chat-main:not(.is-empty) > #chat-messages { scroll-padding-top: var(--chat-head-h, 0px); }
+.kairos-redesign:is([data-view=chat], [data-view=home], [data-view=mobileLaunch]) #chat-main:not(.is-empty) > #chat-messages::before {
+  content: ''; display: block; flex: none; height: var(--chat-head-h, 0px); margin-bottom: calc(-1 * var(--chat-message-gap, 24px));
+}
+.kairos-redesign:is([data-view=chat], [data-view=home], [data-view=mobileLaunch]) #chat-main:not(.is-empty) > #chat-messages::-webkit-scrollbar-track { margin-top: var(--chat-head-h, 0px); }
+.kairos-redesign:is([data-view=chat], [data-view=home], [data-view=mobileLaunch]) #chat-main:not(.is-empty) .chat-top-fade {
+  position: absolute; left: 0; right: 12px; top: 0; height: calc(100% + 40px); z-index: -1; pointer-events: none;
+  opacity: var(--chat-top-fade, 0); visibility: hidden;
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  -webkit-mask-image: linear-gradient(to bottom, var(--rd-ink) 45%, transparent); mask-image: linear-gradient(to bottom, var(--rd-ink) 45%, transparent);
+}
+.kairos-redesign:is([data-view=chat], [data-view=home], [data-view=mobileLaunch]) #chat-main.has-top-fade:not(.is-empty) .chat-top-fade { visibility: visible; }
 /* The timeline rail (chat.css, right: 24px) is a control, not a message: the blur stops short of it so it stays sharp. */
-.kairos-redesign #chat-main:has(> .chat-timeline:not([hidden])) .chat-top-fade { right: 48px; }
-.kairos-redesign #chat-main.has-top-fade > #chat-messages {
-  --fade-top: color-mix(in srgb, var(--rd-ink) calc(100% - var(--chat-top-fade, 0) * 100%), transparent);
-  -webkit-mask-image: linear-gradient(to bottom, var(--fade-top), var(--rd-ink) 64px), linear-gradient(var(--rd-ink), var(--rd-ink));
-  mask-image: linear-gradient(to bottom, var(--fade-top), var(--rd-ink) 64px), linear-gradient(var(--rd-ink), var(--rd-ink));
+.kairos-redesign:is([data-view=chat], [data-view=home], [data-view=mobileLaunch]) #chat-main:not(.is-empty):has(> .chat-timeline:not([hidden])) .chat-top-fade { right: 48px; }
+.kairos-redesign:is([data-view=chat], [data-view=home], [data-view=mobileLaunch]) #chat-main.has-top-fade:not(.is-empty) > #chat-messages {
+  --fade-h: var(--chat-head-h, 64px); --fade-a: var(--chat-top-fade, 0);
+  --fade-mask: linear-gradient(to bottom,
+    color-mix(in srgb, var(--rd-ink) calc(100% - var(--fade-a) * 100%), transparent) 0,
+    color-mix(in srgb, var(--rd-ink) calc(100% - var(--fade-a) * 92%), transparent) calc(var(--fade-h) * .5),
+    color-mix(in srgb, var(--rd-ink) calc(100% - var(--fade-a) * 50%), transparent) var(--fade-h),
+    var(--rd-ink) calc(var(--fade-h) + 40px));
+  -webkit-mask-image: var(--fade-mask), linear-gradient(var(--rd-ink), var(--rd-ink));
+  mask-image: var(--fade-mask), linear-gradient(var(--rd-ink), var(--rd-ink));
   -webkit-mask-size: calc(100% - 12px) 100%, 12px 100%; mask-size: calc(100% - 12px) 100%, 12px 100%;
   -webkit-mask-position: 0 0, 100% 0; mask-position: 0 0, 100% 0;
   -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;

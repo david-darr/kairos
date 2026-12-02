@@ -180,8 +180,10 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
     }
   }
   if (soft) { console.log('Page errors: ' + JSON.stringify(await js('window.__popupErrors'))); }
-  // -- Messages dissolve under the header (2026-12-01): no fade at the top of a chat, the whole fade once scrolled; one blur
-  // layer under the header that takes no pointer, so every header button is still hit where it is drawn.
+  // -- Messages run to the top of the window and dissolve under the header (2026-12-01): the transcript starts at the top
+  // of the chat with the header floating over it, and its first message starts below the header; no fade at the top of a
+  // chat, the whole fade once scrolled, from the top edge; one blur layer behind the header that takes no pointer, so every
+  // header button is still hit where it is drawn; the header keeps no band of its own.
   for (const [size, w, h] of [['desktop', 1440, 900], ['phone', 390, 844]]) {
     for (const mode of ['night', 'default']) {
       await setSize(w, h); await setTheme(mode); await openChat();
@@ -189,18 +191,25 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
       await js("(() => { const m = document.getElementById('chat-messages'); const pad = document.createElement('div'); pad.className = 'fade-check-pad'; pad.style.cssText = 'height:2400px;flex:none'; m.append(pad); m.scrollTop = 0; m.dispatchEvent(new Event('scroll')); return true; })()");
       await delay(250);
       const fade = () => js(`(() => { const main = document.getElementById('chat-main'), m = document.getElementById('chat-messages'), f = main.querySelector('.chat-top-fade'), head = f?.parentElement;
-        if (!f) return null; const s = getComputedStyle(f), r = f.getBoundingClientRect(), hr = head.getBoundingClientRect();
+        if (!f) return null; const s = getComputedStyle(f), r = f.getBoundingClientRect(), hr = head.getBoundingClientRect(), mr = m.getBoundingClientRect(), cr = main.getBoundingClientRect();
+        const first = m.querySelector('.msg')?.getBoundingClientRect();
         const buttons = [...head.querySelectorAll('button')].filter(b => b.getClientRects().length && getComputedStyle(b).visibility !== 'hidden');
         const hit = buttons.every(b => { const q = b.getBoundingClientRect(); const n = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return !!n && b.contains(n); });
+        const band = getComputedStyle(head).backgroundColor; const alpha = band === 'transparent' ? 0 : band.includes('/') ? parseFloat(band.split('/')[1]) : band.startsWith('rgba') ? parseFloat(band.slice(band.lastIndexOf(',') + 1)) : 1;
         return { amount: main.style.getPropertyValue('--chat-top-fade'), on: main.classList.contains('has-top-fade'), shown: s.visibility === 'visible', pointer: s.pointerEvents,
-          blur: /blur/.test(s.backdropFilter), under: Math.abs(r.top - hr.bottom) <= 1, mask: /gradient/.test(getComputedStyle(m).maskImage || getComputedStyle(m).webkitMaskImage), hit, buttons: buttons.length }; })()`);
+          blur: /blur/.test(s.backdropFilter), fromTop: Math.abs(r.top - mr.top) <= 1 && r.bottom > hr.bottom, transcriptTop: Math.round(mr.top - cr.top), headTop: Math.round(hr.top - cr.top),
+          headBottom: Math.round(hr.bottom), firstTop: first ? Math.round(first.top) : null, room: getComputedStyle(m).scrollPaddingTop, headH: Math.round(hr.height), band: alpha,
+          mask: /gradient/.test(getComputedStyle(m).maskImage || getComputedStyle(m).webkitMaskImage), hit, buttons: buttons.length }; })()`);
       const top = await fade();
       check(top && top.amount === '0' && !top.on && !top.shown && !top.mask, `${label}: nothing fades at the top of a chat ${JSON.stringify(top)}`);
+      check(top && top.transcriptTop <= 1 && top.headTop <= 1 && Math.abs(parseFloat(top.room) - top.headH) <= 1 && top.band < 0.05,
+        `${label}: the transcript starts at the top of the chat, under a header with no band ${JSON.stringify(top)}`);
+      check(top && top.firstTop !== null && top.firstTop >= top.headBottom, `${label}: at the top of a chat its first message starts below the header ${JSON.stringify(top)}`);
       await js("(() => { const m = document.getElementById('chat-messages'); m.scrollTop = 400; m.dispatchEvent(new Event('scroll')); return true; })()");
       await delay(250);
       const down = await fade();
-      check(down && down.amount === '1' && down.on && down.shown && down.mask && down.blur && down.under && down.pointer === 'none',
-        `${label}: once scrolled, the transcript fades and blurs under the header ${JSON.stringify(down)}`);
+      check(down && down.amount === '1' && down.on && down.shown && down.mask && down.blur && down.fromTop && down.pointer === 'none',
+        `${label}: once scrolled, the transcript fades and blurs from the top edge to below the header ${JSON.stringify(down)}`);
       check(down && down.hit && down.buttons > 0, `${label}: every header button is still hit where it is drawn ${JSON.stringify(down)}`);
       await js("document.querySelector('.fade-check-pad')?.remove(); true");
     }
