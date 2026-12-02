@@ -110,7 +110,7 @@ export function mount(host, ctx) {
         const blocked = switchState(tool, app.available);
         const row = SwitchRow({ title: OPT_IN_LABEL[tool.name] || tool.name,
           hint: blocked.disabled ? blocked.reason : app.id === 'google'
-            ? 'Off until you turn it on. Your own Google account only. Changes follow this bot\'s approval level; deleting, sharing, publishing and invitations always ask you.'
+            ? 'Needed for scheduled runs and routines (in your own chats with this bot, all tools still covers it). Your own Google account only. Deleting, sharing, publishing and invitations always ask you.'
             : (tool.effect === 'read'
             ? 'Off until you turn it on. What it reads is treated as outside content, and a send after reading always asks you.'
             : 'Off until you turn it on. Changes stay in your own inbox: nothing is sent or deleted.'),

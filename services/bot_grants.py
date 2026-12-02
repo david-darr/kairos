@@ -264,7 +264,9 @@ def _evaluate(scope: Scope, record: dict, ident: dict, args, rev: int) -> Verdic
         if level == "read" and effect != catalog.READ:
             why = "it is not known to be read-only" if effect == catalog.UNKNOWN else "this app is read-only for this bot"
             return _refuse("read_only", f"{name} is blocked because {why}.", rev, app, effect)
-    if kind == "native" and name in catalog.OPT_IN:
+    # The Google tools are opt-in only where they are newly unlocked (2026-12-02): unattended runs and non-admin chats.
+    # In an admin's chat a bot keeps exactly what it had before ("all tools" still covers them); nothing is migrated.
+    if kind == "native" and name in catalog.OPT_IN and (name not in catalog.GOOGLE_TOOLS or not scope.is_admin):
         picked = (record.get("connector_tools") or {}).get(app) if mode_explicit else None
         tools = (picked or {}).get("tools")
         if not (isinstance(tools, list) and name in tools):

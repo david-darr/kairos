@@ -443,8 +443,7 @@ class ReadAndDraft(ApprovalCase):
                            ("google_drive", {"action": "delete"})):
             decision = await self.decide(self.bot, self.sid, tool, args)
             self.assertEqual(decision.behavior, "deny", tool)
-            # google_drive is opt-in since 2026-12-02, so an unticked bot is refused before the routine's own limit.
-            self.assertIn("off until you turn it on" if tool == "google_drive" else "only read and draft", decision.reason)
+            self.assertIn("only read and draft", decision.reason)
         self.assertEqual((await self.decide(self.bot, self.sid, "create_draft", {})).behavior, "allow")
         self.assertEqual((await self.decide(self.bot, self.sid, "Read", {"file_path": "a"})).behavior, "allow")
 

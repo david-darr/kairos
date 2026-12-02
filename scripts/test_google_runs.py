@@ -183,6 +183,28 @@ class GoogleTools(Fixture):
             self.assertFalse(bot_grants._evaluate(scope, ticked, ident, {"action": "get", "account": "pete@psa.com"}, 1).allowed)
             self.assertFalse(bot_grants._evaluate(scope, ticked, bot_grants.identify("google_drive"), {"action": "list"}, 1).allowed)
 
+    def test_an_all_tools_bot_keeps_google_in_admin_chats_and_needs_ticks_unattended(self):
+        from services import bot_grants
+        everything = {"connector_tools": {"google": {"tools": "*"}}, "connector_scopes": {"google": "write"},
+                      "tool_scope": {"allow": [], "deny": []}}
+        legacy = {"connector_tools": None, "connector_scopes": {}, "tool_scope": {"allow": [], "deny": []}}
+        ticked = {**everything, "connector_tools": {"google": {"tools": ["google_drive"]}}}
+        cases = [("google_drive", {"action": "list"}), ("google_sheets", {"action": "update"}),
+                 ("google_calendar", {"action": "create"})]
+        with patch.object(bot_grants, "_cat", lambda owner, admin: catalog.catalogue(owner, admin)):
+            for record in (everything, legacy):
+                for tool, args in cases:
+                    admin_chat = bot_grants._evaluate(SimpleNamespace(owner="chris", is_admin=True), record,
+                                                      bot_grants.identify(tool), args, 1)
+                    self.assertTrue(admin_chat.allowed, ("before = after in an admin's chat", tool, record))
+                    run = bot_grants._evaluate(SimpleNamespace(owner="chris", is_admin=False), record,
+                                               bot_grants.identify(tool), args, 1)
+                    self.assertFalse(run.allowed, ("an unattended run needs the tick", tool))
+            run = SimpleNamespace(owner="chris", is_admin=False)
+            self.assertTrue(bot_grants._evaluate(run, ticked, bot_grants.identify("google_drive"), {"action": "list"}, 1).allowed)
+            self.assertFalse(bot_grants._evaluate(run, ticked, bot_grants.identify("google_sheets"), {"action": "get"}, 1).allowed)
+        self.assertEqual(everything["connector_tools"], {"google": {"tools": "*"}}, "nothing is migrated or widened")
+
     async def test_a_run_uses_only_its_own_users_google_account(self):
         await self.run_tool("drive", {"action": "list"}, owner="chris")
         self.assertEqual(self.bearer(), "Bearer a-g0", "an admin's run keeps the account from before ownership")
