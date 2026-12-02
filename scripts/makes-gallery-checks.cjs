@@ -18,6 +18,11 @@
 //                         The design page's own Delete asks the trash too and never sends DELETE /api/designs.
 //   makes-app-storage     an app keeps data with window.kairos.storage: a value survives the app being closed and opened
 //                         again, another make does not see it, and a write past 5 MB is refused while earlier ones stay.
+//   makes-export-storage  (fix/makes-export-storage) the same app exported as one HTML file and opened from disk in a plain
+//                         browser window: a value it saves is there after a reload and in a new window, another exported
+//                         make does not see it, Kairos's saved values are not in it, a write past 5 MB is refused while
+//                         the earlier ones stay (after a reload too), and inside a sandboxed frame (no browser storage)
+//                         it says so in the console and keeps working in memory.
 //
 // Every /api/makes and /api/content-trash request goes to the REAL routes (makes-app-checks.cjs serve, makes_frame_server.py).
 const assert = require('node:assert/strict');
@@ -324,6 +329,88 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, base })
     await shot('makes-d-app-storage');
     await closePane();
     console.log('PASS makes app storage');
+
+    // -- makes-export-storage --------------------------------------------------------------------------------------------
+    {
+      const fs = require('node:fs');
+      const os = require('node:os');
+      const pathMod = require('node:path');
+      const { BrowserWindow } = require('electron');
+      const { pathToFileURL } = require('node:url');
+      const dir = fs.mkdtempSync(pathMod.join(os.tmpdir(), 'kairos-export-check-'));
+      const save = async (id, name) => {
+        const text = await js(`fetch('/api/makes/${id}/export').then(r => r.ok ? r.text() : Promise.reject(new Error('export ' + r.status)))`);
+        const file = pathMod.join(dir, name);
+        fs.writeFileSync(file, text, 'utf8');
+        return { file, url: pathToFileURL(file).href, text };
+      };
+      const keeperFile = await save(keeper, 'Keeper-v1.html');
+      const otherFile = await save(other, 'Other-keeper-v1.html');
+      assert.ok(!keeperFile.text.includes('big4') && !keeperFile.text.includes(keeper), "Kairos's saved values and the make's id are not in the file");
+      // A plain browser window: its own throwaway partition, file:// as a person double-clicking the file gets.
+      const partition = `kairos-export-check-${Date.now()}`;
+      const windows = [];
+      const logs = [];
+      const open = async url => {
+        const w = new BrowserWindow({ show: false, width: 900, height: 700, webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+        windows.push(w);
+        w.webContents.on('console-message', (...args) => { const e = args[0]; logs.push(String(e && typeof e === 'object' && 'message' in e ? e.message : args[2])); });
+        await w.loadURL(url);
+        return w;
+      };
+      const textIn = async (w, want, inFrame = false) => {
+        let text = '';
+        for (let i = 0; i < 150; i++) {
+          const target = inFrame ? w.webContents.mainFrame.frames[0] : w.webContents;
+          text = target ? await target.executeJavaScript("document.getElementById('out')?.textContent || ''").catch(() => '') : '';
+          if (want(text)) return text;
+          await delay(80);
+        }
+        return text;
+      };
+      const reload = async w => { const done = new Promise(r => w.webContents.once('did-finish-load', r)); w.webContents.reload(); await done; };
+      try {
+        let w = await open(keeperFile.url);
+        assert.equal(await textIn(w, t => t.startsWith('notes:') || t.startsWith('error')), 'notes:null', 'the exported app starts empty');
+        await w.webContents.executeJavaScript("document.getElementById('save').click(); true");
+        assert.equal(await textIn(w, t => t === 'saved' || t.startsWith('error')), 'saved');
+        await reload(w);
+        assert.equal(await textIn(w, t => t.startsWith('notes:')), 'notes:{"text":"Buy milk","n":2}', 'the value survives a reload of the file');
+        w.destroy();
+        w = await open(keeperFile.url);
+        assert.equal(await textIn(w, t => t.startsWith('notes:')), 'notes:{"text":"Buy milk","n":2}', 'and a new window on the same file');
+        const o = await open(otherFile.url);
+        assert.equal(await textIn(o, t => t.startsWith('notes:') || t.startsWith('error')), 'notes:null', 'another exported make does not see it');
+        const entries = await w.webContents.executeJavaScript('Object.keys(localStorage).sort()');
+        assert.equal(entries.length, 1, `one localStorage entry per make that saved: ${entries}`);
+        assert.match(entries[0], /^kairos-make:[0-9a-f]{16}$/);
+        // The quota, as in Kairos: six 900 KB writes, the sixth refused with "5 MB"; the five are there after a reload.
+        await w.webContents.executeJavaScript('window.fill(); true');
+        const filledOut = JSON.parse(await textIn(w, t => t.startsWith('[')));
+        assert.deepEqual(filledOut.slice(0, 5), ['ok', 'ok', 'ok', 'ok', 'ok'], JSON.stringify(filledOut));
+        assert.match(filledOut[5], /^refused: This app's storage is full \(5 MB per app\)/, 'a write past 5 MB is refused');
+        await reload(w);
+        await textIn(w, t => t.startsWith('notes:'));
+        const after = await w.webContents.executeJavaScript("Promise.all([kairos.storage.keys(), kairos.storage.get('big4')]).then(([k, v]) => ({ keys: k, big4: v && v.length }))");
+        assert.deepEqual(after, { keys: ['big0', 'big1', 'big2', 'big3', 'big4', 'notes'], big4: 900000 }, 'after a reload the earlier writes are all kept and the refused one is not');
+        assert.deepEqual(logs.filter(l => /kairos\.storage/.test(l)), [], 'no storage warning where the browser keeps data');
+        // No browser storage (a sandboxed frame has an opaque origin, like a locked-down or private viewer): the console
+        // says so and the app works in memory.
+        const host = pathMod.join(dir, 'sandboxed.html');
+        fs.writeFileSync(host, `<!doctype html><iframe sandbox="allow-scripts" src="${pathMod.basename(keeperFile.file)}"></iframe>`, 'utf8');
+        const s = await open(pathToFileURL(host).href);
+        assert.equal(await textIn(s, t => t.startsWith('notes:') || t.startsWith('error'), true), 'notes:null', 'no browser storage: it still runs, empty');
+        await s.webContents.mainFrame.frames[0].executeJavaScript("document.getElementById('save').click(); true");
+        assert.equal(await textIn(s, t => t === 'saved' || t.startsWith('error'), true), 'saved', 'and saves in memory');
+        assert.equal(await s.webContents.mainFrame.frames[0].executeJavaScript("kairos.storage.get('notes').then(v => v.text)"), 'Buy milk');
+        for (let i = 0; i < 40 && !logs.some(l => /kairos\.storage: this browser will not keep data/.test(l)); i++) await delay(50);
+        assert.ok(logs.some(l => /^kairos\.storage: this browser will not keep data for this file \(SecurityError\)/.test(l)), `the console says so: ${JSON.stringify(logs)}`);
+        console.log('PASS makes export storage');
+      } finally {
+        for (const w of windows) if (!w.isDestroyed()) w.destroy();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
   } finally {
     await js('delete window.jarvis; true').catch(() => {});
     await setTheme(startTheme === 'night' ? 'night' : 'default');

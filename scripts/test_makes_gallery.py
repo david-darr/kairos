@@ -16,7 +16,8 @@ What these prove, with no browser or Electron started:
   5 MB (nothing saved) and is its owner's only (not another person's, not even an admin's);
 - the export is one self-contained HTML file: the vendored libraries inlined, a policy that connects nowhere, no
   address of Kairos or any network reference; a document is rendered with raw HTML off, a diagram is a data: picture,
-  code is escaped text;
+  code is escaped text; an exported app keeps its storage in the browser under one entry per make, with Kairos's
+  limits, and none of the values saved in Kairos (Node: kept across a reload, the quota, failing soft to memory);
 - an app's card picture is a render job for its own frame route that only the desktop shell's make job path accepts,
   cached per version, and none without the desktop app;
 - the bridge answers storage calls for the make the host names, checks keys, and rate limits them (Node).
@@ -348,7 +349,7 @@ class ExportTests(Base):
             text = (chat_makes.VENDOR_DIR / name).read_text(encoding="utf-8")
             self.assertIn(chat_makes._inline_script(text)[:2000], head, f"{name} is inlined")
         self.assertEqual(len(re.findall(r"</script\s*>", head, re.I)), 1 + 5, "the stand-in bridge and the five libraries; none closes its script early")
-        self.assertIn("window.kairos={send:function(){},open:function(){},theme:{},storage:s}", head, "kairos.storage works in memory")
+        self.assertIn("window.kairos={send:function(){},open:function(){},theme:{},storage:s}", head, "kairos.storage is there")
         self.assertTrue(page.endswith(own.replace('<script src="/static/vendor/makes/react.production.min.js"></script>', "")))
         self.assertIn('content="off"', head.split("<meta charset", 1)[0], "DNS prefetch off first")
         # A plain app gets no libraries; an earlier version exports on request.
@@ -357,6 +358,31 @@ class ExportTests(Base):
         self.assertEqual(len(re.findall(r"</script\s*>", plain.split("</head>", 1)[0])), 1)
         _, first = self.export(m["id"], v=1)
         self.assertIn("ReactDOM", first)
+
+    def test_an_exported_apps_storage_is_kept_per_make_with_kairos_limits_and_no_saved_values(self):
+        # fix/makes-export-storage: the file keeps storage in the browser under one entry per make, with the same limits
+        # as in Kairos, and carries none of the values the app saved in Kairos (as unit D: no user data in the file).
+        m = self.make("alice", self.alice_chat, title="Keeper")
+        other = self.make("alice", self.alice_chat, title="Other")
+        chat_makes.storage(m["id"], "set", "secret", "saved-in-kairos-only")
+        _, page = self.export(m["id"])
+        head = page.split("</head>", 1)[0]
+        ns = chat_makes.export_namespace(m["id"])
+        self.assertRegex(ns, r"^kairos-make:[0-9a-f]{16}$")
+        self.assertIn(f"var NS={json.dumps(ns)},Q={chat_makes.STORAGE_QUOTA},MK={chat_makes.MAX_KEYS},KC={chat_makes.MAX_KEY},"
+                      f"MD={chat_makes.MAX_DEPTH},MB={chat_makes.EXPORT_MESSAGE_BYTES};", head, "Kairos's own limits")
+        self.assertIn("window.localStorage", head)
+        self.assertNotIn("__", head.split("<script>", 2)[1].split("</script>", 1)[0], "every placeholder filled")
+        self.assertNotIn("saved-in-kairos-only", page, "the values saved in Kairos are not in the file")
+        self.assertNotIn(m["id"], page, "the file names no make")
+        _, again = self.export(m["id"])
+        self.assertIn(json.dumps(ns), again, "the same make exports to the same entry, so a newer export keeps its data")
+        chat_makes.update(m["id"], self.alice_chat, text="<p>v2</p>", by="Model")
+        _, v2 = self.export(m["id"])
+        self.assertIn(json.dumps(ns), v2, "every version of a make shares its entry")
+        _, theirs = self.export(other["id"])
+        self.assertNotIn(json.dumps(ns), theirs, "another make has its own entry")
+        self.assertIn(json.dumps(chat_makes.export_namespace(other["id"])), theirs)
 
     def test_a_document_diagram_and_code_export_as_static_pages(self):
         doc = self.make("alice", self.alice_chat, kind="document", title="Notes",
@@ -531,6 +557,11 @@ class FixPassTests(Base):
 class BridgeTests(unittest.TestCase):
     def test_the_bridge_answers_storage_for_the_hosts_make_and_limits_it(self):
         result = subprocess.run(["node", str(REPO / "scripts" / "test_makes_storage_bridge.cjs")], capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS", result.stdout)
+
+    def test_an_exported_apps_storage_keeps_values_within_its_limits_and_fails_soft(self):
+        result = subprocess.run(["node", str(REPO / "scripts" / "test_makes_export_storage.cjs")], capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("PASS", result.stdout)
 

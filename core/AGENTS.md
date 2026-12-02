@@ -41,7 +41,7 @@ where state lives. Routes and services call into it; it never imports `tabs/`.
   `ollama_client.py`, `llamacpp_engine.py`, `claude_cli.py`, `codex_cli.py`.
 - **Design canvas:** the `design_*.py` files. **Makes** (a chat's apps, documents, diagrams and code, with versions;
   an app runs in a sandboxed frame): `chat_makes.py` (store, frame policy and page, copies, an app's storage, the
-  self-contained export), `make_tools.py` (the tools) and `make_drafts.py` (a make shown live while the model writes it:
+  self-contained export, whose app keeps its storage in the browser), `make_tools.py` (the tools) and `make_drafts.py` (a make shown live while the model writes it:
   shown, never kept).
   **Computer use:** `computer*.py`.
 - **Storage:** `settings.py`, `constants.py`, `atomic_io.py`, `vault.py`,
