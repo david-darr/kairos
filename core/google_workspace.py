@@ -47,7 +47,9 @@ HOSTS = {
     "thumbnail": "https://lh3.googleusercontent.com",
     "calendar": "https://www.googleapis.com/calendar/v3",
     "gmail": "https://gmail.googleapis.com/gmail/v1",
-    "youtube": "https://www.googleapis.com/youtube/v3",
+    # A send or a draft with attachments past the JSON body's 5 MB limit goes up as a whole message (2026-12-02).
+    "gmail_upload": "https://gmail.googleapis.com/upload/gmail/v1",
+    "youtube":"https://www.googleapis.com/youtube/v3",
     "youtube_analytics": "https://youtubeanalytics.googleapis.com/v2",
     "youtube_upload": "https://www.googleapis.com/upload/youtube/v3",
 }
@@ -255,6 +257,36 @@ def resolve_calendar_account(user: str, account_id: str | None = None) -> str:
     if not chosen:
         raise GoogleError("Reconnect to add Calendar", 409)
     return resolve_account(user, chosen)
+
+
+def owns(user: str | None, ident: str, admin: bool = False) -> bool:
+    """Whether this Kairos user's work may use the account: their own, or one from before ownership only for an admin
+    (an admin's chat, or a run whose user is an admin or the single local user), as the email tools rule it
+    (core/email_read.py). Chris's list item 2, 2026-12-02."""
+    from core.email_read import _is_admin
+    owner = ((_state().get("accounts") or {}).get(ident) or {}).get("owner")
+    return bool(user) and (owner == user or (owner is None and (admin or _is_admin(user))))
+
+
+def resolve_own_account(user: str, account_id: str | None = None, calendar: bool = False, admin: bool = False) -> str:
+    """The account the Google tools use for this user's chat, run or bot: as resolve_account (or the calendar one), but
+    only an account the user owns (owns()). A named account that isn't theirs gets the unknown-account refusal; with
+    none named and a default that isn't theirs, their own first account is used."""
+    failed = None
+    try:
+        ident = resolve_calendar_account(user, account_id) if calendar else resolve_account(user, account_id)
+    except GoogleError as problem:
+        if account_id:
+            raise
+        ident, failed = None, problem
+    if ident and owns(user, ident, admin):
+        return ident
+    if account_id:
+        raise GoogleError("Unknown Google account", 404)
+    mine = [item["id"] for item in _library(_accounts(_state(), user)) if owns(user, item["id"], admin)]
+    if not mine:
+        raise failed or GoogleError("Connect your own Google account in Library first", 401)
+    return mine[0]
 
 
 @contextmanager
@@ -763,7 +795,7 @@ def request_kind(api: str, method: str, path: str, body, params=None) -> str | N
             return None   # no delete request (checked above)
     if api == "forms" and method == "POST" and (tail == "/forms" or tail.endswith(":batchUpdate")):
         return None
-    if api == "gmail" and ((method == "POST" and tail == "/users/me/drafts")
+    if api in ("gmail", "gmail_upload") and ((method == "POST" and tail == "/users/me/drafts")
                            or (method == "PUT" and _GMAIL_DRAFT.match(tail))
                            or (method == "POST" and _GMAIL_MODIFY.match(tail))):
         return None   # a draft or a label change stays in the person's own mailbox; nothing is sent
@@ -1290,8 +1322,9 @@ async def calendar_action(action: str, *, calendar_id: str = "primary", event_id
 
 async def send_gmail(account: str, to: list[str], subject: str, body: str,
                      cc: list[str] | None = None, in_reply_to: str | None = None, user: str | None = None,
-                     by_kairos: bool = True) -> dict:
-    """Send one plain-text message as the given connected Google account."""
+                     by_kairos: bool = True, attachments: list[dict] | None = None) -> dict:
+    """Send one plain-text message as the given connected Google account. `attachments` are {name, mime, data}
+    (core/email_attachments.py has already checked their source and size)."""
     data = _state()
     ident = resolve_account(user, account)
     record = data["accounts"][ident]
@@ -1299,9 +1332,21 @@ async def send_gmail(account: str, to: list[str], subject: str, body: str,
         raise GoogleError(f"Reconnect {record.get('email') or 'this account'} in Library to allow sending email", 409)
     if by_kairos and record.get("email_send_off"):
         raise GoogleError(f"Sending is turned off for {record.get('email') or 'this account'}. Turn it on in Library", 409)
+    message = mime_message(record.get("email") or "", to, cc or [], subject, body, in_reply_to, attachments)
+    result = await _gmail_message_call(ident, "/users/me/messages/send", message.as_bytes())
+    return {"id": result.get("id"), "thread_id": result.get("threadId"), "from": record.get("email")}
+
+
+# The JSON body of a Gmail call holds at most 5 MB; a message past this (base64 grows it by a third) is uploaded whole.
+GMAIL_JSON_LIMIT = 3_500_000
+
+
+def mime_message(sender: str, to: list[str], cc: list[str], subject: str, body: str, in_reply_to: str | None,
+                 attachments: list[dict] | None = None) -> EmailMessage:
     message = EmailMessage()
-    message["From"] = record.get("email") or ""
-    message["To"] = ", ".join(to)
+    message["From"] = sender
+    if to:
+        message["To"] = ", ".join(to)
     if cc:
         message["Cc"] = ", ".join(cc)
     message["Subject"] = subject
@@ -1309,9 +1354,29 @@ async def send_gmail(account: str, to: list[str], subject: str, body: str,
         message["In-Reply-To"] = in_reply_to
         message["References"] = in_reply_to
     message.set_content(body)
-    raw = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
-    result = await request("gmail", "POST", "/users/me/messages/send", body={"raw": raw}, account=ident)
-    return {"id": result.get("id"), "thread_id": result.get("threadId"), "from": record.get("email")}
+    for item in attachments or []:
+        maintype, _, subtype = str(item.get("mime") or "application/octet-stream").partition("/")
+        message.add_attachment(item["data"], maintype=maintype or "application", subtype=subtype or "octet-stream",
+                               filename=item["name"])
+    return message
+
+
+async def _gmail_message_call(ident: str, path: str, raw: bytes, *, method: str = "POST", thread_id: str | None = None,
+                              draft_id: str | None = None) -> dict:
+    """Send or save one whole message: in the JSON body when small, else through Gmail's upload endpoint (multipart:
+    the draft id or thread id as JSON, then the message itself)."""
+    draft = path.startswith("/users/me/drafts")
+    if len(raw) <= GMAIL_JSON_LIMIT:
+        message = {"raw": base64.urlsafe_b64encode(raw).decode("ascii"), **({"threadId": thread_id} if thread_id else {})}
+        body = ({"message": message, **({"id": draft_id} if draft_id else {})} if draft else message)
+        return await request("gmail", method, path, body=body, account=ident)
+    meta = {"threadId": thread_id} if thread_id else {}
+    meta = ({"message": meta, **({"id": draft_id} if draft_id else {})} if draft else meta)
+    boundary = "kairos" + secrets.token_hex(12)
+    content = (f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{json.dumps(meta)}\r\n"
+               f"--{boundary}\r\nContent-Type: message/rfc822\r\n\r\n").encode("utf-8") + raw + f"\r\n--{boundary}--".encode()
+    return await request("gmail_upload", method, path, params={"uploadType": "multipart"}, content=content,
+                         content_type=f"multipart/related; boundary={boundary}", account=ident, timeout=120)
 
 
 # -- reading mail (core/email_read.py) ------------------------------------------------------------
@@ -1410,6 +1475,88 @@ def _gmail_text(payload: dict) -> tuple[str, list[str]]:
     return text, names[:50]
 
 
+def pick_attachment(parts: list[dict], which) -> dict:
+    """One of a message's attachments, by its 1-based number in read_email's list or by its file name."""
+    if not parts:
+        raise GoogleError("That message has no attachments", 404)
+    wanted = str(which or "").strip()
+    if wanted.isdigit() and 1 <= int(wanted) <= len(parts):
+        return parts[int(wanted) - 1]
+    match = [p for p in parts if p["name"].lower() == wanted.lower()]
+    if not match:
+        raise GoogleError("No attachment by that name or number. Attachments: "
+                          + ", ".join(f"{i}. {p['name']}" for i, p in enumerate(parts, 1)), 404)
+    return match[0]
+
+
+async def gmail_attachment(account: str, message_id: str, which, *, user: str | None = None,
+                           max_bytes: int = MAX_DOWNLOAD) -> dict:
+    """One attachment's bytes, from an inbox this user may read: {name, mime, data}. Refused over max_bytes."""
+    ident = _gmail_reader(user, account)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", message_id or ""):
+        raise GoogleError("Unknown message id", 404)
+    item = await request("gmail", "GET", f"/users/me/messages/{message_id}", params={"format": "full"}, account=ident)
+    parts: list[dict] = []
+
+    def walk(part: dict, depth: int = 0) -> None:   # the same order _gmail_text lists the names in
+        if depth > 12 or not isinstance(part, dict):
+            return
+        body = part.get("body") if isinstance(part.get("body"), dict) else {}
+        if part.get("filename"):
+            parts.append({"name": str(part["filename"])[:200], "mime": str(part.get("mimeType") or ""),
+                          "size": int(body.get("size") or 0), "id": body.get("attachmentId"), "data": body.get("data")})
+        for child in part.get("parts") or []:
+            walk(child, depth + 1)
+
+    walk(item.get("payload") if isinstance(item.get("payload"), dict) else {})
+    chosen = pick_attachment(parts[:50], which)
+    if chosen["size"] > max_bytes:
+        raise GoogleError(f"{chosen['name']} is larger than the {max_bytes // (1024 * 1024)} MB Kairos reads", 413)
+    data = chosen["data"]
+    if not data:
+        if not isinstance(chosen["id"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,2000}", chosen["id"]):
+            raise GoogleError("That attachment can't be fetched", 404)
+        fetched = await request("gmail", "GET", f"/users/me/messages/{message_id}/attachments/{chosen['id']}",
+                                account=ident, timeout=120)
+        data = fetched.get("data") if isinstance(fetched, dict) else None
+    try:
+        raw = base64.urlsafe_b64decode(str(data or "") + "=" * (-len(str(data or "")) % 4))
+    except (ValueError, TypeError):
+        raise GoogleError("That attachment can't be read", 502)
+    if len(raw) > max_bytes:
+        raise GoogleError(f"{chosen['name']} is larger than the {max_bytes // (1024 * 1024)} MB Kairos reads", 413)
+    return {"name": chosen["name"], "mime": chosen["mime"], "data": raw}
+
+
+# Google's own formats, exported for an email attachment: what each becomes, and its file extension.
+DRIVE_EXPORTS = {"application/vnd.google-apps.document": ("application/pdf", ".pdf"),
+                 "application/vnd.google-apps.presentation": ("application/pdf", ".pdf"),
+                 "application/vnd.google-apps.drawing": ("application/pdf", ".pdf"),
+                 "application/vnd.google-apps.spreadsheet":
+                     ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx")}
+
+
+async def drive_attachment(file_id: str, account: str, max_bytes: int = MAX_DOWNLOAD) -> dict:
+    """A Drive file as an email attachment, {name, mime, data}: downloaded, or exported when it is a Google Doc, Sheet,
+    Slides or drawing. The caller resolves `account` for its own user first (resolve_own_account)."""
+    info = await file_info(file_id, account)
+    mime, name = str(info.get("mimeType") or ""), str(info.get("name") or "file")[:200]
+    if mime in DRIVE_EXPORTS:
+        mime, extension = DRIVE_EXPORTS[mime]
+        content = await file_content(file_id, mime, account)
+        name = name if name.lower().endswith(extension) else name + extension
+    elif mime.startswith("application/vnd.google-apps."):
+        raise GoogleError(f"{name} is a Google {mime.rsplit('.', 1)[-1]}, which can't be attached. Share its link instead",
+                          415)
+    else:
+        if int(info.get("size") or 0) > max_bytes:
+            raise GoogleError(f"{name} is larger than the {max_bytes // (1024 * 1024)} MB attachment limit", 413)
+        content = await file_content(file_id, account=account)
+    if len(content) > max_bytes:
+        raise GoogleError(f"{name} is larger than the {max_bytes // (1024 * 1024)} MB attachment limit", 413)
+    return {"name": name, "mime": mime or "application/octet-stream", "data": content}
+
+
 def _b64_text(data: str) -> str:
     try:
         raw = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
@@ -1428,23 +1575,9 @@ def _gmail_writer(user: str | None, account: str) -> str:
     return ident
 
 
-def _raw_message(sender: str, to: list[str], cc: list[str], subject: str, body: str, in_reply_to: str | None) -> str:
-    message = EmailMessage()
-    message["From"] = sender
-    if to:
-        message["To"] = ", ".join(to)
-    if cc:
-        message["Cc"] = ", ".join(cc)
-    message["Subject"] = subject
-    if in_reply_to:
-        message["In-Reply-To"] = in_reply_to
-        message["References"] = in_reply_to
-    message.set_content(body)
-    return base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
-
-
 async def gmail_draft(account: str, *, to: list[str], cc: list[str], subject: str, body: str,
-                      reply_to_id: str | None = None, draft_id: str | None = None, user: str | None = None) -> dict:
+                      reply_to_id: str | None = None, draft_id: str | None = None, user: str | None = None,
+                      attachments: list[dict] | None = None) -> dict:
     """Create a draft, or replace one this inbox already has. A reply draft joins the original's thread."""
     ident = _gmail_writer(user, account)
     record = (_state().get("accounts") or {})[ident]
@@ -1457,17 +1590,15 @@ async def gmail_draft(account: str, *, to: list[str], cc: list[str], subject: st
         thread_id = original.get("threadId")
         headers = {str(h.get("name", "")).lower(): str(h.get("value", "")) for h in (original.get("payload") or {}).get("headers") or []}
         in_reply_to = headers.get("message-id") or None
-    message = {"raw": _raw_message(record.get("email") or "", to, cc, subject, body, in_reply_to)}
-    if thread_id:
-        message["threadId"] = thread_id
+    raw = mime_message(record.get("email") or "", to, cc, subject, body, in_reply_to, attachments).as_bytes()
     if draft_id:
         # Only a draft Kairos made in this account: never one the person wrote themselves.
         if draft_id not in (record.get("kairos_drafts") or []):
             raise GoogleError("Kairos can replace only a draft it saved in this inbox", 404)
-        result = await request("gmail", "PUT", f"/users/me/drafts/{draft_id}", body={"id": draft_id, "message": message},
-                               account=ident)
+        result = await _gmail_message_call(ident, f"/users/me/drafts/{draft_id}", raw, method="PUT",
+                                           thread_id=thread_id, draft_id=draft_id)
     else:
-        result = await request("gmail", "POST", "/users/me/drafts", body={"message": message}, account=ident)
+        result = await _gmail_message_call(ident, "/users/me/drafts", raw, thread_id=thread_id)
         made = result.get("id")
         if isinstance(made, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", made):
             with _lock:

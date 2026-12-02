@@ -3009,7 +3009,9 @@ class ToolRegistryTests(unittest.TestCase):
         # write_repo_file is admin-only since roadmap phase 7 (2026-10-06).
         # send_email and list_email_accounts are open to members since 2026-11-16 (3d423939): a member's run sends from their own accounts.
         self.assertTrue({"send_email", "list_email_accounts"} <= plain, "a member's model can reach the email send tools")
-        self.assertEqual(admin - plain, {"run_shell", "google_drive", "google_sheets", "google_forms", "google_calendar",
+        # The Google tools are open to members and runs since 2026-12-02, on the person's own account (test_google_runs).
+        self.assertTrue({"google_drive", "google_sheets", "google_forms", "google_calendar"} <= plain)
+        self.assertEqual(admin - plain, {"run_shell",
                                          "write_repo_file", "hand_to_agent", "save_skill", "add_mcp_server",
                                          "design_system_save"})  # forge_app_logs: Forge sessions only (test_forge_apps); design_system_save: admins save design systems
         self.assertIn("Unknown tool", asyncio.run(reg.call("run_shell", {"command": "echo hi"}, reg.ToolContext(), reg.OPENAI)))

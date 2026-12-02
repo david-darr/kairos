@@ -93,7 +93,8 @@ async def send(message: dict, user: str) -> dict:
         raise ValueError(f"Sending is turned off for {message['from']}")
     if message["via"] == "Google":
         return await google.send_gmail(message["account_id"], message["to"], message["subject"], message["body"],
-                                       cc=message["cc"], in_reply_to=message["in_reply_to"], user=user)
+                                       cc=message["cc"], in_reply_to=message["in_reply_to"], user=user,
+                                       attachments=message.get("attachments"))
     # Approval may have waited while the account was removed or changed.
     if not any(a["id"] == message["account_id"] and a["via"] == "Email tab"
                and a["email"] == message["from"] for a in accounts(user)):
@@ -118,5 +119,6 @@ async def send(message: dict, user: str) -> dict:
             raise ValueError(f"Not sent: {problem}")
     await asyncio.to_thread(email_service.send_message, message["account_id"], ", ".join(message["to"]),
                             message["subject"], message["body"], in_reply_to=message["in_reply_to"],
-                            cc=", ".join(message["cc"]) or None, before_send=before_send)
+                            cc=", ".join(message["cc"]) or None, before_send=before_send,
+                            attachments=message.get("attachments"))
     return {"from": message["from"]}

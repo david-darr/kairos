@@ -1,0 +1,270 @@
+"""Email attachments, both ways (Chris's list item 4, 2026-12-02).
+
+Reading: read_email_attachment (core/tool_registry.py) fetches one attachment of a message in an inbox the person turned
+reading on for (the same mailboxes and daily limit as read_email, core/email_read.py). PDF, Word, Excel, PowerPoint, CSV
+and plain-text files come back as text; anything else (images, archives, programs) is saved to the account's own
+email_attachments folder and only its path is returned. Kairos never opens or runs a saved file, and a file type that
+runs when double-clicked gets ".blocked" added to its name. Everything is outside content: the caller fences it and
+marks the turn, so a send later in that turn always asks a person.
+
+Sending: send_email and draft_email take `attachments`, each a file in the person's own folders (the chat's workspace or
+vault, this account's uploads and saved attachments, a bot's own folder; never another account's or Kairos's own data)
+or a Google Drive file id, downloaded through the person's own Google sign-in (Google Docs, Sheets and Slides exported
+as PDF or Excel). Ten files, 18 MB in all. The send keeps its approval, and the card names every file with its size.
+"""
+from __future__ import annotations
+
+import asyncio
+import mimetypes
+import os
+import re
+import secrets
+import tempfile
+import time
+from pathlib import Path
+from typing import Optional
+
+from core import accounts
+from core.email_read import ReadRefused
+
+MB = 1024 * 1024
+READ_MAX = 15 * MB           # one attachment read
+SEND_MAX_TOTAL = 18 * MB     # every attachment of one message: Gmail takes 25 MB once base64 has grown it
+SEND_MAX_FILES = 10
+TEXT_CAP = 40_000            # characters of extracted text per read
+OFFICE = (".docx", ".xlsx", ".pptx")
+TEXT = (".txt", ".md", ".csv", ".tsv", ".json", ".xml", ".html", ".htm", ".ics", ".vcf", ".log", ".yaml", ".yml")
+# Saved under a name that no longer opens with a double-click: these run code, or hold macros.
+RUNS_WHEN_OPENED = frozenset(""".exe .com .bat .cmd .msi .msp .scr .pif .cpl .dll .ps1 .psm1 .vbs .vbe .js .jse .wsf .wsh
+.hta .lnk .url .reg .jar .msc .gadget .application .appref-ms .sh .py .pyw .docm .xlsm .pptm .dotm .xltm .iso .img .vhd
+.vhdx""".split())
+
+
+class AttachmentRefused(ValueError):
+    """A plain-language refusal, shown as the tool's answer."""
+
+
+def size_text(size: int) -> str:
+    return f"{size / MB:.1f} MB" if size >= MB else f"{max(1, round(size / 1024))} KB"
+
+
+def safe_name(name) -> str:
+    base = re.split(r"[\\/]", str(name or ""))[-1]
+    base = re.sub(r'[\x00-\x1f\x7f<>:"|?*]', "_", base).strip(" .")
+    return base[:150] or "attachment"
+
+
+def _mime(name: str, declared: Optional[str] = None) -> str:
+    clean = str(declared or "").split(";")[0].strip().lower()
+    if re.fullmatch(r"[a-z0-9.+-]+/[a-z0-9.+-]+", clean) and clean != "application/octet-stream":
+        return clean
+    return mimetypes.guess_type(name)[0] or "application/octet-stream"
+
+
+# -- the person's own files ------------------------------------------------------------------------------------------
+
+def saved_dir() -> str:
+    """Where read attachments that are not text land: this account's own folder."""
+    return accounts.path("email_attachments")
+
+
+def own_roots(session_id=None, agent_id=None) -> list[str]:
+    from core import style_reference
+    return style_reference.allowed_roots(session_id, agent_id) + [saved_dir()]
+
+
+def own_file(raw, session_id=None, agent_id=None) -> Path:
+    """The real file a path names, only inside the person's own folders, never another account's or Kairos's own data
+    nor a sensitive folder (the same rules a style reference's path follows, core/style_reference.py)."""
+    from core import style_reference
+    roots = own_roots(session_id, agent_id)
+    candidate = style_reference.real_target(raw, roots[0])
+    if candidate is None:
+        raise AttachmentRefused("Give the file's path exactly: no quotes, no ~, no link.")
+    if not style_reference._inside(candidate, roots):
+        raise AttachmentRefused(f"{safe_name(raw)} is outside your own folders. Attach files from this chat's workspace, "
+                                "your vault, your uploads or saved email attachments, or from Google Drive.")
+    try:
+        style_reference.own_data(candidate)
+    except style_reference.ReferenceError as problem:
+        raise AttachmentRefused(str(problem).replace("a reference", "an email attachment"))
+    if not os.path.isfile(candidate):
+        raise AttachmentRefused(f"No file is at {safe_name(raw)}.")
+    return Path(candidate)
+
+
+# -- attaching to a send or a draft ----------------------------------------------------------------------------------
+
+async def collect(owner: str, items, session_id=None, agent_id=None) -> list[dict]:
+    """Each attachment as {name, mime, data, size, source}, refused as a whole when any one is not allowed or the total
+    is too big. `items`: a list of {"path": ...} or {"drive_file_id": ..., "drive_account": ...} (a bare string is a path)."""
+    if items in (None, "", []):
+        return []
+    if not isinstance(items, list) or len(items) > SEND_MAX_FILES:
+        raise AttachmentRefused(f"attachments is a list of up to {SEND_MAX_FILES} files.")
+    from core import google_workspace as google
+    out, total = [], 0
+    for item in items:
+        item = {"path": item} if isinstance(item, str) else item
+        if not isinstance(item, dict):
+            raise AttachmentRefused("Each attachment is {\"path\": ...} or {\"drive_file_id\": ...}.")
+        path, drive = item.get("path"), item.get("drive_file_id")
+        if bool(path) == bool(drive) or not isinstance(path or drive, str):
+            raise AttachmentRefused("Each attachment names one path or one drive_file_id.")
+        room = SEND_MAX_TOTAL - total
+        if path:
+            file = own_file(path, session_id, agent_id)
+            if file.stat().st_size > room:
+                raise AttachmentRefused(f"{file.name} would take the attachments past {size_text(SEND_MAX_TOTAL)}.")
+            data = await asyncio.to_thread(file.read_bytes)
+            got = {"name": safe_name(file.name), "mime": _mime(file.name), "data": data, "source": "your files"}
+        else:
+            try:
+                ident = google.resolve_own_account(owner, item.get("drive_account"))
+                found = await google.drive_attachment(drive, ident, max_bytes=room)
+            except google.GoogleError as problem:
+                raise AttachmentRefused(f"Drive file {drive[:80]}: {problem}")
+            got = {"name": safe_name(found["name"]), "mime": _mime(found["name"], found["mime"]), "data": found["data"],
+                   "source": "Google Drive"}
+        got["size"] = len(got["data"])
+        total += got["size"]
+        if total > SEND_MAX_TOTAL:
+            raise AttachmentRefused(f"The attachments come to more than {size_text(SEND_MAX_TOTAL)}.")
+        out.append(got)
+    return out
+
+
+def summary(files: list[dict]) -> str:
+    """What an approval card says about the files: every name, size and source."""
+    if not files:
+        return ""
+    total = sum(f["size"] for f in files)
+    return (f"Attachments ({len(files)}, {size_text(total)} in all):\n"
+            + "\n".join(f"- {f['name']} ({size_text(f['size'])}, from {f['source']})" for f in files))
+
+
+async def describe_send(ctx, args: dict) -> tuple[str, str]:
+    """A bot's send card (core/permissions.py gate_bot_call): who it goes to and every attachment with its size, read
+    without downloading. Never raises: what cannot be checked says so, and the send itself checks again."""
+    args = args if isinstance(args, dict) else {}
+    lines = [f"To: {str(args.get('to') or '')[:500]}", f"Subject: {str(args.get('subject') or '')[:300]}"]
+    items = args.get("attachments") if isinstance(args.get("attachments"), list) else []
+    if items:
+        lines.append(f"Attachments ({len(items)}):")
+    for item in items[:SEND_MAX_FILES + 1]:
+        item = {"path": item} if isinstance(item, str) else item if isinstance(item, dict) else {}
+        try:
+            if item.get("path"):
+                file = own_file(item["path"], getattr(ctx, "session_id", None), getattr(ctx, "agent_id", None))
+                lines.append(f"- {file.name} ({size_text(file.stat().st_size)}, from your files)")
+            elif item.get("drive_file_id"):
+                from core import google_workspace as google
+                from core.tool_registry import _tab_task_owner
+                ident = google.resolve_own_account(_tab_task_owner(ctx), item.get("drive_account"))
+                info = await google.file_info(str(item["drive_file_id"]), ident)
+                size = int(info.get("size") or 0)
+                lines.append(f"- {safe_name(info.get('name'))} ({size_text(size) if size else 'exported when sent'}, "
+                             "from Google Drive)")
+            else:
+                lines.append("- (not a file: it will be refused)")
+        except Exception:  # noqa: BLE001 - the card still shows; the send refuses what it cannot attach
+            lines.append(f"- {safe_name(item.get('path') or item.get('drive_file_id'))} (could not be checked: the send "
+                         "refuses it if it is not allowed)")
+    body = str(args.get("body") or "")
+    lines.append("")
+    lines.append(body[:1500])
+    return f"Let this bot send email from {str(args.get('from_account') or '')[:200]}", "\n".join(lines)
+
+
+# -- reading one ------------------------------------------------------------------------------------------------------
+
+def extract_text(name: str, data: bytes) -> Optional[str]:
+    """The text of a PDF, Office, CSV or plain-text file, capped; None for anything else, or a PDF with no text layer."""
+    extension = os.path.splitext(name)[1].lower()
+    if extension in TEXT:
+        text = data[:TEXT_CAP * 4].decode("utf-8", errors="replace")
+        if extension in (".html", ".htm"):
+            from core.email_read import html_to_text
+            text = html_to_text(text)
+        return text
+    if extension not in OFFICE and extension != ".pdf":
+        return None
+    with tempfile.TemporaryDirectory(prefix="kairos-attachment-") as folder:
+        path = Path(folder) / ("file" + extension)
+        path.write_bytes(data)
+        if extension == ".pdf":
+            from core import attachments
+            if attachments.pdfium is None:
+                return None
+            try:
+                pdf = attachments.pdfium.PdfDocument(str(path))
+            except Exception:  # noqa: BLE001 - a damaged or locked PDF is saved instead
+                return None
+            try:
+                pages = []
+                for index in range(min(len(pdf), 60)):
+                    pages.append(pdf[index].get_textpage().get_text_range())
+                    if sum(map(len, pages)) >= TEXT_CAP:
+                        break
+            finally:
+                pdf.close()
+            text = "\n\n".join(pages)
+            return text if text.strip() else None
+        import json
+        from core import office_preview
+        try:
+            return json.dumps(office_preview.extract(path, extension, images=False), ensure_ascii=False)
+        except (office_preview.PreviewUnavailable, OSError, ValueError):
+            return None
+
+
+def save(name: str, data: bytes) -> str:
+    """Write a non-text attachment into the account's own folder under a fresh name, never overwriting, never opened."""
+    folder = saved_dir()
+    os.makedirs(folder, exist_ok=True)
+    clean = safe_name(name)
+    if os.path.splitext(clean)[1].lower() in RUNS_WHEN_OPENED:
+        clean += ".blocked"
+    path = os.path.join(folder, f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}-{clean}")
+    with open(path, "xb") as handle:
+        handle.write(data)
+    return path
+
+
+async def read(owner: str, ref: str, which, *, account: Optional[str] = None) -> dict:
+    """One attachment of a message from list_email: its text, or where it was saved."""
+    from core import email_read
+    if not isinstance(ref, str) or not ref:
+        raise ReadRefused("id is a message id from list_email.")
+    if which in (None, ""):
+        raise ReadRefused("attachment is the file's name or its number in read_email's list.")
+    box = email_read._pick(owner, account, via="Google" if ref.startswith("g.") else "Email tab" if ref.startswith("i.")
+                           else None)
+    email_read.spend("read")
+    if box["via"] == "Google":
+        from core import google_workspace as google
+        if not ref.startswith("g."):
+            raise ReadRefused("That message id is not one list_email gave for this inbox.")
+        try:
+            got = await google.gmail_attachment(box["id"], ref[2:], which, user=owner, max_bytes=READ_MAX)
+        except google.GoogleError as problem:
+            raise ReadRefused(str(problem))
+    else:
+        from services.email_service import email_service
+        mailbox, validity, uid = email_read._parse_imap_ref(ref)
+        try:
+            got = await asyncio.to_thread(email_service.fetch_attachment, box["id"], mailbox, uid, validity, which,
+                                          READ_MAX)
+        except (OSError, ValueError, KeyError) as problem:
+            raise ReadRefused(f"Could not read that attachment: {problem}")
+    name, data = safe_name(got["name"]), got["data"]
+    result = {"account": box["email"], "attachment": name, "size": size_text(len(data)), "type": _mime(name, got["mime"])}
+    text = await asyncio.to_thread(extract_text, name, data)
+    if text is not None:
+        clipped = len(text) > TEXT_CAP
+        result["text"] = text[:TEXT_CAP] + ("\n[cut: the rest is longer than Kairos reads at once]" if clipped else "")
+        return result
+    path = await asyncio.to_thread(save, name, data)
+    result.update(saved_to=path, note="Not text, so it was saved to your files and not opened. Kairos never runs it. "
+                                      "It can be attached to an email by this path.")
+    return result

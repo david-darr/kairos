@@ -229,6 +229,9 @@ class NativeVerdicts(Reset):
 
     def test_google_account_scope_and_read_actions(self):
         bot = make_bot("Native F", connector_scopes={"google": "read"})
+        # The Google tools are opt-in since 2026-12-02 (runs and bots got them): never through the app's scope alone.
+        self.assertEqual(verdict(bot, "google_calendar", {"action": "list_events"}).code, "not_selected")
+        agent_service.update(bot, connector_tools={"google": {"tools": ["google_calendar"]}})
         self.assertTrue(verdict(bot, "google_calendar", {"action": "list_events"}).allowed)
         v = verdict(bot, "google_calendar", {"action": "delete"})
         self.assertFalse(v.allowed)

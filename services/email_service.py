@@ -240,12 +240,12 @@ class EmailService:
         return self.set_switch(account_id, "read", enabled)
 
     def append_draft(self, account_id: str, to: str, cc: str, subject: str, body: str,
-                     in_reply_to: str | None = None) -> dict:
+                     in_reply_to: str | None = None, attachments: list | None = None) -> dict:
         """Save a draft in the account's Drafts folder. Nothing is sent."""
         account = self.get_account(account_id, decrypted=True)
         if account is None:
             raise KeyError("Email account not found")
-        msg = MIMEText(body)
+        msg = _message(body, attachments)
         msg["From"] = account["email"]
         if to:
             msg["To"] = to
@@ -392,15 +392,63 @@ class EmailService:
                 "to": _decode_header(msg.get("To", ""))[:1000], "cc": _decode_header(msg.get("Cc", ""))[:1000],
                 "body": "\n".join(plain) if plain else html_to_text("\n".join(html)), "attachments": names[:50]}
 
+    def fetch_attachment(self, account_id: str, mailbox: str, uid: str, uidvalidity: str, which,
+                         max_bytes: int) -> dict:
+        """One attachment of one message, read-only: {name, mime, data}, by its number in fetch_message's list or its
+        name. A message larger than max_bytes (plus room for the mail around it) is refused before it is downloaded."""
+        if not str(uid).isdigit() or int(uid) < 1 or not str(uidvalidity).isdigit():
+            raise ValueError("Invalid message reference")
+        account = self.get_account(account_id, decrypted=True)
+        if account is None:
+            raise KeyError("Email account not found")
+        with imaplib.IMAP4_SSL(account["imap_host"], account["imap_port"], timeout=30) as imap:
+            imap.login(account["email"], decrypt(account["password_encrypted"]))
+            status, _ = imap.select(_quoted(mailbox), readonly=True)
+            if status != "OK":
+                raise ValueError("Could not open that mailbox")
+            if _uidvalidity(imap) != str(uidvalidity):
+                raise KeyError("This mailbox changed. List the mail again.")
+            status, data = imap.uid("fetch", str(uid), "(RFC822.SIZE)")
+            lines = b" ".join(p[0] if isinstance(p, tuple) else p for p in data or [] if isinstance(p, (bytes, tuple)))
+            found = re.search(rb"RFC822\.SIZE\s+(\d+)", lines)
+            if status != "OK" or not found:
+                raise KeyError("Email not found")
+            # Base64 makes an attachment a third larger in the message than on disk.
+            if int(found.group(1)) > max_bytes * 4 // 3 + 1_000_000:
+                raise ValueError(f"This message is larger than the {max_bytes // (1024 * 1024)} MB Kairos reads")
+            status, data = imap.uid("fetch", str(uid), "(BODY.PEEK[])")
+            payload = next((p[1] for p in (data or []) if isinstance(p, tuple) and isinstance(p[1], bytes)), None)
+            if status != "OK" or payload is None:
+                raise KeyError("Email not found")
+        msg = email.message_from_bytes(payload)
+        parts = []
+        for part in msg.walk():   # the same order fetch_message lists the names in
+            if part.is_multipart():
+                continue
+            filename = part.get_filename()
+            if filename or part.get_content_disposition() == "attachment":
+                parts.append({"name": _decode_header(filename or "attachment")[:200], "part": part})
+        from core.google_workspace import GoogleError, pick_attachment
+        try:
+            chosen = pick_attachment(parts[:50], which)
+        except GoogleError as problem:
+            raise ValueError(str(problem))
+        data = chosen["part"].get_payload(decode=True) or b""
+        if len(data) > max_bytes:
+            raise ValueError(f"{chosen['name']} is larger than the {max_bytes // (1024 * 1024)} MB Kairos reads")
+        return {"name": chosen["name"], "mime": chosen["part"].get_content_type(), "data": data}
+
     def send_message(self, account_id: str, to: str, subject: str, body: str,
-                     in_reply_to: str | None = None, cc: str | None = None, before_send=None) -> None:
-        """`before_send` runs just before the message goes (after connecting and signing in); it raises to drop it."""
+                     in_reply_to: str | None = None, cc: str | None = None, before_send=None,
+                     attachments: list | None = None) -> None:
+        """`before_send` runs just before the message goes (after connecting and signing in); it raises to drop it.
+        `attachments` are {name, mime, data}, already checked by core/email_attachments.py."""
         account = self.get_account(account_id, decrypted=True)
         if account is None:
             raise KeyError(f"no such account: {account_id}")
         password = decrypt(account["password_encrypted"])
 
-        msg = MIMEText(body)
+        msg = _message(body, attachments)
         msg["From"] = account["email"]
         msg["To"] = to
         msg["Subject"] = subject
@@ -433,6 +481,20 @@ _LIST_LINE = re.compile(r'^\((?P<flags>[^)]*)\)\s+(?:"[^"]*"|NIL)\s+(?P<name>.+)
 
 _DRAFT_NAMES = ("Drafts", "Draft", "[Gmail]/Drafts", "INBOX.Drafts", "INBOX/Drafts")
 _ARCHIVE_NAMES = ("Archive", "Archives", "[Gmail]/All Mail", "INBOX.Archive", "INBOX/Archive")
+
+
+def _message(body: str, attachments: list | None):
+    """Plain text alone, as always; with attachments, a multipart message carrying each {name, mime, data}."""
+    if not attachments:
+        return MIMEText(body)
+    from email.message import EmailMessage
+    msg = EmailMessage()
+    msg.set_content(body)
+    for item in attachments:
+        maintype, _, subtype = str(item.get("mime") or "application/octet-stream").partition("/")
+        msg.add_attachment(item["data"], maintype=maintype or "application", subtype=subtype or "octet-stream",
+                           filename=item["name"])
+    return msg
 
 
 def _sent_folder(imap) -> str:
