@@ -4,6 +4,8 @@ A preview reads a few well-known files under the person's home folder and lists 
 copies nothing and runs nothing. Applying imports only what the person selected, and everything lands
 inert: MCP servers are saved switched OFF with no secret values (their header, variable and key
 names are listed as "needs a value"), skills come in switched off for review (bot_skill_import).
+A local command (stdio) is shown whole in the preview (`command_line`) and is saved only when the apply names that
+exact line in `confirm` (Settings > Connectors, 2026-12-02); it is still saved off, and nothing is ever run here.
 
 Bounds: 1 MiB per config file, 100 servers in all, two seconds for the scan, no links or junctions,
 nothing outside the home folder, and credential files are never opened. Secret values are dropped
@@ -94,6 +96,12 @@ def _scrub_url(url: str) -> tuple[str, list]:
     return urlunsplit((parts.scheme, host, parts.path, urlencode(kept), "")), removed
 
 
+def command_line(command: str, args: list) -> str:
+    """One line a person can read: each part quoted when it holds a space or a quote, so nothing hides between parts."""
+    return " ".join(json.dumps(part) if (not part or any(c.isspace() or c in "\"'" for c in part)) else part
+                    for part in [command, *args])
+
+
 def _entry(tool: str, name: str, blob: dict) -> dict:
     row = {"tool": tool, "name": name, "status": "ready", "reason": "", "gaps": [], "warnings": [], "summary": ""}
     try:
@@ -102,6 +110,8 @@ def _entry(tool: str, name: str, blob: dict) -> dict:
         return {**row, "status": "refused", "reason": str(error)}
     draft, gaps = built["draft"], built["gaps"]
     row["name"] = draft["name"]
+    if integrations.reserved_server_name(draft["name"]):   # it would pass for Kairos's own tools
+        return {**row, "status": "refused", "reason": "That name is Kairos's own. Rename it in its file to import it."}
     row["gaps"] = [g for names in gaps.values() for g in names]
     if draft["transport"] == "stdio":
         clean_args, secret_args = [], []
@@ -115,10 +125,13 @@ def _entry(tool: str, name: str, blob: dict) -> dict:
         draft["args"] = clean_args
         row["gaps"] += secret_args
         row["summary"] = Path(draft["command"].replace("\\", "/")).name
+        # The whole command, as it would run, for the person to read before it is saved (Connectors page, 2026-12-02).
+        row["transport"], row["command_line"] = "stdio", command_line(draft["command"], clean_args)
     else:
         draft["url"], removed = _scrub_url(draft["url"])
         row["gaps"] += removed
         row["summary"] = urlsplit(draft["url"]).hostname or ""
+        row["transport"], row["url"] = "http", draft["url"]
     row["warnings"] = ["Needs a value before it can work: " + ", ".join(row["gaps"]) + "."] if row["gaps"] else []
     try:
         bot_mcp_config.clean({k: v for k, v in draft.items() if k != "headers"})
@@ -166,8 +179,11 @@ def scan(home=None, *, seconds: float = 2.0, clock=time.monotonic, include_skill
 def apply(selections: dict, *, home=None, bot_id=None) -> dict:
     """Import the chosen entries, inert. `selections` is {"mcp": [{"tool", "name"}], "skills": [{"tool", "folder"}]}.
     Re-scans first, so only what is still there and still clean is imported."""
-    if not isinstance(selections, dict) or set(selections) - {"mcp", "skills"}:
+    if not isinstance(selections, dict) or set(selections) - {"mcp", "skills", "confirm"}:
         raise McpConfigError("Choose what to import.")
+    # A local command is saved only when the person confirmed that exact command line, as the preview showed it.
+    confirmed = {(c.get("tool"), c.get("name"), c.get("command_line")) for c in selections.get("confirm") or []
+                 if isinstance(c, dict)}
     wanted_mcp = {(s.get("tool"), s.get("name")) for s in selections.get("mcp") or [] if isinstance(s, dict)}
     wanted_skills = [s for s in selections.get("skills") or [] if isinstance(s, dict)]
     if not wanted_mcp and not wanted_skills:
@@ -189,6 +205,9 @@ def apply(selections: dict, *, home=None, bot_id=None) -> dict:
                 results["mcp"].append({"tool": tool, "name": name, "status": "missing", "reason": "It is no longer in that file."})
             elif row["status"] != "ready":
                 results["mcp"].append({"tool": tool, "name": name, "status": row["status"], "reason": row["reason"]})
+            elif row.get("command_line") and (tool, name, row["command_line"]) not in confirmed:
+                results["mcp"].append({"tool": tool, "name": name, "status": "unconfirmed",
+                                       "reason": "Read its command and confirm it before it is imported."})
             else:
                 draft = {**row["_draft"], "enabled": False}  # imported servers are always saved off, with no secrets
                 try:

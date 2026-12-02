@@ -1074,7 +1074,7 @@ export async function render(container, tabId, options = {}) {
   const docItem = menuItem(ICON_DOC, "Documents", () => { closeMenu(overflowMenu); openDocumentsMenu(overflowBtn); });
   const workspaceItem = menuItem(ICON_WORKSPACE, "Workspace", () => { closeMenu(overflowMenu); openWorkspaceModal(); });
   const skillItem = menuItem(ICON_PROMPT, "Use a skill", () => { closeMenu(overflowMenu); chatReferences?.openPicker({ kind: 'skill' }); });
-  const integrationsItem = menuItem(ICON_PLUG, "Integrations", () => { closeMenu(overflowMenu); openIntegrationsModal(); });
+  const integrationsItem = menuItem(ICON_PLUG, "Connectors", () => { closeMenu(overflowMenu); openIntegrationsModal(); });
   // Side browser (David's ask 2026-09-15) — an explicit user action, which
   // is the only way the pane ever opens. The other entry point is activating
   // a link in a reply (see app.js's onOpenRequest). Nothing opens it
@@ -2010,17 +2010,19 @@ async function openWorkspaceModal(opener = document.activeElement) {
   await navigateWorkspace((session && session.workspace_dir) || "", body, pathInput, useBtn);
 }
 
-// -- integrations / connectors (David's ask 2026-08-31, matching Claude's
-// own per-conversation connector toggle — Settings > Integrations owns
-// adding/removing MCP Tool Servers; this is just which of the already-
-// registered ones this specific chat can reference). ---------------------
+// -- connectors (David's ask 2026-08-31, matching Claude's own per-conversation
+// connector toggle; "+ > Connectors" since 2026-12-02). Settings > Connectors owns
+// adding and removing them and each tool's Allowed / Ask / Off; this is just which
+// of the connected ones this specific chat can use. ---------------------------
 async function openIntegrationsModal(opener = document.activeElement) {
   const body = el("div", { class: "workspace-body" });
   const saveBtn = el("button", { type: "button", class: "btn rd-pill rd-pill-primary", text: "Save" });
-  const dialog = openPanelDialog({ title: "Integrations", opener, className: "workspace-panel",
+  const manage = el("button", { type: "button", class: "btn quiet", text: "Manage connectors",
+    onclick: () => { dialog.close(); import("./settings.js").then((m) => m.openSettingsWindow("connections")); } });
+  const dialog = openPanelDialog({ title: "Connectors", opener, className: "workspace-panel",
     body: el("div", { class: "workspace-modal" }, [
-      el("div", { class: "muted", text: "Which connected integrations this chat can reference. Add or remove integrations themselves in Settings." }), body]),
-    footer: el("div", {}, [saveBtn]) });
+      el("div", { class: "muted", text: "Which connectors this chat can use. Add them, remove them and choose what each tool may do in Settings > Connectors." }), body]),
+    footer: el("div", {}, [manage, saveBtn]) });
 
   const [allIntegrations, session] = await Promise.all([
     api("/api/integrations").catch(() => []),
@@ -2032,7 +2034,7 @@ async function openIntegrationsModal(opener = document.activeElement) {
   const enabledIds = session ? (session.enabled_integration_ids ?? null) : null; // null = ordinary servers, not REA
 
   if (mcpIntegrations.length === 0) {
-    body.appendChild(el("div", { class: "workspace-empty", text: "No MCP Tool Server integrations added yet — add one in Settings > Integrations." }));
+    body.appendChild(el("div", { class: "workspace-empty", text: "No connectors yet. Add one in Settings > Connectors." }));
     saveBtn.style.display = "none";
     return;
   }

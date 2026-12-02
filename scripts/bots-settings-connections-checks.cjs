@@ -67,7 +67,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     assert.equal(await js("document.querySelector('.settings-nav-item.active')?.dataset.section"), 'connections', 'the old Integrations id lands on Connections');
     const nav = await js("[...document.querySelectorAll('.settings-nav-item')].map(n => n.dataset.section)");
     assert.ok(nav.includes('connections') && !nav.includes('integrations') && !nav.includes('bot-apps'), 'one Connections entry, no second page for the same job');
-    assert.equal(await text('.set-title'), 'Integrations');  // named like the phone app's page (Settings desk, 2026-11-29)
+    assert.equal(await text('.set-title'), 'Connectors');  // the Connectors page (feat/connectors-page, 2026-12-02)
     await open('bot-apps');
     await ready();
     assert.equal(await js("document.querySelector('.settings-nav-item.active')?.dataset.section"), 'connections', 'the old Connected apps id lands on Connections');
@@ -75,7 +75,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
 
     // -- The toolbar and the one filter set ---------------------------------------------------------------------------------
     assert.ok(await has('.bots-conn-searchbox .bots-conn-search') && await has('.bots-conn-add'), 'a search pill and Add');
-    assert.deepEqual(await js("[...document.querySelectorAll('.bots-conn-filterrow [role=radio]')].map(n => n.textContent)"), ['All', 'Connected', 'Not connected', 'Tool servers']);
+    assert.deepEqual(await js("[...document.querySelectorAll('.bots-conn-filterrow [role=radio]')].map(n => n.textContent)"), ['All', 'Connected', 'Not connected', 'Connectors']);
     assert.equal(await js("document.querySelectorAll('.set-page .bots-segmented, .set-page .segmented-tabs, .set-page .connectors-search').length"), await js("document.querySelectorAll('.set-page .bots-conn-editor .bots-segmented').length"), 'no second filter or search from the old pages');
 
     // -- Both halves in one list, in the row style; each tool server is ONE row ---------------------------------------------
@@ -87,8 +87,8 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
       assert.equal(await count(`[data-integration="${name}"]`), 0, `${name} has no second copy under Your integrations`);
     }
     assert.equal(await count('.integration-row[data-kind=mcp_server]'), 0, 'no tool server under Your integrations');
-    assert.equal(await js("[...document.querySelectorAll('.bots-card-label')].filter(n => /tool servers/i.test(n.textContent)).length"), 1, 'one tool servers card, with the shared limit shown once');
-    assert.match(await js("[...document.querySelectorAll('.bots-card-label')].find(n => /tool servers/i.test(n.textContent)).textContent"), /Tool servers \(3 of 20\)/);
+    assert.equal(await js("[...document.querySelectorAll('.bots-card-label')].filter(n => /^Connectors \\(/.test(n.textContent)).length"), 1, 'one connectors card, with the shared limit shown once');
+    assert.match(await js("[...document.querySelectorAll('.bots-card-label')].find(n => /^Connectors \\(/.test(n.textContent)).textContent"), /Connectors \(3 of 20\)/);
     assert.ok(await has('[data-integration="Home calendar"] .bots-conn-mark svg'), 'an integration row has its icon tile');
     assert.equal(await js("getComputedStyle(document.querySelector('[data-integration=\"Home calendar\"] .bots-conn-mark')).borderRadius"), '12px', 'tile corners');
     assert.equal(await js("document.querySelector('[data-integration=\"Home calendar\"] .bots-conn-chip').textContent"), 'Connected', 'a status pill');
@@ -226,9 +226,9 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await waitFor("!!document.querySelector('[data-server=Sentry]')");
     assert.ok(!await has('[data-server=Notion]') && !await has('[data-integration="Home calendar"]'), 'Not connected hides what is connected');
     assert.ok(await has('[data-app][data-state=available]') && await has('[data-server="Local files"]'), 'and lists the apps still to add and the servers that are down');
-    await filter('Tool servers');
+    await filter('Connectors');
     await waitFor("!document.querySelector('[data-app=google]')");
-    assert.equal(await count('.bots-conn-item[data-server=Notion]'), 1, 'Tool servers lists each server once');
+    assert.equal(await count('.bots-conn-item[data-server=Notion]'), 1, 'Connectors lists each server once');
     assert.ok(await has('.mcp-catalog') && !await has('[data-integration]'), 'with the catalog, and not the calendars or API services');
     await filter('All');
     await fill('.bots-conn-search', 'notion');
@@ -283,10 +283,10 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await js("document.querySelector('.confirm-panel .btn.danger').click()");
     await delay(300);
     assert.equal(removes('/api/integrations/i-api'), 1, 'confirming sends the DELETE');
-    // A tool server's Remove says plainly that bots and chats both lose it.
-    await clickText('[data-server="Local files"] .bots-btn', 'Remove');
+    // A connector's Disconnect says plainly that bots and chats both lose it.
+    await clickText('[data-server="Local files"] .bots-btn', 'Disconnect');
     await waitFor("!!document.querySelector('.confirm-panel')");
-    assert.match(await text('.confirm-panel'), /Bots and chats both lose this tool server/);
+    assert.match(await text('.confirm-panel'), /Bots and chats both lose this connector/);
     await js("document.querySelector('.confirm-panel .btn.danger').click()");
     await waitFor("!document.querySelector('[data-server=\"Local files\"]')");
     assert.equal(removes('/api/bots/mcp/i-local'), 1, 'one DELETE removes it for bots and chats');
@@ -327,7 +327,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     assert.ok(await has('[data-app=google] .bots-conn-detail') && !await has('.is-entering') && !await has('.bots-conn-chev.is-turning'), 'a redraw does not replay the opening');
     assert.equal(await count('.bots-conn .rd-arrive'), 0, 'nothing already on screen re-enters');
     await fill('.bots-conn-search', '');
-    await filter('Tool servers'); await filter('All');
+    await filter('Connectors'); await filter('All');
     assert.equal(await count('.bots-conn .rd-arrive'), 0, 'switching the filter back does not replay the rows either');
     await delay(500);
     await capture?.('desktop-settings-connections-open');

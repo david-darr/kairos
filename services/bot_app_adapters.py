@@ -64,7 +64,7 @@ class GoogleAdapter:
 
     def authorize(self, owner: str, redirect_base: str, alias: Optional[str] = None, account_id: Optional[str] = None) -> dict:
         if not self.configured():
-            raise AdapterError("Add your Google OAuth client ID in Settings > Integrations first.", 409)
+            raise AdapterError("Add your Google OAuth client ID in Settings > Connectors first.", 409)
         try:
             url = self.google.start_sign_in(redirect_base + "/google/oauth/callback", owner, bool(self.accounts(owner)) and account_id is None, account_id)
         except self.google.GoogleError as error:

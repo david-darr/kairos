@@ -110,6 +110,7 @@ def _masked(item: dict) -> dict:
                 status = None
         out["status"] = status
         out["pinned"] = "pinned_tools" in item
+        out["tool_modes"] = dict(item.get("tool_modes") or {})   # Settings > Connectors (core/connector_modes.py)
         out["held_tools"] = [{"name": name, **{k: held[k] for k in ("kind", "description")}}
                              for name, held in sorted((item.get("held_tools") or {}).items())]
     elif item["kind"] in ("caldav_calendar", "carddav_contacts", "ical_feed"):
@@ -124,6 +125,32 @@ def list_integrations() -> list[dict]:
 
 
 CATALOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcp_catalog.json")
+# Catalog addresses a provider has moved since the Hermes snapshot, each checked on the provider's own MCP page
+# (2026-12-02). Kept here, not in the generated JSON, so a regeneration cannot bring the old address back; a server
+# added at an old address moves to the new one the next time it is checked or signed in to (follow_moved).
+CATALOG_MOVED = {
+    "https://mcp.atlassian.com/v1/mcp/authv2": "https://mcp.atlassian.com/v2/mcp",   # support.atlassian.com, Rovo remote MCP
+    "https://mcp.datadoghq.com/api/unstable/mcp-server/mcp": "https://mcp.datadoghq.com/v1/mcp",   # docs.datadoghq.com/mcp_server/setup
+    "https://netlify-mcp.netlify.app/mcp": "https://mcp.netlify.com/mcp",   # docs.netlify.com agent setup guides
+    "https://mcp.squareup.com/sse": "https://mcp.squareup.com/mcp",   # developer.squareup.com/docs/mcp
+}
+
+
+def follow_moved(item_id: str) -> Optional[dict]:
+    """Move a server added at a catalog address its provider retired to the new address. Its sign-in and saved
+    secrets were made for the old address, so they are dropped (the person signs in again). Returns the record."""
+    data = _load()
+    item = data.get(item_id)
+    if not item or item.get("kind") != "mcp_server":
+        return item
+    new = CATALOG_MOVED.get((item.get("url") or "").rstrip("/")) or CATALOG_MOVED.get(item.get("url") or "")
+    if not new:
+        return item
+    item["url"] = new
+    for key in ("oauth", "status", "api_key_encrypted", "headers_encrypted"):
+        item.pop(key, None)
+    write_json_atomic(integrations_file(), data)
+    return item
 
 
 def mcp_catalog() -> list[dict]:
@@ -134,7 +161,7 @@ def mcp_catalog() -> list[dict]:
     Server integration."""
     import json
     with open(CATALOG_FILE, encoding="utf-8") as f:
-        servers = json.load(f)["servers"]
+        servers = [{**s, "url": CATALOG_MOVED.get(s.get("url"), s.get("url"))} for s in json.load(f)["servers"]]
     # REA is a local command rather than a hosted HTTP endpoint. Keep it
     # separate from the Hermes-sourced JSON catalog and its regeneration rule.
     from core.rea_integration import REA_PACKAGE, existing
@@ -270,7 +297,7 @@ def reference_tools(only_ids=None, user=None, is_admin=False, surface="claude") 
                 or (item.get("auth") == "oauth" and not (item.get("oauth") or {}).get("tokens"))):
             continue
         for name, tool in (item.get("discovered_tools") or {}).items():
-            if (name in (item.get("held_tools") or {})
+            if (name in (item.get("held_tools") or {}) or (item.get("tool_modes") or {}).get(name) == "off"
                     or (item.get("pinned_tools") or {}).get(name) != tool.get("fingerprint")):
                 continue
             if surface == "openai":
@@ -290,6 +317,15 @@ def held_tools(only_ids: Optional[list[str]] = None) -> dict[str, set]:
     return {item["name"]: set(item.get("held_tools") or {}) for item in _load().values()
             if item.get("kind") == "mcp_server" and (only_ids is None or item["id"] in only_ids)
             and item.get("held_tools")}
+
+
+def hidden_tools(only_ids: Optional[list[str]] = None) -> dict[str, set]:
+    """Tool names no model is offered, by server name: those held for review and those turned Off on the Connectors page."""
+    from core import connector_modes
+    out = {name: set(tools) for name, tools in held_tools(only_ids).items()}
+    for name, tools in connector_modes.off_tools(only_ids).items():
+        out.setdefault(name, set()).update(tools)
+    return out
 
 
 def claude_tool_name(server: str, tool: str) -> str:
@@ -402,7 +438,7 @@ def create_mcp_server(name: str, mcp_type: str, command: Optional[str] = None,
     if auth:
         data[item_id]["auth"] = auth
     if previous:
-        for key in ("pinned_tools", "enabled", "call_timeout_minutes", "result_budget", "origin", "http_kind"):
+        for key in ("pinned_tools", "enabled", "call_timeout_minutes", "result_budget", "origin", "http_kind", "tool_modes"):
             if key in previous:
                 data[item_id][key] = previous[key]
         if keep_api_key and not api_key:
@@ -481,7 +517,7 @@ def save_mcp_config(fields: dict, replace_id: Optional[str] = None) -> dict:
         item["oauth_client"] = {"client_id": client["client_id"], "scopes": client.get("scopes", ""),
                                 "client_secret_encrypted": old_secret if secret in ("keep", True) else (encrypt(secret) if secret else None)}
     if previous:
-        for keep in ("pinned_tools", "held_tools", "discovered_tools", "status"):
+        for keep in ("pinned_tools", "held_tools", "discovered_tools", "status", "tool_modes"):
             if keep in previous:
                 item[keep] = previous[keep]
         if previous.get("url") == item["url"] and previous.get("auth") == item.get("auth") and previous.get("oauth"):

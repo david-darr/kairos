@@ -1,5 +1,5 @@
 """Shared MCP discovery and permission-checked calls (2026-10-15)."""
-from core import integrations, mcp_client, mcp_oauth, permissions, tool_registry
+from core import connector_modes, integrations, mcp_client, mcp_oauth, permissions, tool_registry
 from services import bot_grants
 
 
@@ -38,12 +38,18 @@ async def call_tool(name, args, spec, integration_ids, ctx, *, rea_client=None, 
     refusal = bot_grants.mcp_refusal(ctx, spec, name, args)
     if refusal:
         return refusal
+    # The tool's mode from the Connectors page (core/connector_modes.py); a bot is judged by its own grants and level.
+    mode = connector_modes.mode_for(spec["server"], spec["name"], integration_ids)
+    if mode == connector_modes.OFF:
+        return f"Not run: {spec['server']}'s {spec['name']} is turned off in Settings > Connectors."
+    taint = getattr(ctx, "turn_taint", None)
+    mode = None if ctx.agent_id else connector_modes.effective(mode, spec["name"], bool(getattr(taint, "tainted", False)))
     decision = await permissions.decide(
         surface=ctx.permission_surface,
         tool=name, arguments=args if isinstance(args, dict) else {},
         title=f"{spec['server']}: {spec['name']}", description=spec["description"][:300],
         is_admin=ctx.is_admin, agent_id=ctx.agent_id, mcp=bot_grants.mcp_ident(spec) if ctx.agent_id else None,
-        bot_context={"invocation_id": getattr(ctx, "invocation_id", None)},
+        bot_context={"invocation_id": getattr(ctx, "invocation_id", None)}, connector_mode=mode,
     )
     if decision.behavior != "allow":
         return f"Not run: {decision.reason}"

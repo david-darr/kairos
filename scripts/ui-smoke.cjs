@@ -1934,7 +1934,7 @@ app.whenReady().then(async () => {
           // Durable work (roadmap phase 4): a running task offers Stop, a late
           // run says so, and a given-up delivery can be sent again.
           assert.ok(await js("[...document.querySelectorAll('#tasks-list button')].some(b => b.textContent === 'Stop')"), label + " a running task offers Stop");
-          assert.ok(await js("document.getElementById('tasks-list').textContent.includes('was given up — check Settings > Connections > Channels and connectors')"), label + " a given-up delivery is said on the last run");
+          assert.ok(await js("document.getElementById('tasks-list').textContent.includes('was given up — check Settings > Connectors > Messaging')"), label + " a given-up delivery is said on the last run");
           assert.ok(await js("[...document.querySelectorAll('#tasks-list .run-delivery button')].some(b => b.textContent === 'Send again')"), label + " and can be sent again");
           assert.ok(await js("[...document.querySelectorAll('#tasks-list .run-meta')].some(n => n.textContent.includes('late: due'))"), label + " a late run says so");
           await js("document.querySelector('#tasks-list .run-history-panel').open = true; document.getElementById('tasks-list').scrollIntoView()");
@@ -2297,13 +2297,13 @@ app.whenReady().then(async () => {
       // 2026-10-05), never Home. Opened here over Tasks to prove it.
       if (label === "mobile") {
         // A sub-page goes back to its page, the page to the list.
-        await js("document.querySelector('[data-section=channels]').click()");
+        await js("document.querySelector('[data-section=connections]').click()");
         await waitFor("document.querySelectorAll('.channel-row').length === 2");
         await js("document.querySelector('.channel-row[data-kind=telegram] .set-row-title').click()");
         await waitFor("document.querySelector('.settings-mobile-title').textContent === 'My phone'");
         await capture("mobile-channel-subpage");
         await js("document.querySelector('.settings-mobile-back').click()");
-        await waitFor("document.querySelector('.settings-mobile-title').textContent === 'Channels and connectors' && document.querySelectorAll('.channel-row').length === 2");
+        await waitFor("document.querySelector('.settings-mobile-title').textContent === 'Connectors' && document.querySelectorAll('.channel-row').length === 2");
         await js("document.querySelector('.settings-mobile-back').click()");
         await waitFor("document.querySelector('#view-content.settings-mobile-page')?.dataset.mobileView === 'list'");
       }
@@ -2516,7 +2516,7 @@ app.whenReady().then(async () => {
     assert.ok(await js(popupLook.split(popupRadius).join(sharedRadius) + "(document.querySelector('#overflow-menu'))"), "+ menu: shared popup look, above the composer");
     assert.ok(await js("[...document.querySelectorAll('.chat-input-bar button')].filter(b => !b.closest('#overflow-menu')).every(b => !b.classList.contains('chat-computer-toggle') && b.id !== 'chat-compact' && !['Capture screen', 'Computer', 'Compact'].includes(b.title) && !['Capture screen', 'Computer', 'Compact'].includes(b.textContent.trim()) && b.getAttribute('aria-label') !== 'Capture from this device')"), "Capture screen, Computer and Compact are absent from the composer bar outside the + menu");
     assert.ok(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item')].some(b => b.textContent.trim() === 'Capture screen' && !b.hidden)"), "+ menu always contains Capture screen");
-    assert.deepEqual(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item:not(.rd-chat-dictation-action)')].map(b => b.textContent.trim())"), ['Attach files', 'Capture screen', 'Mention an agent', 'Use a skill', 'Vault note', 'Documents', 'Browse the web', 'Computer', 'Workspace', 'Integrations', 'Design mode', 'Compact'], "+ menu keeps the canvas's grouped order (Dictate left it 2026-11-30: it is a round button beside Send; the phone-only Dictate action is excluded)");
+    assert.deepEqual(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item:not(.rd-chat-dictation-action)')].map(b => b.textContent.trim())"), ['Attach files', 'Capture screen', 'Mention an agent', 'Use a skill', 'Vault note', 'Documents', 'Browse the web', 'Computer', 'Workspace', 'Connectors', 'Design mode', 'Compact'], "+ menu keeps the canvas's grouped order (Dictate left it 2026-11-30: it is a round button beside Send; the phone-only Dictate action is excluded)");
     assert.deepEqual(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-heading')].map(n => n.textContent)"), ['Add', 'From your tabs', 'Let Kairos use'], "+ menu groups: Add, From your tabs, Let Kairos use");
     assert.ok(await js("!document.querySelector('#overflow-menu').contains(document.querySelector('#chat-openmic')) && document.querySelector('.chat-input-right').contains(document.querySelector('#chat-openmic'))"), "Open Mic is a round button beside Send on the desktop, no longer a row in the + menu (2026-11-30)");
     assert.ok(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item[hidden]')].every(b => getComputedStyle(b).display === 'none')"), "Hidden + menu items leave no gaps");

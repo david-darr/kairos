@@ -9,7 +9,6 @@ import { renderSpeechPanel } from "./speechPanel.js";
 import { renderPhonePanel } from "./phonePanel.js";
 import { renderAppearancePanel } from './appearancePanel.js';
 import { renderLayoutPanel } from './layoutPanel.js';
-import { renderChannelsPanel } from "./settingsChannels.js";
 import { runSummary, surfaceLabel, toggleRunTimeline } from "../runTimeline.js";
 import { speedLine, statsTitle } from "../modelStats.js";
 import { renderHooksPanel } from "./settingsHooks.js";
@@ -101,7 +100,7 @@ const NAV_ICONS = {
 
 // Every page is either "My account" (saved in your own account; a member sees it) or "This Kairos" (shared by
 // everyone on this computer; admins only). A page needing this computer's shell and files also needs machine access.
-const THIS_KAIROS = new Set(["images", "channels", "remote", "forge", "computer-use", "agent-tools", "permissions",
+const THIS_KAIROS = new Set(["images", "remote", "forge", "computer-use", "agent-tools", "permissions",
   "hooks", "users", "system", "logs", "runs", "sandbox-changes", "file-checkpoints"]);
 const NEEDS_MACHINE = new Set(["bot-computers"]);
 export const sectionScope = (section) => (section.admin || THIS_KAIROS.has(section.id) ? "kairos" : "mine");
@@ -119,13 +118,17 @@ const SECTION_GROUPS = [
   },
   {
     id: "connections", label: "Connections", sections: [
-      // One page for what used to be "Integrations" and "Connected apps" (2026-11-17). The old ids still open it (SECTION_ALIASES).
-      // Everyone gets the apps and bot tool servers; admins also get the chat and calendar half (API services, calendars,
-      // contacts, tool servers for chats, the catalog), which was an admin-only page.
-      { id: "connections", label: "Integrations", render: renderConnectionsPanel,
-        description: "The apps, calendars, contacts and tool servers your bots and chats can use. Add one from the Add menu, or paste a link, a setup command or a config block. Admins also manage their calendars, contacts and API services here.",
-        keywords: ["calendar", "email", "mcp", "connector", "tools", "caldav", "ical", "calendar feed", "google", "api service", "integrations", "integration", "connected apps",
-          "bots", "apps", "server", "account", "alias", "tool server", "paste", "import", "highlevel", "x research", "whop", "sign in", "github", "token", "contacts", "carddav", "catalog", "connections"] },
+      // One page for what used to be "Integrations" and "Connected apps" (2026-11-17), and since 2026-12-02 "Connectors", with the
+      // messaging channels ("Channels and connectors") on it too (feat/connectors-page). The old ids still open it (SECTION_ALIASES).
+      // Everyone gets the apps, connectors and their tool modes; admins also get the chat and calendar half (API services,
+      // calendars, contacts, tool servers for chats, the catalog) and Messaging, which were admin-only pages.
+      { id: "connections", label: "Connectors", render: renderConnectionsPanel,
+        description: "The apps and connectors your bots and chats can use: connect one from the list, add a custom connector by its address, choose what each tool may do, and import from Claude Desktop or Claude Code. Admins also manage calendars, contacts, API services and messaging channels here.",
+        keywords: ["calendar", "email", "mcp", "connector", "connectors", "tools", "caldav", "ical", "calendar feed", "google", "api service", "integrations", "integration", "connected apps",
+          "bots", "apps", "server", "account", "alias", "tool server", "paste", "import", "highlevel", "x research", "whop", "sign in", "github", "token", "contacts", "carddav", "catalog", "connections",
+          "custom connector", "directory", "allowed", "ask", "tool modes", "claude desktop", "claude code",
+          "messaging", "discord", "bot", "telegram", "slack", "signal", "imessage", "sms", "whatsapp", "matrix", "mattermost", "irc", "line", "teams",
+          "google chat", "ntfy", "webhook", "channels", "channel override", "announcements", "dm"] },
       { id: "images", label: "Image generation", admin: true,
         render: async (body) => (await import("../imageConnection.js")).renderImageConnection(body),
         description: "Make pictures for designs with your own OpenAI, xAI or compatible image key.",
@@ -155,10 +158,6 @@ const SECTION_GROUPS = [
         keywords: ["bots", "bot templates", "templates", "team", "package", "import", "export", "share", "backup"] },
       { id: "bot-computers", label: "Bot computers", render: (body) => renderBotResource(body, () => import("../botsSettingsComputers.js")),
         description: "Your bots' computers and the limits they run within.", keywords: ["bots", "computers", "desktop", "browser", "limits"] },
-      { id: "channels", label: "Channels and connectors", render: renderChannelsPanel,
-        description: "Reach Kairos and your agents from Discord, Telegram, Slack and other apps, and choose where task results and notifications go.",
-        keywords: ["discord", "bot", "token", "telegram", "slack", "signal", "imessage", "email", "sms", "whatsapp", "matrix",
-                   "mattermost", "irc", "line", "teams", "google chat", "ntfy", "webhook", "connector", "channels", "channel override", "announcements", "dm"] },
       { id: "remote", label: "Remote access", render: renderRemotePanel,
         description: "Reach this Kairos from your phone or another computer over Tailscale, a private network between your own devices. Nothing is exposed to the public internet.",
         keywords: ["tailscale", "remote", "phone", "iphone", "pair", "pairing code", "https", "certificate", "tunnel", "sign in", "account login", "url"] },
@@ -330,8 +329,9 @@ export async function render(container) {
 }
 
 // Pages that were merged into another keep opening it (deep links from the Tool Store and the Kip front desk, the tour, a saved
-// link): "Integrations" and "Connected apps" became "Connections" on 2026-11-17.
-const SECTION_ALIASES = { integrations: "connections", "bot-apps": "connections" };
+// link): "Integrations" and "Connected apps" became "Connections" on 2026-11-17, and "Channels and connectors" joined it as
+// Messaging on 2026-12-02, when the page became "Connectors".
+const SECTION_ALIASES = { integrations: "connections", "bot-apps": "connections", channels: "connections" };
 const resolveSection = (id) => SECTION_ALIASES[id] || id;
 
 export async function openSettingsWindow(section) {
@@ -673,7 +673,7 @@ function visibleSections() {
     ['you', 'You', ['account']],
     ['general', 'General', ['appearance', 'layout', 'notifications', 'reach-me', 'safety', 'shortcuts']],
     ['models', 'Models and voice', ['added-models', 'add-models', 'speech', 'bot-voice', 'images']],
-    ['connections', 'Connections', ['channels', 'connections', 'remote', 'phone']],
+    ['connections', 'Connections', ['connections', 'remote', 'phone']],
     ['bots', 'Bots', ['bots', 'bot-keys', 'bot-logins', 'bot-about-you', 'bot-skill-library', 'bot-usage', 'bot-housekeeping', 'bot-templates', 'bot-computers']],
     ['your-data', 'Your data', ['vault']],
     ['access', 'Access', ['permissions', 'agent-tools', 'computer-use', 'forge']],
@@ -1088,8 +1088,8 @@ async function renderAddedModelsPanel(body, status, page) {
 // are a real one-way read sync, core/dav_client.py; Email reuses the Email tab's account management) and "Connected apps". The page
 // itself is botsSectionConnections.js; its chat and calendar half is settingsIntegrations.js, for admins only (the old Integrations
 // page was admin-only). Every request either old page made is still made, by the same calls.
-function renderConnectionsPanel(body, status) {
-  return renderBotResource(body, () => import("../botsSectionConnections.js"), "mount", { legacy: !!status?.is_admin });
+function renderConnectionsPanel(body, status, page) {
+  return renderBotResource(body, () => import("../botsSectionConnections.js"), "mount", { legacy: !!status?.is_admin, messaging: !!status?.is_admin, page });
 }
 
 // -- Forge --------------------------------------------------------------

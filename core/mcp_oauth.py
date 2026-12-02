@@ -42,6 +42,10 @@ logger = logging.getLogger(__name__)
 CALLBACK_PATH = "/integrations/oauth/callback"  # under local_api_base(), which ends in /api
 SIGN_IN_TIMEOUT_SECONDS = 300
 START_TIMEOUT_SECONDS = 30
+# How long the server may take to answer its first MCP message once the browser sign-in is done. A server that never
+# answers (Atlassian's retired /v1/mcp/authv2 address held the request open, 2026-12-02) fails with a plain sentence
+# within this, instead of the sign-in looking stuck.
+INITIALIZE_TIMEOUT_SECONDS = 20
 REFRESH_MARGIN_SECONDS = 300
 CLIENT_NAME = "Kairos"
 
@@ -161,8 +165,18 @@ async def _connect_signed_in(url: str, provider) -> None:
     from mcp.client import Client
     from mcp.client.streamable_http import streamable_http_client
     async with httpx2.AsyncClient(auth=provider, timeout=30) as http:
-        async with Client(streamable_http_client(url, http_client=http), read_timeout_seconds=30) as client:
+        async with Client(streamable_http_client(url, http_client=http), read_timeout_seconds=INITIALIZE_TIMEOUT_SECONDS) as client:
             await client.list_tools()
+
+
+def plain_failure(error: BaseException, url: str) -> str:
+    """What a person reads when a sign-in fails: a timeout says the server did not answer at its address."""
+    text = _describe(error)
+    if re.search(r"(?i)timed? ?out|timeout", text):
+        host = urlparse(url or "").hostname or "the server"
+        return (f"the sign-in finished, but {host} did not answer at {url} within {INITIALIZE_TIMEOUT_SECONDS} seconds. "
+                "Its address may have changed: remove it and add it again from the list, or check the provider's MCP page.")
+    return text
 
 
 def _remember_endpoints(item_id: str, context) -> None:
@@ -180,6 +194,7 @@ async def start_sign_in(item_id: str, redirect_uri: str) -> dict:
     """Begin signing in to one MCP server. Returns {"url": ...} for the
     browser, or {"signed_in": True} when stored tokens already work."""
     from mcp.client.auth import OAuthClientProvider
+    integrations.follow_moved(item_id)   # a catalog address the provider retired (Atlassian's /v1/mcp/authv2)
     item = _item(item_id)
     if item.get("mcp_type") != "http" or not item.get("url"):
         raise ValueError("only an http MCP server can be signed in to")
@@ -225,7 +240,7 @@ async def start_sign_in(item_id: str, redirect_uri: str) -> dict:
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            _last_error[item_id] = _describe(e)
+            _last_error[item_id] = plain_failure(e, item["url"])
             logger.warning("MCP sign-in to %s failed: %s", item["name"], _last_error[item_id])
             raise
         finally:
@@ -234,6 +249,8 @@ async def start_sign_in(item_id: str, redirect_uri: str) -> dict:
                     _pending.pop(state, None)
 
     sign_in.task = asyncio.create_task(run())
+    # Its failure is kept in _last_error for the page to show; nothing else may be left with an unread exception.
+    sign_in.task.add_done_callback(lambda task: task.cancelled() or task.exception())
     done, _ = await asyncio.wait({url_ready, sign_in.task}, timeout=START_TIMEOUT_SECONDS,
                                  return_when=asyncio.FIRST_COMPLETED)
     if url_ready in done:
@@ -247,7 +264,7 @@ async def start_sign_in(item_id: str, redirect_uri: str) -> dict:
         error = sign_in.task.exception()
         if error is None:
             return {"signed_in": True}
-        raise ValueError(_describe(error))
+        raise ValueError(_last_error.get(item_id) or _describe(error))
     sign_in.task.cancel()
     raise ValueError("the server did not answer the sign-in request in time")
 

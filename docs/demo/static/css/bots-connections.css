@@ -173,6 +173,27 @@
 [data-app-mode="bots"] .bots-conn-key-result.warn { color: var(--bots-warning); }
 [data-app-mode="bots"] .bots-conn-key.focused { box-shadow: inset 0 0 0 2px var(--bots-focus); border-radius: var(--bots-radius-menu); }
 
+/* Connectors page (2026-12-02): a connector's tools with Allowed / Ask / Off, the import's whole command, Messaging */
+[data-app-mode="bots"] .conn-tools { display: grid; gap: 8px; margin: 0 14px 12px 62px; padding: 10px 12px; background: var(--bots-inset); border-radius: var(--rd-r-tile); min-width: 0; }
+[data-app-mode="bots"] .conn-tools-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+[data-app-mode="bots"] .conn-tools-head .bots-row-hint { white-space: normal; flex: 1 1 260px; }
+[data-app-mode="bots"] .conn-tools-list { display: grid; gap: 2px; }
+[data-app-mode="bots"] .conn-tool { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--bots-hairline-dense); min-width: 0; }
+[data-app-mode="bots"] .conn-tool:first-child { border-top: 0; }
+[data-app-mode="bots"] .conn-tool-main { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 240px; min-width: 0; }
+[data-app-mode="bots"] .conn-tool-name { font-family: var(--bots-font-mono); font-size: var(--bots-text-row); color: var(--bots-ink); overflow-wrap: anywhere; }
+[data-app-mode="bots"] .conn-tool-desc { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; }
+[data-app-mode="bots"] .conn-import-command { display: grid; gap: 6px; margin: -2px 0 6px 24px; padding: 8px 12px; background: var(--bots-inset); border-radius: var(--rd-r-tile); min-width: 0; }
+[data-app-mode="bots"] .conn-import-command code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--bots-ink); }
+[data-app-mode="bots"] .conn-messaging { display: grid; gap: 8px; padding: 0 14px 14px; min-width: 0; }
+[data-app-mode="bots"] .conn-messaging-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+[data-app-mode="bots"] .conn-messaging-actions:empty { display: none; }
+@media (max-width: 640px) {
+  [data-app-mode="bots"] .conn-tools { margin-left: 14px; }
+  [data-app-mode="bots"] .conn-tool .bots-segmented { width: 100%; }
+  [data-app-mode="bots"] .conn-import-command { margin-left: 0; }
+}
+
 /* Phone: rows stack, forms go full width, targets stay large */
 @media (max-width: 640px) {
   [data-app-mode="bots"] .bots-conn-pair { grid-template-columns: 1fr; }

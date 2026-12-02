@@ -1,5 +1,9 @@
-// Connections: apps and MCP servers (Phase 2, unit U5). Settings mounts it as the one "Connections" page (2026-11-17: it
+// Connections: apps and MCP servers (Phase 2, unit U5). Settings mounts it as the one "Connectors" page (2026-11-17: it
 // replaced both "Connected apps" and "Integrations"; ctx.legacy brings in the chat and calendar half, settingsIntegrations.js).
+// Connectors page (feat/connectors-page, 2026-12-02): the app list is the directory; each connector's tools are set to
+// Allowed / Ask / Off (connectorTools.js); "Add custom connector" takes an https address and a sign-in
+// (connectorsCustom.js); ctx.messaging brings in the messaging channels (connectorsMessaging.js); the import shows a
+// local command whole and saves it only once the person confirms it; connectorsClaude.js lists what Claude's own sign-in brings.
 // mount(host, ctx) -> {destroy, refresh, flush}; safe to destroy while requests are pending. ctx: agentId (optional),
 // state.agent, advanced, flush(), refresh(), go(section), legacy (true to include integrations), close() (closes Settings).
 //
@@ -14,6 +18,10 @@ import { icon } from './botsIcons.js';
 import { segmented } from './kairosParts.js';
 import { openOutside } from './browserPane.js';
 import { readMcpPaste } from './botsMcpPaste.js';
+import { loadTools, toolsPanel, toolsState } from './connectorTools.js';
+import { customCard, emptyCustom } from './connectorsCustom.js';
+import { createMessaging } from './connectorsMessaging.js';
+import { createClaudeConnectors } from './connectorsClaude.js';
 import {
   STATE_LABEL, accountLabel, aliasNeeded, appAction, appSections, diagnostic, draftFromPaste, draftFromServer, draftToBody, emptyDraft,
   FILTERS, filterApps, importKey, importSummary, limitedLabel, messageOf, probeAction, probeText, probeTone, selectable, serverBadges,
@@ -58,7 +66,11 @@ export function mount(host, ctx = {}) {
   const view = { query: '', category: '', mode: 'all' };
   const openApps = new Set(), probes = new Map(), pendingAlias = new Map();
   let editor = null;            // { draft, found, error, pasted, saving }
-  let imported = { scan: null, scanning: false, error: '', picks: new Set(), outcome: null };
+  let custom = null;            // the "Add custom connector" form's draft (connectorsCustom.js), or null
+  const openTools = new Set(), toolStates = new Map();   // connectors whose tools are open, and what each has loaded
+  const messaging = ctx.messaging ? createMessaging(ctx.page) : null;
+  const claudeOwn = createClaudeConnectors(() => draw(true));   // connectors through Claude's own sign-in (connectorsClaude.js)
+  let imported = { scan: null, scanning: false, error: '', picks: new Set(), confirmed: new Set(), outcome: null };
   let waiting = null, pollTimer = 0;
   let appsError = '';           // set when the apps could not be read but the chat and calendar half still shows
   // The chat and calendar half of the page, when Settings asks for it. Loaded on demand so the standalone page does not pay for it.
@@ -87,7 +99,7 @@ export function mount(host, ctx = {}) {
       if (destroyed) return;
       legacyError = '';
       integ = module.createIntegrations({ arrive, closeSettings: ctx.close, onRedraw: () => draw(),
-        beforeForm: () => { editor = null; },
+        beforeForm: () => { editor = null; custom = null; },
         // A change through the integrations routes can add, change or remove a tool server, so both halves are read again.
         onChange: async (options) => { integLoaded = false; await load(true, !!options?.background); } });
     }).catch(() => { legacyError = 'The calendar, contact and API service part of this page could not be loaded.'; }).finally(() => { legacyLoading = null; });
@@ -146,9 +158,17 @@ export function mount(host, ctx = {}) {
     waiting = { service, url, until: Date.now() + 5 * 60 * 1000 };
     const tick = async () => {
       if (destroyed || !waiting || Date.now() > waiting.until) { stop(); if (!destroyed) draw(true); return; }
+      // A tool server's own sign-in says when it failed (core/mcp_oauth.py): show that, never a wait that goes nowhere.
+      const mcpId = /^[0-9a-f]{12}$/.test(service) ? service : '';
+      const signIn = mcpId ? await api(`/api/integrations/${encodeURIComponent(mcpId)}/oauth`, { toast: false }).catch(() => null) : null;
+      if (destroyed || !waiting) return;
+      if (signIn && !signIn.pending && signIn.error && !signIn.signed_in) {
+        stop(); formError = `Signing in did not finish: ${signIn.error}`; notice = ''; await load(true, true); draw(true); return;
+      }
       await load(true, true);
       const found = inventory.apps.find(a => a.id === service || a.integration_id === service);
       if (found && ['connected', 'added'].includes(found.state)) { stop(); notice = `${found.label} is connected.`; draw(true); return; }
+      if (signIn && !signIn.pending && signIn.error) { stop(); formError = `Signing in did not finish: ${signIn.error}`; notice = ''; draw(true); return; }
       pollTimer = setTimeout(tick, 3000);
     };
     pollTimer = setTimeout(tick, 3000);
@@ -230,10 +250,10 @@ export function mount(host, ctx = {}) {
     await load(true);
   });
   async function removeServer(server) {
-    if (!await confirmDialog({ title: `Remove ${server.name}?`, message: 'Bots and chats both lose this tool server, and its saved keys are deleted.', confirmLabel: 'Remove' })) return;
+    if (!await confirmDialog({ title: `Disconnect ${server.name}?`, message: 'Bots and chats both lose this connector, and its sign-in and saved keys are deleted.', confirmLabel: 'Disconnect' })) return;
     await run('remove', async () => {
       await api(`/api/bots/mcp/${encodeURIComponent(server.id)}`, { method: 'DELETE', toast: false });
-      probes.delete(server.id);
+      probes.delete(server.id); openTools.delete(server.id); toolStates.delete(server.id);
       if (editor?.draft.id === server.id) editor = null;
       await load(true);
     }, { done: `${server.name} was removed.` });
@@ -258,7 +278,7 @@ export function mount(host, ctx = {}) {
 
   // -- setup import -----------------------------------------------------------------------------------------------------
   async function scan() {
-    imported = { scan: null, scanning: true, error: '', picks: new Set(), outcome: null };
+    imported = { scan: null, scanning: true, error: '', picks: new Set(), confirmed: new Set(), outcome: null };
     draw();
     try { imported.scan = await api('/api/bots/setup-import', { toast: false }); } catch (error) { imported.error = messageOf(error); }
     imported.scanning = false;
@@ -266,12 +286,17 @@ export function mount(host, ctx = {}) {
   }
   async function applyImport() {
     const scanned = imported.scan; if (!scanned) return;
-    const mcp = selectable(scanned.mcp).filter(r => imported.picks.has(importKey(r))).map(r => ({ tool: r.tool, name: r.name }));
+    const chosen = selectable(scanned.mcp).filter(r => imported.picks.has(importKey(r)));
+    const mcp = chosen.map(r => ({ tool: r.tool, name: r.name }));
     const skills = selectable(scanned.skills).filter(r => imported.picks.has(importKey({ tool: r.tool, name: r.folder }))).map(r => ({ tool: r.tool, folder: r.folder }));
     if (!mcp.length && !skills.length) { formError = 'Choose something to import first.'; draw(); return; }
+    // A local command is imported only with its whole command line confirmed, exactly as shown (the server checks it too).
+    const unread = chosen.filter(r => r.command_line && !imported.confirmed.has(importKey(r)));
+    if (unread.length) { formError = `Read and confirm the command of ${unread.map(r => r.name).join(', ')} first.`; draw(); return; }
+    const confirm = chosen.filter(r => r.command_line).map(r => ({ tool: r.tool, name: r.name, command_line: r.command_line }));
     await run('import', async () => {
-      imported.outcome = await api('/api/bots/setup-import', { method: 'POST', toast: false, body: JSON.stringify({ mcp, skills }) });
-      imported.picks = new Set();
+      imported.outcome = await api('/api/bots/setup-import', { method: 'POST', toast: false, body: JSON.stringify(confirm.length ? { mcp, skills, confirm } : { mcp, skills }) });
+      imported.picks = new Set(); imported.confirmed = new Set();
       await load(true);
     });
   }
@@ -343,16 +368,24 @@ export function mount(host, ctx = {}) {
         el('button', { type: 'button', role: 'switch', class: 'bots-switch', 'aria-checked': server.enabled ? 'true' : 'false', 'aria-label': `${server.enabled ? 'Turn off' : 'Turn on'} ${server.name}`, disabled: !!busy, onclick: () => toggle(server, !server.enabled) }),
       ]),
       el('div', { class: 'bots-row bots-conn-row' }, [el('div', { class: 'bots-conn-actions' }, [
+        Button({ label: openTools.has(server.id) ? 'Hide tools' : 'Tools', iconName: 'wrench', onClick: () => toggleTools(server) }),
         Button({ label: 'Test', iconName: 'refresh-cw', disabled: !!busy, onClick: () => testServer(server.id) }),
         server.auth === 'oauth' ? (server.signed_in ? Button({ label: 'Sign out', disabled: !!busy, onClick: () => signOut(server) }) : Button({ label: 'Sign in', disabled: !!busy, onClick: () => signIn({ id: server.id, label: server.name }) })) : null,
         Button({ label: 'Edit', iconName: 'pencil', disabled: !!busy, onClick: () => editServer(server) }),
-        Button({ label: 'Remove', variant: 'danger', iconName: 'trash-2', disabled: !!busy, onClick: () => removeServer(server) }),
+        Button({ label: 'Disconnect', variant: 'danger', iconName: 'trash-2', disabled: !!busy, onClick: () => removeServer(server) }),
       ])]),
     ]), `server:${server.id}`);
-    const labels = ['test', server.auth === 'oauth' ? (server.signed_in ? 'sign-out' : 'sign-in') : null, 'edit', 'remove'].filter(Boolean);
+    const labels = ['tools', 'test', server.auth === 'oauth' ? (server.signed_in ? 'sign-out' : 'sign-in') : null, 'edit', 'remove'].filter(Boolean);
     item.querySelectorAll('.bots-conn-actions .bots-btn').forEach((b, i) => b.setAttribute('data-act', labels[i]));
     if (probe) item.append(probeStrip(server, probe));
+    if (openTools.has(server.id)) item.append(toolsPanel(server, toolStates.get(server.id), () => draw(true)));
     return item;
+  }
+  function toggleTools(server) {
+    if (openTools.delete(server.id)) { draw(); return; }
+    openTools.add(server.id);
+    if (!toolStates.has(server.id)) { toolStates.set(server.id, toolsState()); loadTools(server.id, toolStates.get(server.id), () => draw(true)); }
+    draw();
   }
 
   // A server the bots editor can store is edited there. One it cannot (a name with capitals from the catalog, GitHub or REA, a plain
@@ -363,8 +396,8 @@ export function mount(host, ctx = {}) {
     && (server.mcp_type === 'stdio' ? !server.has_api_key : SAFE_URL.test(server.url || ''))
     && (server.auth !== 'oauth' || !!server.oauth_client);
   function editServer(server) {
-    if (integ && !editorCanStore(server)) { editor = null; integ.editServer(server); return; }
-    integ?.closeForm(); editor = { draft: draftFromServer(server), found: '', error: '', pasted: '' }; draw(); scrollEditor();
+    if (integ && !editorCanStore(server)) { editor = null; custom = null; integ.editServer(server); return; }
+    integ?.closeForm(); custom = null; editor = { draft: draftFromServer(server), found: '', error: '', pasted: '' }; draw(); scrollEditor();
   }
 
   function probeStrip(server, probe) {
@@ -459,7 +492,7 @@ export function mount(host, ctx = {}) {
   // -- drawing: the import ----------------------------------------------------------------------------------------------
   function importCard() {
     const children = [el('div', { class: 'bots-conn-editor' }, [
-      el('div', { class: 'bots-row-hint', text: 'Kairos looks in the usual places for MCP servers and skills that Claude Code, Cursor, Codex and Claude Desktop saved. It only reads. Everything comes in switched off, with no keys.' }),
+      el('div', { class: 'bots-row-hint', text: 'Kairos looks in the usual places for MCP servers and skills that Claude Desktop, Claude Code, Cursor and Codex saved. It only reads and runs nothing. You pick what comes in; a local command is shown in full and needs your OK. Everything comes in switched off, with no keys.' }),
       el('div', { class: 'bots-conn-buttons' }, [Button({ label: imported.scanning ? 'Looking...' : 'Look on this computer', iconName: 'search', disabled: imported.scanning || !!busy, onClick: scan })]),
     ])];
     children[0].querySelector('.bots-btn').setAttribute('data-act', 'scan');
@@ -475,7 +508,18 @@ export function mount(host, ctx = {}) {
         input.checked = imported.picks.has(row.key);
         input.addEventListener('change', () => { input.checked ? imported.picks.add(row.key) : imported.picks.delete(row.key); });
         const note = ready ? (row.warnings || []).join(' ') : (row.reason || (row.status === 'exists' ? 'Already added.' : row.status));
-        box.append(el('label', { class: 'bots-conn-check', 'data-import': row.key }, [input, el('span', {}, [`${row.title} `, chip(`${row.kindLabel} from ${row.tool}`), row.summary ? el('span', { class: 'bots-row-hint', text: row.summary }) : null, note ? el('span', { class: 'bots-row-hint', text: note }) : null])]));
+        const shown = row.command_line ? '' : (row.url || row.summary);
+        box.append(el('label', { class: 'bots-conn-check', 'data-import': row.key }, [input, el('span', {}, [`${row.title} `, chip(`${row.kindLabel} from ${row.tool}`), shown ? el('span', { class: 'bots-row-hint', text: shown }) : null, note ? el('span', { class: 'bots-row-hint', text: note }) : null])]));
+        // A local command is shown whole, and needs its own tick before it can come in (it is still saved off, and never run here).
+        if (row.command_line && ready) {
+          const read = el('input', { type: 'checkbox', 'aria-label': `I have read the command of ${row.title}` });
+          read.checked = imported.confirmed.has(row.key);
+          read.addEventListener('change', () => { read.checked ? imported.confirmed.add(row.key) : imported.confirmed.delete(row.key); });
+          box.append(el('div', { class: 'conn-import-command', 'data-command': row.key }, [
+            el('span', { class: 'bots-row-hint', text: 'This runs on this computer when you turn it on:' }),
+            el('code', { class: 'bots-conn-mono', text: row.command_line }),
+            el('label', { class: 'bots-conn-check' }, [read, el('span', { text: 'I have read this command and trust it' })])]));
+        }
       }
       const empty = !rows.length;
       children[0].append(empty ? el('div', { class: 'bots-row-hint', text: 'Nothing found to import.' }) : box);
@@ -484,11 +528,19 @@ export function mount(host, ctx = {}) {
       if (!empty) { children[0].append(el('div', { class: 'bots-conn-buttons' }, [Button({ label: 'Import chosen', variant: 'primary', iconName: 'upload', disabled: !!busy, onClick: applyImport })])); children[0].querySelector('.bots-conn-buttons:last-child .bots-btn')?.setAttribute('data-act', 'apply-import'); }
     }
     if (imported.outcome) children[0].append(statusBox(importSummary(imported.outcome), 'good'));
-    return Card({ label: 'Bring in from your other tools', children });
+    return Card({ label: 'Import from Claude Desktop, Claude Code and other tools', children });
   }
 
   // -- the page ------------------------------------------------------------------------------------------------------------
-  const openEditor = () => { integ?.closeForm(); editor = { draft: emptyDraft(), found: '', error: '', pasted: '' }; draw(); scrollEditor(); };
+  const openEditor = () => { integ?.closeForm(); custom = null; editor = { draft: emptyDraft(), found: '', error: '', pasted: '' }; draw(); scrollEditor(); };
+  const openCustom = () => { integ?.closeForm(); editor = null; custom = emptyCustom(); draw(); scrollEditor(); };
+  function customSaved(result) {
+    custom = null;
+    const item = result.connector || {};
+    if (result.sign_in_url) { openOutside(result.sign_in_url); notice = `Finish signing in to ${item.name} in the window that opened.`; watchFor(item.id, result.sign_in_url); }
+    else notice = result.sign_in_error ? `${item.name} was added. Its sign-in did not start: ${result.sign_in_error}` : `${item.name} was added.`;
+    load(true);
+  }
 
   // The Add menu: every kind the old Integrations page offered, plus the paste-a-link editor for bot tool servers. It is the app's
   // own .overflow-menu under its button (the same one the old Add integration used), not the Bots body-level menu, because
@@ -517,7 +569,8 @@ export function mount(host, ctx = {}) {
       return button;
     }
     const entries = [
-      { heading: 'Tool servers' },
+      { heading: 'Connectors' },
+      { label: 'Custom connector (address and sign-in)', iconName: 'plug', disabled: !!busy || !!serverBlock, reason: serverBlock, onSelect: openCustom },
       { label: 'Tool server (paste a link or command)', iconName: 'wrench', disabled: !!busy || !!serverBlock, reason: serverBlock, onSelect: openEditor },
       ...integ.advancedItems().map(item => ({ ...item, disabled: !!busy || !!limitBlock(), reason: limitBlock(), })),
       { heading: 'Calendars, contacts and services' },
@@ -569,15 +622,19 @@ export function mount(host, ctx = {}) {
     if (!appsError && wantServers && (showServers.length || (!q && !servers.length))) {
       const children = showServers.length ? showServers.map(serverRow) : [el('div', { class: 'bots-conn-empty' }, [icon('wrench', { size: 18 }), el('div', {}, [
         el('div', { class: 'bots-row-title', text: 'No tool servers yet' }), el('div', { class: 'bots-row-hint', text: 'Add one, or connect an app above.' })])])];
-      if (!editor && ['all', 'mcp'].includes(view.mode) && !q) {
+      if (!editor && !custom && ['all', 'mcp'].includes(view.mode) && !q) {
+        const addCustom = Button({ label: 'Add custom connector', iconName: 'plug', variant: 'primary', disabled: !!busy || servers.length >= limit, onClick: openCustom });
+        addCustom.setAttribute('data-act', 'add-custom');
         const add = Button({ label: 'Add a tool server', iconName: 'plus', disabled: !!busy || servers.length >= limit, onClick: openEditor });
-        if (servers.length >= limit) add.title = limitReason();
+        if (servers.length >= limit) { add.title = limitReason(); addCustom.title = limitReason(); }
         add.setAttribute('data-act', 'add-server');
-        children.push(el('div', { class: 'bots-conn-addrow' }, [add]));
+        children.push(el('div', { class: 'bots-conn-addrow' }, [addCustom, add]));
       }
-      nodes.push(Card({ label: `Tool servers (${servers.length} of ${limit})`, children }));
+      nodes.push(Card({ label: `Connectors (${servers.length} of ${limit})`, children }));
     }
+    if (!appsError && ['all', 'mcp'].includes(view.mode) && !q) nodes.push(claudeOwn.card());
     if (integ) nodes.push(...integ.cards({ query: view.query, mode: view.mode, hideMcp: !appsError }));
+    if (messaging && view.mode === 'all' && !q) nodes.push(messaging.card());
     if (!appsError && ['all', 'mcp'].includes(view.mode) && !q) nodes.push(importCard());
     if (!nodes.length && !appsError) nodes.push(Card({ children: [el('div', { class: 'bots-conn-empty' }, [icon('plug', { size: 18 }), el('div', {}, [
       el('div', { class: 'bots-row-title', text: integ ? 'No connections match' : inventory.apps.length ? 'No apps match' : 'No apps yet' }), el('div', { class: 'bots-row-hint', text: 'Try another search or filter.' })])])] }));
@@ -596,7 +653,7 @@ export function mount(host, ctx = {}) {
     if (loading) { root.replaceChildren(statusBox('Loading your connections…')); return; }
     if (loadError) { root.replaceChildren(statusBox(loadError, 'error'), Button({ label: 'Retry', iconName: 'refresh-cw', onClick: () => load() })); return; }
     arrivalIndex = 0;
-    const parts = ctx.embedded ? [] : [PageHeader({ title: 'Connections', intro: 'The apps and tool servers your bots, chats and calendars can use. Each bot is given only the ones you choose in its Access settings.' })];
+    const parts = ctx.embedded ? [] : [PageHeader({ title: 'Connectors', intro: 'The apps and tool servers your bots, chats and calendars can use. Each bot is given only the ones you choose in its Access settings.' })];
     if (appsError) { const warn = statusBox(`Apps and bot tool servers could not be read: ${appsError}`, 'error'); warn.append(Button({ label: 'Retry', iconName: 'refresh-cw', onClick: () => load() })); parts.push(warn); }
     if (ctx.legacy && !integ && legacyError) { const warn = statusBox(legacyError, 'warn'); warn.append(Button({ label: 'Retry', iconName: 'refresh-cw', onClick: () => load() })); parts.push(warn); }
     if (notice) parts.push(statusBox(notice, 'good'));
@@ -626,6 +683,7 @@ export function mount(host, ctx = {}) {
     parts.push(el('div', { class: 'bots-conn-toolbar' }, [el('div', { class: 'bots-conn-searchrow' }, [el('label', { class: 'bots-conn-searchbox' }, [icon('search', { size: 16 }), search]), addControl]), el('div', { class: 'bots-conn-filterrow' }, [modeBar, chips])]));
     // An open form sits right under the toolbar, where the Add button put it.
     if (editor) parts.push(editorCard());
+    else if (custom) parts.push(customCard(custom, { redraw: () => draw(), onCancel: () => { custom = null; draw(); }, onSaved: customSaved }));
     else if (integ?.formCard()) parts.push(integ.formCard());
     drawBody();
     parts.push(bodyHost);

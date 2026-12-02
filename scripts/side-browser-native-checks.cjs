@@ -245,8 +245,8 @@ const RESET = `(globalThis.__a05.calls.length = 0, true)`;
     await probe('command palette (Ctrl+K)', '.palette-backdrop:not(.hidden) .palette-panel',
       async () => { await page.evaluate('document.activeElement && document.activeElement.blur()'); await ctrlK('rawKeyDown'); await ctrlK('keyUp'); },
       async () => { await key('keyDown', 'Escape'); await key('keyUp', 'Escape'); });
-    await probe('Integrations modal (composer menu)', '.modal-backdrop:not(.hidden) .modal-panel, .workspace-modal:not(.hidden) .modal-panel',
-      async () => { await click('#overflow-plus-btn'); await page.evaluate("[...document.querySelectorAll('.overflow-menu-item')].find(b => b.textContent.includes('Integrations')).click()"); },
+    await probe('Connectors modal (composer menu)', '.modal-backdrop:not(.hidden) .modal-panel, .workspace-modal:not(.hidden) .modal-panel',
+      async () => { await click('#overflow-plus-btn'); await page.evaluate("[...document.querySelectorAll('.overflow-menu-item')].find(b => b.textContent.includes('Connectors')).click()"); },
       async () => { await key('keyDown', 'Escape'); await key('keyUp', 'Escape'); });
     results.probes = probes;
     console.log('PROBES ' + JSON.stringify(probes));

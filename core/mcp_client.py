@@ -263,7 +263,7 @@ async def discover(servers: dict[str, dict]) -> dict[str, dict[str, Any]]:
             _record(name=server, error=_scrub(config, f"{type(e).__name__}: {e}"))
             continue
         _record(name=server, tools=tools)
-        held = integrations.held_tools().get(server, set())
+        held = integrations.hidden_tools().get(server, set())   # held for review, or turned Off (Connectors page)
         for tool in tools:
             if tool["name"] in held:
                 continue
@@ -277,7 +277,7 @@ async def check(item_id: str) -> Optional[dict]:
     task loop): its status, pins and held tools, as the masked record. None
     for an unknown server."""
     from core import integrations, mcp_oauth
-    item = integrations.get_integration(item_id)
+    item = integrations.follow_moved(item_id)   # a catalog address the provider retired moves to its new one
     if item is None or item.get("kind") != "mcp_server":
         return None
     if not item.get("enabled", True):

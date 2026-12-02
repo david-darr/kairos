@@ -299,7 +299,7 @@
     const labels = { app: "In the Kairos app", telegram: "Telegram", discord: "Discord DM", whatsapp: "WhatsApp", imessage: "iMessage (BlueBubbles)", signal: "Signal", sms: "SMS text" };
     const callLabels = { phone: "Phone call", app: "Ring in the Kairos app", discord: "Discord voice channel", telegram: "Telegram voice message" };
     return { ...r, quiet_now: false,
-      message_channels: Object.entries(labels).map(([id, label]) => ({ id, label, ready: !!ready[id], detail: ready[id] || `No ${label} channel is set up (Settings > Connections > Channels and connectors).` })),
+      message_channels: Object.entries(labels).map(([id, label]) => ({ id, label, ready: !!ready[id], detail: ready[id] || `No ${label} channel is set up (Settings > Connectors > Messaging).` })),
       call_channels: Object.entries(callLabels).map(([id, label]) => ({ id, label, ready: id === "app" || id === "telegram",
         detail: id === "app" ? "Rings any open Kairos window. On a phone it is a notification, not a call screen." : id === "telegram" ? "Sends a voice message in the bot's voice. Telegram bots cannot place calls." : "Not set up." })) };
   }
@@ -343,7 +343,27 @@
     }
     return undefined;
   }
+  // Settings > Connectors (2026-12-02): a connector's tools with Allowed / Ask / Off (routes/connectors_page_routes.py).
+  // The same default as core/connector_modes.py: a name opening with a looking verb is Allowed, anything else Ask.
+  function connectorTools(id) {
+    const READ = /^(get|list|search|read|download|fetch|find|query|view|lookup|look_up|describe|count|show)(?:[_-]|$)/i;
+    const modes = (state.connectorModes ||= {})[id] ||= {};
+    const names = ["search_pages", "get_page", "create_page", "delete_page"];
+    return { tools: names.map((name) => { const kind = READ.test(name) ? "read" : "write"; const fallback = kind === "read" ? "allow" : "ask";
+      return { name, description: `${name.replace(/_/g, " ")}.`, kind, default: fallback, mode: modes[name] || fallback, held: false }; }) };
+  }
+
   function mutate(route, method, body = {}, query = {}) {
+    const connectorRoute = route.match(/^\/api\/mcp-connectors\/([^/]+)\/(tools|refresh)$/);
+    if (connectorRoute) {
+      if (method === "PUT") for (const [name, mode] of Object.entries(body.modes || {})) ((state.connectorModes ||= {})[connectorRoute[1]] ||= {})[name] = mode;
+      return connectorTools(connectorRoute[1]);
+    }
+    if (route === "/api/mcp-connectors/claude/check") return { available: true, error: "", connectors: [
+      { name: "claude.ai Gmail", host: "gmail.mcp.claude.com", local: false, kind: "claude.ai", state: "connected", status: "Connected" },
+      { name: "claude.ai Slack", host: "mcp.slack.com", local: false, kind: "claude.ai", state: "needs_auth", status: "Needs authentication" }] };
+    if (route === "/api/mcp-connectors/custom") return { connector: { id: "i-custom", kind: "mcp_server", name: body.name, mcp_type: "http", url: body.url, auth: body.auth === "oauth" ? "oauth" : "none",
+      signed_in: false, status: null, held_tools: [] }, sign_in_url: body.auth === "oauth" ? "https://auth.example.test/authorize" : null };
     if (route.startsWith("/api/safety/")) { const answer = safetyMutate(route, method, body); if (answer !== undefined) return answer; }
     if (route.startsWith("/api/reach-me")) { const answer = reachMeMutate(route, method, body); if (answer !== undefined) return answer; }
     if (route.startsWith("/api/vault/") || route.startsWith("/api/file-checkpoints/vault-")) { const answer = vaultMutate(route, method, body); if (answer !== undefined) return answer; }
@@ -1656,7 +1676,7 @@
             { at: now - 400, event: "tool.before", outcome: "ok", detail: "" }] },
         { id: "h2", name: "Post agent reports", enabled: false, event: "agent.inbox", action: "webhook", tool_pattern: "", agent_id: null,
           source: "any", config: { url: "https://hooks.example.test/jarvis", secret: true }, created_at: now - 8000, last_run_at: null, log: [] }] };
-    // Settings > Connections > Channels and connectors (settingsChannels.js): one two-way connector with a
+    // Settings > Connectors > Messaging (settingsChannels.js): one two-way connector with a
     // problem, one send-only.
     if (route === "/api/settings/discord-bots") return [];
     if (route === "/api/connectors/kinds") return [
@@ -1701,6 +1721,8 @@
       { id: "i-local", kind: "mcp_server", name: "Local files", mcp_type: "stdio", command: "npx", args: [], has_api_key: false, auth: "none", signed_in: false,
         status: { state: "down", tools: null, checked_at: now - 60, error: "FileNotFoundError: npx" }, pinned: false, held_tools: [] }]);
     if (route === "/api/integrations/contacts") return [];
+    const connectorTool = route.match(/^\/api\/mcp-connectors\/([^/]+)\/tools$/);
+    if (connectorTool) return connectorTools(connectorTool[1]);
     if (route === "/api/bot-attention/needs-you") return { rows: [] };  // the Bots sidebar's Inbox count
     if (route === "/api/bot-pulse") return {};  // the sidebar's one poll: no versions, so the rail reads each list whole
     if (route === "/api/sandbox/changes") return [

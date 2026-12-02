@@ -315,7 +315,7 @@ function deliverySection(ctx) {
     const select = ctx.ui.customSelect({ 'aria-label': 'Report to' }, [h('option', { value: '', text: 'In the app only' }), ...facts.channels.map(c => h('option', { value: c.id, text: c.label }))]);
     select.value = facts.chosen;
     select.addEventListener('change', () => ctx.update({ deliver_to_channel: select.value || null }));
-    const rows = facts.channels.length ? facts.channels.map(c => fact(c.label, c.configured ? 'Connected' : 'Not connected yet')) : [note('No channels are connected. Reports stay in the app. Connect one in Settings > Connections > Channels and connectors.')];
+    const rows = facts.channels.length ? facts.channels.map(c => fact(c.label, c.configured ? 'Connected' : 'Not connected yet')) : [note('No channels are connected. Reports stay in the app. Connect one in Settings > Connectors > Messaging.')];
     return h('div', {}, [
       Card({ children: [h('div', { class: 'bots-row' }, [h('span', { class: 'bots-row-main' }, [h('span', { class: 'bots-row-title', text: 'Tell me on' }),
         h('span', { class: 'bots-row-hint', text: 'Where its reports and questions reach you.' })]), select])] }),
@@ -503,7 +503,7 @@ function accessBasics(ctx) {
     const draw = () => {
       body.replaceChildren();
       const all = ctx.state.agent.integration_ids === null || ctx.state.agent.integration_ids === undefined;
-      body.append(SwitchRow({ title: 'Every connected tool server', hint: servers.length ? 'Turn off to pick which ones this bot may use.' : 'None are connected yet. Add one in Settings > Connections > Integrations.',
+      body.append(SwitchRow({ title: 'Every connected tool server', hint: servers.length ? 'Turn off to pick which ones this bot may use.' : 'None are connected yet. Add one in Settings > Connectors.',
         checked: all, onChange: v => { ctx.update({ integration_ids: v ? null : servers.map(s => s.id) }); draw(); } }));
       if (!all) for (const s of servers) body.append(SwitchRow({ title: s.name, checked: ctx.state.agent.integration_ids.includes(s.id),
         onChange: v => { const set = new Set(ctx.state.agent.integration_ids); if (v) set.add(s.id); else set.delete(s.id); ctx.update({ integration_ids: [...set] }); } }));
