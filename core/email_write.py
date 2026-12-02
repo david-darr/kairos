@@ -35,8 +35,9 @@ def _text(value, name: str, limit: int) -> str:
 
 
 async def draft(user: str, *, account: Optional[str] = None, to=None, cc=None, subject=None, body=None,
-                reply_to: Optional[str] = None, draft_id: Optional[str] = None) -> dict:
-    """Save a draft (or replace a Gmail draft). With reply_to (an id from list_email) it answers that message."""
+                reply_to: Optional[str] = None, draft_id: Optional[str] = None, attachments=None) -> dict:
+    """Save a draft (or replace a Gmail draft). With reply_to (an id from list_email) it answers that message.
+    `attachments` are already-checked {name, mime, data} (core/email_attachments.py collect)."""
     to_list, cc_list = _addresses(to, "recipient"), _addresses(cc, "CC")
     subject, body = _text(subject, "subject", 300), _text(body, "body", 50_000)
     if not body.strip() and not subject.strip():
@@ -55,10 +56,12 @@ async def draft(user: str, *, account: Optional[str] = None, to=None, cc=None, s
             raise ReadRefused("That message id is not one list_email gave for this inbox.")
         try:
             result = await google.gmail_draft(box["id"], to=to_list, cc=cc_list, subject=subject, body=body,
-                                              reply_to_id=reply_to[2:] if reply_to else None, draft_id=draft_id, user=user)
+                                              reply_to_id=reply_to[2:] if reply_to else None, draft_id=draft_id, user=user,
+                                              attachments=attachments)
         except google.GoogleError as problem:
             raise ReadRefused(str(problem))
-        return {"account": box["email"], "draft_id": result.get("draft_id"), "saved_in": "Gmail Drafts"}
+        return {"account": box["email"], "draft_id": result.get("draft_id"), "saved_in": "Gmail Drafts",
+                **({"attached": [a["name"] for a in attachments]} if attachments else {})}
     if draft_id:
         raise ReadRefused("Replacing a draft works on Gmail only. Save a new draft instead.")
     from services.email_service import email_service
@@ -72,10 +75,11 @@ async def draft(user: str, *, account: Optional[str] = None, to=None, cc=None, s
         in_reply_to = original.get("message_id") or None
     try:
         result = await asyncio.to_thread(email_service.append_draft, box["id"], ", ".join(to_list), ", ".join(cc_list),
-                                         subject, body, in_reply_to)
+                                         subject, body, in_reply_to, attachments)
     except (OSError, ValueError, KeyError) as problem:
         raise ReadRefused(f"Could not save the draft: {problem}")
-    return {"account": box["email"], "saved_in": result["mailbox"]}
+    return {"account": box["email"], "saved_in": result["mailbox"],
+            **({"attached": [a["name"] for a in attachments]} if attachments else {})}
 
 
 async def organize(user: str, ref: str, action: str, *, account: Optional[str] = None,

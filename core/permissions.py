@@ -499,6 +499,14 @@ EXPLICIT_REVIEW_TOOLS = frozenset({"save_skill", "add_mcp_server", "forge_app_st
 # send_email joined 2026-11-16 with the email reader: a turn that read outside content (an email above all) asks before
 # any send, at every bot level and in an admin's Auto chat too. A clean turn keeps its usual approval path.
 
+# Google changes that delete, share, publish or invite (core/google_chat_tools.py, 2026-12-02, when runs and bots got the
+# Google tools). A run or a bot always asks a person for these, at Full too; a chat asks after outside content.
+GOOGLE_ALWAYS_ASK = frozenset({
+    "google_drive_delete", "google_drive_trash", "google_drive_share", "google_drive_update_permission",
+    "google_drive_revoke", "google_sheets_clear", "google_sheets_batch_delete", "google_forms_publish",
+    "google_forms_batch_delete", "google_calendar_delete", "google_calendar_invite"})
+EXPLICIT_REVIEW_TOOLS = EXPLICIT_REVIEW_TOOLS | GOOGLE_ALWAYS_ASK
+
 # Tools the person approves at every call, at every level (Full included), with what exactly is approved in the
 # title and description. dial_someone: a bot phoning someone else (build spec step 9, services/outbound_calls.py).
 PER_CALL_REVIEW = {
@@ -750,8 +758,7 @@ async def decide(*, surface: str, tool: str, arguments: dict, title: str = "", d
             return Decision("deny", f"Nobody answered the request to use {tool} within {_minutes(timeout)}, so it was "
                                     "not allowed. It waited in the person's Inbox; say in your reply that it did not "
                                     "happen and needs their OK next time.")
-        return Decision("deny", f"Nobody answered the request to use {tool} within "
-                                f"{int(timeout)} seconds, so it was not allowed.")
+        return Decision("deny", _expired(outcome, tool, timeout, choices=request.choices))
     finally:
         _pending.pop(request.id, None)
         if background is not None:
@@ -881,7 +888,7 @@ async def _await_joined(request, outcome, surface, tool, arguments, agent_id, mc
         decision = await asyncio.wait_for(asyncio.shield(request.answer), timeout=max(1, request.expires_at - time.time()))
     except asyncio.TimeoutError:
         _bot_log(outcome, "expired", "timeout", "timeout", target=target)
-        return Decision("deny", f"Nobody answered the request to use {tool} in time, so it was not allowed.")
+        return Decision("deny", _expired(outcome, tool, timeout))
     if decision.behavior == "allow":
         again = ceiling_denial(surface, tool, arguments, agent_id, mcp, is_admin)
         if again is not None:
@@ -897,6 +904,36 @@ async def _await_joined(request, outcome, surface, tool, arguments, agent_id, mc
 def _card_service_ready() -> bool:
     from core import bot_policy
     return bot_policy.cards() is not None
+
+
+def _expired(outcome, tool: str, timeout: float, choices: list | None = None) -> str:
+    """A request nobody answered in time, with the setting that lets this step go ahead next time (Chris's list item 2,
+    2026-12-02: a routine's note save "timed out waiting for approval" and said nothing about why or what to change)."""
+    wait = f"{int(timeout) // 60} minutes" if timeout >= 120 else f"{int(timeout)} seconds"
+    said = f"Nobody answered the request to use {tool} within {wait}, so it was not allowed."
+    if outcome is None:
+        if not any(c.get("scope") in ("session", "forever") for c in choices or [] if isinstance(c, dict)):
+            # Its card offered only Allow once or Deny (a step that always asks): no rule would let it go ahead.
+            return f"{said} This kind of step asks every time, so answer its card while it waits."
+        return (f"{said} To let it go ahead without asking, choose Always allow on its card next time, or add an allow "
+                "rule in Settings > Permissions.")
+    from core import bot_policy
+    try:
+        from services.agent_service import agent_service
+        name = (agent_service.get(outcome.bot_id) or {}).get("name") or "this bot"
+    except Exception:  # noqa: BLE001 - the advice still reads without the name
+        name = "this bot"
+    op = outcome.op
+    if op is not None and op.kind in (bot_policy.OUTBOUND, bot_policy.DESTRUCTIVE, bot_policy.OPAQUE) \
+            or getattr(outcome, "mode", None) == "full" or outcome.source == "explicit-review":
+        return (f"{said} This kind of step (a send, a deletion, or an action after reading outside content) asks you at "
+                f"every level, so answer its card in your Inbox while it waits.")
+    if op is not None and op.kind in (bot_policy.EDIT, bot_policy.DRAFT) and op.scope in ("internal", "file", ""):
+        level = "Edits"
+    else:
+        level = "Full"
+    return (f"{said} To let {name} do this without asking, raise its approval level to {level} in {name}'s "
+            "Permissions, or answer its card in your Inbox while it waits.")
 
 
 def _unattended_wait() -> float:
@@ -929,8 +966,18 @@ async def gate_bot_call(ctx, name: str, args: dict | None, provider: str | None 
         # Its handler asks with the sender, recipients and message itself (explicit review on a turn that read outside
         # content, with the grant ceiling checked again there); asking here too would put two cards before one send.
         return Decision("allow", "")
+    if name.startswith("google_"):
+        from core import google_chat_tools
+        if google_chat_tools.always_ask_name(name, arguments):
+            # Same as a tainted send: the handler's own card (a deletion, share, publish or invitation) is the one ask.
+            return Decision("allow", "")
     per_call = PER_CALL_REVIEW.get(name)
     title, description = per_call(arguments) if per_call else (f"Let this bot use {name}", "")
+    if name in ("send_email", "draft_email"):
+        # The card says who it goes to and names every attachment with its size (Chris's list item 4, 2026-12-02;
+        # a draft's card too, review S4).
+        from core import email_attachments
+        title, description = await email_attachments.describe_send(ctx, arguments, draft=name == "draft_email")
     return await decide(surface=ctx.permission_surface, tool=name, arguments=arguments,
                         title=title, description=description, is_admin=ctx.is_admin, agent_id=ctx.agent_id,
                         force_prompt=bool(per_call) or bool(getattr(getattr(ctx, "turn_taint", None), "tainted", False)),

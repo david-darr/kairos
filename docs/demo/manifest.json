@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "49167e8932023f3f250dc62b3a0749b50dce27a5cb41940f552c7f5798eb437c",
+  "app.js": "92af8d064225620f6c7d23ce9aba61e8f2e44288c32da34b8bbe79255c61069c",
   "fixtures.js": "df5454a6c628e65fcf3bb5c45a6b33fdecd27ff7d7016ac5777c1b94c863e773",
   "index.html": "8d885210a511178325dfd20a96f501bac9398ac709965d5e512bca93a136c8a7",
   "shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
@@ -1401,7 +1401,7 @@
   "static/js/botsRowKinds.js": "01311305bcd249065001e2ab538f21cb525facbcf67b0608693a17eb816df477",
   "static/js/botsSectionAboutYou.js": "6a33a0ed442a502b2abd89c9bef050cba5a7ecf99081fef0d170526011084fc5",
   "static/js/botsSectionConnections.js": "645e1e9a22eee885f06ea4a19c92bf8599b48d0382e440806c47123f57beaded",
-  "static/js/botsSectionGrants.js": "b937b0cc826c86d0b0f11206b0cffb24f980deca144e3039865eccb498dc8c09",
+  "static/js/botsSectionGrants.js": "48033cda63ef21c32ed9b7ddd765a369fa8373ed95293f4690fdd640ecda3dbf",
   "static/js/botsSectionKeys.js": "b0afe1e0d439d14de5399dedcee79f22a682ff7fee91ac2a7863500d71a04709",
   "static/js/botsSectionLogins.js": "840eb78009c8cd6af1755e45f2d1000e99b0c719808bcf83c4d84c26666141bb",
   "static/js/botsSectionMake.js": "ab110275a4f4eb0262b83ab2d9f4185ee74cc6c0e7d117ff32c39028a3bafa5d",

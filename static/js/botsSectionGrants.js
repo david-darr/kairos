@@ -15,7 +15,9 @@ import {
 } from './botsGrantsModel.js';
 
 const OPT_IN_LABEL = { list_email: 'Search the inbox (list_email)', read_email: 'Read emails (read_email)',
-  draft_email: 'Save drafts (draft_email)', organize_email: 'Mark, archive and label mail (organize_email)' };
+  draft_email: 'Save drafts (draft_email)', organize_email: 'Mark, archive and label mail (organize_email)',
+  read_email_attachment: 'Read attachments (read_email_attachment)', google_drive: 'Drive (google_drive)',
+  google_sheets: 'Sheets (google_sheets)', google_forms: 'Forms (google_forms)', google_calendar: 'Calendar (google_calendar)' };
 
 export const GRANTS_CSS = '/static/css/bots-grants.css';
 
@@ -107,7 +109,9 @@ export function mount(host, ctx) {
       for (const tool of app.tools.filter(t => t.opt_in)) {
         const blocked = switchState(tool, app.available);
         const row = SwitchRow({ title: OPT_IN_LABEL[tool.name] || tool.name,
-          hint: blocked.disabled ? blocked.reason : (tool.effect === 'read'
+          hint: blocked.disabled ? blocked.reason : app.id === 'google'
+            ? 'Needed for scheduled runs and routines (in your own chats with this bot, all tools still covers it). Your own Google account only. Deleting, sharing, publishing and invitations always ask you.'
+            : (tool.effect === 'read'
             ? 'Off until you turn it on. What it reads is treated as outside content, and a send after reading always asks you.'
             : 'Off until you turn it on. Changes stay in your own inbox: nothing is sent or deleted.'),
           checked: (state.extra || []).includes(tool.name) && !blocked.disabled, disabled: blocked.disabled,

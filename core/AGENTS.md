@@ -30,8 +30,8 @@ where state lives. Routes and services call into it; it never imports `tabs/`.
   `model_prices.py` (the bundled dated price snapshot), `price_feeds.py` (public price lists, daily),
   `context_breakdown.py` (what fills a local or API chat's window, by part).
 - **Integrations:** `integrations.py`, `mcp_client.py`, `mcp_bridge.py`,
-  `mcp_oauth.py`, `connectors/`, `channels/`, `email_send.py`,
-  `google_workspace.py`, `dav_client.py`. Push to devices: `mobile_activity.py`
+  `mcp_oauth.py`, `connectors/`, `channels/`, `email_send.py`, `email_attachments.py`
+  (reading one, attaching on send and draft), `google_workspace.py`, `dav_client.py`. Push to devices: `mobile_activity.py`
   (the outbox and enrollments), `web_push.py` (browsers), `phone_push.py` (the
   iPhone app, through the push relay; `specs/phone-api.md`).
 - **Tabs contract:** `tab_api.py` (stable, versioned), `tab_hooks.py`,
