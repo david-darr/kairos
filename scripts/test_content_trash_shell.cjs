@@ -25,6 +25,14 @@ const shell = require('../electron/content-trash.js');
   assert.match(make.detail, /Recently deleted in Library > Makes\. You can restore it there for 30 days/);
   assert.deepEqual([make.buttons, make.defaultId, make.cancelId], [['Cancel', 'Delete'], 0, 0]);
   assert.equal(shell.promptFor({ action: 'delete', kind: 'design', name: 'Habit app' }).message, 'Delete the design "Habit app"?');
+  // Delete forever (2026-12-02): its own words, saying it cannot be undone, with Cancel the default.
+  const forever = shell.promptFor({ action: 'forever', kind: 'make', name: 'Tip calculator' });
+  assert.equal(forever.message, 'Delete the make "Tip calculator" forever?');
+  assert.match(forever.detail, /removed now\. This cannot be undone\./);
+  assert.deepEqual([forever.buttons, forever.defaultId, forever.cancelId, forever.title], [['Cancel', 'Delete forever'], 0, 0, 'Delete make forever']);
+  const foreverDesign = shell.promptFor({ action: 'forever', kind: 'design', name: 'Habit app' });
+  assert.equal(foreverDesign.message, 'Delete the design "Habit app" forever?');
+  assert.match(foreverDesign.detail, /This cannot be undone\./);
 
   const calls = [];
   const described = { action: 'delete', kind: 'character', id: 'abcdefabcdef', name: 'Pip from the backend', to_name: null };
@@ -56,6 +64,16 @@ const shell = require('../electron/content-trash.js');
   d = dialog(0);
   out = await shell.createAct({ dialog: d, fetch, backendUrl: 'http://127.0.0.1:1', secret: 's3cret' })({ nonce });
   assert.deepEqual([out.ok, d.prompts.length], [true, 0]);
+  // Delete forever always prompts: cancelled sends nothing, confirmed acts.
+  Object.assign(described, { action: 'forever', kind: 'make', name: 'Quiz' });
+  calls.length = 0;
+  d = dialog(0);
+  out = await shell.createAct({ dialog: d, fetch, backendUrl: 'http://127.0.0.1:1', secret: 's3cret' })({ nonce });
+  assert.deepEqual([out.ok, out.cancelled, calls.length, d.prompts[0].message], [false, true, 1, 'Delete the make "Quiz" forever?']);
+  d = dialog(1);
+  out = await shell.createAct({ dialog: d, fetch, backendUrl: 'http://127.0.0.1:1', secret: 's3cret' })({ nonce });
+  assert.deepEqual([out.ok, d.prompts.length, calls.at(-1).url], [true, 1, 'http://127.0.0.1:1/api/content-trash/internal/act']);
+  Object.assign(described, { action: 'restore', kind: 'character', name: 'Pip from the backend' });
   // A refusal from the backend comes back as its message and uses.
   const refusing = async url => url.endsWith('/describe') ? { ok: true, json: async () => ({ ...described, action: 'delete' }) }
     : { ok: false, json: async () => ({ detail: { message: 'In use: the default style of @cooks.', uses: [{ kind: 'channel', id: 1, label: 'x' }] } }) };

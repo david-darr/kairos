@@ -55,6 +55,7 @@ class Broker:
         self.ctx = tool_registry.ToolContext(
             session_id=brain.session_id, is_admin=brain.is_admin, agent_id=brain.agent_id, model=brain.model,
             read_only=brain.read_only, turn_taint=taint, owner_user=task_scope.current_owner(brain.agent_id),
+            task_id=task_scope.current_task_id(),
             assignment_run_id=run.run_id if run else None, source_card_id=active.get("card_id"),
         )
         self.integration_ids = brain.integration_ids

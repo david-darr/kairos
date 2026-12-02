@@ -63,7 +63,7 @@ COOKIE_ONLY = (
     re.compile(r"/api/browse(/.*)?"),  # Browse is the desktop app's own window
     re.compile(r"/api/style-packs/[a-f0-9]{12}/versions/\d+/exact-choice"),  # the person's own choice in the app
     re.compile(r"/api/style-packs/internal/exact-choice"),  # the desktop shell's own route (its secret)
-    re.compile(r"/api/content-trash/(ask|act|internal/.*)"),  # deleting, restoring, purging: the person's own act in the app
+    re.compile(r"/api/content-trash/(ask|act|forever/ask|internal/.*)"),  # deleting, restoring, purging, deleting forever: the person's own act in the app
 )
 # The /api/auth routes a terminal does need, carved back out of the rule above.
 TOKEN_AUTH_ROUTES = {"/api/auth/status", "/api/auth/cli/heartbeat", "/api/auth/cli/session"}

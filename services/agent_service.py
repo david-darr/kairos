@@ -329,6 +329,8 @@ class AgentService:
         self._admission_lock = threading.RLock()
         self._profile_lock = threading.RLock()
         self._reservations: dict[str, dict] = {}
+        # The asyncio task of each admitted background run, so the kill switch can stop it (review S1, 2026-12-02).
+        self._run_tasks: dict[str, tuple] = {}
         self._delete_hooks = _DELETE_HOOKS
         # Notebook migration (Bots Phase 2): copy each bot's old memory files into its workspace once.
         bot_memory.migrate_all(list(self._agents))
@@ -969,6 +971,11 @@ class AgentService:
         enforcing entry point; can_run is an informative snapshot.
         Attribute inbox items during the run; on exit, fill its questions.
         """
+        # The kill switch (core/safety_controls.py, Chris item 41) holds every background start while it is on.
+        from core import safety_controls
+        held = safety_controls.halted()
+        if held:
+            raise AdmissionDenied(held)
         # The monthly spend cap (Bots Phase 6) refuses every background start, whoever asks for it.
         from services import bot_spend
         try:
@@ -989,9 +996,18 @@ class AgentService:
         current = {"agent_id": agent_id, "card_id": card_id, "task_id": task_id, "raised": [], "active": True}
         questions: list[dict] = []
         token = self._current.set(current)
+        run_key = uuid.uuid4().hex
+        try:
+            import asyncio
+            running = asyncio.current_task()
+        except RuntimeError:
+            running = None
+        if running is not None:
+            self._run_tasks[run_key] = (agent_id, running)
         try:
             yield questions
         finally:
+            self._run_tasks.pop(run_key, None)
             # Reset even on cancellation; restore an outer run if nested.
             # Child tasks inherit context, so a finished run must also stop
             # attributing items from a child that outlives it.
@@ -1007,6 +1023,16 @@ class AgentService:
                 if card_id:
                     from services.agent_handoff import close_batch
                     close_batch(agent_id, source_card_id=card_id)
+
+    def stop_background_runs(self, *, every_bot: bool = False) -> int:
+        """Cancel the admitted background runs of this account's bots (or of every bot): the kill switch."""
+        stopped = 0
+        for key, (agent_id, task) in list(self._run_tasks.items()):
+            if task.done() or (not every_bot and self.get(agent_id) is None):
+                continue
+            task.cancel()
+            stopped += 1
+        return stopped
 
     def runs_today(self, agent_id: str) -> int:
         return self._runs_today(agent_id)

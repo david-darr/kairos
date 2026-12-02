@@ -86,7 +86,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   assert.deepEqual(admin.slice().sort(), sections.map(s => s.id).sort(), 'an admin reaches every section exactly once');
   assert.deepEqual(await js("[...document.querySelectorAll('.settings-nav-group')].map(n => n.textContent)"),
     ['You', 'General', 'Models and voice', 'Connections', 'Bots', 'Your data', 'Access', 'Administration'], 'final grouping, the same as the phone app');
-  assert.deepEqual(admin.slice(0, 6), ['account', 'appearance', 'layout', 'notifications', 'reach-me', 'shortcuts'], 'Your account, then General holds the personal settings');
+  assert.deepEqual(admin.slice(0, 7), ['account', 'appearance', 'layout', 'notifications', 'reach-me', 'safety', 'shortcuts'], 'Your account, then General holds the personal settings');
   const misses = [];
   for (const section of sections) {
     const terms = [section.label.toLowerCase(), ...section.keywords];

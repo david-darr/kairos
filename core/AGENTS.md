@@ -21,7 +21,8 @@ where state lives. Routes and services call into it; it never imports `tabs/`.
   `task_scope.py` (trusted owner of a background run), `workspace.py`,
   `secret_storage.py`, and the contained runtimes `sandbox.py` and `computer.py`.
   `text_controls.py` reads a typed header command ("switch to supervised", "use Opus", "yes" to an
-  approval) from the person's own message; it changes nothing itself.
+  approval) from the person's own message; it changes nothing itself. `safety_controls.py`: the kill switch and the
+  blocked-recipient list; a plain task or a chat's background turn asks in the owner's Bots Inbox (`permissions.py`).
 - **Sessions and runs:** `session_manager.py` over `session_manager_store.py`
   (SQLite), `runs.py`, `chat_tasks.py`, `file_checkpoints.py`. Usage read from the runs:
   `session_usage.py` (one chat's sums, the context pill's meter), `model_stats.py` (each
@@ -47,7 +48,8 @@ where state lives. Routes and services call into it; it never imports `tabs/`.
   **Computer use:** `computer*.py`.
 - **Storage:** `settings.py`, `constants.py`, `atomic_io.py`, `vault.py`,
   `backup.py`, `system_admin.py`. Deleted characters, styles, makes and designs: `content_trash.py` (the
-  account's trash, 30 days, the in-use guards; the person's own act only).
+  account's trash, 30 days, the in-use guards; the person's own act only; an owner's Delete forever of one make or
+  design, through the sweep's own removal).
 
 ## Rules
 

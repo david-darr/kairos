@@ -442,7 +442,7 @@ class PersonOnly(Accounts):
         cs.get(c2["id"])
 
     def test_a_terminal_token_never_reaches_these_routes(self):
-        for path in ("/api/content-trash/ask", "/api/content-trash/act", "/api/content-trash/internal/act",
+        for path in ("/api/content-trash/ask", "/api/content-trash/act", "/api/content-trash/forever/ask", "/api/content-trash/internal/act",
                      "/api/content-trash/internal/describe"):
             self.assertFalse(cli_access.token_route_allowed(path), path)
         self.assertTrue(cli_access.token_route_allowed("/api/content-trash"), "reading the list is fine")

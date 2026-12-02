@@ -322,6 +322,7 @@ app.include_router(ring_routes.router)
 app.include_router(phone_routes.router)
 from routes import phone_app_routes; app.include_router(phone_app_routes.router)  # the Kairos iPhone app: pairing, home, push
 from routes import reach_me_routes; app.include_router(reach_me_routes.router)  # Settings > Reach me
+from routes import safety_routes; app.include_router(safety_routes.router)  # Settings > Safety: kill switch, blocked recipients
 app.include_router(workspace_routes.router)
 app.include_router(forge_routes.router)
 app.include_router(system_routes.router)

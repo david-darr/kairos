@@ -6,6 +6,7 @@
 import { api, el } from './api.js';
 import { loadQuotas } from './kairosParts.js';
 import { modelLogo } from './notchModelMarks.js';
+import { mountSafetyBanner } from './safetyBanner.js';
 import { getLayout, saveLayout, homeLayout, setHomeCards, knownHomeCards } from './layout.js';
 import { packBoard, boardCards, customizeGroups, moveCard, placeCard, usageRows, calendarModel, vaultModel,
   overviewCards, customCardView, ringDash, RING, CARD_DEFS } from './homeCardsModel.js';
@@ -170,7 +171,9 @@ export function mountHomeCards({ host }) {
   const board = el('div', { class: 'nc-board' });
   const grid = el('div', { class: 'nc-grid' });
   board.append(grid);
-  host.append(bar, board);
+  // The kill switch, when it is on (safetyBanner.js): above everything, with one button to turn it off.
+  const safety = mountSafetyBanner();
+  host.append(safety.node, bar, board);
 
   // ---- data
   const load = (key, read) => {
@@ -185,6 +188,7 @@ export function mountHomeCards({ host }) {
   function fetchAll() {
     const on = wanted();
     const first = new Date(), start = new Date(first.getFullYear(), first.getMonth(), 1), end = new Date(first.getFullYear(), first.getMonth(), first.getDate() + 45);
+    safety.refresh();
     if (on.has('usage') || drawer) load('quotas', () => loadQuotas());
     if (on.has('calendar')) load('events', () => api(`/api/calendar/events?start=${encodeURIComponent(start.toISOString())}&end=${encodeURIComponent(end.toISOString())}`, { toast: false }));
     if (on.has('vault')) load('graph', () => api('/api/vault/graph', { toast: false }));
@@ -443,7 +447,7 @@ export function mountHomeCards({ host }) {
     refresh() { fetchAll(); },
     get editing() { return editing; },
     dispose() {
-      disposed = true; clearInterval(timer); document.removeEventListener('kairos:layout', onLayout); document.removeEventListener('keydown', onKey, true);
+      disposed = true; safety.dispose(); clearInterval(timer); document.removeEventListener('kairos:layout', onLayout); document.removeEventListener('keydown', onKey, true);
       drawer?.node.remove(); drawer = null; document.documentElement.classList.remove('nc-customizing'); host.replaceChildren(); host.classList.remove('nc-cards');
     },
   };

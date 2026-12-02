@@ -361,6 +361,10 @@ async def tick_all_due(store_for=None):
     done = {}
     for account_id in accounts.all_accounts():
         with accounts.as_account(account_id):
+            from core import safety_controls
+            if safety_controls.halted():   # the kill switch holds hands-off posting too (Chris item 41)
+                done[account_id] = "held: the kill switch is on"
+                continue
             store = store_for() if store_for else studio
             try:
                 done[account_id] = await tick(store)

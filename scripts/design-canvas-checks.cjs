@@ -744,6 +744,15 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
     await js(`import('/static/js/chatContent.js').then(m => m.openDesignTab('s1', '${PID}'))`);
     await waitFor("!!document.querySelector('.makes-pane .design-model-btn')?.offsetParent && !document.querySelector('.makes-pane .design-model-btn').disabled");
     assert.ok(await js(`${C} === window.__paneCanvas`), `phone chat reuses Library's live canvas at ${width}`);
+    // Measure the settled pane (2026-12-02). Below 1100px the Makes pane enters on the sheet spring (makes-enter in
+    // makes-pane.css: from translateX(24px)), and the chat behind it reveals (ms-chat-reveal). getBoundingClientRect
+    // includes those transforms, so read in the first frames the Close button's right edge sits past the window and a
+    // 44px button can read 43.99998px. That, not a small control, is what failed --design-only at 390 and 430; at rest
+    // every header control is 44px or more and inside the window. The full run never saw it because part 2 still has
+    // prefers-reduced-motion emulated from the website checks, which cuts every animation to 0.01ms (style.css).
+    const settling = "(() => { const pane = document.querySelector('.makes-pane'); return document.getAnimations().filter(a => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity && a.effect?.target?.nodeType === 1 && (pane.contains(a.effect.target) || a.effect.target.contains(pane))); })()";
+    await waitFor(`${settling}.length === 0`, 4000);
+    assert.deepEqual(await js(`${settling}.map(a => a.animationName || a.transitionProperty || 'a script animation')`), [], `the Makes pane is measured once it has settled at ${width}`);
     assert.ok(await js(`(() => {
       const pane = document.querySelector('.makes-pane'), r = pane.getBoundingClientRect();
       const title = pane.querySelector('.artifact-tab-panel:not([hidden]) .makes-head h2').getBoundingClientRect();

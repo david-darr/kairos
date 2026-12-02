@@ -58,7 +58,7 @@ def get_hive_mind_server(exclude_session_id: str | None = None, is_admin: bool =
     from core import task_scope
     ctx = tool_registry.ToolContext(session_id=exclude_session_id, is_admin=is_admin, turn_taint=turn_taint,
                                     agent_id=agent_id, read_only=tool_registry.session_read_only(exclude_session_id),
-                                    owner_user=task_scope.current_owner(agent_id))
+                                    owner_user=task_scope.current_owner(agent_id), task_id=task_scope.current_task_id())
     # `only`: a narrower server for one purpose (scripts/computer_bench.py
     # offers Claude the computer alone).
     chosen = [spec for spec in tool_registry.specs(tool_registry.CLAUDE, is_admin, agent=bool(agent_id), read_only=ctx.read_only, session_id=exclude_session_id or '')
