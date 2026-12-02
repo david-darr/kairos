@@ -31,6 +31,9 @@ const SHOT_SECTIONS = ['added-models', 'connections', 'bot-usage'];
 // Pages that moved into another since the recording (2026-12-02: Channels and connectors became the Messaging card on Connectors):
 // their recorded controls are looked for on the page they moved to.
 const MOVED = { channels: 'connections' };
+// Controls renamed since the recording: the Connectors page's last filter (2026-12-02) was "Tool servers".
+const RENAMED = { 'button Tool servers': 'button Connectors' };
+const renamed = (list) => (list || []).map(c => ({ ...c, key: RENAMED[c.key] || c.key }));
 
 // What a control is called: its own label, else its text, else its placeholder. Digits are masked so a count or a time of day
 // in a label does not make two runs differ.
@@ -322,7 +325,7 @@ module.exports = async function settingsDesk({ js, win, waitFor, delay, navigate
       for (const id of before.sections) {
         const where = MOVED[id] || id;
         if (!seen[where]) { missing.push(`section ${id}`); continue; }
-        for (const m of missingControls(before.controls[id], seen[where].controls)) missing.push(`${id}: ${m}`);
+        for (const m of missingControls(renamed(before.controls[id]), seen[where].controls)) missing.push(`${id}: ${m}`);
       }
       assert.deepEqual(missing, [], label + ' every control that was there is still there');
       // Every page that has controls has them now: a page that came up blank has none.

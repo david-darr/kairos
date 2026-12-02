@@ -102,7 +102,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await click('.bots-conn-add');
     await waitFor("!document.querySelector('.bots-conn-menu').classList.contains('hidden')");
     assert.deepEqual(await js("[...document.querySelectorAll('.bots-conn-menu .overflow-menu-item')].map(n => n.textContent.trim())"),
-      ['Tool server (paste a link or command)', 'Advanced tool server (token, http address)', 'API service', 'CalDAV calendar', 'iCal feed', 'Contacts (CardDAV)', 'Email (IMAP/SMTP)']);
+      ['Custom connector (address and sign-in)', 'Tool server (paste a link or command)', 'Advanced tool server (token, http address)', 'API service', 'CalDAV calendar', 'iCal feed', 'Contacts (CardDAV)', 'Email (IMAP/SMTP)']);
     // The headings are presentation, not menu items, and are styled at this width (and at a phone's, checked below).
     assert.deepEqual(await js("[...document.querySelectorAll('.bots-conn-menu .overflow-menu-heading')].map(n => n.getAttribute('role'))"), ['presentation', 'presentation']);
     assert.equal(await js("getComputedStyle(document.querySelector('.bots-conn-menu .overflow-menu-heading')).textTransform"), 'uppercase');
