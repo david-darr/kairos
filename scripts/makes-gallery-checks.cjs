@@ -16,6 +16,9 @@
 //                         with the shell's secret, as electron/content-trash.js does): the card goes, Recently deleted lists
 //                         it, Restore brings it back with its storage. Without the shell (a browser) nothing is deleted.
 //                         The design page's own Delete asks the trash too and never sends DELETE /api/designs.
+//   makes-delete-forever  (2026-12-02) Recently deleted's Delete forever: a danger button, 44px on a phone, reached by Tab
+//                         and pressed with Enter; Cancel at the shell's prompt keeps it with focus back on the button;
+//                         confirmed, the real routes remove it for good and focus moves to the next row or the toggle.
 //   makes-app-storage     an app keeps data with window.kairos.storage: a value survives the app being closed and opened
 //                         again, another make does not see it, and a write past 5 MB is refused while earlier ones stay.
 //   makes-export-storage  (fix/makes-export-storage) the same app exported as one HTML file and opened from disk in a plain
@@ -255,6 +258,8 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, base })
       const post = (step) => fetch('/api/content-trash/internal/' + step, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Kairos-Desktop': ${q(secret)} }, body: JSON.stringify({ nonce: request.nonce }) });
       const described = await (await post('describe')).json();
       window.__trashAsked.push(described);
+      // Delete forever: the shell's own prompt (electron/content-trash.js promptFor) answered Cancel or Delete forever.
+      if (described.action === 'forever' && !window.__confirm) return { ok: false, cancelled: true, message: 'Nothing was changed.' };
       const done = await post('act');
       const answer = await done.json().catch(() => null);
       window.__trashAsked.push({ status: done.status, answer });
@@ -277,6 +282,82 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, base })
     await waitFor(`!!document.querySelector('${card(quiz)}')`);
     assert.equal((await apps.call('POST', `/api/makes/${quiz}/storage`, { op: 'get', key: 'best' })).value, 42, 'restored with its storage');
     assert.ok((await apps.call('GET', '/api/makes?chat=s2')).some(m => m.id === quiz), 'its chat lists it again');
+
+    // -- makes-delete-forever (2026-12-02) ------------------------------------------------------------------------------
+    // Recently deleted's Delete forever: a danger button, a 44px target on a phone, reached and pressed with the keyboard;
+    // the shell's prompt says it cannot be undone; Cancel keeps it (focus back on the button), Delete forever removes it
+    // through the real routes (its versions and storage gone, not restorable) and focus moves on sensibly.
+    const promptWords = require('../electron/content-trash.js').promptFor({ action: 'forever', kind: 'make', name: 'Scratch' });
+    assert.deepEqual([promptWords.message, promptWords.buttons, promptWords.cancelId], ['Delete the make "Scratch" forever?', ['Cancel', 'Delete forever'], 0]);
+    assert.match(promptWords.detail, /This cannot be undone\./, 'the confirm says it cannot be undone');
+    const scratch = await apps.addMake('s2', 'app', 'Scratch', HABIT(1).replace('Habit tracker', 'Scratch'));
+    await apps.addVersion(scratch, 's2', HABIT(2).replace('Habit tracker', 'Scratch'));
+    await apps.call('POST', `/api/makes/${scratch}/storage`, { op: 'set', key: 'k', value: 1 });
+    // Made behind the page's back: drop the page's cached reads, then open Library > Makes afresh.
+    await js("import('/static/js/api.js').then(m => { m.clearSharedReads(); return true; })");
+    await navigate('chat', { sessionId: 's1' });
+    await waitFor("!!document.querySelector('.chat-layout')");
+    await navigate('library', { section: 'makes' });
+    await waitFor(`!!document.querySelector('${card(scratch)}')`, 15000).catch(async error => {
+      throw new Error(`${error.message}: cards ${JSON.stringify((await cards()).map(c => c.text.slice(0, 40)))}`);
+    });
+    await menu(scratch, 'delete');
+    await waitFor(`!document.querySelector('${card(scratch)}')`, 15000);
+    await click('.makes-trash-toggle');
+    const row = `.makes-trash-card[data-make-id="${scratch}"]`;
+    const purge = `${row} .makes-purge`;
+    await waitFor(`!!document.querySelector(${q(purge)})`);
+    const look = await js(`(() => { const b = document.querySelector(${q(purge)}); const probe = document.createElement('span'); probe.style.color = 'var(--danger)'; document.body.append(probe);
+      const danger = getComputedStyle(probe).color; probe.remove();
+      return { tag: b.tagName, type: b.type, danger: b.classList.contains('danger'), colour: getComputedStyle(b).color === danger, label: b.getAttribute('aria-label'), text: b.textContent, tab: b.tabIndex }; })()`);
+    assert.deepEqual(look, { tag: 'BUTTON', type: 'button', danger: true, colour: true, label: 'Delete Scratch forever', text: 'Delete forever', tab: 0 }, 'a danger button named for its make');
+    await shot('makes-purge-recently-deleted');
+    win.setContentSize(390, 844); await delay(500);
+    const targets = await js(`[...document.querySelectorAll(${q(row + ' :is(.makes-restore, .makes-purge)')})].map(b => { const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })`);
+    assert.ok(targets.length === 2 && targets.every(([w, h]) => w >= 44 && h >= 44), `Restore and Delete forever are 44px targets on a phone: ${JSON.stringify(targets)}`);
+    assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true, 'the phone Recently deleted fits');
+    await shot('makes-purge-recently-deleted-phone');
+    // The keyboard: Tab from Restore reaches Delete forever; Enter presses it.
+    // Enter needs its char event too, as a real key press sends, for the button to click.
+    const key = async code => {
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: code });
+      if (code === 'Enter') win.webContents.sendInputEvent({ type: 'char', keyCode: String.fromCharCode(13) });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: code });
+      await delay(150);
+    };
+    win.focus(); win.webContents.focus();
+    await js(`document.querySelector(${q(row + ' .makes-restore')}).focus(); true`);
+    await key('Tab');
+    assert.equal(await js(`document.activeElement === document.querySelector(${q(purge)})`), true, 'Tab reaches Delete forever');
+    // Cancel at the prompt: nothing removed, focus back on the button.
+    await js('window.__confirm = false; window.__trashAsked = []; true');
+    await key('Enter');
+    await waitFor("window.__trashAsked.some(a => a && a.action === 'forever')", 15000);
+    await delay(300);
+    const cancelled = await js('window.__trashAsked');
+    assert.equal(cancelled.length, 2, `cancelled after describe, nothing acted: ${JSON.stringify(cancelled)}`);
+    assert.deepEqual([cancelled[1].action, cancelled[1].kind, cancelled[1].name], ['forever', 'make', 'Scratch'], 'the shell is told what it is for by the backend');
+    assert.ok(await js(`!!document.querySelector(${q(row)})`), 'Cancel keeps the row');
+    assert.equal(await js(`document.activeElement === document.querySelector(${q(purge)})`), true, 'focus is back on Delete forever after Cancel');
+    const inTrash = async () => (await apps.call('GET', '/api/content-trash?area=makes')).items.some(i => i.id === scratch);
+    assert.equal(await inTrash(), true, 'still in Recently deleted');
+    // Delete forever at the prompt: gone for good.
+    await js('window.__confirm = true; window.__trashAsked = []; true');
+    await key('Enter');
+    await waitFor(`!document.querySelector(${q(row)})`, 15000).catch(async error => {
+      throw new Error(`${error.message}: asked ${JSON.stringify(await js('window.__trashAsked'))}, toasts ${JSON.stringify(await js("[...document.querySelectorAll('#toast-host .toast')].map(t => t.textContent)"))}`);
+    });
+    const acted = await js('window.__trashAsked');
+    assert.equal(acted[2]?.status, 200, `acted: ${JSON.stringify(acted)}`);
+    assert.equal(acted[2].answer.message, 'Deleted the make Scratch forever.');
+    assert.equal(await inTrash(), false, 'gone from Recently deleted');
+    await assert.rejects(apps.call('GET', `/api/makes/${scratch}`), /404/, 'and not back in the gallery');
+    await waitFor("[...document.querySelectorAll('#toast-host .toast')].some(t => t.textContent.includes('Deleted the make Scratch forever.'))");
+    assert.equal(await js("document.activeElement === document.querySelector('.makes-trash-toggle')"), true, 'with no rows left, focus goes to the Recently deleted toggle');
+    win.setContentSize(1440, 900); await delay(300);
+    await click('.makes-trash-toggle');
+    await waitFor(`!!document.querySelector('${card(quiz)}') && !document.querySelector('${card(scratch)}')`);
+    console.log('PASS makes delete forever');
     // The design page's own Delete goes to the trash too (fix pass): it asks the trash routes for a code, never DELETE /api/designs.
     const designId = await js("fetch('/api/designs').then(r => r.json()).then(d => d[0].id)");
     await navigate('library', { section: 'designs', designId });

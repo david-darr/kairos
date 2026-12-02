@@ -16,6 +16,11 @@ model tool reaches core/content_trash.py, so no bot, routine or chat deletes any
 Library > Makes (Makes unit D, 2026-11-30) deletes and restores a chat's make or a design through the same ask, code and
 desktop prompt (kind "make" or "design"). Those belong to a person: the ask refuses anyone but the owner (or an admin, as
 for designs), and GET ?area=makes lists only the person's own. Studio's list (no area) stays characters and styles.
+
+Delete forever (2026-12-02): POST /forever/ask gives a code to remove one of the person's own trashed makes or designs
+now (core/content_trash.purge_item), carried out by the same desktop prompt or phone act. Owner only, not an admin;
+only an item already in Recently deleted. A desktop without it answers 404 here, which the iPhone app reads as "not
+offered". Studio's "Remove expired now" (action purge) is unchanged.
 """
 from __future__ import annotations
 
@@ -48,6 +53,11 @@ class AskBody(Body):
     kind: Optional[Literal["character", "style_pack", "make", "design"]] = None
     id: Optional[str] = Field(None, pattern="^[a-f0-9]{12}$")
     to: Optional[str] = Field(None, min_length=1, max_length=40)
+
+
+class ForeverBody(Body):
+    kind: Literal["make", "design"]
+    id: str = Field(pattern="^[a-f0-9]{12}$")
 
 
 class ActBody(Body):
@@ -136,7 +146,8 @@ def list_trash(area: Optional[Literal["studio", "makes"]] = None, user: str = De
     and styles, or with area=makes this person's own makes and designs."""
     if area == "makes":
         admin = auth_manager.is_admin(user)
-        items = [i for i in content_trash.list_trash(kinds=content_trash.MAKE_KINDS) if admin or i.get("owner") == user]
+        items = [{**i, "can_purge": i.get("owner") == user}          # Delete forever is the owner's alone
+                 for i in content_trash.list_trash(kinds=content_trash.MAKE_KINDS) if admin or i.get("owner") == user]
         return {"items": items, "retention_days": content_trash.RETENTION_DAYS}
     return {"items": content_trash.list_trash(), "retention_days": content_trash.RETENTION_DAYS}
 
@@ -180,12 +191,27 @@ def ask(body: AskBody, request: Request, user: str = Depends(require_user)):
     return out
 
 
+@router.post("/forever/ask", dependencies=[Depends(_from_the_app)])
+def ask_forever(body: ForeverBody, user: str = Depends(require_user)):
+    """A code to delete one of the person's own makes or designs in Recently deleted forever, now. Anyone else, an admin
+    included, and anything not in the trash, gets 404."""
+    item = next((i for i in content_trash.list_trash(kinds=content_trash.MAKE_KINDS)
+                 if i["kind"] == body.kind and i["id"] == body.id and i.get("owner") == user), None)
+    if item is None:
+        raise HTTPException(404, "No such item in Recently deleted.")
+    out = {"action": "forever", "kind": body.kind, "id": body.id, "name": item["name"]}
+    out["nonce"] = _issue(user, "forever", body.kind, body.id, None, item["name"])
+    return out
+
+
 def _run(held: dict, surface: str):
     action, kind, item_id = held["action"], held["kind"], held["id"]
     if action == "delete":
         return _call(content_trash.delete, kind, item_id, held["user"], surface)
     if action == "restore":
         return _call(content_trash.restore, kind, item_id, held["user"], surface)
+    if action == "forever":
+        return _call(content_trash.purge_item, kind, item_id, held["user"], surface)
     if action == "switch":
         return _call(content_trash.switch_and_delete, item_id, held["to"], held["user"], surface)
     return {"removed": _call(content_trash.purge_now, held["user"], surface)}

@@ -47,7 +47,8 @@ where state lives. Routes and services call into it; it never imports `tabs/`.
   **Computer use:** `computer*.py`.
 - **Storage:** `settings.py`, `constants.py`, `atomic_io.py`, `vault.py`,
   `backup.py`, `system_admin.py`. Deleted characters, styles, makes and designs: `content_trash.py` (the
-  account's trash, 30 days, the in-use guards; the person's own act only).
+  account's trash, 30 days, the in-use guards; the person's own act only; an owner's Delete forever of one make or
+  design, through the sweep's own removal).
 
 ## Rules
 
