@@ -8,11 +8,15 @@
 What changed: everything committed on this branch since it left `dev` (--base to choose another), plus
 anything uncommitted. How it is matched:
 - Python suites (scripts/test_*.py) by import graph: module-level imports all the way down, imports inside
-  functions only when the test itself makes them, never through the hubs (app, core.tool_registry); and by
-  naming a changed non-Python file.
+  functions only when the test itself makes them, never through the hubs (app, core.tool_registry); by
+  naming a changed non-Python file; and by naming a scripts/ helper they start as a process
+  (`cli_backend_fixture:app`, `scripts/bg_tasks_scripted.py`).
+- Test helpers in scripts/ (a check module's helpers, a backend fixture a check starts) pick every test,
+  check and suite that loads or starts them, directly or through another helper (script_users below). A check
+  module that no --<area>-only flag runs picks the part of the full ui-smoke that runs it (--part=N).
 - Node unit tests (scripts/test_*.cjs, test-*.cjs, test_*.mjs) by the files they load, followed through the
   front end's own imports (not through static/js/app.js).
-- ui-smoke units (its --<area>-only flags and --bots-<name>-only checks) by recorded coverage: which app files
+- ui-smoke units (its --<area>-only flags, read from ui-smoke.cjs, and --bots-<name>-only checks) by recorded coverage: which app files
   each unit loaded (scripts/fixtures/ui-unit-coverage.json). Files every unit loads at start-up match by name
   (bots.css picks the Bots units), else the six CORE_UNITS; a file no unit loads gets the boot check only.
   STALE units (fail on unchanged dev, never in the full run) are skipped and named.
@@ -53,7 +57,8 @@ PY_TOOLING = ["scripts/tab_test_support.py", "scripts/test_data_support.py"]
 def python_suites():
     return [t for t in sorted(SCRIPTS.glob("test_*.py")) if t.name != "test_changed.py"]
 
-# ui-smoke's own areas: unit name -> flag. Bots checks are added from the files.
+# ui-smoke's own areas: unit name -> flag. Every other --<area>-only flag in ui-smoke.cjs is added from the file
+# (smoke_flags, 2026-12-02: chat-popups, makes-gallery, shell and seven more were missing), Bots checks from theirs.
 UI_FLAGS = {"design": "--design-only", "google": "--google-only", "g3": "--g3-only", "agents-call": "--agents-call-only",
             "agents-ecosystem": "--agents-ecosystem-only", "agents-messenger": "--agents-messenger-only",
             "agents-layout": "--agents-layout-only", "agents-birth": "--agents-birth-only", "agents-phone": "--agents-phone-only",
@@ -77,7 +82,13 @@ UNIT_WORDS = {"g1": "kip appearance home mascot", "g2": "chat composer attachmen
               "makes": "makes pane design designs files artifact chat apps react sucrase chart runtime gallery library remix duplicate trash restore storage export draft drafts stream streaming",
               "settings-desk": "settings desk sections connections integrations account",
               "composer-voice": "composer voice dictate dictation open mic send forge bots chat mobiledictation",
-              "text-controls": "chat composer permission permissions model picker approval text controls"}
+              "text-controls": "chat composer permission permissions model picker approval text controls",
+              "chat-popups": "chat popup popups menu menus panel panels popover",
+              "makes-gallery": "makes gallery library remix duplicate trash restore export",
+              "makes-stream": "makes stream streaming draft drafts", "browse": "browse browser",
+              "chrome-shell": "chrome shell window titlebar backdrop", "shell": "shell switcher sidebar rail marks",
+              "shell-speed": "shell speed switch", "settings-patch": "settings", "settings-integrations": "settings integrations connections",
+              "home-tab-cards": "home cards tabs"}
 SYNONYMS = {"agents": "bots", "agent": "bots", "bot": "bots", "frontdesk": "fdbot fdwork frontdesk kip", "kip": "frontdesk mascot",
             "redesign": "", "views": ""}
 
@@ -111,7 +122,13 @@ ELECTRON_SUITES = {
                       "static/css/studio-editor.css", "scripts/studio-checks.cjs"],
     "studio-content-checks": ["static/js/studioContent*.js", "static/css/studio-content.css", "static/css/studio-editor.css", "scripts/studio-content-checks.cjs"],
     "motion-engine-checks": ["static/motion/*", "scripts/motion-engine-checks.cjs"],
+    # Real backend, real Chromium (2026-12-02: run-electron-test.cjs had them, this map did not).
+    "account-switcher-checks": ["static/js/accountSwitcher.js", "static/css/account-switcher.css", "routes/auth_routes.py",
+                                "scripts/account-switcher-checks.cjs"],
+    "bot-reports-checks": ["static/js/botsActivityReport.js", "static/js/botsReport.js", "static/css/bots-report.css",
+                           "scripts/fixtures/bot_reports_seed.py", "scripts/bot-reports-checks.cjs"],
 }
+# Each suite's own script (scripts/<suite>.cjs) and every helper it loads or starts count too (script_users).
 
 
 def git(*args):
@@ -128,6 +145,65 @@ def changed_files(base):
             path = path.split(" -> ")[1]
         files.add(path.replace("\\", "/"))
     return sorted(f for f in files if f and not f.startswith(("data/", "docs/demo/", ".venv", "node_modules")))
+
+
+# -- test helpers in scripts/ -----------------------------------------------------------------------------------
+REQUIRE = re.compile(r"""require\(\s*['"](\.{1,2}/[^'"]+)['"]\s*\)""")
+_USERS = None
+
+
+def launches(text, helper, quoted=False):
+    """Whether a test's text starts or opens the scripts/ helper `helper`: by its file name (scripts/bg_tasks_scripted.py,
+    path.join(__dirname, 'fixtures', 'browse-bridge-stub.cjs')) or as a uvicorn app (cli_backend_fixture:app).
+    quoted: only a name inside a string, not one in a comment. Short names (view.js, routes.py) are too common to match."""
+    if len(Path(helper).stem) <= 6:
+        return False
+    name = re.escape(Path(helper).name)
+    if re.search(rf"""['"`]{re.escape(Path(helper).stem)}:""", text):
+        return True
+    return re.search(rf"""[/\\'"`]{name}['"`]""" if quoted else name, text) is not None
+
+
+def script_users():
+    """scripts/ file -> the scripts/ JavaScript files that require it or start it, directly. Cached."""
+    global _USERS
+    if _USERS is None:
+        _USERS = {}
+        scripts = [p for p in [*SCRIPTS.rglob("*.cjs"), *SCRIPTS.rglob("*.js"), *SCRIPTS.rglob("*.mjs")] if "node_modules" not in p.parts]
+        helpers = [p.relative_to(ROOT).as_posix() for p in [*SCRIPTS.rglob("*.py"), *scripts]
+                   if "__pycache__" not in p.parts and not p.name.startswith(("test_", "test-"))]
+        for path in scripts:
+            rel = path.relative_to(ROOT).as_posix()
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for spec in REQUIRE.findall(text):
+                target = (path.parent / spec).resolve()
+                for candidate in (target, target.with_name(target.name + ".cjs"), target.with_name(target.name + ".js")):
+                    if candidate.is_file() and candidate.is_relative_to(ROOT):
+                        _USERS.setdefault(candidate.relative_to(ROOT).as_posix(), set()).add(rel)
+                        break
+            for helper in helpers:
+                if helper != rel and launches(text, helper, quoted=True):
+                    _USERS.setdefault(helper, set()).add(rel)
+    return _USERS
+
+
+# The runners: what loads them is not a dependent of everything they load (ui-smoke.cjs's own map, smoke_map, says
+# which unit runs which check).
+SCRIPT_HUBS = {"scripts/ui-smoke.cjs", "scripts/run-electron-test.cjs"}
+
+
+def script_dependents(f):
+    """Every scripts/ JavaScript file that loads or starts `f`, through any chain of helpers, stopping at the runners."""
+    users, seen, stack = script_users(), set(), [f]
+    while stack:
+        current = stack.pop()
+        if current in SCRIPT_HUBS and current != f:
+            continue
+        for user in users.get(current, ()):
+            if user not in seen:
+                seen.add(user)
+                stack.append(user)
+    return seen
 
 
 # -- Python -----------------------------------------------------------------------------------------------------
@@ -168,6 +244,10 @@ def imports_of(path, mods):
         elif isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "import_module" and node.args and isinstance(node.args[0], ast.Constant):
             names = [str(node.args[0].value)]
         for name in names:
+            # A test in scripts/ imports its sibling helpers by bare name (scripts/ is on its path):
+            # `import bots_routine_test_support`, `from realtime_mock import ...`.
+            if package == "scripts" and name not in mods and f"scripts.{name}" in mods:
+                name = f"scripts.{name}"
             while name:
                 if name in mods:
                     (lazy if id(node) in inside or isinstance(node, ast.Call) else top).add(name)
@@ -210,9 +290,25 @@ def python_tests(changed):
         why = sorted(changed_mods & seen)
         text = None
         for f in changed:
+            # A file of a fixture folder the test names (scripts/fixtures/tabs/job_tracker/routes.py: test_tabs.py names job_tracker).
+            if f.startswith("scripts/fixtures/") and len(Path(f).parts) > 3:
+                text = text if text is not None else test.read_text(encoding="utf-8", errors="replace")
+                if any(len(d) > 6 and re.search(rf"""['"/\\]{re.escape(d)}['"/\\]""", text) for d in Path(f).parts[2:-1]):
+                    why.append(f + " (a fixture folder the test names)")
+                    continue
             if f.endswith(".py"):
+                # A scripts/ helper the test starts as a process, which the import graph never sees
+                # (test_kairos_cli_live.py runs cli_backend_fixture:app under uvicorn).
+                if f.startswith("scripts/") and not Path(f).name.startswith("test_") and ".".join(Path(f).with_suffix("").parts) not in seen:
+                    text = text if text is not None else test.read_text(encoding="utf-8", errors="replace")
+                    if launches(text, f):
+                        why.append(f + " (started by the test)")
                 continue
             text = text if text is not None else test.read_text(encoding="utf-8", errors="replace")
+            # A JavaScript helper reached through a script the test runs (node scripts/x.cjs, which requires it).
+            if f.startswith("scripts/") and any(Path(d).name in text for d in script_dependents(f) - SCRIPT_HUBS):
+                why.append(f + " (through a script the test runs)")
+                continue
             if f in text or Path(f).name in text and len(Path(f).stem) > 6 and Path(f).stem not in ("index", "manifest", "README"):
                 why.append(f)
         if f"scripts/{test.name}" in changed:
@@ -249,6 +345,17 @@ def js_graph():
     return graph
 
 
+# Plain-Node checks named *-checks.cjs or *-tests.cjs (no Electron, no browser) run with the Node tests
+# (2026-12-02: nothing ran them, so a change to them or to what they load picked nothing).
+NODE_CHECKS = ["artifact-foreign-state-checks.cjs", "ecosystem-model-checks.cjs", "mobile-notification-checks.cjs",
+               "speech-segments-checks.cjs"]
+
+
+def node_test_files():
+    return sorted(set(SCRIPTS.glob("test_*.cjs")) | set(SCRIPTS.glob("test-*.cjs")) | set(SCRIPTS.glob("test_*.mjs"))
+                  | set(SCRIPTS.glob("*-tests.cjs")) | {SCRIPTS / n for n in NODE_CHECKS})
+
+
 def node_tests(changed):
     graph = js_graph()
     top = {k: v[0] for k, v in graph.items()}
@@ -257,7 +364,7 @@ def node_tests(changed):
     for rel in graph:
         by_name.setdefault(Path(rel).name, []).append(rel)
     chosen = {}
-    tests = sorted(set(SCRIPTS.glob("test_*.cjs")) | set(SCRIPTS.glob("test-*.cjs")) | set(SCRIPTS.glob("test_*.mjs")))
+    tests = node_test_files()
     for test in tests:
         text = test.read_text(encoding="utf-8", errors="replace")
         refs = set()
@@ -271,6 +378,8 @@ def node_tests(changed):
         for ref in refs:
             seen |= reach(ref, top, lazy, JS_HUBS)
         why = sorted(set(changed) & seen)
+        why += [f + " (it loads or reads it)" for f in changed if f.startswith("scripts/") and f not in why
+                and f"scripts/{test.name}" in script_dependents(f)]
         if f"scripts/{test.name}" in changed:
             why.append("the test itself")
         if why:
@@ -290,11 +399,69 @@ STALE = {}
 # the release gate then covers every area. A new unit is flag-only until it is listed here, so the gate errs toward
 # running more, never less.
 IN_DEFAULT_RUN = {"design", "google", "mascot", "agents-layout", "agents-birth", "agents-phone", "agents-profile",
-                  "agents-appearance", "app-shell", "g4-calendar", "home", "media-viewer", "chat-references", "mobile-shell", "makes"}
+                  "agents-appearance", "app-shell", "g4-calendar", "home", "media-viewer", "chat-references", "mobile-shell", "makes",
+                  "chat-popups", "makes-gallery", "makes-stream", "browse", "settings-patch", "settings-integrations", "shell-speed",
+                  "home-tab-cards"}
+SMOKE = SCRIPTS / "ui-smoke.cjs"
+# The full run's parts (ui-smoke-parts.cjs): a check module no --<area>-only flag runs is checked by its part.
+PART_UNITS = {"part-1": "--part=1", "part-2": "--part=2", "part-3": "--part=3"}
+
+
+def smoke_flags(text=None):
+    """Every --<area>-only flag ui-smoke.cjs answers (not --boot-only, --bots-only or a Bots check's own)."""
+    text = text if text is not None else SMOKE.read_text(encoding="utf-8")
+    names = set(re.findall(r"process\.argv\.includes\('--([a-z0-9-]+)-only'\)", text))
+    return sorted(n for n in names if n not in ("boot", "bots") and not n.startswith("bots-"))
+
+
+def smoke_map(units):
+    """unit (a flag unit or part-N) -> the scripts/ check modules ui-smoke.cjs runs for it. A flag's block is its
+    `if (process.argv.includes('--<area>-only')) {` up to the `}` at the same indent, plus a require on the line just
+    before it (--chat-references-only runs the check above its flag); a part's runs from `if (inPart(N))` to its
+    partDone(N, ...).
+    Modules loaded once at the top under a name (designChecks, textControls) count where the name is used."""
+    lines = SMOKE.read_text(encoding="utf-8").splitlines()
+    named = {}
+    for line in lines:
+        m = re.match(r"\s*const\s+(\w+)\s*=\s*require\('\./([\w.-]+)'\)", line)
+        if m:
+            named[m.group(1)] = m.group(2)
+    def block_end(i):
+        indent = len(lines[i]) - len(lines[i].lstrip())
+        return next((j + 1 for j in range(i + 1, len(lines))
+                     if lines[j].strip().startswith("}") and len(lines[j]) - len(lines[j].lstrip()) == indent), len(lines))
+    def modules(block):
+        found = set()
+        for line in block:
+            # require('./x.cjs') and a module chosen in the call (require(flag ? './a-checks.cjs' : './b-checks.cjs')).
+            found.update(m if m.endswith((".cjs", ".js")) else m + ".cjs" for m in re.findall(r"require\('\./([\w.-]+)'\)", line))
+            found.update(re.findall(r"'\./([\w.-]+\.cjs)'", line))
+            found.update(module for name, module in named.items() if re.search(rf"\b{name}\b[.(]", line))
+        return {f"scripts/{m}" for m in found}
+    out = {}
+    for unit, flag in {**units, **PART_UNITS}.items():
+        if unit.startswith("bots-"):
+            continue
+        part = unit.startswith("part-")
+        needle = f"inPart({flag[-1]})" if part else f"process.argv.includes('{flag}')"
+        mods = set()
+        for i, line in enumerate(lines):
+            if needle not in line or "if (" not in line:
+                continue
+            # A part's body is not indented: it runs to its partDone(N, ...).
+            end = (next((j + 1 for j in range(i, len(lines)) if f"partDone({flag[-1]}," in lines[j]), len(lines))
+                   if part else block_end(i))
+            first = i - 1 if not part and i and lines[i - 1].strip().startswith("await require(") else i
+            mods |= modules(lines[first:end])
+        out[unit] = mods
+    return out
 
 
 def ui_units():
     units = {k: v for k, v in UI_FLAGS.items() if k not in STALE}
+    for name in smoke_flags():
+        if name not in STALE:
+            units.setdefault(name, f"--{name}-only")
     for check in sorted(SCRIPTS.glob("bots-*-checks.cjs")):
         name = check.name[len("bots-"):-len("-checks.cjs")]
         units[f"bots-{name}"] = f"--bots-{name}-only"
@@ -324,6 +491,7 @@ def ui_selection(changed, units, coverage):
     boot = set(coverage.get("_boot", []))
     known = set(coverage.get("_files", []))  # every front-end file when the map was recorded
     chosen = {}
+    runs = None
     def add(unit, why):
         chosen.setdefault(unit, []).append(why)
     for f in changed:
@@ -333,16 +501,30 @@ def ui_selection(changed, units, coverage):
             m = re.fullmatch(r"scripts/bots-(.+)-checks\.cjs", f)
             if m and f"bots-{m.group(1)}" in units:
                 add(f"bots-{m.group(1)}", "the check itself")
-            elif f.startswith("scripts/fixtures/bots-") and f.endswith("-backend.cjs"):
+                continue
+            if f.startswith("scripts/fixtures/bots-") and f.endswith("-backend.cjs"):
                 for u in units:
                     if u.startswith("bots-"):
                         add(u, f)
-            elif f.endswith("-checks.cjs"):
-                text = (ROOT / "scripts" / "ui-smoke.cjs").read_text(encoding="utf-8")
-                for u, flag in units.items():
-                    block = text.split(f"'{flag}'", 1)[1][:1500] if f"'{flag}'" in text else ""
-                    if Path(f).name in block:
-                        add(u, "the check itself")
+                continue
+            if Path(f).name.startswith(("test_", "test-")):
+                continue
+            # The check module itself, or a helper of the checks that load it (overlap-check.cjs, g4-backend.cjs).
+            runs = runs if runs is not None else smoke_map(units)
+            checks = {f, *script_dependents(f)}
+            if "scripts/ui-smoke.cjs" in script_users().get(f, ()) and not f.endswith("-checks.cjs"):
+                # ui-smoke.cjs loads it itself, not as a check (shell-support.cjs, g4-backend.cjs, a fixture): every unit runs on it.
+                return {u: [f"{f} (loaded by ui-smoke.cjs: test machinery)"] for u in units}, True
+            flag_units = [u for u, mods in runs.items() if not u.startswith("part-") and mods & checks]
+            bots = [f"bots-{c[len('scripts/bots-'):-len('-checks.cjs')]}" for c in checks
+                    if re.fullmatch(r"scripts/bots-.+-checks\.cjs", c)]
+            bots = [u for u in bots if u in units]
+            for u in flag_units + bots:
+                add(u, "the check itself" if f in runs.get(u, ()) else f + " (a helper of its checks)")
+            if not flag_units and not bots:
+                for u, mods in runs.items():
+                    if u.startswith("part-") and mods & checks:
+                        add(u, f + " (only the full run checks it: that part)")
             continue
         if not f.startswith(("static/", "tabs/", "demo/")):
             continue
@@ -374,7 +556,8 @@ def electron_selection(changed):
     for suite, globs in ELECTRON_SUITES.items():
         if suite in STALE_SUITES:
             continue
-        hits = [f for f in changed if any(fnmatch.fnmatch(f, g) for g in globs)]
+        hits = [f for f in changed if any(fnmatch.fnmatch(f, g) for g in globs)
+                or f == f"scripts/{suite}.cjs" or f.startswith("scripts/") and f"scripts/{suite}.cjs" in script_dependents(f)]
         if hits or any(f in UI_TOOLING for f in changed):
             chosen[suite] = hits or ["test machinery"]
     return chosen
@@ -496,7 +679,7 @@ def main():
                if args.commit else changed_files(args.base))
     if args.full:
         py = {t.name: ["--full"] for t in python_suites()}
-        node = {t.name: ["--full"] for t in sorted(set(SCRIPTS.glob("test_*.cjs")) | set(SCRIPTS.glob("test-*.cjs")) | set(SCRIPTS.glob("test_*.mjs")))}
+        node = {t.name: ["--full"] for t in node_test_files()}
         # The full ui-smoke, then each flag-only area it never reaches (g1, g2, g3, g4, g5, g6, g7, g8, g10, a13, a14,
         # interface, mobile, agents-call and the rest), so no area slips past the release gate unrun.
         ui = {u: ["flag-only area, not in the full ui-smoke"] for u in units
@@ -552,7 +735,8 @@ def main():
             plan = [("boot", ["ui-smoke", "--boot-only"])]
             if full_ui:
                 plan.append(("ui-smoke (full)", ["ui-smoke"]))
-            plan += [(u, ["ui-smoke", units[u]]) for u in ui if u in units]
+            flags = {**units, **PART_UNITS}
+            plan += [(u, ["ui-smoke", flags[u]]) for u in ui if u in flags]
             plan += [(s, [s]) for s in other]
             for name, cmd in plan:
                 # The full ui-smoke runs its three parts one after another (ui-smoke-parts.cjs, each with its own limit).

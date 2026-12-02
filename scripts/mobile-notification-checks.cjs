@@ -21,7 +21,7 @@ async function chatModule(fetch) {
     constructor(url) { assert.equal(url, '/api/chat/live/events'); sources.push(this); }
     emit(packet) { this.onmessage({ data: JSON.stringify(packet) }); }
   }
-  const context = vm.createContext({ fetch, crypto, EventSource, console, CustomEvent: class { constructor(type, data) { this.type = type; Object.assign(this, data); } },
+  const context = vm.createContext({ fetch, crypto, EventSource, console, Event: class { constructor(type) { this.type = type; } }, CustomEvent: class { constructor(type, data) { this.type = type; Object.assign(this, data); } },
     setTimeout(fn, ms) { const timer = setTimeout(fn, ms); timer.unref(); return timer; },
     document: { visibilityState: 'visible', addEventListener(type, fn) { listeners[type] = fn; }, dispatchEvent(event) { events.push(event); } },
     window: { addEventListener(type, fn) { listeners[type] = fn; } },
