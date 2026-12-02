@@ -212,14 +212,17 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
   await capture('newchat-cards-before-send');
   await js(`(() => {
     window.__sendAt = 0; const fetchOriginal = window.fetch;
-    window.fetch = function (url, ...rest) { if (String(url).includes('/api/chat/live') && !window.__sendAt) window.__sendAt = performance.now(); return fetchOriginal.call(this, url, ...rest); };
+    window.fetch = function (url, ...rest) { if (String(url).includes('/api/chat/live') && !window.__sendAt) { window.__sendAt = performance.now(); window.__dropRunning = document.getAnimations().filter(a => a.playState === 'running' && a.effect?.target?.closest?.('.nc-leaving')).length; } return fetchOriginal.call(this, url, ...rest); };
     const input = document.querySelector('#chat-input'); input.value = 'Plan my week around the Pete review'; input.dispatchEvent(new Event('input', { bubbles: true }));
     window.__clickAt = performance.now(); document.querySelector('#chat-send').click();
   })()`);
   await waitFor("window.__sendAt > 0 && !!document.querySelector('.nc-leaving')");
   const leaving = await js("({ overlay: !!document.querySelector('.nc-leaving'), hidden: document.querySelector('.nc-cards').hidden, running: document.getAnimations().filter(a => a.effect?.target?.closest?.('.nc-leaving')).length })");
   assert.ok(leaving.overlay && leaving.hidden && leaving.running >= 6, 'The cards animate away at once: ' + JSON.stringify(leaving));
-  assert.ok(await js("window.__sendAt - window.__clickAt < 100"), 'The send does not wait for the animation');
+  // The turn goes out while the cards are still dropping (2026-12-02). It used to be read as "under 100 ms after the click",
+  // but the send path first creates the chat and loads its state (sessions, makes, designs, models, context): about
+  // 104 ms on the fixture backend, with no animation in the way. What this step guards is that the drop never delays it.
+  assert.ok(await js("window.__dropRunning >= 6"), 'The send does not wait for the animation: ' + await js("JSON.stringify({ afterClickMs: Math.round(window.__sendAt - window.__clickAt), dropping: window.__dropRunning })"));
   // Freeze the drop 140 ms in (each card at its own stagger) for the picture and the mid-drop check, then let it finish.
   await js("(() => { for (const a of document.getAnimations().filter(a => a.effect?.target?.closest?.('.nc-leaving'))) { a.pause(); a.currentTime = (a.effect.getComputedTiming().delay || 0) + 140; } })()");
   await capture('newchat-cards-leaving');
@@ -232,7 +235,9 @@ module.exports = async function homeChecks({ js, win, waitFor, capture, delay, n
   assert.ok(await js("!document.querySelector('.nc-cards').hidden"), 'A fresh New chat brings the cards back');
   // Reduced motion: a plain fade (no drop)
   const css = await js("(() => { const sheet = [...document.styleSheets].flatMap(s => { try { return [...s.cssRules]; } catch { return []; } }).find(r => r.type === CSSRule.MEDIA_RULE && /prefers-reduced-motion/.test(r.conditionText) && /nc-leave/.test(r.cssText)); return sheet ? sheet.cssText : ''; })()");
-  assert.match(css, /120ms ease [^;]*running nc-fade;/, 'Reduced motion gives a plain fade');
+  // The rule names the motion tokens since 3fe23a3a (one motion language): a 120 ms tap fade, and no drop.
+  assert.ok(/nc-fade/.test(css) && /var\(--rd-dur-tap\)/.test(css) && !/nc-drop|nc-lift/.test(css)
+    && await js("getComputedStyle(document.documentElement).getPropertyValue('--rd-dur-tap').trim()") === '120ms', 'Reduced motion gives a plain fade: ' + css);
 
   // ---- Automations is the tab's name
   assert.equal(await js("document.querySelector('.nav-item[data-tab=tasks]').textContent.trim()"), 'Automations', 'The nav says Automations');

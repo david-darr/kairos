@@ -841,6 +841,9 @@ app.whenReady().then(async () => {
       console.log('PASS: desktop Notes, Vault home and Tasks layouts; screenshots: ' + output);
       win.destroy(); server.close(); exitAfterFlush(0); return;
     }
+    // Home's cards (home-redesign-checks.cjs). Dropped from here by 6eb9d52f (2026-11-17), which left --home-only running
+    // nothing; back on 2026-12-02, because no other check covers its board, Customize, drag-in or send-away steps.
+    await require('./home-redesign-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState });
     if (process.argv.includes('--home-only')) {
       assert.deepEqual(errors, [], 'No Home renderer errors');
       console.log('PASS: Home; screenshots: ' + output);
@@ -3098,6 +3101,10 @@ app.whenReady().then(async () => {
     for (let i = 0; i < 100 && !(await js("[...document.querySelectorAll('.msg.assistant')].some(m => m.textContent.includes('Demo reply'))")); i++) await delay(100);
     assert.ok(await js("[...document.querySelectorAll('.msg.assistant')].some(m => m.textContent.includes('Demo reply'))"), "The demo runs from disk");
     errors.length = errorsBefore;
+    // The website's reduced-motion checks end here: give motion back (2026-12-02). Left on, every later part 2 check
+    // (Agents profile and birth, Design, Makes) ran with animations cut to 0.01ms and never measured the real motion.
+    await win.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [] });
+    assert.equal(await js("matchMedia('(prefers-reduced-motion: reduce)').matches"), false, "Motion is back on after the website checks");
     // 2026-10-13: run the profile checks in the full suite as well as the
     // focused mode. Reload because the preceding case serves the disk demo.
     await win.loadURL(base);
