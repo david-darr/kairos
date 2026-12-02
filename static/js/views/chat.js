@@ -2353,7 +2353,7 @@ async function refreshContextMeter(sessionId) {
     if (sessionId !== activeSessionId || !pill.isConnected) return;
     if (!usage || !usage.runs) { pill.hidden = true; return; }
     delete pill.dataset.level;
-    pill.replaceChildren(el('span', { class: 'context-text', text: 'Context unavailable' }));
+    pill.replaceChildren(contextText('unavailable', 'n/a'));
     pill.title = 'Context unavailable. Open Chat details for recorded usage.';
     pill.setAttribute('aria-label', 'Context unavailable. Open Chat details');
     pill.hidden = false;
@@ -2375,7 +2375,7 @@ async function refreshContextMeter(sessionId) {
     // Purely visual thresholds for "getting full" — they change the colour,
     // never the reported number.
     pill.dataset.level = percent >= 90 ? 'high' : percent >= 70 ? 'warn' : 'ok';
-    pill.append(ring, el('span', { class: 'context-text', text: `Context ${percent}%` }));
+    pill.append(ring, contextText(`${percent}%`));
     const basis = state.estimated_capacity ? 'estimated capacity' : 'reported by the provider';
     pill.title = `Context: ${used.toLocaleString()} of ${capacity.toLocaleString()} tokens (${basis}).`;
     if (state.estimated_occupancy) pill.title += ' Context use estimated by the provider after compaction.';
@@ -2383,12 +2383,19 @@ async function refreshContextMeter(sessionId) {
     // Real measurement, unknown ceiling: show the honest absolute number
     // rather than inventing a denominator to make a percentage out of.
     delete pill.dataset.level;
-    pill.append(el('span', { class: 'context-text', text: `Context ${formatTokens(used)}` }));
+    pill.append(contextText(formatTokens(used)));
     pill.title = `Context: ${used.toLocaleString()} tokens. No context capacity is published for this model.`;
   }
   if (Number.isFinite(state.updated_at)) pill.title += `\nMeasured ${new Date(state.updated_at * 1000).toLocaleString()}.`;
   pill.setAttribute('aria-label', pill.title);
   pill.hidden = false;
+}
+
+// The pill's words: "Context" and the reading. A phone's 44px pill drops the word, and `short` stands in for a
+// long reading there (static/css/interface.css).
+function contextText(value, short) {
+  return el('span', { class: 'context-text' }, [el('span', { class: 'context-label', text: 'Context ' }),
+    el('span', { class: 'context-value', text: value, ...(short ? { 'data-short': short } : {}) })]);
 }
 
 // The usage meter (Session Usage and Model Tracking, unit 1): the pill's popover with this chat's recorded
