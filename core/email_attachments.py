@@ -22,6 +22,7 @@ import re
 import secrets
 import tempfile
 import time
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Optional
 
@@ -209,6 +210,28 @@ async def fetch(owner: str, planned: list[dict]) -> list[dict]:
     return out
 
 
+# A bot's approval card is made in core/permissions.py gate_bot_call, before its handler runs, in the same task: the
+# card's file list waits here for that call's handler, which sends exactly those files or refuses.
+_CARD_PLAN: ContextVar = ContextVar("email_attachments_card_plan", default=None)
+
+
+def _items_key(items) -> str:
+    import json
+    try:
+        return json.dumps(items, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        return ""
+
+
+def card_plan(agent_id, items) -> Optional[list[dict]]:
+    """The file list a bot's card showed for these very attachments, taken once (None when there was none)."""
+    held = _CARD_PLAN.get()
+    if not held or not agent_id or held[0] != agent_id or held[1] != _items_key(items):
+        return None
+    _CARD_PLAN.set(None)
+    return held[2]
+
+
 async def collect(owner: str, items, session_id=None, agent_id=None, is_admin: bool = False) -> list[dict]:
     """plan() then fetch() at once, for a draft (nothing waits for an approval in between)."""
     return await fetch(owner, await plan(owner, items, session_id, agent_id, is_admin))
@@ -227,10 +250,24 @@ def summary(files: list[dict]) -> str:
 async def describe_send(ctx, args: dict, draft: bool = False) -> tuple[str, str]:
     """A bot's send or draft card (core/permissions.py gate_bot_call): who it goes to and every attachment with its
     size, read without downloading (a Drive file's details only when the bot may use that Drive). Never raises: what
-    cannot be checked says so, and the send itself checks again."""
+    cannot be checked says so, and the send itself checks again. When every file is allowed, the card's own file list
+    (plan()) is kept for this call, so the handler sends exactly what the card showed or refuses (card_plan)."""
     args = args if isinstance(args, dict) else {}
     lines = [f"To: {str(args.get('to') or '')[:500]}", f"Subject: {str(args.get('subject') or '')[:300]}"]
     items = args.get("attachments") if isinstance(args.get("attachments"), list) else []
+    _CARD_PLAN.set(None)
+    planned = None
+    if items:
+        try:
+            from core.tool_registry import _tab_task_owner
+            planned = await plan(_tab_task_owner(ctx), items, getattr(ctx, "session_id", None),
+                                 getattr(ctx, "agent_id", None), getattr(ctx, "is_admin", False))
+        except Exception:  # noqa: BLE001 - something is refused: the lines below say which, and the send refuses it
+            planned = None
+    if planned:
+        _CARD_PLAN.set((getattr(ctx, "agent_id", None), _items_key(items), planned))
+        lines.append(summary(planned))
+        items = []
     if items:
         lines.append(f"Attachments ({len(items)}):")
     for item in items[:SEND_MAX_FILES + 1]:

@@ -1455,6 +1455,10 @@ async def _attachments_or_refusal(args, ctx, owner, step: str = "collect", plann
     try:
         if step == "fetch":
             return await email_attachments.fetch(owner, planned or []), None
+        # A bot's card (core/permissions.py gate_bot_call) already showed a file list: send exactly that or refuse.
+        shown = email_attachments.card_plan(ctx.agent_id, args.get("attachments")) if ctx.agent_id else None
+        if shown is not None:
+            return (shown if step == "plan" else await email_attachments.fetch(owner, shown)), None
         run = email_attachments.plan if step == "plan" else email_attachments.collect
         return await run(owner, args.get("attachments"), ctx.session_id, ctx.agent_id, ctx.is_admin), None
     except email_attachments.AttachmentRefused as problem:

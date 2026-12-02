@@ -629,8 +629,27 @@ class SendingAttachments(Fixture):
                                                                                      {"drive_file_id": "vid1"}]))
         card = seen.call_args.kwargs["description"]
         self.assertIn("Plan.pdf (1 KB, from your files)", card)
-        self.assertIn("Drill.mp4 (1 KB, from Google Drive)", card)
+        self.assertIn("Drill.mp4 (1 KB, from Google Drive legacy@psa.com, id vid1)", card)
         self.assertIn("To: coach@team.org", card)
+
+    async def test_a_file_that_changed_after_a_bots_card_is_refused(self):
+        path = self.own_file("Plan.txt", b"plan")
+        args = self.base(attachments=[{"path": path}])
+        ctx = tool_registry.ToolContext(agent_id="b1", owner_user="chris")
+        allow = AsyncMock(return_value=SimpleNamespace(behavior="allow", reason=""))
+        with patch.object(permissions, "decide", allow), patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "chris"):
+            await permissions.gate_bot_call(ctx, "send_email", args)        # the bot's card, approved
+            self.assertIn("Plan.txt (1 KB, from your files)", allow.call_args.kwargs["description"])
+            Path(path).write_bytes(b"a much longer plan than the card showed" * 50)
+            text = await tool_registry._send_email(args, ctx)
+        self.assertIn("Plan.txt changed after the approval", text)
+        self.assertFalse(any(r.url.path.endswith("/send") for r in self.requests), "nothing was sent")
+        # Unchanged after the card: it sends what the card showed.
+        Path(path).write_bytes(b"plan")
+        with patch.object(permissions, "decide", allow), patch.object(tool_registry, "_tab_task_owner", lambda _ctx: "chris"):
+            await permissions.gate_bot_call(ctx, "send_email", args)
+            text = await tool_registry._send_email(args, ctx)
+        self.assertIn("with Plan.txt", text)
 
 
 if __name__ == "__main__":

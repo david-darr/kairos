@@ -960,6 +960,9 @@ async def gate_bot_call(ctx, name: str, args: dict | None, provider: str | None 
         return Decision("allow", "")
     from core import bot_policy
     arguments = args if isinstance(args, dict) else {}
+    if name in ("send_email", "draft_email"):
+        from core import email_attachments
+        email_attachments._CARD_PLAN.set(None)   # only this call's own card may hand its file list to the handler
     if bot_policy.classify(name, arguments).kind == bot_policy.READ:
         return Decision("allow", "")
     if name == "send_email" and getattr(getattr(ctx, "turn_taint", None), "tainted", False):
