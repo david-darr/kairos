@@ -63,13 +63,15 @@ def bounded(result, ctx, *, name):
 
 
 def _preview(data):
-    """A JPEG the model sees. An image already within PREVIEW_SIZE keeps its pixel size, so coordinates the model
+    """What the model sees: the image itself when small, else a JPEG. An image already within PREVIEW_SIZE keeps its pixel size, so coordinates the model
     reads off it (a 1280x800 computer screenshot, say) still land where it points; only larger ones shrink."""
     try:
         with Image.open(io.BytesIO(data)) as source:
             fits = source.width <= PREVIEW_SIZE[0] and source.height <= PREVIEW_SIZE[1]
     except (OSError, ValueError, Image.DecompressionBombError):
         return None
+    if fits and len(data) <= PREVIEW_BYTES:
+        return data  # already small: re-encoding would only lose detail (and can grow a small PNG)
     return computer_history.jpeg(data, PREVIEW_SIZE, None if fits else PREVIEW_BYTES)
 
 
