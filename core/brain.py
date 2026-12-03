@@ -1084,6 +1084,30 @@ class Brain:
                 pending_next.cancel()
                 await asyncio.gather(pending_next, return_exceptions=True)
 
+    async def compact(self):
+        """Claude Code's own compaction of the resumed session, between turns: the Agent SDK's `/compact` slash
+        command, answered by a compact_boundary system message and a result. Returns (notice, usage of the call).
+        Raises when Claude Code does not confirm it, so nothing is recorded for a compaction that did not happen."""
+        await self.settle_background()
+        if self._client is None:
+            raise RuntimeError("Claude Code is not connected")
+        await self._client.query("/compact")
+        notice = usage = None
+        async for message in self._client.receive_response():
+            if getattr(message, "subtype", None) == "compact_boundary" and not getattr(message, "parent_tool_use_id", None):
+                notice = self._compaction_notice(message)
+            if isinstance(message, ResultMessage):
+                self.cli_session_id = message.session_id or self.cli_session_id
+                if message.is_error:
+                    raise RuntimeError("Claude Code could not compact the session")
+                usage = runs.normalize_usage(message.usage)
+                break
+        if notice is None:
+            raise RuntimeError("Claude Code did not confirm the compaction")
+        if self.compact_handler and hasattr(self._client, "receive_messages"):
+            self._idle = asyncio.create_task(self._between_turns())
+        return notice, usage
+
     @staticmethod
     def _compaction_notice(message):
         meta = (getattr(message, "data", None) or {}).get("compact_metadata") or {}

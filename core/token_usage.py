@@ -150,7 +150,9 @@ def _cli_endpoints():
     """Codex connections, whose counters before schema v12 summed resumed-thread snapshots. Their new usage is
     kept under a verified: key and the old key is ignored. Claude's old counters were right and stay as they are."""
     from core import model_endpoints
-    return {ep["id"] for ep in model_endpoints.list_endpoints() if ep["kind"] == "codex_cli"}
+    from core.session_manager_store import unverified_endpoints
+    # A deleted Codex connection is no longer listed, but its runs were marked unverified by the v12 check.
+    return {ep["id"] for ep in model_endpoints.list_endpoints() if ep["kind"] == "codex_cli"} | unverified_endpoints()
 
 
 def _record(endpoint_id: str, normalized: Usage) -> None:

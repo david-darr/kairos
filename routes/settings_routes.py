@@ -144,8 +144,9 @@ async def set_computer_steps(body: SetComputerStepsRequest, user: str = Depends(
 
 @router.post("/auto-compact")
 async def set_auto_compact(body: SetAutoCompactRequest, user: str = Depends(require_user)) -> dict:
-    """Settings > Models and voice > Models and connections: compact local and API chats near a full
-    window (services/chat_service.py _compact_if_nearly_full)."""
+    """Settings > Models and voice > Models and connections: compact every chat in the background (Claude Code and
+    Codex by their own compaction while idle, API and local by Kairos's summary; services/chat_service.py), and the
+    optional token limit (core/compaction_limits.py)."""
     changes = {}
     if body.enabled is not None:
         changes["auto_compact"] = body.enabled

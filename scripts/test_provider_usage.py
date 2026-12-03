@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import httpx
 
-from claude_agent_sdk import AssistantMessage, ResultMessage
+from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage
 from core import compaction_limits, provider_usage, runs, session_usage, token_usage, usage_upgrade
 from core import context_results, session_manager_store, tool_registry
 from core.session_manager import session_manager
@@ -307,6 +307,96 @@ class ProviderUsageTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(RuntimeError):
                 await drive(applied, status)
 
+
+    async def test_claude_idle_compaction_uses_claude_codes_own_compact(self):
+        class Client:
+            def __init__(self):
+                self.prompts = []
+
+            async def query(self, text):
+                self.prompts.append(text)
+
+            async def receive_response(self):
+                yield SystemMessage("compact_boundary", {"compact_metadata": {"trigger": "manual", "pre_tokens": 352_000}})
+                yield ResultMessage("success", 1, 1, False, 1, "cli-1",
+                                    usage={"input_tokens": 9, "cache_read_input_tokens": 351_000, "output_tokens": 4_000})
+
+        sid = session_manager.create_session("idle claude")["id"]
+        brain = Brain(vault_dir=data.name, session_id=sid)
+        brain._client = Client()
+        state = {"used_tokens": 352_000, "capacity_tokens": 400_000, "percent": 88.0, "measurement": "request",
+                 "model": "claude-opus-5-5"}
+        session_manager.set_context_state(sid, state)
+        chat_service._brains[sid] = brain
+        self.addCleanup(chat_service._brains.pop, sid, None)
+        with patch.object(compaction_limits, "override", return_value=None):
+            chat_service.prepare_native_compaction(sid)
+            await chat_service._native_jobs[sid]
+        self.assertEqual(brain._client.prompts, ["/compact"])
+        self.assertIsNone(session_manager.get_session(sid).get("context_state"), "re-measured on the next reply")
+        record = json.loads(next(r["compaction"] for r in session_manager_store.session_runs(sid)
+                                 if r.get("compaction")))
+        self.assertEqual((record["by"], record["tokens_before"], record["written_ahead"]), ("Claude Code", 352_000, True))
+        self.assertEqual(brain.pending_compaction[1]["tokens_before"], 352_000)
+        # Below Kairos's idle line (85% of Claude Code's 400K window) nothing is started.
+        session_manager.set_context_state(sid, {**state, "used_tokens": 300_000})
+        with patch.object(compaction_limits, "override", return_value=None):
+            chat_service.prepare_native_compaction(sid)
+        self.assertNotIn(sid, chat_service._native_jobs)
+
+    async def test_a_new_message_never_waits_for_an_idle_compaction(self):
+        sid = session_manager.create_session("busy codex")["id"]
+        started, stopped = asyncio.Event(), asyncio.Event()
+
+        async def endless():
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+                chat_service._native_jobs.pop(sid, None)
+        chat_service._native_jobs[sid] = asyncio.create_task(endless())
+        await started.wait()
+        async with asyncio.timeout(2):
+            async with chat_service.session_operation(sid):
+                self.assertTrue(stopped.is_set(), "the compaction is stopped before the message starts")
+        self.assertNotIn(sid, chat_service._native_jobs)
+
+    def test_a_deleted_codex_connections_old_counter_stays_out_of_the_totals(self):
+        token_usage.write_json_atomic(token_usage.usage_file(), {"gone": {"fresh_tokens": 13_000_000}, "api": {"fresh_tokens": 50}})
+        with patch("core.model_endpoints.list_endpoints", return_value=[{"id": "api", "kind": "api"}]),                 patch.object(session_manager_store, "unverified_endpoints", return_value={"gone"}):
+            summary = token_usage.get_usage_summary()
+        self.assertEqual(summary["gone"]["total_tokens"], 0)
+        self.assertTrue(summary["gone"]["has_unverified_history"])
+        self.assertEqual(summary["api"]["total_tokens"], 50)
+
+    async def test_a_message_during_claudes_compact_reconnects_instead_of_waiting(self):
+        sid = session_manager.create_session("claude mid compact")["id"]
+        brain = Brain(vault_dir=data.name, session_id=sid)
+        brain._client = object()
+        entered, closed = asyncio.Event(), []
+
+        async def slow_compact():
+            entered.set()
+            await asyncio.Event().wait()
+
+        async def disconnect():
+            closed.append(True)
+        brain.compact, brain.disconnect = slow_compact, disconnect
+        chat_service._brains[sid] = brain
+        self.addCleanup(chat_service._brains.pop, sid, None)
+        session_manager.set_context_state(sid, {"used_tokens": 390_000, "capacity_tokens": 400_000, "percent": 97.5,
+                                                "measurement": "request", "model": "claude-opus-5-5"})
+        with patch.object(compaction_limits, "override", return_value=None):
+            chat_service.prepare_native_compaction(sid)
+        await entered.wait()
+        async with asyncio.timeout(2):
+            async with chat_service.session_operation(sid):
+                pass
+        self.assertEqual(closed, [True], "the half-answered connection is closed")
+        self.assertNotIn(sid, chat_service._brains, "the message reconnects and resumes the session")
+        self.assertFalse([r for r in session_manager_store.session_runs(sid) if r.get("compaction")],
+                         "a stopped compaction records nothing")
 
 if __name__ == "__main__":
     unittest.main()

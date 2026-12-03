@@ -65,9 +65,10 @@ def release_session(session_id: str) -> None:
 @asynccontextmanager
 async def session_operation(session_id: str):
     """Claim before the first await; never replace a running session brain."""
-    await _wait_for_native_compaction(session_id)
     claim_session(session_id)
     try:
+        # An idle compaction never makes a message wait: it is stopped (and tried again after this turn).
+        await _stop_native_compaction(session_id)
         yield
     finally:
         release_session(session_id)
@@ -1319,23 +1320,31 @@ _ahead: dict[str, dict] = {}  # session id -> {"task": the summary being written
 _native_jobs: dict[str, asyncio.Task] = {}
 
 
-async def _wait_for_native_compaction(session_id):
+async def _stop_native_compaction(session_id):
+    """Stop an idle compaction so a message can start now. Each job cleans up its own provider process or
+    connection on cancel; a stopped compaction records nothing and is tried again once the next turn ends."""
     job = _native_jobs.get(session_id)
-    if job is not None:
-        await asyncio.shield(job)
+    if job is not None and not job.done():
+        job.cancel()
+        await asyncio.gather(job, return_exceptions=True)
 
 
 def prepare_native_compaction(session_id: str) -> None:
-    """Give the existing idle Codex thread one native compaction at its threshold."""
+    """Give an idle Claude Code session or Codex thread one compaction of its own, by the provider, once its
+    measured context passes Kairos's threshold."""
     from core import codex_compaction, compaction_limits, settings
     if session_id in _native_jobs or session_id in _busy or not settings.get_setting("auto_compact"):
         return
     brain = _brains.get(session_id)
     session = session_manager.get_session(session_id) or {}
     state = session.get("context_state") or {}
+    if state.get("measurement") != "request" or not state.get("capacity_tokens"):
+        return
+    if isinstance(brain, Brain):
+        _prepare_claude_compaction(session_id, brain, state)
+        return
     thread = session.get("codex_thread_id")
-    if (not isinstance(brain, CodexBrain) or not thread or thread != brain.thread_id
-            or state.get("measurement") != "request" or not state.get("capacity_tokens") or brain.forge):
+    if type(brain) is not CodexBrain or not thread or thread != brain.thread_id or brain.forge:
         return
     limit = compaction_limits.codex_threshold(state.get("model"), state["capacity_tokens"])
     if limit is None or state["used_tokens"] < limit:
@@ -1360,10 +1369,59 @@ def prepare_native_compaction(session_id: str) -> None:
             reading = token_usage.build_context_state(
                 {"input_tokens": after}, {"effective": state["capacity_tokens"], "source": "provider_thread"},
                 state.get("model"))
-            session_manager.set_context_state(session_id, {**reading, "measurement": "occupancy",
-                                                           "estimated_occupancy": True} if reading else None)
+            if reading:
+                session_manager.set_context_state(session_id, {**reading, "measurement": "occupancy",
+                                                               "estimated_occupancy": True})
+            else:
+                session_manager.clear_context_state(session_id)
+        except asyncio.CancelledError:
+            # codex_compaction.compact() ended its app-server process on the way out; the thread is as it was.
+            logger.info("Codex idle compaction of chat %s stopped for a new message", session_id)
         except Exception:
             logger.exception("Codex idle compaction failed for chat %s", session_id)
+        finally:
+            _native_jobs.pop(session_id, None)
+
+    _native_jobs[session_id] = asyncio.create_task(work())
+
+
+def _prepare_claude_compaction(session_id, brain, state):
+    """Claude Code compacts itself mid-reply near the end of its window (CLAUDE_CODE_AUTO_COMPACT_WINDOW). An idle
+    session past SOFT_PERCENT of that window is compacted now instead, with Claude Code's own /compact."""
+    from core import compaction_limits
+    window = compaction_limits.claude_window(state.get("model") or brain.model)
+    if (brain._client is None or getattr(brain, "read_only", False) or not window
+            or state["used_tokens"] < window * compaction_limits.SOFT_PERCENT // 100):
+        return
+
+    async def work():
+        try:
+            if session_id in _busy or _brains.get(session_id) is not brain:
+                return
+            notice, usage = await brain.compact()
+            record = {"trigger": "cli", "method": "cli", "by": "Claude Code", "cli_trigger": "idle",
+                      "tokens_before": notice.get("pre_tokens") or state["used_tokens"],
+                      "tokens_after": notice.get("post_tokens"), "written_ahead": True}
+            endpoint = _resolve_endpoint(session_id)
+            context = runs.side_context("compact", session_id=session_id, endpoint=endpoint, model=state.get("model"))
+            context.counters["compaction"] = record
+            with runs.SideRun("compact", context=context) as side:
+                if usage:
+                    side.usage(usage)
+            if record["tokens_after"] is None:
+                brain.pending_compaction = (context.run_id, record)  # filled in by the next turn's measurement
+            session_manager.clear_context_state(session_id)
+        except asyncio.CancelledError:
+            # Mid-/compact the connection is mid-reply: close it, so the message reconnects and resumes the session.
+            logger.info("Claude idle compaction of chat %s stopped for a new message", session_id)
+            if _brains.get(session_id) is brain:
+                _brains.pop(session_id, None)
+            try:
+                await brain.disconnect()
+            except Exception:
+                logger.exception("could not close Claude Code after a stopped compaction (chat %s)", session_id)
+        except Exception:
+            logger.exception("Claude idle compaction failed for chat %s", session_id)
         finally:
             _native_jobs.pop(session_id, None)
 
@@ -1510,7 +1568,7 @@ async def _compact_if_nearly_full(session_id: str, next_message: str = "") -> bo
     AUTO_COMPACT_WAIT_PERCENT or more, whose request would otherwise overflow,
     waits for it. Each step is recorded on a run (trigger, method, tokens
     before and after), which Chat details shows."""
-    await _wait_for_native_compaction(session_id)
+    await _stop_native_compaction(session_id)
     try:
         return await _compact_now(session_id, projected=len(next_message) // CHARS_PER_TOKEN)
     except asyncio.CancelledError:
@@ -1572,7 +1630,7 @@ def _record_claude_idle_compaction(session_id, brain, notice):
     run_id = _record_compaction(session_id, record)
     if run_id and record["tokens_after"] is None:
         brain.pending_compaction = (run_id, record)
-    session_manager.set_context_state(session_id, None)
+    session_manager.clear_context_state(session_id)
 
 
 def _record_turn_telemetry(session_id: str, endpoint: dict, brain, turn_usage) -> None:

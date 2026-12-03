@@ -1065,9 +1065,13 @@ async function renderAddedModelsPanel(body, status, page) {
     }
   } });
   const longChats = group({ title: "Long chats", cls: "long-chats" }, [row({
-    title: "Compact local and API chats automatically",
-    description: "Kairos prepares a shorter context in the background. Smaller windows use the 85% trigger. The full conversation stays visible.",
-    control: toggle({ checked: settings.auto_compact !== false, label: "Compact local and API chats automatically",
+    title: "Compact every chat automatically",
+    description: "Claude Code, Codex, API and local chats are shortened in the background while idle, so a message rarely waits. "
+      + "Defaults: Claude Code works in a 400K window and compacts itself near 367K; Kairos compacts an idle one from 340K. "
+      + "Codex compacts at 90% of the model's window (450K on GPT-6.1 Sol), idle or not. "
+      + "API and local chats use the same numbers when their window fits them, otherwise 85% of the window. "
+      + "The whole conversation stays visible. Off stops Kairos's own compaction; Claude Code and Codex still compact when full.",
+    control: toggle({ checked: settings.auto_compact !== false, label: "Compact every chat automatically",
       onChange: (on) => api("/api/settings/auto-compact", { method: "POST", body: JSON.stringify({ enabled: on }) }) }),
   }), row({
     title: "Compaction token limit",

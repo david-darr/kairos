@@ -1247,6 +1247,13 @@ def backfilled_usage() -> list[dict]:
         return [dict(row) for row in _connect().execute("SELECT * FROM verified_usage_history")]
 
 
+def unverified_endpoints() -> set[str]:
+    """Connections whose older runs the v12 check could not verify: Codex ones, including deleted connections."""
+    with _LOCK:
+        return {row[0] for row in _connect().execute(
+            "SELECT DISTINCT endpoint_id FROM runs WHERE usage_status = 'unverified' AND endpoint_id IS NOT NULL")}
+
+
 def run_events(run_id: str) -> list[dict]:
     with _LOCK:
         rows = _connect().execute("SELECT at, kind, name, ok, detail, seconds FROM run_events WHERE run_id = ? "

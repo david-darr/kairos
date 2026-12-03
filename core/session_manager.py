@@ -453,6 +453,14 @@ class SessionManager:
         session["context_state"] = state
         store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
 
+    def clear_context_state(self, session_id: str) -> None:
+        """Drops the reading after a compaction the provider did not measure: the footer says Context unavailable
+        until the next reply measures it, rather than showing the size from before the compaction."""
+        session = store.get_session(session_id)
+        if session is not None and session.get("context_state") is not None:
+            session["context_state"] = None
+            store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
+
     def set_claude_session(self, session_id: str, claude_session_id: Optional[str],
                            synced_through: int = 0) -> dict:
         """Records the Claude Code CLI session a chat's turns run in, and how
