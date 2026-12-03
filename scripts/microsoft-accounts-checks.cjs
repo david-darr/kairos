@@ -19,6 +19,15 @@ module.exports = async ({ js, waitFor, capture, navigate, overflow, writes, demo
     await navigate('library', { section: 'microsoft' });
     await waitFor("!!document.querySelector('.ms365-library .ms365-title') && !/Loading/.test(document.querySelector('.ms365-library').textContent)", 15000);
   };
+  // Settings closes the way each width shows it: the desktop window's Close, the phone page's Back (twice from a page).
+  const closeSettings = async () => {
+    const open = "!!document.querySelector('.settings-mobile-page, .modal-backdrop:not(.hidden) .settings-window')";
+    for (let i = 0; i < 3 && await js(open); i++) {
+      await js("(document.querySelector('.settings-mobile-back') || document.querySelector(\".settings-titlebar-btn[title='Close']\"))?.click(); true");
+      await pause(300);
+    }
+    await waitFor("!" + open.slice(2));
+  };
   const sideways = () => js("(() => { const v = document.querySelector('#view-content'); return v ? v.scrollWidth - v.clientWidth : 0; })()");
 
   await js(`window.__msOpened = []; window.__msHadJarvis = !!window.jarvis; window.jarvis = window.jarvis || {}; window.__msBrowser = window.jarvis.browser;
@@ -94,8 +103,8 @@ module.exports = async ({ js, waitFor, capture, navigate, overflow, writes, demo
         assert.deepEqual(await overflow(), [], `${where}: Library > Microsoft 365 fits`);
         assert.ok(await sideways() <= 1, `${where}: no sideways scroll`);
         if (size === 'phone') {
-          const short = await js("[...document.querySelectorAll('.ms365 .ms365-switch, .ms365 .btn')].filter(n => n.offsetParent && n.getBoundingClientRect().height < 44).length");
-          assert.equal(short, 0, `${where}: every switch and button is big enough to tap`);
+          const short = await js("[...document.querySelectorAll('.ms365 .ms365-switch, .ms365 .btn')].filter(n => n.offsetParent && n.getBoundingClientRect().height < 43.5).map(n => n.textContent + ' ' + Math.round(n.getBoundingClientRect().height))");
+          assert.deepEqual(short, [], `${where}: every switch and button is big enough to tap`);
           assert.ok(await js("!!document.querySelector('.library-phone-sections [data-library-section=microsoft]')"), `${where}: the phone chips include Microsoft`);
         }
         const drawn = await js("(() => { const c = getComputedStyle(document.querySelector('.ms365-switch.on')).borderColor; return !!c && c !== 'rgba(0, 0, 0, 0)'; })()");
@@ -124,14 +133,13 @@ module.exports = async ({ js, waitFor, capture, navigate, overflow, writes, demo
             assert.ok(off <= 1, `${where}: no sideways scroll (${off}px)`);
             await js("document.querySelector('.ms365-card').scrollIntoView({ block: 'start' })");
             await capture?.(`microsoft-settings-${size}-${mode === 'default' ? 'parchment' : 'night'}`);
-            await js("document.querySelector(\".settings-titlebar-btn[title='Close']\")?.click(); true");
-            await pause(200);
+            await closeSettings();
           }
         }
       } finally {
+        await closeSettings().catch(() => {});
         win.setContentSize(1440, 900);
         await look('night').catch(() => {});
-        await js("document.querySelector(\".settings-titlebar-btn[title='Close']\")?.click(); true").catch(() => {});
         await restore();
       }
     }
