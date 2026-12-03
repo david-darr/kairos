@@ -144,6 +144,9 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (url.pathname === "/api/sessions" && sessionDelay) await delay(sessionDelay);
+    // chat-open-race-checks.cjs: one chat's record and the model choices answer slowly, so a switch lands mid-load.
+    if (demoState.sessionOpenDelay && req.method === 'GET' && /^\/api\/sessions\/[^/]+$/.test(url.pathname)) await delay(demoState.sessionOpenDelay);
+    if (demoState.sessionOpenDelay && url.pathname === '/api/models/choices') await delay(demoState.sessionOpenDelay);
     if (url.pathname === "/api/auth/status" && authStatusDelay) await delay(authStatusDelay);
     if (demoState.sidebarDelay && (url.pathname === "/api/auth/status" || url.pathname === "/api/system/custom-tabs")) await delay(demoState.sidebarDelay);   // shell-speed-checks.cjs: a slow server behind the sidebar
     if (['/api/chat/artifacts', '/api/chat/artifacts/content'].includes(url.pathname) && (demoState.staleArtifacts || []).includes(url.searchParams.get('url'))) {
@@ -477,6 +480,12 @@ app.whenReady().then(async () => {
       assert.deepEqual(errors, [], 'Design canvas renderer errors');
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['design canvas'], errors }, null, 2));
       console.log('PASS: design canvas.'); console.log('Screenshots: ' + output); return;
+    }
+    if (process.argv.includes('--chat-open-race-only')) {  // Switching chats while one is still loading (chat-open-race-checks.cjs).
+      await require('./chat-open-race-checks.cjs')({ js, waitFor, delay, navigate, demoState, errors });
+      assert.deepEqual(errors, [], 'Chat open race renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['chat open race'], errors }, null, 2));
+      console.log('Screenshots: ' + output); return;
     }
     if (process.argv.includes('--artifact-continuity-only')) {  // Documents across chats, navigation and restart alone (artifact-continuity-checks.cjs).
       await require('./artifact-continuity-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate, writes, demoState, reads, liveControls: artifactLiveControls });
@@ -948,6 +957,7 @@ app.whenReady().then(async () => {
     await require('./artifact-viewer-checks.cjs')({ js, win, waitFor, capture, delay, navigate });
     await require('./artifact-review-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes });
     await require('./artifact-continuity-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate, writes, demoState, reads, liveControls: artifactLiveControls });
+    await require('./chat-open-race-checks.cjs')({ js, waitFor, delay, navigate, demoState, errors });
     await require('./media-viewer-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState });
     await require('./settings-patch-checks.cjs')({ js, win, waitFor, delay, capture });
     // The Settings window laid out like the phone app, in both looks at two widths (2026-11-29). It changes the demo's admin and Bots flags, so they are put back.
