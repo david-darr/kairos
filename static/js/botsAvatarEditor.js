@@ -277,7 +277,7 @@ export function mountAvatarEditor(host, { agent, draft = false, ctx } = {}) {
           state.agent.avatar = spec;
           if (draft) host.dispatchEvent(new CustomEvent('bots-avatar-draft', { bubbles: true, detail: { avatar: spec } }));
           else ctx.update({ avatar: spec });
-        }, { size: 150 });
+        }, { size: 150, kip: state.agent.builtin === 'front_desk' });
         kipHolder.append(picker.root);
       });
     }

@@ -123,9 +123,14 @@ export function normalizeMascot(raw, context) {
 // Bots by id, for <kairos-mascot bot="id">. agentAvatar.js keeps it current.
 const bots = new Map();
 export function rememberBot(agent) { if (agent?.id) bots.set(agent.id, agent); }
-// The front desk is Kairos's own Kip, never a bot pastel (David, 2026-11-02: "Its character should also be the normal Kip icon").
+// The front desk is Kip itself. It draws its own saved look (Kip companion update K1, 2026-12-03; the server gives
+// every Kip the ink round look until the person changes it, which is Kairos's own Kip as before), and falls back
+// to that look when a record carries none. A bot draws its own look, or one seeded from its id.
 export const isFrontDesk = agent => agent?.builtin === 'front_desk';
-export function botMascot(agent) { return isFrontDesk(agent) ? { ...KAIROS_SPEC } : toAjarSpec(agent?.avatar, { id: agent?.id, color: agent?.color }); }
+export function botMascot(agent) {
+  if (isFrontDesk(agent) && !agent.avatar) return { ...KAIROS_SPEC };
+  return toAjarSpec(agent?.avatar, { id: agent?.id, color: agent?.color });
+}
 
 // -- tokens ----------------------------------------------------------------------
 

@@ -532,10 +532,12 @@ class AgentService:
                 elif key == "peers":
                     value = self._check_peers(value, agent_id)
                 elif key == "avatar":
-                    value = validate_avatar(value, agent_id, agent.get("color"))
+                    # Kip (the front desk) may use Kairos's ink body and the muted Kip colours; a bot may not.
+                    value = validate_avatar(value, agent_id, agent.get("color"), kip=agent.get("builtin") == "front_desk")
                 changes[key] = value
-            # A new look carries its body colour to the bot's colour (mascot, 2026-10-22).
-            if "avatar" in changes and "color" not in changes:
+            # A new look carries its body colour to the bot's colour (mascot, 2026-10-22). Kip's ink body and
+            # muted colours are not chip colours (COLORS), so Kip's colour field stays as it was.
+            if "avatar" in changes and "color" not in changes and changes["avatar"]["color"].lower() in COLORS:
                 changes["color"] = changes["avatar"]["color"].lower()
             # 2026-10-14: validate the complete selection before mutating the
             # identity. A connection switch without an explicit new version

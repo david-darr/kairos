@@ -3,6 +3,7 @@ import copy
 import json
 import threading
 import time
+import unicodedata
 from pathlib import Path
 
 from core.atomic_io import write_json_atomic
@@ -32,6 +33,14 @@ def front_desk_approval() -> str:
     from core import accounts
     return FRONT_DESK_APPROVAL if accounts.has_machine_access() else "ask"
 FRONT_DESK_BLURB = "Your assistant and team lead. Ask for anything."
+# Kip's identity (Kip companion update K1, 2026-12-03). A new account's Kip is shown as "Your Kip" until the person
+# names it; an existing Kip keeps the name it has. Its look is the bot's own avatar, default the ink round Kip that
+# every Kip has always had (static/js/mascot.js KAIROS_SPEC): an ink body is only Kip's (agent_service kip=True).
+UNNAMED = "Your Kip"
+NAME_MAX = 40
+DEFAULT_LOOK = {"version": 4, "character": "ajar", "shape": "round", "color": "ink", "eyes": "pill", "glasses": "none",
+                "extra": "none", "texture": "flat"}
+SETUP_STEPS = ("start", "name", "look", "access", "done")
 FRONT_DESK_ROLE = "Assistant"
 LEGACY_BLURBS = ("Ask, plan and pass work to the right bot.",)
 WELCOME = {"title": "Hi, I'm {name}.", "text": "I'm your assistant. Ask me anything, or give me a task and I'll take care of it or hand it to the right helper.",
@@ -98,7 +107,11 @@ def read_state():
             stored = json.load(handle)
         if not isinstance(stored, dict):
             raise ValueError("The front desk state could not be read")
-    return {**stored, "morning": {"on": True, "time": "08:00", "zone": "UTC", **(stored.get("morning") or {})},
+    # An account that already has its Kip keeps the name it has (named); the name question is asked once, by the
+    # setup steps (onboarding), not by renaming it.
+    return {**stored, "named": bool(stored.get("named", bool(stored.get("seeded_at")))),
+            "onboarding": {"step": "start", "done_at": None, **(stored.get("onboarding") or {})},
+            "morning": {"on": True, "time": "08:00", "zone": "UTC", **(stored.get("morning") or {})},
             "notify": {"brief": True, **(stored.get("notify") or {})}}
 
 
@@ -148,17 +161,22 @@ def ensure(*, restore=False):
             agent = agent_service.create(name, role=FRONT_DESK_ROLE, soul=FRONT_DESK_SOUL, blurb=FRONT_DESK_BLURB,
                                          daily_run_cap=100, approval_mode=front_desk_approval(), reply_style="conversational",
                                          front_desk=True)
-            agent_service.mutate_bot(agent["id"], lambda a: a.update(builtin="front_desk", order=-1))
+            from services import agent_service as agents
+            look = agents.validate_avatar(DEFAULT_LOOK, kip=True)
+            agent_service.mutate_bot(agent["id"], lambda a: a.update(builtin="front_desk", order=-1, avatar=look))
             # A team lead hands work to its teammates without asking each time; sends and deletes still ask.
             from services import bot_peers
             bot_peers.set_peer_comms(agent["id"], False)
             # Stamp before welcome/thread work. A later startup resumes those steps, never creates a second bot.
             state = update_state({"seeded_at": state.get("seeded_at") or time.time(), "bot_id": agent["id"],
-                                  "main_thread_id": None, "welcome_posted": False, "intro_posted": False, "lead_v1": True})
+                                  "main_thread_id": None, "welcome_posted": False, "intro_posted": False, "lead_v1": True,
+                                  "named": False, "look_v1": True, "onboarding": {"step": "start", "done_at": None}})
         elif state.get("bot_id") != agent["id"] or not state.get("seeded_at"):
             state = update_state({"seeded_at": state.get("seeded_at") or time.time(), "bot_id": agent["id"]})
         if not state.get("lead_v1"):
             state = _become_lead(agent, state)
+        if not state.get("look_v1"):
+            state = _give_look(agent, state)
         sid = main_thread_id()
         if not sid:
             session = session_manager.create_session(agent["name"], owner_user=account_owner())
@@ -217,6 +235,15 @@ def _become_lead(agent, state):
     return update_state({"lead_v1": True})
 
 
+def _give_look(agent, state):
+    """Once per account: an earlier Kip had a stored look it never showed (it was always drawn as the ink Kip).
+    Make that the look it has, so a rename or a new look is saved on the bot and every list draws it."""
+    from services import agent_service as agents
+    look = agents.validate_avatar(DEFAULT_LOOK, kip=True)
+    agents.agent_service.mutate_bot(agent["id"], lambda a: a.update(avatar=look))
+    return update_state({"look_v1": True})
+
+
 def sync_peers():
     from services.agent_service import agent_service
     ident = bot_id()
@@ -252,3 +279,120 @@ def state():
             count = 0  # the front desk is not there to have open questions
     return {"bot_id": bot_id(), "main_thread_id": main_thread_id(),
             "connected": connections(), "needs_input_count": count}
+
+
+# -- the companion: Kip's name, look and state as the person sees them ------------------------------------------
+
+def clean_name(value) -> str:
+    """A name the person typed: text, no control characters, whitespace collapsed, 1 to NAME_MAX characters."""
+    if not isinstance(value, str):
+        raise ValueError("Enter a name")
+    text = "".join(" " if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") or c.isspace() else c for c in value)
+    text = " ".join(text.split())
+    if not text:
+        raise ValueError("Enter a name")
+    if len(text) > NAME_MAX:
+        raise ValueError(f"Names are limited to {NAME_MAX} characters")
+    return text
+
+
+def soul_for(name: str) -> str:
+    """The standing instructions with the first line naming Kip as the person calls it."""
+    lines = FRONT_DESK_SOUL.split("\n")
+    lines[0] = f"You are {name}, the person's Kip (assistant) in Kairos."
+    return "\n".join(lines)
+
+
+def _picture(agent):
+    image = agent.get("avatar_image")
+    if not isinstance(image, dict) or not image.get("asset_id"):
+        return None
+    return {**{k: image[k] for k in ("asset_id", "shape", "zoom", "focus_x", "focus_y") if k in image},
+            "url": f"/api/agents/{agent['id']}/avatar-image/{image['asset_id']}"}
+
+
+def _unread(sid):
+    from core.session_manager import session_manager
+    if not sid:
+        return 0
+    session = session_manager.get_session(sid) or {}
+    thread = session.get("thread") or {}
+    if not thread.get("unread"):
+        return 0
+    after = thread.get("last_read_index")
+    rows = session.get("messages") or []
+    start = after + 1 if isinstance(after, int) else 0
+    return max(1, sum(1 for m in rows[start:] if m.get("role") == "assistant"))
+
+
+def _last_check_at():
+    try:
+        from services import front_desk_watch
+        return front_desk_watch.read("checks").get("last_check_at")
+    except Exception:
+        return None
+
+
+def _status(agent, user, needs):
+    """paused (Kip is off, archived or the kill switch is on), needs (it is waiting on the person), working, or idle."""
+    from core import safety_controls
+    from services.task_service import task_service
+    if agent.get("hidden") or not agent.get("enabled", True) or safety_controls.halted(user):
+        return "paused"
+    if needs:
+        return "needs"
+    if any(t.get("agent_id") == agent["id"] and t.get("status") == "running" for t in task_service.list_tasks()):
+        return "working"
+    return "idle"
+
+
+def companion(user=None):
+    """Kip as the sidebar, the chat header and the picker show it. Everything is this account's own; nothing here
+    holds a token."""
+    from services import agent_service as agents
+    from services.agent_service import agent_service
+    ident = bot_id()
+    agent = agent_service.get(ident) if ident else None
+    if agent is None:
+        return None
+    state_ = read_state()
+    try:
+        from importlib import import_module
+        needs = import_module("services.front_desk_work").needs_input_count()
+    except (ImportError, ValueError):
+        needs = 0
+    named = state_["named"]
+    sid = main_thread_id()
+    return {"bot_id": ident, "main_thread_id": sid, "name": agent["name"], "named": named,
+            "display_name": agent["name"] if named else UNNAMED, "subtitle": "Your Kip" if named else "",
+            "look": agents.avatar_as_v4(agent.get("avatar")), "avatar": agent.get("avatar"),
+            "picture": _picture(agent), "status": _status(agent, user, needs), "needs_count": needs,
+            "unread": _unread(sid), "last_check_at": _last_check_at(), "onboarding": state_["onboarding"]}
+
+
+def save_companion(*, name=None, look=None, user=None):
+    """Save Kip's name and/or look. A rename marks it named and updates the first line of its instructions, unless
+    the person edited them. Raises ValueError (nothing changed) for a bad name or look or a name in use."""
+    from services.agent_service import agent_service
+    with _LOCK, agent_service._profile_lock:
+        ident = bot_id()
+        agent = agent_service.get(ident) if ident else None
+        if agent is None:
+            raise LookupError("Front desk not found")
+        fields = {}
+        state_ = read_state()
+        if look is not None:
+            fields["avatar"] = look
+        if name is not None:
+            new_name = clean_name(name)
+            fields["name"] = new_name
+            current = (agent.get("soul") or "").strip()
+            if current in {FRONT_DESK_SOUL.strip(), soul_for(state_.get("soul_name") or agent["name"]).strip(),
+                           soul_for("Kip").strip()}:
+                fields["soul"] = soul_for(new_name)
+        if not fields:
+            raise ValueError("Nothing to save")
+        agent_service.update(ident, **fields)
+        if name is not None:
+            update_state({"named": True, "soul_name": fields["name"] if "soul" in fields else state_.get("soul_name")})
+    return companion(user)

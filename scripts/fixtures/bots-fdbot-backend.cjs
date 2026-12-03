@@ -50,15 +50,37 @@ module.exports = context => {
   const bot = () => core.store().agents.find(a => a.id === lane().bot_id && a.builtin === 'front_desk');
   const main = () => core.store().threads.find(t => t.agent_id === bot()?.id && t.thread.main)?.id || '';
   const view = () => ({ bot_id: bot()?.id || null, main_thread_id: main(), connected: connected(), needs_input_count: 0 });
+  // Kip's identity (Kip companion update K1): the ink round look every Kip starts with, unnamed until the person names it.
+  const INK = { version: 4, character: 'ajar', shape: 'round', color: 'ink', eyes: 'pill', glasses: 'none', extra: 'none', texture: 'flat' };
+  const companion = () => {
+    const a = bot(); if (!a) return null;
+    const named = lane().named === true;
+    return { bot_id: a.id, main_thread_id: main(), name: a.name, named, display_name: named ? a.name : 'Your Kip', subtitle: named ? 'Your Kip' : '',
+      look: clone(a.avatar), avatar: clone(a.avatar), picture: null, status: 'idle', needs_count: 0, unread: lane().unread || 0, last_check_at: null,
+      onboarding: { step: 'start', done_at: null } };
+  };
   return {
     read(route) {
       if (!state.botsLive) return undefined;
       if (route === '/api/front-desk/state') return clone(view());
+      if (route === '/api/front-desk/companion') return bot() ? clone(companion()) : { _status: 404, detail: 'Front desk not found' };
       if (route === '/api/front-desk/roster') return core.store().agents.filter(a => !a.hidden).map(a => ({
         id: a.id, name: a.name, role: a.role || '', blurb: a.blurb || '', status: a.status || 'idle' }));
       return undefined;
     },
     mutate(route, method, body = {}) {
+      if (state.botsLive && route === '/api/front-desk/companion' && method === 'POST') {
+        if (!bot()) return { _status: 404, detail: 'Front desk not found' };
+        const allowed = ['name', 'look'];
+        if (!body || Object.keys(body).some(k => !allowed.includes(k))) return { _status: 422, detail: 'Use the declared fields' };
+        if (body.name !== undefined) {
+          const name = String(body.name).replace(/[\u0000-\u001f\u007f]/g, ' ').split(/\s+/).filter(Boolean).join(' ');
+          if (!name || name.length > 40) return { _status: 400, detail: name ? 'Names are limited to 40 characters' : 'Enter a name' };
+          bot().name = name; lane().named = true;
+        }
+        if (body.look !== undefined) bot().avatar = { ...INK, ...clone(body.look), version: 4, character: 'ajar' };
+        return clone(companion());
+      }
       if (!state.botsLive || route !== '/api/front-desk/ensure' || method !== 'POST') return undefined;
       if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length)
         return { _status: 422, detail: 'Use the declared fields' };
@@ -69,7 +91,7 @@ module.exports = context => {
         const made = core.mutate('/api/agents', 'POST', { name, role: 'Front desk', soul: 'Help with quick answers, tasks and routing.', daily_run_cap: 100 });
         if (made?._status) return made;
         const record = core.store().agents.find(a => a.id === made.id);
-        Object.assign(record, { builtin: 'front_desk', order: -1, reply_style: 'conversational' });
+        Object.assign(record, { builtin: 'front_desk', order: -1, reply_style: 'conversational', avatar: clone(INK) });
         Object.assign(lane(), { seeded_at: lane().seeded_at || clock(), bot_id: record.id });
       }
       if (!main()) {

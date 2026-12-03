@@ -8,14 +8,16 @@
 // `controls` (Colour, Shape, Accessory); `root` holds both, stacked, for narrow places. The spec it
 // reports is the one the backend validates: a v4 look { version, character, shape, color, eyes, glasses, extra, texture }.
 import { el } from './api.js';
-import { AJAR_COLORS, AJAR_COLOR_NAMES, AJAR_SHAPES, AJAR_SHAPE_NAMES, EYES, EYE_NAMES, GLASSES, GLASSES_NAMES, EXTRAS, EXTRA_NAMES,
+import { AJAR_COLORS, KIP_COLORS, KIP_COLOR_NAMES, AJAR_SHAPES, AJAR_SHAPE_NAMES, EYES, EYE_NAMES, GLASSES, GLASSES_NAMES, EXTRAS, EXTRA_NAMES,
   TEXTURES, TEXTURE_NAMES, toAjarSpec, mascotUrl, createMascot } from './mascot.js';
 import { NEW_SHAPES } from './kip.js';
 
 const GROUP_WORDS = { color: 'body', shape: 'shape', eyes: 'eyes', glasses: 'glasses', extra: 'extra', texture: 'texture' };
 const choose = values => values[Math.floor(Math.random() * values.length)];
 
-export function lookPicker(initial, onChange = () => {}, { size = 210, caption = false } = {}) {
+// kip: this is Kip's own look (the front desk): Kairos's ink body and the three muted colours join the six pastels.
+export function lookPicker(initial, onChange = () => {}, { size = 210, caption = false, kip = false } = {}) {
+  const COLORS = kip ? ['ink', ...KIP_COLORS] : AJAR_COLORS;
   let spec = toAjarSpec(initial), dirty = false;
 
   // The preview ------------------------------------------------------------------------------------
@@ -50,15 +52,16 @@ export function lookPicker(initial, onChange = () => {}, { size = 210, caption =
     return [heading, grid];
   };
   const swatch = (value, text) => {
-    const button = el('button', { class: 'blp-swatch rd-press rd-press-round', 'aria-label': text, title: text, 'data-color': value.slice(1).toLowerCase() });
-    button.style.setProperty('--swatch', `var(--m-body-${value.slice(1).toLowerCase()})`);
+    const key = value === 'ink' ? 'ink' : value.slice(1).toLowerCase();
+    const button = el('button', { class: 'blp-swatch rd-press rd-press-round', 'aria-label': text, title: text, 'data-color': key });
+    button.style.setProperty('--swatch', value === 'ink' ? 'var(--m-ink-body)' : `var(--m-body-${key})`);
     return button;
   };
   const tile = (value, text) => el('button', { class: 'blp-tile rd-press', 'aria-label': text }, [
     el('img', { alt: '', width: '56', height: '56', draggable: 'false' }), el('span', { class: 'blp-tile-name', text }),
     NEW_SHAPES.includes(value) ? el('em', { class: 'blp-new', 'aria-hidden': 'true', text: 'New' }) : null]);
   const controls = el('div', { class: 'blp-controls' }, [
-    ...group('color', 'Colour', value => AJAR_COLOR_NAMES[value.slice(1).toLowerCase()] || value, AJAR_COLORS, swatch),
+    ...group('color', 'Colour', value => (value === 'ink' ? 'Ink' : KIP_COLOR_NAMES[value.slice(1).toLowerCase()] || value), COLORS, swatch),
     ...group('shape', 'Shape', value => AJAR_SHAPE_NAMES[value], AJAR_SHAPES, tile),
     ...group('eyes', 'Eyes', value => EYE_NAMES[value], EYES, tile),
     ...group('glasses', 'Glasses', value => GLASSES_NAMES[value], GLASSES, tile),
@@ -74,7 +77,7 @@ export function lookPicker(initial, onChange = () => {}, { size = 210, caption =
   shuffle.addEventListener('click', () => {
     let next;
     const parts = ['eyes', 'glasses', 'extra', 'texture'];
-    do next = { ...spec, color: choose(AJAR_COLORS), shape: choose(AJAR_SHAPES), eyes: choose(EYES), glasses: choose(GLASSES), extra: choose(EXTRAS), texture: choose(TEXTURES) };
+    do next = { ...spec, color: choose(COLORS), shape: choose(AJAR_SHAPES), eyes: choose(EYES), glasses: choose(GLASSES), extra: choose(EXTRAS), texture: choose(TEXTURES) };
     while (next.color === spec.color && next.shape === spec.shape && parts.every(key => next[key] === spec[key]));
     spec = next; dirty = true; sync(); pop(); onChange({ ...spec });
   });

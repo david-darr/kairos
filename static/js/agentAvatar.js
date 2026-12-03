@@ -1,14 +1,15 @@
 // Every bot's face is its own Kip (Kairos Mascot build spec, 2026-10-22; David:
 // every bot switches to Kip right away and the dot-face picker is removed).
-// A bot's look is one of the six agent pastels, a shape and one accessory;
-// the gold point, the bite and the eyes are Kairos's and never change.
+// A bot's look is drawn from parts (kipParts.js: shape, colour, eyes, glasses, extra, texture);
+// the gold point and the bite are Kairos's and never change. Kip itself (the front desk) draws
+// its own saved look and may carry a picture, like any bot.
 //
 // Faces in lists stay static, cached SVG data URLs (mascotUrl): the
 // 2026-10-14 lesson still holds, a roster of live SVGs or filtered images
 // made ui-smoke flaky, and a static image has no per-instance canvas or
 // observer, so rosters stay cheap to poll. Live movement is <kairos-mascot>
 // (mascot.js), used only where a state changes.
-import { botMascot, createMascot, defaultMascot, isFrontDesk, mascotUrl, rememberBot } from './mascot.js';
+import { botMascot, createMascot, defaultMascot, mascotUrl, rememberBot } from './mascot.js';
 import { loadBotsCss } from './botsUi.js';
 
 export function defaultAvatar(id, color) { return defaultMascot(id, color); }
@@ -71,7 +72,7 @@ function pictureNode(agent, size, spec, pose) {
 export function agentAvatar(agent, size = 72, pose = 'idle') {
   rememberBot(agent);
   const spec = avatarSpec(agent);
-  const withPicture = agent?.avatar_image && !isFrontDesk(agent) ? pictureNode(agent, size, spec, pose) : null;
+  const withPicture = agent?.avatar_image ? pictureNode(agent, size, spec, pose) : null;
   if (withPicture) return withPicture;
   const node = document.createElement('span');
   // agent-dot-avatar stays as the layout hook every view already sizes by.
