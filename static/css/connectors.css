@@ -1,0 +1,115 @@
+/* Connector marks, the + > Connectors popup and the chat's connector chips (feat/connector-accounts, 2026-12-03).
+   Colours come from the shared tokens, so Night and Parchment both follow; a product's own colour only fills its mark. */
+
+/* -- a product's mark (connectorMarks.js) ------------------------------------------------------------------------- */
+.connector-mark {
+  --cm-size: 18px;
+  display: inline-grid; place-items: center; flex: none; width: var(--cm-size); height: var(--cm-size);
+  border-radius: calc(var(--cm-size) * .28); overflow: hidden; line-height: 1;
+}
+.connector-mark.is-image img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.connector-mark.is-initial {
+  background: var(--cm-color); color: #fff; font: 600 calc(var(--cm-size) * .58)/1 var(--rd-font-ui, system-ui, sans-serif);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08);
+}
+.connector-mark.is-logo { background: var(--cm-color, var(--rd-ink, currentColor)); -webkit-mask: var(--cm-logo) center / contain no-repeat; mask: var(--cm-logo) center / contain no-repeat; border-radius: 0; }
+.connector-mark.is-neutral { background: var(--rd-surface-2, var(--surface-2)); color: var(--rd-ink-dim, var(--text-dim)); box-shadow: inset 0 0 0 1px var(--rd-line, var(--hairline-soft)); }
+.connector-mark.is-neutral svg { width: 62%; height: 62%; }
+
+/* -- + > Connectors (chatConnectorsPopup.js), after the reference: a rounded list over the composer, title, rows of
+   mark + bold name + grey description, the hovered row highlighted, scrolling inside. -------------------------------- */
+.chat-input-bar .connectors-popover { left: 0; right: 0; width: auto; }
+.connectors-popover {
+  position: absolute; bottom: calc(100% + 8px); z-index: 60; display: flex; flex-direction: column; box-sizing: border-box;
+  width: min(640px, calc(100vw - 24px)); max-width: calc(100vw - 24px); min-width: 0; overflow: hidden;
+}
+.connectors-popover .connectors-head { flex: none; padding: 4px 4px 6px 10px; }
+.connectors-popover .connectors-head .rd-menu-head-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+.connectors-popover .connectors-head strong { font-size: 13px; font-weight: 500; color: var(--rd-ink-dim, var(--text-dim)); }
+.connectors-popover .connectors-head small { font-size: 12px; color: var(--rd-ink-faint, var(--text-dim)); }
+.connectors-manage {
+  flex: none; border: 0; background: transparent; color: var(--rd-ink-dim, var(--text-dim)); font: inherit; font-size: 12.5px;
+  padding: 6px 10px; border-radius: var(--rd-r-tile, 8px); cursor: pointer;
+}
+.connectors-manage:hover, .connectors-manage:focus-visible { background: var(--rd-surface-2, var(--surface-2)); color: var(--rd-ink, var(--text)); }
+.connectors-manage:focus-visible { outline: 2px solid var(--rd-focus, currentColor); outline-offset: -2px; }
+.connectors-popover-rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 1px; padding: 0 2px 2px; }
+.connectors-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; box-sizing: border-box; margin: 0; padding: 6px 10px;
+  border: 0; border-radius: var(--rd-r-tile, 10px); background: transparent; color: var(--rd-ink, var(--text)); font: inherit; text-align: left; cursor: pointer;
+  transition: background-color var(--rd-dur-menu, 160ms) var(--rd-ease, ease);
+}
+.connectors-row:hover:not(.is-disabled), .connectors-row:focus-visible { background: var(--rd-surface-2, var(--surface-2)); }
+.connectors-row:focus-visible { outline: 2px solid var(--rd-focus, currentColor); outline-offset: -2px; }
+.connectors-row.is-disabled { cursor: not-allowed; }
+.connectors-row.is-disabled .connectors-row-text { opacity: .6; }
+.connectors-row-text { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1; overflow: hidden; }
+.connectors-row-text > strong { flex: none; max-width: 60%; font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.connectors-row-text > small { min-width: 0; color: var(--rd-ink-dim, var(--text-dim)); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.connectors-row.is-account { padding-left: 38px; min-height: 34px; }
+.connectors-row.is-account .connectors-row-text > strong { font-weight: 500; font-size: 13.5px; }
+.connectors-account-dot { flex: none; width: 6px; height: 6px; margin: 0 6px 0 -2px; border-radius: 50%; background: var(--rd-line-strong, var(--hairline)); }
+.connectors-row-end { flex: none; color: var(--rd-ink-dim, var(--text-dim)); font-size: 12.5px; }
+.connectors-popover .connectors-label { padding-top: 10px; }
+.connectors-empty { padding: 12px 10px; color: var(--rd-ink-dim, var(--text-dim)); font-size: 13px; }
+.connectors-creative { margin: 6px 8px 4px; align-self: flex-start; }
+/* The row's switch: a small track; on is the accent, mixed (some accounts on) is half. */
+.connectors-switch {
+  position: relative; flex: none; width: 28px; height: 16px; border-radius: 999px; background: var(--rd-line-strong, var(--hairline));
+  transition: background-color var(--rd-dur-menu, 160ms) var(--rd-ease, ease);
+}
+.connectors-switch::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--rd-surface-solid, #fff);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform var(--rd-dur-spring-snappy, 200ms) var(--rd-spring-snappy, ease);
+}
+.connectors-switch.is-on { background: var(--accent, var(--rd-ink)); }
+.connectors-switch.is-on::after { transform: translateX(12px); }
+.connectors-switch.is-mixed { background: color-mix(in srgb, var(--accent, var(--rd-ink)) 55%, var(--rd-line-strong, #888)); }
+.connectors-switch.is-mixed::after { transform: translateX(6px); }
+@media (max-width: 768px) {
+  .connectors-row, .connectors-row.is-account, .connectors-manage { min-height: 44px; }
+  .connectors-row-text { flex-direction: column; align-items: flex-start; gap: 1px; }
+  .connectors-row-text > strong { max-width: 100%; }
+  .connectors-row-text > small { max-width: 100%; font-size: 12.5px; }
+}
+
+/* -- connector chips above a reply (chatConnectorChips.js) --------------------------------------------------------- */
+.msg-connectors { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin: 2px 0 8px; }
+.msg-connectors[hidden] { display: none; }
+.connector-chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 26px; box-sizing: border-box; padding: 3px 10px 3px 5px;
+  border: 1px solid var(--rd-line, var(--hairline-soft)); border-radius: 999px; background: var(--rd-surface, var(--bg-panel));
+  color: var(--rd-ink, var(--text)); font: inherit; font-size: 12.5px; line-height: 1.2; cursor: pointer; text-align: left;
+  transition: background-color var(--rd-dur-menu, 160ms) var(--rd-ease, ease), border-color var(--rd-dur-menu, 160ms) var(--rd-ease, ease);
+}
+.connector-chip:hover, .connector-chip[aria-expanded="true"] { background: var(--rd-surface-2, var(--surface-2)); border-color: var(--rd-line-strong, var(--hairline)); }
+.connector-chip:focus-visible { outline: 2px solid var(--rd-focus, currentColor); outline-offset: 2px; }
+.connector-chip-text { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.connector-chip-text > strong { flex: none; font-weight: 600; }
+/* The account is what tells two accounts apart, so the action gives way first when room is short. */
+.connector-chip-account { flex: none; color: var(--rd-ink-dim, var(--text-dim)); overflow: hidden; text-overflow: ellipsis; max-width: 14em; }
+.connector-chip-account::before, .connector-chip-action::before { content: '·'; margin-right: 5px; color: var(--rd-ink-faint, var(--text-dim)); }
+.connector-chip-action { flex: 0 1 auto; min-width: 0; color: var(--rd-ink-dim, var(--text-dim)); overflow: hidden; text-overflow: ellipsis; }
+.connector-chip-count { color: var(--rd-ink-faint, var(--text-dim)); font-variant-numeric: tabular-nums; }
+.connector-chip.is-error { border-color: color-mix(in srgb, var(--danger, #c33) 45%, transparent); }
+.connector-chip.is-error .connector-chip-action { color: var(--danger, #c33); }
+.connector-chip.is-running .connector-mark { animation: connector-chip-pulse 1.2s ease-in-out infinite; }
+@keyframes connector-chip-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .connector-chip.is-running .connector-mark { animation: none; } }
+.connector-chip-detail {
+  flex-basis: 100%; min-width: 0; max-height: 280px; overflow: auto; padding: 6px 10px; box-sizing: border-box;
+  border: 1px solid var(--rd-line, var(--hairline-soft)); border-radius: var(--rd-r-tile, 10px); background: var(--rd-surface, var(--bg-panel));
+  font-size: 12.5px;
+}
+.connector-chip-detail .run-step-detail { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 768px) {
+  .connector-chip { min-height: 32px; font-size: 13px; }
+  .connector-chip-account { max-width: 11em; }
+}
+
+/* -- Settings > Connectors: accounts (connectorsAccounts.js) ------------------------------------------------------- */
+.bots-conn-accounts { display: grid; gap: 8px; padding: 8px 12px 12px; }
+.bots-conn-accounts .bots-conn-account { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bots-conn-accountform { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--rd-line, var(--hairline-soft)); border-radius: var(--rd-r-tile, 10px); }
+.bots-conn-accountform .bots-conn-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.bots-conn-mark.has-connector-mark { background: none; padding: 0; }

@@ -103,13 +103,15 @@ def _agents() -> list[dict]:
     return [a for a in agent_service.list_agents() if not a.get("hidden")]
 
 
-def _users(app_id: str, integration_default: bool, agents: list[dict]) -> list[dict]:
-    """Bots that can reach an app: an explicit scope, or (for an MCP server) the server list they select."""
+def _users(app_id: str, integration_default: bool, agents: list[dict], chosen_only: bool = False) -> list[dict]:
+    """Bots that can reach an app: an explicit scope, or (for an MCP server) the server list they select. A chosen-only
+    server (an added account not yet on everywhere) is not in "every server"."""
     found = []
     for agent in agents:
         scope = (agent.get("connector_scopes") or {}).get(app_id)
         selected = agent.get("integration_ids")
-        uses = scope in ("read", "write") or (integration_default and scope != "off" and (selected is None or app_id in selected))
+        uses = scope in ("read", "write") or (integration_default and scope != "off"
+                                              and ((selected is None and not chosen_only) or (selected is not None and app_id in selected)))
         if uses:
             found.append({"id": agent["id"], "name": agent.get("name") or agent["id"], "scope": scope or "write",
                           "color": agent.get("color")})
@@ -166,12 +168,13 @@ def _mcp_apps(agents: list[dict], mcp: McpAdapter) -> list[dict]:
         state, reason = _mcp_state(item)
         accounts = _apply_aliases(item["id"], mcp.accounts(item["id"]))
         tools = (item.get("status") or {}).get("tools")
-        apps.append({"id": item["id"], "kind": "mcp", "label": item["name"], "category": catalog.category_for(
+        connector = item.get("connector") or {}   # one account of a connector (core/connector_accounts.py)
+        apps.append({"id": item["id"], "kind": "mcp", "label": connector.get("display") or item["name"], "category": catalog.category_for(
             (matched or {}).get("id", ""), item["name"]), "description": (matched or {}).get("description") or "An MCP tool server.",
             "state": state, "reason": reason, "enabled": item.get("enabled", True), "auth": item.get("auth"),
             "multi_account": False, "accounts": accounts, "tools": tools, "held_tools": len(item.get("held_tools") or []),
-            "used_by": _users(item["id"], True, agents), "limited_for": _limited(item["id"], agents),
-            "catalog_id": (matched or {}).get("id")})
+            "used_by": _users(item["id"], True, agents, bool(item.get("opt_in"))), "limited_for": _limited(item["id"], agents),
+            "catalog_id": (matched or {}).get("id"), "connector": connector})
     return apps
 
 
@@ -323,7 +326,7 @@ def catalogue_entries(owner: str = "") -> list[dict]:
                   "held": name in held}
                  for name in sorted(raw.get("discovered_tools") or {})]
         state, _ = _mcp_state({**item, "signed_in": item.get("signed_in")})
-        entries.append({"app_id": item["id"], "kind": "mcp", "label": item["name"], "state": state, "accounts": _apply_aliases(item["id"], McpAdapter().accounts(item["id"])),
+        entries.append({"app_id": item["id"], "kind": "mcp", "label": (item.get("connector") or {}).get("display") or item["name"], "state": state, "accounts": _apply_aliases(item["id"], McpAdapter().accounts(item["id"])),
                         "tools": tools})
     return entries
 

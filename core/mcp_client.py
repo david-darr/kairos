@@ -17,6 +17,7 @@ tool held for review there - new or changed since it was pinned - is left
 out of what a chat is offered.
 """
 import logging
+import contextvars
 import re
 import asyncio
 import concurrent.futures
@@ -69,10 +70,37 @@ def _read_only(tool, name: str = "read_only_hint") -> Optional[bool]:
     return hint if isinstance(hint, bool) else None
 
 
+ICON_TYPES = ("image/png", "image/jpeg", "image/webp", "image/svg+xml")
+MAX_ICON = 48_000
+
+
+def server_icon(info) -> str:
+    """The server's own icon from its server info (MCP Implementation.icons), only as an inline data: image of a plain
+    image type and a bounded size; '' otherwise. A remote icon address is never fetched (no hotlinking); the UI draws
+    the data: image in an <img>, where an SVG cannot run anything."""
+    for icon in (getattr(info, "icons", None) or [])[:8]:
+        src = str(getattr(icon, "src", "") or "")
+        hit = re.fullmatch(r"data:(image/[a-z+.-]+);base64,([A-Za-z0-9+/=]+)", src)
+        if hit and hit.group(1) in ICON_TYPES and len(src) <= MAX_ICON:
+            return src
+    return ""
+
+
+# A check (below) sets this to a dict, and list_tools puts the server's checked icon in it; a stand-in list_tools in a
+# test simply leaves it empty.
+_ICON_SINK: contextvars.ContextVar = contextvars.ContextVar("mcp_icon_sink", default=None)
+
+
 async def list_tools(config: dict, timeout: float = LIST_TIMEOUT_SECONDS) -> list[dict]:
     """The server's tools: {"name", "description", "schema", "read_only"}."""
     async with _client(config, timeout) as client:
         result = await client.list_tools()
+        info = _ICON_SINK.get()
+        if info is not None:
+            try:
+                info["icon"] = server_icon(client.server_info)
+            except Exception:
+                info["icon"] = ""
     return [{"name": t.name, "description": t.description or "",
              "schema": t.input_schema or {"type": "object", "properties": {}}, "read_only": _read_only(t),
              "destructive": _read_only(t, "destructive_hint"), "open_world": _read_only(t, "open_world_hint")}
@@ -271,11 +299,15 @@ async def discover(servers: dict[str, dict]) -> dict[str, dict[str, Any]]:
             continue
         _record(name=server, tools=tools)
         held = integrations.hidden_tools().get(server, set())   # held for review, or turned Off (Connectors page)
+        from core import connector_accounts
+        tag = connector_accounts.account_tag(server)
         for tool in tools:
             if tool["name"] in held:
                 continue
             name = function_name(server, tool["name"], set(found))
             found[name] = {"server": server, "config": config, **tool}
+            if tag:   # an added account's tools say which account they act on (core/connector_accounts.py)
+                found[name]["description"] = tag + (tool.get("description") or "")
     return found
 
 
@@ -300,12 +332,16 @@ async def check(item_id: str) -> Optional[dict]:
     if config is None:  # an OAuth server not signed in is left out until it is
         return integrations.record_check(item_id, signed_out=True)
     limit = STDIO_PROBE_SECONDS * 2 if config.get("type") == "stdio" else REMOTE_PROBE_SECONDS
+    info: dict = {}
+    sink = _ICON_SINK.set(info)
     try:
         tools = await asyncio.wait_for(list_tools(config), limit)
     except Exception as e:
         logger.warning("MCP server %r check failed: %s", item["name"], integrations.redact(item, str(e)))
         return integrations.record_check(item_id, error=integrations.redact(item, f"{type(e).__name__}: {e}"))
-    return integrations.record_check(item_id, tools=tools)
+    finally:
+        _ICON_SINK.reset(sink)
+    return integrations.record_check(item_id, tools=tools, icon=info.get("icon", ""))
 
 
 async def check_all() -> int:

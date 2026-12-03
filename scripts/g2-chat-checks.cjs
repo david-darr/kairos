@@ -299,13 +299,13 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   await delay(300);
   assert.equal(JSON.parse(writes.findLast(w => /\/api\/sessions\/s1\/workspace$/.test(w.path)).body).path, null, 'clearing the pill clears the workspace');
 
+  // + > Connectors is a popover since feat/connector-accounts (2026-12-03): a row switches a connector for this chat at once.
   await plus('Connectors');
-  await waitFor("[...document.querySelectorAll('.workspace-row input[type=checkbox]')].length >= 2");
-  await js("[...document.querySelectorAll('.workspace-row')].find(r => r.textContent.includes('Sentry')).querySelector('input').click()");
-  await js("[...document.querySelectorAll('.modal-footer button')].find(b => b.textContent === 'Save').click()");
+  await waitFor("document.querySelectorAll('.connectors-popover .connectors-row').length >= 2");
+  await js("[...document.querySelectorAll('.connectors-popover .connectors-row')].find(r => r.textContent.includes('Sentry')).click()");
   await delay(300);
   const integ = writes.findLast(w => /\/api\/sessions\/s1\/integrations$/.test(w.path));
-  assert.ok(integ, 'Save posts this chat\'s integration selection');
+  assert.ok(integ, 'switching a connector posts this chat\'s integration selection');
   assert.ok(Array.isArray(JSON.parse(integ.body).enabled_integration_ids) || JSON.parse(integ.body).enabled_integration_ids === null, 'a selection or the ordinary default is sent');
 
   await plus('Browse the web');

@@ -15,3 +15,7 @@ Cohere, Moonshot AI (Kimi), Zhipu AI, MiniMax, NVIDIA, OpenRouter, Groq,
 Together AI, Fireworks AI, Hugging Face, Ollama, LM Studio). They are shown only
 to identify which provider's model a row refers to. Whether they stay in a
 distributed build is the repository owner's call under each brand's guidelines.
+
+The connector marks (static/js/connectorMarks.js, feat/connector-accounts) reuse a few of these same files, unmodified,
+for connector products that have one (Microsoft, Hugging Face); every other connector is drawn as its initial on its
+colour. No other logo is bundled.

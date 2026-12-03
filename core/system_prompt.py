@@ -243,6 +243,9 @@ def for_codex(python_exe: str, cli_script: str, is_admin: bool = False, full_acc
               'kairos_tool_search --query QUERY [--limit 5], then the same command prefix with '
               'kairos_tool_describe --name TOOL and kairos_tool_call --name TOOL --args_json JSON_OBJECT. '
               'Use these helpers to find and call the integrations enabled for this chat.') if enabled else ""
+    if enabled:   # several accounts of one connector: which tool prefix is which (core/connector_accounts.py)
+        from core import connector_accounts
+        bridge += connector_accounts.prompt_note(integration_ids)
     access = codex_file_access(is_admin=is_admin, full_access=full_access, agent=agent,
                                read_only=read_only, agent_roots=agent_roots)
     return (_codex_core(python_exe, cli_script)
