@@ -13,6 +13,8 @@
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08);
 }
 .connector-mark.is-logo { background: var(--cm-color, var(--rd-ink, currentColor)); -webkit-mask: var(--cm-logo) center / contain no-repeat; mask: var(--cm-logo) center / contain no-repeat; border-radius: 0; }
+:root[data-appearance="night"] .connector-mark.is-logo.cm-dark,
+:root:not([data-appearance="night"]) .connector-mark.is-logo.cm-light { background: var(--rd-ink, currentColor); }
 .connector-mark.is-neutral { background: var(--rd-surface-2, var(--surface-2)); color: var(--rd-ink-dim, var(--text-dim)); box-shadow: inset 0 0 0 1px var(--rd-line, var(--hairline-soft)); }
 .connector-mark.is-neutral svg { width: 62%; height: 62%; }
 
