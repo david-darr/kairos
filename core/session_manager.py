@@ -832,6 +832,9 @@ class SessionManager:
         from core import chat_tasks
         chat_tasks.forget(session_id)
         store.delete_session(session_id)
+        # Its saved tool results go with it, unless another chat saved the same bytes.
+        from core import context_results
+        context_results.sweep()
 
     def get_channel_session_id(self, channel_key: str) -> Optional[str]:
         """Look up a channel's already-pinned session without creating one

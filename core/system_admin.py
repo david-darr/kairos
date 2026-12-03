@@ -135,6 +135,8 @@ def wipe(kind: str) -> None:
         # behind; that self-healed (a mapping to a missing session reads as
         # absent) but left the file describing chats that no longer existed.
         session_store.delete_all_sessions()
+        from core import context_results  # and the saved tool results those chats kept
+        context_results.sweep()
     elif kind == "notes":
         write_json_atomic(notes_service._file, [])  # this account's notes only
         notes_service._notes = {}
