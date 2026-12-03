@@ -182,3 +182,67 @@ def same_usage(left, right):
         getattr(left, key) == getattr(right, key)
         for key in ("prompt_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "total_tokens")
     )
+
+
+CLAUDE_MODEL_TOKEN_FIELDS = {
+    "inputTokens": "input_tokens",
+    "cacheReadInputTokens": "cache_read_input_tokens",
+    "cacheCreationInputTokens": "cache_creation_input_tokens",
+    "outputTokens": "output_tokens",
+}
+
+
+def claude_model_snapshot(model_usage):
+    """The CLI's cumulative modelUsage counters (also used in its cost-state records)."""
+    if not isinstance(model_usage, dict):
+        return None
+    snapshot = {}
+    for model, usage in model_usage.items():
+        if not isinstance(usage, dict):
+            return None
+        counts = {key: usage.get(wire) for wire, key in CLAUDE_MODEL_TOKEN_FIELDS.items()}
+        if any(type(value) is not int or value < 0 for value in counts.values()):
+            return None
+        snapshot[model] = counts
+    return snapshot
+
+
+def claude_resume_snapshot(path, session_id):
+    """A resumed CLI can restore the prior process's counters from its transcript."""
+    if path is None:
+        return None
+    snapshot = {}
+    try:
+        with path.open("rb") as stream:
+            for line in stream:
+                if b'"cost-state"' not in line:
+                    continue
+                event = json.loads(line)
+                if event.get("type") == "cost-state" and event.get("sessionId") == session_id:
+                    snapshot = claude_model_snapshot(event.get("modelUsage"))
+    except (OSError, ValueError, AttributeError):
+        return None
+    return snapshot
+
+
+def claude_model_delta(previous, current):
+    if previous is None or current is None or previous.keys() - current.keys():
+        return None
+    delta = dict.fromkeys(CLAUDE_MODEL_TOKEN_FIELDS.values(), 0)
+    for model, counts in current.items():
+        prior = previous.get(model, {})
+        for key, value in counts.items():
+            change = value - prior.get(key, 0)
+            if change < 0:
+                return None
+            delta[key] += change
+    return runs.normalize_usage(delta) if any(delta.values()) else None
+
+
+def usage_covers(total, known):
+    """Check every reported component before replacing a measured total."""
+    return known is None or all(
+        (getattr(total, key) or 0) >= (getattr(known, key) or 0)
+        for key in ("prompt_tokens", "uncached_input_tokens", "cache_read_tokens", "cache_write_tokens",
+                    "output_tokens", "total_tokens")
+    )

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import sqlite3
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from test_data_support import TestDataDirectory
 
@@ -19,8 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import httpx
 
-from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage
-from core import compaction_limits, provider_usage, runs, session_usage, token_usage, usage_upgrade
+from claude_agent_sdk import AssistantMessage, ResultMessage, StreamEvent, SystemMessage
+from core import codex_compaction, compaction_limits, provider_usage, runs, session_usage, token_usage, usage_upgrade
 from core import context_results, session_manager_store, tool_registry
 from core.session_manager import session_manager
 from core.turn_taint import TurnTaint
@@ -31,6 +31,7 @@ from core.codex_compaction import compact_thread
 from services import chat_service
 
 THREAD = "8f41417f-4cc8-4242-896b-ba8ed8340f48"
+CLAUDE_MODEL = "claude-sonnet-5-5"
 
 
 def usage(inp, out, read, write=0):
@@ -38,7 +39,89 @@ def usage(inp, out, read, write=0):
             "cache_write_input_tokens": write, "total_tokens": inp + out}
 
 
+def claude_tokens(fresh, read, write, output):
+    return {"input_tokens": fresh, "cache_read_input_tokens": read,
+            "cache_creation_input_tokens": write, "output_tokens": output}
+
+
+def claude_model_usage(*requests):
+    return {CLAUDE_MODEL: {wire: sum(raw[key] for raw in requests)
+                           for wire, key in provider_usage.CLAUDE_MODEL_TOKEN_FIELDS.items()}}
+
+
 class ProviderUsageTests(unittest.IsolatedAsyncioTestCase):
+    def test_claude_recorded_cost_state_counts_hidden_calls_and_seeds_a_resume(self):
+        # Standalone A1: the retained transcript's last cost-state and the sum of its assistant entries.
+        model_usage = {CLAUDE_MODEL: {"inputTokens": 185_382, "cacheReadInputTokens": 3_066_804,
+                                     "cacheCreationInputTokens": 1_557_931, "outputTokens": 88_974}}
+        visible = claude_model_usage(claude_tokens(90, 1_637_530, 1_286_009, 16_288))
+        trace = Path(data.name) / "claude-cost-state.jsonl"
+        trace.write_text(json.dumps({"type": "cost-state", "sessionId": THREAD, "modelUsage": model_usage}) + "\n",
+                         encoding="utf-8")
+        snapshot = provider_usage.claude_resume_snapshot(trace, THREAD)
+        hidden = provider_usage.claude_model_delta(provider_usage.claude_model_snapshot(visible), snapshot)
+        self.assertEqual((hidden.prompt_tokens, hidden.uncached_input_tokens, hidden.cache_read_tokens,
+                          hidden.cache_write_tokens, hidden.output_tokens),
+                         (1_886_488, 185_292, 1_429_274, 271_922, 72_686))
+        resumed = claude_model_usage(claude_tokens(185_384, 3_128_804, 1_557_931, 89_074))
+        result = ResultMessage("success", 1, 1, False, 1, THREAD, model_usage=resumed)
+        brain = Brain(vault_dir=data.name, resume_session_id=THREAD)
+        self.assertIsNone(brain._result_model_usage(result), "an unverified resume must not recount history")
+        brain._model_usage_snapshot = snapshot
+        self.assertEqual(brain._result_model_usage(result).prompt_tokens, 62_002)
+        self.assertIsNone(brain._result_model_usage(result), "an unchanged snapshot carries no new spend")
+
+    async def test_claude_compacting_turn_reconciles_usage_and_measures_each_boundary(self):
+        # Kairos C's first boundary: 22,523 message tokens and a real request at 60,321.
+        # The synthetic SDK envelopes model the observed A1 compaction costs.
+        before = claude_tokens(3, 65_000, 1_652, 271)
+        first = claude_tokens(2, 20_000, 40_319, 370)
+        second = claude_tokens(2, 63_502, 2, 401)
+        hidden = claude_tokens(7_000, 53_000, 10_000, 2_700)
+        sid = session_manager.create_session("claude compacting turn")["id"]
+        brain = Brain(vault_dir=data.name, session_id=sid)
+        endpoint = {"id": "claude-test", "kind": "claude_cli", "model": CLAUDE_MODEL}
+
+        async def previous():
+            yield AssistantMessage([], CLAUDE_MODEL, message_id="before", usage=before)
+            yield ResultMessage("success", 1, 1, False, 1, THREAD, usage=before, model_usage=claude_model_usage(before))
+
+        async def compacting(reported):
+            yield SystemMessage("compact_boundary", {"compact_metadata": {
+                "trigger": "auto", "pre_tokens": 66_988, "post_tokens": 22_523}})
+            yield StreamEvent("first", THREAD, {"type": "message_start", "message": {
+                "id": "first", "model": CLAUDE_MODEL, "usage": first}})
+            for _ in range(2):
+                yield AssistantMessage([], CLAUDE_MODEL, message_id="first", usage=first)
+            yield SystemMessage("compact_boundary", {"compact_metadata": {
+                "trigger": "auto", "pre_tokens": 67_825, "post_tokens": 23_724}})
+            yield AssistantMessage([], CLAUDE_MODEL, message_id="second", usage=second)
+            yield ResultMessage("success", 1, 1, False, 2, THREAD, usage=reported,
+                                model_usage=claude_model_usage(before, first, second, hidden, hidden))
+
+        for reported_calls in ((first, second), (first, second, hidden, hidden)):
+            _ = [event async for event in brain._message_events(previous())]
+            reported = {key: sum(raw[key] for raw in reported_calls) for key in first}
+            events = [event async for event in brain._message_events(compacting(reported))]
+            billed = events[-2].data["usage"]
+            self.assertEqual((billed.prompt_tokens, billed.cache_read_tokens, billed.cache_write_tokens, billed.output_tokens),
+                             (263_827, 189_502, 60_321, 6_171))
+            self.assertEqual(billed.requests, 4)
+            self.assertTrue(events[-1].data["usage_complete"])
+            self.assertEqual(token_usage.extract_context_tokens(brain.last_usage), 63_506)
+            tally = runs.Tally()
+            for event in events:
+                tally.add(event)
+            runs.record(runs.RunContext("chat", session_id=sid, model_kind="claude_cli", model=CLAUDE_MODEL),
+                        tally, "finished")
+            chat_service._record_turn_telemetry(sid, endpoint, brain, billed)
+        rows = session_manager_store.session_runs(sid)
+        records = session_usage.compaction_records(rows)
+        self.assertCountEqual([(record["tokens_before"], record["tokens_after"]) for record in records],
+                              [(66_988, 60_321), (67_825, 63_506)] * 2)
+        self.assertEqual(session_usage.totals(rows)["input_tokens"], 2 * 263_827,
+                         "the boundary records do not repeat tokens billed in the turn")
+
     async def test_claude_multi_call_counts_duplicate_blocks_once(self):
         # Report B: 290,210 input across six calls, with a 54,332-token final request.
         request_usage = [
@@ -256,9 +339,20 @@ class ProviderUsageTests(unittest.IsolatedAsyncioTestCase):
                              meta if model == meta["id"] and kind == "codex_cli" else
                              {"context_window": 1_000_000} if model == "sonnet" and kind == "claude_cli" else None):
             self.assertEqual(compaction_limits.claude_window("sonnet"), 400_000)
+            self.assertEqual(compaction_limits.claude_idle_threshold(400_000), 340_000)
             self.assertEqual(compaction_limits.codex_threshold("gpt-test", 475_000), 400_000)
+            self.assertEqual(compaction_limits.codex_idle_threshold("gpt-test", 475_000), 340_000)
             self.assertEqual(compaction_limits.external_threshold("gpt-test", 500_000), 400_000)
             self.assertEqual(compaction_limits.external_threshold("local", 16_384), 13_926)
+        with patch.object(compaction_limits.settings, "get_setting", return_value=100_000):
+            self.assertEqual(compaction_limits.claude_window("sonnet"), 150_000)
+            self.assertEqual(compaction_limits.claude_idle_threshold(150_000), 110_000)
+            self.assertEqual(compaction_limits.codex_args(), ["-c", "model_auto_compact_token_limit=100000"])
+            self.assertEqual(compaction_limits.external_threshold("gpt-test", 500_000), 100_000)
+            self.assertEqual(compaction_limits.external_threshold("local", 16_384), 13_926)
+        with patch.object(compaction_limits, "override", return_value=180_000):
+            self.assertEqual(compaction_limits.claude_window("sonnet"), 180_000)
+            self.assertEqual(compaction_limits.claude_idle_threshold(180_000), 140_000)
 
     async def test_ahead_result_is_applied_only_to_its_original_branch(self):
         fold = {"prior_through": 0, "compactions": [], "through_index": 2, "key": "original"}
@@ -309,6 +403,8 @@ class ProviderUsageTests(unittest.IsolatedAsyncioTestCase):
 
 
     async def test_claude_idle_compaction_uses_claude_codes_own_compact(self):
+        hidden = claude_tokens(7_000, 53_000, 10_000, 2_700)
+
         class Client:
             def __init__(self):
                 self.prompts = []
@@ -317,32 +413,76 @@ class ProviderUsageTests(unittest.IsolatedAsyncioTestCase):
                 self.prompts.append(text)
 
             async def receive_response(self):
-                yield SystemMessage("compact_boundary", {"compact_metadata": {"trigger": "manual", "pre_tokens": 352_000}})
+                yield SystemMessage("compact_boundary", {"compact_metadata": {
+                    "trigger": "manual", "pre_tokens": 110_000, "post_tokens": 22_523}})
                 yield ResultMessage("success", 1, 1, False, 1, "cli-1",
-                                    usage={"input_tokens": 9, "cache_read_input_tokens": 351_000, "output_tokens": 4_000})
+                                    usage=claude_tokens(0, 0, 0, 0), model_usage=claude_model_usage(hidden))
 
         sid = session_manager.create_session("idle claude")["id"]
         brain = Brain(vault_dir=data.name, session_id=sid)
         brain._client = Client()
-        state = {"used_tokens": 352_000, "capacity_tokens": 400_000, "percent": 88.0, "measurement": "request",
+        state = {"used_tokens": 109_999, "capacity_tokens": 150_000, "measurement": "request",
                  "model": "claude-opus-5-5"}
         session_manager.set_context_state(sid, state)
         chat_service._brains[sid] = brain
         self.addCleanup(chat_service._brains.pop, sid, None)
-        with patch.object(compaction_limits, "override", return_value=None):
+        with patch.object(compaction_limits, "override", return_value=100_000):
+            chat_service.prepare_native_compaction(sid)
+            self.assertNotIn(sid, chat_service._native_jobs)
+            session_manager.set_context_state(sid, {**state, "used_tokens": 110_000})
             chat_service.prepare_native_compaction(sid)
             await chat_service._native_jobs[sid]
         self.assertEqual(brain._client.prompts, ["/compact"])
         self.assertIsNone(session_manager.get_session(sid).get("context_state"), "re-measured on the next reply")
-        record = json.loads(next(r["compaction"] for r in session_manager_store.session_runs(sid)
-                                 if r.get("compaction")))
-        self.assertEqual((record["by"], record["tokens_before"], record["written_ahead"]), ("Claude Code", 352_000, True))
-        self.assertEqual(brain.pending_compaction[1]["tokens_before"], 352_000)
-        # Below Kairos's idle line (85% of Claude Code's 400K window) nothing is started.
-        session_manager.set_context_state(sid, {**state, "used_tokens": 300_000})
-        with patch.object(compaction_limits, "override", return_value=None):
+        row = next(r for r in session_manager_store.session_runs(sid) if r.get("compaction"))
+        record = json.loads(row["compaction"])
+        self.assertEqual((record["by"], record["tokens_before"], record["written_ahead"]), ("Claude Code", 110_000, True))
+        self.assertIsNone(record["tokens_after"])
+        self.assertEqual((row["input_tokens"], row["output_tokens"]), (70_000, 2_700))
+
+        async def reply():
+            yield AssistantMessage([], CLAUDE_MODEL, message_id="first", usage=claude_tokens(1, 60_000, 320, 100))
+            yield AssistantMessage([], CLAUDE_MODEL, message_id="last", usage=claude_tokens(1, 65_000, 0, 100))
+            yield ResultMessage("success", 1, 1, False, 2, "cli-1")
+
+        _ = [event async for event in brain._message_events(reply())]
+        chat_service._record_turn_telemetry(sid, {"id": "claude-test", "kind": "claude_cli"}, brain, brain.last_turn_usage)
+        record = json.loads(session_manager_store.get_run(row["id"])["compaction"])
+        self.assertEqual(record["tokens_after"], 60_321)
+        self.assertEqual(session_manager.get_session(sid)["context_state"]["used_tokens"], 65_001)
+
+    async def test_codex_idle_compacts_below_provider_limit_and_footer_uses_that_limit(self):
+        from routes.session_routes import get_session_context, get_session_usage
+
+        sid = session_manager.create_session("idle codex")["id"]
+        session_manager.set_model_endpoint(sid, "codex-test")
+        session_manager.set_codex_thread_id(sid, THREAD)
+        brain = CodexBrain(vault_dir=data.name)
+        brain.thread_id = THREAD
+        chat_service._brains[sid] = brain
+        self.addCleanup(chat_service._brains.pop, sid, None)
+        state = {"used_tokens": 84_999, "capacity_tokens": 475_000, "percent": 17.9, "measurement": "request",
+                 "model": "gpt-6.1-sol", "capacity_source": "provider_thread"}
+        session_manager.set_context_state(sid, state)
+        with patch.object(compaction_limits, "override", return_value=100_000), \
+                patch.object(codex_compaction, "compact", new=AsyncMock(return_value=(25_400, None))) as compact, \
+                patch("routes.session_routes.model_endpoints.get_endpoint", return_value={"id": "codex-test", "kind": "codex_cli"}), \
+                patch("services.chat_live.require_session", side_effect=lambda session_id, _user: session_manager.get_session(session_id)):
             chat_service.prepare_native_compaction(sid)
-        self.assertNotIn(sid, chat_service._native_jobs)
+            self.assertNotIn(sid, chat_service._native_jobs)
+            session_manager.set_context_state(sid, {**state, "used_tokens": 85_000})
+            reading = await get_session_context(sid, "local")
+            self.assertEqual((reading["capacity_tokens"], reading["percent"]), (100_000, 85.0))
+            details = await get_session_usage(sid, "local")
+            self.assertEqual(details["context"], {key: value for key, value in reading.items() if key != "available"})
+            self.assertEqual(details["model"]["context_window"], 100_000)
+            chat_service.prepare_native_compaction(sid)
+            await chat_service._native_jobs[sid]
+            compact.assert_awaited_once_with(brain)
+            reading = await get_session_context(sid, "local")
+        self.assertEqual((reading["used_tokens"], reading["capacity_tokens"], reading["percent"]),
+                         (25_400, 100_000, 25.4))
+        self.assertEqual(session_manager.get_session(sid)["context_state"]["capacity_tokens"], 475_000)
 
     async def test_a_new_message_never_waits_for_an_idle_compaction(self):
         sid = session_manager.create_session("busy codex")["id"]

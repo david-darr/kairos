@@ -1048,6 +1048,8 @@ async function renderAddedModelsPanel(body, status, page) {
 
   const kinds = [["claude_cli", "Claude Code CLI"], ["codex_cli", "Codex CLI"], ["antigravity_cli", "Antigravity"], ["local", "Local"], ["api", "API"]];
   const settings = await api("/api/settings").catch(() => ({}));
+  const claudeMinWindow = 150000;
+  const claudeMinNote = "Claude Code uses a minimum window of 150K tokens to avoid repeated compaction.";
   const compactTokens = el("input", { type: "number", min: "100000", max: "1000000", step: "1",
     value: settings.auto_compact_tokens ?? "", placeholder: "Automatic", "aria-label": "Compaction token limit" });
   const saveCompactTokens = el("button", { type: "button", class: "btn btn-secondary", text: "Save", onclick: async () => {
@@ -1057,7 +1059,8 @@ async function renderAddedModelsPanel(body, status, page) {
       const saved = await api("/api/settings/auto-compact", { method: "POST",
         body: JSON.stringify({ tokens: compactTokens.value === "" ? null : compactTokens.valueAsNumber }) });
       compactTokens.value = saved.auto_compact_tokens ?? "";
-      toast("Compaction limit saved", "success");
+      const belowClaudeMinimum = compactTokens.value !== "" && compactTokens.valueAsNumber < claudeMinWindow;
+      toast(belowClaudeMinimum ? `Compaction limit saved. ${claudeMinNote}` : "Compaction limit saved", "success");
     } catch (e) {
       toast(errorText(e), "error");
     } finally {
@@ -1068,14 +1071,15 @@ async function renderAddedModelsPanel(body, status, page) {
     title: "Compact every chat automatically",
     description: "Claude Code, Codex, API and local chats are shortened in the background while idle, so a message rarely waits. "
       + "Defaults: Claude Code works in a 400K window and compacts itself near 367K; Kairos compacts an idle one from 340K. "
-      + "Codex compacts at 90% of the model's window (450K on GPT-6.1 Sol), idle or not. "
+      + "Codex compacts at 90% of the model's window by default (450K on GPT-6.1 Sol). Kairos compacts an idle Codex chat at 85% of its limit. "
       + "API and local chats use the same numbers when their window fits them, otherwise 85% of the window. "
       + "The whole conversation stays visible. Off stops Kairos's own compaction; Claude Code and Codex still compact when full.",
     control: toggle({ checked: settings.auto_compact !== false, label: "Compact every chat automatically",
       onChange: (on) => api("/api/settings/auto-compact", { method: "POST", body: JSON.stringify({ enabled: on }) }) }),
   }), row({
     title: "Compaction token limit",
-    description: "Leave blank for the model default. Claude Code treats the value as a window and reserves room for its reply. Smaller model windows can trigger sooner.",
+    description: "Leave blank for the model default. Claude Code treats the value as a window and reserves room for its reply. "
+      + claudeMinNote + " Lower limits can still apply to Codex, API and local chats.",
     control: el("div", { class: "set-row-actions" }, [compactTokens, saveCompactTokens]),
   })]);
   // Helpers (roadmap phase 5, 2026-10-06; core/helpers.py): the model the
