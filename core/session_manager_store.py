@@ -91,7 +91,8 @@ of its document (services/chat_family.py). Older chats keep null: none of them h
 
 Token usage (schema v12, 2026-12-02)
 ------------------------------------
-`runs` keeps `usage_status` (backfilled or unverified) and `fresh_input_tokens`; `verified_usage_history` holds
+`runs` keeps `usage_status` (backfilled or unverified), `fresh_input_tokens` and `legacy_usage` (the numbers as
+first recorded, kept when the check replaced or withheld them); `verified_usage_history` holds
 Codex usage confirmed from its own traces (core/usage_upgrade.py, once, by a meta marker).
 
 Upgrades
@@ -304,7 +305,8 @@ CREATE TABLE IF NOT EXISTS runs (
     priced_as_of       TEXT,
     compaction         TEXT,
     usage_status       TEXT,
-    fresh_input_tokens INTEGER
+    fresh_input_tokens INTEGER,
+    legacy_usage       TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_runs_session ON runs (session_id, started_at);
@@ -420,23 +422,53 @@ def _connect() -> sqlite3.Connection:
 USAGE_UPGRADE_MARKER = "usage_upgrade_v12"
 
 
+USAGE_COLUMNS = (("usage_status", "TEXT"), ("fresh_input_tokens", "INTEGER"), ("legacy_usage", "TEXT"))
+
+
 def _ensure_usage_columns(conn: sqlite3.Connection) -> None:
-    """Token usage's columns (schema v12) by what the runs table has, and its one-time check of older CLI runs
-    (core/usage_upgrade.py) by a meta marker, not the version number: a database another branch stamped 12 or later
-    still gets both, and a database that already had them is not checked twice."""
+    """Token usage's columns (schema v12) by what the runs table has, and the marker for its one-time check of older
+    CLI runs, not the version number: a database another branch stamped 12 or later still gets both. The marker is
+    set here, in the same step, to "1" when there is nothing to check (a new install, a new account) and "pending"
+    otherwise. The check itself (core/usage_upgrade.py, reading trace files) runs after startup from the
+    background migration, never inside _connect() and never holding the store lock while it reads files."""
     columns = {r["name"] for r in conn.execute("PRAGMA table_info(runs)").fetchall()}
-    done = conn.execute("SELECT 1 FROM meta WHERE key = ?", (USAGE_UPGRADE_MARKER,)).fetchone()
-    if done and {"usage_status", "fresh_input_tokens"} <= columns:
+    marker = conn.execute("SELECT value FROM meta WHERE key = ?", (USAGE_UPGRADE_MARKER,)).fetchone()
+    missing = [(name, kind) for name, kind in USAGE_COLUMNS if name not in columns]
+    if marker and not missing:
         return
-    from core.usage_upgrade import upgrade
     with _atomic(conn):
-        if "usage_status" not in columns:
-            conn.execute("ALTER TABLE runs ADD COLUMN usage_status TEXT")
-        if "fresh_input_tokens" not in columns:
-            conn.execute("ALTER TABLE runs ADD COLUMN fresh_input_tokens INTEGER")
-        if not done and conn.execute("SELECT 1 FROM runs LIMIT 1").fetchone():  # a new database has nothing to check
-            upgrade(conn)
-            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, '1')", (USAGE_UPGRADE_MARKER,))
+        for name, kind in missing:
+            conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {kind}")
+        if not marker:
+            pending = conn.execute("SELECT 1 FROM runs LIMIT 1").fetchone() is not None
+            conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (USAGE_UPGRADE_MARKER, "pending" if pending else "1"))
+
+
+def usage_upgrade_pending() -> bool:
+    with _LOCK:
+        row = _connect().execute("SELECT value FROM meta WHERE key = ?", (USAGE_UPGRADE_MARKER,)).fetchone()
+        return bool(row) and row["value"] == "pending"
+
+
+def usage_upgrade_snapshot() -> dict:
+    from core import usage_upgrade
+    with _LOCK:
+        return usage_upgrade.snapshot(_connect())
+
+
+def apply_usage_upgrade(plan: dict) -> bool:
+    """Writes a plan made outside the lock, once: only if the check is still pending, and only to rows and readings
+    that have not changed since the snapshot. Sets the marker in the same transaction."""
+    from core import usage_upgrade
+    with _LOCK:
+        conn = _connect()
+        row = conn.execute("SELECT value FROM meta WHERE key = ?", (USAGE_UPGRADE_MARKER,)).fetchone()
+        if not row or row["value"] != "pending":
+            return False
+        with _atomic(conn):
+            usage_upgrade.apply(conn, plan)
+            conn.execute("UPDATE meta SET value = '1' WHERE key = ?", (USAGE_UPGRADE_MARKER,))
+        return True
 
 
 def _ensure_family_columns(conn: sqlite3.Connection) -> None:
@@ -753,6 +785,16 @@ def _run_tool_index_migration(stop: threading.Event) -> None:
         except Exception:
             # Not fatal: the marker stays unset, so the next start tries again.
             logger.exception("session store: background tool-text re-index failed")
+        try:
+            from core import usage_upgrade
+            if account_id is None:
+                usage_upgrade.run_pending(stop)
+            else:
+                with accounts.as_account(account_id):
+                    usage_upgrade.run_pending(stop)
+        except Exception:
+            # Not fatal: the marker stays "pending", so the next start tries again.
+            logger.exception("session store: background check of older CLI usage failed")
 
 
 def start_background_migration() -> Optional[threading.Thread]:

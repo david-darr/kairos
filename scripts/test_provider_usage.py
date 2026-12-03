@@ -398,5 +398,62 @@ class ProviderUsageTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse([r for r in session_manager_store.session_runs(sid) if r.get("compaction")],
                          "a stopped compaction records nothing")
 
+    def test_a_new_database_never_runs_the_check_over_its_own_codex_runs(self):
+        """Review M1: the marker is set when a database starts empty, so a later reconnect never treats the account's
+        own correctly measured runs as older history."""
+        path = Path(data.name) / "fresh-account.db"
+        self.addCleanup(setattr, session_manager_store, "DB_FILE", session_manager_store.DB_FILE)
+        session_manager_store.close()
+        session_manager_store.DB_FILE = str(path)
+        self.addCleanup(session_manager_store.close)
+        self.assertFalse(session_manager_store.usage_upgrade_pending())
+        conn = session_manager_store.connection()
+        self.assertEqual(conn.execute("SELECT value FROM meta WHERE key = ?",
+                                      (session_manager_store.USAGE_UPGRADE_MARKER,)).fetchone()[0], "1")
+        conn.execute("INSERT INTO runs (id, surface, endpoint_id, model, started_at, ended_at, outcome, cost_source, "
+                     "input_tokens, output_tokens, total_tokens) VALUES ('r1', 'chat', 'codex', 'gpt-6.1-sol', 1, 2, "
+                     "'finished', 'subscription', 273996, 210, 274206)")
+        conn.commit()
+        session_manager_store.close()
+        with patch.object(usage_upgrade.model_endpoints, "list_endpoints", return_value=[{"id": "codex", "kind": "codex_cli"}]):
+            self.assertFalse(usage_upgrade.run_pending())
+        row = session_manager_store.connection().execute("SELECT total_tokens, usage_status FROM runs").fetchone()
+        self.assertEqual((row[0], row[1]), (274_206, None))
+
+    def test_older_history_is_checked_after_startup_and_never_erased(self):
+        """Review S1: a database with older runs is marked pending and checked by the background step, which reads
+        each connection's own sign-in home and keeps the recorded numbers when it withholds them."""
+        path = Path(data.name) / "older-account.db"
+        seed = sqlite3.connect(path)
+        seed.executescript(session_manager_store._SCHEMA)
+        seed.execute("INSERT INTO meta (key, value) VALUES ('schema_version', '12')")
+        seed.execute("INSERT INTO runs (id, surface, endpoint_id, model, started_at, ended_at, outcome, cost_source, "
+                     "input_tokens, output_tokens, total_tokens) VALUES ('old', 'chat', 'work-codex', 'gpt-6.1-sol', 1, 2, "
+                     "'finished', 'subscription', 15528052, 210, 15528262)")
+        seed.commit()
+        seed.close()
+        self.addCleanup(setattr, session_manager_store, "DB_FILE", session_manager_store.DB_FILE)
+        session_manager_store.close()
+        session_manager_store.DB_FILE = str(path)
+        self.addCleanup(session_manager_store.close)
+        self.assertTrue(session_manager_store.usage_upgrade_pending(), "the check waits for the background step")
+        self.assertEqual(session_manager_store.connection().execute("SELECT total_tokens FROM runs").fetchone()[0],
+                         15_528_262, "nothing changes at connect time")
+        endpoint = {"id": "work-codex", "kind": "codex_cli", "cli_sign_in": "work"}
+        homes = []
+        with patch.object(usage_upgrade.model_endpoints, "list_endpoints", return_value=[endpoint]),                 patch.object(usage_upgrade.cli_env, "account_for_endpoint", return_value="work-home") as who,                 patch.object(usage_upgrade.cli_env, "codex_dir", side_effect=lambda w: homes.append(w) or data.name):
+            snap = session_manager_store.usage_upgrade_snapshot()
+            snap["sessions"] = {"s": {"model_endpoint_id": "work-codex", "codex_thread_id": THREAD}}
+            snap["runs"][0]["session_id"] = "s"
+            self.assertTrue(session_manager_store.apply_usage_upgrade(usage_upgrade.plan(snap)))
+        who.assert_called_with(endpoint)
+        self.assertEqual(homes, ["work-home"], "the trace is looked for in the connection's own sign-in")
+        row = dict(session_manager_store.connection().execute("SELECT * FROM runs").fetchone())
+        self.assertEqual((row["usage_status"], row["total_tokens"]), ("unverified", None))
+        self.assertEqual(json.loads(row["legacy_usage"])["total_tokens"], 15_528_262, "kept, not erased")
+        self.assertFalse(session_manager_store.usage_upgrade_pending())
+        self.assertFalse(session_manager_store.apply_usage_upgrade({"withheld": set(), "backfills": [], "history": {},
+                                                                     "readings": {}}), "applied once")
+
 if __name__ == "__main__":
     unittest.main()

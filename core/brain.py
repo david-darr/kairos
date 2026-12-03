@@ -492,8 +492,10 @@ class Brain:
             # Bots, and every run nobody watches (a scheduled task, a built-in brief), load only the servers Kairos
             # hands them: no claude.ai connector such as Gmail, whose send and forward would go round Kairos's own
             # approvals (Chris item 41). A task whose owner named connectors runs unfenced, and the tool hook
-            # (_unattended_refusal) admits only those, never their send or forward.
-            strict_mcp_config=(self.read_only or bool(self.agent_id) or self.integration_ids is not None
+            # (_unattended_refusal) admits only those, never their send or forward. A chat the person is in keeps
+            # their claude.ai connectors even after they tick Kairos connectors in + > Connectors (review S2): that
+            # list chooses Kairos's servers, it never silently drops the person's own.
+            strict_mcp_config=(self.read_only or bool(self.agent_id)
                                or (self._unattended() and not self.allowed_connectors)),
             allowed_tools=allowed_tools,
             model=self.model,
