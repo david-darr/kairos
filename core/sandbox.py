@@ -51,6 +51,9 @@ MAX_INPUT_BYTES = 200 * 1024 * 1024
 MAX_CHANGE_BYTES = 5 * 1024 * 1024  # a change set larger than this is shown, never kept for applying
 SKIPPED_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "data"}
 LABEL = "jarvis-sandbox"
+# Each container also carries its process's own run label, so a check counts only
+# the containers this process started: Docker is shared with parallel runs (2026-12-03).
+RUN_LABEL = f"{LABEL}.run={uuid.uuid4().hex[:12]}"
 
 
 class SandboxUnavailable(RuntimeError):
@@ -262,7 +265,7 @@ async def run(command: str, *, files: Optional[dict[str, str]] = None, source_di
         originals = {p: (workspace / p).read_bytes() for p in before
                      if (workspace / p).stat().st_size <= 512 * 1024}
 
-        args = ["run", "--rm", "--name", name, "--label", LABEL, "--hostname", "sandbox",
+        args = ["run", "--rm", "--name", name, "--label", LABEL, "--label", RUN_LABEL, "--hostname", "sandbox",
                 *hardening_args(memory, cpus, pids, network),
                 "-e", "HOME=/tmp", "-e", "PYTHONDONTWRITEBYTECODE=1", "-v", f"{workspace}:/work", "-w", "/work", image,
                 "timeout", "-s", "KILL", f"{timeout}s", "sh", "-c", command]
