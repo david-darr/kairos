@@ -9,6 +9,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -792,7 +793,8 @@ class AppWiringTests(unittest.IsolatedAsyncioTestCase):
         tree = ast.parse(source.read_text(encoding="utf-8"))
         function = next(item for item in tree.body if isinstance(item, ast.AsyncFunctionDef) and item.name == "lifespan")
         swarm = Mock(startup=AsyncMock(), shutdown=AsyncMock())
-        scope = {"asynccontextmanager": asynccontextmanager, "FastAPI": FastAPI, "swarm_service": swarm,
+        scope = {"asyncio": asyncio, "threading": threading,
+                 "asynccontextmanager": asynccontextmanager, "FastAPI": FastAPI, "swarm_service": swarm,
                  "vault_sync": Mock(), "skills_service": Mock(), "migrate_builtin_schedules": Mock(),
                  "autoenable_builtins": Mock(), "task_scheduler": Mock(), "llamacpp_engine": Mock(),
                  "discord_channel": Mock(start=AsyncMock(), stop=AsyncMock()),
@@ -832,6 +834,9 @@ class AppWiringTests(unittest.IsolatedAsyncioTestCase):
                 isolated[name] = patches.enter_context(
                     patch.object(obj, method, new_callable=AsyncMock if asynchronous else Mock))
             patches.enter_context(patch.object(addons, "enabled", return_value=False))
+            # The source-checkpoint warmup reads the real checkout; a packaged install skips it.
+            from core import file_checkpoints
+            warmup = patches.enter_context(patch.object(file_checkpoints, "claim_source_warmup", return_value=False))
             for startup_failure in (False, True):
                 with self.subTest(startup_failure=startup_failure):
                     for collaborator in [*scope.values(), *isolated.values()]:
@@ -863,6 +868,7 @@ class AppWiringTests(unittest.IsolatedAsyncioTestCase):
                     scope["mobile_notifications"].shutdown.assert_awaited_once()
                     scope["chat_service"].shutdown.assert_awaited_once()
                     scope["llamacpp_engine"].stop.assert_called_once()
+                    warmup.assert_called()
 
 
 if __name__ == "__main__":
