@@ -518,6 +518,12 @@ GOOGLE_ALWAYS_ASK = frozenset({
     "google_drive_revoke", "google_sheets_clear", "google_sheets_batch_delete", "google_forms_publish",
     "google_forms_batch_delete", "google_calendar_delete", "google_calendar_invite"})
 EXPLICIT_REVIEW_TOOLS = EXPLICIT_REVIEW_TOOLS | GOOGLE_ALWAYS_ASK
+# The same for Microsoft 365 (core/microsoft_chat_tools.py, 2026-12-03): deleting files or events, sharing, links,
+# removing a share, and invitations (an event with attendees, or a change to one that has them).
+MICROSOFT_ALWAYS_ASK = frozenset({
+    "microsoft_files_delete", "microsoft_files_share", "microsoft_files_link", "microsoft_files_unshare",
+    "microsoft_calendar_delete", "microsoft_calendar_invite"})
+EXPLICIT_REVIEW_TOOLS = EXPLICIT_REVIEW_TOOLS | MICROSOFT_ALWAYS_ASK
 
 # Tools the person approves at every call, at every level (Full included), with what exactly is approved in the
 # title and description. dial_someone: a bot phoning someone else (build spec step 9, services/outbound_calls.py).
@@ -1002,6 +1008,10 @@ async def gate_bot_call(ctx, name: str, args: dict | None, provider: str | None 
         if google_chat_tools.always_ask_name(name, arguments):
             # Same as a tainted send: the handler's own card (a deletion, share, publish or invitation) is the one ask.
             return Decision("allow", "")
+    if name.startswith("microsoft_"):
+        from core import microsoft_chat_tools
+        if microsoft_chat_tools.always_ask_name(name, arguments):
+            return Decision("allow", "")   # as Google: the handler's own always-ask card is the one ask
     per_call = PER_CALL_REVIEW.get(name)
     title, description = per_call(arguments) if per_call else (f"Let this bot use {name}", "")
     if name in ("send_email", "draft_email"):

@@ -78,6 +78,47 @@ class GoogleAdapter:
             raise AdapterError(str(error), getattr(error, "status", 404)) from error
 
 
+class MicrosoftAdapter:
+    """Microsoft 365 (Outlook mail, calendar, OneDrive and SharePoint) accounts, core/microsoft_graph.py (2026-12-03)."""
+    id, label, multi_account = "microsoft", "Microsoft 365", True
+
+    def __init__(self, graph=None):
+        self._graph = graph
+
+    @property
+    def graph(self):
+        if self._graph is None:
+            from core import microsoft_graph
+            self._graph = microsoft_graph
+        return self._graph
+
+    def accounts(self, owner: str) -> list[dict]:
+        status = self.graph.status(owner)
+        return [{"id": a["id"], "label": a.get("email") or a["id"],
+                 "status": "error" if a.get("error") or a.get("needs_admin") else "connected",
+                 "error": a.get("error") or (a.get("needs_admin") or {}).get("message"), "default": bool(a.get("default"))}
+                for a in status.get("accounts", [])]
+
+    def configured(self) -> bool:
+        return bool(self.graph.configured())
+
+    def authorize(self, owner: str, redirect_base: str, alias: Optional[str] = None, account_id: Optional[str] = None) -> dict:
+        if not self.configured():
+            raise AdapterError("Add your Microsoft app's Application (client) ID in Settings > Connectors first.", 409)
+        base = redirect_base.replace("http://127.0.0.1:", "http://localhost:", 1)
+        try:
+            url = self.graph.start_sign_in(base + "/microsoft/oauth/callback", owner, None, account_id)
+        except self.graph.MicrosoftError as error:
+            raise AdapterError(str(error), getattr(error, "status", 400)) from error
+        return {"url": bounded_link(url), "expires_in": LINK_SECONDS}
+
+    def disconnect(self, owner: str, account_id: str) -> None:
+        try:
+            self.graph.disconnect(account_id, owner)
+        except self.graph.MicrosoftError as error:
+            raise AdapterError(str(error), getattr(error, "status", 404)) from error
+
+
 class EmailAdapter:
     id, label, multi_account = "email", "Email (IMAP and SMTP)", True
 
@@ -92,8 +133,17 @@ class EmailAdapter:
         return self._service
 
     def accounts(self, owner: str) -> list[dict]:
-        return [{"id": a["id"], "label": a.get("email") or a["id"], "status": "connected", "error": None, "default": False}
+        rows = [{"id": a["id"], "label": a.get("email") or a["id"], "status": "connected", "error": None, "default": False}
                 for a in self.service.list_accounts() if a.get("owner") in (None, owner)]
+        try:   # Outlook mailboxes connected in Library (Microsoft 365, 2026-12-03), so a bot can be given one by name
+            from core import microsoft_graph
+            for item in microsoft_graph._mine(microsoft_graph._load(), owner):
+                if any(microsoft_graph.allowed(item, c) for c in ("mail_read", "mail_write", "mail_send")):
+                    rows.append({"id": item["id"], "label": f"{item.get('email')} (Outlook)", "status": "connected",
+                                 "error": None, "default": False})
+        except Exception:  # noqa: BLE001 - no Microsoft setup is simply no Outlook mailboxes
+            pass
+        return rows
 
     def authorize(self, owner, redirect_base, alias=None, account_id=None):
         raise AdapterError("Mailboxes are added in the Email tab. Once added they appear here.", 409)

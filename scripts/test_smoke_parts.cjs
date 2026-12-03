@@ -27,7 +27,8 @@ const botsChecks = fs.readdirSync(scripts).filter(file => /^bots-.+-checks\.cjs$
 
 // Added to the full run after the split (2026-11-30): typed commands and typed approval answers, in part 3; and Makes
 // unit C's live drafts (makes-stream-checks.cjs), in part 2 beside the other Makes checks.
-const ADDED_AFTER_SPLIT = ['text-controls-checks.cjs', 'makes-stream-checks.cjs'];
+// Microsoft 365 accounts (2026-12-03), in part 1 beside the Google checks.
+const ADDED_AFTER_SPLIT = ['text-controls-checks.cjs', 'makes-stream-checks.cjs', 'microsoft-accounts-checks.cjs'];
 
 // The modules a stretch of ui-smoke.cjs loads: require('./x.cjs'), and the three loaded at the top under a name.
 function loads(text) {

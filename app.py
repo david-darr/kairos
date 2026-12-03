@@ -54,6 +54,7 @@ from routes import (
     integrations_routes,
     creative_routes, addon_routes,
     google_routes,
+    microsoft_routes,
     channels_routes,
     document_routes,
     vault_routes,
@@ -343,6 +344,7 @@ app.include_router(integrations_routes.router)
 app.include_router(creative_routes.router)
 app.include_router(addon_routes.router)
 app.include_router(google_routes.router)
+app.include_router(microsoft_routes.router)
 app.include_router(channels_routes.router)
 app.include_router(document_routes.router)
 app.include_router(vault_routes.router)

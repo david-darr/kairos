@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 from typing import Optional
 
-from core.email_read import ReadRefused, _parse_imap_ref, _pick, spend
+from core.email_read import ReadRefused, _parse_imap_ref, _pick, spend, via_of
 
 ACTIONS = ("mark_read", "mark_unread", "archive", "move_to_inbox", "label", "unlabel")
 _GMAIL_CHANGE = {"mark_read": ([], ["UNREAD"]), "mark_unread": (["UNREAD"], []),
@@ -47,9 +47,20 @@ async def draft(user: str, *, account: Optional[str] = None, to=None, cc=None, s
         safety_controls.check_recipients(to_list + cc_list, user=user, what="draft")
     except safety_controls.Blocked as problem:
         raise ReadRefused(str(problem))
-    via = "Google" if (reply_to or "").startswith("g.") else "Email tab" if (reply_to or "").startswith("i.") else None
-    box = _pick(user, account, via=via, kind="write")
+    box = _pick(user, account, via=via_of(reply_to), kind="write")
     spend("write")
+    if box["via"] == "Microsoft":
+        from core import microsoft_graph
+        if reply_to and not reply_to.startswith("m."):
+            raise ReadRefused("That message id is not one list_email gave for this inbox.")
+        try:
+            result = await microsoft_graph.mail_draft(box["id"], to=to_list, cc=cc_list, subject=subject, body=body,
+                                                      reply_to_id=reply_to[2:] if reply_to else None, draft_id=draft_id,
+                                                      attachments=attachments)
+        except microsoft_graph.MicrosoftError as problem:
+            raise ReadRefused(str(problem))
+        return {"account": box["email"], "draft_id": result.get("draft_id"), "saved_in": "Outlook Drafts",
+                **({"attached": [a["name"] for a in attachments]} if attachments else {})}
     if box["via"] == "Google":
         from core import google_workspace as google
         if reply_to and not reply_to.startswith("g."):
@@ -63,7 +74,7 @@ async def draft(user: str, *, account: Optional[str] = None, to=None, cc=None, s
         return {"account": box["email"], "draft_id": result.get("draft_id"), "saved_in": "Gmail Drafts",
                 **({"attached": [a["name"] for a in attachments]} if attachments else {})}
     if draft_id:
-        raise ReadRefused("Replacing a draft works on Gmail only. Save a new draft instead.")
+        raise ReadRefused("Replacing a draft works on Gmail and Outlook only. Save a new draft instead.")
     from services.email_service import email_service
     in_reply_to = None
     if reply_to:
@@ -91,9 +102,17 @@ async def organize(user: str, ref: str, action: str, *, account: Optional[str] =
         raise ReadRefused("id is a message id from list_email.")
     if action in ("label", "unlabel") and not (isinstance(label, str) and label.strip() and len(label) <= 200):
         raise ReadRefused("label names an existing label (Gmail) or folder (Email tab).")
-    box = _pick(user, account, via="Google" if ref.startswith("g.") else "Email tab" if ref.startswith("i.") else None,
-                kind="write")
+    box = _pick(user, account, via=via_of(ref), kind="write")
     spend("write")
+    if box["via"] == "Microsoft":
+        from core import microsoft_graph
+        if not ref.startswith("m."):
+            raise ReadRefused("That message id is not one list_email gave for this inbox.")
+        try:
+            await microsoft_graph.mail_modify(box["id"], ref[2:], action, label)
+        except microsoft_graph.MicrosoftError as problem:
+            raise ReadRefused(str(problem))
+        return {"account": box["email"], "done": action}
     if box["via"] == "Google":
         from core import google_workspace as google
         if not ref.startswith("g."):

@@ -1,7 +1,7 @@
 """One way for models to send email from any connected account.
 
-Google accounts connected in Library send through the Gmail API; Email tab
-accounts send over SMTP. The caller names the sending address, so a person
+Google accounts connected in Library send through the Gmail API, Microsoft
+(Outlook) accounts through Microsoft Graph; Email tab accounts send over SMTP. The caller names the sending address, so a person
 with several accounts decides which one each message comes from.
 """
 from __future__ import annotations
@@ -34,6 +34,17 @@ def accounts(user: str) -> list[dict]:
                      "can_send": account["can_send_email"],
                      "note": "" if account["can_send_email"] else
                      "sending is turned off for it in Library" if granted else "reconnect it in Library to allow sending"})
+    try:   # Microsoft (Outlook) accounts connected in Library (2026-12-03), each with its own Send switch
+        from core import microsoft_graph
+        for item in microsoft_graph._mine(microsoft_graph._load(), user):
+            if not item.get("email"):
+                continue
+            on, granted = microsoft_graph.allowed(item, "mail_send"), microsoft_graph.has(item, "mail_send")
+            rows.append({"email": item["email"], "via": "Microsoft", "id": item["id"], "can_send": on,
+                         "note": "" if on else "sending is turned off for it in Library" if granted
+                         else "turn on Send for it in Library > Microsoft 365"})
+    except Exception:   # noqa: BLE001 - no Microsoft setup is simply no Outlook senders
+        pass
     seen = {r["email"].lower() for r in rows if r["can_send"]}
     for account in email_service.list_accounts():
         if mine(account.get("owner")) and account["email"].lower() not in seen:
@@ -99,6 +110,14 @@ async def send(message: dict, user: str) -> dict:
                          if message["via"] == "Google" else "That sending account is no longer available")
     if not current["can_send"]:
         raise ValueError(f"Sending is turned off for {message['from']}")
+    if message["via"] == "Microsoft":
+        from core import microsoft_graph
+        try:
+            return await microsoft_graph.mail_send(message["account_id"], message["to"], message["subject"],
+                                                   message["body"], cc=message["cc"], in_reply_to=message["in_reply_to"],
+                                                   attachments=message.get("attachments"))
+        except microsoft_graph.MicrosoftError as problem:
+            raise ValueError(str(problem))
     if message["via"] == "Google":
         return await google.send_gmail(message["account_id"], message["to"], message["subject"], message["body"],
                                        cc=message["cc"], in_reply_to=message["in_reply_to"], user=user,

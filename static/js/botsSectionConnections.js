@@ -22,6 +22,7 @@ import { loadTools, toolsPanel, toolsState } from './connectorTools.js';
 import { customCard, emptyCustom } from './connectorsCustom.js';
 import { createMessaging } from './connectorsMessaging.js';
 import { createClaudeConnectors } from './connectorsClaude.js';
+import { createMicrosoftCard } from './microsoftAccounts.js';
 import {
   STATE_LABEL, accountLabel, aliasNeeded, appAction, appSections, diagnostic, draftFromPaste, draftFromServer, draftToBody, emptyDraft,
   FILTERS, filterApps, importKey, importSummary, limitedLabel, messageOf, probeAction, probeText, probeTone, selectable, serverBadges,
@@ -70,6 +71,8 @@ export function mount(host, ctx = {}) {
   const openTools = new Set(), toolStates = new Map();   // connectors whose tools are open, and what each has loaded
   const messaging = ctx.messaging ? createMessaging(ctx.page) : null;
   const claudeOwn = createClaudeConnectors(() => draw(true));   // connectors through Claude's own sign-in (connectorsClaude.js)
+  // Microsoft 365's app registration and accounts (microsoftAccounts.js), only on the Settings page, not inside a bot.
+  const microsoft = ctx.messaging ? createMicrosoftCard() : null;
   let imported = { scan: null, scanning: false, error: '', picks: new Set(), confirmed: new Set(), outcome: null };
   let waiting = null, pollTimer = 0;
   let appsError = '';           // set when the apps could not be read but the chat and calendar half still shows
@@ -212,7 +215,7 @@ export function mount(host, ctx = {}) {
     return undefined;
   }
   async function disconnect(app, account) {
-    if (!await confirmDialog({ title: `Disconnect ${accountLabel(account)}?`, message: app.id === 'google' ? 'Bots lose access to this account. You can connect it again later.' : 'You will need to sign in again to use it.', confirmLabel: 'Disconnect' })) return;
+    if (!await confirmDialog({ title: `Disconnect ${accountLabel(account)}?`, message: ['google', 'microsoft'].includes(app.id) ? 'Bots lose access to this account. You can connect it again later.' : 'You will need to sign in again to use it.', confirmLabel: 'Disconnect' })) return;
     await run('disconnect', async () => {
       await api(`/api/bots/connections/${encodeURIComponent(app.id)}/accounts/${encodeURIComponent(account.id)}`, { method: 'DELETE', toast: false });
       await load(true);
@@ -337,14 +340,14 @@ export function mount(host, ctx = {}) {
         chip(account.status === 'connected' ? 'Connected' : account.status === 'needs_reconnect' ? 'Reconnect' : account.status === 'error' ? 'Problem' : 'Waiting', account.status === 'connected' ? 'good' : 'warn'),
         app.multi_account || app.accounts.length > 1 ? alias : null,
         app.multi_account || app.accounts.length > 1 ? Button({ label: 'Save alias', disabled: !!busy, onClick: () => alias.value.trim() ? saveAlias(app, account, alias.value.trim()) : (formError = 'Type an alias first.', draw()) }) : null,
-        account.status !== 'connected' && app.id === 'google' ? Button({ label: 'Reconnect', disabled: !!busy, onClick: () => authorize(app, account.id) }) : null,
+        account.status !== 'connected' && ['google', 'microsoft'].includes(app.id) ? Button({ label: 'Reconnect', disabled: !!busy, onClick: () => authorize(app, account.id) }) : null,
         app.id !== 'email' && !['highlevel', 'x'].includes(app.id) ? Button({ label: 'Disconnect', variant: 'danger', disabled: !!busy, onClick: () => disconnect(app, account) }) : null,
       ]);
       line.querySelectorAll('.bots-btn')[0]?.setAttribute('data-act', 'alias');
       line.querySelectorAll('.bots-btn').forEach(b => { const t = b.textContent; if (t === 'Reconnect') b.setAttribute('data-act', 'reconnect'); if (t === 'Disconnect') b.setAttribute('data-act', 'disconnect'); });
       box.append(line);
     }
-    if (app.multi_account && app.id === 'google' && app.accounts?.length && app.state !== 'unavailable') {
+    if (app.multi_account && ['google', 'microsoft'].includes(app.id) && app.accounts?.length && app.state !== 'unavailable') {
       const next = textInputFor(pendingAlias.get(app.id) || '', 'Alias for the next account');
       next.addEventListener('input', () => pendingAlias.set(app.id, next.value));
       box.append(el('div', { class: 'bots-conn-account' }, [next, Button({ label: 'Add another account', disabled: !!busy, onClick: () => authorize(app) })]));
@@ -633,6 +636,7 @@ export function mount(host, ctx = {}) {
       }
       nodes.push(Card({ label: `Connectors (${servers.length} of ${limit})`, children }));
     }
+    if (microsoft && !appsError && view.mode === 'all' && !q) nodes.push(microsoft.card());
     if (!appsError && ['all', 'mcp'].includes(view.mode) && !q) nodes.push(claudeOwn.card());
     if (integ) nodes.push(...integ.cards({ query: view.query, mode: view.mode, hideMcp: !appsError }));
     if (messaging && view.mode === 'all' && !q) nodes.push(messaging.card());
@@ -694,7 +698,7 @@ export function mount(host, ctx = {}) {
 
   load();
   return {
-    destroy() { destroyed = true; generation++; stop(); integ?.destroy(); document.removeEventListener('click', onDocClick); document.removeEventListener('keydown', onDocKey, true); root.remove(); },
+    destroy() { destroyed = true; generation++; stop(); integ?.destroy(); microsoft?.destroy(); document.removeEventListener('click', onDocClick); document.removeEventListener('keydown', onDocKey, true); root.remove(); },
     refresh: () => { integLoaded = false; return load(true); },
     flush: () => Promise.resolve(true),
   };
