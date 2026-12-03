@@ -1073,6 +1073,8 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
                 tally.add(item)
                 if item.kind is runs.EventKind.TEXT:
                     yield item.data["text"]
+                elif live_drafts and item.kind is runs.EventKind.PROVIDER_WAIT:
+                    yield {"waiting_on_openai": item.data["waiting"]}
                 elif steps and len(tally.timeline) > before and item.kind in (runs.EventKind.TOOL_STARTED, runs.EventKind.TOOL_FINISHED):
                     # Project ONLY the kept timeline detail, never raw provider
                     # arguments/meta. This shares its clipping and any redaction.

@@ -45,7 +45,7 @@ export function createChatActivity() {
   function render() {
     const entry = latest;
     const notice = waitNotice(entry, Date.now(), lastContact());
-    if (notice) label.textContent = notice.label;
+    if (notice && label.textContent !== notice.label) label.textContent = notice.label;
     const shown = notice?.detail || '';
     if (detail.textContent !== shown) detail.textContent = shown;
     detail.hidden = !shown;

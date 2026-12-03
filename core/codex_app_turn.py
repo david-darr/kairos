@@ -1,6 +1,7 @@
 """Run a Codex bot with Kairos's tools and permission context in process."""
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 
@@ -162,13 +163,19 @@ async def events(brain, proc, cwd, prompt):
 
     async def read():
         try:
-            while line := await brain._next_line(proc):
-                try:
-                    frame = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(frame, dict):
-                    queue.put_nowait(frame)
+            async with contextlib.aclosing(brain._process_output(
+                proc, lambda: turn_id is not None and not any(not tool.done() for tool in tools)
+            )) as output:
+                async for line in output:
+                    if isinstance(line, runs.RunEvent):
+                        queue.put_nowait(line)
+                        continue
+                    try:
+                        frame = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(frame, dict):
+                        queue.put_nowait(frame)
         finally:
             queue.put_nowait(None)
 
