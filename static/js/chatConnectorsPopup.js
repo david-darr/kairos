@@ -92,9 +92,10 @@ export async function openConnectorsPopup({ anchor, sessionId, onManage }) {
     button.addEventListener('click', event => { event.stopPropagation(); if (!disabled) onToggle(); });
     return button;
   }
-  function accountHint(a) {
+  function accountHint(a, single = false) {
     if (!a.enabled) return 'Switched off in Settings';
-    return STATE_HINT[a.state] || (a.default ? 'Default account' : '');
+    if (STATE_HINT[a.state]) return STATE_HINT[a.state];
+    return single ? (a.state === 'working' ? 'Connected' : '') : a.default ? 'Default account' : '';
   }
 
   function draw() {
@@ -108,7 +109,7 @@ export async function openConnectorsPopup({ anchor, sessionId, onManage }) {
       if (group.accounts.length === 1) {
         const a = group.accounts[0];
         rows.append(row({ key: a.id, mark: connectorMark(info, 18), title: a.display || group.product,
-          hint: a.enabled && !STATE_HINT[a.state] ? group.description || accountHint(a) : accountHint(a),
+          hint: a.enabled && !STATE_HINT[a.state] ? group.description || accountHint(a, true) : accountHint(a, true),
           checked: isOn(a), disabled: !id || !a.enabled, onToggle: () => setAccounts([a.id], !isOn(a)) }));
         continue;
       }
@@ -154,8 +155,14 @@ export async function openConnectorsPopup({ anchor, sessionId, onManage }) {
   menuKeys(menu, { close, opener: anchor });
   host.append(menu);
   draw();
+  // As wide as the composer and lined up with it, as in the reference, whatever box the + button sits in (the phone's
+  // composer puts it in a positioned wrapper of its own).
   const bar = host.closest('.chat-input-bar') || host;
   const rect = bar.getBoundingClientRect();
+  const parent = (menu.offsetParent || host).getBoundingClientRect();
+  const width = Math.min(rect.width, innerWidth - 24);
+  const left = Math.max(12, Math.min(rect.left, innerWidth - 12 - width));
+  Object.assign(menu.style, { left: `${left - parent.left}px`, right: 'auto', width: `${width}px` });
   menu.style.maxHeight = `${Math.max(180, Math.min(420, rect.top - 16))}px`;
   menu.dataset.opens = 'above';
   closeOpen = close;

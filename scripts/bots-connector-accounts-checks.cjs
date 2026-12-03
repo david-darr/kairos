@@ -61,13 +61,14 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, n
         await openChat();
 
         // -- the chips on the saved reply ---------------------------------------------------------------------------------
-        const chips = await js("[...document.querySelectorAll('#chat-messages .msg-connectors .connector-chip')].map(c => c.textContent)");
+        const chips = await js("[...document.querySelectorAll('#chat-messages .msg-connectors .connector-chip .connector-chip-text')].map(c => c.textContent)");
         assert.deepEqual(chips, ['AtlassianFedStackSearched jira issues using jql', 'Google Calendaralex@example.comListed events', 'Slackvia ClaudeUsed slack send message'], `${where}: one chip per connector call, with product, account and action`);
         assert.equal(await js("document.querySelectorAll('#chat-messages .msg-connectors .connector-chip .connector-mark').length"), 3, `${where}: each chip has its mark`);
         assert.equal(await js("document.querySelector('#chat-messages .connector-chip.is-error')?.dataset.product"), 'slack', `${where}: the failed call is marked`);
         assert.match(await js("document.querySelector('#chat-messages .connector-chip').getAttribute('aria-label')"), /Atlassian · FedStack · Searched/);
         const off = await js(`[...document.querySelectorAll('#chat-messages .connector-chip')].filter(n => { const r = n.getBoundingClientRect(), m = document.querySelector('#chat-messages').getBoundingClientRect(); return r.left < m.left - 1 || r.right > m.right + 1; }).length`);
         assert.equal(off, 0, `${where}: every chip is inside the transcript`);
+        assert.equal(await js("[...document.querySelectorAll('#chat-messages .connector-chip-account')].filter(n => n.scrollWidth > n.clientWidth + 1).length"), 0, `${where}: the account name is never cut short`);
         await js("document.querySelector('#chat-messages .msg-connectors').scrollIntoView({ block: 'center' }); true");
         await click('#chat-messages .connector-chip');
         await waitFor("/LAUNCH-12/.test(document.querySelector('#chat-messages .connector-chip-detail')?.textContent || '')");
@@ -88,6 +89,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, n
         assert.match(await js("document.querySelector('.connectors-popover .connectors-row.is-builtin small').textContent"), /alex@example.com/);
         assert.ok(await inside('.connectors-popover'), `${where}: the popup is inside the window`);
         assert.ok(await js("(() => { const p = document.querySelector('.connectors-popover').getBoundingClientRect(), c = document.querySelector('.chat-input-bar').getBoundingClientRect(); return p.bottom <= c.top + 1; })()"), `${where}: it sits above the composer`);
+        assert.ok(await js("(() => { const p = document.querySelector('.connectors-popover').getBoundingClientRect(), c = document.querySelector('.chat-input-bar').getBoundingClientRect(); return Math.abs(p.left - Math.max(12, c.left)) <= 2 && p.width >= Math.min(c.width, innerWidth - 24) - 2; })()"), `${where}: it is as wide as the composer and lined up with it`);
         assert.equal(await js("(() => { const r = document.querySelector('.connectors-popover-rows'); return r.scrollWidth - r.clientWidth; })()"), 0, `${where}: no sideways scroll`);
         if (size === 'phone') {
           assert.equal(await js("[...document.querySelectorAll('.connectors-popover .connectors-row')].filter(r => r.getBoundingClientRect().height < 44).length"), 0, `${where}: rows are big enough to tap`);
@@ -100,7 +102,11 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, n
         assert.equal(await js("document.activeElement?.dataset.key"), 'i-atl2');
         await js("document.activeElement.click(); true");   // what Space or Enter does on a button
         await waitFor("document.querySelector('.connectors-row[data-key=\"i-atl2\"]')?.getAttribute('aria-checked') === 'false'");
-        const sent = JSON.parse(lastWrite('POST', /\/api\/sessions\/s1\/integrations$/).body).enabled_integration_ids;
+        for (let i = 0; i < 40 && !lastWrite('POST', /\/api\/sessions\/s1\/integrations$/); i++) await delay(100);
+        const posted = lastWrite('POST', /\/api\/sessions\/s1\/integrations$/);
+        assert.ok(posted, `${where}: the chat's selection is sent (last writes: ${JSON.stringify(writes.slice(-3).map(w => [w.method, w.path]))})`);
+        const sent = JSON.parse(posted.body).enabled_integration_ids;
+        writes.splice(writes.indexOf(posted), 1);   // the next look's toggle is judged on its own request
         assert.ok(Array.isArray(sent) && sent.includes('i-atl') && !sent.includes('i-atl2'), `${where}: one account off, the other kept: ${sent}`);
         assert.equal(await js("document.querySelector('.connectors-row[data-key=\"catalog:atlassian\"]').getAttribute('aria-checked')"), 'mixed', `${where}: the product shows some accounts on`);
         assert.equal(await js("document.activeElement?.dataset.key"), 'i-atl2', `${where}: focus stays on the row`);
@@ -120,7 +126,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, n
       strip.update(steps);
       const before = [strip.node.hidden, strip.node.querySelectorAll('.connector-chip').length, strip.node.querySelector('.connector-chip').classList.contains('is-running')];
       strip.update([...steps, { phase: 'finished', id: 'c1', name: 'mcp__Atlassian__createJiraIssue', ok: false, output: 'Not run', at: 3 }]);
-      const after = [strip.node.querySelector('.connector-chip').classList.contains('is-error'), strip.node.textContent];
+      const after = [strip.node.querySelector('.connector-chip').classList.contains('is-error'), strip.node.querySelector('.connector-chip-text').textContent];
       strip.node.remove(); return [...before, ...after]; })`);
     assert.deepEqual(live, [false, 1, true, true, 'AtlassianSentarusCreated jira issue'], 'a live connector step is a chip; a plain tool is not; it is marked when it fails');
 

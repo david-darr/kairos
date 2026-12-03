@@ -85,10 +85,11 @@
 .connector-chip:hover, .connector-chip[aria-expanded="true"] { background: var(--rd-surface-2, var(--surface-2)); border-color: var(--rd-line-strong, var(--hairline)); }
 .connector-chip:focus-visible { outline: 2px solid var(--rd-focus, currentColor); outline-offset: 2px; }
 .connector-chip-text { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; overflow: hidden; white-space: nowrap; }
-.connector-chip-text > strong { font-weight: 600; }
-.connector-chip-account { color: var(--rd-ink-dim, var(--text-dim)); overflow: hidden; text-overflow: ellipsis; max-width: 14em; }
+.connector-chip-text > strong { flex: none; font-weight: 600; }
+/* The account is what tells two accounts apart, so the action gives way first when room is short. */
+.connector-chip-account { flex: none; color: var(--rd-ink-dim, var(--text-dim)); overflow: hidden; text-overflow: ellipsis; max-width: 14em; }
 .connector-chip-account::before, .connector-chip-action::before { content: '·'; margin-right: 5px; color: var(--rd-ink-faint, var(--text-dim)); }
-.connector-chip-action { color: var(--rd-ink-dim, var(--text-dim)); overflow: hidden; text-overflow: ellipsis; }
+.connector-chip-action { flex: 0 1 auto; min-width: 0; color: var(--rd-ink-dim, var(--text-dim)); overflow: hidden; text-overflow: ellipsis; }
 .connector-chip-count { color: var(--rd-ink-faint, var(--text-dim)); font-variant-numeric: tabular-nums; }
 .connector-chip.is-error { border-color: color-mix(in srgb, var(--danger, #c33) 45%, transparent); }
 .connector-chip.is-error .connector-chip-action { color: var(--danger, #c33); }
@@ -103,7 +104,7 @@
 .connector-chip-detail .run-step-detail { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 768px) {
   .connector-chip { min-height: 32px; font-size: 13px; }
-  .connector-chip-account { max-width: 9em; }
+  .connector-chip-account { max-width: 11em; }
 }
 
 /* -- Settings > Connectors: accounts (connectorsAccounts.js) ------------------------------------------------------- */
