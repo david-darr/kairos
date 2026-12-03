@@ -150,7 +150,8 @@ def _catalog_match(item: dict) -> Optional[dict]:
     if not url:
         return None
     try:
-        return next((s for s in integrations.mcp_catalog() if (s.get("url") or "").rstrip("/") == url), None)
+        return next((s for s in integrations.mcp_catalog(include_hidden=True)
+                     if (s.get("url") or "").rstrip("/") == url), None)
     except (OSError, ValueError):
         return None
 
