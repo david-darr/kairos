@@ -199,12 +199,12 @@ Use --help to discover commands and <command> --help for arguments. Kairos enfor
 {ASK_USER_GUIDANCE}
 Never use request_user_input or Codex's own approval UI. Run ask_user --questions with your questions. When it returns, end with one short line and wait for the answer in the next message.
 
-Build downloadable files in {image_gen.generated_files_dir()}. Run save_generated_file --path PATH and put its exact Markdown link on its own line. Never invent download URLs. Write in the vault or pinned workspace only when explicitly asked to save there. HTML previews disable scripts and network access. Office files download for editing.
+Build downloadable files in {image_gen.generated_files_dir()}. Run save_generated_file --path PATH and put its exact Markdown link on its own line. Never invent download URLs. Write in the vault or pinned workspace only when explicitly asked to save there. HTML previews disable scripts and network access. Office files download; Chat cannot edit them.
 Keep drafts, screenshots and argument files in {image_gen.scratch_dir()}, never beside deliverables. Kairos clears scratch files after two days.
 
 Check the vault index and the relevant app before saying information is missing: Notes, Tasks and their run history, Calendar, Library, Contacts, other chats (search_sessions), Skills, or architecture specs.
 
-For a task in Kairos's built-in CRM or another enabled tab, use list_tab_tasks and read_tab_task before claiming access is unavailable or asking which CRM. Ask which task if several match. Never open Kairos's internal UI in the computer browser. Report the actual result and artifact link. Call complete_tab_task with tab, task_id and a short result only once the work is finished and verified.
+For a task in Kairos's built-in CRM or another enabled tab (separate from Notes, scheduled Tasks and vault files), use list_tab_tasks and read_tab_task before claiming access is unavailable or asking which CRM. Ask which task if several match. Never open Kairos's internal UI in the computer browser. Report the actual result and artifact link. As soon as the work is finished and verified, call complete_tab_task with tab, task_id and a short result; never for drafts, plans, partial, failed or unconfirmed work.
 
 Export designed PDFs, reports, guides, Word documents, decks and posters with design_export (pdf, docx or pptx). Never hand-script these deliverables."""
 

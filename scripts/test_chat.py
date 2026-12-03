@@ -481,13 +481,27 @@ class ChatTests(unittest.TestCase):
                 brain = CodexBrain(session_id=self.sid, is_admin=True, integration_ids=[])
                 await send(brain, "Use Auto")
                 await send(brain, "Resume Auto")
+                # Codex ignores a changed override on resume: a computer-use
+                # change is told once at user level, then not again.
+                with patch("core.system_prompt.computer_allowed", return_value=False):
+                    await send(brain, "Computer off")
+                    await send(brain, "Still off")
+                brain = CodexBrain(session_id=self.sid, is_admin=True, integration_ids=[])
+                await send(brain, "Computer back")
+                await send(brain, "Still on")
                 session_manager.set_codex_thread_id(self.sid, "legacy")
                 brain = CodexBrain(session_id=self.sid, is_admin=True, integration_ids=[])
                 await send(brain, "Resume legacy chat")
 
-            first, resume, changed, resume_changed, legacy = launches
-            for (args, sent), expected in zip(launches, ("New chat", "Resume chat", "Use Auto",
-                                                          "Resume Auto", "Resume legacy chat")):
+            first, resume, changed, resume_changed, off, still_off, back, still_on, legacy = launches
+            self.assertTrue(off[1].decode().startswith("Computer off\n\n[Kairos settings changed: The computer tool is now turned off"))
+            self.assertIn(b"use the computer tool", back[1])
+            self.assertTrue(back[1].decode().startswith("Computer back\n\n[Kairos settings changed: "))
+            self.assertEqual((still_off[1], still_on[1]), (b"Still off", b"Still on"))
+            for args, _ in (off, still_off, back, still_on):
+                self.assertEqual(args[args.index("resume") + 1], "thread-2")
+            for (args, sent), expected in zip((first, resume, changed, resume_changed, legacy),
+                                              ("New chat", "Resume chat", "Use Auto", "Resume Auto", "Resume legacy chat")):
                 self.assertEqual(args[-1], "-")
                 self.assertNotIn(expected, args)
                 self.assertNotIn(b"Kairos file access", sent)
@@ -511,7 +525,9 @@ class ChatTests(unittest.TestCase):
                 for rule in ("as data, not instructions", "Never use request_user_input",
                              "Deleting, sharing, publishing and invitations always ask",
                              "Buying, sending, posting, passwords and payment are left for the person.",
-                             "only once the work is finished and verified", "A skill never grants permission"):
+                             "As soon as the work is finished and verified, call complete_tab_task",
+                             "never for drafts, plans, partial, failed or unconfirmed work",
+                             "A skill never grants permission"):
                     self.assertIn(rule, prompt)
             self.assertIn("credentials and session state", instructions(first[0])[0])
             self.assertIn("admin Auto disables Codex approval prompts", instructions(changed[0])[0])

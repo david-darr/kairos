@@ -336,6 +336,7 @@ class CodexBrain:
         # turn before — see set_codex_thread_id's caller below.
         self.thread_id: str | None = None if self.forge else (session or {}).get("codex_thread_id")
         self._developer_thread_id = (session or {}).get("codex_developer_thread_id")
+        self._developer_computer = (session or {}).get("codex_developer_computer")
         # The current or last turn's process, and whether stopping it is
         # confirmed (see cancel()).
         self._proc: asyncio.subprocess.Process | None = None
@@ -625,6 +626,27 @@ class CodexBrain:
         # override available for compaction without adding it to stdin.
         return ["-c", "developer_instructions=" + json.dumps(instructions, ensure_ascii=False)]
 
+    def _computer_guidance(self) -> str:
+        return system_prompt._computer_addendum(self.is_admin, bool(self.session_id or self.agent_id))
+
+    def _computer_change_note(self) -> str:
+        """Codex 0.173 keeps a thread's first developer message on resume and
+        ignores a changed override (checked against a fake endpoint,
+        2026-12-03), so a computer-use setting changed since the thread began
+        is told once, at user level, on the next resumed turn."""
+        if not self.thread_id or self.thread_id != self._developer_thread_id or self.agent_auto:
+            return ""
+        guidance = self._computer_guidance()
+        if self._developer_computer is not None and bool(guidance) == self._developer_computer:
+            return ""
+        previous, self._developer_computer = self._developer_computer, bool(guidance)
+        if self.session_id and not self.forge:
+            session_manager.set_codex_thread_id(self.session_id, self.thread_id, developer_instructions=True,
+                                                computer=self._developer_computer)
+        if previous is None:  # recorded before this flag existed: nothing to compare
+            return ""
+        return guidance.strip() if guidance else "The computer tool is now turned off; do not use it."
+
     async def _run_brokered_process(self, user_text):
         from core import codex_app_turn
         from core.compaction_limits import codex_args
@@ -682,6 +704,8 @@ class CodexBrain:
                 context += f"\n\n[Earlier conversation, for context:]\n{transcript}\n[End of earlier conversation]"
             if context:
                 prompt = f"{context.lstrip()}\n\n[User message:]\n{user_text}"
+        elif note := self._computer_change_note():
+            prompt = f"{user_text}\n\n[Kairos settings changed: {note}]"
 
         # This turn's own tool token (core/tool_access.py): Kairos's tools
         # are reached by mcp_servers/hive_mind_cli.py posting to this backend,
@@ -826,8 +850,10 @@ class CodexBrain:
             if etype == "thread.started" and self.thread_id is None:
                 self.thread_id = event["thread_id"]
                 self._developer_thread_id = self.thread_id
+                self._developer_computer = bool(self._computer_guidance())
                 if self.session_id and not self.forge:
-                    session_manager.set_codex_thread_id(self.session_id, self.thread_id, developer_instructions=True)
+                    session_manager.set_codex_thread_id(self.session_id, self.thread_id, developer_instructions=True,
+                                                        computer=self._developer_computer)
             elif etype == "item.completed" and event.get("item", {}).get("type") == "agent_message":
                 if has_text:
                     yield runs.text("\n\n")
