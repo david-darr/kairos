@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -247,6 +248,25 @@ class SnapshotCacheTests(unittest.TestCase):
             second = cp._snapshot(self.root)
         self.assertEqual(first, second)
         self.assertEqual(calls, [])
+
+    def test_source_warmup_reuses_blobs_and_the_before_snapshot_picks_up_edits(self):
+        (self.root / ".git").write_text("test worktree marker")
+        kept = self.root / "kept.txt"
+        kept.write_text("stays")
+        self.age(kept)
+        changed = self.root / "changed.txt"
+        changed.write_text("at startup")
+        self.age(changed)
+        with patch.object(cp, "BASE_DIR", str(self.root)), patch.object(cp, "resolve_vault_dir", return_value=str(self.root)):
+            cp.warm_source(threading.Event())
+            self.assertFalse((cp.store() / "events").exists())
+            changed.write_text("before turn")
+            calls, hook = self.blob_writes()
+            with hook:
+                event = cp._start("chat:warm", None)
+        self.assertEqual(calls, [1])
+        blobs = event["roots"][0]["before_files"]
+        self.assertEqual(cp._read_object(cp._repo(self.root), blobs["changed.txt"]), ("blob", b"before turn"))
 
     def test_recent_edit_with_same_size_and_restored_mtime_is_still_seen(self):
         file = self.root / "note.txt"

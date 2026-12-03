@@ -9,6 +9,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch, AsyncMock
 import asyncio
+import contextlib
 import copy
 import io
 import json
@@ -314,54 +315,69 @@ class ChatTests(unittest.TestCase):
 
         asyncio.run(run())
 
-    def test_codex_keeps_waiting_while_its_rollout_still_grows(self):
-        # Regression for 2026-10-12: Codex streams nothing between items, so
-        # a long reasoning stretch or a context compaction looks identical
-        # to a hung process on stdout. Four healthy turns in David's PSA
-        # Curriculums chat were killed exactly 180s after the CLI's last
-        # stdout event while its rollout log was still being written to.
+    def test_codex_wait_notice_tracks_cli_and_rollout_progress(self):
         async def run():
             rollout = self.root / "rollout-fake.jsonl"
-            rollout.write_bytes(b"")
+            rollout.write_bytes(b"started")
             brain = CodexBrain(vault_dir=str(self.root))
             brain.thread_id = "fake-thread"
             brain._rollout_file = str(rollout)
-
             stdout = asyncio.StreamReader()
+            proc = SimpleNamespace(stdout=stdout, returncode=None)
 
-            async def work():
-                for _ in range(4):          # silent, but visibly alive
+            with patch.object(codex_brain_module, "CODEX_WAIT_NOTICE_SECONDS", 0.02), \
+                 patch.object(codex_brain_module, "CODEX_WATCH_INTERVAL_SECONDS", 0.005), \
+                 patch.object(codex_brain_module, "CODEX_SILENT_HARD_LIMIT_SECONDS", 1):
+                async with contextlib.aclosing(brain._process_output(proc, lambda: True)) as output:
+                    # A live CLI can wait on the provider without writing to the rollout.
+                    self.assertTrue((await anext(output)).data["waiting"])
                     with rollout.open("ab") as handle:
-                        handle.write(b"x" * 64)
-                    await asyncio.sleep(0.02)
-                stdout.feed_data(b'{"type": "turn.completed"}\n')
+                        handle.write(b"reasoning")
+                    self.assertFalse((await anext(output)).data["waiting"])
 
-            with patch.object(codex_brain_module, "CODEX_MESSAGE_TIMEOUT_SECONDS", 0.05), \
-                 patch.object(codex_brain_module, "CODEX_SILENT_HARD_LIMIT_SECONDS", 30):
-                task = asyncio.create_task(work())
-                line = await brain._next_line(SimpleNamespace(stdout=stdout))
-                await task
-            self.assertIn(b"turn.completed", line)
+                    # Quiet again, then the answer arrives on stdout.
+                    self.assertTrue((await anext(output)).data["waiting"])
+                    stdout.feed_data(b'{"type": "turn.completed"}\n')
+                    self.assertFalse((await anext(output)).data["waiting"])
+                    self.assertIn(b"turn.completed", await anext(output))
 
         asyncio.run(run())
 
-    def test_codex_is_stopped_once_it_is_silent_and_its_rollout_is_static(self):
+    def test_codex_silent_live_process_stops_at_hard_ceiling(self):
         async def run():
-            rollout = self.root / "rollout-static.jsonl"
-            rollout.write_bytes(b"done")
             brain = CodexBrain(vault_dir=str(self.root))
-            brain.thread_id = "fake-thread"
-            brain._rollout_file = str(rollout)
+            proc = SimpleNamespace(stdout=asyncio.StreamReader(), returncode=None)
+            with patch.object(codex_brain_module, "CODEX_WATCH_INTERVAL_SECONDS", 1), \
+                 patch.object(codex_brain_module, "CODEX_SILENT_HARD_LIMIT_SECONDS", 0.02), \
+                 self.assertRaisesRegex(RuntimeError, "produced no output"):
+                async with contextlib.aclosing(brain._process_output(proc, lambda: True)) as output:
+                    await asyncio.wait_for(anext(output), 0.5)
 
-            class NeverSpeaks:
-                async def readline(self):
-                    await asyncio.sleep(30)
+        asyncio.run(run())
 
-            with patch.object(codex_brain_module, "CODEX_MESSAGE_TIMEOUT_SECONDS", 0.02), \
-                 patch.object(codex_brain_module, "CODEX_SILENT_HARD_LIMIT_SECONDS", 30), \
-                 self.assertRaises(RuntimeError) as caught:
-                await brain._next_line(SimpleNamespace(stdout=NeverSpeaks()))
-            self.assertIn("session log stopped growing", str(caught.exception))
+    def test_codex_detects_exit_even_with_stdout_still_open(self):
+        async def run():
+            brain = CodexBrain(vault_dir=str(self.root))
+            stdout = asyncio.StreamReader()
+            proc = SimpleNamespace(stdout=stdout, returncode=1)
+            with patch.object(codex_brain_module, "CODEX_WATCH_INTERVAL_SECONDS", 0.005):
+                async with contextlib.aclosing(brain._process_output(proc, lambda: True)) as output:
+                    self.assertEqual(await asyncio.wait_for(anext(output, None), 0.5), None)
+            self.assertIsNone(stdout._waiter, "the pending stdout read was cancelled")
+
+        asyncio.run(run())
+
+    def test_codex_stop_cancels_the_pending_stdout_read(self):
+        async def run():
+            brain = CodexBrain(vault_dir=str(self.root))
+            stdout = asyncio.StreamReader()
+            proc = SimpleNamespace(stdout=stdout, returncode=None)
+            with patch.object(codex_brain_module, "CODEX_WATCH_INTERVAL_SECONDS", 0.005), \
+                 patch.object(codex_brain_module, "CODEX_WAIT_NOTICE_SECONDS", 0):
+                output = brain._process_output(proc, lambda: True)
+                self.assertTrue((await asyncio.wait_for(anext(output), 0.5)).data["waiting"])
+                await output.aclose()
+                self.assertIsNone(stdout._waiter)
 
         asyncio.run(run())
 

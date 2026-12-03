@@ -68,24 +68,14 @@ from core import cli_env, projects, runs, system_prompt
 # separate path-guessing needed, unlike resolving the `codex` binary itself.
 HIVE_MIND_CLI_PATH = os.path.join(BASE_DIR, "mcp_servers", "hive_mind_cli.py")
 
-# Per-message timeout, not per-turn (a real tool-call chain can legitimately
-# take a while) — so a hung/crashed codex process doesn't spin the chat UI
-# forever with no error.
-#
-# Raised from 180s on 2026-10-12. Codex, unlike Claude, streams nothing
-# between items: reasoning, a context compaction and the model request
-# itself all happen with stdout completely silent. In David's PSA
-# Curriculums chat (~250K tokens of context per request) that silence
-# routinely ran past three minutes and Kairos killed four healthy turns in
-# a row, each one exactly 180s after the CLI's last stdout event, while
-# Codex's own rollout log showed it writing a reasoning item every 13-20
-# seconds throughout. One turn spent 110s on a context compaction alone.
-CODEX_MESSAGE_TIMEOUT_SECONDS = 600
-# ...and silence is no longer trusted on its own. Codex appends to a rollout
-# file for the whole turn, so a growing rollout is direct proof the process
-# is alive and working; the wait extends while it keeps growing. The hard
-# cap still applies, or a genuinely wedged process would never be reaped.
-CODEX_SILENT_HARD_LIMIT_SECONDS = 2700
+# Codex exec can go quiet between items during reasoning, compaction and
+# provider stalls. Rollout writes distinguish work from a likely provider wait.
+CODEX_WAIT_NOTICE_SECONDS = 60
+CODEX_WATCH_INTERVAL_SECONDS = 5
+# A live exec can spend minutes on an open provider connection without a
+# stdout event or a rollout write. Cap a continuous stdout gap at 45 minutes.
+CODEX_SILENT_HARD_LIMIT_SECONDS = 45 * 60
+CODEX_EXIT_WAIT_SECONDS = 5
 
 # A normal Codex command result can exceed asyncio's 64 KiB readline limit
 # once it is wrapped in one JSON event. Match Claude's bounded CLI buffer.
@@ -744,8 +734,7 @@ class CodexBrain:
         to the rollout its first turn created, which is why this matches on
         the thread id rather than on today's date.
 
-        None means "cannot tell", and the caller then falls back to the
-        plain timeout. Ephemeral brokered bot turns have no rollout."""
+        None means "cannot tell". Ephemeral brokered bot turns have no rollout."""
         if not self.thread_id:
             return None
         if self._rollout_thread != self.thread_id:
@@ -759,46 +748,66 @@ class CodexBrain:
                                            f"rollout-*-{self.thread_id}.jsonl"))
             if not found:
                 return None
-            self._rollout_file = max(found, key=os.path.getmtime)
+            try:
+                self._rollout_file = max(found, key=os.path.getmtime)
+            except OSError:
+                return None
         try:
             stat = os.stat(self._rollout_file)
         except OSError:
             return None
         return stat.st_size, stat.st_mtime
 
-    async def _next_line(self, proc):
-        """One stdout line, waiting longer while Codex is visibly still
-        working. Raises RuntimeError once it is genuinely silent."""
-        deadline = time.monotonic() + CODEX_SILENT_HARD_LIMIT_SECONDS
-        progress = self._rollout_progress()
-        was_waiting = False
+    async def _process_output(self, proc, provider_pending):
+        """Yield stdout and transient wait notices while the CLI is alive."""
         from core import permissions
+        surface = f"chat:{self.session_id}" if self.session_id else permissions.resolve_surface("none")
+        noticed = False
+        rollout = None
         while True:
+            last_progress = time.monotonic()
+            deadline = last_progress + CODEX_SILENT_HARD_LIMIT_SECONDS
+            paused = False
+            read = asyncio.create_task(proc.stdout.readline())
             try:
-                return await asyncio.wait_for(proc.stdout.readline(),
-                                              timeout=CODEX_MESSAGE_TIMEOUT_SECONDS)
-            except asyncio.TimeoutError:
-                # A person's response can take longer than Codex's silence limit.
-                # A plain task's request waits in the Inbox under "task:<id>" (Chris item 41).
-                surface = f"chat:{self.session_id}" if self.session_id else permissions.resolve_surface("none")
-                waiting = bool(surface != "none" and permissions.waiting(surface))
-                if waiting or was_waiting:
-                    deadline = time.monotonic() + CODEX_SILENT_HARD_LIMIT_SECONDS
-                    progress = self._rollout_progress()
-                    was_waiting = waiting
-                    continue
-                latest = self._rollout_progress()
-                if latest is None or latest == progress:
-                    raise RuntimeError(
-                        f"Codex produced no output for {_minutes(CODEX_MESSAGE_TIMEOUT_SECONDS)} "
-                        "and its session log stopped growing, so it was stopped.") from None
-                if time.monotonic() >= deadline:
-                    raise RuntimeError(
-                        f"Codex ran over {_minutes(CODEX_SILENT_HARD_LIMIT_SECONDS)} without "
-                        "finishing a message, so it was stopped.") from None
-                logger.info("codex (chat %s) is silent but its rollout is still growing (%s bytes); waiting",
-                            self.session_id, latest[0])
-                progress = latest
+                while not read.done():
+                    interval = min(CODEX_WATCH_INTERVAL_SECONDS, max(0, deadline - time.monotonic()))
+                    done, _ = await asyncio.wait({read}, timeout=interval)
+                    if done:
+                        break
+                    # A child can inherit stdout and keep it open after Codex exits.
+                    if proc.returncode is not None:
+                        return
+                    now = time.monotonic()
+                    waiting = surface != "none" and permissions.waiting(surface)
+                    if waiting or paused:
+                        last_progress = now
+                        deadline = now + CODEX_SILENT_HARD_LIMIT_SECONDS
+                    paused = waiting
+                    if now >= deadline:
+                        raise RuntimeError(
+                            f"Codex produced no output for {_minutes(CODEX_SILENT_HARD_LIMIT_SECONDS)} "
+                            "and was stopped.")
+                    latest = self._rollout_progress()
+                    if latest is not None and latest != rollout:
+                        last_progress = now
+                    rollout = latest
+                    show_wait = (not waiting and provider_pending()
+                                 and now - last_progress >= CODEX_WAIT_NOTICE_SECONDS)
+                    if show_wait != noticed:
+                        noticed = show_wait
+                        yield runs.event(runs.EventKind.PROVIDER_WAIT, waiting=noticed)
+                line = read.result()
+            finally:
+                if not read.done():
+                    read.cancel()
+                    await asyncio.gather(read, return_exceptions=True)
+            if noticed:
+                noticed = False
+                yield runs.event(runs.EventKind.PROVIDER_WAIT, waiting=False)
+            if not line:
+                return
+            yield line
 
     async def _consume_process(self, proc, stderr_task, is_fresh_thread, user_text):
         try:
@@ -814,45 +823,57 @@ class CodexBrain:
         failure = None
         snapshot = None
         open_tools: set[str] = set()
-        while True:
-            line = await self._next_line(proc)
-            if not line:
-                break
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue  # codex occasionally logs non-JSON noise lines; ignore rather than fail the turn
+        turn_started = False
+        async with contextlib.aclosing(
+            self._process_output(proc, lambda: turn_started and not open_tools)
+        ) as output:
+            async for line in output:
+                if isinstance(line, runs.RunEvent):
+                    yield line
+                    continue
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue  # codex occasionally logs non-JSON noise lines; ignore rather than fail the turn
 
-            etype = event.get("type")
-            if self.session_id and etype in ('item.started', 'item.updated', 'item.completed'):
-                from core import chat_tasks
-                chat_tasks.codex_item(self.session_id, event.get('item') or {}, etype)
-            if etype == "thread.started" and self.thread_id is None:
-                self.thread_id = event["thread_id"]
-                if self.session_id and not self.forge:
-                    session_manager.set_codex_thread_id(self.session_id, self.thread_id)
-            elif etype == "item.completed" and event.get("item", {}).get("type") == "agent_message":
-                if has_text:
-                    yield runs.text("\n\n")
-                has_text = True
-                yield runs.text(event["item"]["text"])
-            elif etype in ("item.started", "item.completed") and _codex_tool(event.get("item") or {}):
-                item = event["item"]
-                item_id = str(item.get("id") or "")
-                if item_id not in open_tools:
-                    open_tools.add(item_id)
-                    yield runs.tool_started(item_id, *_codex_tool(item))
-                if etype == "item.completed":
-                    open_tools.discard(item_id)
-                    yield runs.tool_finished(item_id, *_codex_tool_outcome(item))
-            elif etype == "turn.completed":
-                completed = True
-                snapshot = event.get("usage")
-            elif etype in ("error", "turn.failed"):
-                failure = event.get("message") or (event.get("error") or {}).get("message") or "Codex could not complete this turn"
-                logger.error("codex (chat %s) reported %s: %s", self.session_id, etype, failure)
+                etype = event.get("type")
+                if self.session_id and etype in ('item.started', 'item.updated', 'item.completed'):
+                    from core import chat_tasks
+                    chat_tasks.codex_item(self.session_id, event.get('item') or {}, etype)
+                if etype == "thread.started" and self.thread_id is None:
+                    self.thread_id = event["thread_id"]
+                    if self.session_id and not self.forge:
+                        session_manager.set_codex_thread_id(self.session_id, self.thread_id)
+                elif etype == "turn.started":
+                    turn_started = True
+                elif etype == "item.completed" and event.get("item", {}).get("type") == "agent_message":
+                    if has_text:
+                        yield runs.text("\n\n")
+                    has_text = True
+                    yield runs.text(event["item"]["text"])
+                elif etype in ("item.started", "item.completed") and _codex_tool(event.get("item") or {}):
+                    item = event["item"]
+                    item_id = str(item.get("id") or "")
+                    if item_id not in open_tools:
+                        open_tools.add(item_id)
+                        yield runs.tool_started(item_id, *_codex_tool(item))
+                    if etype == "item.completed":
+                        open_tools.discard(item_id)
+                        yield runs.tool_finished(item_id, *_codex_tool_outcome(item))
+                elif etype == "turn.completed":
+                    turn_started = False
+                    completed = True
+                    snapshot = event.get("usage")
+                elif etype in ("error", "turn.failed"):
+                    if etype == "turn.failed":
+                        turn_started = False
+                    failure = event.get("message") or (event.get("error") or {}).get("message") or "Codex could not complete this turn"
+                    logger.error("codex (chat %s) reported %s: %s", self.session_id, etype, failure)
 
-        rc = await proc.wait()
+        try:
+            rc = await asyncio.wait_for(proc.wait(), CODEX_EXIT_WAIT_SECONDS)
+        except asyncio.TimeoutError:
+            raise RuntimeError("Codex closed its output but did not exit.") from None
         stderr_tail = await _stderr_tail(stderr_task)
         if failure or rc != 0 or not completed:
             await codex_questions.clear(self.session_id, reset_rounds=False)

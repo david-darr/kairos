@@ -1,6 +1,8 @@
 # app.py — slim orchestrator (Odysseus-style: wiring only, no business logic here)
+import asyncio
 import logging
 import os
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
@@ -231,6 +233,9 @@ async def lifespan(_app: FastAPI):
     # the tailnet must still boot normally.
     await remote_access.start_if_enabled()
     await swarm_service.startup(_app)
+    from core import file_checkpoints
+    checkpoint_stop = threading.Event()
+    checkpoint_warmup = asyncio.create_task(asyncio.to_thread(file_checkpoints.warm_source, checkpoint_stop))
     try:
         # Startup after Swarm must share its cleanup boundary (2026-10-15).
         from core import mobile_activity
@@ -244,6 +249,7 @@ async def lifespan(_app: FastAPI):
         startup_progress.stop()
         yield
     finally:
+        checkpoint_stop.set()
         remove_card_listener()
         remove_change_listener()
         from services.forge_apps import forge_apps
@@ -290,6 +296,7 @@ async def lifespan(_app: FastAPI):
             # Saves still waiting to be written (tasks and run history, core/store_writer.py) land now.
             from core import store_writer
             store_writer.flush()
+            await checkpoint_warmup
 
 
 app = FastAPI(title="Kairos", lifespan=lifespan)

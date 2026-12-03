@@ -20,6 +20,7 @@ import uuid
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from contextvars import copy_context
 
 from core.constants import BASE_DIR, DATA_DIR
 from core.vault import resolve_vault_dir
@@ -47,6 +48,9 @@ FULL_REHASH_SECONDS = 600
 _seen: dict[str, dict[str, tuple[int, int, int, str]]] = {}
 _full_at: dict[str, float] = {}
 _seen_lock = threading.Lock()
+_source_warm_done = threading.Event()
+_source_warm_done.set()
+_source_warming: Path | None = None
 
 
 class Conflict(Exception):
@@ -190,15 +194,18 @@ def _blob_stored(stored: dict[str, set[str]], objects: str, oid: str) -> bool:
     return oid[2:] in names
 
 
-def _snapshot(root: Path) -> tuple[str, dict[str, str], list[str]]:
+def _snapshot(root: Path, stop: threading.Event | None = None) -> tuple[str, dict[str, str], list[str]] | None:
+    # An early turn can reuse the warmup once it finishes. Always take a
+    # fresh before snapshot so edits since warmup are included.
+    if (stop is None and _source_warming is not None
+            and root == Path(BASE_DIR).resolve() and _source_warming == store()):
+        _source_warm_done.wait()
     repo = _repo(root)
-    key = os.path.normcase(str(root))
+    key = os.path.normcase(str(repo))
     start_ns = time.time_ns()
     now = time.monotonic()
     with _seen_lock:
         full = now - _full_at.get(key, float("-inf")) >= FULL_REHASH_SECONDS
-        if full:
-            _full_at[key] = now
         cache = {} if full else _seen.get(key, {})
     fresh: dict[str, tuple[int, int, int, str]] = {}
     manifest: dict[str, str] = {}
@@ -212,6 +219,8 @@ def _snapshot(root: Path) -> tuple[str, dict[str, str], list[str]]:
     # lstat is the floor cost per file and releases the GIL, so a big tree is stat'ed in parallel.
     infos = _lstat_all(root_str, names)
     for name, info in zip(names, infos):
+        if stop is not None and stop.is_set():
+            return None
         path = os.path.join(root_str, name)
         try:
             if isinstance(info, OSError):
@@ -249,6 +258,8 @@ def _snapshot(root: Path) -> tuple[str, dict[str, str], list[str]]:
             logger.warning("checkpoint skipped %s: %s", path, exc)
     with _seen_lock:
         _seen[key] = fresh
+        if full:
+            _full_at[key] = now
     return _tree(repo, manifest), manifest, skipped
 
 
@@ -329,7 +340,25 @@ def _snapshot_all(roots: list[Path]) -> list[tuple[str, dict[str, str], list[str
     if len(roots) < 2:
         return [_snapshot(root) for root in roots]
     with ThreadPoolExecutor(max_workers=len(roots)) as pool:
-        return list(pool.map(_snapshot, roots))
+        jobs = [pool.submit(copy_context().run, _snapshot, root) for root in roots]
+        return [job.result() for job in jobs]
+
+
+def warm_source(stop: threading.Event) -> None:
+    """Populate the local account's dev-checkout cache before its first turn."""
+    global _source_warming
+    root = Path(BASE_DIR).resolve()
+    if stop.is_set() or not (root / ".git").exists():
+        return
+    try:
+        _source_warm_done.clear()
+        _source_warming = store()
+        _snapshot(root, stop)
+    except Exception:
+        logger.exception("could not warm file checkpoints for %s", root)
+    finally:
+        _source_warming = None
+        _source_warm_done.set()
 
 
 def _start(source: str, workspace: str | None, bot: bool = False) -> dict | None:

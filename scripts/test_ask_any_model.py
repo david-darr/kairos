@@ -1,5 +1,6 @@
 """Scripted provider and bridge coverage for ask_user, with no real model."""
 import asyncio
+import contextlib
 import copy
 import json
 import os
@@ -392,39 +393,33 @@ class AskAnyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(queue.get_nowait(), {'permission_closed': payload['id']})
         self.assertFalse(permissions._pending)
 
-    async def test_codex_silence_wait(self):
-        brain = CodexBrain(session_id='silent')
-        class Output:
-            async def readline(self):
-                await asyncio.sleep(.005)
-                return b'line\n'
-        # Silent polls must keep waiting while the person answers.
-        proc = SimpleNamespace(stdout=Output())
-        with patch('core.codex_brain.CODEX_MESSAGE_TIMEOUT_SECONDS', .01), patch('core.codex_brain.CODEX_SILENT_HARD_LIMIT_SECONDS', .015), patch.object(brain, '_rollout_progress', return_value=None):
-            calls = 0
-            async def read():
-                nonlocal calls
-                calls += 1
-                if calls < 4:
-                    await asyncio.sleep(.1)
-                return b'line\n'
-            proc.stdout.readline = read
-            with patch.object(permissions, 'waiting', return_value=True) as waiting:
-                self.assertEqual(await brain._next_line(proc), b'line\n')
-                waiting.assert_called_with('chat:silent')
-            with patch.object(permissions, 'waiting', return_value=False):
-                proc.stdout.readline = AsyncMock(side_effect=asyncio.TimeoutError)
-                with self.assertRaisesRegex(RuntimeError, 'no output'):
-                    await brain._next_line(proc)
+    async def test_codex_silence_watchdog_pauses_for_an_approval(self):
+        brain = CodexBrain(session_id="silent")
+        stdout = asyncio.StreamReader()
+        proc = SimpleNamespace(stdout=stdout, returncode=None)
+        declined = asyncio.Event()
+        waiting_polls = 0
 
-            proc.stdout.readline = AsyncMock(side_effect=[asyncio.TimeoutError, asyncio.TimeoutError,
-                                                         asyncio.TimeoutError, b'after wait\n'])
-            # The hard deadline restarts when the question finishes; rollout
-            # growth then follows the original watchdog rules.
-            with patch.object(permissions, 'waiting', side_effect=[True, False, False]), patch.object(
-                    brain, '_rollout_progress', side_effect=[(0, 0), (1, 0), (2, 0), (3, 0)]), patch(
-                    'core.codex_brain.time', SimpleNamespace(monotonic=Mock(side_effect=[0, 100, 200, 200.005]))):
-                self.assertEqual(await brain._next_line(proc), b'after wait\n')
+        def waiting(surface):
+            nonlocal waiting_polls
+            self.assertEqual(surface, "chat:silent")
+            waiting_polls += 1
+            if waiting_polls > 4:
+                declined.set()
+                return False
+            return True
+
+        with patch("core.codex_brain.CODEX_WATCH_INTERVAL_SECONDS", 0.01), \
+             patch("core.codex_brain.CODEX_SILENT_HARD_LIMIT_SECONDS", 0.02), \
+             patch("core.codex_brain.CODEX_WAIT_NOTICE_SECONDS", 0), \
+             patch.object(permissions, "waiting", side_effect=waiting):
+            async with contextlib.aclosing(brain._process_output(proc, lambda: True)) as output:
+                notice = await asyncio.wait_for(anext(output), 0.5)
+                self.assertTrue(declined.is_set())
+                self.assertTrue(notice.data["waiting"])
+                stdout.feed_data(b"after wait\n")
+                self.assertFalse((await anext(output)).data["waiting"])
+                self.assertEqual(await anext(output), b"after wait\n")
 
 
 def tearDownModule():

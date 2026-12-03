@@ -201,7 +201,7 @@ def _finish(session_id: str, run: dict, status: str, error: str | None = None) -
     if run["status"] != "processing":
         return
     _update(session_id, run, status=status, stopping=False, permission=None, error=error,
-            waitingSince=None, providerDetail=None)
+            waitingSince=None, providerDetail=None, waitingOnOpenAI=False)
     run["endedAt"] = time.time()
 
 
@@ -460,6 +460,8 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                             permission_answered(value)
                         elif key == "handoffs":
                             _update(session_id, run, handoffs=value)
+                        elif key == "waiting_on_openai":
+                            _update(session_id, run, waitingOnOpenAI=value)
                         elif key == "tool_event":
                             _responded(run)
                             run["toolEvents"].append(value)

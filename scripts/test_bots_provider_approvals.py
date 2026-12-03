@@ -217,10 +217,11 @@ class Native(ApprovalCase):
             async def drain(self):
                 pass
 
-        async def next_line(_proc):
-            await asyncio.sleep(0)
-            return lines.pop(0) if lines else ""
-        brain._next_line = next_line
+        async def output(_proc, _provider_pending):
+            for line in lines:
+                await asyncio.sleep(0)
+                yield line
+        brain._process_output = output
         return [e async for e in codex_app_turn.events(brain, type("P", (), {"stdin": In()})(), ".", "hi")]
 
     START = [{"id": 1, "result": {}},

@@ -92,6 +92,11 @@ const path = require('node:path');
   assert.equal(at(70, waiting({ permission: { id: 'p' } })), null, 'waiting on the person, not the model');
   assert.equal(at(70, waiting({ connected: false })), null, 'only once the request is sent');
   assert.equal(at(70, waiting({ waitingSince: null })), null);
+  const codexWaiting = waiting({ text: 'Working on it', waitingOnOpenAI: true });
+  assert.equal(at(70, codexWaiting).label, 'Waiting on OpenAI');
+  assert.equal(at(80, codexWaiting).label, 'Waiting on OpenAI', 'no ticking announcement');
+  assert.equal(at(80, { ...codexWaiting, stopping: true }), null);
+  assert.equal(at(80, { ...codexWaiting, waitingOnOpenAI: false }), null);
   for (const status of ['done', 'failed', 'stopped']) assert.equal(at(500, waiting({ status })), null, `no notice after ${status}`);
   assert.equal(at(500, waiting({ status: 'done' }), (T + 400) * 1000), null, 'a finished run is never lost contact');
 
