@@ -1,6 +1,6 @@
 """Discord voice probe: does Kairos hear you in a Discord voice channel, and can you hear it?
 
-Joins the voice channel set for one of your Kairos Discord bots (Settings > Connections > Channels and connectors), plays two short beeps, then
+Joins the voice channel set for one of your Kairos Discord bots (Settings > Connectors > Messaging), plays two short beeps, then
 listens for a while and reports, for your audio only: how many frames arrived, how many were end-to-end encrypted
 (DAVE), how many came before their key (waiting), how many were opened, how many decoded as Opus, and the first error
 of each kind. It prints every DAVE key-change event as it happens, and waits for the bot's voice to be encryptable
@@ -177,7 +177,7 @@ def main() -> int:
     if args.bot:
         bots = [bot for bot in bots if args.bot in (bot.get("id"), bot.get("name"))]
     if not bots:
-        print("No Discord bot with a voice channel and an allowed user (Settings > Connections > Channels and connectors).")
+        print("No Discord bot with a voice channel and an allowed user (Settings > Connectors > Messaging).")
         return 2
     bot = bots[0]
     token = discord_bots_store.resolve_token(bot["id"])

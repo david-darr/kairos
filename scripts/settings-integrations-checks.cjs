@@ -1,4 +1,4 @@
-// Settings > Connections: the tool-server and catalog rows the old Integrations page was checked for (2026-11-17). This was an inline block
+// Settings > Connectors: the tool-server rows (the catalog card left on 2026-12-02; the app list is the directory) the old Integrations page was checked for (2026-11-17). This was an inline block
 // inside the full ui-smoke; it now also runs alone: node scripts/run-electron-test.cjs ui-smoke --settings-integrations-only.
 //   shared = true: the bots half is live (demoState.botsLive) and serves the SAME tool-server records as /api/integrations, as the real
 //   backend does (one store, two endpoints), so each server is ONE row, a bots row. shared = false: the bots half is not answering, so the
@@ -24,13 +24,8 @@ async function run({ js, waitFor, capture, overflow, label = 'desktop', shared =
   if (!await js("!!document.querySelector('.set-page[data-page=connections]')")) {
     await js("import('/static/js/views/settings.js').then(m => m.openSettingsWindow('connections'))");
   }
-  await waitFor("!!document.querySelector('.mcp-catalog')");
   await waitFor(shared ? "!!document.querySelector('[data-server=Notion]')" : "!!document.querySelector('[data-integration=Notion]')");
-  await js("document.querySelector('.mcp-catalog').open = true");
   const text = selector => js(`document.querySelector(${JSON.stringify(selector)})?.textContent || ''`);
-  const inCatalog = id => `.mcp-catalog [data-server=${id}]`;
-  assert.ok(await js(`[...document.querySelectorAll('${inCatalog('deepwiki')} button')].some(b => b.textContent === 'Add')`), label + ' a no-sign-in server offers Add');
-  assert.ok(await js(`[...document.querySelectorAll('${inCatalog('linear')} button')].some(b => b.textContent === 'Add and sign in')`), label + ' an OAuth server offers Add and sign in');
   if (shared) {
     // One row per server, with the bots half's own status and actions; nothing is listed twice.
     for (const name of ['Notion', 'Sentry', 'Local files']) assert.equal(await js(`document.querySelectorAll('.bots-conn-item[data-server="${name}"]').length`), 1, label + ` ${name} is one row`);
@@ -42,11 +37,9 @@ async function run({ js, waitFor, capture, overflow, label = 'desktop', shared =
     assert.ok((await rowText('Notion')).includes('Signed in') && (await rowText('Notion')).includes('Sign out'), label + ' a signed-in server shows it and offers Sign out');
     assert.ok((await rowText('Sentry')).includes('Needs sign-in') && !(await rowText('Sentry')).includes('Sign out'), label + ' a signed-out server offers Sign in only');
   }
-  assert.ok((await text(inCatalog('context7'))).includes('Added'), label + ' an added server is marked');
-  await js("{ const s = document.querySelector('.mcp-catalog-search'); s.value = 'linear'; s.dispatchEvent(new Event('input')); }");
-  assert.equal(await js("document.querySelectorAll('.mcp-catalog-row').length"), 1, label + ' catalog search filters');
+  assert.ok(!await js("!!document.querySelector('.mcp-catalog')"), label + ' no second catalog: the app list is the directory (2026-12-02)');
   assert.deepEqual(await overflow(), [], label + ' integrations overflow');
-  await capture(label + '-mcp-catalog');
+  await capture(label + '-tool-servers');
 }
 
 module.exports = { run, seedSharedServers };

@@ -23,7 +23,7 @@ WINDOW_SECONDS = 24 * 3600
 OUTSIDE_WINDOW_CODE = "131047"   # Meta: "Re-engagement message", more than 24 hours since the person last wrote
 TEMPLATE_PARAM_LIMIT = 900       # kept under Meta's per-variable limit; unverified against a live account
 NO_TEMPLATE = ("WhatsApp allows free text only within 24 hours of your last message to this number, and no approved "
-               "message template is set (Settings > Connections > Channels and connectors > WhatsApp).")
+               "message template is set (Settings > Connectors > Messaging > WhatsApp).")
 
 
 def _digits(number) -> str:

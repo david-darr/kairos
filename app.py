@@ -63,7 +63,7 @@ from routes import (
     sandbox_routes,
     checkpoint_routes,
     agent_routes,
-    connector_routes,
+    connector_routes, connectors_page_routes,
     computer_routes,
     trigger_routes,
     hook_routes,
@@ -375,6 +375,7 @@ app.include_router(agent_routes.router)
 app.include_router(image_routes.router)
 app.include_router(computer_routes.router)
 app.include_router(connector_routes.router)
+app.include_router(connectors_page_routes.router)
 app.include_router(trigger_routes.router)
 app.include_router(hook_routes.router)
 app.include_router(tool_routes.router)

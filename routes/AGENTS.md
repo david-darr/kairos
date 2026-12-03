@@ -10,7 +10,7 @@ Chat: `chat_routes.py`, `session_routes.py`, `background_task_routes.py`,
 `trigger_routes.py`, `hook_routes.py`, `swarm_routes.py`. Forge:
 `forge_routes.py`, `checkpoint_routes.py`. Skills and store: `skills_routes.py`,
 `store_routes.py`, `addon_routes.py`. Integrations: `integrations_routes.py`,
-`connector_routes.py`, `channels_routes.py`, `google_routes.py`,
+`connectors_page_routes.py` (Settings > Connectors), `connector_routes.py`, `channels_routes.py`, `google_routes.py`,
 `email_routes.py`. Models: `model_routes.py`, `model_setup_routes.py`, `model_sign_in_routes.py`,
 `cookbook_routes.py`. Accounts and settings: `auth_routes.py`,
 `settings_routes.py`, `permission_routes.py`, `safety_routes.py` (kill switch, blocked recipients), `system_routes.py`,

@@ -42,14 +42,20 @@ def _target(config: dict):
         return StdioServerParameters(command=config["command"], args=list(config.get("args") or []),
                                      env=config.get("env") or None)
     headers = config.get("headers") or {}
+    from core import net_guard
+    # An account without machine access: every connection resolves once, is checked, and goes to that address
+    # (core/net_guard.py), so a name cannot answer public to the check and private to the connection.
+    guarded = net_guard.guarded()
     if config.get("type") == "sse":
         from mcp.client.sse import sse_client
+        if guarded:
+            return sse_client(config["url"], headers=headers or None,
+                              httpx_client_factory=lambda headers=None, timeout=None, auth=None: net_guard.client(headers=headers, timeout=timeout, auth=auth))
         return sse_client(config["url"], headers=headers or None)
-    if not headers:
+    if not headers and not guarded:
         return config["url"]
-    import httpx2
     from mcp.client.streamable_http import streamable_http_client
-    return streamable_http_client(config["url"], http_client=httpx2.AsyncClient(headers=headers, timeout=CALL_TIMEOUT_SECONDS))
+    return streamable_http_client(config["url"], http_client=net_guard.client(headers=headers, timeout=CALL_TIMEOUT_SECONDS))
 
 
 def _client(config: dict, timeout: float):
@@ -57,9 +63,9 @@ def _client(config: dict, timeout: float):
     return Client(_target(config), read_timeout_seconds=timeout)
 
 
-def _read_only(tool) -> Optional[bool]:
-    """The server's own read-only claim for a tool, or None when it made none."""
-    hint = getattr(getattr(tool, "annotations", None), "read_only_hint", None)
+def _read_only(tool, name: str = "read_only_hint") -> Optional[bool]:
+    """The server's own claim for a tool (read-only, destructive, open-world), or None when it made none."""
+    hint = getattr(getattr(tool, "annotations", None), name, None)
     return hint if isinstance(hint, bool) else None
 
 
@@ -68,7 +74,8 @@ async def list_tools(config: dict, timeout: float = LIST_TIMEOUT_SECONDS) -> lis
     async with _client(config, timeout) as client:
         result = await client.list_tools()
     return [{"name": t.name, "description": t.description or "",
-             "schema": t.input_schema or {"type": "object", "properties": {}}, "read_only": _read_only(t)}
+             "schema": t.input_schema or {"type": "object", "properties": {}}, "read_only": _read_only(t),
+             "destructive": _read_only(t, "destructive_hint"), "open_world": _read_only(t, "open_world_hint")}
             for t in result.tools]
 
 
@@ -263,7 +270,7 @@ async def discover(servers: dict[str, dict]) -> dict[str, dict[str, Any]]:
             _record(name=server, error=_scrub(config, f"{type(e).__name__}: {e}"))
             continue
         _record(name=server, tools=tools)
-        held = integrations.held_tools().get(server, set())
+        held = integrations.hidden_tools().get(server, set())   # held for review, or turned Off (Connectors page)
         for tool in tools:
             if tool["name"] in held:
                 continue
@@ -277,7 +284,7 @@ async def check(item_id: str) -> Optional[dict]:
     task loop): its status, pins and held tools, as the masked record. None
     for an unknown server."""
     from core import integrations, mcp_oauth
-    item = integrations.get_integration(item_id)
+    item = integrations.follow_moved(item_id)   # a catalog address the provider retired moves to its new one
     if item is None or item.get("kind") != "mcp_server":
         return None
     if not item.get("enabled", True):
@@ -287,6 +294,8 @@ async def check(item_id: str) -> Optional[dict]:
         from core import accounts
         if not accounts.has_machine_access():
             return integrations.record_check(item_id, error=accounts.MACHINE_ACCESS_MESSAGE)
+    if not integrations.reachable(item):   # this computer or its network, for an account without machine access
+        return integrations.record_check(item_id, error="This account can't reach an address on this computer or its network.")
     config = integrations.list_mcp_servers_runtime([item_id]).get(item["name"])
     if config is None:  # an OAuth server not signed in is left out until it is
         return integrations.record_check(item_id, signed_out=True)

@@ -156,12 +156,12 @@ export async function run(overlay, identity, onComplete) {
         if (!tokenInput.value.trim()) return;
         // Named generically here — multiple named bots (David's ask
         // 2026-09-01) and picking this one's default model both happen in
-        // Settings > Connections > Channels and connectors afterward, not during this quick-setup step.
+        // Settings > Connectors > Messaging afterward, not during this quick-setup step.
         await api("/api/settings/discord-bots", {
           method: "POST",
           body: JSON.stringify({ name: "Discord Bot", token: tokenInput.value.trim(), allowed_user_id: allowedInput.value.trim() || null }),
         });
-        statusEl.textContent = "Connected. Pick its default model later in Settings > Connections > Channels and connectors.";
+        statusEl.textContent = "Connected. Pick its default model later in Settings > Connectors > Messaging.";
       }});
       return el("div", {}, [
         el("h2", { text: "Talk to Kairos from Discord" }),

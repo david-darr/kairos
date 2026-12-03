@@ -265,7 +265,7 @@ class ExternalBrain:
                 await self._rea_client.start()
                 tools = await self._rea_client.list_tools()
                 integrations.record_check(name="REA", tools=tools)
-                held = integrations.held_tools(self.integration_ids).get("REA", set())
+                held = integrations.hidden_tools(self.integration_ids).get("REA", set())
                 for tool in tools:
                     if tool["name"] in held:
                         continue

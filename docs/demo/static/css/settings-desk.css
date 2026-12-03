@@ -138,10 +138,6 @@
 .kairos-redesign .settings-window .bots-settings-host .bots-conn-search:not(#_) {
   min-height: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; outline: none;
 }
-.kairos-redesign .settings-window .bots-settings-host .mcp-catalog-search:not(#_) {
-  min-height: 38px; background: var(--rd-glass-tint); border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill); box-shadow: none;
-}
-.kairos-redesign .settings-window .bots-settings-host .mcp-catalog-search:not(#_):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 1px; }
 
 @media (prefers-reduced-motion: reduce) {
   .kairos-redesign .settings-window .settings-nav .settings-nav-item { transition: none; }

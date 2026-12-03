@@ -79,6 +79,7 @@ class ImportBody(Body):
     mcp: list[dict] = Field(default_factory=list, max_length=100)
     skills: list[dict] = Field(default_factory=list, max_length=100)
     bot_id: Optional[str] = Field(None, max_length=32)
+    confirm: list[dict] = Field(default_factory=list, max_length=100)   # local commands the person read and confirmed
     # One of the person's own Claude or ChatGPT sign-ins to import from (core/cli_sign_ins.py); none: the usual places.
     sign_in: Optional[str] = Field(None, pattern=r"^(first|[0-9a-f]{10})$")
 
@@ -305,8 +306,8 @@ async def preview_import(sign_in: Optional[str] = Query(None, pattern=r"^(first|
 async def apply_import(body: ImportBody, request: Request):
     if body.mcp and phone_device(request) is not None:  # imported servers are local commands as often as not
         raise HTTPException(status_code=403, detail=phone_devices.DESKTOP_ONLY_MESSAGE)
-    return await _off_thread(lambda: bot_setup_import.apply({"mcp": body.mcp, "skills": body.skills}, bot_id=body.bot_id,
-                                                                     sign_in=body.sign_in))
+    return await _off_thread(lambda: bot_setup_import.apply({"mcp": body.mcp, "skills": body.skills, "confirm": body.confirm},
+                                                                     bot_id=body.bot_id, sign_in=body.sign_in))
 
 
 async def _off_thread(call):

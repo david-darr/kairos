@@ -1,0 +1,130 @@
+"""Settings > Connectors (feat/connectors-page, 2026-12-02): a custom connector, each connector's tools with
+Allowed / Ask / Off, and refreshing them. Removing one is /api/bots/mcp's DELETE. The directory and its one-click connect are the page's app list
+(/api/bots/connections, bot_connections_routes.py). services/connector_page.py does the work.
+
+Every route is the signed-in account's own: connectors live in the account's own integrations file, so another
+account's id (an admin's included) is not found (404). Secrets go in and never come out: no response holds a token.
+The messaging channels keep their own routes (/api/connectors, connector_routes.py); the import keeps
+/api/bots/setup-import (bot_connections_routes.py).
+"""
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from core import mcp_client, mcp_oauth
+from core.middleware import local_api_base, require_user
+from services import connector_page
+
+router = APIRouter(prefix="/api/mcp-connectors", tags=["connectors"])
+
+
+class CustomBody(BaseModel):
+    name: str = Field(..., max_length=80)
+    url: str = Field(..., max_length=connector_page.MAX_URL)
+    auth: str = Field("none", max_length=8)
+    token: Optional[str] = Field(None, max_length=connector_page.MAX_TOKEN)
+    header_name: Optional[str] = Field(None, max_length=64)
+
+
+class ModesBody(BaseModel):
+    modes: dict[str, str] = Field(..., max_length=500)
+
+
+def _missing() -> HTTPException:
+    return HTTPException(status_code=404, detail="No such connector.")
+
+
+async def _added(item: dict) -> dict:
+    """Check a new connector at once; an OAuth one that is not signed in gets its sign-in link."""
+    checked = await mcp_client.check(item["id"]) or item
+    out = {"connector": checked, "sign_in_url": None}
+    if item.get("auth") == "oauth":
+        try:
+            started = await mcp_oauth.start_sign_in(item["id"], local_api_base() + mcp_oauth.CALLBACK_PATH)
+        except (KeyError, ValueError) as error:
+            out["sign_in_error"] = str(error)[:300]
+        else:
+            out["sign_in_url"] = started.get("url")
+    return out
+
+
+class ClaudeCheckBody(BaseModel):
+    sign_in: str = Field("first", pattern=r"^(first|[0-9a-f]{10})$")   # one of this profile's Claude sign-ins
+
+
+@router.post("/claude/check")
+async def claude_connectors(body: Optional[ClaudeCheckBody] = None, user: str = Depends(require_user)) -> dict:
+    """The connectors a Claude chat gets through one of this profile's Claude sign-ins (core/cli_sign_ins.py), from
+    `claude mcp list`, with each one's state. A POST, run only when the person asks: it starts Claude Code, which
+    checks each connector over the network. Another profile's sign-in, or a ChatGPT one, is not found (404)."""
+    import asyncio
+    from core import accounts, cli_sign_ins
+    # Claude Code health-checks every server in that sign-in's setup, which starts its local commands on this computer:
+    # only for an account with machine access (review S3), and one run per account at a time.
+    try:
+        accounts.require_machine_access("Checking Claude's connectors")
+    except accounts.MachineAccessDenied as error:
+        raise HTTPException(status_code=403, detail=str(error))
+    sign_in = (body or ClaudeCheckBody()).sign_in
+    try:
+        if sign_in != cli_sign_ins.FIRST and cli_sign_ins.kind_of(sign_in) != "claude":
+            raise KeyError(sign_in)
+        homes = cli_sign_ins.homes_for_sign_in(sign_in)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="No such Claude sign-in.")
+    key = accounts.current_account() or ""
+    if key in _claude_running:
+        return {**_claude_last.get(key, {"available": True, "connectors": []}), "busy": True, "sign_in": sign_in,
+                "error": "A check is already running. Try again when it finishes."}
+    _claude_running.add(key)
+    try:
+        result = {**await asyncio.to_thread(connector_page.claude_connectors, None, homes), "sign_in": sign_in}
+    finally:
+        _claude_running.discard(key)
+    _claude_last[key] = result
+    return result
+
+
+_claude_running: set = set()   # accounts with a `claude mcp list` in progress
+_claude_last: dict = {}        # account -> its last result, answered while another run is in progress
+
+
+@router.post("/custom")
+async def add_custom(body: CustomBody, user: str = Depends(require_user)) -> dict:
+    try:
+        item = connector_page.create_custom(body.name, body.url, body.auth, body.token, body.header_name)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    return await _added(item)
+
+
+@router.get("/{item_id}/tools")
+async def tools(item_id: str, user: str = Depends(require_user)) -> dict:
+    try:
+        return connector_page.tools(item_id)
+    except KeyError:
+        raise _missing()
+
+
+@router.put("/{item_id}/tools")
+async def set_modes(item_id: str, body: ModesBody, user: str = Depends(require_user)) -> dict:
+    try:
+        connector_page.connector(item_id)
+        from core import connector_modes
+        connector_modes.set_modes(item_id, body.modes)
+        return connector_page.tools(item_id)
+    except KeyError:
+        raise _missing()
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+@router.post("/{item_id}/refresh")
+async def refresh(item_id: str, user: str = Depends(require_user)) -> dict:
+    try:
+        connector_page.connector(item_id)
+    except KeyError:
+        raise _missing()
+    await mcp_client.check(item_id)
+    return connector_page.tools(item_id)
