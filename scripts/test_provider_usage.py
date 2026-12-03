@@ -455,5 +455,114 @@ class ProviderUsageTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(session_manager_store.apply_usage_upgrade({"withheld": set(), "backfills": [], "history": {},
                                                                      "readings": {}}), "applied once")
 
+    async def test_idle_compaction_waits_while_the_kill_switch_is_on(self):
+        """Review N4: no Claude, Codex or API background compaction while work is held."""
+        sid = session_manager.create_session("held chat")["id"]
+        brain = Brain(vault_dir=data.name, session_id=sid)
+        brain._client = object()
+        chat_service._brains[sid] = brain
+        self.addCleanup(chat_service._brains.pop, sid, None)
+        session_manager.set_context_state(sid, {"used_tokens": 390_000, "capacity_tokens": 400_000, "percent": 97.5,
+                                                "measurement": "request", "model": "claude-opus-5-5"})
+        from core import safety_controls
+        with patch.object(safety_controls, "halted", return_value="held"), \
+                patch.object(compaction_limits, "override", return_value=None), \
+                patch.object(chat_service, "_auto_due", side_effect=AssertionError("not even checked")):
+            chat_service.prepare_native_compaction(sid)
+            chat_service.prepare_compaction_ahead(sid)
+        self.assertNotIn(sid, chat_service._native_jobs)
+        # A job that was already queued checks again before it calls the provider.
+        called = []
+
+        async def compact():
+            called.append(True)
+            return {}, None
+        brain.compact = compact
+        with patch.object(compaction_limits, "override", return_value=None):
+            chat_service.prepare_native_compaction(sid)
+        job = chat_service._native_jobs[sid]
+        with patch.object(safety_controls, "halted", return_value="held"):
+            await job
+        self.assertEqual(called, [])
+
+    async def test_saved_tool_results_stay_out_of_files_and_expire(self):
+        """Review N1: originals are the model's, not the person's files; they go with their chat or after 30 days."""
+        import time as clock
+        sid = session_manager.create_session("tool output kept")["id"]
+        ctx = tool_registry.ToolContext(session_id=sid, turn_taint=TurnTaint())
+        excerpt = context_results.bounded("B" * context_results.TEXT_LIMIT + "tail", ctx, name="fixture")
+        reference = re.search(r"/chat-files/[a-f0-9]+", excerpt)[0]
+        from core import chat_files
+        self.assertEqual([f for f in chat_files.list_for_session(sid) if f["name"].startswith("Tool result")], [],
+                         "not listed in Files")
+        self.assertIn("tail", context_results.read(ctx, reference, context_results.TEXT_LIMIT, None))
+        path = chat_files.resolve_local(sid, reference.split("/")[-1])
+        old = clock.time() - context_results.RETENTION_SECONDS - 60
+        session = session_manager.get_session(sid)
+        for entry in session["chat_files"]:
+            entry["created_at"] = old
+        session_manager_store.save_session(session, rebuild_messages_from=session_manager_store.MESSAGES_UNCHANGED)
+        self.assertIn("expired", context_results.read(ctx, reference, 0, None))
+        os.utime(path, (old, old))
+        self.assertGreaterEqual(context_results.sweep(), 1)
+        self.assertFalse(path.exists(), "expired after 30 days")
+        # Deleting a chat takes its results with it, but never bytes another chat also saved.
+        keep_sid = session_manager.create_session("keeps its copy")["id"]
+        gone_sid = session_manager.create_session("deleted")["id"]
+        same = "C" * (context_results.TEXT_LIMIT + 10)
+        for chat in (keep_sid, gone_sid):
+            context_results.bounded(same, tool_registry.ToolContext(session_id=chat, turn_taint=TurnTaint()), name="fixture")
+        only = context_results.bounded("D" * (context_results.TEXT_LIMIT + 10),
+                                       tool_registry.ToolContext(session_id=gone_sid, turn_taint=TurnTaint()), name="fixture")
+        shared_path = chat_files.resolve_local(keep_sid, re.search(r"/chat-files/([a-f0-9]+)", context_results.bounded(
+            same, tool_registry.ToolContext(session_id=keep_sid, turn_taint=TurnTaint()), name="fixture"))[1])
+        only_path = chat_files.resolve_local(gone_sid, re.search(r"/chat-files/([a-f0-9]+)", only)[1])
+        for item in (shared_path, only_path):
+            os.utime(item, (clock.time() - 3600, clock.time() - 3600))
+        session_manager.delete_session(gone_sid)
+        self.assertTrue(shared_path.exists(), "another chat still has it")
+        self.assertFalse(only_path.exists(), "went with its chat")
+
+    async def test_an_openai_checkpoint_keeps_a_text_summary_for_a_model_switch(self):
+        """Review N2: the encrypted checkpoint replays on its own model; a text summary beside it carries the
+        context to any other model."""
+        sid = session_manager.create_session("openai chat")["id"]
+        for index in range(4):
+            session_manager.append_message(sid, "user" if index % 2 == 0 else "assistant", f"message {index}")
+        endpoint = {"id": "oa", "kind": "api", "model": "gpt-6.1-sol", "base_url": "https://api.openai.com/v1"}
+        session = session_manager.get_session(sid)
+        session["model_endpoint_id"] = "oa"
+        session_manager_store.save_session(session, rebuild_messages_from=session_manager_store.MESSAGES_UNCHANGED)
+        from core.external_brain import ExternalBrain
+        live = ExternalBrain("https://api.openai.com/v1", "gpt-6.1-sol", "fake", session_id=sid)
+        chat_service._brains[sid] = live
+        self.addCleanup(chat_service._brains.pop, sid, None)
+        selection = ["oa", "gpt-6.1-sol", "https://api.openai.com/v1"]
+        native = {"message": {"role": "assistant", "content": "", "_response_items": [{"type": "compaction"}]},
+                  "summary": "", "selection": selection}
+
+        async def native_call(*_):
+            return native, "r-native"
+
+        async def text_call(*_):
+            return "We agreed on the plan.", "r-text"
+        fold = {"compactions": [], "to_fold_in": [], "through_index": 2}
+        with patch.object(chat_service, "_write_native_summary", side_effect=native_call), \
+                patch.object(chat_service, "_write_text_summary", side_effect=text_call):
+            summary, run_id = await chat_service._write_summary(sid, endpoint, fold)
+        self.assertEqual((summary, run_id, fold["native"]), ("We agreed on the plan.", "r-text", native))
+        session_manager.compact_session(sid, 2, summary, native=native)
+        same = session_manager.effective_messages(sid, native_model=tuple(selection))
+        self.assertEqual(same[0]["native_compaction"], native["message"], "its own model replays the checkpoint")
+        other = session_manager.effective_messages(sid, native_model=("an", "claude-opus-5-5", "https://api.anthropic.com"))
+        self.assertIn("We agreed on the plan.", other[0]["content"], "another model gets the text summary")
+        self.assertNotIn("native_compaction", other[0])
+        # If the text summary fails, the checkpoint still serves its own model.
+        async def broken(*_):
+            raise RuntimeError("summariser down")
+        with patch.object(chat_service, "_write_native_summary", side_effect=native_call), \
+                patch.object(chat_service, "_write_text_summary", side_effect=broken):
+            self.assertEqual(await chat_service._write_summary(sid, endpoint, dict(fold)), ("", "r-native"))
+
 if __name__ == "__main__":
     unittest.main()

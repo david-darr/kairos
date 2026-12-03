@@ -795,6 +795,12 @@ def _run_tool_index_migration(stop: threading.Event) -> None:
         except Exception:
             # Not fatal: the marker stays "pending", so the next start tries again.
             logger.exception("session store: background check of older CLI usage failed")
+        from core import context_results  # expired and orphaned saved tool results (never raises)
+        if account_id is None:
+            context_results.sweep()
+        else:
+            with accounts.as_account(account_id):
+                context_results.sweep()
 
 
 def start_background_migration() -> Optional[threading.Thread]:
@@ -1282,6 +1288,19 @@ def record_run(run: dict, timeline: Optional[list] = None) -> None:
                 marks = ", ".join("?" for _ in old)
                 conn.execute(f"DELETE FROM run_events WHERE run_id IN ({marks})", old)
                 conn.execute(f"DELETE FROM runs WHERE id IN ({marks})", old)
+
+
+def session_docs() -> list[dict]:
+    """Every chat document of this account, read under the lock and parsed after it."""
+    with _LOCK:
+        raw = [row[0] for row in _connect().execute("SELECT doc FROM sessions")]
+    docs = []
+    for text in raw:
+        try:
+            docs.append(json.loads(text))
+        except ValueError:
+            continue
+    return docs
 
 
 def backfilled_usage() -> list[dict]:

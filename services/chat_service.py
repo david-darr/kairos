@@ -1329,11 +1329,21 @@ async def _stop_native_compaction(session_id):
         await asyncio.gather(job, return_exceptions=True)
 
 
+def _idle_held(session_id: str) -> bool:
+    """The kill switch holds background compaction too: it is model work (and spend) nobody asked for just now.
+    A held chat simply stays as it is; the next message after the switch is off compacts as usual."""
+    from core import safety_controls
+    owner = (session_manager.get_session(session_id) or {}).get("owner_user")
+    return bool(safety_controls.halted(owner))
+
+
 def prepare_native_compaction(session_id: str) -> None:
     """Give an idle Claude Code session or Codex thread one compaction of its own, by the provider, once its
     measured context passes Kairos's threshold."""
     from core import codex_compaction, compaction_limits, settings
     if session_id in _native_jobs or session_id in _busy or not settings.get_setting("auto_compact"):
+        return
+    if _idle_held(session_id):
         return
     brain = _brains.get(session_id)
     session = session_manager.get_session(session_id) or {}
@@ -1352,7 +1362,8 @@ def prepare_native_compaction(session_id: str) -> None:
 
     async def work():
         try:
-            if session_id in _busy or (session_manager.get_session(session_id) or {}).get("context_state") != state:
+            if (session_id in _busy or _idle_held(session_id)
+                    or (session_manager.get_session(session_id) or {}).get("context_state") != state):
                 return
             after, usage = await codex_compaction.compact(brain)
             current = session_manager.get_session(session_id) or {}
@@ -1396,7 +1407,7 @@ def _prepare_claude_compaction(session_id, brain, state):
 
     async def work():
         try:
-            if session_id in _busy or _brains.get(session_id) is not brain:
+            if session_id in _busy or _brains.get(session_id) is not brain or _idle_held(session_id):
                 return
             notice, usage = await brain.compact()
             record = {"trigger": "cli", "method": "cli", "by": "Claude Code", "cli_trigger": "idle",
@@ -1528,6 +1539,8 @@ def prepare_compaction_ahead(session_id: str) -> None:
     so the next message finds it ready. A chat the no-model prune alone will bring back under the line
     needs no summary; the prune is applied, instantly, when the next message goes in. Never raises."""
     try:
+        if _idle_held(session_id):
+            return
         due = _auto_due(session_id)
         if due is None:
             return
@@ -1992,7 +2005,22 @@ async def _write_summary(session_id: str, endpoint: dict, fold: dict) -> tuple[s
         native, run_id = await _write_native_summary(session_id, endpoint, fold, live)
         if native:
             fold["native"] = native
-            return native["summary"], run_id
+            if native["summary"]:
+                return native["summary"], run_id
+            # OpenAI's checkpoint is encrypted and replays only on the same model. A text summary beside it is
+            # what a switch to another model carries (review N2); without one the checkpoint still serves this
+            # model, as before.
+            try:
+                return await _write_text_summary(session_id, endpoint, fold)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("text summary beside the provider checkpoint failed for chat %s", session_id)
+                return "", run_id
+    return await _write_text_summary(session_id, endpoint, fold)
+
+
+async def _write_text_summary(session_id: str, endpoint: dict, fold: dict) -> tuple[str, Optional[str]]:
     checkpoints = fold["compactions"]
     incoming = fold["to_fold_in"]
     if checkpoints and not checkpoints[-1].get("summary"):
