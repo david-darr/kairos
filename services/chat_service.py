@@ -393,11 +393,19 @@ def _remember_claude_session(session_id: str, brain: Optional[AnyBrain], cancell
         session_manager.set_claude_session(session_id, cli_id, len(session.get("messages", [])))
 
 
-def _connector_chips(tally) -> dict:
+def _chip_owner(session_id: str) -> Optional[str]:
+    """The chat's owner (trusted state, as the tools resolve it), so a chip names the account a call really used."""
+    try:
+        return tool_registry._tab_task_owner(tool_registry.ToolContext(session_id=session_id))
+    except Exception:
+        return None
+
+
+def _connector_chips(tally, session_id: Optional[str] = None, is_admin: bool = False) -> dict:
     """The connector calls a turn made, kept on its reply for the chat's inline chips (core/connector_products.py):
     product, account and what each did, never what it returned. Nothing when it used no connector."""
     try:
-        chips = connector_products.chips_for_timeline(tally.timeline)
+        chips = connector_products.chips_for_timeline(tally.timeline, _chip_owner(session_id) if session_id else None, is_admin)
     except Exception:
         logger.exception("could not describe a turn's connector calls")
         chips = []
@@ -743,7 +751,7 @@ async def _send_message(session_id: str, text: str, attachment_ids: list[str] | 
     _record_turn_telemetry(session_id, endpoint, brain, usage)
     session_manager.append_message(session_id, "assistant", reply,
                                    extra={**(_tool_rounds(brain, endpoint) or {}), "run_id": context.run_id,
-                                          **_recovery_extra(brain), **_connector_chips(tally)})
+                                          **_recovery_extra(brain), **_connector_chips(tally, session_id, is_admin)})
     _remember_claude_session(session_id, brain)
     _turn_done(scope, context, "done", text, reply)
     _reply_hook(session_id, endpoint, text, reply)
@@ -996,7 +1004,7 @@ async def _stream_message(session_id: str, text: str, attachment_ids: list[str] 
                           "failure_model_endpoint_id": endpoint["id"],
                           "failure_model_name": endpoint["name"], "failure_had_tools": bool(extra)})
         extra["run_id"] = context.run_id
-        extra.update(_connector_chips(tally))
+        extra.update(_connector_chips(tally, session_id, is_admin))
         # Helpers this turn handed work to stop with it (core/helpers.py).
         helpers.stop_parent(f"chat:{session_id}")
         session_manager.append_message(session_id, "assistant", _reply_text(reply_parts, goal_turn),
@@ -1025,7 +1033,7 @@ async def _stream_message(session_id: str, text: str, attachment_ids: list[str] 
     session_manager.append_message(session_id, "assistant", reply,
                                    status="failed" if provider_failed else None,
                                    extra={**(_tool_rounds(brain, endpoint) or {}), "run_id": context.run_id, **_recovery_extra(brain),
-                                          **_connector_chips(tally),
+                                          **_connector_chips(tally, session_id, is_admin),
                                           **({"failure_kind": "model_error", "failure_model_endpoint_id": endpoint["id"],
                                               "failure_model_name": endpoint["name"]} if provider_failed else {})})
     _remember_claude_session(session_id, brain)
@@ -1067,6 +1075,7 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
     drafted: set = set()
     tool_summaries = {}
     tool_chips = {}
+    chip_owner = _chip_owner(session_id)
     try:
         while True:
             done, _ = await asyncio.wait({next_chunk, next_ask, next_computer}, return_when=asyncio.FIRST_COMPLETED)
@@ -1100,7 +1109,8 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
                         tool_summaries[call_id] = _forge_tool_summary(step["detail"])
                         # A connector's call: its product, account and what it did, for the chat's inline chip
                         # (core/connector_products.py).
-                        tool_chips[call_id] = connector_products.chip_for(step["name"], step["detail"])
+                        tool_chips[call_id] = connector_products.chip_for(step["name"], step["detail"], chip_owner,
+                                                                          bool(getattr(getattr(brain, "actual", brain), "is_admin", False)))
                     yield {"run_id": context.run_id if context else None, "tool_step": {
                         "phase": "started" if started else "finished", "id": call_id,
                         "name": step["name"], "summary": tool_summaries.get(call_id, ""),

@@ -355,7 +355,7 @@ export function mount(host, ctx = {}) {
       box.append(line);
     }
     const asServer = app.kind === 'mcp' && !app.id.startsWith('catalog:') ? servers.find(x => x.id === app.id) : null;
-    if (asServer && !asServer.rea_managed) {
+    if (asServer && !asServer.rea_managed && asServer.mcp_type === 'http') {
       const add = Button({ label: 'Add another account', iconName: 'plus', disabled: !!busy || servers.length >= limit, onClick: () => openAccount(asServer, 'add', 'app') });
       add.setAttribute('data-act', 'add-account');
       box.append(el('div', { class: 'bots-conn-account' }, [el('span', { class: 'bots-row-hint', text: asServer.connector?.accounts > 1
@@ -392,13 +392,14 @@ export function mount(host, ctx = {}) {
         Button({ label: 'Test', iconName: 'refresh-cw', disabled: !!busy, onClick: () => testServer(server.id) }),
         server.auth === 'oauth' ? (server.signed_in ? Button({ label: 'Sign out', disabled: !!busy, onClick: () => signOut(server) }) : Button({ label: 'Sign in', disabled: !!busy, onClick: () => signIn({ id: server.id, label: server.name }) })) : null,
         Button({ label: 'Edit', iconName: 'pencil', disabled: !!busy, onClick: () => editServer(server) }),
-        server.rea_managed ? null : Button({ label: 'Add account', iconName: 'plus', disabled: !!busy || servers.length >= limit, onClick: () => openAccount(server, 'add', 'server') }),
-        server.rea_managed ? null : Button({ label: 'Rename account', disabled: !!busy, onClick: () => openAccount(server, 'rename', 'server') }),
+        accountable(server) ? Button({ label: 'Add account', iconName: 'plus', disabled: !!busy || servers.length >= limit, onClick: () => openAccount(server, 'add', 'server') }) : null,
+        accountable(server) ? Button({ label: 'Rename account', disabled: !!busy, onClick: () => openAccount(server, 'rename', 'server') }) : null,
+        server.opt_in ? Button({ label: 'Use in every chat', disabled: !!busy, onClick: () => everywhere(server) }) : null,
         Button({ label: 'Disconnect', variant: 'danger', iconName: 'trash-2', disabled: !!busy, onClick: () => removeServer(server) }),
       ].filter(Boolean))]),
     ]), `server:${server.id}`);
     const labels = ['tools', 'test', server.auth === 'oauth' ? (server.signed_in ? 'sign-out' : 'sign-in') : null, 'edit',
-      server.rea_managed ? null : 'add-account', server.rea_managed ? null : 'rename-account', 'remove'].filter(Boolean);
+      accountable(server) ? 'add-account' : null, accountable(server) ? 'rename-account' : null, server.opt_in ? 'everywhere' : null, 'remove'].filter(Boolean);
     item.querySelectorAll('.bots-conn-actions .bots-btn').forEach((b, i) => b.setAttribute('data-act', labels[i]));
     if (accountForms.get(server.id)?.where === 'server') item.append(accountForm(accountForms.get(server.id), server, { redraw: () => draw(),
       onCancel: () => { accountForms.delete(server.id); draw(); }, done: result => accountSaved(server, result) }));
@@ -406,6 +407,12 @@ export function mount(host, ctx = {}) {
     if (openTools.has(server.id)) item.append(toolsPanel(server, toolStates.get(server.id), () => draw(true)));
     return item;
   }
+  // Accounts are for connectors reached over the network; a local command has none (connector_accounts.add_account).
+  const accountable = server => !server.rea_managed && server.mcp_type === 'http';
+  const everywhere = server => run('everywhere', async () => {
+    await api(`/api/mcp-connectors/${encodeURIComponent(server.id)}/everywhere`, { method: 'POST', toast: false });
+    await load(true);
+  }, { done: `${server.connector?.display || server.name} is now on in every chat that uses all connectors.` });
   function openAccount(server, mode, where) {
     accountForms.set(server.id, { ...accountState(mode, server), where });
     draw();

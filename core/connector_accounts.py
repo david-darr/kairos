@@ -25,7 +25,7 @@ from typing import Optional
 from core import integrations
 from core.atomic_io import write_json_atomic
 
-LABEL_RULE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,29}")
+LABEL_RULE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._@+-]{0,59}")   # a name or an email address; nothing else
 FIRST_LABEL = "Account 1"
 
 
@@ -88,7 +88,7 @@ def groups(items=None) -> list[dict]:
         group["accounts"].append({"id": item["id"], "label": info["account"], "display": info["display"],
                                   "default": info["default"], "name": item["name"], "enabled": item.get("enabled", True),
                                   "auth": item.get("auth") or ("key" if item.get("api_key_encrypted") else "none"),
-                                  "state": state or "unchecked", "rea": is_rea(item),
+                                  "state": state or "unchecked", "rea": is_rea(item), "opt_in": bool(item.get("chat_opt_in")),
                                   "icon": item.get("server_icon") or None})
     for group in out.values():
         group["accounts"].sort(key=lambda a: (not a["default"], a["label"].lower()))
@@ -98,7 +98,7 @@ def groups(items=None) -> list[dict]:
 def clean_label(label, group: list[dict], self_id: Optional[str] = None) -> str:
     label = " ".join(str(label or "").split())
     if not LABEL_RULE.fullmatch(label):
-        raise ValueError("Name the account in up to 30 letters, digits, spaces, dots, - or _.")
+        raise ValueError("Name the account in up to 60 letters, digits, spaces and . _ - @ +, such as Work or you@work.com.")
     taken = {(i.get("account_label") or (FIRST_LABEL if not i.get("added_account") else i["name"])).lower()
              for i in group if i["id"] != self_id}
     if label.lower() in taken:
@@ -106,11 +106,12 @@ def clean_label(label, group: list[dict], self_id: Optional[str] = None) -> str:
     return label
 
 
-def _server_name(base: dict, label: str) -> str:
-    """"Atlassian" + "Sentarus" -> "Atlassian-Sentarus": a server name (so a tool prefix) no other connector has."""
+def _server_name(stem_from: str, label: str) -> str:
+    """"Atlassian" + "Sentarus" -> "Atlassian-Sentarus": a server name (so a tool prefix) no other connector has, with no
+    double underscore in Claude's spelling of it (connector_page.clean_name refuses one)."""
     from services import connector_page
-    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", base["name"]).strip("_.-")[:24] or "Connector"
-    tail = re.sub(r"[^A-Za-z0-9]+", "_", label).strip("_")[:14] or "account"
+    stem = re.sub(r"_+", "_", re.sub(r"[^A-Za-z0-9-]+", "_", stem_from)).strip("_-")[:24] or "Connector"
+    tail = re.sub(r"[^A-Za-z0-9]+", "_", label.split("@")[0]).strip("_")[:14] or "account"
     name = f"{stem}-{tail}"
     for n in range(2, 50):
         try:
@@ -121,10 +122,16 @@ def _server_name(base: dict, label: str) -> str:
 
 
 def add_account(item_id: str, label, token: Optional[str] = None, header_name: Optional[str] = None) -> dict:
-    """Add another account to the connector `item_id` belongs to: the same address (or command) and sign-in kind, with
-    its own sign-in. Its token, headers, variables and sign-in are never copied from another account; the app
-    registration of an OAuth connector (its client id) is, since it names the app, not the person. Returns the new masked
-    record; an OAuth one still needs signing in."""
+    """Add another account to the connector `item_id` belongs to: the same address and sign-in kind, with its own
+    sign-in. Its token, headers and sign-in are never copied from another account; the app registration of an OAuth
+    connector (its client id) is, since it names the app, not the person. Returns the new masked record; an OAuth one
+    still needs signing in.
+
+    - A local command (stdio) has no accounts: refused, so nothing is created or started (review S1). Its variables are
+      what would tell two "accounts" apart, and a command must go through the import's review, never a copy.
+    - The new account gets the first account's tool modes, so a tool turned Off there is Off here too (review S2).
+    - It is not on in chats that use "every connector" (enabled_integration_ids None) until the person turns it on, in a
+      chat's + > Connectors or for every chat with use_everywhere (chat_opt_in)."""
     data = integrations._load()
     base = data.get(item_id)
     if not base or base.get("kind") != "mcp_server":
@@ -132,10 +139,15 @@ def add_account(item_id: str, label, token: Optional[str] = None, header_name: O
     from core.rea_integration import is_rea
     if is_rea(base):
         raise ValueError("REA runs on this computer and has no accounts.")
+    if base.get("mcp_type") != "http":
+        raise ValueError("A connector that runs a command on this computer has no accounts. "
+                         "To use other details, add it again through Add > Tool server or the import.")
     group = [i for i in _items(data.values()) if connector_key(i) == connector_key(base)]
     label = clean_label(label, group)
-    first = next((i for i in group if not i.get("added_account")), base)
-    name = _server_name(first, label)
+    first = next((i for i in group if not i.get("added_account")), None)
+    product = describe(first or base)["product"]
+    # The plain-named first account names the rest; with it removed, the product does (review N3).
+    name = _server_name(first["name"] if first else product, label)
     fields = {"name": name, "mcp_type": base["mcp_type"], "command": base.get("command"), "args": list(base.get("args") or []),
               "url": base.get("url"), "http_kind": base.get("http_kind") or "http",
               "call_timeout_minutes": base.get("call_timeout_minutes", integrations.DEFAULT_CALL_MINUTES),
@@ -155,8 +167,13 @@ def add_account(item_id: str, label, token: Optional[str] = None, header_name: O
     saved = integrations.save_mcp_config(fields)
     data = integrations._load()
     record = data[saved["id"]]
-    record.update({"connector": connector_key(base), "connector_name": describe(first)["product"],
-                   "account_label": label, "added_account": True})
+    key = connector_key(base)
+    record.update({"connector": key, "connector_name": product, "account_label": label, "added_account": True,
+                   "chat_opt_in": True, "tool_modes": dict((first or base).get("tool_modes") or {})})
+    if first is not None and "connector" not in data.get(first["id"], {}):
+        # Kept on the first account too, so a later catalog change cannot split the group (review N4). Its name, tools and
+        # sign-in are untouched.
+        data[first["id"]]["connector"] = key
     if oauth and base.get("oauth_client"):
         record["oauth_client"] = dict(base["oauth_client"])
     write_json_atomic(integrations.integrations_file(), data)
@@ -175,6 +192,17 @@ def rename_account(item_id: str, label) -> dict:
     return integrations.get_integration_masked(item_id)
 
 
+def use_everywhere(item_id: str) -> dict:
+    """An added account becomes like any connector: on in every chat that has not narrowed its connectors."""
+    data = integrations._load()
+    item = data.get(item_id)
+    if not item or item.get("kind") != "mcp_server":
+        raise KeyError(item_id)
+    item.pop("chat_opt_in", None)
+    write_json_atomic(integrations.integrations_file(), data)
+    return integrations.get_integration_masked(item_id)
+
+
 def tool_prefix(item: dict) -> str:
     return integrations.claude_tool_name(item["name"], "")
 
@@ -184,7 +212,7 @@ def prompt_note(integration_ids=None) -> str:
     account. Empty when every connector has one account (the usual case, so most prompts do not change)."""
     from core.rea_integration import is_rea
     items = [i for i in _items() if i.get("enabled", True) and not is_rea(i)
-             and (integration_ids is None or i["id"] in integration_ids)]
+             and (integration_ids is None and not i.get("chat_opt_in") or integration_ids is not None and i["id"] in integration_ids)]
     lines = []
     for group in groups(items):
         if len(group["accounts"]) < 2:

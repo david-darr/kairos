@@ -1163,7 +1163,8 @@
       { id: "i-atl", kind: "mcp_server", name: "Atlassian", mcp_type: "http", url: "https://mcp.atlassian.com/v2/mcp", has_api_key: false, auth: "oauth", signed_in: true, header_names: [], env_names: [],
         status: { state: "working", tools: 24, checked_at: now - 200, error: null }, pinned: true, held_tools: [], connector: { ...ATLASSIAN, account: "Sentarus", default: true, display: "Atlassian - Sentarus" } },
       { id: "i-atl2", kind: "mcp_server", name: "Atlassian-FedStack", mcp_type: "http", url: "https://mcp.atlassian.com/v2/mcp", has_api_key: false, auth: "oauth", signed_in: true, header_names: [], env_names: [],
-        status: { state: "working", tools: 24, checked_at: now - 200, error: null }, pinned: true, held_tools: [], connector: { ...ATLASSIAN, account: "FedStack", default: false, display: "Atlassian - FedStack" } }];
+        status: { state: "working", tools: 24, checked_at: now - 200, error: null }, pinned: true, held_tools: [], connector: { ...ATLASSIAN, account: "FedStack", default: false, display: "Atlassian - FedStack" },
+        opt_in: !!state.connectorOptIn }];   // a new account starts on only where chosen (core/connector_accounts.py)
   }
   const CONNECTOR_CHIPS = [
     { product: "atlassian", name: "Atlassian", mark: "atlassian", color: "#0052CC", account: "FedStack", action: "Searched jira issues using jql", kind: "mcp", tool: "mcp__Atlassian-FedStack__searchJiraIssuesUsingJql", ok: true },
@@ -1175,7 +1176,8 @@
       const c = row.connector || { key: row.id, product: row.name, product_id: row.name.toLowerCase(), description: "", mark: "", color: "", account: "Account 1", default: true, display: row.name };
       const group = groups.get(c.key) || { key: c.key, product: c.product, product_id: c.product_id, description: c.description, mark: c.mark, color: c.color, accounts: [] };
       group.accounts.push({ id: row.id, label: c.account, display: c.display, default: c.default, name: row.name, enabled: row.enabled !== false,
-        auth: row.auth, state: row.auth === "oauth" && !row.signed_in ? "signed_out" : (row.status?.state || "unchecked"), rea: !!row.rea_managed, icon: null });
+        auth: row.auth, state: row.auth === "oauth" && !row.signed_in ? "signed_out" : (row.status?.state || "unchecked"), rea: !!row.rea_managed,
+        opt_in: !!row.opt_in, icon: null });
       groups.set(c.key, group);
     }
     return { connectors: [...groups.values()].sort((a, b) => a.product.localeCompare(b.product)),

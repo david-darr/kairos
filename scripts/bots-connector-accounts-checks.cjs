@@ -116,6 +116,21 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, n
       }
     }
 
+    // -- a new account is off in chats that use every connector until it is turned on (review S2) -------------------------------
+    demoState.connectorOptIn = true;
+    await js("import('/static/js/api.js').then(m => m.clearSharedReads?.()); true");
+    await openChat();
+    await openPopup();
+    assert.equal(await js("document.querySelector('.connectors-row[data-key=\"i-atl2\"]').getAttribute('aria-checked')"), 'false', 'the new account is off here');
+    assert.match(await text('.connectors-row[data-key="i-atl2"] small'), /off until you turn it on/);
+    assert.equal(await js("document.querySelector('.connectors-row[data-key=\"catalog:atlassian\"]').getAttribute('aria-checked')"), 'mixed');
+    await js("document.querySelector('.connectors-row[data-key=\"i-atl2\"]').click(); true");
+    for (let i = 0; i < 40 && !lastWrite('POST', /\/api\/sessions\/s1\/integrations$/); i++) await delay(100);
+    const chosen = JSON.parse(lastWrite('POST', /\/api\/sessions\/s1\/integrations$/).body).enabled_integration_ids;
+    assert.ok(Array.isArray(chosen) && chosen.includes('i-atl2') && chosen.includes('i-atl'), `turning it on here chooses it explicitly: ${chosen}`);
+    await key('Escape');
+    delete demoState.connectorOptIn;
+
     // -- the live strip -------------------------------------------------------------------------------------------------------
     win.setContentSize(1440, 900); await delay(300);
     const live = await js(`import('/static/js/chatConnectorChips.js').then(m => {
@@ -142,6 +157,8 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, n
       enabled: true, call_timeout_minutes: 10, result_budget: 8000, status: { state: 'working', tools: 4, checked_at: 1, error: null } });
     store.servers.push({ id: 'c-board', name: 'Board', transport: 'http', url: 'https://mcp.board.test/mcp', command: '', args: [], headers: {}, env: {}, oauth: null,
       auth: 'oauth', signedIn: true, enabled: true, call_timeout_minutes: 10, result_budget: 8000, status: { state: 'working', tools: 3, checked_at: 1, error: null } });
+    store.servers.push({ id: 'c-local', name: 'localcmd', transport: 'stdio', url: '', command: 'npx', args: ['-y', 'some-server'], headers: {}, env: {}, oauth: null,
+      enabled: false, call_timeout_minutes: 10, result_budget: 8000, status: null });
     const openPage = async () => {
       await js("import('/static/js/views/settings.js').then(m => m.openSettingsWindow('connections'))");
       await waitFor("document.querySelector('.set-page')?.dataset.page === 'connections' && !!document.querySelector('.bots-conn [data-server=docs] [data-act=add-account]')", 15000);
@@ -157,6 +174,8 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, n
     assert.match(await text('.bots-conn-accountform .bots-conn-status.error'), /token/);
     assert.equal(await js("document.querySelector('[data-field=account-token]').type"), 'password', 'the token box is masked');
     assert.equal(await js("document.querySelector('[data-field=account-token]').autocomplete"), 'new-password');
+    assert.match(await text('.bots-conn-accountform'), /same tool settings as Account 1: anything Off there is Off here too/, 'the form says the tool settings carry over');
+    assert.match(await text('.bots-conn-accountform'), /off in your chats until you turn it on/, 'and that it starts off in chats');
     await fill('[data-field=account-token]', SECRET);
     await shot('page-add-desktop-night');
     const before = writes.filter(w => /\/api\/mcp-connectors\/c-docs\/accounts$/.test(w.path)).length;
@@ -165,6 +184,11 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, n
     assert.equal(writes.filter(w => /\/api\/mcp-connectors\/c-docs\/accounts$/.test(w.path)).length, before + 1, 'sent once, when the form is right');
     assert.deepEqual(JSON.parse(lastWrite('POST', /\/api\/mcp-connectors\/c-docs\/accounts$/).body), { label: 'Work', token: SECRET });
     assert.ok(await js("[...document.querySelectorAll('.bots-conn .bots-row-title')].some(n => n.textContent === 'docs - Account 1')"), 'the first account is named Account 1 once there are two');
+    assert.ok(!await has('[data-server=docs] [data-act=everywhere]') && await has('[data-server=docs-Work] [data-act=everywhere]'), 'only the new account offers Use in every chat');
+    await click('[data-server=docs-Work] [data-act=everywhere]');
+    await waitFor("!document.querySelector('[data-server=docs-Work] [data-act=everywhere]')");
+    assert.ok(lastWrite('POST', /\/api\/mcp-connectors\/[^/]+\/everywhere$/), 'Use in every chat is sent');
+    assert.ok(!await has('[data-server=localcmd] [data-act=add-account]'), 'a local command has no Add account');
     await noSecret('after adding an account');
     // Rename: only the name is sent.
     await click('[data-server=docs-Work] [data-act=rename-account]');

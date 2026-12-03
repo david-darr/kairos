@@ -82,7 +82,9 @@ class TwoAccounts(unittest.TestCase):
         runtime = integrations.list_mcp_servers_runtime()
         self.assertEqual(set(runtime), {"Atlassian"}, "an account not signed in yet is not handed to any model")
         sign_in(second["id"], "access-fedstack")
-        runtime = integrations.list_mcp_servers_runtime()
+        self.assertEqual(set(integrations.list_mcp_servers_runtime()), {"Atlassian"},
+                         "a new account is not in chats that use every connector until it is turned on (review S2)")
+        runtime = integrations.list_mcp_servers_runtime([first["id"], second["id"]])
         self.assertEqual(runtime["Atlassian"]["headers"]["Authorization"], "Bearer access-sentarus")
         self.assertEqual(runtime["Atlassian-FedStack"]["headers"]["Authorization"], "Bearer access-fedstack")
         groups = connector_accounts.groups()
@@ -100,7 +102,7 @@ class TwoAccounts(unittest.TestCase):
             connector_accounts.add_account(first["id"], "Work")
         second = connector_accounts.add_account(first["id"], "Work", token=TOKEN_B)
         self.assertEqual(second["header_names"], ["X-Api-Key"], "the same header the first account uses")
-        runtime = integrations.list_mcp_servers_runtime()
+        runtime = integrations.list_mcp_servers_runtime([first["id"], second["id"]])
         self.assertEqual(runtime["Jira"]["headers"]["X-Api-Key"], TOKEN_A)
         self.assertEqual(runtime[second["name"]]["headers"]["X-Api-Key"], TOKEN_B)
         raw = Path(integrations.integrations_file()).read_text(encoding="utf-8")
@@ -115,7 +117,7 @@ class TwoAccounts(unittest.TestCase):
     def test_labels_are_clean_unique_and_renaming_keeps_the_tool_names(self):
         first = atlassian()
         second = connector_accounts.add_account(first["id"], "Sentarus")
-        for bad in ("", " ", "x" * 31, "<b>", "a/b", "sentarus", "Account 1"):
+        for bad in ("", " ", "x" * 61, "<b>", "a/b", "sentarus", "Account 1", "@work"):
             with self.assertRaises(ValueError, msg=bad):
                 connector_accounts.add_account(first["id"], bad)
         renamed = connector_accounts.rename_account(second["id"], "Sentarus Inc")
@@ -136,6 +138,73 @@ class TwoAccounts(unittest.TestCase):
         self.assertNotEqual(a["name"], b["name"])
         self.assertEqual(len(connector_accounts.groups()[0]["accounts"]), 3)
 
+    def test_a_local_command_has_no_accounts_and_nothing_is_created_or_started(self):
+        # Review S1: a copy of a command would run at once and skip the import's review; it is refused outright.
+        item = integrations.create_mcp_server("Files", "stdio", command="npx", args=["-y", "server"])
+        before = Path(integrations.integrations_file()).read_bytes()
+        started = []
+        with patch.object(mcp_client, "list_tools", lambda *a, **k: started.append(a)):
+            with self.assertRaisesRegex(ValueError, "runs a command on this computer has no accounts"):
+                connector_accounts.add_account(item["id"], "Second")
+        self.assertEqual(Path(integrations.integrations_file()).read_bytes(), before, "nothing was saved")
+        self.assertEqual(started, [], "nothing was started")
+
+    def test_a_new_account_keeps_the_first_accounts_tool_modes_and_starts_chosen_only(self):
+        first = atlassian()
+        with_tools(first["id"], ["exportEverything", "getJiraIssue", "createJiraIssue"])
+        connector_modes.set_modes(first["id"], {"exportEverything": "off", "createJiraIssue": "allow"})
+        second = connector_accounts.add_account(first["id"], "FedStack")
+        sign_in(first["id"], "a"); sign_in(second["id"], "b")
+        with_tools(second["id"], ["exportEverything", "getJiraIssue", "createJiraIssue"])
+        self.assertEqual(integrations.get_integration(second["id"])["tool_modes"], {"exportEverything": "off", "createJiraIssue": "allow"})
+        self.assertEqual(connector_modes.claude_mode("mcp__Atlassian-FedStack__exportEverything"), "off", "Off stays Off")
+        self.assertIn("exportEverything", integrations.hidden_tools()["Atlassian-FedStack"])
+        self.assertTrue(second["opt_in"])
+        self.assertNotIn("Atlassian-FedStack", integrations.list_mcp_servers_runtime(), "not in 'every connector' chats")
+        self.assertFalse(any(t["name"].startswith("mcp__Atlassian-FedStack__") for t in integrations.reference_tools()))
+        self.assertEqual(connector_accounts.prompt_note(None), "", "a chat using every connector has one Atlassian account")
+        self.assertIn("Atlassian-FedStack", integrations.list_mcp_servers_runtime([first["id"], second["id"]]), "on where chosen")
+        self.assertTrue(next(a for a in connector_accounts.groups()[0]["accounts"] if a["id"] == second["id"])["opt_in"])
+        connector_accounts.use_everywhere(second["id"])
+        self.assertIn("Atlassian-FedStack", integrations.list_mcp_servers_runtime())
+        self.assertFalse(integrations.get_integration_masked(second["id"])["opt_in"])
+        with self.assertRaises(KeyError):
+            connector_accounts.use_everywhere("nope")
+
+    def test_the_group_key_is_kept_on_the_first_account_and_survives_its_removal(self):
+        first = atlassian()
+        second = connector_accounts.add_account(first["id"], "Sentarus")
+        self.assertEqual(integrations.get_integration(first["id"])["connector"], "catalog:atlassian", "review N4")
+        self.assertEqual(integrations.get_integration(first["id"])["name"], "Atlassian")
+        integrations.delete_integration(first["id"])
+        third = connector_accounts.add_account(second["id"], "FedStack")
+        self.assertEqual(third["name"], "Atlassian-FedStack", "named after the product, not an added account (review N3)")
+        self.assertEqual(len(connector_accounts.groups()), 1)
+
+    def test_a_name_that_splits_tool_names_is_refused(self):
+        # Review N2: "My_ Server" is mcp__My__Server__... in Claude's spelling.
+        for bad in ("My_ Server", "a__b", "x_.y"):
+            with self.assertRaisesRegex(ValueError, "underscore"):
+                connector_page.create_custom(bad, "https://split.example.test/mcp")
+            with self.assertRaisesRegex(ValueError, "underscore"):
+                integrations.create_mcp_server(bad, "http", url="https://split.example.test/mcp")
+            with self.assertRaisesRegex(ValueError, "underscore"):
+                integrations.save_mcp_config({"name": bad, "mcp_type": "http", "url": "https://split.example.test/mcp"})
+        connector_page.create_custom("My Server", "https://ok.example.test/mcp")
+        added = connector_accounts.add_account(atlassian()["id"], "a_ _b")
+        self.assertNotIn("__", integrations.claude_tool_name(added["name"], "x").replace("mcp__", "", 1)[:-3])
+
+    def test_a_second_account_asks_the_provider_which_account(self):
+        from core import mcp_oauth
+        url = "https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=s"
+        self.assertEqual(mcp_oauth.choose_account_url(url, "Work"), url + "&prompt=select_account")
+        self.assertIn("login_hint=me%40work.com", mcp_oauth.choose_account_url(url, "me@work.com"))
+        ms = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=x"
+        self.assertIn("prompt=select_account", mcp_oauth.choose_account_url(ms))
+        other = "https://auth.atlassian.com/authorize?client_id=x"
+        self.assertEqual(mcp_oauth.choose_account_url(other, "Work"), other, "a provider not known to support it: unchanged")
+        self.assertEqual(mcp_oauth.choose_account_url(url + "&prompt=consent"), url + "&prompt=consent", "an existing prompt stays")
+
     def test_rea_has_no_accounts_and_the_server_limit_holds(self):
         with patch("core.rea_integration.is_rea", lambda item: True):
             item = integrations.create_mcp_server("Local", "stdio", command="rea-mcp")
@@ -155,6 +224,7 @@ class Namespacing(unittest.TestCase):
         permissions._session_rules.clear()
         self.first = atlassian()
         self.second = connector_accounts.add_account(self.first["id"], "Sentarus")
+        connector_accounts.use_everywhere(self.second["id"])   # as a person who turned it on everywhere
         for item in (self.first, self.second):
             sign_in(item["id"], "access-" + item["id"])
             with_tools(item["id"], ["searchJiraIssuesUsingJql", "createJiraIssue"])
@@ -280,14 +350,40 @@ class Chips(unittest.TestCase):
     def test_claude_ai_and_kairos_own_tools(self):
         chip = connector_products.chip_for("mcp__claude_ai_Gmail__search_threads")
         self.assertEqual((chip["product"], chip["name"], chip["account"], chip["action"]), ("gmail", "Gmail", "via Claude", "Searched threads"))
-        drive = connector_products.chip_for("mcp__hive_mind__google_drive", json.dumps({"action": "list", "account": "me@work.test"}))
-        self.assertEqual((drive["name"], drive["account"], drive["action"]), ("Google Drive", "me@work.test", "Listed"))
-        mail = connector_products.chip_for("send_email", {"account": "ann@gmail.com", "to": "x"})
+        from core import email_read, email_send, google_workspace
+        # Review N1: the account is the one the call really uses for its owner, never the model's own argument.
+        known = {"g1": "me@work.test", "g2": "default@work.test"}
+
+        def resolve(owner, wanted, calendar=False, admin=False):
+            if owner != "bea":
+                raise google_workspace.GoogleError("Unknown Google account", 404)
+            if wanted is None:
+                return "g2"
+            hit = next((k for k, v in known.items() if v == wanted), None)
+            if not hit:
+                raise google_workspace.GoogleError("Unknown Google account", 404)
+            return hit
+        with patch.object(google_workspace, "resolve_own_account", resolve), \
+             patch.object(google_workspace, "accounts_for", lambda user: [{"id": k, "email": v} for k, v in known.items()]):
+            drive = connector_products.chip_for("mcp__hive_mind__google_drive", json.dumps({"action": "list", "account": "me@work.test"}), "bea")
+            self.assertEqual((drive["name"], drive["account"], drive["action"]), ("Google Drive", "me@work.test", "Listed"))
+            self.assertEqual(connector_products.chip_for("google_drive", {"action": "list"}, "bea")["account"], "default@work.test",
+                             "no argument: the account it falls back to")
+            self.assertIsNone(connector_products.chip_for("google_drive", {"account": "invented@evil.test"}, "bea")["account"],
+                              "an invented account is not shown as used")
+            self.assertIsNone(connector_products.chip_for("google_drive", {"account": "me@work.test"}, "dave")["account"],
+                              "another owner's resolution")
+            self.assertIsNone(connector_products.chip_for("google_drive", {"account": "me@work.test"})["account"], "no owner, no account")
+            codex = connector_products.chip_for("shell", {"command": "& \"py\" \"cli.py\" kairos_tool_call --name google_drive --args_json '{\"action\": \"list\", \"account\": \"me@work.test\"}'"}, "bea")
+            self.assertEqual((codex["name"], codex["account"], codex["action"]), ("Google Drive", "me@work.test", "Listed"), "Codex's tool command")
+        with patch.object(email_send, "accounts", lambda user: [{"email": "ann@gmail.com", "can_send": True}, {"email": "off@x.test", "can_send": False}]):
+            mail = connector_products.chip_for("send_email", {"account": "ann@gmail.com", "to": "x"}, "bea")
+            self.assertIsNone(connector_products.chip_for("send_email", {"account": "off@x.test"}, "bea")["account"], "sending off there")
+        with patch.object(email_read, "mailboxes", lambda user, kind: [{"email": "inbox@x.test", "via": "Email tab"}]):
+            self.assertEqual(connector_products.chip_for("read_email", {}, "bea")["account"], "inbox@x.test")
         self.assertEqual((mail["product"], mail["name"], mail["action"]), ("gmail", "Gmail", "Sent email"))
         self.assertEqual(connector_products.chip_for("read_email", {})["name"], "Email")
         self.assertEqual(connector_products.chip_for("kairos_tool_call", {"name": "google_calendar", "arguments": {"action": "create"}})["action"], "Created")
-        codex = connector_products.chip_for("shell", {"command": "& \"py\" \"cli.py\" kairos_tool_call --name google_drive --args_json '{\"action\": \"list\", \"account\": \"a@b.test\"}'"})
-        self.assertEqual((codex["name"], codex["account"], codex["action"]), ("Google Drive", "a@b.test", "Listed"), "Codex's tool command")
         self.assertIsNone(connector_products.chip_for("shell", {"command": "ls -la"}))
         for not_one in ("Read", "Bash", "mcp__hive_mind__search_vault", "mcp__kairos_apps__x", "", None, "mcp__x"):
             self.assertIsNone(connector_products.chip_for(not_one), not_one)
@@ -316,10 +412,12 @@ class Chips(unittest.TestCase):
             seen.append(user)
             return [{"id": "m1", "label": "me@gmu.edu"}, {"id": "m2", "label": "me@fedstack.com"}]
         connector_products.register_product("outlook_test", "Outlook", description="Microsoft 365 mail", mark="microsoft",
-                                            color="#0078D4", tools=("outlook_test_mail_send",), accounts=accounts)
+                                            color="#0078D4", tools=("outlook_test_mail_send",), accounts=accounts,
+                                            resolve_account=lambda owner, wanted, admin, tool: wanted if owner == "bea" and wanted in ("me@gmu.edu", "me@fedstack.com") else None)
         self.addCleanup(lambda: (connector_products._PRODUCTS.pop("outlook_test", None),
                                  connector_products._TOOLS.pop("outlook_test_mail_send", None)))
-        chip = connector_products.chip_for("outlook_test_mail_send", {"account": "me@fedstack.com"})
+        chip = connector_products.chip_for("outlook_test_mail_send", {"account": "me@fedstack.com"}, "bea")
+        self.assertIsNone(connector_products.chip_for("outlook_test_mail_send", {"account": "made@up.test"}, "bea")["account"])
         self.assertEqual((chip["name"], chip["account"], chip["mark"], chip["action"]), ("Outlook", "me@fedstack.com", "microsoft", "Sent mail"))
         listed = next(p for p in connector_products.builtin_products("bea") if p["id"] == "outlook_test")
         self.assertEqual([a["label"] for a in listed["accounts"]], ["me@gmu.edu", "me@fedstack.com"])

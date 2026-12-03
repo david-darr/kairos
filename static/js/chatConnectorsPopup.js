@@ -27,7 +27,7 @@ async function readConnectors() {
     return { builtin: [], connectors: all.filter(i => i.kind === 'mcp_server').map(i => ({
       key: i.id, product: i.name, description: '', mark: '', color: '',
       accounts: [{ id: i.id, label: i.name, display: i.name, default: true, name: i.name, enabled: i.enabled !== false,
-        state: i.status?.state || 'unchecked', rea: !!i.rea_managed, icon: i.server_icon || null }] })) };
+        state: i.status?.state || 'unchecked', rea: !!i.rea_managed, opt_in: !!i.opt_in, icon: i.server_icon || null }] })) };
   }
 }
 
@@ -46,9 +46,11 @@ export async function openConnectorsPopup({ anchor, sessionId, onManage }) {
   if (!host.isConnected) return null;
 
   const accounts = data.connectors.flatMap(g => g.accounts);
-  // null = every ordinary connector (REA only when chosen), as the session stores it.
+  // null = every ordinary connector, as the session stores it. REA and an added account not yet on everywhere (opt_in,
+  // core/connector_accounts.py) are on only where chosen.
   let enabled = session ? (session.enabled_integration_ids ?? null) : null;
-  const isOn = a => enabled === null ? !a.rea : enabled.includes(a.id);
+  const chosenOnly = a => !!(a.rea || a.opt_in);
+  const isOn = a => enabled === null ? !chosenOnly(a) : enabled.includes(a.id);
   const menu = el('div', { class: 'overflow-menu rd-menu connectors-popover', role: 'dialog', 'aria-label': 'Connectors' });
   const rows = el('div', { class: 'connectors-popover-rows', role: 'group', 'aria-label': 'Connectors for this chat' });
   let closing = false, saving = Promise.resolve();
@@ -64,9 +66,9 @@ export async function openConnectorsPopup({ anchor, sessionId, onManage }) {
 
   async function save(next) {
     const before = enabled;
-    const ordinary = accounts.filter(a => !a.rea);
-    // Every ordinary account on and no REA: store null, so a connector added later is on here too (as before).
-    enabled = next.length === ordinary.length && ordinary.every(a => next.includes(a.id)) && !accounts.some(a => a.rea && next.includes(a.id)) ? null : next;
+    const ordinary = accounts.filter(a => !chosenOnly(a));
+    // Every ordinary account on and nothing chosen-only: store null, so a connector added later is on here too (as before).
+    enabled = next.length === ordinary.length && ordinary.every(a => next.includes(a.id)) && !accounts.some(a => chosenOnly(a) && next.includes(a.id)) ? null : next;
     draw();
     if (!id) return;
     saving = saving.then(() => api(`/api/sessions/${id}/integrations`, { method: 'POST', toast: false,
@@ -95,6 +97,7 @@ export async function openConnectorsPopup({ anchor, sessionId, onManage }) {
   function accountHint(a, single = false) {
     if (!a.enabled) return 'Switched off in Settings';
     if (STATE_HINT[a.state]) return STATE_HINT[a.state];
+    if (a.opt_in && enabled === null && !isOn(a)) return 'New account: off until you turn it on';
     return single ? (a.state === 'working' ? 'Connected' : '') : a.default ? 'Default account' : '';
   }
 

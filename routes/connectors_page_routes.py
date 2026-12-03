@@ -128,6 +128,16 @@ async def rename_account(item_id: str, body: AccountBody, user: str = Depends(re
         raise HTTPException(status_code=400, detail=str(error))
 
 
+@router.post("/{item_id}/everywhere")
+async def use_everywhere(item_id: str, user: str = Depends(require_user)) -> dict:
+    """An added account becomes on in every chat that has not narrowed its connectors (it starts chosen-only)."""
+    from core import connector_accounts
+    try:
+        return {"connector": connector_accounts.use_everywhere(item_id)}
+    except KeyError:
+        raise _missing()
+
+
 @router.post("/custom")
 async def add_custom(body: CustomBody, user: str = Depends(require_user)) -> dict:
     try:

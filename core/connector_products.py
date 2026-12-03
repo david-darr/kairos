@@ -17,11 +17,15 @@ Three kinds of product:
       connector_products.register_product(
           "outlook", "Outlook", description="Mail, calendar and files from Microsoft 365",
           mark="microsoft", color="#0078D4", tools=("outlook_mail_list", "outlook_mail_send", ...),
-          account_arg="account", accounts=lambda user: [{"id": a["id"], "label": a["email"]} for a in ...])
+          account_arg="account", resolve_account=lambda owner, requested, admin, tool: microsoft.resolve(owner, requested),
+          accounts=lambda user: [{"id": a["id"], "label": a["email"]} for a in ...])
 
-  `tools` are the registered tool names (core/tool_registry.py); `account_arg` names the argument that says which
-  account a call acts on; `accounts(user)` lists the owner's connected accounts for the + popup. Nothing here reads a
-  token or decides access: it only names what a call already did.
+  `tools` are the registered tool names (core/tool_registry.py); `account_arg` names the argument that asks for an
+  account; `resolve_account(owner, requested, admin, tool)` returns the label (an email address) of the account the
+  call really uses for that owner, exactly as the tool resolves it, or None when it would not resolve (review N1: a
+  chip names the account that acted, never the model's own argument; with no resolver the chip names no account);
+  `accounts(user)` lists the owner's connected accounts for the + popup. Nothing here reads a token or decides access:
+  it only names what a call already did.
 
 Marks: `mark` is a key the UI draws (static/js/connectorMarks.js): a bundled logo when there is one, otherwise the
 product's initial on its colour. An MCP server that sends its own icon in its server info (a data: image, checked in
@@ -60,13 +64,14 @@ MAX_LABEL = 80
 
 def register_product(product_id: str, name: str, *, description: str = "", mark: Optional[str] = None,
                      color: Optional[str] = None, tools: Iterable[str] = (), account_arg: Optional[str] = "account",
-                     accounts: Optional[Callable] = None) -> dict:
+                     accounts: Optional[Callable] = None, resolve_account: Optional[Callable] = None) -> dict:
     """Register a built-in integration as a connector product (see the module docstring). Registering the same id again
     replaces it, so a module can call this at import without caring how often it is imported."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,40}", product_id or ""):
         raise ValueError("a product id is lowercase letters, digits, _ . or -")
     spec = {"id": product_id, "name": str(name)[:60], "description": str(description)[:120], "mark": mark or product_id,
-            "color": color or COLORS.get(product_id) or "", "account_arg": account_arg, "accounts": accounts, "builtin": True}
+            "color": color or COLORS.get(product_id) or "", "account_arg": account_arg, "accounts": accounts,
+            "resolve_account": resolve_account, "builtin": True}
     with _LOCK:
         for tool, owner in list(_TOOLS.items()):
             if owner == product_id:
@@ -170,9 +175,18 @@ def _args(detail) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def _account_from_args(args: dict, key: Optional[str]) -> Optional[str]:
-    value = args.get(key) if key else None
-    return str(value).strip()[:MAX_LABEL] if isinstance(value, str) and value.strip() else None
+def _resolved_account(spec: dict, tool: str, args: dict, owner: Optional[str], admin: bool) -> Optional[str]:
+    """The account the call really uses, from the product's own resolver for this owner; None without one."""
+    resolve = spec.get("resolve_account")
+    key = spec.get("account_arg")
+    requested = args.get(key) if key else None
+    if not resolve or not owner or (requested is not None and not isinstance(requested, str)):
+        return None
+    try:
+        label = resolve(owner, requested or None, admin, tool)
+    except Exception:
+        return None   # a name it does not know, or no account at all: the chip names none
+    return str(label).strip()[:MAX_LABEL] if label else None
 
 
 def _chip(product_id: str, name: str, mark: str, color: str, account: Optional[str], action: str,
@@ -199,9 +213,10 @@ def _mcp_chip(server: str, tool: str) -> Optional[dict]:
     return None
 
 
-def chip_for(tool_name: Optional[str], detail=None) -> Optional[dict]:
+def chip_for(tool_name: Optional[str], detail=None, owner: Optional[str] = None, admin: bool = False) -> Optional[dict]:
     """The chip for one tool call, or None when it is not a connector's (a file read, a shell command, ...).
-    `detail` is the call's input as the run timeline keeps it (JSON text, possibly clipped) or a dict."""
+    `detail` is the call's input as the run timeline keeps it (JSON text, possibly clipped) or a dict. `owner` (the
+    chat's owner, trusted state) lets a built-in product name the account the call really used."""
     name = str(tool_name or "")
     if not name:
         return None
@@ -209,7 +224,7 @@ def chip_for(tool_name: Optional[str], detail=None) -> Optional[dict]:
     if name in ("kairos_tool_call", "mcp__hive_mind__kairos_tool_call"):   # the search bridge: the tool it called
         inner = args.get("name") or args.get("tool") or args.get("tool_name")
         if isinstance(inner, str) and inner and inner != name:
-            return chip_for(inner, args.get("arguments") if isinstance(args.get("arguments"), dict) else None)
+            return chip_for(inner, args.get("arguments") if isinstance(args.get("arguments"), dict) else None, owner, admin)
         return None
     if name == "shell" and "kairos_tool_call" in str(args.get("command") or ""):
         # Codex reaches connectors through Kairos's tool command (system_prompt.for_codex): the tool it named.
@@ -218,13 +233,13 @@ def chip_for(tool_name: Optional[str], detail=None) -> Optional[dict]:
         if not hit:
             return None
         inner = re.search(r"--args_json\s+'(\{.*?\})'", command)
-        return chip_for(hit.group(1), inner.group(1) if inner else None)
+        return chip_for(hit.group(1), inner.group(1) if inner else None, owner, admin)
     if name.startswith("mcp__"):
         server, _, tool = name[5:].partition("__")
         if not tool:
             return None
         if server == "hive_mind":
-            return chip_for(tool, args)
+            return chip_for(tool, args, owner, admin)
         if server.startswith("claude_ai_"):
             label = server[len("claude_ai_"):].replace("_", " ").strip()
             pid = CLAUDE_AI.get(label.lower()) or re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_") or "connector"
@@ -243,21 +258,21 @@ def chip_for(tool_name: Optional[str], detail=None) -> Optional[dict]:
     spec = _PRODUCTS[pid]
     # "outlook_mail_send" under product "outlook" reads as "mail send": the product's own prefix says nothing new.
     bare = name[len(pid) + 1:] if name.startswith(pid + "_") and len(name) > len(pid) + 1 else name
-    chip = _chip(pid, spec["name"], spec["mark"], spec["color"], _account_from_args(args, spec.get("account_arg")),
+    chip = _chip(pid, spec["name"], spec["mark"], spec["color"], _resolved_account(spec, name, args, owner, admin),
                  action_label(bare, args))
     if pid == "email" and chip["account"] and re.search(r"@(gmail|googlemail)\.com$", chip["account"], re.I):
         chip.update({"product": "gmail", "name": "Gmail", "mark": "gmail", "color": COLORS["gmail"]})
     return chip
 
 
-def chips_for_timeline(timeline: list[dict]) -> list[dict]:
+def chips_for_timeline(timeline: list[dict], owner: Optional[str] = None, admin: bool = False) -> list[dict]:
     """The chips a finished turn keeps on its reply: one per connector call, in order, each with the timeline time of its
     start (`at`, how the reply finds the call's detail in its run) and whether it worked. Names only; no output."""
     out = []
     for index, step in enumerate(timeline or []):
         if step.get("kind") != "tool_started":
             continue
-        chip = chip_for(step.get("name"), step.get("detail"))
+        chip = chip_for(step.get("name"), step.get("detail"), owner, admin)
         if not chip:
             continue
         ok = next((s.get("ok") for s in timeline[index + 1:]
@@ -277,10 +292,35 @@ def _google_accounts(user):
 
 register_product("google", "Google", description="Drive, Sheets, Forms and Calendar", mark="google_drive",
                  color=COLORS["google_calendar"], accounts=_google_accounts)   # the + popup's row; its tools are below
-register_product("google_drive", "Google Drive", description="Files and folders in Google Drive", tools=("google_drive",))
-register_product("google_sheets", "Google Sheets", description="Read and edit spreadsheets", tools=("google_sheets",))
-register_product("google_forms", "Google Forms", description="Create forms and read responses", tools=("google_forms",))
-register_product("google_calendar", "Google Calendar", description="Events in Google Calendar", tools=("google_calendar",))
+def _google_account(owner, requested, admin, tool):
+    """As core/google_chat_tools resolves it: the owner's own account, the calendar one for Calendar."""
+    from core import google_workspace as google
+    ident = google.resolve_own_account(owner, requested, calendar=tool == "google_calendar", admin=admin)
+    return next((a.get("email") for a in google.accounts_for(owner) if a["id"] == ident), None) or ident
+
+
+def _email_account(owner, requested, admin, tool):
+    """As the email tools resolve it (core/email_read._pick, core/email_send.accounts)."""
+    if tool == "list_email_accounts":
+        return None
+    if tool == "send_email":
+        from core import email_send
+        rows = [r for r in email_send.accounts(owner) if r["can_send"]]
+        wanted = (requested or "").strip().lower()
+        match = next((r for r in rows if r["email"].lower() == wanted), None) if wanted else (rows[0] if rows else None)
+        return match["email"] if match else None
+    from core import email_read
+    return email_read._pick(owner, requested, kind="write" if tool in ("draft_email", "organize_email") else "read")["email"]
+
+
+register_product("google_drive", "Google Drive", description="Files and folders in Google Drive", tools=("google_drive",),
+                 resolve_account=_google_account)
+register_product("google_sheets", "Google Sheets", description="Read and edit spreadsheets", tools=("google_sheets",),
+                 resolve_account=_google_account)
+register_product("google_forms", "Google Forms", description="Create forms and read responses", tools=("google_forms",),
+                 resolve_account=_google_account)
+register_product("google_calendar", "Google Calendar", description="Events in Google Calendar", tools=("google_calendar",),
+                 resolve_account=_google_account)
 register_product("email", "Email", description="Read, draft and send email", mark="email",
                  tools=("list_email_accounts", "list_email", "read_email", "read_email_attachment", "draft_email",
-                        "organize_email", "send_email"))
+                        "organize_email", "send_email"), resolve_account=_email_account)

@@ -82,6 +82,7 @@ def _masked(item: dict, items=None) -> dict:
         out["mcp_type"] = item.get("mcp_type")
         from core.rea_integration import is_rea
         out["rea_managed"] = is_rea(item)
+        out["opt_in"] = bool(item.get("chat_opt_in"))   # an added account: on only where it is chosen (connector_accounts)
         if item.get("mcp_type") == "stdio":
             out["command"] = item.get("command", "")
             out["args"] = item.get("args", [])
@@ -244,6 +245,13 @@ def mcp_catalog() -> list[dict]:
              (s.get("url") or "").rstrip("/") in added} for s in servers]
 
 
+def chosen_only(item: dict) -> bool:
+    """A server a chat or bot that uses "every connector" leaves out: REA, and an added account of a connector until the
+    person turns it on everywhere (core/connector_accounts.py)."""
+    from core.rea_integration import is_rea
+    return is_rea(item) or bool(item.get("chat_opt_in"))
+
+
 def list_mcp_servers_runtime(only_ids: Optional[list[str]] = None) -> dict[str, dict]:
     """Live mcp_servers dict for ClaudeAgentOptions, keys are integration
     names, secrets decrypted — runtime use only, never returned from an API.
@@ -257,8 +265,8 @@ def list_mcp_servers_runtime(only_ids: Optional[list[str]] = None) -> dict[str, 
     for item in _load().values():
         if item["kind"] != "mcp_server" or not item.get("enabled", True):
             continue
-        if only_ids is None and is_rea(item):
-            continue  # REA needs an explicit choice in this chat or agent.
+        if only_ids is None and chosen_only(item):
+            continue  # REA, and an added account not yet on everywhere, need an explicit choice in this chat or agent.
         if item.get("mcp_type") == "stdio" and not accounts.has_machine_access():
             continue  # a local command is this computer's to run; a record made earlier does not start without the grant
         if only_ids is not None and item["id"] not in only_ids:
@@ -366,7 +374,7 @@ def reference_tools(only_ids=None, user=None, is_admin=False, surface="claude") 
     from core.rea_integration import is_rea
     for item in _load().values():
         if (item.get("kind") != "mcp_server" or not item.get("enabled", True)
-                or (only_ids is None and is_rea(item))
+                or (only_ids is None and chosen_only(item))
                 or (only_ids is not None and item["id"] not in only_ids)
                 or (item.get("admin_only") and not is_admin)
                 or (item.get("owner") and item["owner"] != user and not is_admin)
@@ -473,6 +481,16 @@ def reserved_server_name(name) -> bool:
     return re.sub(r"[^a-zA-Z0-9_-]", "_", str(name or "")).lower() in RESERVED_SERVER_NAMES
 
 
+DOUBLE_UNDERSCORE = ("That name would read wrong in tool names: avoid two underscores together, or an underscore next "
+                     "to a space or other sign.")
+
+
+def splits_tool_names(name) -> bool:
+    """Whether Claude's spelling of this server name holds "__", the separator in mcp__<server>__<tool>: the chips and
+    the unattended-run fence would then read the wrong server (review N2). Refused for a new server."""
+    return "__" in re.sub(r"[^a-zA-Z0-9_-]", "_", str(name or ""))
+
+
 def create_mcp_server(name: str, mcp_type: str, command: Optional[str] = None,
                        args: Optional[list[str]] = None, url: Optional[str] = None,
                        api_key: Optional[str] = None, auth: Optional[str] = None, *, replace_id=None, keep_api_key: bool = False) -> dict:
@@ -482,6 +500,8 @@ def create_mcp_server(name: str, mcp_type: str, command: Optional[str] = None,
         raise ValueError("mcp_type must be 'stdio' or 'http'")
     if reserved_server_name(name):
         raise ValueError("That name is Kairos's own. Choose another name for this server.")
+    if not replace_id and splits_tool_names(name):
+        raise ValueError(DOUBLE_UNDERSCORE)
     if mcp_type == "stdio":
         accounts.require_machine_access("A local MCP command")
     if mcp_type == "stdio" and not command:
@@ -569,6 +589,8 @@ def save_mcp_config(fields: dict, replace_id: Optional[str] = None) -> dict:
         raise ValueError("a server's name cannot change once it is added")
     if not previous and reserved_server_name(fields.get("name")):
         raise ValueError("That name is Kairos's own. Choose another name for this server.")
+    if not previous and splits_tool_names(fields.get("name")):
+        raise ValueError(DOUBLE_UNDERSCORE)
     if any(i.get("kind") == "mcp_server" and i["name"] == fields["name"] and i["id"] != replace_id for i in data.values()):
         raise ValueError("another MCP server already uses that name")
     old = previous or {}
