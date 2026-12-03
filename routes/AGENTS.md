@@ -6,7 +6,7 @@ access, validate input, call `services/` or `core/`.
 ## Where things are
 
 Chat: `chat_routes.py`, `session_routes.py`, `background_task_routes.py`,
-`run_routes.py`. Agents and work: `agent_routes.py`, `task_routes.py`,
+`run_routes.py`, `chat_workspace_routes.py` (a chat's read-only workspace). Agents and work: `agent_routes.py`, `task_routes.py`,
 `trigger_routes.py`, `hook_routes.py`, `swarm_routes.py`. Forge:
 `forge_routes.py`, `checkpoint_routes.py`. Skills and store: `skills_routes.py`,
 `store_routes.py`, `addon_routes.py`. Integrations: `integrations_routes.py`,

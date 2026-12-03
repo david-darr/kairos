@@ -54,7 +54,7 @@ class ProjectFileTests(unittest.TestCase):
         for path in ('binary.bin', 'large.txt'):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 files.project_file(self.project, path)
-        with patch('services.forge_sessions._linked', side_effect=lambda path: path.name == 'src'):
+        with patch('services.confined_files.linked', side_effect=lambda path: path.name == 'src'):
             with self.assertRaisesRegex(ValueError, 'Links'):
                 files.project_file(self.project, 'src/code.py')
             with patch.object(files.forge_git, 'run_git', return_value=(128, 'not git')):

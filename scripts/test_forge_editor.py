@@ -33,7 +33,7 @@ class EditorTests(unittest.TestCase):
     def test_confinement_and_content_cap(self):
         for name in ['../x', '.git/config', '.GIT', '/x', 'x\\y', 'x:stream', 'NUL', 'x.', 'dir/../x']:
             with self.subTest(name=name), self.assertRaises(ValueError): confined(ROOT, name)
-        with patch('services.forge_sessions._linked', return_value=True), self.assertRaises(ValueError): confined(ROOT, 'linked/file')
+        with patch('services.confined_files.linked', return_value=True), self.assertRaises(ValueError): confined(ROOT, 'linked/file')
         service = self.service()
         for content in ['a\0b', 'é' * TEXT_CAP]:
             with self.assertRaises(ValueError): service.save_file('s', 'README.md', content, 'old', '1')
@@ -89,7 +89,7 @@ if '--integration' in sys.argv:
             for name in ('../outside', '.git', '.git/config', '.GIT/config', 'dir/../outside'):
                 with self.subTest(name=name), self.assertRaises(ValueError):
                     self.service.save_file(sid, name, 'edit', '', '', True)
-            with patch('services.forge_sessions._linked', side_effect=lambda path: path.name == 'code.txt'):
+            with patch('services.confined_files.linked', side_effect=lambda path: path.name == 'code.txt'):
                 with self.assertRaises(ValueError): self.service.save_file(sid, 'code.txt', 'edit', '', '', True)
 
 if __name__ == '__main__': unittest.main()

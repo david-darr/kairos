@@ -203,6 +203,8 @@ def _finish(session_id: str, run: dict, status: str, error: str | None = None) -
     _update(session_id, run, status=status, stopping=False, permission=None, error=error,
             waitingSince=None, providerDetail=None, waitingOnOpenAI=False)
     run["endedAt"] = time.time()
+    from services import chat_workspace
+    chat_workspace.forget(session_id)
 
 
 def _responded(run: dict) -> None:
@@ -474,6 +476,10 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                             run["revision"] += 1
                             _broadcast({"type": "tool_step", "sessionId": session_id,
                                         "turnId": run["turnId"], "revision": run["revision"], "value": value})
+                            from services import chat_workspace   # a finished file write: paths only, owner's windows
+                            changed = chat_workspace.note_step(session_id, run["turnId"], value)
+                            if changed:
+                                broadcast_owner(changed)
                         elif key == "tool_input":
                             _draft(session_id, run, value)
         if run.get("_filter"):

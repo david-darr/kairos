@@ -495,6 +495,16 @@ def _load_event(event_id: str) -> dict:
         raise KeyError(event_id) from exc
 
 
+def load_event(event_id: str) -> dict:
+    """One saved event as written: a running turn's still carries `before_files` (path to blob id)."""
+    return _load_event(event_id)
+
+
+def read_blob(root: str | Path, oid: str) -> bytes:
+    """The stored bytes of one checkpointed file (a before or after id from an event's changes)."""
+    return _read_object(_repo(Path(root).resolve()), oid)[1]
+
+
 def _current_blob_oid(root: Path, name: str) -> str | None:
     path = root / name
     if not path.resolve().is_relative_to(root) or any(p.is_symlink() for p in [path, *path.parents] if p != root):
