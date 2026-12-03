@@ -8,7 +8,9 @@ class Node {
     this.tag = tag; this.children = []; this.attrs = attrs; this.dataset = {}; this.hidden = !!attrs.hidden;
     this.value = ''; this.title = attrs.title || ''; this.text = attrs.text || '';
     this.classes = new Set((attrs.class || '').split(' ').filter(Boolean));
-    this.classList = { add: (...xs) => xs.forEach(x => this.classes.add(x)), remove: (...xs) => xs.forEach(x => this.classes.delete(x)), contains: x => this.classes.has(x) };
+    this.classList = { add: (...xs) => xs.forEach(x => this.classes.add(x)), remove: (...xs) => xs.forEach(x => this.classes.delete(x)), contains: x => this.classes.has(x),
+      toggle: (x, on) => ((on ?? !this.classes.has(x)) ? this.classes.add(x) : this.classes.delete(x)) };
+    this.style = { setProperty() {} };
     this.listeners = {};
     for (const [key, value] of Object.entries(attrs)) if (key.startsWith('data-')) this.dataset[key.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = value;
     this.append(...children);
@@ -49,6 +51,8 @@ const chatStream = { listInFlight: () => inflight, getInFlight: id => inflight.f
 const observers = [];
 class MutationObserver { constructor(fn) { this.fn = fn; observers.push(this); } observe() {} disconnect() {} }
 const context = vm.createContext({ el, document, chatStream, createMascot: () => el('kairos-mascot'), matchMedia: () => desktop, MutationObserver, Date });
+// The chat lists' nesting (chatFamilyTree.js), loaded as it is.
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../static/js/chatFamilyTree.js'), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/export /g, ''), context);
 const source = fs.readFileSync(path.join(__dirname, '../static/js/redesignConversations.js'), 'utf8').trimStart().replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
 vm.runInContext(source + '\nthis.parts = { conversationGroups, conversationCounts, mountConversations };', context);
 const { conversationGroups: group, conversationCounts: counts, mountConversations } = context.parts;

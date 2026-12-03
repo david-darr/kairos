@@ -42,14 +42,20 @@ def _target(config: dict):
         return StdioServerParameters(command=config["command"], args=list(config.get("args") or []),
                                      env=config.get("env") or None)
     headers = config.get("headers") or {}
+    from core import net_guard
+    # An account without machine access: every connection resolves once, is checked, and goes to that address
+    # (core/net_guard.py), so a name cannot answer public to the check and private to the connection.
+    guarded = net_guard.guarded()
     if config.get("type") == "sse":
         from mcp.client.sse import sse_client
+        if guarded:
+            return sse_client(config["url"], headers=headers or None,
+                              httpx_client_factory=lambda headers=None, timeout=None, auth=None: net_guard.client(headers=headers, timeout=timeout, auth=auth))
         return sse_client(config["url"], headers=headers or None)
-    if not headers:
+    if not headers and not guarded:
         return config["url"]
-    import httpx2
     from mcp.client.streamable_http import streamable_http_client
-    return streamable_http_client(config["url"], http_client=httpx2.AsyncClient(headers=headers, timeout=CALL_TIMEOUT_SECONDS))
+    return streamable_http_client(config["url"], http_client=net_guard.client(headers=headers, timeout=CALL_TIMEOUT_SECONDS))
 
 
 def _client(config: dict, timeout: float):

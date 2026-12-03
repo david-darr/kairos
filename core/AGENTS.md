@@ -13,7 +13,8 @@ where state lives. Routes and services call into it; it never imports `tabs/`.
 - **Tools:** `tool_registry.py` declares every model tool once, for all
   providers. `tool_search.py` is the search bridge for tools not listed directly;
   `tool_access.py` issues Codex's per-turn tool tokens; `hive_mind_server.py`
-  serves the tools to Claude; `memory_tools.py` holds the shared-memory tools.
+  serves the tools to Claude; `memory_tools.py` holds the shared-memory tools; `chat_family_tools.py`: start_chat, message_chat
+  (`chat_watch.py`: which nested chats a window has open, so their turns ask there instead of the Inbox).
 - **Safety:** `permissions.py` (the one approval gate), `turn_taint.py` and
   `untrusted.py` (outside content), `middleware.py` and `auth.py` (accounts),
   `phone_devices.py` (the iPhone app's pairing codes and device tokens) and
@@ -30,7 +31,7 @@ where state lives. Routes and services call into it; it never imports `tabs/`.
   `model_prices.py` (the bundled dated price snapshot), `price_feeds.py` (public price lists, daily),
   `context_breakdown.py` (what fills a local or API chat's window, by part).
 - **Integrations:** `integrations.py`, `mcp_client.py`, `mcp_bridge.py`, `connector_modes.py` (each MCP tool's
-  Allowed / Ask / Off, Settings > Connectors), `mcp_oauth.py`, `connectors/`, `channels/`, `email_send.py`, `email_attachments.py`
+  Allowed / Ask / Off, Settings > Connectors), `net_guard.py` (connections checked against private addresses), `mcp_oauth.py`, `connectors/`, `channels/`, `email_send.py`, `email_attachments.py`
   (reading one, attaching on send and draft), `google_workspace.py`, `dav_client.py`. Push to devices: `mobile_activity.py`
   (the outbox and enrollments), `web_push.py` (browsers), `phone_push.py` (the
   iPhone app, through the push relay; `specs/phone-api.md`).

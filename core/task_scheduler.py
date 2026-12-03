@@ -27,6 +27,7 @@ from typing import Optional
 
 from core import events, file_checkpoints, helpers, logs as log_files, outbox, runs, token_usage, task_scope
 from core.brain import Brain
+from core.codex_brain import CodexBrain
 from core.builtin_tasks import BUILTIN_TASKS
 from services.agent_service import AdmissionDenied, agent_service, is_silent
 from services.task_service import task_service
@@ -98,8 +99,9 @@ def _task_brain(task: dict, *, session_id: Optional[str] = None):
         where = f"{agent['name']}'s page" if agent else "Tasks"
         raise ValueError(f"the model this runs on has been removed; pick another on {where}")
     brain = _build_brain(endpoint, session_id=session_id, is_admin=False, agent_id=agent["id"] if agent else None)
-    if not agent and isinstance(brain, Brain):
-        # A plain task on an explicit Claude connection honours its named connectors too (review S5).
+    if not agent and isinstance(brain, (Brain, CodexBrain)):
+        # A plain task on an explicit Claude or Codex connection honours its named connectors too (review S5;
+        # Codex: nested chats review S1, core/codex_brain.py unattended_mcp_override).
         brain.allowed_connectors = list(task.get("allowed_connectors") or [])
     return brain
 

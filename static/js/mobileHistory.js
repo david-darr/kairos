@@ -4,6 +4,7 @@ import { button, go, haptic, longPress } from './mobileShared.js';
 import { emptyState } from './kairosParts.js';
 import { ICONS } from './icons.js';
 import { workingChats, chatAge } from './redesignChatParts.js';
+import { familyOrder, foldButton, placeRow, onFoldChange } from './chatFamilyTree.js';
 
 const saved = { query: '', working: false, model: '', scroll: 0 };
 export function mountHistory(page) {
@@ -65,8 +66,11 @@ export function mountHistory(page) {
       } } : { text: 'New chat', onClick: () => go('chat', { mobilePage: 0 }) } });
       empty.setAttribute('role', 'status'); list.append(empty);
     }
-    for (const session of filtered) {
-      const row = el('div', { class: 'ms-history-row', 'data-session-id': session.id });
+    // A chat a chat started sits under it, foldable (chatFamilyTree.js); a search lists matches flat.
+    const entries = query ? filtered.map(session => ({ session, level: 1, childCount: 0, hidden: false })) : familyOrder(filtered);
+    for (const entry of entries) {
+      const session = entry.session;
+      const row = placeRow(el('div', { class: 'ms-history-row', 'data-session-id': session.id }), entry);
       const showActions = () => { closeRows(); row.classList.add('ms-actions-open'); opened = row; haptic(); };
       const actions = el('div', { class: 'ms-row-actions' });
       const rename = button('Rename', async () => {
@@ -101,7 +105,7 @@ export function mountHistory(page) {
         if (dx < -10 && Math.abs(dx) > Math.abs(dy) * 1.15) { if (e.cancelable) e.preventDefault(); e.stopPropagation(); }
       }, { passive: false });
       row.addEventListener('touchend', e => { if (touch && e.changedTouches[0].clientX - touch.x < -40 && Math.abs(e.changedTouches[0].clientY - touch.y) < 40) { e.preventDefault(); showActions(); } touch = null; });
-      row.append(actions, main, more); list.append(row);
+      row.append(actions, ...(entry.childCount ? [foldButton(entry)] : []), main, more); list.append(row);
     }
     list.scrollTop = scroll; restored = true;
   }
@@ -109,6 +113,7 @@ export function mountHistory(page) {
   filter.addEventListener('change', () => { working = filter.value === 'working'; toggle.textContent = working ? 'Working' : 'Filter'; draw(); });
   modelFilter.addEventListener('change', () => { model = modelFilter.value; draw(); });
   list.addEventListener('scroll', closeRows, { passive: true });
+  const offFold = onFoldChange(() => draw());
   const detach = chatStream.subscribeAll((id, entry) => { if (!entry || entry.status !== 'processing' || !list.querySelector(`[data-session-id="${CSS.escape(id)}"] .ms-history-age`)?.textContent.includes('Working')) draw(); });
   draw();
   return { closeRows, update(key, value) {
@@ -122,6 +127,6 @@ export function mountHistory(page) {
   }, dispose() {
     Object.assign(saved, { query: search.value, working, model, scroll: list.scrollTop });
     pressCleanups.forEach(cancel => cancel());
-    disposed = true; detach(); clearTimeout(timer); document.removeEventListener('click', outside);
+    disposed = true; detach(); offFold(); clearTimeout(timer); document.removeEventListener('click', outside);
   } };
 }

@@ -320,12 +320,14 @@ def start(session_id: str, text: str, attachment_ids: list[str], is_admin: bool,
           reference_context: str, references: list[dict], *, user: str = SINGLE_USER,
           request_id: str | None = None, turn_id: str | None = None, accepted_index: int | None = None,
           claimed: bool = False, turn_note: str = "", chunk_filter=None, from_phone: bool = False,
-          by_hand: bool = False) -> dict:
+          by_hand: bool = False, unattended: bool = False, report_to: str | None = None) -> dict:
     """Begin a server-owned turn. The Bots admission door (services/bot_chat_service.py)
     passes the pieces it already settled: `turn_id` (its generation), the saved
     message's `accepted_index` (so the turn does not append it again), `claimed`
     (it holds the session claim) and, for goal mode, a private `turn_note` and
-    a `chunk_filter` that keeps the control envelope out of the live text."""
+    a `chunk_filter` that keeps the control envelope out of the live text.
+    Nested chats (services/chat_family.py) start turns nobody started by hand: `unattended` (their approvals wait in
+    the owner's Inbox, and the kill switch stops them) and `report_to`, the parent chat that gets the answer."""
     _prune()
     session = require_session(session_id, user)
     fingerprint = hashlib.sha256(json.dumps([text, attachment_ids, references], sort_keys=True).encode()).hexdigest()
@@ -342,7 +344,8 @@ def start(session_id: str, text: str, attachment_ids: list[str], is_admin: bool,
            "handoffs": None, "runId": None, "error": None, "revision": 1,
            "provider": (chat_service._resolve_endpoint(session_id) or {}).get("name") or "",
            "waitingSince": time.time(), "providerDetail": None, "_ollama": _ollama_target(session_id),
-           "_agent_id": session.get("agent_id"), "_owner": user, "_filter": chunk_filter}
+           "_agent_id": session.get("agent_id"), "_owner": user, "_filter": chunk_filter,
+           "_unattended": unattended, "_report_to": report_to}
     _runs[session_id] = run
     if run.get("_agent_id"):
         from core import bot_policy
@@ -380,6 +383,9 @@ def _task_done(session_id: str, run: dict, task: asyncio.Task) -> None:
     if not task.cancelled() and task.exception():
         logger.error("live chat task failed for %s", session_id, exc_info=task.exception())
     run["_settled"] = True
+    if run.get("_report_to"):
+        from services import chat_family
+        chat_family.turn_ended(session_id, run)
     if run.get("_agent_id"):
         from core import bot_policy
         if bot_policy.generation(session_id) == run.get("_card_generation"):
@@ -414,6 +420,7 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                       turn_note: str = "") -> None:
     run["_started"] = True
     chat_service.LIVE_STEPS.set(True)  # this task's own context only
+    chat_service.UNATTENDED_TURN.set(bool(run.get("_unattended")))  # and this: a nested chat's turn nobody watches
     runs.DRAFTS_WATCHED.set(True)      # and so its API or local model streams its tool rounds (core/providers/tool_stream.py)
     try:
         stream = chat_service.stream_message(session_id, run["prompt"], attachment_ids, is_admin,

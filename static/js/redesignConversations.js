@@ -1,6 +1,7 @@
 import { el } from './api.js';
 import { createMascot } from './mascot.js';
 import * as chatStream from './chatStream.js';
+import { familyBlocks, foldButton, placeRow } from './chatFamilyTree.js';
 
 let activeMenu = null;
 export function closeConversationMenu() { activeMenu?.(); }
@@ -119,12 +120,17 @@ export function mountConversations(container) {
     const byId = new Map(sessions.map(session => [session.id, session]));
     const query = search.value.trim().toLowerCase();
     const shown = rows.filter(row => !row.querySelector('.session-rename-input') && (row.dataset.title || '').toLowerCase().includes(query));
-    const groups = conversationGroups(shown.map(row => byId.get(row.dataset.sessionId) || { id: row.dataset.sessionId, title: row.dataset.title }), chatStream.listInFlight());
+    // A chat a chat started sits under it, foldable (chatFamilyTree.js), in its top chat's group; a search lists matches flat.
+    const listed = shown.map(row => byId.get(row.dataset.sessionId) || { id: row.dataset.sessionId, title: row.dataset.title });
+    const blocks = query ? null : familyBlocks(listed);
+    const groups = conversationGroups(blocks ? [...blocks.values()].map(block => block.top.session) : listed, chatStream.listInFlight());
     list.querySelectorAll('.rd-conversations-group').forEach(node => node.remove());
     for (const row of rows) row.hidden = !shown.includes(row) && !row.querySelector('.session-rename-input');
     for (const group of groups) {
       list.append(el('h3', { class: 'rd-conversations-group', text: group.label }));
-      for (const session of group.rows) {
+      const entries = group.rows.flatMap(session => blocks ? [blocks.get(session.id).top, ...blocks.get(session.id).below] : [{ session, level: 1, childCount: 0 }]);
+      for (const entry of entries) {
+        const session = entry.session;
         const row = rows.find(row => row.dataset.sessionId === session.id);
         const run = chatStream.getInFlight(session.id);
         const state = el('span', { class: `rd-conversation-state${run?.status === 'done' ? ' is-finished' : ''}`, 'aria-hidden': 'true' });
@@ -141,7 +147,8 @@ export function mountConversations(container) {
         const openActions = event => { event.preventDefault(); event.stopPropagation(); const rect = actions.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: rect.left, clientY: rect.bottom })); };
         actions.addEventListener('click', openActions);
         actions.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') openActions(event); });
-        row.replaceChildren(state, copy, age, actions); list.append(row);
+        row.replaceChildren(...(entry.childCount ? [foldButton(entry, { inline: true })] : []), state, copy, age, actions);
+        list.append(placeRow(row, entry));
       }
     }
     segments.replaceChildren(...conversationCounts(sessions, list.chatFilters || [{ id: null, label: 'All' }]).map(filter => el('button', {

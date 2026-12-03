@@ -161,10 +161,10 @@ def _client_metadata(redirect_uri: str):
 async def _connect_signed_in(url: str, provider) -> None:
     """Open the MCP server with the provider as its auth: the server's 401
     starts the SDK's flow, and a successful tool listing proves the token."""
-    import httpx2
     from mcp.client import Client
     from mcp.client.streamable_http import streamable_http_client
-    async with httpx2.AsyncClient(auth=provider, timeout=30) as http:
+    from core import net_guard   # for an account without machine access: resolve once, check, connect to that address
+    async with net_guard.client(auth=provider, timeout=30) as http:
         async with Client(streamable_http_client(url, http_client=http), read_timeout_seconds=INITIALIZE_TIMEOUT_SECONDS) as client:
             await client.list_tools()
 
@@ -339,10 +339,10 @@ def _token_request(oauth: dict, tokens: dict) -> tuple[dict, dict]:
 
 
 async def _refresh(item_id: str, oauth: dict) -> None:
-    import httpx2
     tokens = _secret(oauth, "tokens") or {}
     data, headers = _token_request(oauth, tokens)
-    async with httpx2.AsyncClient(timeout=20) as http:
+    from core import net_guard
+    async with net_guard.client(timeout=20) as http:
         response = await http.post(oauth["token_endpoint"], data=data, headers=headers)
     if response.status_code in (400, 401):
         # invalid_grant and friends: the refresh token is dead. Keep the

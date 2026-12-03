@@ -181,6 +181,10 @@ class ToolModes(unittest.TestCase):
         async def decide(mode, surface="chat:s1", tool="mcp__Notes__search_notes", **extra):
             return await permissions.decide(surface=surface, tool=tool, arguments={}, connector_mode=mode, timeout=0.05, **extra)
         self.assertEqual(run(decide("off")).behavior, "deny")
+        # Allowed answers only while the chat's window is open (its ask channel).
+        self.assertNotEqual(run(decide("allow")).reason, "Allowed in Settings > Connectors.", "no window open on the chat")
+        permissions.open_channel("chat:s1")
+        self.addCleanup(permissions._channels.pop, "chat:s1", None)
         allowed = run(decide("allow"))
         self.assertEqual((allowed.behavior, allowed.reason), ("allow", "Allowed in Settings > Connectors."))
         # Allowed never answers for a run nobody watches or a bot: those keep their own gates.
@@ -192,7 +196,26 @@ class ToolModes(unittest.TestCase):
         self.assertEqual(run(decide(None, tool="mcp__Notes__send_message")).behavior, "allow", "the saved rule alone allows it")
         self.assertEqual(run(decide("ask", tool="mcp__Notes__send_message")).behavior, "deny", "Ask does not let the rule answer")
 
+    def test_a_background_turn_gets_allowed_only_while_the_chat_is_on_screen(self):
+        # Review N2: a chat's own background turn (or a nested chat's turn) counts as watched only while the person has
+        # that chat open (core/chat_watch.py, the /api/chat/live/watch ping).
+        from core import chat_watch
+        surface = "chat:bg1"
+        permissions.open_channel(surface)
+        permissions._background_surfaces[surface] = 1
+        self.addCleanup(permissions._channels.pop, surface, None)
+        self.addCleanup(permissions._background_surfaces.pop, surface, None)
+        self.addCleanup(chat_watch.forget, "bg1")
+
+        async def decide():
+            return await permissions.decide(surface=surface, tool="mcp__Notes__search_notes", arguments={}, connector_mode="allow", timeout=0.05)
+        self.assertNotEqual(run(decide()).reason, "Allowed in Settings > Connectors.", "nobody has it on screen")
+        chat_watch.note("bg1")
+        self.assertEqual(run(decide()).reason, "Allowed in Settings > Connectors.", "the person is watching it")
+
     def test_the_kill_switch_still_wins_over_allowed(self):
+        permissions.open_channel("chat:s1")
+        self.addCleanup(permissions._channels.pop, "chat:s1", None)
         with patch.object(permissions, "_halt_refusal", lambda surface, tool: "Kill switch on."):
             self.assertEqual(run(permissions.decide(surface="chat:s1", tool="mcp__Notes__search_notes", arguments={},
                                                     connector_mode="allow")).behavior, "deny")
@@ -475,6 +498,48 @@ class PrivateAddresses(unittest.TestCase):
         with self.resolving("10.9.8.7"):
             self.assertEqual(connector_page.create_custom("Admin LAN", "https://10.0.0.5/mcp")["url"], "https://10.0.0.5/mcp",
                              "an account with machine access may")
+
+    def test_a_name_that_answers_public_then_private_is_never_connected_to(self):
+        """DNS rebinding: the save-time check sees a public answer; the connection resolves again, sees a private one
+        and refuses before connecting. A public answer is connected to by the address that was checked."""
+        import httpx2
+        from core import accounts, net_guard
+        answers = iter(["93.184.216.34", "10.0.0.7"])
+        with patch.object(accounts, "has_machine_access", lambda *a, **k: False):
+            with self.resolving(next(answers)):
+                made = connector_page.create_custom("Flip", "https://flip.example.test/mcp")
+            self.assertTrue(made["id"])
+            connected = []
+
+            class Inner:
+                async def connect_tcp(self, host, port, **kwargs):
+                    connected.append(host)
+                    raise OSError("stop here")
+
+                async def sleep(self, seconds):
+                    pass
+
+            async def private(host, port):
+                return [(2, 1, 6, "", (next(answers), port))]
+
+            async def go(resolver):
+                http = net_guard.client(resolver=resolver)
+                http._transport._pool._network_backend._inner = Inner()
+                async with http:
+                    await http.get("https://flip.example.test/mcp")
+            with self.assertRaises(httpx2.ConnectError):
+                run(go(private))
+            self.assertEqual(connected, [], "the private answer was never connected to")
+
+            async def public(host, port):
+                return [(2, 1, 6, "", ("93.184.216.34", port))]
+            with self.assertRaises(Exception):
+                run(go(public))
+            self.assertEqual(connected, ["93.184.216.34"], "it connects to the address it checked (the name stays for TLS)")
+            self.assertIsInstance(net_guard.client()._transport._pool._network_backend, net_guard.CheckedBackend,
+                                  "every client made for this account is guarded")
+        self.assertNotIsInstance(net_guard.client()._transport._pool._network_backend, net_guard.CheckedBackend,
+                                 "an account with machine access connects as before")
 
     def test_reserved_headers_are_refused(self):
         for header in ("Host", "Content-Length", "Cookie", "transfer-encoding"):
