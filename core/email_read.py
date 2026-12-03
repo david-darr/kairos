@@ -61,6 +61,14 @@ def mailboxes(user: str, kind: str) -> list[dict]:
                 rows.append({"email": item["email"], "via": "Google", "id": item["id"]})
     except Exception:   # noqa: BLE001 - no Google setup is simply no Google mailboxes
         pass
+    try:   # Microsoft (Outlook) accounts connected in Library, 2026-12-03: always the user's own (no older shared ones)
+        from core import microsoft_graph
+        capability = {"read": "mail_read", "write": "mail_write", "send": "mail_send"}[kind]
+        for item in microsoft_graph._mine(microsoft_graph._load(), user):
+            if microsoft_graph.allowed(item, capability) and item.get("email"):
+                rows.append({"email": item["email"], "via": "Microsoft", "id": item["id"]})
+    except Exception:   # noqa: BLE001 - no Microsoft setup is simply no Outlook mailboxes
+        pass
     seen = {r["email"].lower() for r in rows}
     for item in email_service.list_accounts():
         on = {"read": item.get("read_enabled"), "write": item.get("write_enabled"), "send": not item.get("send_off")}[kind]
@@ -74,6 +82,12 @@ def _is_admin(user: str) -> bool:
     return user == SINGLE_USER or bool(auth_manager.is_admin(user))
 
 
+def via_of(ref) -> Optional[str]:
+    """Which kind of mailbox a message id from list_email belongs to: g. Gmail, m. Outlook, i. Email tab."""
+    ref = ref or ""
+    return "Google" if ref.startswith("g.") else "Microsoft" if ref.startswith("m.") else "Email tab" if ref.startswith("i.") else None
+
+
 def _pick(user: str, account: Optional[str], via: Optional[str] = None, kind: str = "read") -> dict:
     rows = mailboxes(user, kind)
     if via and not account:
@@ -81,7 +95,7 @@ def _pick(user: str, account: Optional[str], via: Optional[str] = None, kind: st
     if not rows:
         verb = {"read": "read", "write": "write in"}[kind]
         raise ReadRefused(f"No inbox has {'reading' if kind == 'read' else 'writing'} turned on. Turn on \"Let Kairos "
-                          f"{verb} this inbox\" for an account in Library (Google) or the Email tab.")
+                          f"{verb} this inbox\" for an account in Library (Google or Microsoft) or the Email tab.")
     if not account:
         return rows[0]
     wanted = str(account).strip().lower()
@@ -183,6 +197,15 @@ async def list_messages(user: str, *, account: Optional[str] = None, folder: str
             raise ReadRefused(str(problem))
         out = [{"ref": "g." + r["id"], **{k: r[k] for k in ("from", "to", "subject", "date", "unread", "snippet")},
                 "folder": "sent" if r.get("sent") else "inbox"} for r in rows]
+    elif box["via"] == "Microsoft":
+        from core import microsoft_graph
+        try:
+            rows = await microsoft_graph.mail_list(box["id"], folder=folder, query=query, since=day,
+                                                   unread_only=unread_only, limit=limit)
+        except microsoft_graph.MicrosoftError as problem:
+            raise ReadRefused(str(problem))
+        out = [{"ref": "m." + r["id"], **{k: r[k] for k in ("from", "to", "subject", "date", "unread", "snippet")},
+                "folder": "sent" if r.get("sent") else "inbox"} for r in rows]
     else:
         from services.email_service import email_service
         folders = ("inbox", "sent") if folder == "all" else (folder,)
@@ -211,9 +234,17 @@ async def read_message(user: str, ref: str, *, account: Optional[str] = None, th
     """One message (or, on Gmail, its whole thread) with plain-text bodies capped per message and per call."""
     if not isinstance(ref, str) or not ref:
         raise ReadRefused("id is a message id from list_email.")
-    box = _pick(user, account, via="Google" if ref.startswith("g.") else "Email tab" if ref.startswith("i.") else None)
+    box = _pick(user, account, via=via_of(ref))
     spend("read")
-    if box["via"] == "Google":
+    if box["via"] == "Microsoft":
+        if not ref.startswith("m."):
+            raise ReadRefused("That message id is not one list_email gave for this inbox.")
+        from core import microsoft_graph
+        try:
+            rows = await microsoft_graph.mail_read(box["id"], ref[2:], thread=thread)
+        except microsoft_graph.MicrosoftError as problem:
+            raise ReadRefused(str(problem))
+    elif box["via"] == "Google":
         if not ref.startswith("g."):
             raise ReadRefused("That message id is not one list_email gave for this inbox.")
         from core import google_workspace as google

@@ -262,7 +262,26 @@ def chip_for(tool_name: Optional[str], detail=None, owner: Optional[str] = None,
                  action_label(bare, args))
     if pid == "email" and chip["account"] and re.search(r"@(gmail|googlemail)\.com$", chip["account"], re.I):
         chip.update({"product": "gmail", "name": "Gmail", "mark": "gmail", "color": COLORS["gmail"]})
+    elif pid == "email" and chip["account"]:
+        for brand in list(_EMAIL_BRANDS):   # a built-in mail provider names its own mailboxes (Outlook, 2026-12-03)
+            try:
+                found = brand(owner, chip["account"])
+            except Exception:
+                found = None
+            if found:
+                chip.update({k: found[k] for k in ("product", "name", "mark", "color") if k in found})
+                break
     return chip
+
+
+_EMAIL_BRANDS: list[Callable] = []
+
+
+def register_email_brand(brand: Callable) -> None:
+    """A built-in integration whose mailboxes the email tools also use (Microsoft 365's Outlook) says which of an owner's
+    addresses are its own: brand(owner, address) -> {"product", "name", "mark", "color"} or None. Registered once."""
+    if brand not in _EMAIL_BRANDS:
+        _EMAIL_BRANDS.append(brand)
 
 
 def chips_for_timeline(timeline: list[dict], owner: Optional[str] = None, admin: bool = False) -> list[dict]:
@@ -324,3 +343,5 @@ register_product("google_calendar", "Google Calendar", description="Events in Go
 register_product("email", "Email", description="Read, draft and send email", mark="email",
                  tools=("list_email_accounts", "list_email", "read_email", "read_email_attachment", "draft_email",
                         "organize_email", "send_email"), resolve_account=_email_account)
+# Microsoft 365 registers itself through register_product (core/microsoft_connector.py, feat/microsoft-accounts).
+from core import microsoft_connector  # noqa: E402,F401

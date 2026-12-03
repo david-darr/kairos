@@ -230,6 +230,8 @@ _CODEX_GOOGLE_ADDENDUM = (
     "exclusive and timed dateTimes need an offset or timeZone. Mutations use the chat permission mode. "
     "Deleting, sharing, publishing and invitations always ask the person. For email, use list_email_accounts "
     "before send_email. Attach local paths or Drive file IDs and read received files with read_email_attachment."
+    " Microsoft 365 accounts (Outlook mail, calendar, OneDrive, SharePoint) connect in Library too: their mail uses "
+    "the same email tools; use microsoft_calendar and microsoft_files with --account for the rest."
 )
 
 

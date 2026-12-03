@@ -536,6 +536,12 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['google workspace'], errors }, null, 2));
       console.log('PASS: Google Workspace desktop and mobile.'); console.log('Screenshots: ' + output); return;
     }
+    if (process.argv.includes('--microsoft-only')) {  // Microsoft 365 accounts in Library and Settings > Connectors (microsoft-accounts-checks.cjs).
+      await require('./microsoft-accounts-checks.cjs')({ js, waitFor, capture, navigate, overflow, writes, demoState, win, delay, label: 'microsoft' });
+      assert.deepEqual(errors, [], 'Microsoft 365 renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['microsoft 365 accounts'], errors }, null, 2));
+      console.log('PASS: Microsoft 365 accounts, desktop and phone, Night and Parchment.'); console.log('Screenshots: ' + output); return;
+    }
     if (process.argv.includes('--g3-only')) {  // Part 2 A07: phone and appearance modules, notification click, idle reads (g3-checks.cjs).
       const bench = await require('./g3-checks.cjs')({ js, waitFor, delay, navigate, win, capture, reads, demoState, base, inbox: calendarFixtures.agentInbox });
       assert.deepEqual(errors, [], 'g3 renderer errors');
@@ -1967,6 +1973,8 @@ app.whenReady().then(async () => {
           writes.splice(calendarWrites);
           await require('./google-workspace-checks.cjs')({ js, waitFor, capture, navigate, overflow, reads, writes, label });
           await require('./lifecycle-calendar-checks.cjs')({ js, waitFor, capture, navigate, overflow, reads, writes, label });
+          // Microsoft 365 accounts beside Google (2026-12-03): it walks both widths and both looks itself, so once.
+          if (label === 'desktop') await require('./microsoft-accounts-checks.cjs')({ js, waitFor, capture, navigate, overflow, writes, demoState, win, delay, label });
           console.log('PASS: ' + label + ' Calendar completion and lifecycle checks');
         }
         if (tab === "tasks" && !demoState.empty) {

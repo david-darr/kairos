@@ -423,7 +423,56 @@
     return { provider: row.kind, status: "ok", note: "", stale: false, updated_at: Date.now() / 1000,
       windows: [{ name: "5-hour", used_percent: used[0], resets_at: null }, { name: "Weekly", used_percent: used[1], resets_at: null }] };
   }
+  // Microsoft 365 accounts (static/js/microsoftAccounts.js): a configured registration, a company account with reading and
+  // sending, and a university account whose tenant needs admin approval for the calendar and files.
+  function microsoftState() {
+    const on = (granted, offs = []) => Object.fromEntries(['mail_read', 'mail_write', 'mail_send', 'calendar_read', 'calendar_write', 'files_read', 'files_write']
+      .map(cap => [cap, { granted: granted.includes(cap), on: granted.includes(cap) && !offs.includes(cap) }]));
+    return state.microsoft ||= {
+      configured: true, client_id: '00000000-0000-4000-8000-00000000c1d0', tenant: 'common', redirect_uri: 'http://localhost/api/microsoft/oauth/callback',
+      defaultId: 'msa_company', blocked: [],
+      accounts: [
+        { id: 'msa_company', email: 'demo@company.example', name: 'Demo Person', kind: 'work', error: null, needs_admin: null,
+          switches: on(['mail_read', 'mail_send', 'mail_write', 'calendar_read', 'files_read'], ['mail_write']) },
+        { id: 'msa_school', email: 'demo@university.example', name: 'Demo Person', kind: 'work', error: null,
+          needs_admin: { code: 'AADSTS90094', capabilities: ['calendar_read', 'files_read'], message: "Needs admin approval: demo@university.example's organization lets only an administrator approve apps, so Kairos can't read the calendar, read OneDrive and SharePoint files yet (Microsoft code AADSTS90094). Ask its IT help desk to grant admin consent for your Kairos app registration, then connect again." },
+          switches: on(['mail_read']) },
+      ],
+    };
+  }
+  function microsoftStatus() {
+    const ms = microsoftState();
+    const accounts = ms.accounts.map(a => ({ ...a, default: a.id === (ms.accounts.some(x => x.id === ms.defaultId) ? ms.defaultId : ms.accounts[0]?.id) }));
+    return { configured: ms.configured, client_id: ms.client_id, tenant: ms.tenant, connected: accounts.length > 0, accounts, blocked: ms.blocked,
+      redirect_uri: ms.redirect_uri, capabilities: {} };
+  }
+  function microsoftMutate(route, method, body) {
+    const ms = microsoftState();
+    if (route === '/api/microsoft/app' && method === 'PUT') {
+      if (!/^[0-9a-f-]{36}$/i.test(body.client_id || '')) return { _status: 400, detail: "Enter the Application (client) ID from the app's Overview page in the Azure portal: a GUID like 1a2b3c4d-...." };
+      Object.assign(ms, { configured: true, client_id: body.client_id, tenant: body.tenant || 'common' });
+      return microsoftStatus();
+    }
+    if (route === '/api/microsoft/oauth/start') { ms.started = (ms.started || 0) + 1; return { url: 'https://login.microsoftonline.test/common/oauth2/v2.0/authorize?state=fixture' }; }
+    if (route === '/api/microsoft/device/start') return { id: 'dev_fixture', user_code: 'KAIR-0SDM', verification_uri: 'https://microsoft.com/devicelogin', expires_in: 900, interval: 5 };
+    if (route === '/api/microsoft/accounts/default') { ms.defaultId = body.account; return microsoftStatus(); }
+    const sw = route.match(/^\/api\/microsoft\/accounts\/([^/]+)\/switch$/);
+    if (sw) {
+      const account = ms.accounts.find(a => a.id === sw[1]);
+      if (!account) return { _status: 404, detail: 'Unknown Microsoft account' };
+      const info = account.switches[body.capability];
+      if (body.enabled && !info.granted) return { url: 'https://login.microsoftonline.test/common/oauth2/v2.0/authorize?state=more' };
+      info.on = !!body.enabled;
+      return microsoftStatus();
+    }
+    const gone = route.match(/^\/api\/microsoft\/accounts\/([^/]+)$/);
+    if (gone && method === 'DELETE') { ms.accounts = ms.accounts.filter(a => a.id !== gone[1]); return microsoftStatus(); }
+    const note = route.match(/^\/api\/microsoft\/blocked\/([^/]+)$/);
+    if (note && method === 'DELETE') { ms.blocked = ms.blocked.filter(n => n.id !== note[1]); return microsoftStatus(); }
+    return undefined;
+  }
   function mutate(route, method, body = {}, query = {}) {
+    if (route.startsWith('/api/microsoft/')) { const answer = microsoftMutate(route, method, body); if (answer !== undefined) return answer; }
     if (route.startsWith("/api/model-sign-ins")) { const answer = signInMutate(route, method, body); if (answer !== undefined) return answer; }
     const connectorRoute = route.match(/^\/api\/mcp-connectors\/([^/]+)\/(tools|refresh)$/);
     if (connectorRoute) {
@@ -1533,6 +1582,8 @@
     if (route === "/api/projects") return list(projects);
     if (route.startsWith("/api/projects/")) return projects[0];
     if (route === "/api/notes") return list(url.searchParams.get("include_completed") === "false" ? notes.filter(n => !n.completed) : notes);
+    if (route === '/api/microsoft/status') return microsoftStatus();
+    if (route.startsWith('/api/microsoft/device/')) return { state: 'waiting' };
     if (route === '/api/google/status') {
       const active = state.googleActiveAccount || 'acct_demo';
       const accounts = state.googleAccounts || [

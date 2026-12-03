@@ -16,7 +16,7 @@ from typing import Optional
 
 from core.atomic_io import read_json, write_json_atomic
 from services import bot_connection_catalog as catalog
-from services.bot_app_adapters import AdapterError, EmailAdapter, GoogleAdapter, McpAdapter
+from services.bot_app_adapters import AdapterError, EmailAdapter, GoogleAdapter, McpAdapter, MicrosoftAdapter
 
 MAX_ALIAS = 64
 ALIAS_FILE = "aliases.json"
@@ -189,6 +189,11 @@ def _native_apps(owner: str, agents: list[dict], google: GoogleAdapter, email: E
                 app["accounts"] = _apply_aliases("google", accounts)
                 if not google.configured():
                     app["state"], app["reason"] = "unavailable", "Add your Google OAuth client ID in Settings > Connectors first."
+            elif spec["id"] == "microsoft":
+                microsoft = MicrosoftAdapter()
+                app["accounts"] = _apply_aliases("microsoft", microsoft.accounts(owner))
+                if not microsoft.configured():
+                    app["state"], app["reason"] = "unavailable", "Add your Microsoft app's Application (client) ID in Settings > Connectors first."
             elif spec["id"] == "email":
                 app["accounts"] = _apply_aliases("email", email.accounts(owner))
         except Exception as error:  # a broken upstream shows as unavailable, never as an empty list that hides it
@@ -279,6 +284,8 @@ async def authorize(service: str, owner: str, redirect_base: str, alias: Optiona
             elif not cleaned and len(google.accounts(owner)) >= 1 and account is None:
                 raise ConnectionError_("Give the new Google account an alias so a bot can tell the accounts apart.")
             return google.authorize(owner, redirect_base, cleaned, account)
+        if service == "microsoft":   # Microsoft 365 (2026-12-03): each account is named by its address
+            return MicrosoftAdapter().authorize(owner, redirect_base, cleaned, account)
         from core import integrations
         item_id = service
         if service.startswith("catalog:"):
@@ -300,6 +307,8 @@ def disconnect(service: str, account: str, owner: str, *, google: Optional[Googl
     try:
         if service == "google":
             (google or GoogleAdapter()).disconnect(owner, account)
+        elif service == "microsoft":
+            MicrosoftAdapter().disconnect(owner, account)
         elif service == "email":
             EmailAdapter().disconnect(owner, account)
         else:

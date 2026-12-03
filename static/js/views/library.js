@@ -6,6 +6,7 @@ import { createVaultExplorer } from "../vaultExplorer.js";
 import { createVaultGraph } from "../vaultGraph.js";
 import { createVaultStore } from "../vaultStore.js";
 import { renderGoogleWorkspace } from "../googleWorkspace.js";
+import { renderMicrosoftLibrary } from "../microsoftAccounts.js";
 import { registerLeaveGuard } from "../leaveGuard.js";
 
 // Library tab (Phase 7, David's ask 2026-09-01 "let's move on to the next
@@ -27,7 +28,7 @@ export async function render(container, tabId, options = {}) {
     if (designModule?.canLeaveDesign && !await designModule.canLeaveDesign()) return false;
     return true;
   });
-  if (["all", "vault", "documents", "google", "designs", "makes"].includes(options.section)) activeSection = options.section;
+  if (["all", "vault", "documents", "google", "microsoft", "designs", "makes"].includes(options.section)) activeSection = options.section;
   else if (phoneLibrary() && activeSection === 'documents') activeSection = 'all';
   if (activeSection === 'all' && !phoneLibrary()) activeSection = 'documents';
   // Library > Makes (Makes unit D, 2026-11-30) holds the designs too: "designs" is that gallery on its Designs filter,
@@ -37,6 +38,7 @@ export async function render(container, tabId, options = {}) {
   else if (activeSection === "designs" || activeSection === "makes") await renderMakes(container, activeSection === "designs" ? 'design' : options.type);
   else if (activeSection === "vault") renderVault(container, options.vaultPath || null, options.vaultMode || null);
   else if (activeSection === "google") renderGoogle(container);
+  else if (activeSection === "microsoft") renderMicrosoft(container);
   else if (activeSection === 'all') await renderAll(container);
   else await renderList(container);
   return () => { unguard(); docGuard = null; disposeVault(); closeDesignPage(); };
@@ -49,6 +51,8 @@ function closeDesignPage() { designModule?.closeDesign(); makesModule?.closeMake
 function disposeVault() {
   activeVaultView?.destroy();
   activeVaultView = null;
+  microsoftPanel?.destroy();
+  microsoftPanel = null;
   closeDesignPage();
 }
 
@@ -77,6 +81,7 @@ function libraryChrome(container, current) {
       el("div", { class: "sub", text: current === "vault"
         ? "Browse and read the notes in your connected Vault."
         : current === "google" ? "Your connected Google Drive, Sheets, and Forms."
+        : current === "microsoft" ? "Your connected Microsoft 365 accounts: Outlook mail, calendar, OneDrive and SharePoint."
         : current === "makes" || current === "designs" ? "Everything your chats made: designs, apps, documents, diagrams and code."
         : "A home for your references, drafts, and ideas worth keeping." }),
     ]),
@@ -88,18 +93,22 @@ function libraryChrome(container, current) {
     else if (id === 'vault') renderVault(container);
     else if (id === 'makes' || id === 'designs') await renderMakes(container);
     else if (id === 'google') renderGoogle(container);
+    else if (id === 'microsoft') renderMicrosoft(container);
     else await renderList(container);
   };
   const sections = [{ value: 'vault', text: 'Vault' }, { value: 'documents', text: 'Files' }, { value: 'makes', text: 'Makes' }];
   const control = segmented({ label: 'Library section',
-    value: current === 'google' ? 'documents' : current === 'designs' ? 'makes' : current,
+    value: current === 'google' || current === 'microsoft' ? 'documents' : current === 'designs' ? 'makes' : current,
     options: sections, onChange: change });
   [...control.querySelectorAll('button')].forEach((button, index) => { button.dataset.librarySection = sections[index].value; });
   const tabs = el('div', { class: 'library-section-nav' }, [control, el('button', { type: 'button', class: 'btn library-drive-link', text: 'Google Drive',
       'data-library-section': 'google',
-      'aria-pressed': String(current === 'google'), onclick: () => change('google') })]);
+      'aria-pressed': String(current === 'google'), onclick: () => change('google') }),
+    el('button', { type: 'button', class: 'btn library-drive-link library-microsoft-link', text: 'Microsoft 365',
+      'data-library-section': 'microsoft',
+      'aria-pressed': String(current === 'microsoft'), onclick: () => change('microsoft') })]);
   const chips = el('nav', { class: 'library-phone-sections workspace-phone-only', 'aria-label': 'Library sections' });
-  for (const [id, text] of [['all', 'All'], ['vault', 'Vault'], ['makes', 'Makes'], ['documents', 'Documents'], ['google', 'Drive']]) {
+  for (const [id, text] of [['all', 'All'], ['vault', 'Vault'], ['makes', 'Makes'], ['documents', 'Documents'], ['google', 'Drive'], ['microsoft', 'Microsoft']]) {
     chips.append(el('button', { type: 'button', class: 'btn', text, 'data-library-section': id, 'aria-pressed': String(current === id || (id === 'makes' && current === 'designs')), onclick: () => change(id) }));
   }
   tabs.append(chips);
@@ -201,6 +210,15 @@ function renderGoogle(container) {
   activeSection = "google";
   const [header, tabs] = libraryChrome(container, "google");
   renderGoogleWorkspace(container, header, tabs);
+}
+
+// Library > Microsoft 365 (2026-12-03): the person's Microsoft accounts and their switches (microsoftAccounts.js).
+let microsoftPanel = null;
+function renderMicrosoft(container) {
+  disposeVault();
+  activeSection = "microsoft";
+  const [header, tabs] = libraryChrome(container, "microsoft");
+  microsoftPanel = renderMicrosoftLibrary(container, header, tabs);
 }
 
 // `mode` (the New chat Vault card's Map and Today pills): open the map, or today's note.

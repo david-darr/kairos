@@ -47,6 +47,8 @@ const AREAS = [
     files: [/^static\/js\/(vault|views\/library)/, /^static\/css\/(vault|redesign-library)\.css$/, /^scripts\/(vault|library-docs)-checks\.cjs$/] },
   { name: 'Google Drive and accounts', runs: [['ui-smoke', '--google-only']],
     files: [/^static\/js\/google(Workspace|Calendar)\.js$/, /^scripts\/google-workspace-checks\.cjs$/] },
+  { name: 'Microsoft 365 accounts', runs: [['ui-smoke', '--microsoft-only']],
+    files: [/^static\/js\/microsoftAccounts\.js$/, /^static\/css\/microsoft-accounts\.css$/, /^static\/img\/connectors\//, /^scripts\/microsoft-accounts-checks\.cjs$/] },
   { name: 'Notes and Email', runs: [['ui-smoke', '--g4-only']],
     files: [/^static\/js\/views\/(notes|email)\.js$/, /^static\/css\/redesign-(notes|email)\.css$/, /^scripts\/g4-(checks|backend)\.cjs$/] },
   { name: 'Calendar', runs: [['ui-smoke', '--g4-calendar-only']],

@@ -295,7 +295,7 @@ async function run(ctx) {
     return js(`document.querySelector('[data-library-section="${section}"]').click()`);
   };
   await navigate('library', { section: 'all' });
-  await waitFor("!!document.querySelector('.library-overview-search') && document.querySelectorAll('.library-phone-sections button').length === 5");
+  await waitFor("!!document.querySelector('.library-overview-search') && document.querySelectorAll('.library-phone-sections button').length === 6");
   ok(await js("!!document.querySelector('.library-recent-list')"), 'Library opens the board layout: searchable All overview');
   await shot('library-all');
   await libTab('Files');

@@ -11,7 +11,7 @@ marks the turn, so a send later in that turn always asks a person.
 Sending: send_email and draft_email take `attachments`, each a file in the person's own folders (the chat's workspace or
 vault, this account's uploads and saved attachments, a bot's own folder; never another account's or Kairos's own data)
 or a Google Drive file id, downloaded through the person's own Google sign-in (Google Docs, Sheets and Slides exported
-as PDF or Excel). Ten files, 18 MB in all. The send keeps its approval, and the card names every file with its size.
+as PDF or Excel), or a OneDrive or SharePoint file through their own Microsoft sign-in (2026-12-03). Ten files, 18 MB in all. The send keeps its approval, and the card names every file with its size.
 """
 from __future__ import annotations
 
@@ -133,10 +133,12 @@ async def plan(owner: str, items, session_id=None, agent_id=None, is_admin: bool
         item = {"path": item} if isinstance(item, str) else item
         if not isinstance(item, dict):
             raise AttachmentRefused("Each attachment is {\"path\": ...} or {\"drive_file_id\": ...}.")
-        path, drive = item.get("path"), item.get("drive_file_id")
-        if bool(path) == bool(drive) or not isinstance(path or drive, str):
-            raise AttachmentRefused("Each attachment names one path or one drive_file_id.")
-        if path:
+        path, drive, onedrive = item.get("path"), item.get("drive_file_id"), item.get("onedrive_item_id")
+        if sum(bool(v) for v in (path, drive, onedrive)) != 1 or not isinstance(path or drive or onedrive, str):
+            raise AttachmentRefused("Each attachment names one path, one drive_file_id or one onedrive_item_id.")
+        if onedrive:
+            entry = await _plan_onedrive(owner, item, agent_id, is_admin)
+        elif path:
             file = own_file(path, session_id, agent_id)
             entry = {"kind": "path", "path": str(file), "name": safe_name(file.name), "size": file.stat().st_size,
                      "source": "your files"}
@@ -167,6 +169,42 @@ async def plan(owner: str, items, session_id=None, agent_id=None, is_admin: bool
     return out
 
 
+def bot_onedrive_refusal(owner: str, agent_id, is_admin: bool, account) -> Optional[str]:
+    """Why a bot may not attach a OneDrive or SharePoint file, or None: as for Drive, its own microsoft_files grant for
+    that account. Not a bot: None."""
+    if not agent_id:
+        return None
+    from services import bot_grants
+    args = {"action": "info", **({"account": account} if account else {})}
+    try:
+        verdict = bot_grants.verdict(bot_grants.Scope(agent_id, owner, bool(is_admin)), "microsoft_files", args)
+    except Exception:  # noqa: BLE001 - a grant that cannot be judged refuses
+        return "This bot's OneDrive access could not be checked."
+    if verdict.allowed:
+        return None
+    return (f"Attaching a OneDrive file needs this bot's Microsoft files (microsoft_files) access in Access"
+            f"{' for that account' if verdict.code == 'account' else ''}. {verdict.reason}").strip()
+
+
+async def _plan_onedrive(owner: str, item: dict, agent_id, is_admin: bool) -> dict:
+    """A OneDrive or SharePoint file to attach, from its details only (Microsoft 365, 2026-12-03)."""
+    from core import microsoft_graph as graph
+    account, ident, drive = item.get("onedrive_account"), item["onedrive_item_id"], item.get("onedrive_drive_id")
+    refusal = bot_onedrive_refusal(owner, agent_id, is_admin, account)
+    if refusal:
+        raise AttachmentRefused(refusal)
+    try:
+        chosen = graph.require(owner, account, "files_read")
+        info = await graph.files_info(chosen, drive, ident)
+    except graph.MicrosoftError as problem:
+        raise AttachmentRefused(f"OneDrive file {str(ident)[:80]}: {problem}")
+    if info.get("folder") or not info.get("file"):
+        raise AttachmentRefused(f"{safe_name(info.get('name'))} is a folder, which can't be attached. Share its link instead.")
+    return {"kind": "onedrive", "file_id": ident, "drive_id": drive, "account": chosen,
+            "mime": (info.get("file") or {}).get("mimeType") or "", "name": safe_name(info.get("name") or "file"),
+            "size": int(info.get("size") or 0), "source": f"OneDrive {graph.label(chosen)}".strip()}
+
+
 def _changed(entry: dict, why: str) -> AttachmentRefused:
     return AttachmentRefused(f"{entry['name']} changed after the approval ({why}), so nothing was sent. Ask again to "
                              "send the file as it is now.")
@@ -179,7 +217,22 @@ async def fetch(owner: str, planned: list[dict]) -> list[dict]:
     from core import google_workspace as google
     out, total = [], 0
     for entry in planned:
-        if entry["kind"] == "path":
+        if entry["kind"] == "onedrive":
+            from core import microsoft_graph as graph
+            if not graph.owns(owner, entry["account"]):
+                raise _changed(entry, "its Microsoft account is no longer yours to use")
+            try:
+                found = await graph.files_content(entry["account"], entry.get("drive_id"), entry["file_id"],
+                                                  SEND_MAX_TOTAL - total)
+            except graph.MicrosoftError as problem:
+                raise AttachmentRefused(f"{entry['name']}: {problem}")
+            if safe_name(found["name"]) != entry["name"]:
+                raise _changed(entry, "it was renamed or replaced in OneDrive")
+            if len(found["data"]) != entry["size"]:
+                raise _changed(entry, f"it is {size_text(len(found['data']))} now, not {size_text(entry['size'])}")
+            got = {"name": entry["name"], "mime": _mime(entry["name"], found["mime"]), "data": found["data"],
+                   "source": entry["source"]}
+        elif entry["kind"] == "path":
             try:
                 data = await asyncio.to_thread(Path(entry["path"]).read_bytes)
             except OSError:
@@ -290,6 +343,20 @@ async def describe_send(ctx, args: dict, draft: bool = False) -> tuple[str, str]
                 size = int(info.get("size") or 0)
                 lines.append(f"- {safe_name(info.get('name'))} ({size_text(size) if size else 'exported when sent'}, "
                              "from Google Drive)")
+            elif item.get("onedrive_item_id"):
+                # As for Drive (review S1): the bot's own grant first, then the file's name and size from its details.
+                from core import microsoft_graph as graph
+                from core.tool_registry import _tab_task_owner
+                owner = _tab_task_owner(ctx)
+                if bot_onedrive_refusal(owner, getattr(ctx, "agent_id", None), getattr(ctx, "is_admin", False),
+                                        item.get("onedrive_account")):
+                    lines.append(f"- OneDrive file {safe_name(item['onedrive_item_id'])} (refused: this bot has no access "
+                                 "to that OneDrive)")
+                    continue
+                chosen = graph.require(owner, item.get("onedrive_account"), "files_read")
+                info = await graph.files_info(chosen, item.get("onedrive_drive_id"), str(item["onedrive_item_id"]))
+                lines.append(f"- {safe_name(info.get('name'))} ({size_text(int(info.get('size') or 0))}, from OneDrive "
+                             f"{graph.label(chosen)})")
             else:
                 lines.append("- (not a file: it will be refused)")
         except Exception:  # noqa: BLE001 - the card still shows; the send refuses what it cannot attach
@@ -385,10 +452,17 @@ async def read(owner: str, ref: str, which, *, account: Optional[str] = None) ->
         raise ReadRefused("id is a message id from list_email.")
     if which in (None, ""):
         raise ReadRefused("attachment is the file's name or its number in read_email's list.")
-    box = email_read._pick(owner, account, via="Google" if ref.startswith("g.") else "Email tab" if ref.startswith("i.")
-                           else None)
+    box = email_read._pick(owner, account, via=email_read.via_of(ref))
     email_read.spend("read")
-    if box["via"] == "Google":
+    if box["via"] == "Microsoft":
+        from core import microsoft_graph
+        if not ref.startswith("m."):
+            raise ReadRefused("That message id is not one list_email gave for this inbox.")
+        try:
+            got = await microsoft_graph.mail_attachment(box["id"], ref[2:], which, READ_MAX)
+        except microsoft_graph.MicrosoftError as problem:
+            raise ReadRefused(str(problem))
+    elif box["via"] == "Google":
         from core import google_workspace as google
         if not ref.startswith("g."):
             raise ReadRefused("That message id is not one list_email gave for this inbox.")
