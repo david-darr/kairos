@@ -565,9 +565,9 @@ class ChatTests(unittest.TestCase):
         estimated = token_usage.build_context_state(
             {"prompt_tokens": 100}, {"effective": 1000, "estimated": True, "source": "curated"}, "m")
         self.assertTrue(estimated["estimated_capacity"])
-        # Occupancy can never exceed the stated ceiling once clamped.
+        # Preserve the actual ratio even if a provider exceeds its advertised capacity.
         self.assertEqual(token_usage.build_context_state(
-            {"prompt_tokens": 5000}, {"effective": 1000, "estimated": False}, "m")["percent"], 100.0)
+            {"prompt_tokens": 5000}, {"effective": 1000, "estimated": False}, "m")["percent"], 500.0)
 
     # -- Office previews (David's ask 2026-09-15) --------------------------
     def test_office_extraction_round_trip(self):
@@ -1764,6 +1764,8 @@ class _FakeClaudeClient:
         self.prompts.append(text)
 
     async def receive_response(self):
+        yield AssistantMessage(content=[], model="test", message_id="msg-1",
+                               usage={"input_tokens": 3, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 40})
         yield ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=1,
                             session_id=_FakeClaudeClient.next_session_id,
                             usage={"input_tokens": 3, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 40})

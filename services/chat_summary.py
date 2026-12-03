@@ -53,7 +53,7 @@ def get_summary(session_id: str) -> dict:
 
 def _transcript_chunks(session: dict):
     messages = session.get("messages") or []
-    compactions = session.get("compactions") or []
+    compactions = [c for c in session.get("compactions") or [] if c.get("summary")]
     start = 0
     if compactions:
         latest = compactions[-1]

@@ -422,14 +422,15 @@ def _tool_messages(result, supports_images: bool, provider: str | None) -> tuple
         suffix = ("\nScreenshots unavailable on this connection; use computer read." if result.image_fallback is None
                   else result.image_fallback) if result.images else ""
         return result.text + suffix, []
-    images = [base64.b64encode(image).decode() for image in result.images]
+    images = [("image/jpeg" if image.startswith(b"\xff\xd8") else "image/png", base64.b64encode(image).decode())
+              for image in result.images]
     if provider == "anthropic":
-        parts = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}
-                 for data in images]
+        parts = [{"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}
+                 for mime, data in images]
     elif provider == "openai":
-        parts = [{"type": "input_image", "image_url": f"data:image/png;base64,{data}"} for data in images]
+        parts = [{"type": "input_image", "image_url": f"data:{mime};base64,{data}"} for mime, data in images]
     else:
-        parts = [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{data}"}} for data in images]
+        parts = [{"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}} for mime, data in images]
     return result.text, [{"role": "user", "content": parts}]
 
 

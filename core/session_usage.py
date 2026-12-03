@@ -50,13 +50,24 @@ def ttft_seconds(run: dict) -> Optional[float]:
 
 def totals(rows: list[dict]) -> dict:
     """The token sums and counts for a group of runs. Each sum None when no run reported it."""
+    verified = [row for row in rows if row.get("usage_status") != "unverified"]
+    fresh = []
+    for row in verified:
+        value = row.get("fresh_input_tokens")
+        if value is None and all(isinstance(row.get(key), int) for key in ("input_tokens", "cache_read_tokens", "cache_write_tokens")):
+            value = row["input_tokens"] - row["cache_read_tokens"] - row["cache_write_tokens"]
+        if isinstance(value, int) and value >= 0:
+            fresh.append(value)
     return {
         "runs": len(rows),
-        "reported_runs": _reported(rows),
-        **{key: _sum(rows, key) for key in TOKEN_FIELDS},
-        "total_tokens": _sum(rows, "total_tokens"),
+        "reported_runs": _reported(verified),
+        "unverified_runs": len(rows) - len(verified),
+        "partial_runs": sum(1 for row in verified if row.get("usage_complete") == 0 and _reported([row])),
+        "fresh_input_tokens": sum(fresh) if fresh else None,
+        **{key: _sum(verified, key) for key in TOKEN_FIELDS},
+        "total_tokens": _sum(verified, "total_tokens"),
         "tool_calls": _sum(rows, "tool_calls") or 0,
-        "cache_hit_percent": cache_hit_percent(rows),
+        "cache_hit_percent": cache_hit_percent(verified),
         "cost": run_cost.summarize(rows),
         "failed": sum(1 for r in rows if r.get("outcome") == "failed"),
         "stopped": sum(1 for r in rows if r.get("outcome") == "stopped"),
@@ -85,7 +96,7 @@ def last_reply(rows: list[dict]) -> Optional[dict]:
     run = turns[-1]
     return {"run_id": run["id"], "model": run.get("model"), "endpoint_id": run.get("endpoint_id"),
             "ttft_seconds": ttft_seconds(run), "tokens_per_second": runs.tokens_per_second(run),
-            "output_tokens": run.get("output_tokens"), "ended_at": run.get("ended_at")}
+            **totals([run]), "ended_at": run.get("ended_at")}
 
 
 def compaction_records(rows: list[dict]) -> list[dict]:
@@ -122,7 +133,7 @@ def summarize(session: dict, rows: list[dict]) -> dict:
         "source": SOURCE,
         "turns": len(groups["turns"]),
         **{k: whole[k] for k in (*TOKEN_FIELDS, "total_tokens", "tool_calls", "cache_hit_percent",
-                                  "reported_runs", "failed", "stopped", "cost")},
+                                  "reported_runs", "unverified_runs", "partial_runs", "fresh_input_tokens", "failed", "stopped", "cost")},
         "runs": whole["runs"],
         # Summaries the chat keeps, plus prunes that made no model call (unit 6) and Claude Code's own
         # compactions, each recorded on a run.

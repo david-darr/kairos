@@ -66,7 +66,16 @@ def _anthropic_body(model: str, messages: list[dict], tools: list[dict] | None, 
     system, converted = _anthropic_messages(messages)
     body: dict = {"model": model, "max_tokens": max_tokens or 4096, "messages": converted}
     if system:
-        body["system"] = system
+        body["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+    for message in reversed(converted):
+        if message["role"] != "user":
+            continue
+        blocks = message["content"]
+        for index in reversed(range(len(blocks))):
+            if blocks[index].get("type") in ("text", "image", "document", "tool_result"):
+                message["content"] = [*blocks[:index], {**blocks[index], "cache_control": {"type": "ephemeral"}}, *blocks[index + 1:]]
+                break
+        break
     if tools:
         body["tools"] = [{"name": t["function"]["name"],
                           "description": t["function"].get("description", ""),
@@ -95,14 +104,22 @@ def _anthropic_shape(data: dict) -> dict:
 _ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 
 
-def _anthropic_headers(key: str) -> dict:
-    return {"x-api-key": key, "anthropic-version": "2023-06-01"}
+_COMPACT_BETA = "compact-2026-09-04"
+
+
+def _anthropic_headers(key: str, body: dict | None = None) -> dict:
+    headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+    if body and ("compaction" in body or any(
+        block.get("type") == "compaction" for msg in body.get("messages", []) for block in msg["content"]
+    )):
+        headers["anthropic-beta"] = _COMPACT_BETA
+    return headers
 
 
 async def _anthropic_post(client: httpx.AsyncClient, model: str, key: str,
                           messages: list[dict], tools: list[dict] | None, max_tokens: int | None = None) -> dict:
     body = _anthropic_body(model, messages, tools, max_tokens)
-    response = await client.post(_ANTHROPIC_URL, headers=_anthropic_headers(key), json=body)
+    response = await client.post(_ANTHROPIC_URL, headers=_anthropic_headers(key, body), json=body)
     response.raise_for_status()
     return _anthropic_shape(response.json())
 
@@ -170,6 +187,44 @@ async def _openai_post(client: httpx.AsyncClient, model: str, key: str,
     return _openai_shape(response.json())
 
 
+async def compact(client, provider, model, key, messages, tools, on_usage):
+    """Return a replayable provider checkpoint, or None when unsupported."""
+    if provider == "anthropic":
+        body = _anthropic_body(model, messages, tools, 8192)
+        body["compaction"] = {"type": "summarize"}
+        response = await client.post(_ANTHROPIC_URL, headers=_anthropic_headers(key, body), json=body)
+    elif provider == "openai":
+        body = _openai_body(model, [m for m in messages if m.get("role") != "system"], tools, None)
+        body.pop("store")
+        body.pop("include")
+        system = [m["content"] for m in messages if m.get("role") == "system"]
+        if system:
+            body["instructions"] = "\n\n".join(system)
+        response = await client.post(_OPENAI_URL + "/compact", headers={"Authorization": f"Bearer {key}"}, json=body)
+    else:
+        return None
+    if response.status_code in (400, 404, 422):
+        return None
+    response.raise_for_status()
+    data = response.json()
+    usage = data.get("usage") or {}
+    if provider == "anthropic":
+        iterations = usage.get("iterations") or []
+        for iteration in iterations or [usage]:
+            on_usage(iteration)
+        blocks = data.get("content") or []
+        if (data.get("stop_reason") == "compaction" and len(blocks) == 1 and blocks[0].get("type") == "compaction"
+                and isinstance(blocks[0].get("content"), str) and blocks[0].get("signature")):
+            return {"message": {"role": "assistant", "content": "", "_anthropic_content": blocks},
+                    "summary": blocks[0]["content"]}
+    else:
+        on_usage(usage)
+        items = data.get("output") or []
+        if any(item.get("type") == "compaction" and item.get("encrypted_content") for item in items):
+            return {"message": {"role": "assistant", "content": "", "_response_items": items}, "summary": ""}
+    return None
+
+
 async def post(client: httpx.AsyncClient, base_url: str, model: str, key: str | None,
                messages: list[dict], tools: list[dict] | None = None, *, max_tokens: int | None = None) -> dict:
     if not key:
@@ -199,7 +254,7 @@ async def anthropic_stream(client: httpx.AsyncClient, model: str, key: str, mess
     pending: dict[int, str] = {}
     usage: dict = {}
     stopped = False
-    async with client.stream("POST", _ANTHROPIC_URL, headers=_anthropic_headers(key), json=body) as response:
+    async with client.stream("POST", _ANTHROPIC_URL, headers=_anthropic_headers(key, body), json=body) as response:
         response.raise_for_status()
         try:
             async for event in sse_data(response):

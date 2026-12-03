@@ -29,7 +29,7 @@ where state lives. Routes and services call into it; it never imports `tabs/`.
   `session_usage.py` (one chat's sums, the context pill's meter), `model_stats.py` (each
   model's speed and reliability over recent days), `run_cost.py` (each run's cost and its status),
   `model_prices.py` (the bundled dated price snapshot), `price_feeds.py` (public price lists, daily),
-  `context_breakdown.py` (what fills a local or API chat's window, by part).
+  `context_breakdown.py` (what fills a local or API chat's window, by part). Token usage: `provider_usage.py`, `usage_upgrade.py`, `compaction_limits.py`, `codex_compaction.py`, `context_results.py`.
 - **Integrations:** `integrations.py`, `mcp_client.py`, `mcp_bridge.py`, `connector_modes.py` (each MCP tool's
   Allowed / Ask / Off, Settings > Connectors), `net_guard.py` (connections checked against private addresses), `mcp_oauth.py`, `connectors/`, `channels/`, `email_send.py`, `email_attachments.py`
   (reading one, attaching on send and draft), `google_workspace.py`, `dav_client.py`. Push to devices: `mobile_activity.py`

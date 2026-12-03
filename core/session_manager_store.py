@@ -89,6 +89,12 @@ Nested chats (schema v11, 2026-12-02)
 `sessions` mirrors each chat's `parent_id` (the chat that started it) and `root_id` (the top of its family) out
 of its document (services/chat_family.py). Older chats keep null: none of them has a parent.
 
+Token usage (schema v12, 2026-12-02)
+------------------------------------
+`runs` keeps `usage_status` (backfilled or unverified), `fresh_input_tokens` and `legacy_usage` (the numbers as
+first recorded, kept when the check replaced or withheld them); `verified_usage_history` holds
+Codex usage confirmed from its own traces (core/usage_upgrade.py, once, by a meta marker).
+
 Upgrades
 --------
 Before an older database is upgraded, it is copied whole with SQLite's backup
@@ -137,7 +143,7 @@ LEGACY_INDEX_FILE = os.path.join(DATA_DIR, "sessions_index.json")
 LEGACY_CHANNEL_FILE = os.path.join(DATA_DIR, "channel_sessions.json")
 LEGACY_BACKUP_DIR = os.path.join(DATA_DIR, "sessions.pre-sqlite-backup")
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 # Columns schema v8 added to `runs`, for upgrading an older database.
 RUN_V8_COLUMNS = (("input_tokens", "INTEGER"), ("output_tokens", "INTEGER"), ("cache_write_tokens", "INTEGER"),
                   ("first_output_at", "REAL"), ("last_output_at", "REAL"))
@@ -297,11 +303,22 @@ CREATE TABLE IF NOT EXISTS runs (
     cost_status        TEXT,
     cost_source        TEXT,
     priced_as_of       TEXT,
-    compaction         TEXT
+    compaction         TEXT,
+    usage_status       TEXT,
+    fresh_input_tokens INTEGER,
+    legacy_usage       TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_runs_session ON runs (session_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_runs_started ON runs (started_at);
+
+CREATE TABLE IF NOT EXISTS verified_usage_history (
+    endpoint_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    fresh_tokens INTEGER NOT NULL,
+    cache_read_tokens INTEGER NOT NULL,
+    PRIMARY KEY (endpoint_id, day)
+);
 
 -- The channel outbox (schema v5, core/outbox.py). `key` says what a message
 -- is (which run, which channel), so the same message queued twice is one row.
@@ -395,10 +412,63 @@ def _connect() -> sqlite3.Connection:
     _conns[path] = _conn = conn
     _upgrade_schema(conn)
     _ensure_family_columns(conn)
+    _ensure_usage_columns(conn)
     if _legacy_owner(path):
         _migrate_if_needed(conn)
     _migrate_compaction_data(conn)
     return conn
+
+
+USAGE_UPGRADE_MARKER = "usage_upgrade_v12"
+
+
+USAGE_COLUMNS = (("usage_status", "TEXT"), ("fresh_input_tokens", "INTEGER"), ("legacy_usage", "TEXT"))
+
+
+def _ensure_usage_columns(conn: sqlite3.Connection) -> None:
+    """Token usage's columns (schema v12) by what the runs table has, and the marker for its one-time check of older
+    CLI runs, not the version number: a database another branch stamped 12 or later still gets both. The marker is
+    set here, in the same step, to "1" when there is nothing to check (a new install, a new account) and "pending"
+    otherwise. The check itself (core/usage_upgrade.py, reading trace files) runs after startup from the
+    background migration, never inside _connect() and never holding the store lock while it reads files."""
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(runs)").fetchall()}
+    marker = conn.execute("SELECT value FROM meta WHERE key = ?", (USAGE_UPGRADE_MARKER,)).fetchone()
+    missing = [(name, kind) for name, kind in USAGE_COLUMNS if name not in columns]
+    if marker and not missing:
+        return
+    with _atomic(conn):
+        for name, kind in missing:
+            conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {kind}")
+        if not marker:
+            pending = conn.execute("SELECT 1 FROM runs LIMIT 1").fetchone() is not None
+            conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (USAGE_UPGRADE_MARKER, "pending" if pending else "1"))
+
+
+def usage_upgrade_pending() -> bool:
+    with _LOCK:
+        row = _connect().execute("SELECT value FROM meta WHERE key = ?", (USAGE_UPGRADE_MARKER,)).fetchone()
+        return bool(row) and row["value"] == "pending"
+
+
+def usage_upgrade_snapshot() -> dict:
+    from core import usage_upgrade
+    with _LOCK:
+        return usage_upgrade.snapshot(_connect())
+
+
+def apply_usage_upgrade(plan: dict) -> bool:
+    """Writes a plan made outside the lock, once: only if the check is still pending, and only to rows and readings
+    that have not changed since the snapshot. Sets the marker in the same transaction."""
+    from core import usage_upgrade
+    with _LOCK:
+        conn = _connect()
+        row = conn.execute("SELECT value FROM meta WHERE key = ?", (USAGE_UPGRADE_MARKER,)).fetchone()
+        if not row or row["value"] != "pending":
+            return False
+        with _atomic(conn):
+            usage_upgrade.apply(conn, plan)
+            conn.execute("UPDATE meta SET value = '1' WHERE key = ?", (USAGE_UPGRADE_MARKER,))
+        return True
 
 
 def _ensure_family_columns(conn: sqlite3.Connection) -> None:
@@ -505,6 +575,9 @@ def _upgrade_schema(conn: sqlite3.Connection) -> None:
             for name, kind in RUN_V10_COLUMNS:
                 if name not in columns:
                     conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {kind}")
+
+    # v12 (token usage, on top of nested chats' v11) runs from _ensure_usage_columns(), by what the table and
+    # meta hold rather than the version number.
 
     with _atomic(conn):
         conn.execute(
@@ -712,6 +785,16 @@ def _run_tool_index_migration(stop: threading.Event) -> None:
         except Exception:
             # Not fatal: the marker stays unset, so the next start tries again.
             logger.exception("session store: background tool-text re-index failed")
+        try:
+            from core import usage_upgrade
+            if account_id is None:
+                usage_upgrade.run_pending(stop)
+            else:
+                with accounts.as_account(account_id):
+                    usage_upgrade.run_pending(stop)
+        except Exception:
+            # Not fatal: the marker stays "pending", so the next start tries again.
+            logger.exception("session store: background check of older CLI usage failed")
 
 
 def start_background_migration() -> Optional[threading.Thread]:
@@ -1175,7 +1258,7 @@ def delete_all_sessions() -> None:
 _RUN_COLUMNS = ("id", "parent_id", "surface", "session_id", "agent_id", "task_id", "endpoint_id", "model",
                 "started_at", "ended_at", "outcome", "stop_confirmed", "tool_calls", "total_tokens",
                 "cache_read_tokens", "usage_complete", "detail", "input_tokens", "output_tokens",
-                "cache_write_tokens", "first_output_at", "last_output_at", *(name for name, _ in RUN_V10_COLUMNS))
+                "cache_write_tokens", "first_output_at", "last_output_at", "usage_status", "fresh_input_tokens", *(name for name, _ in RUN_V10_COLUMNS))
 
 
 def record_run(run: dict, timeline: Optional[list] = None) -> None:
@@ -1199,6 +1282,18 @@ def record_run(run: dict, timeline: Optional[list] = None) -> None:
                 marks = ", ".join("?" for _ in old)
                 conn.execute(f"DELETE FROM run_events WHERE run_id IN ({marks})", old)
                 conn.execute(f"DELETE FROM runs WHERE id IN ({marks})", old)
+
+
+def backfilled_usage() -> list[dict]:
+    with _LOCK:
+        return [dict(row) for row in _connect().execute("SELECT * FROM verified_usage_history")]
+
+
+def unverified_endpoints() -> set[str]:
+    """Connections whose older runs the v12 check could not verify: Codex ones, including deleted connections."""
+    with _LOCK:
+        return {row[0] for row in _connect().execute(
+            "SELECT DISTINCT endpoint_id FROM runs WHERE usage_status = 'unverified' AND endpoint_id IS NOT NULL")}
 
 
 def run_events(run_id: str) -> list[dict]:

@@ -319,9 +319,10 @@ def normalize_usage(raw) -> Optional[Usage]:
     if anthropic:
         read, write, uncached = (_int(raw.get("cache_read_input_tokens")),
                                  _int(raw.get("cache_creation_input_tokens")), inp)
-    elif "cached_input_tokens" in raw:
+    elif "cached_input_tokens" in raw or "cache_write_input_tokens" in raw:
         read = _int(raw.get("cached_input_tokens"))
-        uncached = None if read is None or inp is None else max(inp - read, 0)
+        write = _int(raw.get("cache_write_input_tokens"))
+        uncached = None if read is None or inp is None else max(inp - read - (write or 0), 0)
     elif "prompt_cache_hit_tokens" in raw or "prompt_cache_miss_tokens" in raw:
         read, uncached = _int(raw.get("prompt_cache_hit_tokens")), _int(raw.get("prompt_cache_miss_tokens"))
     elif isinstance(raw.get("prompt_tokens_details"), dict) and "cached_tokens" in raw["prompt_tokens_details"]:
@@ -329,7 +330,8 @@ def normalize_usage(raw) -> Optional[Usage]:
         uncached = None if read is None or reported is None else max(reported - read, 0)
     elif isinstance(raw.get("input_tokens_details"), dict) and "cached_tokens" in raw["input_tokens_details"]:
         read = _detail(raw, "input_tokens_details", "cached_tokens")
-        uncached = None if read is None or inp is None else max(inp - read, 0)
+        write = _detail(raw, "input_tokens_details", "cache_write_tokens")
+        uncached = None if read is None or inp is None else max(inp - read - (write or 0), 0)
 
     output = _int(raw.get("output_tokens"))
     if output is None:
@@ -342,7 +344,9 @@ def normalize_usage(raw) -> Optional[Usage]:
 
     whole = _int(raw.get("total_tokens"))
     if whole is None:
-        whole = sum(int(v) for k, v in raw.items() if k.endswith("tokens") and isinstance(v, (int, float)))
+        if prompt is None and output is None:
+            return None
+        whole = (prompt or 0) + (output or 0)
     return Usage(prompt_tokens=prompt, uncached_input_tokens=uncached, cache_read_tokens=read,
                  cache_write_tokens=write, output_tokens=output, reasoning_tokens=reasoning, total_tokens=whole)
 
@@ -350,7 +354,7 @@ def normalize_usage(raw) -> Optional[Usage]:
 def usage_event(raw, model: Optional[str] = None) -> Optional[RunEvent]:
     """A turn's usage; `model` is the model that answered when the provider says (the Claude CLI does on each reply),
     so a run on a CLI's default model is still priced (2026-11-17)."""
-    usage = normalize_usage(raw)
+    usage = raw if isinstance(raw, Usage) else normalize_usage(raw)
     if usage is None:
         return None
     return RunEvent(EventKind.USAGE, {"usage": usage, **({"model": model} if isinstance(model, str) and model else {})})
@@ -529,6 +533,7 @@ def record(context: RunContext, tally: Tally, outcome: str, stop: Optional[StopR
             "usage_complete": int(tally.usage_complete), "detail": (detail or "")[:500],
             # Schema v8: null wherever the provider said nothing.
             "input_tokens": usage.prompt_tokens if usage else None,
+            "fresh_input_tokens": usage.uncached_input_tokens if usage else None,
             "output_tokens": usage.output_tokens if usage else None,
             "cache_write_tokens": usage.cache_write_tokens if usage else None,
             "first_output_at": tally.first_output_at, "last_output_at": tally.last_output_at,
@@ -634,8 +639,8 @@ async def side_call(brain, prompt, purpose: str, *, session_id: Optional[str] = 
     with SideRun(purpose, session_id=session_id, endpoint=endpoint,
                  model=model or (named if isinstance(named, str) else None), context=context) as side:
         reply = await brain.run_turn(prompt)
-        usage = getattr(brain, "last_usage", None)
-        if isinstance(usage, dict):
+        usage = getattr(brain, "last_turn_usage", getattr(brain, "last_usage", None))
+        if isinstance(usage, (dict, Usage)):
             side.usage(usage)
         side.text(reply if isinstance(reply, str) else "")
     return reply

@@ -433,7 +433,7 @@ app.whenReady().then(async () => {
     chats.s1.context_state = { used_tokens: 45000, capacity_tokens: 90000, percent: 50, estimated_capacity: false, capacity_source: 'cli_cache', model: 'catalog-astra' };
     await win.loadURL(base); await mount();
     await waitFor("!document.querySelector('#context-pill').hidden");
-    assert.equal(await js("document.querySelector('.context-text').textContent"), '50%');
+    assert.equal(await js("document.querySelector('.context-text').textContent"), 'Context 50%');
     assert.equal(await js("document.querySelector('#context-pill').dataset.level"), 'ok');
     assert.equal(await js("document.querySelector('.context-ring-fill').getAttribute('stroke-dasharray')"), '50 100');
     assert.ok(await js("document.querySelector('#context-pill').title.includes('reported by the provider')"));
@@ -441,27 +441,28 @@ app.whenReady().then(async () => {
     // deliberately no percentage.
     chats.s1.context_state = { used_tokens: 4200, capacity_tokens: null, percent: null, estimated_capacity: false, capacity_source: null, model: 'unlisted' };
     await win.loadURL(base); await mount();
-    await waitFor("document.querySelector('.context-text').textContent==='4.2k ctx'");
+    await waitFor("document.querySelector('.context-text').textContent==='Context 4.2k'");
     assert.equal(await js("document.querySelector('.context-ring')"), null);
     assert.ok(await js("document.querySelector('#context-pill').title.includes('No context capacity is published')"));
     // A high reading is flagged visually without changing the number.
     chats.s1.context_state = { used_tokens: 87000, capacity_tokens: 90000, percent: 96.7, estimated_capacity: true, capacity_source: 'curated', model: 'catalog-astra' };
     await win.loadURL(base); await mount();
     await waitFor("document.querySelector('#context-pill').dataset.level==='high'");
-    assert.equal(await js("document.querySelector('.context-text').textContent"), '96.7%');
+    assert.equal(await js("document.querySelector('.context-text').textContent"), 'Context 96.7%');
     assert.ok(await js("document.querySelector('#context-pill').title.includes('estimated capacity')"));
     // The pill opens the usage meter: the chat's recorded figures, n/a where a provider reported nothing.
     chats.s1.context_state = { used_tokens: 45000, capacity_tokens: 90000, percent: 50, estimated_capacity: false, capacity_source: 'cli_cache', model: 'catalog-astra' };
-    chats.s1.usage = { session_id: 's1', source: 'runs', turns: 4, runs: 5, reported_runs: 4, input_tokens: 120000, output_tokens: 3400,
+    chats.s1.usage = { session_id: 's1', source: 'runs', turns: 4, runs: 5, reported_runs: 4, input_tokens: 120000, fresh_input_tokens: 24000, output_tokens: 3400,
       cache_read_tokens: 96000, cache_write_tokens: null, total_tokens: 123400, cache_hit_percent: 80, tool_calls: 6, compactions: 1,
-      helper_runs: 1, failed: 0, stopped: 0, last_reply: { run_id: 'r9', ttft_seconds: 0.84, tokens_per_second: null, output_tokens: 900 },
+      helper_runs: 1, failed: 0, stopped: 0, last_reply: { run_id: 'r9', ttft_seconds: 0.84, tokens_per_second: null, fresh_input_tokens: 134, cache_write_tokens: 503, cache_read_tokens: 44400, output_tokens: 900 },
       model: { model: 'catalog-astra', provider: 'Claude', kind: 'claude_cli', context_window: 90000, context_window_estimated: false } };
     await win.loadURL(base); await mount();
     await waitFor("!document.querySelector('#context-pill').hidden");
     await js("document.querySelector('#context-pill').click()");
     await waitFor("!!document.querySelector('#usage-meter .usage-meter-rows')");
     const meter = await js("Object.fromEntries([...document.querySelectorAll('#usage-meter .usage-meter-row')].map(r => [r.querySelector('dt').textContent, r.querySelector('dd').textContent]))");
-    assert.equal(meter['Input'], '120,000');
+    assert.equal(meter['Fresh input'], '24,000');
+    assert.deepEqual(await js("[...document.querySelectorAll('.usage-reply-rows dd')].map(n => n.textContent)"), ['134', '503', '44,400', '900']);
     assert.equal(meter['Cache write'], 'n/a', 'unreported is n/a, never 0');
     assert.equal(meter['Cache hit'], '80%');
     assert.equal(meter['Speed'], 'n/a', 'a whole-piece reply has no rate');
@@ -491,10 +492,10 @@ app.whenReady().then(async () => {
     // No context reading, but recorded runs: a reopened chat still shows its stored usage.
     chats.s1.context_state = null;
     await win.loadURL(base); await mount();
-    await waitFor("!document.querySelector('#context-pill').hidden && document.querySelector('.context-text').textContent==='Usage'");
+    await waitFor("!document.querySelector('#context-pill').hidden && document.querySelector('.context-text').textContent==='Context unavailable'");
     await js("document.querySelector('#context-pill').click()");
     await waitFor("!!document.querySelector('#usage-meter .usage-meter-rows')");
-    assert.ok(await js("[...document.querySelectorAll('#usage-meter .usage-card')][0].textContent.includes('No context reading')"));
+    assert.ok(await js("[...document.querySelectorAll('#usage-meter .usage-card')][0].textContent.includes('Context unavailable')"));
     await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
     delete chats.s1.usage;
     chats.s1.context_state = null;
@@ -956,9 +957,11 @@ app.whenReady().then(async () => {
       // On a phone the pill opens chat details as a full sheet, inside the screen.
       chats.s1.usage = { session_id: 's1', source: 'runs', turns: 1, runs: 1, reported_runs: 1, input_tokens: 900, output_tokens: 90,
         cache_read_tokens: null, cache_write_tokens: null, cache_hit_percent: null, tool_calls: 0, compactions: 0, helper_runs: 0,
-        last_reply: null, model: { model: 'catalog-astra', provider: 'Claude', context_window: 90000 } };
+        last_reply: { fresh_input_tokens: 900, output_tokens: 90 }, model: { model: 'catalog-astra', provider: 'Claude', context_window: 90000 } };
       await js("document.querySelector('#context-pill').click()");
       await waitFor("!!document.querySelector('#usage-meter.is-sheet .usage-meter-rows')");
+      assert.equal(await js("document.querySelector('#context-pill .context-text').textContent"), 'Context 50%');
+      assert.deepEqual(await js("[...document.querySelectorAll('#usage-meter .usage-card-title')].map(n => n.textContent)"), ['Context', 'Model', 'This reply', 'Session total']);
       // Anchored to the screen's edges, full width, and no taller than the screen. (This test page itself scrolls
       // sideways at phone width, so its measured bottom sits a few pixels past clientHeight; the CSS anchor is what
       // a phone uses.)

@@ -43,7 +43,7 @@ def _handler(name: str, ctx: tool_registry.ToolContext):
             ctx.turn_taint.mark(f"MCP result: {name}")
         if isinstance(result, tool_registry.ToolResult):
             return {"content": [{"type": "text", "text": result.text}] +
-                    [{"type": "image", "data": base64.b64encode(image).decode(), "mimeType": "image/png"}
+                    [{"type": "image", "data": base64.b64encode(image).decode(), "mimeType": "image/jpeg" if image.startswith(b"\xff\xd8") else "image/png"}
                      for image in result.images]}
         return {"content": [{"type": "text", "text": result}]}
     return run

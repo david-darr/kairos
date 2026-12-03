@@ -23,11 +23,11 @@ BOT_TURN_DISABLED = ("shell_tool", "unified_exec", "unified_exec_tty", "unified_
 ALLOWED_ITEMS = frozenset({"agentMessage", "reasoning", "plan", "userMessage", "dynamicToolCall", "contextCompaction"})
 
 
-def app_server_args(executable):
+def app_server_args(executable, config_args=()):
     from core.codex_features import disabled_feature_args
 
     disabled = [arg for feature in BOT_TURN_DISABLED for arg in ("--disable", feature)]
-    return [executable, *disabled_feature_args(), *disabled, "-c", 'web_search="disabled"',
+    return [executable, *disabled_feature_args(), *disabled, *config_args, "-c", 'web_search="disabled"',
             "-c", "mcp_servers={}", "app-server", "--listen", "stdio://"]
 
 
@@ -126,7 +126,9 @@ def tool_response(result):
 async def events(brain, proc, cwd, prompt):
     """Drive one ephemeral app-server turn and answer its tool requests."""
     broker = Broker(brain)
-    brain.last_usage = None
+    from core.provider_usage import codex_wire
+
+    brain.last_usage = brain.last_turn_usage = brain.context_window = None
     thread_id = turn_id = None
     tools = set()
     write_lock = asyncio.Lock()
@@ -216,16 +218,17 @@ async def events(brain, proc, cwd, prompt):
                 turn_id = params["turn"]["id"]
             elif method == "item/agentMessage/delta" and params.get("turnId") == turn_id:
                 yield runs.text(params.get("delta", ""))
-            elif method == "thread/tokenUsage/updated" and params.get("threadId") == thread_id:
-                usage = params["tokenUsage"]["total"]
-                brain.last_usage = {"input_tokens": usage.get("inputTokens"), "output_tokens": usage.get("outputTokens"),
-                                    "cached_input_tokens": usage.get("cachedInputTokens"), "input_summed": bool(tools),
-                                    "total_tokens": usage.get("totalTokens")}
+            elif method == "thread/tokenUsage/updated" and params.get("threadId") == thread_id and params.get("turnId") == turn_id:
+                usage = params["tokenUsage"]
+                brain.last_usage = codex_wire(usage.get("last") or {})
+                # This process started an ephemeral thread dedicated to this turn.
+                brain.last_turn_usage = runs.normalize_usage(codex_wire(usage.get("total") or {}))
+                brain.context_window = usage.get("modelContextWindow")
             elif method == "turn/completed" and params.get("turn", {}).get("id") == turn_id:
                 turn = params["turn"]
                 if turn["status"] != "completed":
                     raise RuntimeError((turn.get("error") or {}).get("message") or "Codex did not complete this bot turn.")
-                usage = runs.usage_event(brain.last_usage)
+                usage = runs.usage_event(brain.last_turn_usage)
                 if usage:
                     yield usage
                 yield runs.result(usage is not None)

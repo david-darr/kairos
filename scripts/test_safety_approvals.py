@@ -469,6 +469,11 @@ class UnattendedConnectors(unittest.TestCase):
         self.assertTrue(task._options().strict_mcp_config, "no claude.ai connector in a run nobody watches")
         chat = Brain(session_id="s-safety")
         self.assertFalse(chat._options().strict_mcp_config, "an interactive chat keeps its connectors")
+        ticked = Brain(session_id="s-safety", integration_ids=["github"])
+        self.assertFalse(ticked._options().strict_mcp_config,
+                         "ticking Kairos connectors in a chat never drops the person's claude.ai connectors")
+        task = Brain(integration_ids=["github"])
+        self.assertTrue(task._options().strict_mcp_config, "a run nobody watches stays fenced, ticked or not")
 
     def test_a_named_connector_loads_reads_freely_and_everything_else_waits_for_the_owner(self):
         brain = Brain()

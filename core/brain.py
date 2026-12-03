@@ -180,12 +180,16 @@ class Brain:
         # caller (routes/session_routes.py) validates the value against
         # core/model_catalog.py before it ever reaches here.
         self.effort = effort
-        # Set on every completed turn from the SDK's own ResultMessage.usage
+        # Last request and whole reply are separate measurements.
         # (David's ask 2026-09-01: per-model token usage on Home) — read by
         # services/chat_service.py right after run_turn()/run_turn_stream()
         # finishes, since Brain itself doesn't know which model_endpoint_id
         # it's associated with.
         self.last_usage: dict | None = None
+        self.last_turn_usage: runs.Usage | None = None
+        self.context_model: str | None = None
+        self.compact_handler = None
+        self.pending_compaction = None
         # Claude Code compacts its own context, inside a turn, when it decides
         # to. Kairos shows nothing for it; it only notes each one here
         # (trigger, tokens before) so chat_service can record it for Chat
@@ -442,10 +446,16 @@ class Brain:
         # the SDK will grant access to it.
         os.makedirs(image_gen.generated_files_dir(), exist_ok=True)
 
+        from core.compaction_limits import claude_window
+        self.auto_compact_window = claude_window(self.model) if self.session_id else None
+        env = cli_env.homes(self.cli_account)
+        if self.auto_compact_window:
+            env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = str(self.auto_compact_window)
+
         return ClaudeAgentOptions(
             cli_path=claude_cli.preferred_cli_path(),
             # This account's own Claude sign-in ({} for the first admin: the machine default).
-            env=cli_env.homes(self.cli_account),
+            env=env,
             can_use_tool=self._permission,
             cwd=self.cwd_override or self.vault_dir,
             # Full read/write on jarvis-app's own source (David's ask
@@ -482,8 +492,11 @@ class Brain:
             # Bots, and every run nobody watches (a scheduled task, a built-in brief), load only the servers Kairos
             # hands them: no claude.ai connector such as Gmail, whose send and forward would go round Kairos's own
             # approvals (Chris item 41). A task whose owner named connectors runs unfenced, and the tool hook
-            # (_unattended_refusal) admits only those, never their send or forward.
-            strict_mcp_config=self.read_only or bool(self.agent_id) or (self._unattended() and not self.allowed_connectors),
+            # (_unattended_refusal) admits only those, never their send or forward. A chat the person is in keeps
+            # their claude.ai connectors even after they tick Kairos connectors in + > Connectors (review S2): that
+            # list chooses Kairos's servers, it never silently drops the person's own.
+            strict_mcp_config=(self.read_only or bool(self.agent_id)
+                               or (self._unattended() and not self.allowed_connectors)),
             allowed_tools=allowed_tools,
             model=self.model,
             effort=self.effort,
@@ -809,7 +822,8 @@ class Brain:
 
         async for item in self._message_events(self._client.receive_response().__aiter__()):
             yield item
-        if self._background or self._pending_followups or self._pending_notifications:
+        listen_for_compaction = self.compact_handler and hasattr(self._client, "receive_messages")
+        if listen_for_compaction or self._background or self._pending_followups or self._pending_notifications:
             self._idle = asyncio.create_task(self._between_turns())
 
     def _observe(self, message):
@@ -884,6 +898,8 @@ class Brain:
                         self._self_turn_done.set()
                         self._followup_changed.set()
                 else:
+                    if self.compact_handler and getattr(message, "subtype", None) == "compact_boundary":
+                        self.compact_handler(self._compaction_notice(message))
                     self._observe(message)
         except (StopAsyncIteration, asyncio.CancelledError):
             pass
@@ -923,6 +939,11 @@ class Brain:
         self._pending_notifications.clear()
 
     async def _message_events(self, response_iter):
+        from core.provider_usage import same_usage
+
+        self.last_usage = self.last_turn_usage = self.context_model = None
+        requests = {}
+        last_main_request = None
         streamed_blocks = {}
         drafting = {}   # stream block index -> (call id, tool name) for the calls drafted live (Makes unit C)
         has_text = False
@@ -949,15 +970,23 @@ class Brain:
 
                 self._observe(message)
                 if getattr(message, "subtype", None) == "compact_boundary" and not getattr(message, "parent_tool_use_id", None):
-                    meta = (getattr(message, "data", None) or {}).get("compact_metadata") or {}
-                    self.cli_compactions.append({"trigger": meta.get("trigger"), "pre_tokens": meta.get("pre_tokens")})
+                    self.cli_compactions.append(self._compaction_notice(message))
+                    last_main_request = None
                 if isinstance(message, StreamEvent):
                     if message.parent_tool_use_id:
                         continue
                     event = message.event
                     if event.get("type") == "message_start":
+                        start = event.get("message") or {}
+                        if start.get("id"):
+                            last_main_request = start["id"]
+                            self.context_model = start.get("model") or self.context_model
+                            if start.get("usage"):
+                                requests[last_main_request] = {**requests.get(last_main_request, {}), **start["usage"]}
                         streamed_blocks = {}
                         drafting = {}
+                    elif event.get("type") == "message_delta" and last_main_request in requests:
+                        requests[last_main_request].update(event.get("usage") or {})
                     elif event.get("type") == "content_block_start":
                         # A make or a board the model is about to write (Makes unit C): its arguments are passed on
                         # piece by piece so the Makes pane fills while it writes (core/make_drafts.py). Other tools' are not.
@@ -1011,6 +1040,21 @@ class Brain:
                                                      getattr(block, "content", ""))
                 if isinstance(message, AssistantMessage) and not getattr(message, 'parent_tool_use_id', None):
                     answered_by = getattr(message, "model", None) or answered_by
+                if isinstance(message, AssistantMessage) and getattr(message, "message_id", None):
+                    ident = message.message_id
+                    if getattr(message, "usage", None):
+                        merged = {**requests.get(ident, {}), **message.usage}
+                        old_output = requests.get(ident, {}).get("output_tokens")
+                        if isinstance(old_output, int) and old_output > (merged.get("output_tokens") or 0):
+                            merged["output_tokens"] = old_output
+                        requests[ident] = merged
+                    if not getattr(message, "parent_tool_use_id", None):
+                        last_main_request = ident
+                        self.context_model = message.model
+                        if self.cli_compactions and self.cli_compactions[-1].get("post_tokens") is None:
+                            from core.token_usage import extract_context_tokens
+                            self.cli_compactions[-1]["post_tokens"] = extract_context_tokens(requests.get(ident))
+                if isinstance(message, AssistantMessage) and not getattr(message, 'parent_tool_use_id', None):
                     for block in message.content:
                         if isinstance(block, TextBlock):
                             if block.text in streamed_blocks.values():
@@ -1024,19 +1068,58 @@ class Brain:
                     if quota:
                         yield runs.event(runs.EventKind.QUOTA, **quota)
                 if isinstance(message, ResultMessage):
-                    self.last_usage = message.usage
+                    self.last_usage = requests.get(last_main_request)
+                    self.last_turn_usage = runs.total(runs.normalize_usage(raw) for raw in requests.values())
+                    reported = runs.normalize_usage(message.usage)
+                    # No per-request usage seen (an SDK that sends none): the result's own total is the reply's
+                    # usage, as it always was, marked partial since no request confirmed it; it is a sum over
+                    # calls, so it never becomes a context reading.
+                    complete = (same_usage(self.last_turn_usage, reported) if self.last_turn_usage is not None
+                                else False)
+                    if self.last_turn_usage is None:
+                        self.last_turn_usage = reported
                     self.cli_session_id = message.session_id or self.cli_session_id
                     if message.is_error:
                         raise RuntimeError("Claude Code reported an unsuccessful turn")
-                    usage = runs.usage_event(message.usage, answered_by)
+                    usage = runs.usage_event(self.last_turn_usage, answered_by)
                     if usage:
                         yield usage
-                    yield runs.result(usage is not None, cli_session_id=self.cli_session_id)
+                    yield runs.result(complete, cli_session_id=self.cli_session_id)
                     break
         finally:
             if pending_next is not None:
                 pending_next.cancel()
                 await asyncio.gather(pending_next, return_exceptions=True)
+
+    async def compact(self):
+        """Claude Code's own compaction of the resumed session, between turns: the Agent SDK's `/compact` slash
+        command, answered by a compact_boundary system message and a result. Returns (notice, usage of the call).
+        Raises when Claude Code does not confirm it, so nothing is recorded for a compaction that did not happen."""
+        await self.settle_background()
+        if self._client is None:
+            raise RuntimeError("Claude Code is not connected")
+        await self._client.query("/compact")
+        notice = usage = None
+        async for message in self._client.receive_response():
+            if getattr(message, "subtype", None) == "compact_boundary" and not getattr(message, "parent_tool_use_id", None):
+                notice = self._compaction_notice(message)
+            if isinstance(message, ResultMessage):
+                self.cli_session_id = message.session_id or self.cli_session_id
+                if message.is_error:
+                    raise RuntimeError("Claude Code could not compact the session")
+                usage = runs.normalize_usage(message.usage)
+                break
+        if notice is None:
+            raise RuntimeError("Claude Code did not confirm the compaction")
+        if self.compact_handler and hasattr(self._client, "receive_messages"):
+            self._idle = asyncio.create_task(self._between_turns())
+        return notice, usage
+
+    @staticmethod
+    def _compaction_notice(message):
+        meta = (getattr(message, "data", None) or {}).get("compact_metadata") or {}
+        return {"trigger": meta.get("trigger"), "pre_tokens": meta.get("pre_tokens"),
+                "post_tokens": meta.get("post_tokens")}
 
     def _revoke_proxy(self) -> None:
         if self._proxy_token:

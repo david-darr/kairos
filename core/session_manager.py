@@ -453,6 +453,14 @@ class SessionManager:
         session["context_state"] = state
         store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
 
+    def clear_context_state(self, session_id: str) -> None:
+        """Drops the reading after a compaction the provider did not measure: the footer says Context unavailable
+        until the next reply measures it, rather than showing the size from before the compaction."""
+        session = store.get_session(session_id)
+        if session is not None and session.get("context_state") is not None:
+            session["context_state"] = None
+            store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
+
     def set_claude_session(self, session_id: str, claude_session_id: Optional[str],
                            synced_through: int = 0) -> dict:
         """Records the Claude Code CLI session a chat's turns run in, and how
@@ -521,7 +529,7 @@ class SessionManager:
             session.pop("open_mic_started_at", None)
         return store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
 
-    def effective_messages(self, session_id: Optional[str], exclude_last: bool = False) -> list[dict]:
+    def effective_messages(self, session_id: Optional[str], exclude_last: bool = False, *, native_model=None) -> list[dict]:
         """What a brain should treat as this session's prior conversation:
         the full stored transcript, or — once compact_session() has run —
         the latest compaction's summary followed by the messages after its
@@ -549,6 +557,8 @@ class SessionManager:
             session = tree.ensure(session_id)
             messages = tree.ancestry(session)
             compactions = tree.checkpoints(session, messages)
+        compactions = [item for item in compactions if item.get("summary") or
+                       (native_model is not None and (item.get("native") or {}).get("selection") == list(native_model))]
         if compactions:
             latest = compactions[-1]
             summary_note = {
@@ -563,6 +573,9 @@ class SessionManager:
                     "(--this_chat for the command-line tool).]"
                 ),
             }
+            native = latest.get("native")
+            if native_model is not None and native and native.get("selection") == list(native_model):
+                summary_note["native_compaction"] = native["message"]
             boundary = latest["through_index"]
             if session.get("agent_id"):
                 boundary = tree.boundary(messages, latest)
@@ -597,7 +610,7 @@ class SessionManager:
         session["tool_prune_before_ts"] = max(float(session.get("tool_prune_before_ts") or 0), float(before_ts))
         store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
 
-    def compact_session(self, session_id: str, through_index: int, summary: str) -> dict:
+    def compact_session(self, session_id: str, through_index: int, summary: str, *, native=None) -> dict:
         """Records a compaction checkpoint without deleting or rewriting any
         stored message. Messages before through_index get an in-place
         "archived" flag (still stored, still visible in the transcript,
@@ -622,7 +635,7 @@ class SessionManager:
         for m in messages[:through_index]:
             m["archived"] = True
         compactions = session.setdefault("compactions", [])
-        compactions.append({"through_index": through_index, "summary": summary, "created_at": time.time(),
+        compactions.append({"through_index": through_index, "summary": summary, "created_at": time.time(), **({"native": native} if native else {}),
                             **({"folded_through_id": folded_id} if session.get("agent_id") else {})})
         # The CLI's session still holds the uncompacted history; resuming it
         # would undo the compaction. The next turn starts fresh from the

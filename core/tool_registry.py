@@ -371,7 +371,8 @@ async def call(name: str, args: dict, ctx: ToolContext, surface: str) -> str | T
             if image:
                 detail["image"] = image
         runs.computer_event(ctx.session_id, "tool_finished", detail, ok=not text.startswith(("Not ", "Stopped", "Tool error:")))
-    return result
+    from core import context_results
+    return context_results.bounded(result, ctx, name=name)
 
 
 def _grant_refusal(ctx: ToolContext, name: str, args: dict) -> str | None:
@@ -502,6 +503,20 @@ async def _forge_app_logs(args, ctx):
     if ctx.turn_taint and result['lines']:
         ctx.turn_taint.mark('Forge app output')
     return '\n'.join(result['lines']) or 'No app logs for this session.'
+
+@register(
+    "read_tool_result", "Read another excerpt or an image crop from a saved tool result in this chat.",
+    _object({"reference": _str("The /chat-files/ reference in the tool result."),
+             "offset": {"type": "integer", "minimum": 0, "description": "Text character offset."},
+             "crop": {"type": "array", "items": {"type": "integer", "minimum": 0},
+                      "minItems": 4, "maxItems": 4, "description": "Image x, y, width, height in original pixels."}},
+            ("reference",)),
+    effect=READ,
+)
+async def _read_tool_result(args, ctx):
+    from core import context_results
+    return context_results.read(ctx, args["reference"], args.get("offset", 0), args.get("crop"))
+
 
 def _search_owner_scope(ctx):
     """Whose chats this chat may search: None means all (an admin, or accounts
