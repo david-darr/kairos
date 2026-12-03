@@ -161,13 +161,19 @@ class AskAnyTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(tool_access.revoke, token)
         queue = permissions.open_channel('chat:route-test')
         self.addCleanup(permissions.close_channel, 'chat:route-test')
+        # Registered first, so a failed assertion below cannot leave this turn's question
+        # (and its task) behind for the tests after it.
+        self.addAsyncCleanup(codex_questions.clear, 'route-test')
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
-            started = asyncio.get_running_loop().time()
             task = asyncio.create_task(client.post('/api/tools/ask_user', json={'arguments': {'questions': QUESTIONS}}, headers={'X-JARVIS-Tool-Token': token}))
             try:
-                payload = await asyncio.wait_for(queue.get(), 3)
-                response = await asyncio.wait_for(task, .5)
-                self.assertLess(asyncio.get_running_loop().time() - started, .8)
+                payload = await asyncio.wait_for(queue.get(), 30)
+                # What this guards (42ba2939): Codex's ask_user returns while the card is still
+                # unanswered, never waiting for the person. Nothing answers it before the response,
+                # so a blocking ask could only return at its 30-minute timeout; 30 s is a hang guard,
+                # not a speed limit (a 0.8 s wall-clock limit here measured the machine's load).
+                response = await asyncio.wait_for(task, 30)
+                self.assertIsNotNone(permissions.pending_request(payload['id']), 'the response came while the question was still waiting')
                 self.assertIn("on screen", response.json()["result"])
                 self.assertIn("route-test", codex_questions._pending)
                 self.assertEqual(payload['questions'], permissions.normalize_questions(QUESTIONS))

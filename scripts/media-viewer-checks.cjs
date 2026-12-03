@@ -12,6 +12,15 @@ module.exports = async function checkMediaViewer({ js, win, waitFor, capture, de
   const name = () => js(`document.querySelector('${viewer} .media-viewer-name')?.textContent`);
   const key = (k, target = 'document.activeElement || document.body', extra = '') => js(`(${target}).dispatchEvent(new KeyboardEvent('keydown', { key: '${k}', bubbles: true, cancelable: true ${extra} })); true`);
   const assistant = "[...document.querySelectorAll('#chat-messages .msg.assistant')].find(m => m.querySelector('.media-stack'))";
+  // The transcript settles before its position is read (2026-12-03, 3150 vs 3408 and 13px under load): older messages
+  // are content-visibility: auto with a 320px placeholder, so after a jump they take their real size over the next
+  // frames and scroll anchoring moves scrollTop. Read it once scrollTop and scrollHeight hold for 10 frames.
+  const settledScroll = () => js(`(async () => {
+    const n = document.querySelector('#chat-messages'), frame = () => new Promise(r => requestAnimationFrame(r));
+    let last = '', same = 0;
+    for (let i = 0; i < 1200 && same < 10; i++) { await frame(); const now = n.scrollTop + ',' + n.scrollHeight; same = now === last ? same + 1 : 0; last = now; }
+    if (same < 10) throw new Error('the chat never settled: ' + last);
+    return n.scrollTop; })()`);
   const userMsg = "[...document.querySelectorAll('#chat-messages .msg.user')].find(m => m.querySelector('.msg-attachments'))";
   const open = async () => {
     demoState.mediaViewer = true;
@@ -58,8 +67,7 @@ module.exports = async function checkMediaViewer({ js, win, waitFor, capture, de
     // ---- Desktop: the viewer ---------------------------------------------------------------------------
     // Scroll so the pictures are mid-screen; the chat must be exactly there after closing.
     await js(`(() => { const n = document.querySelector('#chat-messages'), card = (${assistant}).querySelector('.media-stack'); n.scrollTop += card.getBoundingClientRect().top - n.getBoundingClientRect().top - 120; return true; })()`);
-    await delay(300);
-    const scrollBefore = await js("document.querySelector('#chat-messages').scrollTop");
+    const scrollBefore = await settledScroll();
     assert.ok(scrollBefore > 0, 'the chat is scrolled');
     await js(`window.__mvOpener = (${assistant}).querySelector('.media-card[data-depth="0"]'); window.__mvOpener.click(); true`);
     await waitFor(`!!document.querySelector('${viewer} .artifact-image-viewport img:not([hidden])')`);
@@ -193,8 +201,7 @@ module.exports = async function checkMediaViewer({ js, win, waitFor, capture, de
     win.setContentSize(390, 844); await delay(250);
     await open();
     await js(`(${assistant}).querySelector('.media-stack').scrollIntoView({ block: 'center' }); true`);
-    await delay(200);
-    const phoneScroll = await js("document.querySelector('#chat-messages').scrollTop");
+    const phoneScroll = await settledScroll();
     await js(`window.__mvOpener = (${assistant}).querySelector('.media-card[data-depth="0"]'); window.__mvOpener.click(); true`);
     await waitFor(`!!document.querySelector('${viewer} .artifact-image-viewport img:not([hidden])')`);
     await waitFor(`document.querySelector('${viewer} .media-viewer-sheet').getAnimations().length === 0`);

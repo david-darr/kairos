@@ -22,6 +22,31 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
   const count = () => js("Number(document.querySelector('.chat-layout .makes-pane')?.dataset.count || 0)");
   const heading = () => js(`document.querySelector('${active} .artifact-foreign-bar strong').textContent`);
   const assertS2 = async () => assert.equal(await js("document.querySelector('.chat-title').textContent"), 'Planning the week ahead');
+  // Settled layout, never a fixed delay (2026-12-03: both failed under load). The chat column is the saved split
+  // clamped to a share of the chat area, so it moves while the area is still laid out (a rail or sidebar restored
+  // after a restart, the pane's entrance, the width transition): read it once nothing has moved for 10 frames.
+  const settledWidth = () => js(`(async () => {
+    const main = document.querySelector('#chat-main'), layout = main.closest('.chat-layout');
+    const frame = () => new Promise(r => requestAnimationFrame(r));
+    let last = '', same = 0;
+    for (let i = 0; i < 1200 && same < 10; i++) {
+      await frame();
+      const busy = layout.classList.contains('pane-opening') || main.getAnimations().some(a => a.playState === 'running');
+      const now = layout.getBoundingClientRect().width + ',' + main.getBoundingClientRect().width;
+      same = !busy && now === last ? same + 1 : 0; last = now;
+    }
+    if (same < 10) throw new Error('the chat layout never settled: ' + last);
+    return main.getBoundingClientRect().width; })()`);
+  // App menus close on any outside scroll: open one only after 10 frames with no scroll anywhere (a restored reading
+  // position, the transcript settling), not after a fixed delay.
+  const scrollQuiet = () => js(`new Promise((resolve, reject) => {
+    let quiet = 0, frames = 0; const onScroll = () => { quiet = 0; };
+    document.addEventListener('scroll', onScroll, true);
+    const tick = () => {
+      if (++frames > 1200 || ++quiet >= 10) { document.removeEventListener('scroll', onScroll, true); return frames > 1200 ? reject(new Error('scrolling never stopped')) : resolve(true); }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick); })`);
   const startWrites = writes.length;
   win.setContentSize(1920, 1080);
   await navigate('chat', { sessionId: 's1' }); await reset();
@@ -36,7 +61,7 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
   // close on any outside scroll, as a person can't click within that frame.
   // The reopen entrance resizes the chat column, so wait for the settled split too.
   await waitFor("!document.querySelector('.chat-layout.pane-opening')");
-  await delay(100);
+  await scrollQuiet();
   await click('.chat-layout .makes-picker-btn');
   await waitFor("[...document.querySelectorAll('.artifact-open-menu .makes-pick strong')].some(n => n.textContent === 'weekly-plan.md')");
   assert.equal(await js("document.querySelector('.artifact-open-menu .custom-select-heading').textContent"), 'This chat');
@@ -46,8 +71,7 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
   await select(0);
   await capture('artifact-two-chats-origin');
   await js("document.querySelector('.chat-pane-resizer').dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight', bubbles:true }))");
-  await delay(250);
-  const width = await js("document.querySelector('#chat-main').getBoundingClientRect().width");
+  const width = await settledWidth();
   await click('.artifact-maximize');
   await navigate('home');
   assert.equal(await js("!!document.querySelector('.chat-layout .artifact-viewer')"), false);
@@ -59,8 +83,8 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
     max: document.querySelector('${active} .artifact-preview').scrollHeight - document.querySelector('${active} .artifact-preview').clientHeight })`);
   assert.ok(restored.retained && restored.scroll > 0 && restored.scroll < 250,
     'Maximized document keeps its DOM and reading position: ' + JSON.stringify(restored));
-  await click('.artifact-maximize'); await delay(250);
-  assert.ok(Math.abs(await js("document.querySelector('#chat-main').getBoundingClientRect().width") - width) < 2);
+  await click('.artifact-maximize');
+  assert.ok(Math.abs(await settledWidth() - width) < 2, 'Restoring from maximize keeps the chat width');
   await add('Make this plan clearer.');
   assert.equal(await js("document.querySelectorAll('.artifact-comment-chip').length"), 0);
   assert.equal(await heading(), `1 comment for ${title}`);
@@ -74,8 +98,8 @@ module.exports = async function checkArtifactContinuity({ js, win, waitFor, capt
   await navigate('chat', { sessionId: 's2' });
   await waitFor(`!!document.querySelector('${active} .artifact-document')`);
   assert.equal(await count(), 2); assert.equal(await heading(), `1 comment for ${title}`);
-  await delay(250);
-  assert.ok(Math.abs(await js("document.querySelector('#chat-main').getBoundingClientRect().width") - width) < 2, 'Restart restores the chat width');
+  const restarted = await settledWidth();
+  assert.ok(Math.abs(restarted - width) < 2, `Restart restores the chat width: ${restarted} vs ${width}`);
   assert.equal(await js(`document.querySelector('${active} [aria-label="Note for the chat"]').value`), 'Please revise the plan.');
   assert.equal(reads.slice(readStart).filter(read => read.path === '/api/chat/artifacts/content' && read.query.url.endsWith('weekly-plan.md')).length, 0);
   await send();
