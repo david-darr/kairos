@@ -130,11 +130,23 @@ def _entry(tool: str, name: str, blob: dict) -> dict:
     return row
 
 
-def scan(home=None, *, seconds: float = 2.0, clock=time.monotonic, include_skills: bool = True) -> dict:
-    """Preview what other tools left behind. Reads only."""
-    home = Path(home or cli_env.import_root() or Path.home()).resolve()
+def _picked(sign_in):
+    """One of the profile's own Claude or ChatGPT sign-ins to import from (core/cli_sign_ins.py), or None."""
+    if not sign_in:
+        return None
+    from core import cli_sign_ins
+    try:
+        return cli_sign_ins.import_locations(sign_in)
+    except (KeyError, cli_env.SignInUnavailable) as error:
+        raise McpConfigError("That sign-in is not one of yours.", 404) from error
+
+
+def scan(home=None, *, seconds: float = 2.0, clock=time.monotonic, include_skills: bool = True, sign_in=None) -> dict:
+    """Preview what other tools left behind. Reads only. `sign_in` reads one added sign-in's own folder instead."""
+    picked = _picked(sign_in)
+    home = Path(picked[0] if picked else (home or cli_env.import_root() or Path.home())).resolve()
     deadline, limited, seen, mcp = clock() + seconds, False, set(), []
-    for tool, path, kind in _locations(home):
+    for tool, path, kind in (picked[1] if picked else _locations(home)):
         if clock() > deadline or len(mcp) >= MAX_SERVERS:
             limited = True
             break
@@ -158,12 +170,12 @@ def scan(home=None, *, seconds: float = 2.0, clock=time.monotonic, include_skill
         except ImportError:
             result["skills_note"] = "Skill import is not available in this build."
         else:
-            found = bot_skill_import.scan_setup_skills(home)
+            found = bot_skill_import.scan_setup_skills(home, **({"locations": picked[2]} if picked else {}))
             result.update(skills=found.get("skills", []), skills_available=True, skills_limited=bool(found.get("limited")))
     return result
 
 
-def apply(selections: dict, *, home=None, bot_id=None) -> dict:
+def apply(selections: dict, *, home=None, bot_id=None, sign_in=None) -> dict:
     """Import the chosen entries, inert. `selections` is {"mcp": [{"tool", "name"}], "skills": [{"tool", "folder"}]}.
     Re-scans first, so only what is still there and still clean is imported."""
     if not isinstance(selections, dict) or set(selections) - {"mcp", "skills"}:
@@ -174,11 +186,12 @@ def apply(selections: dict, *, home=None, bot_id=None) -> dict:
         raise McpConfigError("Choose at least one thing to import.")
     if len(wanted_mcp) > MAX_SELECT:
         raise McpConfigError(f"Import up to {MAX_SELECT} servers at a time.", 413)
-    home_path = Path(home or cli_env.import_root() or Path.home()).resolve()
+    picked = _picked(sign_in)
+    home_path = Path(picked[0] if picked else (home or cli_env.import_root() or Path.home())).resolve()
     results = {"mcp": [], "skills": []}
     if wanted_mcp:
         built = {}
-        for tool, path, kind in _locations(home_path):
+        for tool, path, kind in (picked[1] if picked else _locations(home_path)):
             if path.is_file() and not _linked(path) and _inside(path, home_path):
                 for name, blob in _servers_in(path, kind).items():
                     row = _entry(tool, str(name), blob)
@@ -203,5 +216,6 @@ def apply(selections: dict, *, home=None, bot_id=None) -> dict:
             from services import bot_skill_import
         except ImportError as error:
             raise McpConfigError("Skill import is not available in this build.", 501) from error
-        results["skills"] = bot_skill_import.apply_setup_skills(bot_id, wanted_skills, home=home_path).get("results", [])
+        results["skills"] = bot_skill_import.apply_setup_skills(bot_id, wanted_skills, home=home_path,
+                                                               **({"locations": picked[2]} if picked else {})).get("results", [])
     return results

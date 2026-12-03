@@ -75,6 +75,7 @@ DESKTOP_ONLY = (
     re.compile(r"/api/system/wipe(-kinds)?"),
     re.compile(r"/api/browse/passwords(/.*)?"),
     re.compile(r"/api/forge/sessions/[^/]+/terminals(/.*)?"),
+    re.compile(r"/api/model-sign-ins/[^/]+/[^/]+/(sign-in|sign-out|remove)"),  # a Claude or ChatGPT login on this computer
 )
 DESKTOP_ONLY_MESSAGE = "Do this in Kairos on your desktop. A paired phone cannot."
 

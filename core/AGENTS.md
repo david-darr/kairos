@@ -13,7 +13,8 @@ where state lives. Routes and services call into it; it never imports `tabs/`.
 - **Tools:** `tool_registry.py` declares every model tool once, for all
   providers. `tool_search.py` is the search bridge for tools not listed directly;
   `tool_access.py` issues Codex's per-turn tool tokens; `hive_mind_server.py`
-  serves the tools to Claude; `memory_tools.py` holds the shared-memory tools.
+  serves the tools to Claude; `memory_tools.py` holds the shared-memory tools; `chat_family_tools.py`: start_chat, message_chat
+  (`chat_watch.py`: which nested chats a window has open, so their turns ask there instead of the Inbox).
 - **Safety:** `permissions.py` (the one approval gate), `turn_taint.py` and
   `untrusted.py` (outside content), `middleware.py` and `auth.py` (accounts),
   `phone_devices.py` (the iPhone app's pairing codes and device tokens) and
@@ -28,9 +29,7 @@ where state lives. Routes and services call into it; it never imports `tabs/`.
   `session_usage.py` (one chat's sums, the context pill's meter), `model_stats.py` (each
   model's speed and reliability over recent days), `run_cost.py` (each run's cost and its status),
   `model_prices.py` (the bundled dated price snapshot), `price_feeds.py` (public price lists, daily),
-  `context_breakdown.py` (what fills a local or API chat's window, by part), `provider_usage.py` (per-request
-  usage read from Claude and Codex traces), `usage_upgrade.py` (schema v12 check of older CLI runs), `compaction_limits.py`
-  and `codex_compaction.py` (when and how a chat compacts), `context_results.py` (bounded tool results, saved originals).
+  `context_breakdown.py` (what fills a local or API chat's window, by part). Token usage: `provider_usage.py`, `usage_upgrade.py`, `compaction_limits.py`, `codex_compaction.py`, `context_results.py`.
 - **Integrations:** `integrations.py`, `mcp_client.py`, `mcp_bridge.py`,
   `mcp_oauth.py`, `connectors/`, `channels/`, `email_send.py`, `email_attachments.py`
   (reading one, attaching on send and draft), `google_workspace.py`, `dav_client.py`. Push to devices: `mobile_activity.py`
@@ -42,7 +41,8 @@ where state lives. Routes and services call into it; it never imports `tabs/`.
 - **Background work:** `task_scheduler.py`, `helpers.py`, `swarm/`, `events.py`,
   `outbox.py`.
 - **Models:** `model_endpoints.py`, `model_catalog.py`, `model_discovery.py`,
-  `ollama_client.py`, `llamacpp_engine.py`, `claude_cli.py`, `codex_cli.py`.
+  `ollama_client.py`, `llamacpp_engine.py`, `claude_cli.py`, `codex_cli.py`; whose CLI sign-in a turn uses:
+  `cli_env.py` (each profile's homes), `cli_sign_ins.py` (several named sign-ins, each its own folder and connection).
 - **Design canvas:** the `design_*.py` files. **Makes** (a chat's apps, documents, diagrams and code, with versions;
   an app runs in a sandboxed frame): `chat_makes.py` (store, frame policy and page, copies, an app's storage, the
   self-contained export, whose app keeps its storage in the browser), `make_tools.py` (the tools) and `make_drafts.py` (a make shown live while the model writes it:

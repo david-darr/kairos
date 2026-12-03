@@ -31,7 +31,7 @@ def client_for(handler):
 class DiscoveryTests(unittest.TestCase):
     def setUp(self):
         model_discovery._cache.clear()
-        model_catalog._codex_live = None
+        model_catalog._codex_live.clear()
 
     def test_codex_live_efforts_are_accepted_for_new_models(self):
         live = [{"id": "gpt-new-codex", "display_name": "New Codex", "supported_efforts": [

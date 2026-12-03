@@ -228,11 +228,52 @@ def _codex_tool_outcome(item: dict) -> tuple[bool, object]:
     return ok, item.get("error") or item.get("result") or item.get("status") or ""
 
 
+def _toml(value) -> str:
+    """An inline TOML value for a `-c` override: strings, numbers, booleans, lists and tables."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, dict):
+        return "{" + ",".join(f"{json.dumps(str(key))}={_toml(item)}" for key, item in value.items()) + "}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(_toml(item) for item in value) + "]"
+    return json.dumps(str(value))
+
+
+def unattended_mcp_override(account_id, allowed) -> list[str]:
+    """`-c mcp_servers=...` for a Codex turn nobody watches (a plain task, a nested chat's turn; review S1,
+    2026-12-02): the person's own Codex MCP servers from CODEX_HOME/config.toml are not loaded, except the ones the
+    owner named on the task, as Claude's fence does (core/brain.py connector_named). Kairos's own tools are not MCP
+    servers to Codex (mcp_servers/hive_mind_cli.py), so they are unaffected."""
+    from core.brain import connector_named
+    kept = {}
+    if allowed:
+        try:
+            with open(os.path.join(cli_env.codex_dir(account_id), "config.toml"), "rb") as handle:
+                servers = (tomllib.load(handle).get("mcp_servers") or {})
+        except (OSError, tomllib.TOMLDecodeError):
+            servers = {}
+        kept = {name: spec for name, spec in servers.items() if isinstance(spec, dict) and connector_named(name, allowed)}
+    return ["-c", "mcp_servers=" + _toml(kept)]
+
+
 class CodexBrain:
     """One CodexBrain per conversation session. Create one, call connect()
     once (a no-op — nothing to keep open between turns), then run_turn(text)/
     run_turn_stream(text) per incoming message, and disconnect() (also a
     no-op) on shutdown."""
+
+    # A turn nobody watches: a plain scheduled task (no chat), or a nested chat's turn no person started
+    # (services/chat_family.py). Its MCP servers are fenced like Claude's (unattended_mcp_override).
+    unattended_turn: bool = False
+    # The connectors the owner named on a plain task (core/task_scheduler.py); none by default.
+    allowed_connectors: list[str] | None = None
+
+    def _mcp_fence(self) -> list[str]:
+        if self.agent_id or self.agent_auto or (self.session_id and not self.unattended_turn):
+            return []   # a bot keeps its own rules; a chat the person is in keeps their Codex setup
+        return unattended_mcp_override(self.cli_account, self.allowed_connectors)
 
     def __init__(self, vault_dir: str | None = None, cwd_override: str | None = None,
                  session_id: str | None = None, model: str | None = None, is_admin: bool = False,
@@ -360,7 +401,7 @@ class CodexBrain:
         if self.agent_auto:
             return self._agent_args(codex)
         auto = self.is_admin and self.permission_mode == "auto"
-        config_args = disabled_feature_args() + compact_args
+        config_args = disabled_feature_args() + compact_args + self._mcp_fence()
         if not auto:
             config_args += ["-c", f"sandbox_workspace_write.writable_roots={_writable_roots_override(self.cli_account)}"]
         if self.effort:

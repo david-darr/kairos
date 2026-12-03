@@ -9,7 +9,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, UploadFile, HTTPException, Request
 from fastapi.responses import StreamingResponse, FileResponse
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from core import bot_chat_store, attachments, chat_artifacts, chat_files, chat_makes, chat_references, cli_access, office_preview
 from core.auth import auth_manager
@@ -261,6 +261,8 @@ async def start_live_chat(body: ChatRequest, request: Request, user: str = Depen
                                                  request_id=body.request_id, approval_id=body.approval_id, origin=origin)
     if controlled is not None:
         return controlled
+    from services import chat_family
+    chat_family.person_wrote(body.session_id)   # its family of nested chats may start turns on its own again
     try:
         chat_service.validate_image_attachments(body.session_id, body.attachment_ids)
         context = await asyncio.to_thread(chat_references.resolve, body.session_id, body.references, is_admin, user)
@@ -297,6 +299,19 @@ async def _start_bot_turn(body: ChatRequest, session: dict, user: str, is_admin:
 async def stop_live_chat(body: StopLiveRequest, user: str = Depends(require_user)) -> dict:
     chat_live.require_session(body.session_id, user)
     return {"stopping": chat_live.stop(body.session_id, body.turn_id)}
+
+
+class WatchRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/live/watch")
+async def watch_live_chat(body: WatchRequest, user: str = Depends(require_user)) -> dict:
+    """A window has this chat open (core/chat_watch.py): a nested chat's turn asks here instead of the Inbox."""
+    chat_live.require_session(body.session_id, user)
+    from core import chat_watch
+    chat_watch.note(body.session_id)
+    return {"ok": True, "every": chat_watch.WATCH_PING}
 
 
 class CompactRequest(BaseModel):
