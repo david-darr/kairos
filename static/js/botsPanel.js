@@ -40,10 +40,12 @@ const announce = (name, detail = {}) => document.dispatchEvent(new CustomEvent(n
 
 // -- the shared settings queue -------------------------------------------------------------------
 // One per page, so edits made in a panel that is then closed still go out.
+// Saves that finished, per bot: a read that started before one finished may hold the settings from before it.
+const savedCount = new Map();
 const queue = createPatchQueue({
   send: (id, body) => api(`/api/agents/${id}`, { method: 'PATCH', body: JSON.stringify(body), toast: false }),
   reread: id => api(`/api/agents/${id}`, { toast: false }).then(r => r.agent),
-  onSaved: (id, agent, body) => announce('kairos:bots-saved', { agentId: id, agent, body }),
+  onSaved: (id, agent, body) => { savedCount.set(id, (savedCount.get(id) || 0) + 1); announce('kairos:bots-saved', { agentId: id, agent, body }); },
   onRollback: (id, agent, error) => { toast(messageOf(error), 'error'); announce('kairos:bots-rolledback', { agentId: id, agent }); },
 });
 // Send what is pending and say whether the settings really are saved: {ok, agent, error}. It never
@@ -312,13 +314,17 @@ export function mountBotPanel(host, { agentId, section = null, mode = null, onCl
     },
   };
 
-  async function load({ quiet = false } = {}) {
+  async function load({ quiet = false } = {}, again = true) {
+    const savesBefore = savedCount.get(agentId) || 0;
     try {
       const [detail, overview, threads] = await Promise.all([
         api(`/api/agents/${agentId}`, { toast: false }),
         api(`/api/agents/${agentId}/overview`, { toast: false }).catch(() => null),
         api(`/api/agents/${agentId}/threads?include_archived=1`, { toast: false }).catch(() => null)]);
       if (destroyed) return;
+      // A save finished while this read was out: it may predate the save and would put back the settings just changed
+      // (2026-12-02: the model card fell back to 'Codex · Default' right after a version and effort were chosen). Read again.
+      if (again && (savedCount.get(agentId) || 0) !== savesBefore) return load({ quiet }, false);
       state.detail = detail; state.overview = overview; state.threads = threads;
       state.agent = queue.apply(detail.agent);
     } catch (error) {

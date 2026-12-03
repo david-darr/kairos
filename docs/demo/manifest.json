@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "e7b821e13228c75ae42248b5ea1717cd8b7f011b00ecb8d79c49aae9cf583408",
+  "app.js": "0969b5b394b6ae53dee935ddd4da15c2dcdd9472c8e3489d0a032696a8154934",
   "fixtures.js": "df5454a6c628e65fcf3bb5c45a6b33fdecd27ff7d7016ac5777c1b94c863e773",
   "index.html": "8d885210a511178325dfd20a96f501bac9398ac709965d5e512bca93a136c8a7",
   "shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
@@ -1379,7 +1379,7 @@
   "static/js/botsPageInbox.js": "d89fc6a2830d4eac5c3d9d18a8acbd16c5452d88c32698cc5052eb75d85a395a",
   "static/js/botsPageParts.js": "2790aa9c835fe113b4ef847cf6253bbd4c14c8dc828938048a42c7ff989b58fa",
   "static/js/botsPageRoutines.js": "79593c3045f5bfe04d9204b2e21a1f894bf457348d72f1ff20bb1c4dbf5e4251",
-  "static/js/botsPanel.js": "f5be2e422511f2f70212ea597ee9a3f46718f46f2e6e74ce1013970b3619b9c5",
+  "static/js/botsPanel.js": "fa965f49dbb4566b7cab001325c5bbb78b55a0219791e83b49759262afd691bd",
   "static/js/botsPanelHost.js": "c75f92f420ab73daccaf894ed6be8075dc25a933e84c3f22855be1bfcfcb67af",
   "static/js/botsPanelSections.js": "c0038e83dfdfadea30c75ab2d689bff0b4d5fd52f2d0cc4187a82980bc3303d0",
   "static/js/botsPatchQueue.js": "5ee5dba78d2c8843521af2223e4345668345bcfcd1102fa50e65fe7622b73fd9",
