@@ -90,6 +90,44 @@ _claude_running: set = set()   # accounts with a `claude mcp list` in progress
 _claude_last: dict = {}        # account -> its last result, answered while another run is in progress
 
 
+class AccountBody(BaseModel):
+    label: str = Field(..., max_length=60)
+    token: Optional[str] = Field(None, max_length=connector_page.MAX_TOKEN)
+    header_name: Optional[str] = Field(None, max_length=64)
+
+
+@router.get("/accounts")
+async def accounts(user: str = Depends(require_user)) -> dict:
+    """Every connector with its accounts (core/connector_accounts.py), and the built-in integrations with the owner's
+    connected accounts (core/connector_products.py), for chat + > Connectors. Names and states only."""
+    from core import connector_accounts, connector_products
+    return {"connectors": connector_accounts.groups(), "builtin": connector_products.builtin_products(user)}
+
+
+@router.post("/{item_id}/accounts")
+async def add_account(item_id: str, body: AccountBody, user: str = Depends(require_user)) -> dict:
+    """Add another account to a connector: its own sign-in (OAuth) or token, under a name the person gives it."""
+    from core import connector_accounts
+    try:
+        item = connector_accounts.add_account(item_id, body.label, body.token, body.header_name)
+    except KeyError:
+        raise _missing()
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    return await _added(item)
+
+
+@router.put("/{item_id}/account")
+async def rename_account(item_id: str, body: AccountBody, user: str = Depends(require_user)) -> dict:
+    from core import connector_accounts
+    try:
+        return {"connector": connector_accounts.rename_account(item_id, body.label)}
+    except KeyError:
+        raise _missing()
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
 @router.post("/custom")
 async def add_custom(body: CustomBody, user: str = Depends(require_user)) -> dict:
     try:

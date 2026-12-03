@@ -72,7 +72,7 @@ def _load() -> dict:
     return read_json(integrations_file(), {})
 
 
-def _masked(item: dict) -> dict:
+def _masked(item: dict, items=None) -> dict:
     out = {"id": item["id"], "kind": item["kind"], "name": item["name"]}
     out["enabled"] = item.get("enabled", True)
     if item["kind"] == "api_service":
@@ -115,6 +115,10 @@ def _masked(item: dict) -> dict:
         out["tool_modes"] = dict(item.get("tool_modes") or {})   # Settings > Connectors (core/connector_modes.py)
         out["held_tools"] = [{"name": name, **{k: held[k] for k in ("kind", "description")}}
                              for name, held in sorted((item.get("held_tools") or {}).items())]
+        # Which connector this record is an account of, and its name there (core/connector_accounts.py).
+        from core import connector_accounts
+        out["connector"] = connector_accounts.describe(item, items)
+        out["server_icon"] = item.get("server_icon")   # the server's own icon, a checked data: image (mcp_client)
     elif item["kind"] in ("caldav_calendar", "carddav_contacts", "ical_feed"):
         out["url"] = item.get("url", "")
         out["username"] = item.get("username", "")
@@ -123,7 +127,8 @@ def _masked(item: dict) -> dict:
 
 
 def list_integrations() -> list[dict]:
-    return [_masked(i) for i in _load().values()]
+    items = list(_load().values())
+    return [_masked(i, items) for i in items]
 
 
 CATALOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcp_catalog.json")
@@ -307,7 +312,7 @@ def _mcp_item(data: dict, item_id: Optional[str] = None, name: Optional[str] = N
 
 
 def record_check(item_id: Optional[str] = None, tools: Optional[list[dict]] = None, error: Optional[str] = None,
-                 signed_out: bool = False, name: Optional[str] = None) -> Optional[dict]:
+                 signed_out: bool = False, name: Optional[str] = None, icon: Optional[str] = None) -> Optional[dict]:
     """Keep one check of a server: its status, and with a good tool list its
     pins and held tools. The first good check pins every tool it found.
     Returns the masked record, or None for an unknown server."""
@@ -343,6 +348,10 @@ def record_check(item_id: Optional[str] = None, tools: Optional[list[dict]] = No
                               for n, c in current.items() if pinned.get(n) != c["fingerprint"]}
         item["status"] = {"state": "working", "tools": len(current) - len(item["held_tools"]), "checked_at": now,
                           "error": None}
+        if icon:   # a full check reads the server's info: "" means it sent no usable icon; None (discovery) keeps what was found
+            item["server_icon"] = icon
+        elif icon == "":
+            item.pop("server_icon", None)
     write_json_atomic(integrations_file(), data)
     return _masked(item)
 

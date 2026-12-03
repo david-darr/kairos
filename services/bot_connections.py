@@ -165,12 +165,13 @@ def _mcp_apps(agents: list[dict], mcp: McpAdapter) -> list[dict]:
         state, reason = _mcp_state(item)
         accounts = _apply_aliases(item["id"], mcp.accounts(item["id"]))
         tools = (item.get("status") or {}).get("tools")
-        apps.append({"id": item["id"], "kind": "mcp", "label": item["name"], "category": catalog.category_for(
+        connector = item.get("connector") or {}   # one account of a connector (core/connector_accounts.py)
+        apps.append({"id": item["id"], "kind": "mcp", "label": connector.get("display") or item["name"], "category": catalog.category_for(
             (matched or {}).get("id", ""), item["name"]), "description": (matched or {}).get("description") or "An MCP tool server.",
             "state": state, "reason": reason, "enabled": item.get("enabled", True), "auth": item.get("auth"),
             "multi_account": False, "accounts": accounts, "tools": tools, "held_tools": len(item.get("held_tools") or []),
             "used_by": _users(item["id"], True, agents), "limited_for": _limited(item["id"], agents),
-            "catalog_id": (matched or {}).get("id")})
+            "catalog_id": (matched or {}).get("id"), "connector": connector})
     return apps
 
 
@@ -322,7 +323,7 @@ def catalogue_entries(owner: str = "") -> list[dict]:
                   "held": name in held}
                  for name in sorted(raw.get("discovered_tools") or {})]
         state, _ = _mcp_state({**item, "signed_in": item.get("signed_in")})
-        entries.append({"app_id": item["id"], "kind": "mcp", "label": item["name"], "state": state, "accounts": _apply_aliases(item["id"], McpAdapter().accounts(item["id"])),
+        entries.append({"app_id": item["id"], "kind": "mcp", "label": (item.get("connector") or {}).get("display") or item["name"], "state": state, "accounts": _apply_aliases(item["id"], McpAdapter().accounts(item["id"])),
                         "tools": tools})
     return entries
 

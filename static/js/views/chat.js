@@ -6,7 +6,8 @@ import { familyOrder, placeRow, foldButton, onFoldChange, familyCaption } from '
 import { deleteFamilyChoice } from '../chatFamilyDelete.js';
 import { showConversationMenu, closeConversationMenu } from '../redesignConversations.js';
 import { mountMobileVoiceRow } from '../mobileVoiceRow.js';
-import { creativeSelectionButton } from '../creativeConnections.js';
+import { openConnectorsPopup, closeConnectorsPopup } from '../chatConnectorsPopup.js';
+import { liveConnectorChips, savedConnectorChips } from '../chatConnectorChips.js';
 import { api, apiRecent, el, toast, confirmDialog, modelMark, openPanelDialog } from "../api.js";
 import { openModelSetup } from "../modelSetup.js";
 import { ICONS } from "../icons.js";
@@ -186,6 +187,11 @@ function addRewindActions(messages, session) {
   history.forEach((msg, index) => {
     if (msg.role === 'assistant' && msg.run_id && !cards[index].querySelector('.chat-computer-step')) {
       mountComputerHistory(cards[index], session.id, msg.run_id);
+    }
+    if (msg.role === 'assistant' && msg.connectors?.length && !cards[index].querySelector('.msg-connectors:not([hidden])')) {
+      cards[index].querySelector('.msg-connectors')?.remove();
+      const body = cards[index].querySelector('.msg-body');
+      if (body) cards[index].insertBefore(savedConnectorChips(msg.connectors, { runId: msg.run_id }), body);
     }
     const row = cards[index].querySelector('.msg-actions');
     if (!row) return;
@@ -691,6 +697,9 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
   const initial = chatStream.getInFlight(sessionId);
   const activity = createChatActivity();
   replyCard.insertBefore(activity.node, replyBody);
+  // Each connector call this turn makes, as a chip with its product's mark (chatConnectorChips.js).
+  const connectorChips = liveConnectorChips();
+  replyCard.insertBefore(connectorChips.node, replyBody);
   // Deliberately not touching sendBtn.disabled here: syncChatBusy() below
   // owns that control now and flips it into stop mode, so disabling it would
   // remove the only way to end the turn this function is rendering.
@@ -698,6 +707,7 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
 
   const paint = (entry) => {
     activity.update(entry);
+    connectorChips.update(entry.toolSteps || []);
     // A tool asked for something it has not been granted. Show it here, in
     // the chat that asked, while the reply is still being produced.
     // Only on its own chat's screen (review M3); the card names the chat it belongs to.
@@ -857,7 +867,7 @@ async function paintPromptProject(projectId) {
 }
 
 export async function render(container, tabId, options = {}) {
-  closeDocumentsMenu?.();
+  closeDocumentsMenu?.(); closeConnectorsPopup();
   closeChatFiles();
   closeChatComputer();
   container.innerHTML = "";
@@ -1080,7 +1090,8 @@ export async function render(container, tabId, options = {}) {
   const docItem = menuItem(ICON_DOC, "Documents", () => { closeMenu(overflowMenu); openDocumentsMenu(overflowBtn); });
   const workspaceItem = menuItem(ICON_WORKSPACE, "Workspace", () => { closeMenu(overflowMenu); openWorkspaceModal(); });
   const skillItem = menuItem(ICON_PROMPT, "Use a skill", () => { closeMenu(overflowMenu); chatReferences?.openPicker({ kind: 'skill' }); });
-  const integrationsItem = menuItem(ICON_PLUG, "Connectors", () => { closeMenu(overflowMenu); openIntegrationsModal(); });
+  const integrationsItem = menuItem(ICON_PLUG, "Connectors", () => { closeMenu(overflowMenu); closeDocumentsMenu?.(); openConnectorsPopup({ anchor: overflowBtn,
+    sessionId: () => activeSessionId, onManage: () => import("./settings.js").then((m) => m.openSettingsWindow("connections")) }); });
   // Side browser (David's ask 2026-09-15) — an explicit user action, which
   // is the only way the pane ever opens. The other entry point is activating
   // a link in a reply (see app.js's onOpenRequest). Nothing opens it
@@ -1654,7 +1665,7 @@ export async function render(container, tabId, options = {}) {
     cancelAnimationFrame(headFrame);
     dock.getAnimations().forEach(animation => animation.cancel());
     closeSessionMenu();
-    closeDocumentsMenu?.();
+    closeDocumentsMenu?.(); closeConnectorsPopup();
     hideArtifact({ navigation: true });
     closeMediaViewer();
     activeWebCapture?.();
@@ -1894,7 +1905,7 @@ function renderAttachStrip(attachStrip) {
 // the popup belongs to (the + button), where focus goes back when it closes.
 let closeDocumentsMenu = null;
 async function openDocumentsMenu(anchor) {
-  closeDocumentsMenu?.();
+  closeDocumentsMenu?.(); closeConnectorsPopup();
   const docs = await api("/api/documents");
   const host = anchor.closest(".overflow-wrapper");
   if (!host?.isConnected) return;
@@ -2021,59 +2032,8 @@ async function openWorkspaceModal(opener = document.activeElement) {
   await navigateWorkspace((session && session.workspace_dir) || "", body, pathInput, useBtn);
 }
 
-// -- connectors (David's ask 2026-08-31, matching Claude's own per-conversation
-// connector toggle; "+ > Connectors" since 2026-12-02). Settings > Connectors owns
-// adding and removing them and each tool's Allowed / Ask / Off; this is just which
-// of the connected ones this specific chat can use. ---------------------------
-async function openIntegrationsModal(opener = document.activeElement) {
-  const body = el("div", { class: "workspace-body" });
-  const saveBtn = el("button", { type: "button", class: "btn rd-pill rd-pill-primary", text: "Save" });
-  const manage = el("button", { type: "button", class: "btn quiet", text: "Manage connectors",
-    onclick: () => { dialog.close(); import("./settings.js").then((m) => m.openSettingsWindow("connections")); } });
-  const dialog = openPanelDialog({ title: "Connectors", opener, className: "workspace-panel",
-    body: el("div", { class: "workspace-modal" }, [
-      el("div", { class: "muted", text: "Which connectors this chat can use. Add them, remove them and choose what each tool may do in Settings > Connectors." }), body]),
-    footer: el("div", {}, [manage, saveBtn]) });
-
-  const [allIntegrations, session] = await Promise.all([
-    api("/api/integrations").catch(() => []),
-    activeSessionId ? api(`/api/sessions/${activeSessionId}`) : null,
-  ]);
-  if (!dialog.panel.isConnected) return;
-  body.append(creativeSelectionButton(() => ({ sessionId: activeSessionId }), body));
-  const mcpIntegrations = allIntegrations.filter((i) => i.kind === "mcp_server");
-  const enabledIds = session ? (session.enabled_integration_ids ?? null) : null; // null = ordinary servers, not REA
-
-  if (mcpIntegrations.length === 0) {
-    body.appendChild(el("div", { class: "workspace-empty", text: "No connectors yet. Add one in Settings > Connectors." }));
-    saveBtn.style.display = "none";
-    return;
-  }
-
-  const checks = {};
-  for (const integ of mcpIntegrations) {
-    const cb = el("input", { type: "checkbox" });
-    cb.checked = enabledIds === null ? !integ.rea_managed : enabledIds.includes(integ.id);
-    checks[integ.id] = cb;
-    body.appendChild(el("label", { class: "workspace-row", style: "cursor:pointer;" }, [
-      cb,
-      el("span", { text: integ.name }),
-    ]));
-  }
-
-  saveBtn.onclick = async () => {
-    if (!activeSessionId) { dialog.close(); return; }
-    const checkedIds = Object.entries(checks).filter(([, cb]) => cb.checked).map(([id]) => id);
-    // A selected REA must stay explicit; null means only ordinary servers.
-    const allChecked = checkedIds.length === mcpIntegrations.length &&
-      !mcpIntegrations.some((item) => item.rea_managed);
-    await api(`/api/sessions/${activeSessionId}/integrations`, {
-      method: "POST",
-      body: JSON.stringify({ enabled_integration_ids: allChecked ? null : checkedIds }),
-    });
-    dialog.close();
-  };
-}
+// -- connectors: + > Connectors is chatConnectorsPopup.js (which of the connected ones, and which of their accounts, this
+// chat can use; Settings > Connectors owns adding them and each tool's Allowed / Ask / Off). --------------------------
 
 function syncWorkspacePill(path) {
   const slot = document.getElementById("workspace-pill-slot");

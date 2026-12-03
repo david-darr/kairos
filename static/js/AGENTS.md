@@ -12,7 +12,7 @@ per tab (`views/chat.js`, `views/settings.js`, `views/tool-store.js` and so on).
 - `mobile*` and `phone*`: the phone layout. `redesign*`: the desktop redesign.
 - `iphonePairing.js`: "Pair the iPhone app" in Settings > Remote Access (the native app, not the phone layout).
   `settingsSignIns.js`: the Claude and ChatGPT sign-ins on Settings > Models and connections.
-- Settings > Connectors: `botsSectionConnections.js` with `connectorTools.js`, `connectorsCustom.js`, `connectorsClaude.js`, `connectorsMessaging.js`.
+- Settings > Connectors: `botsSectionConnections.js` with `connectorTools.js`, `connectorsCustom.js`, `connectorsClaude.js`, `connectorsMessaging.js`, `connectorsAccounts.js` (a connector's accounts). In chats: `chatConnectorsPopup.js` (+ > Connectors), `chatConnectorChips.js` (a reply's connector chips), `connectorMarks.js` (a product's mark); styles in `../css/connectors.css`.
 - `bots*` and `views/botsHome.js`, `views/botsShell.js`: the Bots mode (2026-10-28):
   `appModes.js` holds the three modes; `botsUi.js` the row kit; `static/css/bots.css` its tokens.
 - `studioContent*.js`: the Content section of the Studio tab (Content Studio team: channels, pipeline, approvals, scoreboard, report).

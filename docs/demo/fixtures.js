@@ -1156,6 +1156,33 @@
     if (route === "/api/file-checkpoints/vault-cp1/restore" && method === "POST") { vaultState().restored = true; return { restored: body.files }; }
     return undefined;
   }
+  // Two Atlassian accounts and what a reply that used connectors keeps (feat/connector-accounts; state.connectorAccounts).
+  const ATLASSIAN = { key: "catalog:atlassian", product: "Atlassian", product_id: "atlassian", description: "Jira issues and Confluence pages", mark: "atlassian", color: "#0052CC", accounts: 2 };
+  function connectorAccountRows() {
+    return [
+      { id: "i-atl", kind: "mcp_server", name: "Atlassian", mcp_type: "http", url: "https://mcp.atlassian.com/v2/mcp", has_api_key: false, auth: "oauth", signed_in: true, header_names: [], env_names: [],
+        status: { state: "working", tools: 24, checked_at: now - 200, error: null }, pinned: true, held_tools: [], connector: { ...ATLASSIAN, account: "Sentarus", default: true, display: "Atlassian - Sentarus" } },
+      { id: "i-atl2", kind: "mcp_server", name: "Atlassian-FedStack", mcp_type: "http", url: "https://mcp.atlassian.com/v2/mcp", has_api_key: false, auth: "oauth", signed_in: true, header_names: [], env_names: [],
+        status: { state: "working", tools: 24, checked_at: now - 200, error: null }, pinned: true, held_tools: [], connector: { ...ATLASSIAN, account: "FedStack", default: false, display: "Atlassian - FedStack" } }];
+  }
+  const CONNECTOR_CHIPS = [
+    { product: "atlassian", name: "Atlassian", mark: "atlassian", color: "#0052CC", account: "FedStack", action: "Searched jira issues using jql", kind: "mcp", tool: "mcp__Atlassian-FedStack__searchJiraIssuesUsingJql", ok: true },
+    { product: "google_calendar", name: "Google Calendar", mark: "google_calendar", color: "#4285F4", account: "alex@example.com", action: "Listed events", kind: "builtin", tool: "mcp__hive_mind__google_calendar", ok: true },
+    { product: "slack", name: "Slack", mark: "slack", color: "#4A154B", account: "via Claude", action: "Used slack send message", kind: "claude_ai", tool: "mcp__claude_ai_Slack__slack_send_message", ok: false }];
+  function connectorAccountGroups(rows) {
+    const groups = new Map();
+    for (const row of rows.filter(r => r.kind === "mcp_server")) {
+      const c = row.connector || { key: row.id, product: row.name, product_id: row.name.toLowerCase(), description: "", mark: "", color: "", account: "Account 1", default: true, display: row.name };
+      const group = groups.get(c.key) || { key: c.key, product: c.product, product_id: c.product_id, description: c.description, mark: c.mark, color: c.color, accounts: [] };
+      group.accounts.push({ id: row.id, label: c.account, display: c.display, default: c.default, name: row.name, enabled: row.enabled !== false,
+        auth: row.auth, state: row.auth === "oauth" && !row.signed_in ? "signed_out" : (row.status?.state || "unchecked"), rea: !!row.rea_managed, icon: null });
+      groups.set(c.key, group);
+    }
+    return { connectors: [...groups.values()].sort((a, b) => a.product.localeCompare(b.product)),
+      builtin: state.connectorAccounts ? [{ id: "google", name: "Google", description: "Drive, Sheets, Forms and Calendar", mark: "google_drive", color: "#4285F4",
+        accounts: [{ id: "g1", label: "alex@example.com" }] }] : [] };
+  }
+
   function fixture(url) {
     if (url.pathname === '/api/chat/live/snapshot') return { type: 'snapshot', runs: {} };
     if (/^\/api\/chat\/background\/[^/]+$/.test(url.pathname)) return { items: [], notes: [] };
@@ -1486,6 +1513,9 @@
       { role: 'user', content: 'Plan the week ahead.', ts: now - 100 },
       { role: 'assistant', content: '[Weekly plan](/generated-files/fedcba987654_weekly-plan.md)', ts: now - 90 } ] };
     if (route.startsWith("/api/sessions/")) { const session = { ...sessions[0], id: route.split("/")[3], model_endpoint_id: "m1", messages: [{ role: "user", content: "Let's make the workspace feel more focused.", ts: now - 100 }, { role: "assistant", run_id: "r-computer", content: "## A clearer direction\n\nStart with **what matters most**: clear navigation, a calm reading space, and useful connections between your work.\n\n- Keep the next step easy to find.\n- Bring the files into the conversation.\n- Give every thought room to breathe.\n\n```python\nworkspace = {\n    \"focus\": \"the work that matters\"\n}\n```\n\n[Project brief](/generated-files/012345abcdef_project-brief.md)", ts: now - 90 }] };
+      if (state.connectorAccounts && session.id === 's1') session.messages.push({ role: 'user', content: 'Which launch issues are still open, and what is on my calendar?', ts: now - 72 },
+        { role: 'assistant', run_id: 'r-connectors', content: 'Three launch issues are still open in FedStack, and you have two events this week.', ts: now - 60,
+          connectors: CONNECTOR_CHIPS.map((chip, i) => ({ ...chip, at: now - 69 + i * 3 })) });
       if (state.artifactReviewNewer && session.id === 's1') session.messages.push({ role: 'assistant', content: '[Updated brief](/generated-files/abcdef012345_project-brief.md)', ts: now });
       if (state.mediaViewer && session.id === 's1') session.messages.push(
         ...Array.from({ length: 6 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `Planning note ${i + 1}.\n\n` + 'Keep the next step clear and the work in view. '.repeat(12), ts: now - 80 + i })),
@@ -1791,7 +1821,18 @@
       { id: "i-sentry", kind: "mcp_server", name: "Sentry", mcp_type: "http", url: "https://mcp.sentry.dev/mcp", has_api_key: false, auth: "oauth", signed_in: false,
         status: { state: "signed_out", tools: null, checked_at: now - 300, error: null }, pinned: false, held_tools: [] },
       { id: "i-local", kind: "mcp_server", name: "Local files", mcp_type: "stdio", command: "npx", args: [], has_api_key: false, auth: "none", signed_in: false,
-        status: { state: "down", tools: null, checked_at: now - 60, error: "FileNotFoundError: npx" }, pinned: false, held_tools: [] }]);
+        status: { state: "down", tools: null, checked_at: now - 60, error: "FileNotFoundError: npx" }, pinned: false, held_tools: [] },
+      ...(state.connectorAccounts ? connectorAccountRows() : [])]);
+    // + > Connectors (feat/connector-accounts): each connector with its accounts, and the built-in ones that are always on.
+    if (route === "/api/mcp-connectors/accounts") return connectorAccountGroups(fixture(new URL("/api/integrations", url.href)));
+    if (route === "/api/runs/r-connectors") return { id: "r-connectors", surface: "chat", label: "Check the launch issues", outcome: "finished",
+      started_at: now - 70, ended_at: now - 60, parent: null, children: [], helpers: [], steps: [
+        { kind: "tool_started", name: "mcp__Atlassian-FedStack__searchJiraIssuesUsingJql", at: now - 69, ok: null, detail: '{"jql": "project = LAUNCH AND status != Done"}', seconds: null },
+        { kind: "tool_finished", name: "mcp__Atlassian-FedStack__searchJiraIssuesUsingJql", at: now - 68, ok: true, detail: "3 issues: LAUNCH-12 Pricing page copy, LAUNCH-14 Status banner, LAUNCH-15 Press kit", seconds: 1.2 },
+        { kind: "tool_started", name: "mcp__hive_mind__google_calendar", at: now - 66, ok: null, detail: '{"action": "list_events", "account": "alex@example.com"}', seconds: null },
+        { kind: "tool_finished", name: "mcp__hive_mind__google_calendar", at: now - 65, ok: true, detail: "2 events this week", seconds: 0.6 },
+        { kind: "tool_started", name: "mcp__claude_ai_Slack__slack_send_message", at: now - 64, ok: null, detail: '{"channel": "#launch"}', seconds: null },
+        { kind: "tool_finished", name: "mcp__claude_ai_Slack__slack_send_message", at: now - 63, ok: false, detail: "Not run: the person declined.", seconds: 0.1 }] };
     if (route === "/api/integrations/contacts") return [];
     const connectorTool = route.match(/^\/api\/mcp-connectors\/([^/]+)\/tools$/);
     if (connectorTool) return connectorTools(connectorTool[1]);

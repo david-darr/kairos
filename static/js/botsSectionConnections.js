@@ -22,6 +22,8 @@ import { loadTools, toolsPanel, toolsState } from './connectorTools.js';
 import { customCard, emptyCustom } from './connectorsCustom.js';
 import { createMessaging } from './connectorsMessaging.js';
 import { createClaudeConnectors } from './connectorsClaude.js';
+import { accountForm, accountState } from './connectorsAccounts.js';
+import { connectorMark } from './connectorMarks.js';
 import {
   STATE_LABEL, accountLabel, aliasNeeded, appAction, appSections, diagnostic, draftFromPaste, draftFromServer, draftToBody, emptyDraft,
   FILTERS, filterApps, importKey, importSummary, limitedLabel, messageOf, probeAction, probeText, probeTone, selectable, serverBadges,
@@ -53,6 +55,13 @@ export function secretInput(attrs = {}) {
 export function openLink(url) { window.open(url, '_blank', 'noopener'); }
 
 const initials = label => String(label || '?').trim().slice(0, 1).toUpperCase();
+// A connector's own mark (connectorMarks.js) when the record says which product it is; the initial as before otherwise.
+function markFor(label, connector, icon) {
+  const box = el('span', { class: 'bots-conn-mark', 'aria-hidden': 'true' });
+  if (connector) { box.classList.add('has-connector-mark'); box.append(connectorMark({ mark: connector.mark, color: connector.color, icon, name: connector.product }, 30)); }
+  else box.textContent = initials(label);
+  return box;
+}
 
 export function mount(host, ctx = {}) {
   loadBotsCss('/static/css/bots.css');
@@ -68,6 +77,7 @@ export function mount(host, ctx = {}) {
   let editor = null;            // { draft, found, error, pasted, saving }
   let custom = null;            // the "Add custom connector" form's draft (connectorsCustom.js), or null
   const openTools = new Set(), toolStates = new Map();   // connectors whose tools are open, and what each has loaded
+  const accountForms = new Map();   // connector id -> its open Add account / Rename account form (connectorsAccounts.js)
   const messaging = ctx.messaging ? createMessaging(ctx.page) : null;
   const claudeOwn = createClaudeConnectors(() => draw(true));   // connectors through Claude's own sign-in (connectorsClaude.js)
   let imported = { scan: null, scanning: false, error: '', picks: new Set(), confirmed: new Set(), outcome: null };
@@ -308,7 +318,7 @@ export function mount(host, ctx = {}) {
     const toggleOpen = () => { if (isOpen) openApps.delete(app.id); else { openApps.add(app.id); justOpened = app.id; } draw(); justOpened = ''; };
     const row = arrive(el('div', { class: 'bots-conn-item', 'data-app': app.id, 'data-state': app.state }, [
       el('div', { class: 'bots-row bots-conn-row' }, [
-        el('span', { class: 'bots-conn-mark', 'aria-hidden': 'true', text: initials(app.label) }),
+        markFor(app.label, app.connector, servers.find(x => x.id === app.id)?.server_icon),
         el('button', { type: 'button', class: 'bots-conn-main', 'aria-expanded': isOpen ? 'true' : 'false', onclick: toggleOpen }, [
           el('span', { class: 'bots-row-title', text: app.label }),
           el('span', { class: 'bots-row-hint', text: app.reason && ['unavailable', 'failed', 'expired'].includes(app.state) ? app.reason : app.description }),
@@ -344,6 +354,15 @@ export function mount(host, ctx = {}) {
       line.querySelectorAll('.bots-btn').forEach(b => { const t = b.textContent; if (t === 'Reconnect') b.setAttribute('data-act', 'reconnect'); if (t === 'Disconnect') b.setAttribute('data-act', 'disconnect'); });
       box.append(line);
     }
+    const asServer = app.kind === 'mcp' && !app.id.startsWith('catalog:') ? servers.find(x => x.id === app.id) : null;
+    if (asServer && !asServer.rea_managed) {
+      const add = Button({ label: 'Add another account', iconName: 'plus', disabled: !!busy || servers.length >= limit, onClick: () => openAccount(asServer, 'add', 'app') });
+      add.setAttribute('data-act', 'add-account');
+      box.append(el('div', { class: 'bots-conn-account' }, [el('span', { class: 'bots-row-hint', text: asServer.connector?.accounts > 1
+        ? `${asServer.connector.product} has ${asServer.connector.accounts} accounts. This is "${asServer.connector.account}".` : `Use another ${asServer.connector?.product || app.label} account too.` }), add]));
+      if (accountForms.get(asServer.id)?.where === 'app') box.append(accountForm(accountForms.get(asServer.id), asServer, { redraw: () => draw(),
+        onCancel: () => { accountForms.delete(asServer.id); draw(); }, done: result => accountSaved(asServer, result) }));
+    }
     if (app.multi_account && app.id === 'google' && app.accounts?.length && app.state !== 'unavailable') {
       const next = textInputFor(pendingAlias.get(app.id) || '', 'Alias for the next account');
       next.addEventListener('input', () => pendingAlias.set(app.id, next.value));
@@ -358,9 +377,9 @@ export function mount(host, ctx = {}) {
     const health = serverHealth(server), probe = probes.get(server.id);
     const item = arrive(el('div', { class: 'bots-conn-item', 'data-server': server.name }, [
       el('div', { class: 'bots-row bots-conn-row' }, [
-        el('span', { class: 'bots-conn-mark', 'aria-hidden': 'true', text: initials(server.name) }),
+        markFor(server.name, server.connector, server.server_icon),
         el('span', { class: 'bots-conn-main static' }, [
-          el('span', { class: 'bots-row-title', text: server.name }),
+          el('span', { class: 'bots-row-title', text: server.connector?.display || server.name }),
           el('span', { class: 'bots-row-hint', text: (server.mcp_type === 'stdio' ? [server.command, ...(server.args || [])].join(' ') : server.url) }),
         ]),
         ...serverBadges(server).map(b => chip(b.text, b.tone)),
@@ -373,14 +392,34 @@ export function mount(host, ctx = {}) {
         Button({ label: 'Test', iconName: 'refresh-cw', disabled: !!busy, onClick: () => testServer(server.id) }),
         server.auth === 'oauth' ? (server.signed_in ? Button({ label: 'Sign out', disabled: !!busy, onClick: () => signOut(server) }) : Button({ label: 'Sign in', disabled: !!busy, onClick: () => signIn({ id: server.id, label: server.name }) })) : null,
         Button({ label: 'Edit', iconName: 'pencil', disabled: !!busy, onClick: () => editServer(server) }),
+        server.rea_managed ? null : Button({ label: 'Add account', iconName: 'plus', disabled: !!busy || servers.length >= limit, onClick: () => openAccount(server, 'add', 'server') }),
+        server.rea_managed ? null : Button({ label: 'Rename account', disabled: !!busy, onClick: () => openAccount(server, 'rename', 'server') }),
         Button({ label: 'Disconnect', variant: 'danger', iconName: 'trash-2', disabled: !!busy, onClick: () => removeServer(server) }),
-      ])]),
+      ].filter(Boolean))]),
     ]), `server:${server.id}`);
-    const labels = ['tools', 'test', server.auth === 'oauth' ? (server.signed_in ? 'sign-out' : 'sign-in') : null, 'edit', 'remove'].filter(Boolean);
+    const labels = ['tools', 'test', server.auth === 'oauth' ? (server.signed_in ? 'sign-out' : 'sign-in') : null, 'edit',
+      server.rea_managed ? null : 'add-account', server.rea_managed ? null : 'rename-account', 'remove'].filter(Boolean);
     item.querySelectorAll('.bots-conn-actions .bots-btn').forEach((b, i) => b.setAttribute('data-act', labels[i]));
+    if (accountForms.get(server.id)?.where === 'server') item.append(accountForm(accountForms.get(server.id), server, { redraw: () => draw(),
+      onCancel: () => { accountForms.delete(server.id); draw(); }, done: result => accountSaved(server, result) }));
     if (probe) item.append(probeStrip(server, probe));
     if (openTools.has(server.id)) item.append(toolsPanel(server, toolStates.get(server.id), () => draw(true)));
     return item;
+  }
+  function openAccount(server, mode, where) {
+    accountForms.set(server.id, { ...accountState(mode, server), where });
+    draw();
+    setTimeout(() => root.querySelector(`.bots-conn-accountform[data-server="${CSS.escape(server.name)}"] input`)?.focus(), 0);
+  }
+  function accountSaved(server, result) {
+    const state = accountForms.get(server.id);
+    accountForms.delete(server.id);
+    const item = result.connector || {};
+    const name = item.connector?.display || item.name || server.name;
+    if (state?.mode === 'rename') notice = `Renamed to ${name}.`;
+    else if (result.sign_in_url) { openOutside(result.sign_in_url); notice = `Finish signing in to ${name} in the window that opened.`; watchFor(item.id, result.sign_in_url); }
+    else notice = result.sign_in_error ? `${name} was added. Its sign-in did not start: ${result.sign_in_error}` : `${name} was added.`;
+    load(true);
   }
   function toggleTools(server) {
     if (openTools.delete(server.id)) { draw(); return; }
