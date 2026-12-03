@@ -61,6 +61,12 @@ module.exports = async ({ js, waitFor, delay, win, capture, demoState, navigate,
         assert.ok(rows.length >= 5, `${where}: every row has a mark`);
         assert.ok(rows.filter(r => r.logo).length >= 2, `${where}: Atlassian and Google draw brand icons`);
         assert.ok(rows.every(r => !r.logo || /^\/static\/vendor\/simple-icons\/[a-z0-9]+\.svg$/.test(r.src)), `${where}: icons come from the app's own folder`);
+        // Notion and Sentry draw their Simple Icons file; Local files, which is no brand, draws the built-in folder (not the plug).
+        const byTitle = await js(`Object.fromEntries([...document.querySelectorAll('.connectors-popover .connectors-row')].filter(r => r.querySelector('.connector-mark')).map(r => [r.querySelector('strong').textContent,
+          { src: (r.querySelector('.connector-mark').style.getPropertyValue('--cm-logo').match(/url\\('([^']+)'\\)/) || [])[1] || '', glyph: r.querySelector('.connector-mark').classList.contains('is-glyph') }]))`);
+        assert.equal(byTitle.Notion?.src, '/static/vendor/simple-icons/notion.svg', `${where}: Notion draws its file (${JSON.stringify(byTitle.Notion)})`);
+        assert.equal(byTitle.Sentry?.src, '/static/vendor/simple-icons/sentry.svg', `${where}: Sentry draws its file`);
+        assert.ok(byTitle['Local files']?.glyph, `${where}: Local files draws the folder glyph`);
         await capture(`connector-logos-popup-${size}-${name}`);
         await js("document.body.click(); true");
         await openChat();

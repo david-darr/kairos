@@ -46,7 +46,9 @@ class ConnectorLogoTests(unittest.TestCase):
         self.assertGreater(len(known_products()), 60)
         for product in known_products():
             with self.subTest(product=product):
-                self.assertTrue(key(product) in ICONS or key(product) in FALLBACKS, f"{product}: no icon and no declared fallback")
+                # A registered product is drawn by its mark (the Microsoft tools all use "microsoft"), not by its own id.
+                shown = key((connector_products._PRODUCTS.get(product) or {}).get("mark") or product)
+                self.assertTrue(shown in ICONS or shown in FALLBACKS, f"{product}: no icon and no declared fallback")
 
     def test_no_product_is_both_an_icon_and_a_fallback(self):
         self.assertEqual(set(ICONS) & set(FALLBACKS), set())
@@ -87,6 +89,23 @@ class ConnectorLogoTests(unittest.TestCase):
         marks = (ROOT / "static" / "js" / "connectorMarks.js").read_text(encoding="utf-8")
         self.assertNotRegex(marks, r"https?://(?!www\.w3\.org)")
         self.assertIn("/static/vendor/simple-icons/", SOURCE)
+
+    def test_notion_and_sentry_resolve_to_their_icon_for_every_record_the_app_makes(self):
+        from core import connector_accounts
+        for name, url in (("Notion", "https://mcp.notion.com/mcp"), ("Sentry", "https://mcp.sentry.dev/mcp")):
+            for mcp_type, extra in (("http", {"url": url}), ("stdio", {"command": "npx"})):   # a catalog add, and one added by hand
+                item = {"id": "x", "name": name, "mcp_type": mcp_type, **extra}
+                mark = connector_accounts.describe(item, [item])["mark"]
+                self.assertIn(key(mark), ICONS, f"{name} ({mcp_type}) has mark {mark!r} with no Simple Icons file")
+                self.assertTrue((VENDOR / f"{ICONS[key(mark)][0]}.svg").exists())
+
+    def test_local_files_has_a_builtin_folder_glyph_not_the_plug(self):
+        from core import connector_accounts
+        item = {"id": "x", "name": "Local files", "mcp_type": "stdio", "command": "npx"}
+        mark = connector_accounts.describe(item, [item])["mark"]
+        marks = (ROOT / "static" / "js" / "connectorMarks.js").read_text(encoding="utf-8")
+        self.assertIn(f"{key(mark)}: FOLDER", marks)
+        self.assertNotIn(key(mark), ICONS)
 
     def test_microsoft_products_keep_their_bundled_mark(self):
         for k in ("microsoft", "outlook", "onedrive", "teams"):

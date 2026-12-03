@@ -158,6 +158,14 @@ def _catalog_match(item: dict) -> Optional[dict]:
         return None
 
 
+def _catalog_mark(server: dict) -> dict:
+    """What the app list's mark needs for a connector not added yet: the same mark and colour it will have once added
+    (core/connector_accounts.describe: the catalog id), so its Simple Icons logo shows before it is connected."""
+    from core import connector_products
+    return {"product": server["name"], "product_id": server["id"], "mark": server["id"],
+            "color": connector_products.COLORS.get(server["id"], "")}
+
+
 def _mcp_apps(agents: list[dict], mcp: McpAdapter) -> list[dict]:
     from core import integrations
     apps = []
@@ -230,7 +238,7 @@ def _available_catalog(added_urls: set) -> list[dict]:
         out.append({"id": "catalog:" + server["id"], "kind": "mcp", "label": server["name"], "category": catalog.category_for(server["id"], server["name"]),
                     "description": server.get("description", ""), "state": "available", "reason": "", "auth": server.get("auth"),
                     "multi_account": False, "accounts": [], "used_by": [], "limited_for": [], "tools": None, "catalog_id": server["id"],
-                    "docs": server.get("docs")})
+                    "docs": server.get("docs"), "connector": _catalog_mark(server)})
     return out
 
 

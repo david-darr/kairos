@@ -1,7 +1,7 @@
 {
  "built": {
-  "app.js": "302c3b98a450a431c9c7161d9aa9722e3c76cb09d318c2c61970c585515c1f79",
-  "fixtures.js": "9f2cfe11f08c7287be5140b0181f4afe97a19703ed23e62545a8236591da8403",
+  "app.js": "97a3d2efa14bf03adb955691f1b277f13349596ab2f98d5a398a1ad6dbd3e5f1",
+  "fixtures.js": "21d25b30dc1f8d6a18f034698afbe0c1a4e2e949696539c437a26b84984f5269",
   "index.html": "f59118f400943ab53880509bbbb61b895b1e2b70bb0cd226d08b30ecb1cfb01c",
   "shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
   "static/css/account-switcher.css": "2c49551975602d8eeadefea2e1fbf4c649964326ddbb93a9819eafb5c7536926",
@@ -1217,7 +1217,7 @@
   "tabs/studio/view.css": "8a0ccf87630e1d16eacdaa7dc9cc2d0ebcaae0aaabf9751b01a254a3de955c68"
  },
  "sources": {
-  "demo/fixtures.js": "9f2cfe11f08c7287be5140b0181f4afe97a19703ed23e62545a8236591da8403",
+  "demo/fixtures.js": "21d25b30dc1f8d6a18f034698afbe0c1a4e2e949696539c437a26b84984f5269",
   "demo/shim.js": "07131d01879b71ef112cf7cf57f75765a84f7c7a1cfdada3262eca820f74fd82",
   "scripts/build_site_demo.py": "69fea13943a91f66bd093563849db98a8e3617381e80d7da2847f8f9c6802ed3",
   "static/css/account-switcher.css": "2c49551975602d8eeadefea2e1fbf4c649964326ddbb93a9819eafb5c7536926",
@@ -1577,7 +1577,7 @@
   "static/js/computerPanel.js": "eef56e91f00cfb81a89dd864c18b3d1f12c4daf5931fd4fe3365399399a83a1b",
   "static/js/computerSteps.js": "ad4b4d92515c28ae5d66844af110282ac30f1784d467cbb01faf191ec3558810",
   "static/js/connectorIcons.js": "6a08b954f4abd31ac7d73deb5ecdaf2cfb874e8c8ac85ecd7be3443fd20991cf",
-  "static/js/connectorMarks.js": "9d64397571178911a1aedd58d79b58f857370c55c59d8ee8bc85dd19c5068569",
+  "static/js/connectorMarks.js": "30d42b299869458c4f8786491354dc014360b57d6144bae64de120282119488e",
   "static/js/connectorTools.js": "940b82879dd21a0a0607e0f23ae9bb37924a384bca3d0e455b2edb82b590572f",
   "static/js/connectorsAccounts.js": "800d04c538a1faedf0d56ee351da1dd31c232dea60fcfda1692f43362a7aa887",
   "static/js/connectorsClaude.js": "3efb1a3f1b65a2fcd2402744a3537b14aed31664ff7d078079c2a60d1671db6e",

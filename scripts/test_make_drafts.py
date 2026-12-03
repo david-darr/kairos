@@ -405,7 +405,10 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         # Never kept: not in the run's visible state or a snapshot, not in the session.
         snapshot = json.dumps(chat_live.snapshot())
         self.assertNotIn("Tip calculator</title>", snapshot)
-        self.assertNotIn("caf", snapshot)
+        # The draft's own text must not leak. json.dumps writes the e-acute of "café" as a backslash-u escape, so
+        # match that whole escaped word (and the raw one). A bare "caf" also matched random hex ids.
+        self.assertNotIn("caf\\u00e9", snapshot)
+        self.assertNotIn("café", snapshot)
         self.assertNotIn("_drafts", snapshot)
         saved = json.dumps(session_manager.get_session(self.session))
         self.assertNotIn("done();", saved, "the draft's text is not in the session")
