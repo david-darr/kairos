@@ -2959,13 +2959,15 @@ async function refreshSessions(sessionsList, messages, allowRecent = false) {
     item.title = session.title;
     if (entry.childCount) item.prepend(foldButton(entry, { inline: true }));
     sessionsList.appendChild(placeRow(item, entry));
-    if (session.id === activeSessionId) syncChatLayout(messages, session.title);
+    if (session.id === activeSessionId && messages.isConnected) syncChatLayout(messages, session.title);
   }
   sessionsList.dispatchEvent(new Event('kairos:conversations'));
-  if (!activeSessionId) {
+  // Every write after a wait re-checks that no chat has opened meanwhile and this view is still the page's
+  // (2026-12-03): a chat opened during the model list's load used to lose its workspace pill to this late clear.
+  if (!activeSessionId && messages.isConnected) {
     renderWelcome(messages);
     await refreshModelPicker(null);
-    syncWorkspacePill(null);
+    if (!activeSessionId && messages.isConnected) syncWorkspacePill(null);
   }
 }
 
@@ -3139,6 +3141,8 @@ async function createSession({ preserveAttachments = false } = {}) {
   }
   const sessionsList = document.getElementById("sessions-list");
   const messages = document.getElementById("chat-messages");
+  // The chat exists either way; it is shown only if the Chat view is still on screen after the wait.
+  if (!sessionsList || !messages) return session;
   await refreshSessions(sessionsList, messages);
   if (preserveAttachments) stagedAttachments = [];
   await openSession(session.id, sessionsList, messages);
@@ -3223,7 +3227,8 @@ async function openSession(sessionId, sessionsList, messages) {
     activeUnsubscribers.push(attachToInFlight(sessionId, messages, replyCard, replyBody, null));
   }
   syncChatLayout(messages, session.title);
-  messages.closest('#chat-main').dataset.projectId = session.project_id || '';
+  const main = messages.closest('#chat-main');
+  if (main) main.dataset.projectId = session.project_id || '';
   paintPromptProject(session.project_id || null);
   messages.scrollTop = messages.scrollHeight;
   await refreshModelPicker(session.model_endpoint_id, session.model_override ?? null, session.model_effort ?? null);
@@ -3233,7 +3238,7 @@ async function openSession(sessionId, sessionsList, messages) {
   // page reload or a switch between chats — not only after a fresh turn.
   refreshContextMeter(sessionId);
   await refreshSessions(sessionsList, messages, true);
-  if (activeSessionId === sessionId) activeBackgroundTasks?.setSession(sessionId);
+  if (activeSessionId === sessionId && messages.isConnected) activeBackgroundTasks?.setSession(sessionId);
 }
 
 // Overlay's click-to-jump entry point (David's ask 2026-09-12) — app.js's
