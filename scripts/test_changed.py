@@ -127,6 +127,17 @@ ELECTRON_SUITES = {
                                 "scripts/account-switcher-checks.cjs"],
     "bot-reports-checks": ["static/js/botsActivityReport.js", "static/js/botsReport.js", "static/css/bots-report.css",
                            "scripts/fixtures/bot_reports_seed.py", "scripts/bot-reports-checks.cjs"],
+    # Standalone checks that had no runner until 2026-12-02 (run-electron-test.cjs now starts them).
+    "chat-typing-latency-checks": ["static/js/views/chat.js", "static/js/composerKeyboard.js", "static/js/sessionChat.js",
+                                   "static/js/chatStream.js", "scripts/chat-typing-latency-checks.cjs"],
+    "context-menu-checks": ["electron/contextMenu.js", "scripts/context-menu-checks.cjs"],
+    "flat-people-checks": ["static/motion/*", "core/character_checks.py", "scripts/flat-people-checks.cjs"],
+    "electron-main-checks": ["electron/main.js", "electron/backend-wait.js", "electron/preload.js", "electron/instance.js", "electron/launch-flags.js",
+                             "scripts/electron-main-checks.cjs"],
+    "side-browser-native-checks": ["electron/browser.js", "electron/browser-*.js", "electron/preload.js", "static/js/browserPane.js",
+                                   "scripts/side-browser-native-checks.cjs"],
+    "phone-header-checks": ["static/js/mobile*.js", "static/js/phoneRowDetails.js", "static/css/redesign-mobile.css",
+                            "static/css/mobile*.css", "scripts/phone-header-checks.cjs"],
 }
 # Each suite's own script (scripts/<suite>.cjs) and every helper it loads or starts count too (script_users).
 
@@ -575,17 +586,80 @@ def run(cmd, timeout=1800):
     return code, out, round(time.time() - t0, 1)
 
 
+def pid_alive(pid):
+    """Whether process `pid` is still running. (On Windows os.kill(pid, 0) would end the process, so it asks the OS.)"""
+    if os.name == "nt":
+        import ctypes
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.windll.kernel32.GetLastError() == 5  # access denied: it exists
+        code = ctypes.c_ulong()
+        ok = ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+        ctypes.windll.kernel32.CloseHandle(handle)
+        return bool(ok) and code.value == 259  # STILL_ACTIVE
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def lock_owner():
+    """(pid, started) from the lock's owner.json, or None when it has none or it cannot be read."""
+    try:
+        owner = json.loads((LOCK / "owner.json").read_text(encoding="utf-8"))
+        return int(owner["pid"]), str(owner.get("started", "?"))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def lock_is_stale():
+    """The same rule as run-electron-test.cjs: the owner process is gone, or (no owner.json) the lock is over 35 minutes old."""
+    owner = lock_owner()
+    if owner:
+        return not pid_alive(owner[0])
+    try:
+        return time.time() - LOCK.stat().st_mtime > 35 * 60
+    except OSError:
+        return False
+
+
+def failure_tail(name, out):
+    """The end of a failed run's output for the summary; the whole of it goes to data/test-changed/<name>.log
+    (2026-12-02: 1,500 characters of a backend's request log hid why side-browser-native-checks failed)."""
+    folder = ROOT / "data" / "test-changed"
+    folder.mkdir(parents=True, exist_ok=True)
+    log = folder / (re.sub(r"[^\w.-]+", "_", name) + ".log")
+    log.write_text(out or "", encoding="utf-8")
+    return (out or "")[-1500:] + f"\n(whole output: {log.relative_to(ROOT)})"
+
+
 def take_lock():
-    # 2026-11-10: owner.json names this process, so run-electron-test.cjs can tell a live
-    # lock from one left by a killed run (it clears the latter).
-    for _ in range(720):
+    """Wait for the machine-wide Electron lock as long as another live run holds it, saying so (2026-12-02: it used to
+    give up silently after an hour, while a full ui-smoke by another builder can hold it longer). A lock left by a
+    killed run is cleared. owner.json names this process, so run-electron-test.cjs can tell this lock is live."""
+    t0, told = time.time(), 0
+    while True:
         try:
             LOCK.mkdir(parents=True, exist_ok=False)
             (LOCK / "owner.json").write_text(json.dumps({"pid": os.getpid(), "started": time.strftime("%Y-%m-%dT%H:%M:%S")}), encoding="utf-8")
+            if told:
+                print(f"Got the Electron lock after {round((time.time() - t0) / 60, 1)} min.", flush=True)
             return True
         except FileExistsError:
+            if lock_is_stale():
+                print(f"Clearing a stale Electron lock ({LOCK}; its run is no longer going).", flush=True)
+                shutil.rmtree(LOCK, ignore_errors=True)
+                continue
+            waited = time.time() - t0
+            if waited >= told * 600:  # at once, then every 10 minutes
+                owner = lock_owner()
+                who = f"process {owner[0]}, started {owner[1]}" if owner else "no owner named"
+                print(f"Waiting for another Electron test run to finish ({LOCK}: {who}; waited {round(waited / 60)} min).", flush=True)
+                told += 1
             time.sleep(5)
-    return False
 
 
 def release_lock():
@@ -642,8 +716,7 @@ def refresh_coverage(units, only=None):
     out = json.loads(COVERAGE.read_text(encoding="utf-8")) if only and COVERAGE.exists() else {}
     tmp = ROOT / "data" / "ui-coverage"
     tmp.mkdir(parents=True, exist_ok=True)
-    if not take_lock():
-        sys.exit("The Electron lock stayed taken for an hour.")
+    take_lock()
     try:
         for name, flag in [("_boot", "--boot-only"), *units.items()]:
             if only and name not in only:
@@ -684,7 +757,7 @@ def main():
         # interface, mobile, agents-call and the rest), so no area slips past the release gate unrun.
         ui = {u: ["flag-only area, not in the full ui-smoke"] for u in units
               if u not in IN_DEFAULT_RUN and not u.startswith("bots-")}
-        full_ui, other = True, {s: ["--full"] for s in ELECTRON_SUITES}
+        full_ui, other = True, {s: ["--full"] for s in ELECTRON_SUITES if s not in STALE_SUITES}
     else:
         py, node = python_tests(changed), node_tests(changed)
         ui, full_ui = ui_selection(changed, units, coverage)
@@ -719,7 +792,7 @@ def main():
             code, out, secs = job.result()
             print(f"{'ok  ' if code == 0 else 'FAIL'} {name:44} {secs:6}s", flush=True)
             if code != 0:
-                failures.append((name, out[-1500:]))
+                failures.append((name, failure_tail(name, out)))
     if demo:
         for cmd, name in (([str(PY), "-X", "utf8", "scripts/build_site_demo.py"], "site demo rebuild"),
                           ([str(PY), "-X", "utf8", "scripts/test_site_demo.py"], "test_site_demo.py"),
@@ -727,10 +800,9 @@ def main():
             code, out, secs = run(cmd)
             print(f"{'ok  ' if code == 0 else 'FAIL'} {name:44} {secs:6}s", flush=True)
             if code != 0:
-                failures.append((name, out[-1500:]))
+                failures.append((name, failure_tail(name, out)))
     if ui_work and not args.no_ui:
-        if not take_lock():
-            sys.exit("The Electron lock stayed taken for an hour.")
+        take_lock()
         try:
             plan = [("boot", ["ui-smoke", "--boot-only"])]
             if full_ui:
@@ -743,7 +815,7 @@ def main():
                 code, out, secs = electron(cmd, 4500) if cmd == ["ui-smoke"] else electron(cmd)
                 print(f"{'ok  ' if code == 0 else 'FAIL'} {name:44} {secs:6}s", flush=True)
                 if code != 0:
-                    failures.append((name, out[-1500:]))
+                    failures.append((name, failure_tail(name, out)))
         finally:
             release_lock()
     print(f"\n{'PASS' if not failures else 'FAIL'}: {len(failures)} failure(s) in {round((time.time() - t0) / 60, 1)} min")

@@ -184,8 +184,12 @@ export function openBrowser(initialUrl) {
       if (pane) status.textContent = `This page didn't load. ${err.description || ''}`.trim();
     }));
 
+    // An address submitted before the pane's own open() has reached the main process would be refused ("not open")
+    // and lost (2026-12-02): every navigation waits for that open first.
+    let opened = null;
     go = async value => {
       status.textContent = '';
+      if (opened) await opened;
       const result = await api.navigate(value);
       if (result && !result.ok && result.reason) status.textContent = result.reason;
     };
@@ -210,11 +214,12 @@ export function openBrowser(initialUrl) {
     watchOverlays();
 
     syncBounds();
-    api.open(initialUrl, viewport.getBoundingClientRect()).then(result => {
+    opened = api.open(initialUrl, viewport.getBoundingClientRect()).then(result => {
       if (pane && result && !result.ok && result.reason) status.textContent = result.reason;
-      else if (pane && result && result.ok) address.value = normalizeForDisplay(result.url);
+      // A blank pane (Browse the web) leaves whatever the person has typed meanwhile.
+      else if (pane && result && result.ok && (result.url || !address.value)) address.value = normalizeForDisplay(result.url);
       syncBounds();
-    });
+    }).catch(() => {});
     if (suppressDepth) api.setVisible(false);
   } else {
     // -- plain-browser fallback. Same chrome, an iframe underneath, and no

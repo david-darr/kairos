@@ -60,6 +60,17 @@ const files = {
 for (const name of ['notchShell', 'notchIcons', 'notchModelMarks', 'notchQuiet', 'notchSide', 'notchSteps', 'notchGlow', 'notchPanels', 'notchDrop', 'notchComposer',
   'kipStyle', 'activityModel', 'chatStream', 'mascot', 'agentAvatar', 'dither', 'kip']) files[`/static/js/${name}.js`] = [`static/js/${name}.js`, 'text/javascript'];
 for (const name of ['kairos-theme', 'mascot']) files[`/static/css/${name}.css`] = [`static/css/${name}.css`, 'text/css'];
+// Every module the overlay's own import graph reaches, followed from usage-overlay.js (2026-12-02: the fixed list above
+// missed motionTokens.js, imported since 3fe23a3a, so the page never started and the first wait timed out on a blank page).
+(function addImports(file, seen = new Set()) {
+  if (seen.has(file)) return; seen.add(file);
+  let text; try { text = fs.readFileSync(path.join(root, file), 'utf8'); } catch { return; }
+  files['/' + file] ||= [file, 'text/javascript'];
+  for (const [, spec] of text.matchAll(/(?:import\s[^'"]*?from\s*|import\s*\(\s*|export\s[^'"]*?from\s*)['"]([^'"]+)['"]/g)) {
+    if (spec.startsWith('.')) addImports(path.posix.normalize(path.posix.join(path.posix.dirname(file), spec)), seen);
+    else if (spec.startsWith('/static/')) addImports(spec.slice(1), seen);
+  }
+})('static/js/usage-overlay.js');
 // Phase 3: what the composer and the drop zone asked the stub backend for.
 const backend = { sessions: [], models: [], dropped: [], live: [], deleted: [], uploads: [], folderAsks: [] };
 let failNextLive = false, folderStream = null;
@@ -213,7 +224,9 @@ async function run() {
       preload: path.join(root, 'electron/usage-overlay-preload.js') } });
   await win.loadURL(`http://127.0.0.1:${server.address().port}/usage-overlay`);
   const js = code => win.webContents.executeJavaScript(code);
-  const waitFor = async (cond) => { for (let i = 0; i < 60; i++) { if (await js(cond)) return; await delay(50); } throw new Error('Timed out: ' + cond); };
+  // On a timeout, say what the page shows (2026-12-02: the first wait timed out with no clue why).
+  const waitFor = async (cond) => { for (let i = 0; i < 60; i++) { if (await js(cond)) return; await delay(50); }
+    throw new Error('Timed out: ' + cond + ' ' + JSON.stringify(await js("({ edge: document.body.dataset.edge, readings: document.querySelectorAll('#notch-usage .n-reading').length, text: document.body.innerText.slice(0, 200) })"))); };
   const move = (x, y) => js(`document.dispatchEvent(new MouseEvent('mousemove',{clientX:${x},clientY:${y},bubbles:true}))`);
   const collapsedPage = async () => {
     assert.equal(await js("document.body.dataset.edge === 'top-centre' && !document.getElementById('notch-shell').classList.contains('expanded')"), true);
@@ -515,10 +528,15 @@ async function run() {
   assert.match(await js("document.querySelector('#notch-takeover .n-panel').innerText"), /Reply ready[\s\S]*Q4 summary/);
   assert.equal(await kipState(), 'success');
   assert.equal(await js("document.getElementById('notch-takeover').dataset.glow"), 'sage');
+  // Done shows for 6 s (notchShell.js DONE_MS), so the collapsed check comes first and the pictures after it (2026-12-02:
+  // three screenshots first took over 6 s on a loaded machine, and the collapsed Kip read 'idle').
+  await collapseNow();
+  assert.equal(await js("document.getElementById('notch-kip').getAttribute('state')"), 'success', 'the collapsed Kip shows done too');
+  await shot('notch-done-collapsed.png');
+  await expandNow();
   await shot('notch-done-expanded-light.png');
   await js("document.body.classList.remove('notch-light')"); await shot('notch-done-expanded-dark.png'); await js("document.body.classList.add('notch-light')");
-  await move(-1, -1); await delay(450); await shot('notch-done-collapsed.png');
-  assert.equal(await js("document.getElementById('notch-kip').getAttribute('state')"), 'success', 'the collapsed Kip shows done too');
+  await move(-1, -1); await delay(450);
   await delay(6000);
   assert.equal(await js("document.querySelector('#notch-takeover .n-panel')?.dataset.kind || ''"), '', 'Done leaves after 6 s');
   assert.equal(posts.length, 3, 'the notch sent exactly the three deliberate answers above');

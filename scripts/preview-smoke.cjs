@@ -84,6 +84,9 @@ app.whenReady().then(async () => {
   preview.setVisible(false); assert.equal(preview.state().open, true); preview.setVisible(true);
   allowed = [];
   await wait(() => !preview.state().open);
+  // webContents.close() (forgePreview.js close) destroys the page a moment later, not in the same tick (2026-12-02: read at
+  // once, this failed once in a full test_changed run).
+  await wait(() => wc.isDestroyed()).catch(() => {});
   assert.ok(wc.isDestroyed(), 'revoking the session ports destroys the view');
   preview.close(); preview.close();
   finish(0, 'PASS: allowed local app loads, forbidden URLs and backend requests blocked, outside links handed off, partition isolated, no bridge, permissions denied, history and widths, revoked view destroyed; side browser unchanged.');

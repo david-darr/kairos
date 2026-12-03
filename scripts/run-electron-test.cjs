@@ -2,7 +2,11 @@
 // Node waits for Electron and propagates the actual suite result.
 const { spawnSync, execFileSync } = require('node:child_process');
 const path = require('node:path');
-const SUITES = ['bg-tasks-smoke', 'browser-smoke', 'preview-smoke', 'video-render-smoke', 'studio-checks', 'studio-content-checks', 'motion-engine-checks', 'chat-smoke', 'ui-smoke', 'usage-overlay-smoke', 'crm-smoke', 'custom-tab-shots', 'roblox-smoke', 'mobile-tabs-checks', 'ask-user-checks', 'chat-scroll-checks', 'chat-speed-checks', 'account-switcher-checks', 'browse-media-checks', 'chat-bot-maker-checks', 'bot-reports-checks'];
+const SUITES = ['bg-tasks-smoke', 'browser-smoke', 'preview-smoke', 'video-render-smoke', 'studio-checks', 'studio-content-checks', 'motion-engine-checks', 'chat-smoke', 'ui-smoke', 'usage-overlay-smoke', 'crm-smoke', 'custom-tab-shots', 'roblox-smoke', 'mobile-tabs-checks', 'ask-user-checks', 'chat-scroll-checks', 'chat-speed-checks', 'account-switcher-checks', 'browse-media-checks', 'chat-bot-maker-checks', 'bot-reports-checks',
+  'chat-typing-latency-checks', 'context-menu-checks', 'flat-people-checks', 'electron-main-checks', 'side-browser-native-checks', 'phone-header-checks'];
+// 2026-12-02: these start their own Electron or headless Chrome from plain Node, so the runner starts them with Node
+// (under the same lock); every other suite is given to Electron.
+const NODE_SUITES = ['electron-main-checks', 'side-browser-native-checks', 'phone-header-checks'];
 // 2026-10-13: accept the documented script path as well as its short name.
 const requestedSuite = path.basename(process.argv[2] || '').replace(/\.cjs$/, '');
 // The phone sidebar checks share the mobile-tabs synthetic backend and layout helpers.
@@ -63,7 +67,7 @@ function runSuite(name, args) {
     require('node:fs').accessSync(path.join(__dirname, '..', 'tabs', 'crm', 'view.js'));
     require('node:fs').accessSync(path.join(__dirname, '..', 'tabs', 'crm', 'view.css'));
   }
-  const electronBinary = process.env.JARVIS_ELECTRON_BINARY || require('../electron/node_modules/electron');
+  const electronBinary = NODE_SUITES.includes(name) ? process.execPath : process.env.JARVIS_ELECTRON_BINARY || require('../electron/node_modules/electron');
   const part = name === 'ui-smoke' ? partOf(args) : null;
   const result = spawnSync(electronBinary,
     [path.join(__dirname, name + '.cjs'), ...args],
@@ -83,13 +87,26 @@ function runSuite(name, args) {
 // The full ui-smoke (no --*-only, --changed, --list or --part): its parts one at a time, never side by side (timing
 // checks such as shell-speed-checks.cjs measure frames), under one lock for the whole sequence so no other run slips
 // in between. A failed part does not stop the next, so one run shows every failing part. Exit 1 if any part failed.
+// The part's status file (ui-smoke.cjs partDone writes it); null when the part never got that far.
+const statusFile = path.join(require('node:os').tmpdir(), `kairos-smoke-status-${process.pid}.json`);
+function readStatus() { try { return JSON.parse(fs.readFileSync(statusFile, 'utf8')); } catch { return null; } finally { try { fs.rmSync(statusFile, { force: true }); } catch {} } }
 function runFullUiSmoke(args) {
+  process.env.KAIROS_SMOKE_STATUS = statusFile;
   takeLock();
   const results = [];
   for (const { part, name } of PARTS) {
     console.log(`\n== ui-smoke part ${part} of ${PARTS.length}: ${name}`);
     const started = Date.now();
-    const status = runSuite('ui-smoke', [...args, '--part', String(part)]);
+    let status = runSuite('ui-smoke', [...args, '--part', String(part)]);
+    // One retry, for one failure only (2026-12-02): every renderer error is a fetch that failed outright ("TypeError:
+    // Failed to fetch") while Chromium's GPU process died. That is the machine under load, not Kairos; anything else, or a
+    // second time, stands.
+    const external = readStatus();
+    if (status !== 0 && external && external.gpuGone > 0 && external.errors.length && external.errors.every(e => /TypeError: Failed to fetch$/.test(e))) {
+      console.log(`
+ui-smoke part ${part}: its only failures were ${external.errors.length} "Failed to fetch" renderer error(s) after Chromium's GPU process died; running the part once more.`);
+      status = runSuite('ui-smoke', [...args, '--part', String(part)]);
+    }
     results.push({ part, status, seconds: Math.round((Date.now() - started) / 1000) });
   }
   console.log('');

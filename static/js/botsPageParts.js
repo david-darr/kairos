@@ -143,7 +143,10 @@ export function openSideSheet({ label, build, opener = null, onClose } = {}) {
     const finish = () => { sheet.remove(); scrim.remove(); onClose?.(); };
     if (reducedMotion()) finish();
     else { sheet.dataset.closing = ''; scrim.dataset.closing = ''; sheet.inert = true; setTimeout(finish, exitMs()); }
-    if (restoreFocus && opener?.isConnected) opener.focus({ preventScroll: true });
+    // opener may be a function: the list behind the sheet can redraw while it is open (a poll, a change event), and the
+    // button that opened it is then a new node; focus goes to that one rather than to nothing (2026-12-02).
+    const back = typeof opener === 'function' ? opener() : opener;
+    if (restoreFocus && back?.isConnected) back.focus({ preventScroll: true });
   }
   sheet.addEventListener('bots-sheet-close', event => close(event.detail || {}));
   scrim.addEventListener('click', () => close());

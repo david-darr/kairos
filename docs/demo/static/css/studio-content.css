@@ -93,7 +93,9 @@
   .sc-board { grid-template-columns: 1fr; }
   .sc-actions > .btn, .sc-alert > .btn, .sc-bar > .btn { flex: 1 1 auto; }
   .sc-dialog-panel input, .sc-dialog-panel select, .sc-dialog-panel textarea, .sc-dialog-panel .btn { min-height: 44px; }
-  .sc .set-row-control > select, .sc .set-row-control > input:not([type=file]) { min-height: 44px; }
+  /* Specific enough to beat redesign-settings.css's 40px field (.kairos-redesign .set-row-control > input:not(...)×4),
+     which left the analytics weight inputs and the report's Upload CSV at 40px on a phone (2026-12-02). */
+  .kairos-redesign .sc .set-row-control > :is(select, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color])) { min-height: 44px; }
   .sc [data-youtube] .set-row-control > select { width: 100%; }
   /* A style or character card's tools (Edit, Duplicate, Export, Share, Delete) go under its name and wrap. */
   .sc :is(.sc-style-pack, .sc-character, .sc-trash) > .set-section-head { flex-direction: column; align-items: stretch; }

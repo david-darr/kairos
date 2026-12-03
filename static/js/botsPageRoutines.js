@@ -123,7 +123,10 @@ export function mountRoutines(host, ctx) {
   // -- the side sheet -------------------------------------------------------------------------------
   function openSheet(routine, opener) {
     const agent = ctx.agent();
-    openSideSheet({ label: `${routine.name}, routine`, opener, build(sheet, { close }) {
+    // The card list can redraw while the sheet is open, replacing the button that opened it: focus returns to this
+    // routine's button as it is now.
+    const back = () => opener?.isConnected ? opener : root.querySelector(`.bots-rcard[data-routine-id="${CSS.escape(routine.id)}"] .bots-rcard-open`);
+    openSideSheet({ label: `${routine.name}, routine`, opener: back, build(sheet, { close }) {
       const runs = (routine.runs || []).slice(0, 5);
       const runRows = runs.length ? runs.map(run => {
         const when = run.startedAt ? whenMid(run.startedAt).replace(/^./, c => c.toUpperCase()) : 'Not started';

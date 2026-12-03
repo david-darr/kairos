@@ -82,8 +82,9 @@ function serve(req, res) {
     res.writeHead(image ? 200 : 404, { 'Content-Type': 'image/svg+xml' }); res.end(image || ''); return;
   }
   const name = path.posix.basename(url.pathname);
-  if (url.pathname === `/static/motion/${name}` && ['engine.js', 'kit.js', 'layout.js', 'rig.js', 'flatpeople.js', 'scene.js', 'stage.js', 'overlay.js', 'voxel.js',
-    'blocks.js', 'classic.js', 'classic3d.js', 'story.js'].includes(name)) {
+  // Every engine module, as the app serves them (2026-12-02: a fixed list here missed illustrated.js, which scene.js has
+  // imported since be21a298, so the player never started and kdInfo was undefined).
+  if (url.pathname === `/static/motion/${name}` && /^[a-z0-9]+\.js$/.test(name) && fs.existsSync(path.join(root, 'static/motion', name))) {
     res.setHeader('Content-Type', 'text/javascript'); res.end(fs.readFileSync(path.join(root, 'static/motion', name))); return;
   }
   // Pack C classic's Story Short: the vendored three.js (its two module files) and the bundled caption font.

@@ -89,7 +89,11 @@ module.exports = async ({ js, waitFor, delay, navigate, writes, demoState, win, 
     assert.ok(await js(`[...document.querySelector('${card('model')} select[aria-label="Model version"]').options].some(o => o.textContent === 'Workspace Fast')`), 'versions show the catalog names');
     await choose(`${card('model')} select[aria-label="Model version"]`, 'workspace-fast');
     await choose(`${card('model')} select[aria-label="Reasoning"]`, 'high');
-    assert.ok(await js(`document.querySelector('${card('model')} .agent-model-summary').textContent.includes('Codex · Workspace Fast · high')`), 'the summary shows connection, version and effort');
+    // The summary is redrawn after the select's change handler runs (2026-12-02: read at once, this failed once in a
+    // test_changed run and passed in two others). Wait for it, then assert the same text.
+    const summary = `document.querySelector('${card('model')} .agent-model-summary').textContent.includes('Codex · Workspace Fast · high')`;
+    await waitFor(summary, 3000).catch(() => {});
+    assert.ok(await js(summary), 'the summary shows connection, version and effort: ' + await js(`document.querySelector('${card('model')} .agent-model-summary').textContent`));
     await waitPatch(mark, bot.id, p => p.endpoint_id === 'm2' && p.model_override === 'workspace-fast' && p.model_effort === 'high', 'the full model selection');
     await js(`document.querySelector('${card('model')} select[aria-label="Reasoning"]').focus()`);
 

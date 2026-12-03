@@ -204,7 +204,11 @@ module.exports = async ({ js, waitFor, delay, win, capture, writes, demoState, b
     await waitFor("!!document.querySelector('.confirm-panel')");
     await yes();
     await waitSaved(botId, r => r.agent.soul === 'Be brief and kind.', 'the restored soul');
-    assert.equal(await js(`document.querySelectorAll('${card('history')} .bots-history-row .bots-btn').length > 0`), true);
+    // The save redraws the panel and the history card reloads its rows (2026-12-02: read at once, it was mid-reload in
+    // one part 3 run). Wait for them, then assert the same.
+    const historyButtons = `document.querySelectorAll('${card('history')} .bots-history-row .bots-btn').length > 0`;
+    await waitFor(historyButtons).catch(() => {});
+    assert.equal(await js(historyButtons), true, 'the history rows keep their buttons after a restore');
 
     // ================= A change the bot made to itself, with a stale-safe Undo ==================================================
     const bot = () => demoState.botsCore.agents.find(a => a.id === botId);

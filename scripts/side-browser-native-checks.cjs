@@ -96,7 +96,10 @@ const RESET = `(globalThis.__a05.calls.length = 0, true)`;
     page = await Cdp.connect(target.webSocketDebuggerUrl);
     main = await Cdp.connect((await until(async () => (await fetch(`http://127.0.0.1:${inspectPort}/json/list`).then(r => r.json()))[0], 30000, 'the main inspector')).webSocketDebuggerUrl);
 
-    // Skip first-run setup through the app's own API, then load the real app shell.
+    // Skip first-run setup through the app's own API, then load the real app shell. Wait for the app's own page first
+    // (2026-12-02): on a loaded machine the window was still showing "Starting Kairos" and moving on to the app, and
+    // the request died with that page ("Failed to fetch").
+    await until(() => page.evaluate("document.readyState === 'complete' && !!document.getElementById('app')").catch(() => false), 60000, 'the app page');
     await page.evaluate("fetch('/api/settings/onboarding-complete', { method: 'POST' }).then(r => r.status)");
     await page.evaluate('location.reload()').catch(() => {}); await sleep(1500);
     const shellReady = () => page.evaluate("!!document.querySelector('.sidebar-settings-btn') && !!document.querySelector('.nav-item[data-tab=chat]')");
@@ -119,6 +122,8 @@ const RESET = `(globalThis.__a05.calls.length = 0, true)`;
     await until(() => page.evaluate("!!document.querySelector('.browser-panel .browser-viewport')"), 10000, 'the browser panel');
     // BUG probe: the menu opens the pane with an empty address. Typing an address must then load it.
     const submit = url => page.evaluate(`(() => { const f = document.querySelector('.browser-address-form'); f.querySelector('input').value = ${JSON.stringify(url)}; f.requestSubmit(); return true; })()`);
+    // Submitted in the same moment the panel appears, before the pane's own open() reaches the main process: the pane
+    // queues it behind that open (browserPane.js, 2026-12-02); it used to be refused ("not open") and lost.
     await submit(`http://site.test:${SITE_PORT}/`);
     const loadedFromBlank = await until(async () => (await view())?.url?.startsWith(`http://site.test:${SITE_PORT}`), 4000, 'blank pane navigation').catch(() => false);
     if (!loadedFromBlank) {
