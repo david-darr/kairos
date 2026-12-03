@@ -135,6 +135,19 @@ CATALOG_MOVED = {
     "https://mcp.datadoghq.com/api/unstable/mcp-server/mcp": "https://mcp.datadoghq.com/v1/mcp",   # docs.datadoghq.com/mcp_server/setup
     "https://netlify-mcp.netlify.app/mcp": "https://mcp.netlify.com/mcp",   # docs.netlify.com agent setup guides
     "https://mcp.squareup.com/sse": "https://mcp.squareup.com/mcp",   # developer.squareup.com/docs/mcp
+    "https://mcp.canva.com/mcp": "https://api.canva.com/connect/v1/mcp",   # Canva's current MCP docs (David, 2026-12-03)
+    # Klaviyo's docs name no query flags, so the flagged address goes back to the plain one (David, 2026-12-03).
+    "https://mcp.klaviyo.com/mcp?core-tools-only=true&disable-tools-with-user-generated-content=true": "https://mcp.klaviyo.com/mcp",
+}
+# Directory entries with no official source for their address yet (David, 2026-12-03): left out of the directory so
+# nobody adds them, while a server already saved at that address keeps working (it is still matched, see
+# mcp_catalog(include_hidden=True)). Bring one back by deleting it here once its provider publishes the address.
+CATALOG_HIDDEN = {"alltrails", "indeed"}
+# Entries whose sign-in the Hermes snapshot got wrong, corrected from the provider's own docs (kept here so a
+# regeneration of the JSON cannot undo it): id -> fields laid over the entry.
+CATALOG_CORRECTED = {
+    "context7": {"auth": "oauth", "description": "Up-to-date, version-specific library docs and code examples. "
+                 "Sign in with OAuth, or save a Context7 API key as a header token instead (context7.com/docs)."},
 }
 
 
@@ -216,15 +229,16 @@ def follow_moved(item_id: str) -> Optional[dict]:
     return item
 
 
-def mcp_catalog() -> list[dict]:
+def mcp_catalog(include_hidden: bool = False) -> list[dict]:
     """Known MCP servers (core/mcp_catalog.json, adapted from Hermes Agent's
     catalog), each marked with whether it is already added here. Those that
     need no sign-in can be added in one step; OAuth ones are added and then
     signed in to (core/mcp_oauth.py). Either way it is an ordinary MCP Tool
-    Server integration."""
+    Server integration. CATALOG_HIDDEN entries are left out unless `include_hidden`."""
     import json
     with open(CATALOG_FILE, encoding="utf-8") as f:
-        servers = [{**s, "url": CATALOG_MOVED.get(s.get("url"), s.get("url"))} for s in json.load(f)["servers"]]
+        servers = [{**s, **CATALOG_CORRECTED.get(s["id"], {}), "url": CATALOG_MOVED.get(s.get("url"), s.get("url"))}
+                   for s in json.load(f)["servers"] if include_hidden or s["id"] not in CATALOG_HIDDEN]
     # REA is a local command rather than a hosted HTTP endpoint. Keep it
     # separate from the Hermes-sourced JSON catalog and its regeneration rule.
     from core.rea_integration import REA_PACKAGE, existing
