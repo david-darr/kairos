@@ -39,7 +39,7 @@ def _local_record(root: str, relative: str, origin: str, created_at: float | Non
 
 def record_local(session_id: str, root: str, relative: str, origin: str,
                  display_name: str | None = None, internal_paths: list[str] | None = None) -> None:
-    if origin not in ("attachment", "created"):
+    if origin not in ("attachment", "created", "tool_result"):
         raise ValueError("invalid chat file origin")
     record = _local_record(root, relative, origin, display_name=display_name, internal_paths=internal_paths)
     session_manager.register_chat_file(session_id, record)
@@ -98,6 +98,23 @@ def _safe_local(record: dict) -> Path:
     return path
 
 
+def _is_tool_result(record: dict) -> bool:
+    """A saved tool-result original (core/context_results.py): the model's to re-read, not a file the person made.
+    Older records said "created"; their folder gives them away."""
+    if record.get("origin") == "tool_result":
+        return True
+    try:
+        from core import accounts
+        return record.get("root") == str(Path(accounts.path("tool_results")).resolve())
+    except Exception:
+        return False
+
+
+def local_record(session_id: str, file_id: str) -> dict | None:
+    session = session_manager.get_session(session_id)
+    return next((r for r in _records(session) if r.get("id") == file_id), None) if session else None
+
+
 def resolve_local(session_id: str, file_id: str) -> Path:
     session = session_manager.get_session(session_id)
     if session is None:
@@ -114,6 +131,8 @@ def list_for_session(session_id: str) -> list[dict]:
         raise HTTPException(404, "session not found")
     result = []
     for record in _records(session):
+        if _is_tool_result(record):
+            continue  # hidden from Files, the library and references: core/context_results.py keeps and expires them
         try:
             path = _safe_local(record)
             size, exists = path.stat().st_size, True

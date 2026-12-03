@@ -1,5 +1,6 @@
 // The Bots connections API in memory, for the Electron checks (Phase 2, unit U5).
-// Answers /api/bots/connections*, /mcp*, /keys*, /logins*, /setup-import, /resource-settings and /highlevel/activity while
+// Answers /api/bots/connections*, /mcp*, /keys*, /logins*, /setup-import, /resource-settings and /highlevel/activity, and the
+// Connectors page's /api/mcp-connectors/* (a custom connector, a connector's tools and their modes, 2026-12-02), while
 // demoState.botsLive is set, and returns undefined for everything else (the g4Backend pattern; see
 // scripts/fixtures/bots-core-backend.cjs). State lives under state.botsConnections so a check can seed or change it.
 // It mirrors routes/bot_connections_routes.py: names only for secrets (a saved value is held here and never sent back),
@@ -100,7 +101,7 @@ module.exports = ({ state, now }) => {
       const app = { ...spec, state: 'available', reason: '', accounts: [], used_by: s.users?.[spec.id] || [], limited_for: [], tools: null };
       if (spec.id === 'google') {
         app.accounts = s.google.accounts.map(a => ({ id: a.id, label: a.email, status: a.error ? 'error' : 'connected', error: a.error || null, default: false, alias: s.aliases[`google/${a.id}`] || '' }));
-        if (!s.google.configured) { app.state = 'unavailable'; app.reason = 'Add your Google OAuth client ID in Settings > Integrations first.'; }
+        if (!s.google.configured) { app.state = 'unavailable'; app.reason = 'Add your Google OAuth client ID in Settings > Connectors first.'; }
       } else if (spec.id === 'email') app.accounts = s.email.map(a => ({ id: a.id, label: a.email, status: 'connected', error: null, default: false, alias: s.aliases[`email/${a.id}`] || '' }));
       else if (spec.id === 'highlevel' || spec.id === 'x') { if (s.keys[spec.id]) { app.state = 'connected'; app.accounts = [{ id: 'key', label: spec.label, status: 'connected', error: null, default: true, alias: '' }]; } }
       else if (spec.id === 'whop' && s.servers.some(v => v.name === 'whop')) { app.state = 'added'; app.integration_id = s.servers.find(v => v.name === 'whop').id; }
@@ -132,7 +133,7 @@ module.exports = ({ state, now }) => {
       const service = decodeURIComponent(m[1]);
       for (const key of Object.keys(body)) if (!['alias', 'account'].includes(key)) throw new Refusal(422, 'Extra inputs are not permitted');
       if (service === 'google') {
-        if (!s.google.configured) throw new Refusal(409, 'Add your Google OAuth client ID in Settings > Integrations first.');
+        if (!s.google.configured) throw new Refusal(409, 'Add your Google OAuth client ID in Settings > Connectors first.');
         if (s.google.accounts.length && !body.alias && !body.account) throw bad('Give the new Google account an alias so a bot can tell the accounts apart.');
         if (body.alias) s.pendingAlias.google = body.alias;
         s.authorized.push({ service, alias: body.alias || null, account: body.account || null });
@@ -288,6 +289,10 @@ module.exports = ({ state, now }) => {
         for (const pick of body.mcp || []) {
           const row = s.scan.mcp.find(r => r.tool === pick.tool && r.name === pick.name);
           if (!row || row.status !== 'ready') { results.mcp.push({ tool: pick.tool, name: pick.name, status: row ? row.status : 'missing', reason: row?.reason || 'It is no longer in that file.' }); continue; }
+          // A local command comes in only with its exact command line confirmed (services/bot_setup_import.py).
+          if (row.command_line && !(body.confirm || []).some(c => c.tool === row.tool && c.name === row.name && c.command_line === row.command_line)) {
+            results.mcp.push({ tool: pick.tool, name: pick.name, status: 'unconfirmed', reason: 'Read its command and confirm it before it is imported.' }); continue;
+          }
           const server = { id: next(), name: row.name, transport: 'http', url: `https://mcp.${row.name}.test/mcp`, command: '', args: [], headers: {}, env: {}, oauth: null, enabled: false, call_timeout_minutes: 10, result_budget: 8000, origin: `setup:${pick.tool}` };
           s.servers.push(server); row.status = 'exists';
           results.mcp.push({ tool: pick.tool, name: pick.name, status: 'imported', id: server.id, gaps: row.gaps || [] });
@@ -313,11 +318,57 @@ module.exports = ({ state, now }) => {
       }
     }
     if (route === '/api/bots/highlevel/activity' && method === 'GET') return { rows: s.activity };
+
+    // the Connectors page (routes/connectors_page_routes.py)
+    if (route === '/api/mcp-connectors/claude/check' && method === 'POST') {
+      s.claudeChecks = (s.claudeChecks || 0) + 1;
+      return structuredClone(s.claudeList || { available: true, error: '', connectors: [] });
+    }
+    // A tool server's sign-in state (core/mcp_oauth.status); a check seeds server.signIn to show a failed sign-in.
+    if ((m = route.match(/^\/api\/integrations\/([0-9a-f]{12})\/oauth$/)) && method === 'GET') {
+      const server = s.servers.find(v => v.id === m[1]);
+      if (!server) throw new Refusal(404, 'MCP server not found');
+      return server.signIn || { signed_in: !!server.signedIn, pending: true, error: null };
+    }
+    if (route === '/api/mcp-connectors/custom' && method === 'POST') {
+      const name = String(body.name || '').trim().replace(/\s+/g, ' ');
+      if (!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/.test(name)) throw bad('Give it a name of up to 40 letters, digits, spaces, dots, - or _.');
+      if (s.servers.some(v => v.name.toLowerCase().replace(/[^a-z0-9_-]/g, '_') === name.toLowerCase().replace(/[^a-z0-9_-]/g, '_'))) throw bad('You already have a connector with that name.');
+      if (!/^https:\/\/[^\s/@]+(\/\S*)?$/i.test(String(body.url || ''))) throw bad("A custom connector's address must start with https://.");
+      if (!['oauth', 'token', 'none'].includes(body.auth)) throw bad('Choose how it signs in: OAuth, a token, or none.');
+      if (body.auth === 'token' && !String(body.token || '').trim()) throw bad('Paste the token, or choose another way to sign in.');
+      if (s.servers.length >= 20) throw bad('Kairos keeps up to 20 MCP servers. Remove one first.');
+      const header = body.auth === 'token' && body.header_name && body.header_name.toLowerCase() !== 'authorization' ? body.header_name : '';
+      const server = { id: next(), name, transport: 'http', url: body.url, command: '', args: [], headers: header ? { [header]: body.token } : {}, env: {}, oauth: null,
+        auth: body.auth === 'oauth' ? 'oauth' : 'none', apiKey: body.auth === 'token' && !header ? body.token : null, enabled: true, call_timeout_minutes: 10, result_budget: 8000, origin: 'custom',
+        status: body.auth === 'oauth' ? null : { state: 'working', tools: 3, checked_at: clock(), error: null } };
+      s.servers.push(server);
+      s.customWrites = (s.customWrites || 0) + 1;
+      return { connector: maskedServer(server), sign_in_url: body.auth === 'oauth' ? `https://auth.${server.id}.test/authorize?state=fixture` : null };
+    }
+    if ((m = route.match(/^\/api\/mcp-connectors\/([^/]+)\/(tools|refresh)$/))) {
+      const server = s.servers.find(v => v.id === decodeURIComponent(m[1]));
+      if (!server) throw new Refusal(404, 'No such connector.');
+      const READ = /^(get|list|search|read|download|fetch|find|query|view|lookup|look_up|describe|count|show)(?:[_-]|$)/i;
+      const names = (s.probes[server.name]?.tool_names) || ['search_items', 'get_item', 'create_item', 'delete_item'];
+      server.modes ||= {};
+      if (m[2] === 'tools' && method === 'PUT') {
+        for (const [name, mode] of Object.entries(body.modes || {})) {
+          if (!['allow', 'ask', 'off'].includes(mode)) throw bad("A tool's mode is allow, ask or off.");
+          if (!names.includes(name)) throw bad(`${name} is not one of this connector's tools. Refresh its tools first.`);
+          server.modes[name] = mode;
+        }
+      }
+      return { connector: maskedServer(server), tools: names.map(name => {
+        const kind = READ.test(name) ? 'read' : 'write';
+        return { name, description: `${name.replace(/_/g, ' ')} in ${server.name}.`, kind, default: kind === 'read' ? 'allow' : 'ask', mode: server.modes[name] || (kind === 'read' ? 'allow' : 'ask'), held: false };
+      }) };
+    }
     return undefined;
   }
 
   const answer = (route, method, body, query) => {
-    if (!state.botsLive || !route.startsWith('/api/bots/')) return undefined;
+    if (!state.botsLive || !(route.startsWith('/api/bots/') || route.startsWith('/api/mcp-connectors/') || /^\/api\/integrations\/[0-9a-f]{12}\/oauth$/.test(route))) return undefined;
     try { return handle(route, method, body || {}, query || {}); }
     catch (error) { if (error instanceof Refusal) return { _status: error.status, detail: error.message }; throw error; }
   };

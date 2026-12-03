@@ -12,11 +12,11 @@ const { usageRows, coverageNote, formatCount, formatRate, formatSeconds, formatS
 const value = (rows, label) => rows.find(r => r[0] === label)?.[1];
 
 // Known figures render; unknown ones say n/a.
-const full = { runs: 3, reported_runs: 3, turns: 3, input_tokens: 182400, output_tokens: 9120, cache_read_tokens: 151300,
+const full = { runs: 3, reported_runs: 3, turns: 3, input_tokens: 182400, fresh_input_tokens: 31100, output_tokens: 9120, cache_read_tokens: 151300,
   cache_write_tokens: 0, cache_hit_percent: 83, tool_calls: 0, compactions: 0, helper_runs: 0,
   last_reply: { ttft_seconds: 1.42, tokens_per_second: 61.3 } };
 let rows = usageRows(full);
-assert.equal(value(rows, 'Input'), '182,400');
+assert.equal(value(rows, 'Fresh input'), '31,100');
 assert.equal(value(rows, 'Cache write'), '0', 'a reported zero is a real zero');
 assert.equal(value(rows, 'Cache hit'), '83%');
 assert.equal(value(rows, 'First output'), '1.42 s');
@@ -27,7 +27,7 @@ const none = { runs: 2, reported_runs: 0, turns: 2, input_tokens: null, output_t
   cache_write_tokens: null, cache_hit_percent: null, tool_calls: 0, compactions: 0, helper_runs: 0,
   last_reply: { ttft_seconds: null, tokens_per_second: null } };
 rows = usageRows(none);
-for (const label of ['Input', 'Output', 'Cache read', 'Cache write', 'Cache hit', 'First output', 'Speed']) {
+for (const label of ['Fresh input', 'Output', 'Cache read', 'Cache write', 'Cache hit', 'First output', 'Speed']) {
   assert.equal(value(rows, label), NA, `${label} is n/a when unreported`);
 }
 assert.match(coverageNote(none), /reported no token counts/);
@@ -65,13 +65,13 @@ assert.equal(cost({ total: 0.2, s: { actual: 1 } }), '$0.20 reported');
 assert.equal(value(usageRows(full), 'Cost'), NA, 'an older backend without costs says n/a');
 // Seamless compaction (2026-11-07): the chat never shows a compaction, so Chat details names the newest one.
 const hint = (rows, label) => rows.find(r => r[0] === label)?.[2];
-assert.equal(value(usageRows(full), 'Last compaction'), 'none', 'an older backend or an uncompacted chat');
+assert.equal(value(usageRows(full), 'Context compacted'), 'none', 'an older backend or an uncompacted chat');
 rows = usageRows({ ...full, last_compaction: { trigger: 'auto', method: 'summary', tokens_before: 14200, tokens_after: 6100, tokens_after_estimated: true, written_ahead: true } });
-assert.equal(value(rows, 'Last compaction'), 'Automatic, 14K to ~6.1K tokens');
-assert.match(hint(rows, 'Last compaction'), /in the background before it was needed/);
+assert.equal(value(rows, 'Context compacted'), 'Automatic, 14K to ~6.1K tokens');
+assert.match(hint(rows, 'Context compacted'), /in the background before it was needed/);
 rows = usageRows({ ...full, last_compaction: { trigger: 'cli', method: 'cli', tokens_before: 151000 } });
-assert.equal(value(rows, 'Last compaction'), 'By Claude Code, from 151K tokens');
+assert.equal(value(rows, 'Context compacted'), 'By Claude Code, from 151K tokens');
 rows = usageRows({ ...full, last_compaction: { trigger: 'manual', method: 'summary', tokens_before: null } });
-assert.equal(value(rows, 'Last compaction'), 'By you');
+assert.equal(value(rows, 'Context compacted'), 'By you');
 for (const r of usageRows({ ...full, last_compaction: { trigger: 'auto', method: 'prune' } })) assert.ok(!/—/.test(`${r[1]} ${r[2] || ''}`), 'no em-dashes');
 console.log('usage meter: ok');

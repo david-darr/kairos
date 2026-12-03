@@ -228,11 +228,52 @@ def _codex_tool_outcome(item: dict) -> tuple[bool, object]:
     return ok, item.get("error") or item.get("result") or item.get("status") or ""
 
 
+def _toml(value) -> str:
+    """An inline TOML value for a `-c` override: strings, numbers, booleans, lists and tables."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, dict):
+        return "{" + ",".join(f"{json.dumps(str(key))}={_toml(item)}" for key, item in value.items()) + "}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(_toml(item) for item in value) + "]"
+    return json.dumps(str(value))
+
+
+def unattended_mcp_override(account_id, allowed) -> list[str]:
+    """`-c mcp_servers=...` for a Codex turn nobody watches (a plain task, a nested chat's turn; review S1,
+    2026-12-02): the person's own Codex MCP servers from CODEX_HOME/config.toml are not loaded, except the ones the
+    owner named on the task, as Claude's fence does (core/brain.py connector_named). Kairos's own tools are not MCP
+    servers to Codex (mcp_servers/hive_mind_cli.py), so they are unaffected."""
+    from core.brain import connector_named
+    kept = {}
+    if allowed:
+        try:
+            with open(os.path.join(cli_env.codex_dir(account_id), "config.toml"), "rb") as handle:
+                servers = (tomllib.load(handle).get("mcp_servers") or {})
+        except (OSError, tomllib.TOMLDecodeError):
+            servers = {}
+        kept = {name: spec for name, spec in servers.items() if isinstance(spec, dict) and connector_named(name, allowed)}
+    return ["-c", "mcp_servers=" + _toml(kept)]
+
+
 class CodexBrain:
     """One CodexBrain per conversation session. Create one, call connect()
     once (a no-op — nothing to keep open between turns), then run_turn(text)/
     run_turn_stream(text) per incoming message, and disconnect() (also a
     no-op) on shutdown."""
+
+    # A turn nobody watches: a plain scheduled task (no chat), or a nested chat's turn no person started
+    # (services/chat_family.py). Its MCP servers are fenced like Claude's (unattended_mcp_override).
+    unattended_turn: bool = False
+    # The connectors the owner named on a plain task (core/task_scheduler.py); none by default.
+    allowed_connectors: list[str] | None = None
+
+    def _mcp_fence(self) -> list[str]:
+        if self.agent_id or self.agent_auto or (self.session_id and not self.unattended_turn):
+            return []   # a bot keeps its own rules; a chat the person is in keeps their Codex setup
+        return unattended_mcp_override(self.cli_account, self.allowed_connectors)
 
     def __init__(self, vault_dir: str | None = None, cwd_override: str | None = None,
                  session_id: str | None = None, model: str | None = None, is_admin: bool = False,
@@ -261,6 +302,11 @@ class CodexBrain:
         # core/projects.py's project_addendum()).
         self.project_id = project_id
         self.last_usage: dict | None = None
+        self.last_turn_usage: runs.Usage | None = None
+        self.context_window: int | None = None
+        self.context_model: str | None = None
+        self.context_occupancy: bool = False
+        self.cli_compactions: list[dict] = []
         session = session_manager.get_session(session_id) if session_id else None
         # Forge's resumed Codex turn was observed calling tools with the
         # previous turn's revoked token. A fresh CLI thread each turn avoids
@@ -295,6 +341,9 @@ class CodexBrain:
         # Cached once found — see _rollout_progress(), the liveness check
         # that keeps a silent-but-working Codex turn from being killed.
         self._rollout_file: str | None = None
+        self._rollout_thread: str | None = None
+        self._thread_snapshot = None  # (thread id, its last turn.completed usage): _snapshot_fallback()
+        self._rollout_start = None
         self._stop_confirmed = True
         self._cancelled = False
 
@@ -332,11 +381,13 @@ class CodexBrain:
         # parsing and only surface later as a failed turn.
         # Apply this on fresh and resumed turns: Codex resume keeps the
         # original workspace and does not accept --add-dir.
+        from core.compaction_limits import codex_args
+        compact_args = codex_args() if self.session_id else []
         ensure_user_tab_dirs()
         if self.read_only:
             # Resume inherits its original sandbox. Forge mode changes clear the
             # thread ID; approval=never denies writes instead of hanging headlessly.
-            args = [codex, 'exec', *disabled_feature_args(), '-c', 'approval_policy="never"',
+            args = [codex, 'exec', *disabled_feature_args(), *compact_args, '-c', 'approval_policy="never"',
                     '-c', 'sandbox_mode="read-only"']
             if self.effort:
                 args += ['-c', f'model_reasoning_effort="{self.effort}"']
@@ -350,7 +401,7 @@ class CodexBrain:
         if self.agent_auto:
             return self._agent_args(codex)
         auto = self.is_admin and self.permission_mode == "auto"
-        config_args = disabled_feature_args()
+        config_args = disabled_feature_args() + compact_args + self._mcp_fence()
         if not auto:
             config_args += ["-c", f"sandbox_workspace_write.writable_roots={_writable_roots_override(self.cli_account)}"]
         if self.effort:
@@ -417,7 +468,8 @@ class CodexBrain:
         what an agent reads can only reach Kairos's own tools. A run is a new
         thread every time, so the sandbox is always set here, never resumed."""
         roots = self._agent_roots()
-        args = [codex, "exec", *disabled_feature_args(), "-c", 'approval_policy="never"',
+        from core.compaction_limits import codex_args
+        args = [codex, "exec", *disabled_feature_args(), *codex_args(), "-c", 'approval_policy="never"',
                 "-c", f"sandbox_workspace_write.writable_roots={json.dumps(roots)}"]
         if self.effort:
             args += ["-c", f'model_reasoning_effort="{self.effort}"']
@@ -470,6 +522,9 @@ class CodexBrain:
 
     async def events(self, user_text: str, stream: bool = True):
         """Keep the Kairos turn open while no Codex process is needed."""
+        self.last_usage = self.last_turn_usage = self.context_window = self.context_model = None
+        self.context_occupancy = False
+        self.cli_compactions.clear()
         refusal = self._machine_refusal() or self._grant_refusal()
         if refusal:
             # Codex runs its own shell and file tools, which Kairos cannot judge call by call.
@@ -554,6 +609,7 @@ class CodexBrain:
 
     async def _run_brokered_process(self, user_text):
         from core import codex_app_turn
+        from core.compaction_limits import codex_args
 
         instructions = ("You are working as a Kairos bot. Use kairos_tool_search to find available app tools, "
                         "kairos_tool_describe for their parameters, and kairos_tool_call to run them. "
@@ -566,7 +622,7 @@ class CodexBrain:
         self.thread_id = None
         with tempfile.TemporaryDirectory(prefix="kairos-codex-bot-") as cwd:
             proc = await asyncio.create_subprocess_exec(
-                *codex_app_turn.app_server_args(self._codex_path()), cwd=cwd,
+                *codex_app_turn.app_server_args(self._codex_path(), codex_args()), cwd=cwd,
                 env=cli_env.env_for(self.cli_account), stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                 limit=CODEX_JSON_LINE_LIMIT_BYTES,
@@ -594,6 +650,8 @@ class CodexBrain:
             raise ValueError(refusal)
         codex = self._codex_path()
         is_fresh_thread = self.thread_id is None
+        initial = self._rollout_progress()
+        self._rollout_start = (self.thread_id, self._rollout_file, initial[0]) if initial else None
         args = self._build_args(codex)
 
         # The landing-zone prompt (see core/system_prompt.py) only needs
@@ -690,6 +748,11 @@ class CodexBrain:
         plain timeout. Ephemeral brokered bot turns have no rollout."""
         if not self.thread_id:
             return None
+        if self._rollout_thread != self.thread_id:
+            # A file found for another thread is not this one's; a file set before any thread was seen is kept.
+            if self._rollout_thread is not None:
+                self._rollout_file = None
+            self._rollout_thread = self.thread_id
         if self._rollout_file is None:
             home = cli_env.codex_dir(self.cli_account)
             found = glob.glob(os.path.join(home, "sessions", "*", "*", "*",
@@ -749,8 +812,8 @@ class CodexBrain:
         has_text = False
         completed = False
         failure = None
+        snapshot = None
         open_tools: set[str] = set()
-        stepped = False  # a tool step means more than one model call, so Codex's input_tokens is a sum
         while True:
             line = await self._next_line(proc)
             if not line:
@@ -777,40 +840,14 @@ class CodexBrain:
                 item = event["item"]
                 item_id = str(item.get("id") or "")
                 if item_id not in open_tools:
-                    open_tools.add(item_id); stepped = True
+                    open_tools.add(item_id)
                     yield runs.tool_started(item_id, *_codex_tool(item))
                 if etype == "item.completed":
                     open_tools.discard(item_id)
                     yield runs.tool_finished(item_id, *_codex_tool_outcome(item))
             elif etype == "turn.completed":
                 completed = True
-                usage = event.get("usage") or {}
-                # input_tokens/output_tokens are the true, non-overlapping
-                # totals; cached_input_tokens/reasoning_output_tokens are
-                # subsets of those two (verified live), so summing every
-                # *_tokens key the way core/token_usage.py's generic Claude
-                # path does would double-count. Pre-summed here instead.
-                #
-                # input_tokens is kept alongside that pre-summed total
-                # (David's ask 2026-09-15, the context indicator). For a
-                # one-call turn it is the size of the context sent; a turn
-                # with tool steps sums every call's input and is marked
-                # input_summed (core/token_usage.py build_context_state then
-                # drops the percent past the window). Adding keys is safe for
-                # the existing counter — core/token_usage.py's
-                # _extract_total_tokens() prefers an explicit "total_tokens"
-                # and returns early, so it never sees these and cannot
-                # double-count them.
-                # The parts are kept only as Codex reported them (2026-10-22,
-                # per-run in/out tokens): a field it left out stays None
-                # rather than a 0 that would read as measured.
-                self.last_usage = {
-                    "total_tokens": usage.get("input_tokens", 0) + usage.get("output_tokens", 0),
-                    "input_tokens": usage.get("input_tokens"),
-                    "cached_input_tokens": usage.get("cached_input_tokens"),
-                    "output_tokens": usage.get("output_tokens"),
-                    "input_summed": stepped,
-                }
+                snapshot = event.get("usage")
             elif etype in ("error", "turn.failed"):
                 failure = event.get("message") or (event.get("error") or {}).get("message") or "Codex could not complete this turn"
                 logger.error("codex (chat %s) reported %s: %s", self.session_id, etype, failure)
@@ -859,10 +896,81 @@ class CodexBrain:
             raise RuntimeError("Codex did not report a successful turn."
                                + (_reported_suffix(failure, stderr_tail)
                                   or " Check the selected model and CLI connection."))
-        usage = runs.usage_event(self.last_usage)
+        await asyncio.to_thread(self._read_turn_usage, is_fresh_thread)
+        self._snapshot_fallback(snapshot, is_fresh_thread)
+        usage = runs.usage_event(self.last_turn_usage)
         if usage:
             yield usage
         yield runs.result(usage is not None, thread_id=self.thread_id)
+
+    def _snapshot_fallback(self, snapshot, fresh):
+        """turn.completed's usage is the thread's running total, not this turn's. Without the rollout's per-turn
+        records it still gives the turn: whole on a thread this process started, else the difference from this
+        thread's previous snapshot when every counter grew. Never a context reading (a sum, not one request)."""
+        previous, self._thread_snapshot = self._thread_snapshot, None
+        keys = ("input_tokens", "cached_input_tokens", "output_tokens")
+        if not isinstance(snapshot, dict) or not all(type(snapshot.get(k, 0)) is int for k in keys):
+            return
+        self._thread_snapshot = (self.thread_id, snapshot)
+        if self.last_turn_usage is not None:
+            return
+        if fresh:
+            turn = snapshot
+        elif previous and previous[0] == self.thread_id and all(
+                snapshot.get(k, 0) >= previous[1].get(k, 0) for k in keys):
+            turn = {k: snapshot.get(k, 0) - previous[1].get(k, 0) for k in keys if k in snapshot}
+        else:
+            return
+        self.last_turn_usage = runs.normalize_usage(
+            {**turn, "total_tokens": turn.get("input_tokens", 0) + turn.get("output_tokens", 0)})
+
+    def _read_turn_usage(self, fresh):
+        from pathlib import Path
+        from core.provider_usage import codex_occupancy, codex_requests, codex_total, codex_window, rollout_events
+
+        self.last_usage = self.last_turn_usage = self.context_window = None
+        progress = self._rollout_progress()
+        if not progress:
+            return
+        start = self._rollout_start
+        if not fresh and (not start or start[:2] != (self.thread_id, self._rollout_file) or start[2] > progress[0]):
+            return
+        pending = None
+        records = []
+
+        def track():
+            nonlocal pending
+            for event in rollout_events(Path(self._rollout_file), 0 if fresh else start[2]):
+                payload = event.get("payload") or {}
+                if not isinstance(payload, dict):
+                    continue
+                self.context_window = codex_window(event) or self.context_window
+                if event.get("type") == "turn_context":
+                    self.context_model = payload.get("model") or self.context_model
+                elif event.get("type") == "compacted":
+                    from core.token_usage import extract_context_tokens
+                    pending = {"by": "Codex", "trigger": "auto", "pre_tokens": extract_context_tokens(self.last_usage)}
+                    self.cli_compactions.append(pending)
+                    self.last_usage = None
+                elif event.get("type") == "token_usage_record":
+                    yield event
+                elif event.get("type") == "event_msg" and payload.get("type") == "token_count":
+                    raw = (payload.get("info") or {}).get("last_token_usage") or {}
+                    occupancy = codex_occupancy(raw)
+                    if pending is not None and occupancy is not None:
+                        pending.update(post_tokens=occupancy, post_tokens_estimated=True)
+                        pending = None
+                        self.last_usage = {"input_tokens": occupancy}
+                        self.context_occupancy = True
+
+        for record in codex_requests(track(), self.thread_id):
+            records.append(record)
+            self.last_usage = record["usage"]
+            self.context_occupancy = False
+            if pending is not None:
+                pending["post_tokens"] = self.last_usage["input_tokens"]
+                pending = None
+        self.last_turn_usage = codex_total(records)
 
     async def disconnect(self) -> None:
         from core import rea_bridge

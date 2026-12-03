@@ -53,7 +53,7 @@ def get_summary(session_id: str) -> dict:
 
 def _transcript_chunks(session: dict):
     messages = session.get("messages") or []
-    compactions = session.get("compactions") or []
+    compactions = [c for c in session.get("compactions") or [] if c.get("summary")]
     start = 0
     if compactions:
         latest = compactions[-1]
@@ -71,7 +71,8 @@ def _transcript_chunks(session: dict):
             elif not content and message.get("attachments"):
                 content = "[File attachment; file content is not available to this summary]"
             if content:
-                yield f"{message.get('role', 'message')}: {content}"
+                from core.session_manager import family_note   # a nested chat's brief or report, never the person's words
+                yield f"{message.get('role', 'message')}: {family_note(message) or content}"
 
     pending = ""
     for entry in entries():

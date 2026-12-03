@@ -115,20 +115,6 @@
 [data-app-mode="bots"] .bots-conn-account input { min-width: 0; width: 160px; box-sizing: border-box; min-height: 34px; padding: 2px 12px; font: inherit; color: var(--bots-ink); background: var(--bots-control); border: 1px solid var(--bots-control-line); border-radius: var(--rd-r-tile); }
 [data-app-mode="bots"] .bots-conn-account input:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 1px; }
 
-/* The MCP catalog (a fold inside its card) */
-[data-app-mode="bots"] .mcp-catalog > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px; cursor: pointer; list-style: none; font-size: 15px; font-weight: 500; color: var(--bots-ink); }
-[data-app-mode="bots"] .mcp-catalog > summary::-webkit-details-marker { display: none; }
-[data-app-mode="bots"] .mcp-catalog > summary::after { content: "+"; color: var(--bots-ink-tertiary); }
-[data-app-mode="bots"] .mcp-catalog[open] > summary::after { content: "\2212"; }
-[data-app-mode="bots"] .mcp-catalog > summary:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: -2px; }
-[data-app-mode="bots"] .mcp-catalog-note { margin: 0; padding: 0 14px 12px; }
-[data-app-mode="bots"] .mcp-catalog-tools { padding: 0 14px 12px; }
-[data-app-mode="bots"] .mcp-catalog-search {
-  width: 100%; min-height: 38px; box-sizing: border-box; padding: 0 16px; font: inherit; font-size: var(--bots-text-row); color: var(--bots-ink);
-  background: var(--rd-glass-tint); border: 1px solid var(--rd-line); border-radius: var(--bots-radius-pill);
-}
-[data-app-mode="bots"] .mcp-catalog-search:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 1px; }
-[data-app-mode="bots"] .mcp-catalog-list { max-height: 420px; overflow-y: auto; border-top: 1px solid var(--bots-hairline-dense); }
 
 /* Probe strip */
 [data-app-mode="bots"] .bots-conn-probe { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 14px 12px 62px; padding: 8px 12px; font-size: var(--bots-text-hint-lg); background: var(--bots-inset); border-radius: var(--rd-r-tile); }
@@ -173,6 +159,28 @@
 [data-app-mode="bots"] .bots-conn-key-result.warn { color: var(--bots-warning); }
 [data-app-mode="bots"] .bots-conn-key.focused { box-shadow: inset 0 0 0 2px var(--bots-focus); border-radius: var(--bots-radius-menu); }
 
+/* Connectors page (2026-12-02): a connector's tools with Allowed / Ask / Off, the import's whole command, Messaging */
+[data-app-mode="bots"] .conn-tools { display: grid; gap: 8px; margin: 0 14px 12px 62px; padding: 10px 12px; background: var(--bots-inset); border-radius: var(--rd-r-tile); min-width: 0; }
+[data-app-mode="bots"] .conn-tools-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+[data-app-mode="bots"] .conn-tools-head .bots-row-hint { white-space: normal; flex: 1 1 260px; }
+[data-app-mode="bots"] .conn-tools-list { display: grid; gap: 2px; }
+[data-app-mode="bots"] .conn-tool { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--bots-hairline-dense); min-width: 0; }
+[data-app-mode="bots"] .conn-tool:first-child { border-top: 0; }
+[data-app-mode="bots"] .conn-tool-main { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 240px; min-width: 0; }
+[data-app-mode="bots"] .conn-tool-name { font-family: var(--bots-font-mono); font-size: var(--bots-text-row); color: var(--bots-ink); overflow-wrap: anywhere; }
+[data-app-mode="bots"] .conn-tool-desc { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; }
+[data-app-mode="bots"] .conn-import-command { display: grid; gap: 6px; margin: -2px 0 6px 24px; padding: 8px 12px; background: var(--bots-inset); border-radius: var(--rd-r-tile); min-width: 0; }
+[data-app-mode="bots"] .conn-import-command code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--bots-ink); }
+[data-app-mode="bots"] .conn-messaging { display: grid; gap: 8px; padding: 0 14px 14px; min-width: 0; }
+[data-app-mode="bots"] .conn-messaging-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+[data-app-mode="bots"] .conn-messaging-actions:empty { display: none; }
+@media (max-width: 640px) {
+  [data-app-mode="bots"] .conn-tools { margin-left: 14px; }
+  [data-app-mode="bots"] .conn-tool .bots-segmented { width: 100%; }
+  [data-app-mode="bots"] .conn-import-command { margin-left: 0; }
+}
+
+[data-app-mode="bots"] .conn-claude-picker { min-height: 38px; padding: 0 12px; font: inherit; color: var(--bots-ink); background: var(--bots-control); border: 1px solid var(--bots-control-line); border-radius: var(--rd-r-tile); }
 /* Phone: rows stack, forms go full width, targets stay large */
 @media (max-width: 640px) {
   [data-app-mode="bots"] .bots-conn-pair { grid-template-columns: 1fr; }

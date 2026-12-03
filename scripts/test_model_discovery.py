@@ -31,7 +31,7 @@ def client_for(handler):
 class DiscoveryTests(unittest.TestCase):
     def setUp(self):
         model_discovery._cache.clear()
-        model_catalog._codex_live = None
+        model_catalog._codex_live.clear()
 
     def test_codex_live_efforts_are_accepted_for_new_models(self):
         live = [{"id": "gpt-new-codex", "display_name": "New Codex", "supported_efforts": [
@@ -119,7 +119,8 @@ class NativeTransportTests(unittest.TestCase):
                              "parameters": {"type": "object", "properties": {"query": {"type": "string"}}}}}],
                     tool_executor=lambda name, args: asyncio.sleep(0, result="found"))
             self.assertEqual(answer, "Done")
-            self.assertEqual(requests[0]["system"], "You help")
+            # The stable system prompt is one cached block (native Anthropic cache controls, token-usage fix plan).
+            self.assertEqual(requests[0]["system"], [{"type": "text", "text": "You help", "cache_control": {"type": "ephemeral"}}])
             self.assertEqual(requests[0]["model"], "claude-opus-5-5")
         asyncio.run(run())
 

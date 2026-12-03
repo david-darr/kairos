@@ -54,6 +54,9 @@ CLAUDE_APPROVED_BEFORE = {f"mcp__hive_mind__{name}" for name in (
     'query_tool_result highlevel_search_contacts highlevel_get_contact highlevel_get_contact_notes highlevel_list_contact_tasks highlevel_list_calendars highlevel_get_free_slots '
     'highlevel_get_contact_appointments highlevel_list_pipelines highlevel_search_opportunities highlevel_get_opportunity x_search_recent x_count_recent x_user '
     'x_user_posts x_post trigger_info '
+    # Token usage, reviewed 2026-12-02: another excerpt or crop of this chat's own saved tool result (chat-scoped through
+    # chat_files.resolve_local, wrapped as data and tainting the turn), like query_tool_result.
+    'read_tool_result '
     # Content Studio team, 2026-11-06: the pipeline read, role-gated to the team's bots and fenced as data.
     'content_studio_pipeline '
     # Content Studio, reviewed 2026-11-10: a post's appeal evidence, YouTube's most-popular list (Researcher only) and the

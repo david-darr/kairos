@@ -72,6 +72,9 @@ function liveFinish(id, status = 'done') { liveChange(id, { status, stopping: fa
 // The header's controls in plain words (text-controls-checks.cjs): its stand-in server answers only while demoState.textControls is set.
 const textControls = require('./text-controls-checks.cjs');
 const textControlsBackend = textControls.backend({ state: demoState, liveRuns, liveBroadcast, liveChange, liveChunk, liveFinish });
+// Nested chats and the Session Rail (chat-family-checks.cjs): its stand-in family answers only while demoState.chatFamily is set.
+const chatFamily = require('./chat-family-checks.cjs');
+const chatFamilyBackend = chatFamily.backend({ state: demoState, fixture, liveRuns, liveBroadcast, now });
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   // The site (docs/) may read GitHub's public release data; nothing else leaves.
@@ -90,6 +93,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET') reads.push({ path: url.pathname, query: Object.fromEntries(url.searchParams) });
     if (designChecks.serve(url, req, res)) return;  // The Design canvas (design-canvas-checks.cjs).
     if (makesApps.serve(url, req, res)) return;  // A chat's makes and an app's sandboxed frame (makes-app-checks.cjs).
+    if (chatFamilyBackend.serve(url, req, res)) return;  // Nested chats (chat-family-checks.cjs), only while it runs.
     // A chat's background tasks (static/js/backgroundTasks.js): none in the demo.
     if (/^\/api\/chat\/background\/[^/]+$/.test(url.pathname)) {
       res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ items: [], notes: [] })); return;
@@ -745,6 +749,13 @@ app.whenReady().then(async () => {
       console.log('PASS: Settings desk (grouped list, every section, every control, both looks, two widths).');
       return;
     }
+    if (process.argv.includes('--model-accounts-only')) {  // several Claude and ChatGPT sign-ins: Settings and the model menu, desktop and phone (model-accounts-checks.cjs)
+      await require('./model-accounts-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, writes, overflow });
+      assert.deepEqual(errors, [], 'model accounts renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['model accounts'], errors }, null, 2));
+      console.log('PASS: model sign-ins (Settings list, email, plan, usage, add, sign in, default, rename, remove asks; the model menu names them; desktop and phone).');
+      console.log('Screenshots: ' + output); return;
+    }
     if (process.argv.includes('--composer-voice-only')) {  // Dictate and Open Mic beside Send, in every composer with voice (composer-voice-checks.cjs, 2026-11-30)
       await require('./composer-voice-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes, demoState, base, errors });
       if (process.env.COMPOSER_VOICE_SHOTS_ONLY !== '1') assert.deepEqual(errors, [], 'No composer voice renderer errors');
@@ -787,6 +798,13 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['text controls'], errors }, null, 2));
       console.log('PASS: text controls (raising only by the confirm button, Undo, the model by text, an approval answered by typing yes naming its card, focus kept in the composer, the card hidden in another chat and back, a draft answering only the card it began under (begun before the card, card A replaced by B, a failed send then B, a queued message brought back with Edit, a key pressed as the window came back), typing over a held draft, a header command after its turn ended shown as applied, the Full access offer ending and never offered from history, phone sheet answered by typing; Night and Parchment).');
       console.log('Screenshots: ' + output); return;
+    }
+    if (process.argv.includes('--chat-family-only')) {  // Nested chats and the Session Rail (chat-family-checks.cjs).
+      await chatFamily({ js, win, waitFor, delay, navigate, writes, family: chatFamilyBackend, root });
+      assert.deepEqual(errors, [], 'No nested chats renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['nested chats'], errors }, null, 2));
+      console.log('Screenshots: ' + output);
+      return;
     }
     if (process.argv.includes('--chat-popups-only')) {  // Every popup, menu and side panel in a chat (chat-popups-checks.cjs).
       const problems = await require('./chat-popups-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
@@ -845,6 +863,8 @@ app.whenReady().then(async () => {
     // The full run also opens every chat popup (chat-popups-checks.cjs); each --x-only run keeps to its own area.
     if (!process.argv.some(arg => /^--.+-only$/.test(arg))) {
       await require('./chat-popups-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
+      // Nested chats and the Session Rail (the same run as --chat-family-only); it puts the window and look back.
+      await chatFamily({ js, win, waitFor, delay, navigate, writes, family: chatFamilyBackend, root });
     }
     if (process.argv.includes('--desktop-layout-only')) {  // Desktop Notes, Vault home and Tasks layouts alone.
       await require('./desktop-layout-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState });
@@ -933,6 +953,7 @@ app.whenReady().then(async () => {
     win.setContentSize(1440, 900); await delay(350);
     await js("document.getElementById('onboarding-overlay').classList.add('hidden')");
     await require('./model-setup-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, writes });
+    await require('./model-accounts-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, writes, overflow });
     await require('./slash-help-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, writes });
     console.log('PASS: model setup desktop/phone onboarding, install approval/progress, sign-ins, API test, local background handoff, skip and re-entry.');
     // Forge Preview uses the same fixture backend, navigation and popup checks.
@@ -1948,7 +1969,7 @@ app.whenReady().then(async () => {
           // Durable work (roadmap phase 4): a running task offers Stop, a late
           // run says so, and a given-up delivery can be sent again.
           assert.ok(await js("[...document.querySelectorAll('#tasks-list button')].some(b => b.textContent === 'Stop')"), label + " a running task offers Stop");
-          assert.ok(await js("document.getElementById('tasks-list').textContent.includes('was given up — check Settings > Connections > Channels and connectors')"), label + " a given-up delivery is said on the last run");
+          assert.ok(await js("document.getElementById('tasks-list').textContent.includes('was given up — check Settings > Connectors > Messaging')"), label + " a given-up delivery is said on the last run");
           assert.ok(await js("[...document.querySelectorAll('#tasks-list .run-delivery button')].some(b => b.textContent === 'Send again')"), label + " and can be sent again");
           assert.ok(await js("[...document.querySelectorAll('#tasks-list .run-meta')].some(n => n.textContent.includes('late: due'))"), label + " a late run says so");
           await js("document.querySelector('#tasks-list .run-history-panel').open = true; document.getElementById('tasks-list').scrollIntoView()");
@@ -2107,9 +2128,13 @@ app.whenReady().then(async () => {
       await require('./settings-integrations-checks.cjs').run({ js, waitFor, capture, overflow, label });
       // -- Channels (redesign 2026-10-05): one list of every channel with its
       // live state; a row opens that channel's page; adding starts from a
-      // picker of platform tiles, not an 18-item dropdown.
-      await js("document.querySelector('[data-section=channels]').click()");
-      await waitFor("document.querySelectorAll('.channel-row').length === 2");
+      // picker of platform tiles, not an 18-item dropdown. Since 2026-12-02 it is the Messaging card on Connectors (the nav
+      // row is clicked, not openSettingsWindow, which would leave the phone's full-screen Settings).
+      await js("document.querySelector('[data-section=appearance]').click()");
+      await waitFor("document.querySelector('.set-page')?.dataset.page === 'appearance'");
+      await js("document.querySelector('[data-section=connections]').click()");
+      await waitFor("document.querySelector('.set-page')?.dataset.page === 'connections' && document.querySelectorAll('.conn-messaging .channel-row').length === 2", 15000);
+      await js("document.querySelector('.conn-messaging').scrollIntoView({ block: 'start', behavior: 'instant' })");
       assert.equal(await js("document.querySelector('.channel-row[data-state=error] .set-pill').textContent"), "Problem", label + " a failing connector says so");
       assert.ok(await js("document.querySelector('.channel-row[data-state=error]').textContent.includes('failed (401)')"), label + " and why");
       assert.ok(await js("document.querySelectorAll('.channel-row')[1].textContent.includes('send only')"), label + " send-only is labelled");
@@ -2123,7 +2148,7 @@ app.whenReady().then(async () => {
       await capture(label + "-channel-page");
       await js("document.querySelector('.set-back').click()");
       await waitFor("document.querySelectorAll('.channel-row').length === 2");
-      await js("[...document.querySelectorAll('.set-header .btn')].find(b => b.textContent === 'Add a channel').click()");
+      await js("[...document.querySelectorAll('.conn-messaging-actions .btn')].find(b => b.textContent === 'Add a channel').click()");
       await waitFor("!!document.querySelector('.set-tile[data-kind=discord]') && !!document.querySelector('.set-tile[data-kind=ntfy]')");
       assert.deepEqual(await overflow(), [], label + " channel picker overflow");
       await capture(label + "-channel-picker");
@@ -2311,13 +2336,13 @@ app.whenReady().then(async () => {
       // 2026-10-05), never Home. Opened here over Tasks to prove it.
       if (label === "mobile") {
         // A sub-page goes back to its page, the page to the list.
-        await js("document.querySelector('[data-section=channels]').click()");
+        await js("document.querySelector('[data-section=connections]').click()");
         await waitFor("document.querySelectorAll('.channel-row').length === 2");
         await js("document.querySelector('.channel-row[data-kind=telegram] .set-row-title').click()");
         await waitFor("document.querySelector('.settings-mobile-title').textContent === 'My phone'");
         await capture("mobile-channel-subpage");
         await js("document.querySelector('.settings-mobile-back').click()");
-        await waitFor("document.querySelector('.settings-mobile-title').textContent === 'Channels and connectors' && document.querySelectorAll('.channel-row').length === 2");
+        await waitFor("document.querySelector('.settings-mobile-title').textContent === 'Connectors' && document.querySelectorAll('.channel-row').length === 2");
         await js("document.querySelector('.settings-mobile-back').click()");
         await waitFor("document.querySelector('#view-content.settings-mobile-page')?.dataset.mobileView === 'list'");
       }
@@ -2530,7 +2555,7 @@ app.whenReady().then(async () => {
     assert.ok(await js(popupLook.split(popupRadius).join(sharedRadius) + "(document.querySelector('#overflow-menu'))"), "+ menu: shared popup look, above the composer");
     assert.ok(await js("[...document.querySelectorAll('.chat-input-bar button')].filter(b => !b.closest('#overflow-menu')).every(b => !b.classList.contains('chat-computer-toggle') && b.id !== 'chat-compact' && !['Capture screen', 'Computer', 'Compact'].includes(b.title) && !['Capture screen', 'Computer', 'Compact'].includes(b.textContent.trim()) && b.getAttribute('aria-label') !== 'Capture from this device')"), "Capture screen, Computer and Compact are absent from the composer bar outside the + menu");
     assert.ok(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item')].some(b => b.textContent.trim() === 'Capture screen' && !b.hidden)"), "+ menu always contains Capture screen");
-    assert.deepEqual(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item:not(.rd-chat-dictation-action)')].map(b => b.textContent.trim())"), ['Attach files', 'Capture screen', 'Mention an agent', 'Use a skill', 'Vault note', 'Documents', 'Browse the web', 'Computer', 'Workspace', 'Integrations', 'Design mode', 'Compact'], "+ menu keeps the canvas's grouped order (Dictate left it 2026-11-30: it is a round button beside Send; the phone-only Dictate action is excluded)");
+    assert.deepEqual(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item:not(.rd-chat-dictation-action)')].map(b => b.textContent.trim())"), ['Attach files', 'Capture screen', 'Mention an agent', 'Use a skill', 'Vault note', 'Documents', 'Browse the web', 'Computer', 'Workspace', 'Connectors', 'Design mode', 'Compact'], "+ menu keeps the canvas's grouped order (Dictate left it 2026-11-30: it is a round button beside Send; the phone-only Dictate action is excluded)");
     assert.deepEqual(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-heading')].map(n => n.textContent)"), ['Add', 'From your tabs', 'Let Kairos use'], "+ menu groups: Add, From your tabs, Let Kairos use");
     assert.ok(await js("!document.querySelector('#overflow-menu').contains(document.querySelector('#chat-openmic')) && document.querySelector('.chat-input-right').contains(document.querySelector('#chat-openmic'))"), "Open Mic is a round button beside Send on the desktop, no longer a row in the + menu (2026-11-30)");
     assert.ok(await js("[...document.querySelectorAll('#overflow-menu .overflow-menu-item[hidden]')].every(b => getComputedStyle(b).display === 'none')"), "Hidden + menu items leave no gaps");

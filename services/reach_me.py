@@ -127,7 +127,7 @@ def _discord_dm_ready() -> tuple:
     from core.channels import discord_channel
     mine = [b for b in discord_bots_store.list_bots() if discord_bots_store.mine(b)]
     if not mine:
-        return False, "No Discord bot is set up (Settings > Connections > Channels and connectors)."
+        return False, "No Discord bot is set up (Settings > Connectors > Messaging)."
     if not any(b.get("allowed_user_id") for b in mine):
         return False, "Your Discord bot has no allowed user to DM."
     if not any(b["id"] in discord_channel._clients for b in mine if b.get("allowed_user_id")):
@@ -153,7 +153,7 @@ def message_status(account: Optional[str] = None) -> list:
                 record, target = _connector(CONNECTOR_KINDS[channel])
                 ready = bool(record)
                 detail = (f"Sends to {target} through \"{record['name']}\"." if record else
-                          f"No {settings.MESSAGE_LABELS[channel]} channel with a place to notify you (Settings > Connections > Channels and connectors).")
+                          f"No {settings.MESSAGE_LABELS[channel]} channel with a place to notify you (Settings > Connectors > Messaging).")
                 if channel == "whatsapp" and record:
                     template = ((record.get("settings") or {}).get("template_name") or "").strip()
                     detail += (f" Outside the 24-hour window it sends your template \"{template}\"." if template else
@@ -174,7 +174,7 @@ def _phone_ready(account: str) -> bool:
 def _telegram_voice_ready() -> tuple:
     record, _ = _connector("telegram")
     if not record:
-        return False, "No Telegram channel with a place to notify you (Settings > Connections > Channels and connectors)."
+        return False, "No Telegram channel with a place to notify you (Settings > Connectors > Messaging)."
     from core import call_voices, ffmpeg_tools
     if not call_voices.configuration().get("url"):
         return False, "Voice messages need a voice set up in Settings > Models and voice > Speech and voice."

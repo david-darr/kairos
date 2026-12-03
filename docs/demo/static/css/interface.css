@@ -392,6 +392,9 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select
   .context-pill { width: 44px; height: 44px; padding: 0; border: 0; background: transparent; }
   .context-pill:has(.context-ring) .context-text { display: none; }
   .context-pill:not(:has(.context-ring)) { font-size: 9px; }
+  .context-pill .context-label { display: none; }
+  .context-pill .context-value[data-short] { font-size: 0; }
+  .context-pill .context-value[data-short]::after { content: attr(data-short); font-size: 9px; }
   .context-pill .context-ring { width: 28px; height: 28px; }
   #chat-history-toggle > svg { width: 9px; }
   .chat-phone-tools .overflow-menu { max-width: calc(100vw - 24px); }

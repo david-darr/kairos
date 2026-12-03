@@ -1,6 +1,9 @@
 import { keepReadingPosition } from '../chatScrollAnchor.js';
 import { mountBackgroundTasks } from '../backgroundTasks.js';
 import { mountChatPaneToolbar } from '../chatPaneToolbar.js';
+import { mountSessionRail } from '../chatSessionRail.js';
+import { familyOrder, placeRow, foldButton, onFoldChange, familyCaption } from '../chatFamilyTree.js';
+import { deleteFamilyChoice } from '../chatFamilyDelete.js';
 import { showConversationMenu, closeConversationMenu } from '../redesignConversations.js';
 import { mountMobileVoiceRow } from '../mobileVoiceRow.js';
 import { creativeSelectionButton } from '../creativeConnections.js';
@@ -115,6 +118,9 @@ function messageCard(role, text, ts, status = 'complete', imageSources = [], fai
 
   const card = el("div", { class: `msg ${role}` }, [body, actions]);
   if (failure?.background_followup) card.insertBefore(el('div', { class: 'bg-followup-caption', text: 'After background work' }), body);
+  // A nested chat's brief or report (chatFamilyTree.js): says which chat sent it, not the person.
+  const family = role === 'user' && familyCaption(failure, id => openSessionById(id));
+  if (family) { card.classList.add('msg-family', family.classList.contains('is-report') ? 'msg-child-report' : 'msg-parent-brief'); card.insertBefore(family, body); }
   if (role === 'assistant') {
     const mark = el('span', { class: 'chat-author-mark', 'aria-hidden': 'true' });
     mark.innerHTML = KAIROS_MARK;
@@ -1074,7 +1080,7 @@ export async function render(container, tabId, options = {}) {
   const docItem = menuItem(ICON_DOC, "Documents", () => { closeMenu(overflowMenu); openDocumentsMenu(overflowBtn); });
   const workspaceItem = menuItem(ICON_WORKSPACE, "Workspace", () => { closeMenu(overflowMenu); openWorkspaceModal(); });
   const skillItem = menuItem(ICON_PROMPT, "Use a skill", () => { closeMenu(overflowMenu); chatReferences?.openPicker({ kind: 'skill' }); });
-  const integrationsItem = menuItem(ICON_PLUG, "Integrations", () => { closeMenu(overflowMenu); openIntegrationsModal(); });
+  const integrationsItem = menuItem(ICON_PLUG, "Connectors", () => { closeMenu(overflowMenu); openIntegrationsModal(); });
   // Side browser (David's ask 2026-09-15) — an explicit user action, which
   // is the only way the pane ever opens. The other entry point is activating
   // a link in a reply (see app.js's onOpenRequest). Nothing opens it
@@ -1331,6 +1337,10 @@ export async function render(container, tabId, options = {}) {
   const backgroundTasks = activeBackgroundTasks = mountBackgroundTasks({ host: bgHost, messages, getSessionId: () => activeSessionId, onOpenComputer: () => { syncComputer().then(showComputer); } });
   const disposePaneToolbar = mountChatPaneToolbar({ header: mobileHeader, host: container, getSessionId: () => activeSessionId,
     backgroundTasks, getComputer: () => computerInfo, openComputer: showComputer, menu: phoneToolsMenu });
+  // Nested chats (2026-12-02): this chat's parent and children in a rail beside it (chatSessionRail.js).
+  const sessionRail = mountSessionRail({ header: mobileHeader, host: container, main, getSessionId: () => activeSessionId,
+    open: id => openSession(id, sessionsList, messages) });
+  const offFold = onFoldChange(() => { if (sessionsList.isConnected) refreshSessions(sessionsList, messages, true); });
   const backgroundFollowup = event => { if (event.detail.sessionId === activeSessionId) { const msg = event.detail.message; messages.appendChild(messageCard('assistant', msg.content, msg.ts, 'complete', [], msg)); } };
   document.addEventListener('kairos:bg-followup', backgroundFollowup);
   const questionHost = el('div', { class: 'chat-question-host', hidden: true, 'aria-live': 'polite' });
@@ -1611,6 +1621,7 @@ export async function render(container, tabId, options = {}) {
     if (disposed) return;
     disposed = true;
     disposePaneToolbar();
+    sessionRail.dispose(); offFold();
     backgroundTasks.dispose(); if (activeBackgroundTasks === backgroundTasks) activeBackgroundTasks = null; document.removeEventListener('kairos:bg-followup', backgroundFollowup);
     disposeVoiceRow(); disposeMic(); disposeMobileChat(); disposeMobileComposer(); mobileModelSheet.dispose();
     document.removeEventListener('kairos:models-changed', onModelsChanged);
@@ -2010,17 +2021,19 @@ async function openWorkspaceModal(opener = document.activeElement) {
   await navigateWorkspace((session && session.workspace_dir) || "", body, pathInput, useBtn);
 }
 
-// -- integrations / connectors (David's ask 2026-08-31, matching Claude's
-// own per-conversation connector toggle — Settings > Integrations owns
-// adding/removing MCP Tool Servers; this is just which of the already-
-// registered ones this specific chat can reference). ---------------------
+// -- connectors (David's ask 2026-08-31, matching Claude's own per-conversation
+// connector toggle; "+ > Connectors" since 2026-12-02). Settings > Connectors owns
+// adding and removing them and each tool's Allowed / Ask / Off; this is just which
+// of the connected ones this specific chat can use. ---------------------------
 async function openIntegrationsModal(opener = document.activeElement) {
   const body = el("div", { class: "workspace-body" });
   const saveBtn = el("button", { type: "button", class: "btn rd-pill rd-pill-primary", text: "Save" });
-  const dialog = openPanelDialog({ title: "Integrations", opener, className: "workspace-panel",
+  const manage = el("button", { type: "button", class: "btn quiet", text: "Manage connectors",
+    onclick: () => { dialog.close(); import("./settings.js").then((m) => m.openSettingsWindow("connections")); } });
+  const dialog = openPanelDialog({ title: "Connectors", opener, className: "workspace-panel",
     body: el("div", { class: "workspace-modal" }, [
-      el("div", { class: "muted", text: "Which connected integrations this chat can reference. Add or remove integrations themselves in Settings." }), body]),
-    footer: el("div", {}, [saveBtn]) });
+      el("div", { class: "muted", text: "Which connectors this chat can use. Add them, remove them and choose what each tool may do in Settings > Connectors." }), body]),
+    footer: el("div", {}, [manage, saveBtn]) });
 
   const [allIntegrations, session] = await Promise.all([
     api("/api/integrations").catch(() => []),
@@ -2032,7 +2045,7 @@ async function openIntegrationsModal(opener = document.activeElement) {
   const enabledIds = session ? (session.enabled_integration_ids ?? null) : null; // null = ordinary servers, not REA
 
   if (mcpIntegrations.length === 0) {
-    body.appendChild(el("div", { class: "workspace-empty", text: "No MCP Tool Server integrations added yet — add one in Settings > Integrations." }));
+    body.appendChild(el("div", { class: "workspace-empty", text: "No connectors yet. Add one in Settings > Connectors." }));
     saveBtn.style.display = "none";
     return;
   }
@@ -2353,9 +2366,9 @@ async function refreshContextMeter(sessionId) {
     if (sessionId !== activeSessionId || !pill.isConnected) return;
     if (!usage || !usage.runs) { pill.hidden = true; return; }
     delete pill.dataset.level;
-    pill.replaceChildren(el('span', { class: 'context-text', text: 'Usage' }));
-    pill.title = 'No context reading for this chat yet. Open for its recorded usage.';
-    pill.setAttribute('aria-label', 'Chat usage');
+    pill.replaceChildren(contextText('unavailable', 'n/a'));
+    pill.title = 'Context unavailable. Open Chat details for recorded usage.';
+    pill.setAttribute('aria-label', 'Context unavailable. Open Chat details');
     pill.hidden = false;
     return;
   }
@@ -2375,20 +2388,27 @@ async function refreshContextMeter(sessionId) {
     // Purely visual thresholds for "getting full" — they change the colour,
     // never the reported number.
     pill.dataset.level = percent >= 90 ? 'high' : percent >= 70 ? 'warn' : 'ok';
-    pill.append(ring, el('span', { class: 'context-text', text: `${percent}%` }));
+    pill.append(ring, contextText(`${percent}%`));
     const basis = state.estimated_capacity ? 'estimated capacity' : 'reported by the provider';
-    pill.title = `Context: ${used.toLocaleString()} of about ${capacity.toLocaleString()} tokens (${basis}).`
-      + `\nThis is the current conversation size, not total usage. It drops when the conversation is compacted.`;
+    pill.title = `Context: ${used.toLocaleString()} of ${capacity.toLocaleString()} tokens (${basis}).`;
+    if (state.estimated_occupancy) pill.title += ' Context use estimated by the provider after compaction.';
   } else {
     // Real measurement, unknown ceiling: show the honest absolute number
     // rather than inventing a denominator to make a percentage out of.
     delete pill.dataset.level;
-    pill.append(el('span', { class: 'context-text', text: `${formatTokens(used)} ctx` }));
-    pill.title = `Context: ${used.toLocaleString()} tokens in this conversation.`
-      + `\nNo context capacity is published for this model, so no percentage is shown.`;
+    pill.append(contextText(formatTokens(used)));
+    pill.title = `Context: ${used.toLocaleString()} tokens. No context capacity is published for this model.`;
   }
+  if (Number.isFinite(state.updated_at)) pill.title += `\nMeasured ${new Date(state.updated_at * 1000).toLocaleString()}.`;
   pill.setAttribute('aria-label', pill.title);
   pill.hidden = false;
+}
+
+// The pill's words: "Context" and the reading. A phone's 44px pill drops the word, and `short` stands in for a
+// long reading there (static/css/interface.css).
+function contextText(value, short) {
+  return el('span', { class: 'context-text' }, [el('span', { class: 'context-label', text: 'Context ' }),
+    el('span', { class: 'context-value', text: value, ...(short ? { 'data-short': short } : {}) })]);
 }
 
 // The usage meter (Session Usage and Model Tracking, unit 1): the pill's popover with this chat's recorded
@@ -2509,6 +2529,9 @@ async function loadModelCatalog(endpoint) {
   return value || [];
 }
 
+// The sign-in a connection uses, unless its name already says it ("Claude Code (Work)").
+const signInLabel = ep => ep.sign_in && !String(ep.name || '').includes(ep.sign_in) ? ep.sign_in : '';
+
 let modelPickerGeneration = 0;
 async function refreshModelPicker(currentEndpointId, modelOverride = null, modelEffort = null) {
   const generation = ++modelPickerGeneration;
@@ -2559,9 +2582,11 @@ async function refreshModelPicker(currentEndpointId, modelOverride = null, model
         } catch (_) { /* api() displays the mutation error */ }
       },
     }, [el("span", { class: "model-connection-text" }, [
-      el("span", { class: "model-connection-name", text: ep.name }),
+      // Which Claude or ChatGPT sign-in, when the profile has more than one (Settings > Models and connections).
+      el("span", { class: "model-connection-name", text: [ep.name, signInLabel(ep)].filter(Boolean).join(" · ") }),
       el("span", { class: "model-connection-sub", text: ep.model || "Default model" }),
     ])]);
+    if (ep.sign_in) { item.dataset.signIn = ep.sign_in; item.title = [ep.name, signInLabel(ep)].filter(Boolean).join(" · "); }
     if (isCurrent) item.setAttribute('aria-current', 'true');
     item.querySelector('.model-connection-text').append(el('span', { class: 'model-connection-note', hidden: true }));
     const itemMark = modelMark(ep.mark, optName);
@@ -2904,7 +2929,9 @@ async function refreshSessions(sessionsList, messages, allowRecent = false) {
   if (sessions.length === 0) {
     sessionsList.appendChild(el("div", { class: "empty-state", text: activeProjectFilter === null ? "No chats yet" : "No chats in this project yet" }));
   }
-  for (const session of sessions) {
+  // A chat a chat started sits under it, foldable (chatFamilyTree.js).
+  for (const entry of familyOrder(sessions)) {
+    const session = entry.session;
     const item = el("button", {
       type: "button",
       class: "session-item" + (session.id === activeSessionId ? " active" : ""),
@@ -2930,7 +2957,8 @@ async function refreshSessions(sessionsList, messages, allowRecent = false) {
     item.appendChild(document.createTextNode(session.title));
     if (session.forge) item.appendChild(el('small', { class: 'forge-chat-tag', text: 'Forge' }));
     item.title = session.title;
-    sessionsList.appendChild(item);
+    if (entry.childCount) item.prepend(foldButton(entry, { inline: true }));
+    sessionsList.appendChild(placeRow(item, entry));
     if (session.id === activeSessionId) syncChatLayout(messages, session.title);
   }
   sessionsList.dispatchEvent(new Event('kairos:conversations'));
@@ -3049,13 +3077,16 @@ function showSessionMenu(x, y, session, item, sessionsList, messages) {
 // Shared by history rows and the phone actions capsule. Keep confirmation,
 // stream ownership, side-chat cleanup and mutation feedback in one path.
 export async function deleteSession(session) {
-  const ok = await confirmDialog({
+  // A chat that started other chats asks what happens to them first (chatFamilyDelete.js); null is Cancel.
+  const family = await deleteFamilyChoice(session);
+  if (family === null) return false;
+  const ok = family ? true : await confirmDialog({
     title: "Delete this chat?",
     message: `"${session.title}" and its full message history will be permanently deleted. This can't be undone.`,
     confirmLabel: "Delete chat",
   });
   if (!ok) return false;
-  await api(`/api/sessions/${session.id}`, { method: "DELETE" });
+  await api(`/api/sessions/${session.id}${family ? `?children=${family}` : ''}`, { method: "DELETE" });
   if (sideChatSessionId() === session.id) closeSideChat();
   if (activeSessionId === session.id) {
     activeSessionId = null; activeTimeline?.reset();

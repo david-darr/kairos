@@ -15,6 +15,15 @@ from core.session_manager import session_manager
 from services import chat_service
 
 
+
+def _catalog_owner(endpoint: dict):
+    """Whose Codex model list an effort is checked against: the connection's own sign-in (core/cli_sign_ins.py)."""
+    from core import cli_env
+    try:
+        return cli_env.account_for_endpoint(endpoint)
+    except cli_env.SignInUnavailable:
+        return None
+
 async def apply_permission_mode(session_id: str, mode: str, user: str, *, via: str | None = None) -> dict:
     """Set a chat's mode. The caller holds the session (idle_session or chat_service.session_operation)."""
     if mode == "auto" and not auth_manager.is_admin(user):
@@ -66,7 +75,7 @@ async def set_model(session_id: str, model_endpoint_id: str | None, model_overri
                 agent = agent_service.get(session["agent_id"])
                 if agent and agent.get("endpoint_id") == model_endpoint_id and agent.get("model_override") is not None:
                     resolved_model = agent["model_override"] or None
-        if not model_catalog.validate_effort(endpoint["kind"], resolved_model, effort):
+        if not model_catalog.validate_effort(endpoint["kind"], resolved_model, effort, _catalog_owner(endpoint)):
             raise HTTPException(400, "That reasoning level isn't supported by the selected model")
     async with (contextlib.nullcontext() if held else chat_service.session_operation(session_id)):
         await chat_service.close_session_brain(session_id)

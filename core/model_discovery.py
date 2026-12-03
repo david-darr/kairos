@@ -242,16 +242,17 @@ async def list_for_endpoint(endpoint: dict, *, force: bool = False) -> list[dict
         except (OSError, ValueError, asyncio.TimeoutError):
             live = []
         if live:
-            fallback_by_id = {m["id"]: m for m in model_catalog._load_codex_models()}
+            fallback_by_id = {m["id"]: m for m in model_catalog._load_codex_models(owner)}
             for entry in live:
                 cached = fallback_by_id.get(entry["id"])
-                if cached and not entry.get("context_window"):
-                    entry["context_window"] = cached.get("context_window")
+                if cached:
+                    entry["context_window"] = entry.get("context_window") or cached.get("context_window")
                     entry["effective_context_percent"] = cached.get("effective_context_percent")
+                    entry["auto_compact_token_limit"] = cached.get("auto_compact_token_limit")
             model_catalog.remember_codex_live(live, _TTL_SECONDS, owner)
             _cache[cache_key] = (time.monotonic(), live)
             return live
-        return cached[1] if cached else model_catalog.list_models(kind)
+        return cached[1] if cached else model_catalog.list_models(kind, owner)
     if provider is None:
         return []
     token = _claude_cli_token(cli_env.account_for_endpoint(endpoint)) if kind == "claude_cli" else _api_key(endpoint)

@@ -9,7 +9,6 @@ import { renderSpeechPanel } from "./speechPanel.js";
 import { renderPhonePanel } from "./phonePanel.js";
 import { renderAppearancePanel } from './appearancePanel.js';
 import { renderLayoutPanel } from './layoutPanel.js';
-import { renderChannelsPanel } from "./settingsChannels.js";
 import { runSummary, surfaceLabel, toggleRunTimeline } from "../runTimeline.js";
 import { speedLine, statsTitle } from "../modelStats.js";
 import { renderHooksPanel } from "./settingsHooks.js";
@@ -101,7 +100,7 @@ const NAV_ICONS = {
 
 // Every page is either "My account" (saved in your own account; a member sees it) or "This Kairos" (shared by
 // everyone on this computer; admins only). A page needing this computer's shell and files also needs machine access.
-const THIS_KAIROS = new Set(["images", "channels", "remote", "forge", "computer-use", "agent-tools", "permissions",
+const THIS_KAIROS = new Set(["images", "remote", "forge", "computer-use", "agent-tools", "permissions",
   "hooks", "users", "system", "logs", "runs", "sandbox-changes", "file-checkpoints"]);
 const NEEDS_MACHINE = new Set(["bot-computers"]);
 export const sectionScope = (section) => (section.admin || THIS_KAIROS.has(section.id) ? "kairos" : "mine");
@@ -119,13 +118,17 @@ const SECTION_GROUPS = [
   },
   {
     id: "connections", label: "Connections", sections: [
-      // One page for what used to be "Integrations" and "Connected apps" (2026-11-17). The old ids still open it (SECTION_ALIASES).
-      // Everyone gets the apps and bot tool servers; admins also get the chat and calendar half (API services, calendars,
-      // contacts, tool servers for chats, the catalog), which was an admin-only page.
-      { id: "connections", label: "Integrations", render: renderConnectionsPanel,
-        description: "The apps, calendars, contacts and tool servers your bots and chats can use. Add one from the Add menu, or paste a link, a setup command or a config block. Admins also manage their calendars, contacts and API services here.",
-        keywords: ["calendar", "email", "mcp", "connector", "tools", "caldav", "ical", "calendar feed", "google", "api service", "integrations", "integration", "connected apps",
-          "bots", "apps", "server", "account", "alias", "tool server", "paste", "import", "highlevel", "x research", "whop", "sign in", "github", "token", "contacts", "carddav", "catalog", "connections"] },
+      // One page for what used to be "Integrations" and "Connected apps" (2026-11-17), and since 2026-12-02 "Connectors", with the
+      // messaging channels ("Channels and connectors") on it too (feat/connectors-page). The old ids still open it (SECTION_ALIASES).
+      // Everyone gets the apps, connectors and their tool modes; admins also get the chat and calendar half (API services,
+      // calendars, contacts, tool servers for chats, the catalog) and Messaging, which were admin-only pages.
+      { id: "connections", label: "Connectors", render: renderConnectionsPanel,
+        description: "The apps and connectors your bots and chats can use: connect one from the list, add a custom connector by its address, choose what each tool may do, and import from Claude Desktop or Claude Code. Admins also manage calendars, contacts, API services and messaging channels here.",
+        keywords: ["calendar", "email", "mcp", "connector", "connectors", "tools", "caldav", "ical", "calendar feed", "google", "api service", "integrations", "integration", "connected apps",
+          "bots", "apps", "server", "account", "alias", "tool server", "paste", "import", "highlevel", "x research", "whop", "sign in", "github", "token", "contacts", "carddav", "catalog", "connections",
+          "custom connector", "directory", "allowed", "ask", "tool modes", "claude desktop", "claude code",
+          "messaging", "discord", "bot", "telegram", "slack", "signal", "imessage", "sms", "whatsapp", "matrix", "mattermost", "irc", "line", "teams",
+          "google chat", "ntfy", "webhook", "channels", "channel override", "announcements", "dm"] },
       { id: "images", label: "Image generation", admin: true,
         render: async (body) => (await import("../imageConnection.js")).renderImageConnection(body),
         description: "Make pictures for designs with your own OpenAI, xAI or compatible image key.",
@@ -155,10 +158,6 @@ const SECTION_GROUPS = [
         keywords: ["bots", "bot templates", "templates", "team", "package", "import", "export", "share", "backup"] },
       { id: "bot-computers", label: "Bot computers", render: (body) => renderBotResource(body, () => import("../botsSettingsComputers.js")),
         description: "Your bots' computers and the limits they run within.", keywords: ["bots", "computers", "desktop", "browser", "limits"] },
-      { id: "channels", label: "Channels and connectors", render: renderChannelsPanel,
-        description: "Reach Kairos and your agents from Discord, Telegram, Slack and other apps, and choose where task results and notifications go.",
-        keywords: ["discord", "bot", "token", "telegram", "slack", "signal", "imessage", "email", "sms", "whatsapp", "matrix",
-                   "mattermost", "irc", "line", "teams", "google chat", "ntfy", "webhook", "connector", "channels", "channel override", "announcements", "dm"] },
       { id: "remote", label: "Remote access", render: renderRemotePanel,
         description: "Reach this Kairos from your phone or another computer over Tailscale, a private network between your own devices. Nothing is exposed to the public internet.",
         keywords: ["tailscale", "remote", "phone", "iphone", "pair", "pairing code", "https", "certificate", "tunnel", "sign in", "account login", "url"] },
@@ -330,8 +329,9 @@ export async function render(container) {
 }
 
 // Pages that were merged into another keep opening it (deep links from the Tool Store and the Kip front desk, the tour, a saved
-// link): "Integrations" and "Connected apps" became "Connections" on 2026-11-17.
-const SECTION_ALIASES = { integrations: "connections", "bot-apps": "connections" };
+// link): "Integrations" and "Connected apps" became "Connections" on 2026-11-17, and "Channels and connectors" joined it as
+// Messaging on 2026-12-02, when the page became "Connectors".
+const SECTION_ALIASES = { integrations: "connections", "bot-apps": "connections", channels: "connections" };
 const resolveSection = (id) => SECTION_ALIASES[id] || id;
 
 export async function openSettingsWindow(section) {
@@ -673,7 +673,7 @@ function visibleSections() {
     ['you', 'You', ['account']],
     ['general', 'General', ['appearance', 'layout', 'notifications', 'reach-me', 'safety', 'shortcuts']],
     ['models', 'Models and voice', ['added-models', 'add-models', 'speech', 'bot-voice', 'images']],
-    ['connections', 'Connections', ['channels', 'connections', 'remote', 'phone']],
+    ['connections', 'Connections', ['connections', 'remote', 'phone']],
     ['bots', 'Bots', ['bots', 'bot-keys', 'bot-logins', 'bot-about-you', 'bot-skill-library', 'bot-usage', 'bot-housekeeping', 'bot-templates', 'bot-computers']],
     ['your-data', 'Your data', ['vault']],
     ['access', 'Access', ['permissions', 'agent-tools', 'computer-use', 'forge']],
@@ -957,6 +957,10 @@ async function renderAddedModelsPanel(body, status, page) {
     }));
   }
   page.actions([el("button", { class: "btn", text: "Test all", onclick: () => tests.forEach((run) => run()) })]);
+  // Several Claude and ChatGPT sign-ins per profile (settingsSignIns.js): their groups lead the page.
+  const signIns = await import("../settingsSignIns.js")
+    .then((m) => m.signInGroups({ endpoints, refresh: () => selectSection("added-models") }))
+    .catch(() => ({ groups: [], nameFor: () => null }));
 
   function endpointRow(ep) {
     const result = el("span", { class: "set-row-result" });
@@ -981,7 +985,7 @@ async function renderAddedModelsPanel(body, status, page) {
     // Shared by someone else: a name and a model, never an address or key, and not the member's to remove.
     const meta = ep.shared ? [ep.model || "CLI default", `Shared by ${ep.shared_by || "another account"}`].join(" · ")
       : ep.kind === "claude_cli" || ep.kind === "codex_cli" || ep.kind === "antigravity_cli"
-      ? `Model: ${ep.model || "CLI default"}`
+      ? [`Model: ${ep.model || "CLI default"}`, signIns.nameFor(ep.id) ? `Sign-in: ${signIns.nameFor(ep.id)}` : null].filter(Boolean).join(" · ")
       : [ep.model, ep.base_url, ep.has_api_key ? "key saved" : null, ep.kind === "local" && ep.num_ctx ? `context ${ep.num_ctx}` : null].filter(Boolean).join(" · ");
     const controls = [result];
     // Kairos's own instructions and core tools take about 2,100 tokens of
@@ -1007,7 +1011,7 @@ async function renderAddedModelsPanel(body, status, page) {
       below = shares.panel;
     }
     controls.push(el("button", { class: "btn", text: "Test", onclick: runTest }));
-    if (!ep.shared) controls.push(remove);
+    if (!ep.shared && !ep.cli_sign_in) controls.push(remove);  // a sign-in's own connection goes with the sign-in
     const speed = speedLine(measured[ep.id]);
     if (speed) below = [el("div", { class: "set-row-description model-stats-line", text: speed, title: statsTitle(measured[ep.id]) }), below];
     return row({ title: [modelMark(ep.mark, ep.name), el("span", { text: ep.name })].filter(Boolean), description: meta, control: controls, below,
@@ -1044,13 +1048,35 @@ async function renderAddedModelsPanel(body, status, page) {
 
   const kinds = [["claude_cli", "Claude Code CLI"], ["codex_cli", "Codex CLI"], ["antigravity_cli", "Antigravity"], ["local", "Local"], ["api", "API"]];
   const settings = await api("/api/settings").catch(() => ({}));
-  // Roadmap phase 3 (2026-10-05): local and API models have small windows
-  // and never compact themselves (services/chat_service.py).
+  const compactTokens = el("input", { type: "number", min: "100000", max: "1000000", step: "1",
+    value: settings.auto_compact_tokens ?? "", placeholder: "Automatic", "aria-label": "Compaction token limit" });
+  const saveCompactTokens = el("button", { type: "button", class: "btn btn-secondary", text: "Save", onclick: async () => {
+    if (!compactTokens.reportValidity()) return;
+    saveCompactTokens.disabled = true;
+    try {
+      const saved = await api("/api/settings/auto-compact", { method: "POST",
+        body: JSON.stringify({ tokens: compactTokens.value === "" ? null : compactTokens.valueAsNumber }) });
+      compactTokens.value = saved.auto_compact_tokens ?? "";
+      toast("Compaction limit saved", "success");
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      saveCompactTokens.disabled = false;
+    }
+  } });
   const longChats = group({ title: "Long chats", cls: "long-chats" }, [row({
-    title: "Compact local and API chats automatically",
-    description: "When a chat fills 85% of the model's context window, Kairos summarises its earlier part in the background, so your next message does not wait. Only what is sent to the model shrinks: the whole conversation stays in the chat, the last messages stay word for word, and nothing is deleted. Chat details shows when it happened. Claude Code and Codex manage their own.",
-    control: toggle({ checked: settings.auto_compact !== false, label: "Compact local and API chats automatically",
+    title: "Compact every chat automatically",
+    description: "Claude Code, Codex, API and local chats are shortened in the background while idle, so a message rarely waits. "
+      + "Defaults: Claude Code works in a 400K window and compacts itself near 367K; Kairos compacts an idle one from 340K. "
+      + "Codex compacts at 90% of the model's window (450K on GPT-6.1 Sol), idle or not. "
+      + "API and local chats use the same numbers when their window fits them, otherwise 85% of the window. "
+      + "The whole conversation stays visible. Off stops Kairos's own compaction; Claude Code and Codex still compact when full.",
+    control: toggle({ checked: settings.auto_compact !== false, label: "Compact every chat automatically",
       onChange: (on) => api("/api/settings/auto-compact", { method: "POST", body: JSON.stringify({ enabled: on }) }) }),
+  }), row({
+    title: "Compaction token limit",
+    description: "Leave blank for the model default. Claude Code treats the value as a window and reserves room for its reply. Smaller model windows can trigger sooner.",
+    control: el("div", { class: "set-row-actions" }, [compactTokens, saveCompactTokens]),
   })]);
   // Helpers (roadmap phase 5, 2026-10-06; core/helpers.py): the model the
   // delegate tool's read-only helpers run on. Never Claude or Codex, whose own
@@ -1075,7 +1101,7 @@ async function renderAddedModelsPanel(body, status, page) {
   })]);
   const sharedList = endpoints.filter((e) => e.shared);
   const ownKinds = status?.is_admin || endpoints.some((e) => !e.shared) ? kinds : [];
-  body.replaceChildren(...ownKinds.map(([kind, title]) => {
+  body.replaceChildren(...signIns.groups, ...ownKinds.map(([kind, title]) => {
     const list = endpoints.filter((e) => e.kind === kind && !e.shared);
     return group({ title }, list.length ? list.map(endpointRow) : [empty("None added")]);
   }), ...(sharedList.length ? [group({ title: "Shared with you", description: "Connections other accounts on this Kairos let you use." }, sharedList.map(endpointRow))] : []),
@@ -1088,8 +1114,8 @@ async function renderAddedModelsPanel(body, status, page) {
 // are a real one-way read sync, core/dav_client.py; Email reuses the Email tab's account management) and "Connected apps". The page
 // itself is botsSectionConnections.js; its chat and calendar half is settingsIntegrations.js, for admins only (the old Integrations
 // page was admin-only). Every request either old page made is still made, by the same calls.
-function renderConnectionsPanel(body, status) {
-  return renderBotResource(body, () => import("../botsSectionConnections.js"), "mount", { legacy: !!status?.is_admin });
+function renderConnectionsPanel(body, status, page) {
+  return renderBotResource(body, () => import("../botsSectionConnections.js"), "mount", { legacy: !!status?.is_admin, messaging: !!status?.is_admin, page });
 }
 
 // -- Forge --------------------------------------------------------------

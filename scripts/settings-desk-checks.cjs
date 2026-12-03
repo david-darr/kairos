@@ -27,7 +27,18 @@ const path = require('node:path');
 const FIXTURE = path.join(__dirname, 'fixtures', 'settings-controls-before.json');
 const LOOKS = { night: { mode: 'night' }, parchment: { mode: 'default' } };
 const WIDTHS = [['desktop', 1440, 900], ['1100', 1100, 800]];
-const SHOT_SECTIONS = ['added-models', 'connections', 'channels', 'bot-usage'];
+const SHOT_SECTIONS = ['added-models', 'connections', 'bot-usage'];
+// Pages that moved into another since the recording (2026-12-02: Channels and connectors became the Messaging card on Connectors):
+// their recorded controls are looked for on the page they moved to.
+const MOVED = { channels: 'connections' };
+// Controls renamed since the recording: the Connectors page's last filter (2026-12-02) was "Tool servers".
+const RENAMED = { 'button Tool servers': 'button Connectors' };
+// Controls removed on purpose since the recording: the admin-only Catalog card (2026-12-02), whose servers are the app list now.
+const RETIRED = { connections: ['summary Browse the MCP catalog (# servers)', 'input:search Search catalog servers', 'a Documentation', 'a Documentation',
+  'button Add', 'button Add and sign in'] };
+const renamed = (list, id) => { const out = (list || []).map(c => ({ ...c, key: RENAMED[c.key] || c.key }));
+  for (const key of RETIRED[id] || []) { const at = out.findIndex(c => c.key === key && c.visible); if (at >= 0) out.splice(at, 1); }
+  return out; };
 
 // What a control is called: its own label, else its text, else its placeholder. Digits are masked so a count or a time of day
 // in a label does not make two runs differ.
@@ -117,7 +128,7 @@ module.exports = async function settingsDesk({ js, win, waitFor, delay, navigate
   // The fewest visible controls a page must show before it counts as loaded: what was recorded from dev for it, or while recording,
   // the floor above (one for every page that has any).
   const floorFor = (id, bag = 'controls') => {
-    if (before) return (((before[bag] || {})[id]) || []).filter(c => c.visible).length;
+    if (before) return renamed(((before[bag] || {})[id]) || [], bag === 'controls' ? id : '').filter(c => c.visible).length;   // less what was retired on purpose
     return RECORD_FLOORS[id] || (bag === 'authControls' ? 5 : NO_CONTROLS.has(id) ? 0 : 1);
   };
   // A page is settled when its controls are the same three polls in a row (250 ms apart), it shows at least the controls it is meant to
@@ -222,7 +233,7 @@ module.exports = async function settingsDesk({ js, win, waitFor, delay, navigate
     ['You', ['account']],
     ['General', ['appearance', 'layout', 'notifications', 'reach-me', 'safety', 'shortcuts']],
     ['Models and voice', ['added-models', 'add-models', 'speech', 'bot-voice', 'images']],
-    ['Connections', ['channels', 'connections', 'remote', 'phone']],
+    ['Connections', ['connections', 'remote', 'phone']],
     ['Bots', ['bots', 'bot-keys', 'bot-logins', 'bot-about-you', 'bot-skill-library', 'bot-usage', 'bot-housekeeping', 'bot-templates', 'bot-computers']],
     ['Your data', ['vault']],
     ['Access', ['permissions', 'agent-tools', 'computer-use', 'forge']],
@@ -230,7 +241,7 @@ module.exports = async function settingsDesk({ js, win, waitFor, delay, navigate
   ];
   const PHONE_NAMES = { account: 'Your account', appearance: 'Appearance', layout: 'Layout', notifications: 'Notifications', 'reach-me': 'Reach me', safety: 'Safety',
     shortcuts: 'Shortcuts', 'added-models': 'Models and connections', 'add-models': 'Add Models', speech: 'Speech and voice', 'bot-voice': 'Bot call voice',
-    images: 'Image generation', channels: 'Channels and connectors', connections: 'Integrations', remote: 'Remote access', phone: 'Phone lines',
+    images: 'Image generation', connections: 'Connectors', remote: 'Remote access', phone: 'Phone lines',
     bots: 'Bot preferences', 'bot-keys': 'Keys', 'bot-logins': 'Signed-in sites', 'bot-about-you': 'About you', 'bot-skill-library': 'Skill library',
     'bot-usage': 'Usage and spend', 'bot-housekeeping': 'Housekeeping', 'bot-templates': 'Templates', 'bot-computers': 'Bot computers', vault: 'Vault',
     permissions: 'Permissions', 'agent-tools': 'Agent tools', 'computer-use': 'Computer use', forge: 'Forge', users: 'Users', logs: 'Logs', runs: 'Runs',
@@ -306,7 +317,7 @@ module.exports = async function settingsDesk({ js, win, waitFor, delay, navigate
         seen[id] = got;
         fields[id] = await js(FIELDS);
         expect(got.scrollWidth <= got.clientWidth + 2, `${label} ${id} the page scrolls sideways ${got.scrollWidth} > ${got.clientWidth}`);
-        const oldClipped = new Set((before.clipped || {})[id] || []);
+        const oldClipped = new Set([id, ...Object.keys(MOVED).filter(from => MOVED[from] === id)].flatMap(from => (before.clipped || {})[from] || []));
         const newClip = got.clipped.filter(k => !oldClipped.has(k));
         expect(!newClip.length, `${label} ${id} controls cut off at the side: ${newClip.join(' | ')}`);
         // The page says its name once: the module's own heading under the page title is hidden (Usage and spend).
@@ -317,12 +328,13 @@ module.exports = async function settingsDesk({ js, win, waitFor, delay, navigate
       // 3. nothing that was a setting is gone: same kind, same name, and still shown where it was shown
       const missing = [];
       for (const id of before.sections) {
-        if (!seen[id]) { missing.push(`section ${id}`); continue; }
-        for (const m of missingControls(before.controls[id], seen[id].controls)) missing.push(`${id}: ${m}`);
+        const where = MOVED[id] || id;
+        if (!seen[where]) { missing.push(`section ${id}`); continue; }
+        for (const m of missingControls(renamed(before.controls[id], id), seen[where].controls)) missing.push(`${id}: ${m}`);
       }
       assert.deepEqual(missing, [], label + ' every control that was there is still there');
       // Every page that has controls has them now: a page that came up blank has none.
-      expect(before.sections.every(id => NO_CONTROLS.has(id) || seen[id].controls.some(c => c.visible)), label + ' no page is blank: ' + before.sections.filter(id => !NO_CONTROLS.has(id) && !seen[id].controls.some(c => c.visible)));
+      expect(before.sections.every(id => NO_CONTROLS.has(id) || seen[MOVED[id] || id].controls.some(c => c.visible)), label + ' no page is blank: ' + before.sections.filter(id => !NO_CONTROLS.has(id) && !seen[MOVED[id] || id].controls.some(c => c.visible)));
 
       // 3b. fields: no field is boxed inside another box, and Settings' own fields share one height
       const boxed = Object.entries(fields).flatMap(([id, list]) => list.filter(f => f.boxedIn.length).map(f => `${id}: ${f.name} in ${f.boxedIn.join(', ')}`));
@@ -343,7 +355,7 @@ module.exports = async function settingsDesk({ js, win, waitFor, delay, navigate
         label + ' the Integrations search is one pill with one ring ' + JSON.stringify(conn));
       const catalog = await js(`(() => { const d = document.querySelector('.mcp-catalog'); if (d) d.open = true; const i = document.querySelector('.mcp-catalog-search'); if (!i) return null;
         const c = getComputedStyle(i), r = i.getBoundingClientRect(); return { radius: parseFloat(c.borderTopLeftRadius), h: r.height }; })()`);
-      expect(catalog && catalog.radius >= catalog.h / 2 - 1, label + ' the catalog search is a pill ' + JSON.stringify(catalog));
+      expect(catalog === null, label + ' the old Catalog card is gone: the app list is the directory ' + JSON.stringify(catalog));
       await js(`document.querySelector('.settings-nav-item[data-section="bot-usage"]').click()`);
       await settled('bot-usage'); await delay(300);
       const cap = await js(`(() => { const i = document.querySelector('input[aria-label="Monthly cap in USD"]'); const save = [...document.querySelectorAll('#settings-content .btn, #settings-content button')].find(b => b.textContent.trim() === 'Save cap');

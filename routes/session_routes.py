@@ -101,7 +101,10 @@ def _for_client(session: dict) -> dict:
     not the chat window, and can be large - a whole file read, say - so they
     stay on the server."""
     messages = [{k: v for k, v in m.items() if k != "tool_rounds"} for m in session.get("messages") or []]
-    return {**session, "messages": messages} if "messages" in session else session
+    result = {**session, "messages": messages} if "messages" in session else dict(session)
+    if "compactions" in result:
+        result["compactions"] = [{k: v for k, v in c.items() if k != "native"} for c in result["compactions"]]
+    return result
 
 
 @router.get("")
@@ -408,9 +411,36 @@ async def append_message(session_id: str, body: AppendMessageRequest, user: str 
     return {"ok": True}
 
 
+@router.get("/{session_id}/family")
+async def session_family(session_id: str, user: str = Depends(require_user)) -> dict:
+    """The Session Rail (services/chat_family.py): this chat's parent, itself and the chats below it, with status."""
+    _require_owned(session_id, user)
+    from services import chat_family
+    try:
+        return chat_family.family(session_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="session not found")
+
+
 @router.delete("/{session_id}")
 @idle_session
-async def delete_session(session_id: str, user: str = Depends(require_user)) -> dict:
+async def delete_session(session_id: str, children: Optional[Literal["keep", "delete"]] = None,
+                         user: str = Depends(require_user)) -> dict:
+    """A chat that started other chats asks first what happens to them (`children`: keep them as top-level chats,
+    or delete them with it); only its owner may delete it."""
+    from services import chat_family
+    below = chat_family.descendants(session_id)
+    if below:
+        if not chat_family.can_delete(session_manager.get_session(session_id) or {}, user):
+            raise HTTPException(status_code=403, detail="Only the owner of this chat can delete it and the chats it started.")
+        if children is None:
+            raise HTTPException(status_code=409, detail={"message": "This chat started other chats. Keep them, or delete them with it?",
+                                                          "children": len(chat_family.store.children_of(session_id)),
+                                                          "below": len(below)})
+        try:
+            await chat_family.remove_children(session_id, children)
+        except chat_family.Refused as problem:
+            raise HTTPException(status_code=409, detail=str(problem))
     from core import computer
     await computer.stop(f"chat:{session_id}")
     await chat_service.close_session_brain(session_id)

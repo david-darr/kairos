@@ -299,7 +299,7 @@
     const labels = { app: "In the Kairos app", telegram: "Telegram", discord: "Discord DM", whatsapp: "WhatsApp", imessage: "iMessage (BlueBubbles)", signal: "Signal", sms: "SMS text" };
     const callLabels = { phone: "Phone call", app: "Ring in the Kairos app", discord: "Discord voice channel", telegram: "Telegram voice message" };
     return { ...r, quiet_now: false,
-      message_channels: Object.entries(labels).map(([id, label]) => ({ id, label, ready: !!ready[id], detail: ready[id] || `No ${label} channel is set up (Settings > Connections > Channels and connectors).` })),
+      message_channels: Object.entries(labels).map(([id, label]) => ({ id, label, ready: !!ready[id], detail: ready[id] || `No ${label} channel is set up (Settings > Connectors > Messaging).` })),
       call_channels: Object.entries(callLabels).map(([id, label]) => ({ id, label, ready: id === "app" || id === "telegram",
         detail: id === "app" ? "Rings any open Kairos window. On a phone it is a notification, not a call screen." : id === "telegram" ? "Sends a voice message in the bot's voice. Telegram bots cannot place calls." : "Not set up." })) };
   }
@@ -343,7 +343,98 @@
     }
     return undefined;
   }
+  // Settings > Connectors (2026-12-02): a connector's tools with Allowed / Ask / Off (routes/connectors_page_routes.py).
+  // The same default as core/connector_modes.py: a name opening with a looking verb is Allowed, anything else Ask.
+  function connectorTools(id) {
+    const READ = /^(get|list|search|read|download|fetch|find|query|view|lookup|look_up|describe|count|show)(?:[_-]|$)/i;
+    const modes = (state.connectorModes ||= {})[id] ||= {};
+    const names = ["search_pages", "get_page", "create_page", "delete_page"];
+    return { tools: names.map((name) => { const kind = READ.test(name) ? "read" : "write"; const fallback = kind === "read" ? "allow" : "ask";
+      return { name, description: `${name.replace(/_/g, " ")}.`, kind, default: fallback, mode: modes[name] || fallback, held: false }; }) };
+  }
+
+  // Settings > Models and connections: the profile's Claude and ChatGPT sign-ins (core/cli_sign_ins.py). Nothing
+  // signs in for real; `state.modelAccounts` starts with a second Claude sign-in, Work, and its connection.
+  function signIns() {
+    if (!state.signIns) {
+      state.signIns = [
+        { id: "first", kind: "claude", name: "Personal", first: true, endpoint_ids: ["m1"], signed_in: true, email: "alex@example.com", plan: "Max", organization: null },
+        { id: "first", kind: "codex", name: "First sign-in", first: true, endpoint_ids: ["m2"], signed_in: true, email: "alex@example.com", plan: "Plus", organization: null },
+      ];
+      state.signInDefaults = { claude: "first", codex: "first" };
+      if (state.modelAccounts) addSignIn("claude", "Work", { signed_in: true, email: "alex@work.example", plan: "Team", organization: "Example Co" });
+    }
+    const rows = state.signIns.map((row) => ({ ...row, default: state.signInDefaults[row.kind] === row.id }));
+    return ["claude", "codex"].flatMap((kind) => rows.filter((r) => r.kind === kind).sort((a, b) => b.default - a.default));
+  }
+  function addSignIn(kind, name, extra = {}) {
+    const id = (state.signInNext = (state.signInNext || 0) + 1).toString(16).padStart(10, "a");
+    const endpoint = { id: "m-" + id, name: `${kind === "claude" ? "Claude Code" : "ChatGPT with Codex"} (${name})`, model: "", kind: kind + "_cli",
+      mark: kind === "claude" ? "claude" : "openai", cli_sign_in: id };
+    state.setupConnections = (state.setupConnections || []).concat(endpoint);
+    const row = { id, kind, name, first: false, endpoint_ids: [endpoint.id], signed_in: false, email: null, plan: null, organization: null, ...extra };
+    state.signIns.push(row);
+    return row;
+  }
+  function signInNames() {
+    const names = {};
+    for (const row of signIns()) if (signIns().filter((r) => r.kind === row.kind).length > 1) for (const id of row.endpoint_ids) names[id] = row.name;
+    return names;
+  }
+  function signInMutate(route, method, body) {
+    signIns();
+    if (route === "/api/model-sign-ins" && method === "POST") {
+      const name = String(body.name || "").trim();
+      if (!name || state.signIns.some((r) => r.kind === body.kind && r.name.toLowerCase() === name.toLowerCase())) return { _status: 400, detail: "Another sign-in already has that name." };
+      return addSignIn(body.kind, name);
+    }
+    const match = route.match(/^\/api\/model-sign-ins\/(claude|codex)\/([^/]+)(?:\/([a-z-]+))?$/);
+    const row = match && state.signIns.find((r) => r.kind === match[1] && r.id === match[2]);
+    if (!row) return undefined;
+    const action = match[3];
+    if (!action && method === "PATCH") {
+      if (body.name) {
+        row.name = body.name;  // its connection takes the new name, as core/cli_sign_ins.py rename does
+        for (const c of state.setupConnections || []) if (row.endpoint_ids.includes(c.id)) c.name = `${row.kind === "claude" ? "Claude Code" : "ChatGPT with Codex"} (${row.name})`;
+      }
+      if (body.default) state.signInDefaults[row.kind] = row.id;
+      return signIns().find((r) => r.kind === row.kind && r.id === row.id);
+    }
+    if (action === "sign-in") { row.pending = true; return { ok: true, message: "Finish signing in in the window that opened." }; }
+    if (action === "sign-out") { Object.assign(row, { signed_in: false, email: null, plan: null, organization: null }); return { ok: true, signed_in: false }; }
+    if (action === "remove" && !row.first) {
+      state.signIns = state.signIns.filter((r) => r !== row);
+      state.setupConnections = (state.setupConnections || []).filter((c) => !row.endpoint_ids.includes(c.id));
+      if (state.signInDefaults[row.kind] === row.id) state.signInDefaults[row.kind] = "first";
+      return { ok: true, removed_connections: row.endpoint_ids, folder_left: false };
+    }
+    return undefined;
+  }
+  function signInRead(route) {
+    if (route === "/api/model-sign-ins") return { sign_ins: signIns() };
+    const match = route.match(/^\/api\/model-sign-ins\/(claude|codex)\/([^/]+)\/(usage|wait)$/);
+    const row = match && (signIns(), state.signIns.find((r) => r.kind === match[1] && r.id === match[2]));
+    if (!row) return undefined;
+    if (match[3] === "wait") {
+      if (row.pending) Object.assign(row, { pending: false, signed_in: true, email: `alex+${row.name.toLowerCase().replace(/\W+/g, "")}@example.com`, plan: row.kind === "claude" ? "Pro" : "Plus" });
+      return { signed_in: row.signed_in };
+    }
+    const used = row.first ? [34, 61] : [12, 18];
+    return { provider: row.kind, status: "ok", note: "", stale: false, updated_at: Date.now() / 1000,
+      windows: [{ name: "5-hour", used_percent: used[0], resets_at: null }, { name: "Weekly", used_percent: used[1], resets_at: null }] };
+  }
   function mutate(route, method, body = {}, query = {}) {
+    if (route.startsWith("/api/model-sign-ins")) { const answer = signInMutate(route, method, body); if (answer !== undefined) return answer; }
+    const connectorRoute = route.match(/^\/api\/mcp-connectors\/([^/]+)\/(tools|refresh)$/);
+    if (connectorRoute) {
+      if (method === "PUT") for (const [name, mode] of Object.entries(body.modes || {})) ((state.connectorModes ||= {})[connectorRoute[1]] ||= {})[name] = mode;
+      return connectorTools(connectorRoute[1]);
+    }
+    if (route === "/api/mcp-connectors/claude/check") return { available: true, error: "", connectors: [
+      { name: "claude.ai Gmail", host: "gmail.mcp.claude.com", local: false, kind: "claude.ai", state: "connected", status: "Connected" },
+      { name: "claude.ai Slack", host: "mcp.slack.com", local: false, kind: "claude.ai", state: "needs_auth", status: "Needs authentication" }] };
+    if (route === "/api/mcp-connectors/custom") return { connector: { id: "i-custom", kind: "mcp_server", name: body.name, mcp_type: "http", url: body.url, auth: body.auth === "oauth" ? "oauth" : "none",
+      signed_in: false, status: null, held_tools: [] }, sign_in_url: body.auth === "oauth" ? "https://auth.example.test/authorize" : null };
     if (route.startsWith("/api/safety/")) { const answer = safetyMutate(route, method, body); if (answer !== undefined) return answer; }
     if (route.startsWith("/api/reach-me")) { const answer = reachMeMutate(route, method, body); if (answer !== undefined) return answer; }
     if (route.startsWith("/api/vault/") || route.startsWith("/api/file-checkpoints/vault-")) { const answer = vaultMutate(route, method, body); if (answer !== undefined) return answer; }
@@ -1141,7 +1232,7 @@
     }
     const setup = state.modelSetup ||= { claude: { available: true, source: 'bundled', signed_in: true },
       codex: { installed: false, version: null, path: null, signed_in: false }, node: { npm: true } };
-    const allModels = () => [...list(models), ...(state.setupConnections || [])];
+    const allModels = () => (signIns(), [...list(models), ...(state.setupConnections || [])]);  // sign-ins first: one may add its connection
     if (route === '/api/model-setup/status') return { ...setup,
       connections: Object.fromEntries(['claude_cli', 'codex_cli', 'api', 'local'].map(kind => [kind, allModels().filter(m => m.kind === kind)])) };
     if (route === '/api/model-setup/codex/install/setup-install') {
@@ -1385,11 +1476,11 @@
     }
     // Must precede the generic /api/sessions/ match below, which would
     // otherwise swallow this and return a whole session object.
-    if (route.endsWith("/context")) return { available: true, used_tokens: 48200, capacity_tokens: 258400, percent: 18.7, estimated_capacity: false, capacity_source: "cli_cache", model: "synthetic-model" };
+    if (route.endsWith("/context")) return { available: true, used_tokens: 48200, capacity_tokens: 258400, percent: 18.7, updated_at: now, estimated_capacity: false, capacity_source: "cli_cache", model: "synthetic-model" };
     // The usage meter (unit 1): one chat's sums from its runs; null where the provider reported nothing.
     if (route.startsWith("/api/sessions/") && route.endsWith("/usage")) return { session_id: route.split("/")[3], source: "runs", turns: 6, runs: 7, reported_runs: 7,
-      input_tokens: 182400, output_tokens: 9120, cache_read_tokens: 151300, cache_write_tokens: 12800, total_tokens: 204320, cache_hit_percent: 83, tool_calls: 14,
-      compactions: 1, helper_runs: 1, failed: 0, stopped: 0, last_reply: { run_id: "r-computer", model: "synthetic-model", ttft_seconds: 1.42, tokens_per_second: 61.3, output_tokens: 1210 },
+      input_tokens: 182400, fresh_input_tokens: 18300, output_tokens: 9120, cache_read_tokens: 151300, cache_write_tokens: 12800, total_tokens: 204320, cache_hit_percent: 83, tool_calls: 14,
+      compactions: 1, helper_runs: 1, failed: 0, stopped: 0, last_reply: { run_id: "r-computer", model: "synthetic-model", ttft_seconds: 1.42, tokens_per_second: 61.3, fresh_input_tokens: 820, cache_write_tokens: 310, cache_read_tokens: 47070, output_tokens: 1210 },
       context: { used_tokens: 48200, capacity_tokens: 258400, percent: 18.7 } };
     if (route === '/api/sessions/s2') return { ...sessions[1], model_endpoint_id: 'm1', messages: [
       { role: 'user', content: 'Plan the week ahead.', ts: now - 100 },
@@ -1545,7 +1636,8 @@
         deliver_to_channel: task?.deliver_to_channel || null, uses_model: true, default_daily_time: "07:00" };
     });
     if (route === "/api/models") return allModels();
-    if (route === "/api/models/choices") return allModels().map((m) => ({ ...m, supports_images: m.kind !== "local" }));
+    if (route === "/api/models/choices") { const names = signInNames(); return allModels().map((m) => ({ ...m, supports_images: m.kind !== "local", sign_in: names[m.id] || null })); }
+    if (route.startsWith("/api/model-sign-ins")) { const answer = signInRead(route); if (answer !== undefined) return answer; }
     if (route === "/api/speech/status") return { engine_available: true, active_model: null, models: [
       { name: "tiny.en", label: "Tiny", size_mb: 75, description: "Fastest, roughest.", downloaded: false },
       { name: "base.en", label: "Base", size_mb: 142, description: "A good balance for dictation.", downloaded: true },
@@ -1656,7 +1748,7 @@
             { at: now - 400, event: "tool.before", outcome: "ok", detail: "" }] },
         { id: "h2", name: "Post agent reports", enabled: false, event: "agent.inbox", action: "webhook", tool_pattern: "", agent_id: null,
           source: "any", config: { url: "https://hooks.example.test/jarvis", secret: true }, created_at: now - 8000, last_run_at: null, log: [] }] };
-    // Settings > Connections > Channels and connectors (settingsChannels.js): one two-way connector with a
+    // Settings > Connectors > Messaging (settingsChannels.js): one two-way connector with a
     // problem, one send-only.
     if (route === "/api/settings/discord-bots") return [];
     if (route === "/api/connectors/kinds") return [
@@ -1701,6 +1793,8 @@
       { id: "i-local", kind: "mcp_server", name: "Local files", mcp_type: "stdio", command: "npx", args: [], has_api_key: false, auth: "none", signed_in: false,
         status: { state: "down", tools: null, checked_at: now - 60, error: "FileNotFoundError: npx" }, pinned: false, held_tools: [] }]);
     if (route === "/api/integrations/contacts") return [];
+    const connectorTool = route.match(/^\/api\/mcp-connectors\/([^/]+)\/tools$/);
+    if (connectorTool) return connectorTools(connectorTool[1]);
     if (route === "/api/bot-attention/needs-you") return { rows: [] };  // the Bots sidebar's Inbox count
     if (route === "/api/bot-pulse") return {};  // the sidebar's one poll: no versions, so the rail reads each list whole
     if (route === "/api/sandbox/changes") return [

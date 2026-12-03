@@ -13,6 +13,7 @@ import { showConversationMenu, conversationGroups } from './redesignConversation
 import { canSplit, openSideChat, sideChatSessionId, SESSION_MIME } from './sideChat.js';
 import { isForgeChat, forgeTag } from './sidebarNav.js';
 import { motionMs } from './motionTokens.js';
+import { familyBlocks, foldButton, placeRow, onFoldChange } from './chatFamilyTree.js';
 
 const KEEP_KEY = 'kairos:history-keep-open';
 let current = null;
@@ -127,12 +128,23 @@ export async function openChatHistory({ switchTab, opener = document.activeEleme
     ];
   }
 
+  // A chat a chat started sits under it, foldable (chatFamilyTree.js); its family goes in its top chat's group.
+  function familyRow(entry, live) {
+    const item = placeRow(row(entry.session, live.get(entry.session.id)), entry);
+    if (entry.childCount) item.prepend(foldButton(entry));
+    return item;
+  }
   function chatList(list) {
     const live = running();
     const host = el('div', { class: 'rd-history-list', role: 'list' });
-    for (const group of conversationGroups(list, chatStream.listInFlight())) {
+    const blocks = familyBlocks(list);
+    const tops = [...blocks.values()].map(block => block.top.session);
+    for (const group of conversationGroups(tops, chatStream.listInFlight())) {
       host.append(el('div', { class: 'rd-history-group', text: group.label === 'Working now' ? 'Working' : group.label }));
-      for (const session of group.rows) host.append(row(session, live.get(session.id)));
+      for (const session of group.rows) {
+        const block = blocks.get(session.id);
+        host.append(familyRow(block.top, live), ...block.below.map(entry => familyRow(entry, live)));
+      }
     }
     if (!host.childElementCount) host.append(el('p', { class: 'rd-history-empty', text: query || filter !== 'all' ? 'No chats match.' : 'No chats yet.' }));
     return host;
@@ -218,6 +230,7 @@ export async function openChatHistory({ switchTab, opener = document.activeEleme
   };
   const onKey = event => { if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('.rd-conversation-menu')) { event.preventDefault(); close(true); } };
   const onSession = () => reload();
+  const offFold = onFoldChange(() => paint());
   setTimeout(() => document.addEventListener('pointerdown', outside, true), 0);
   document.addEventListener('keydown', onKey);
   document.addEventListener('kairos:chat-session', onSession);
@@ -234,7 +247,7 @@ export async function openChatHistory({ switchTab, opener = document.activeEleme
 
   function close(restore) {
     if (disposed) return;
-    disposed = true; current = null; unsubscribe();
+    disposed = true; current = null; unsubscribe(); offFold();
     // The panel leaves on the same slide and fade, then is removed; the id goes now so a reopen never meets it.
     panel.removeAttribute('id'); panel.inert = true; panel.classList.remove('is-on');
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) panel.remove(); else setTimeout(() => panel.remove(), motionMs('--rd-dur-fade', 200) + 40);

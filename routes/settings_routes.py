@@ -7,7 +7,7 @@ import os
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from core import accounts, discord_bots_store, permissions, tool_registry, settings as settings_store
 from core.channels import discord_channel
@@ -71,6 +71,7 @@ async def get_settings(user: str = Depends(require_user)) -> dict:
         "vault_dir": resolve_vault_dir(),
         "disabled_tools": raw["disabled_tools"],
         "auto_compact": raw["auto_compact"],
+        "auto_compact_tokens": raw["auto_compact_tokens"],
         "computer_use": raw["computer_use"],
         "computer_steps_days": raw.get("computer_steps_days", 7),
         "helper_endpoint_id": raw["helper_endpoint_id"],
@@ -107,7 +108,8 @@ async def set_ring_preference(body: SetRingPreferenceRequest, user: str = Depend
 
 
 class SetAutoCompactRequest(BaseModel):
-    enabled: bool
+    enabled: bool | None = None
+    tokens: int | None = Field(default=None, strict=True, ge=100_000, le=1_000_000)
 
 
 class SetComputerUseRequest(BaseModel):
@@ -142,10 +144,16 @@ async def set_computer_steps(body: SetComputerStepsRequest, user: str = Depends(
 
 @router.post("/auto-compact")
 async def set_auto_compact(body: SetAutoCompactRequest, user: str = Depends(require_user)) -> dict:
-    """Settings > Models and voice > Models and connections: compact local and API chats near a full
-    window (services/chat_service.py _compact_if_nearly_full)."""
-    settings_store.update_settings(auto_compact=body.enabled)
-    return {"ok": True, "auto_compact": body.enabled}
+    """Settings > Models and voice > Models and connections: compact every chat in the background (Claude Code and
+    Codex by their own compaction while idle, API and local by Kairos's summary; services/chat_service.py), and the
+    optional token limit (core/compaction_limits.py)."""
+    changes = {}
+    if body.enabled is not None:
+        changes["auto_compact"] = body.enabled
+    if "tokens" in body.model_fields_set:
+        changes["auto_compact_tokens"] = body.tokens
+    saved = settings_store.update_settings(**changes)
+    return {"ok": True, "auto_compact": saved["auto_compact"], "auto_compact_tokens": saved["auto_compact_tokens"]}
 
 
 class SetHelpersRequest(BaseModel):

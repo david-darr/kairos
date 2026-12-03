@@ -501,8 +501,12 @@ class SetupImport(unittest.TestCase):
         self.assertFalse(found["skills_available"] and not found["skills_note"] == "")
 
     def test_applying_imports_servers_off_with_no_secrets(self):
+        # A local command comes in only with its whole command line confirmed, as the preview showed it (Connectors page).
+        line = {(r["tool"], r["name"]): r for r in bot_setup_import.scan(self.home.name, include_skills=False)["mcp"]}[("Claude Code", "local-tool")]["command_line"]
+        self.assertEqual(line, "npx -y pkg --api-key=")
         result = bot_setup_import.apply({"mcp": [{"tool": "Claude Code", "name": "linear-remote"}, {"tool": "Claude Code", "name": "local-tool"},
-                                                 {"tool": "Cursor", "name": "insecure"}, {"tool": "Codex", "name": "gone"}]}, home=self.home.name)
+                                                 {"tool": "Cursor", "name": "insecure"}, {"tool": "Codex", "name": "gone"}],
+                                         "confirm": [{"tool": "Claude Code", "name": "local-tool", "command_line": line}]}, home=self.home.name)
         by_name = {r["name"]: r for r in result["mcp"]}
         self.assertEqual((by_name["linear-remote"]["status"], by_name["local-tool"]["status"]), ("imported", "imported"))
         self.assertEqual(by_name["insecure"]["status"], "refused")

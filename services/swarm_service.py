@@ -154,7 +154,8 @@ class SwarmService:
         return {"id": endpoint_id, "name": record.get("name") or endpoint_id,
                 "kind": record.get("kind") or "api", "base_url": base_url, "model": model,
                 "api_key": api_key, "num_ctx": num_ctx,
-                "shared": bool(record.get("shared")), "owner_account": record.get("owner_account")}
+                "shared": bool(record.get("shared")), "owner_account": record.get("owner_account"),
+                "cli_sign_in": record.get("cli_sign_in")}
 
     @staticmethod
     def _connection(endpoint_id):

@@ -84,6 +84,17 @@ labelled run of its own), its error class and retries, tool-call quality, cost p
 compaction's record (RUN_V10_COLUMNS). Spec: the vault note "Session Usage and Model Tracking - Hermes Study
 (Build Spec)".
 
+Nested chats (schema v11, 2026-12-02)
+-------------------------------------
+`sessions` mirrors each chat's `parent_id` (the chat that started it) and `root_id` (the top of its family) out
+of its document (services/chat_family.py). Older chats keep null: none of them has a parent.
+
+Token usage (schema v12, 2026-12-02)
+------------------------------------
+`runs` keeps `usage_status` (backfilled or unverified), `fresh_input_tokens` and `legacy_usage` (the numbers as
+first recorded, kept when the check replaced or withheld them); `verified_usage_history` holds
+Codex usage confirmed from its own traces (core/usage_upgrade.py, once, by a meta marker).
+
 Upgrades
 --------
 Before an older database is upgraded, it is copied whole with SQLite's backup
@@ -132,7 +143,7 @@ LEGACY_INDEX_FILE = os.path.join(DATA_DIR, "sessions_index.json")
 LEGACY_CHANNEL_FILE = os.path.join(DATA_DIR, "channel_sessions.json")
 LEGACY_BACKUP_DIR = os.path.join(DATA_DIR, "sessions.pre-sqlite-backup")
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 12
 # Columns schema v8 added to `runs`, for upgrading an older database.
 RUN_V8_COLUMNS = (("input_tokens", "INTEGER"), ("output_tokens", "INTEGER"), ("cache_write_tokens", "INTEGER"),
                   ("first_output_at", "REAL"), ("last_output_at", "REAL"))
@@ -155,7 +166,21 @@ _LOCK = threading.RLock()
 _SESSION_COLUMNS = (
     "title", "starred", "created_at", "updated_at",
     "message_count", "model_endpoint_id", "project_id", "open_mic", "agent_id",
+    "parent_id", "root_id",
 )
+
+# A nested chat's place in its family is set when the chat is made and changed only by set_family(), at row level:
+# a later save of a whole document someone read earlier can never put an old link back (review N2, 2026-12-02).
+# Reads take these two from the columns.
+FAMILY_COLUMNS = ("parent_id", "root_id")
+
+
+def _family_from_row(doc: dict, row) -> dict:
+    for name in FAMILY_COLUMNS:
+        if row[name] is not None or name in doc:
+            doc[name] = row[name]
+    return doc
+
 
 _SCHEMA = """
 -- Bots acceptance and queue share the transcript's transaction (schema v9).
@@ -197,7 +222,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     model_endpoint_id TEXT,
     project_id        TEXT,
     open_mic          INTEGER NOT NULL DEFAULT 0,
-    agent_id          TEXT
+    agent_id          TEXT,
+    parent_id         TEXT,
+    root_id           TEXT
 );
 
 -- list_sessions() orders starred-first then newest-updated; this is that
@@ -276,11 +303,22 @@ CREATE TABLE IF NOT EXISTS runs (
     cost_status        TEXT,
     cost_source        TEXT,
     priced_as_of       TEXT,
-    compaction         TEXT
+    compaction         TEXT,
+    usage_status       TEXT,
+    fresh_input_tokens INTEGER,
+    legacy_usage       TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_runs_session ON runs (session_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_runs_started ON runs (started_at);
+
+CREATE TABLE IF NOT EXISTS verified_usage_history (
+    endpoint_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    fresh_tokens INTEGER NOT NULL,
+    cache_read_tokens INTEGER NOT NULL,
+    PRIMARY KEY (endpoint_id, day)
+);
 
 -- The channel outbox (schema v5, core/outbox.py). `key` says what a message
 -- is (which run, which channel), so the same message queued twice is one row.
@@ -373,10 +411,79 @@ def _connect() -> sqlite3.Connection:
     # recursing into a second one.
     _conns[path] = _conn = conn
     _upgrade_schema(conn)
+    _ensure_family_columns(conn)
+    _ensure_usage_columns(conn)
     if _legacy_owner(path):
         _migrate_if_needed(conn)
     _migrate_compaction_data(conn)
     return conn
+
+
+USAGE_UPGRADE_MARKER = "usage_upgrade_v12"
+
+
+USAGE_COLUMNS = (("usage_status", "TEXT"), ("fresh_input_tokens", "INTEGER"), ("legacy_usage", "TEXT"))
+
+
+def _ensure_usage_columns(conn: sqlite3.Connection) -> None:
+    """Token usage's columns (schema v12) by what the runs table has, and the marker for its one-time check of older
+    CLI runs, not the version number: a database another branch stamped 12 or later still gets both. The marker is
+    set here, in the same step, to "1" when there is nothing to check (a new install, a new account) and "pending"
+    otherwise. The check itself (core/usage_upgrade.py, reading trace files) runs after startup from the
+    background migration, never inside _connect() and never holding the store lock while it reads files."""
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(runs)").fetchall()}
+    marker = conn.execute("SELECT value FROM meta WHERE key = ?", (USAGE_UPGRADE_MARKER,)).fetchone()
+    missing = [(name, kind) for name, kind in USAGE_COLUMNS if name not in columns]
+    if marker and not missing:
+        return
+    with _atomic(conn):
+        for name, kind in missing:
+            conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {kind}")
+        if not marker:
+            pending = conn.execute("SELECT 1 FROM runs LIMIT 1").fetchone() is not None
+            conn.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (USAGE_UPGRADE_MARKER, "pending" if pending else "1"))
+
+
+def usage_upgrade_pending() -> bool:
+    with _LOCK:
+        row = _connect().execute("SELECT value FROM meta WHERE key = ?", (USAGE_UPGRADE_MARKER,)).fetchone()
+        return bool(row) and row["value"] == "pending"
+
+
+def usage_upgrade_snapshot() -> dict:
+    from core import usage_upgrade
+    with _LOCK:
+        return usage_upgrade.snapshot(_connect())
+
+
+def apply_usage_upgrade(plan: dict) -> bool:
+    """Writes a plan made outside the lock, once: only if the check is still pending, and only to rows and readings
+    that have not changed since the snapshot. Sets the marker in the same transaction."""
+    from core import usage_upgrade
+    with _LOCK:
+        conn = _connect()
+        row = conn.execute("SELECT value FROM meta WHERE key = ?", (USAGE_UPGRADE_MARKER,)).fetchone()
+        if not row or row["value"] != "pending":
+            return False
+        with _atomic(conn):
+            usage_upgrade.apply(conn, plan)
+            conn.execute("UPDATE meta SET value = '1' WHERE key = ?", (USAGE_UPGRADE_MARKER,))
+        return True
+
+
+def _ensure_family_columns(conn: sqlite3.Connection) -> None:
+    """Nested chats' columns (schema v11), by what the table has, not by the version number: a database another
+    branch already stamped 11 or later (its own v11 block, review M1, 2026-12-02) still gets them. Older chats keep
+    null. The index is made only once the column is there."""
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+    missing = [name for name in ("parent_id", "root_id") if name not in columns]
+    if missing:
+        with _atomic(conn):
+            for name in missing:
+                conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} TEXT")
+        logger.info("session store: added %s to sessions (nested chats)", ", ".join(missing))
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions (parent_id)")
+    conn.commit()
 
 
 def _stored_version(conn: sqlite3.Connection) -> Optional[int]:
@@ -468,6 +575,9 @@ def _upgrade_schema(conn: sqlite3.Connection) -> None:
             for name, kind in RUN_V10_COLUMNS:
                 if name not in columns:
                     conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {kind}")
+
+    # v12 (token usage, on top of nested chats' v11) runs from _ensure_usage_columns(), by what the table and
+    # meta hold rather than the version number.
 
     with _atomic(conn):
         conn.execute(
@@ -675,6 +785,22 @@ def _run_tool_index_migration(stop: threading.Event) -> None:
         except Exception:
             # Not fatal: the marker stays unset, so the next start tries again.
             logger.exception("session store: background tool-text re-index failed")
+        try:
+            from core import usage_upgrade
+            if account_id is None:
+                usage_upgrade.run_pending(stop)
+            else:
+                with accounts.as_account(account_id):
+                    usage_upgrade.run_pending(stop)
+        except Exception:
+            # Not fatal: the marker stays "pending", so the next start tries again.
+            logger.exception("session store: background check of older CLI usage failed")
+        from core import context_results  # expired and orphaned saved tool results (never raises)
+        if account_id is None:
+            context_results.sweep()
+        else:
+            with accounts.as_account(account_id):
+                context_results.sweep()
 
 
 def start_background_migration() -> Optional[threading.Thread]:
@@ -760,6 +886,8 @@ def _projection(doc: dict) -> tuple:
         # A chat with an agent (services/agent_service.py) lives in the
         # Agents tab; the column lets the Chats list leave it out cheaply.
         doc.get("agent_id"),
+        doc.get("parent_id"),
+        doc.get("root_id"),
     )
 
 
@@ -879,7 +1007,7 @@ def save_session(doc: dict, rebuild_messages_from: Optional[int] = ALL_MESSAGES)
                     VALUES (?, ?, {', '.join('?' * len(_SESSION_COLUMNS))})
                     ON CONFLICT(id) DO UPDATE SET
                         doc = excluded.doc,
-                        {', '.join(f'{c} = excluded.{c}' for c in _SESSION_COLUMNS)}""",
+                        {', '.join(f'{c} = excluded.{c}' for c in _SESSION_COLUMNS if c not in FAMILY_COLUMNS)}""",
                 (session_id, payload, *_projection(doc)),
             )
             _write_messages(conn, session_id, doc.get("messages") or [], rebuild_messages_from)
@@ -893,10 +1021,10 @@ def get_session(session_id: str) -> Optional[dict]:
     a caller genuinely wants the conversation."""
     with _LOCK:
         conn = _connect()
-        row = conn.execute("SELECT doc FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        row = conn.execute("SELECT doc, parent_id, root_id FROM sessions WHERE id = ?", (session_id,)).fetchone()
         if row is None:
             return None
-        doc = json.loads(row["doc"])
+        doc = _family_from_row(json.loads(row["doc"]), row)
         rows = conn.execute(
             "SELECT doc FROM messages WHERE session_id = ? ORDER BY idx", (session_id,)
         ).fetchall()
@@ -912,11 +1040,11 @@ def get_session_header(session_id: str) -> Optional[tuple[dict, int]]:
     with _LOCK:
         conn = _connect()
         row = conn.execute(
-            "SELECT doc, message_count FROM sessions WHERE id = ?", (session_id,)
+            "SELECT doc, message_count, parent_id, root_id FROM sessions WHERE id = ?", (session_id,)
         ).fetchone()
     if row is None:
         return None
-    return json.loads(row["doc"]), row["message_count"]
+    return _family_from_row(json.loads(row["doc"]), row), row["message_count"]
 
 
 def append_message(session_id: str, index: int, message: dict, doc: dict) -> None:
@@ -1028,7 +1156,7 @@ def list_sessions(agent_id: Optional[str] = None, include_agents: bool = False,
         conn = _connect()
         rows = conn.execute(
             f"""SELECT id, title, starred, created_at, updated_at, message_count,
-                       model_endpoint_id, project_id, open_mic, agent_id,
+                       model_endpoint_id, project_id, open_mic, agent_id, parent_id, root_id,
                        json_extract(doc, '$.forge') AS forge,
                        json_extract(doc, '$.launch_dir') AS launch_dir,
                        json_extract(doc, '$.thread') AS thread
@@ -1047,6 +1175,9 @@ def list_sessions(agent_id: Optional[str] = None, include_agents: bool = False,
             "project_id": r["project_id"],
             "open_mic": bool(r["open_mic"]),
             "agent_id": r["agent_id"],
+            # A nested chat's parent and family root (services/chat_family.py); null on a top-level chat.
+            "parent_id": r["parent_id"],
+            "root_id": r["root_id"],
             "is_forge": bool(r["forge"]),
             "launch_dir": r["launch_dir"],
             # A bot's conversation-list record (services/bot_threads.py); null on a chat that has none.
@@ -1054,6 +1185,39 @@ def list_sessions(agent_id: Optional[str] = None, include_agents: bool = False,
         }
         for r in rows
     ]
+
+
+def family_rows(root_id: str) -> list[dict]:
+    """Every chat of one family (the root and all it started), without message bodies: id, title, parent, root,
+    owner, when it changed and how many messages it has. Oldest first, so a parent precedes its children."""
+    with _LOCK:
+        rows = _connect().execute(
+            """SELECT id, title, parent_id, root_id, created_at, updated_at, message_count,
+                      json_extract(doc, '$.owner_user') AS owner_user
+                 FROM sessions WHERE id = ? OR root_id = ? ORDER BY created_at, id""", (root_id, root_id)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def children_of(session_id: str) -> list[str]:
+    """The chats this chat started directly, oldest first."""
+    with _LOCK:
+        rows = _connect().execute("SELECT id FROM sessions WHERE parent_id = ? ORDER BY created_at, id",
+                                  (session_id,)).fetchall()
+    return [r["id"] for r in rows]
+
+
+def set_family(session_id: str, parent_id: Optional[str], root_id: Optional[str]) -> None:
+    """Move a chat within (or out of) a family: its document and both mirrored columns in one statement."""
+    with _LOCK:
+        conn = _connect()
+        with _atomic(conn):
+            row = conn.execute("SELECT doc FROM sessions WHERE id = ?", (session_id,)).fetchone()
+            if row is None:
+                return
+            doc = json.loads(row["doc"])
+            doc["parent_id"], doc["root_id"] = parent_id, root_id
+            conn.execute("UPDATE sessions SET doc = ?, parent_id = ?, root_id = ? WHERE id = ?",
+                         (json.dumps(doc, ensure_ascii=False), parent_id, root_id, session_id))
 
 
 def session_count() -> int:
@@ -1100,7 +1264,7 @@ def delete_all_sessions() -> None:
 _RUN_COLUMNS = ("id", "parent_id", "surface", "session_id", "agent_id", "task_id", "endpoint_id", "model",
                 "started_at", "ended_at", "outcome", "stop_confirmed", "tool_calls", "total_tokens",
                 "cache_read_tokens", "usage_complete", "detail", "input_tokens", "output_tokens",
-                "cache_write_tokens", "first_output_at", "last_output_at", *(name for name, _ in RUN_V10_COLUMNS))
+                "cache_write_tokens", "first_output_at", "last_output_at", "usage_status", "fresh_input_tokens", *(name for name, _ in RUN_V10_COLUMNS))
 
 
 def record_run(run: dict, timeline: Optional[list] = None) -> None:
@@ -1124,6 +1288,31 @@ def record_run(run: dict, timeline: Optional[list] = None) -> None:
                 marks = ", ".join("?" for _ in old)
                 conn.execute(f"DELETE FROM run_events WHERE run_id IN ({marks})", old)
                 conn.execute(f"DELETE FROM runs WHERE id IN ({marks})", old)
+
+
+def session_docs() -> list[dict]:
+    """Every chat document of this account, read under the lock and parsed after it."""
+    with _LOCK:
+        raw = [row[0] for row in _connect().execute("SELECT doc FROM sessions")]
+    docs = []
+    for text in raw:
+        try:
+            docs.append(json.loads(text))
+        except ValueError:
+            continue
+    return docs
+
+
+def backfilled_usage() -> list[dict]:
+    with _LOCK:
+        return [dict(row) for row in _connect().execute("SELECT * FROM verified_usage_history")]
+
+
+def unverified_endpoints() -> set[str]:
+    """Connections whose older runs the v12 check could not verify: Codex ones, including deleted connections."""
+    with _LOCK:
+        return {row[0] for row in _connect().execute(
+            "SELECT DISTINCT endpoint_id FROM runs WHERE usage_status = 'unverified' AND endpoint_id IS NOT NULL")}
 
 
 def run_events(run_id: str) -> list[dict]:

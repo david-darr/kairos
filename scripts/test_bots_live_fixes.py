@@ -80,15 +80,13 @@ class ContextTests(unittest.TestCase):
     def codex(self, used, summed):
         return {"total_tokens": used + 900, "input_tokens": used, "cached_input_tokens": 0, "output_tokens": 900, "input_summed": summed}
 
-    def test_a_summed_reading_past_the_window_gets_no_percent(self):
-        state = build_context_state(self.codex(707_646, True), self.WINDOW, "gpt")
-        self.assertIsNone(state["percent"])
-        self.assertEqual(state["measurement"], "summed")
-        self.assertEqual(state["used_tokens"], 707_646)
+    def test_summed_readings_are_unavailable_at_any_size(self):
+        self.assertIsNone(build_context_state(self.codex(707_646, True), self.WINDOW, "gpt"))
+        self.assertIsNone(build_context_state(self.codex(129_200, True), self.WINDOW, "gpt"))
 
-    def test_other_readings_keep_their_percent(self):
-        self.assertEqual(build_context_state(self.codex(129_200, True), self.WINDOW, "gpt")["percent"], 50.0)
-        self.assertEqual(build_context_state(self.codex(707_646, False), self.WINDOW, "gpt")["percent"], 100.0)
+    def test_request_readings_keep_their_percent(self):
+        self.assertEqual(build_context_state(self.codex(129_200, False), self.WINDOW, "gpt")["percent"], 50.0)
+        self.assertEqual(build_context_state(self.codex(707_646, False), self.WINDOW, "gpt")["percent"], 273.9)
 
 
 class AttentionTests(unittest.TestCase):

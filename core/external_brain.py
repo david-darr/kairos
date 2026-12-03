@@ -143,6 +143,9 @@ class ExternalBrain:
         rejected by another; the reply text alone still carries over."""
         seeded = []
         for m in history:
+            if m.get("native_compaction"):
+                seeded.append(m["native_compaction"])
+                continue
             rounds = m.get("tool_rounds") or {}
             if endpoint_id and rounds.get("endpoint_id") == endpoint_id:
                 seeded.extend(rounds.get("messages") or [])
@@ -262,7 +265,7 @@ class ExternalBrain:
                 await self._rea_client.start()
                 tools = await self._rea_client.list_tools()
                 integrations.record_check(name="REA", tools=tools)
-                held = integrations.held_tools(self.integration_ids).get("REA", set())
+                held = integrations.hidden_tools(self.integration_ids).get("REA", set())
                 for tool in tools:
                     if tool["name"] in held:
                         continue
@@ -291,6 +294,7 @@ class ExternalBrain:
                                  else "selected reference")
             self.pending_reference_taint = False
         self._messages.append({"role": "user", "content": user_text})
+        self.last_usage = None
         self.last_tool_rounds = []
         reply = await openai_compatible.run_turn(
             self.base_url, self.model, self.api_key, self._messages,

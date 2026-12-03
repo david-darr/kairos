@@ -7,7 +7,8 @@ Domain logic behind the routes. Routes stay thin and call these; these call
 
 - **Chat:** `chat_service.py` (one live brain per session), `chat_live.py`
   (server-owned turns, broadcast to every open client), `chat_background.py`,
-  `chat_summary.py`, `background_tasks.py`. The header's permission mode and model: `chat_controls.py`
+  `chat_summary.py`, `background_tasks.py`. Nested chats (a chat's child chats, their reports, the
+  Session Rail's family, deleting a parent): `chat_family.py`. The header's permission mode and model: `chat_controls.py`
   (one path for the header and for words); `chat_text_controls.py` applies a typed header command or approval.
 - **Agents:** `agent_service.py`, `agent_handoff.py`, `agent_calls.py`,
   `agent_memory_upkeep.py`, `swarm_service.py`. Bots mode (2026-10-28): `bot_record.py`
@@ -22,7 +23,7 @@ Domain logic behind the routes. Routes stay thin and call these; these call
   `skill_curator.py`, `skills_guard.py`, `skill_linter.py`, `store_catalog.py`,
   `store_publish.py`, `remote_skill_source.py`.
 - **Personal data:** `notes_service.py`, `calendar_service.py`,
-  `email_service.py`, `documents_service.py`, `home_week.py`.
+  `email_service.py`, `documents_service.py`, `home_week.py`. Settings > Connectors: `connector_page.py`.
 - **Models and devices:** `model_setup.py`, `cookbook_service.py`,
   `mobile_notifications.py` (the one push sender: Web Push to browsers, the
   push relay to paired iPhones), `bot_push.py`, `github_account.py`,
