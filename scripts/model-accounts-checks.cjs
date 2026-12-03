@@ -87,6 +87,8 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, demoState,
 
       // 5. the chat model menu names the sign-in
       await navigate('chat');
+      // The chat view draws its model button once it has loaded (2026-12-02: clicked at once, it was not there yet in a full run).
+      await waitFor("!!document.getElementById('model-picker-btn')");
       await js("document.getElementById('model-picker-btn').click()");
       await waitFor("!document.getElementById('model-picker-menu').classList.contains('hidden') && document.querySelectorAll('#model-picker-menu .model-connection-item').length >= 3");
       const items = await js("[...document.querySelectorAll('#model-picker-menu .model-connection-item')].map(i => i.dataset.desktopLabel || i.querySelector('.model-connection-name')?.textContent)");
