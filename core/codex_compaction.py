@@ -16,7 +16,7 @@ async def compact(brain):
     initial = brain._rollout_progress()
     path = Path(brain._rollout_file) if initial else None
     thread_id = brain.thread_id
-    args = app_server_args(brain._codex_path(), codex_args())
+    args = app_server_args(brain._codex_path(), codex_args() + brain._developer_args())
     proc = await asyncio.create_subprocess_exec(
         *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL, env=cli_env.env_for(brain.cli_account),

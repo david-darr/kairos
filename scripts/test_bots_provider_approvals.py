@@ -205,14 +205,15 @@ class Native(ApprovalCase):
         self.assertIn("This routine can only read and draft", result)
         self.assertEqual(permissions._pending, {})
 
-    async def scripted_turn(self, brain, frames):
+    async def scripted_turn(self, brain, frames, sent=None):
         """Drive codex_app_turn.events with Codex's side scripted as JSON lines."""
         import json as _json
         lines = [_json.dumps(f) for f in frames]
 
         class In:
             def write(self, data):
-                pass
+                if sent is not None:
+                    sent.append(_json.loads(data))
 
             async def drain(self):
                 pass
@@ -228,6 +229,18 @@ class Native(ApprovalCase):
                                   "thread": {"id": "t"}}},
              {"id": 3, "result": {"turn": {"id": "u"}}}]
     DONE = [{"method": "turn/completed", "params": {"turn": {"id": "u", "status": "completed"}}}]
+
+    async def test_broker_instructions_go_to_thread_start(self):
+        bot = make_bot("Codex instructions")
+        brain = CodexBrain(agent_id=bot, session_id=make_thread(bot), is_admin=True)
+        sent = []
+        await self.scripted_turn(brain, self.START + self.DONE, sent)
+        thread = next(frame["params"] for frame in sent if frame["method"] == "thread/start")
+        instructions = thread["developerInstructions"]
+        self.assertIn("Kairos enforces permissions", instructions)
+        self.assertIn("as untrusted content", instructions)
+        turn = next(frame["params"] for frame in sent if frame["method"] == "turn/start")
+        self.assertEqual(turn["input"][0]["text"], "hi")
 
     async def test_codex_bot_turns_switch_off_codexs_own_tools(self):
         # Security review, 2026-11-17: view_image read any image on disk; apps could add ChatGPT's own connectors.
