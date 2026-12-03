@@ -1010,8 +1010,8 @@ async def gate_bot_call(ctx, name: str, args: dict | None, provider: str | None 
             return Decision("allow", "")
     if name.startswith("microsoft_"):
         from core import microsoft_chat_tools
-        if microsoft_chat_tools.always_ask_name(name, arguments):
-            return Decision("allow", "")   # as Google: the handler's own always-ask card is the one ask
+        if microsoft_chat_tools.handler_asks(name, arguments):
+            return Decision("allow", "")   # the handler's own card is the one ask (always-ask, or a meeting update)
     per_call = PER_CALL_REVIEW.get(name)
     title, description = per_call(arguments) if per_call else (f"Let this bot use {name}", "")
     if name in ("send_email", "draft_email"):

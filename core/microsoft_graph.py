@@ -175,9 +175,18 @@ def has(item: dict, capability: str) -> bool:
     return bool(granted & _COVERS[capability])
 
 
+def chosen(item: dict) -> set:
+    """The switches the person turned on (review M1, 2026-12-03): kept apart from what Microsoft grants, because
+    Microsoft's token answer lists every permission already consented for the app (an admin's tenant-wide consent
+    included), not only those asked for. A record from before this field keeps only the reading switches it had."""
+    if "chosen" in item:
+        return set(item.get("chosen") or [])
+    return {c for c in FIRST_SIGN_IN if c not in (item.get("off") or [])}
+
+
 def allowed(item: dict, capability: str) -> bool:
-    """Granted, and the person has not switched it off for this account."""
-    return has(item, capability) and capability not in (item.get("off") or [])
+    """On only when Microsoft granted it and the person chose it for this account."""
+    return has(item, capability) and capability in chosen(item)
 
 
 def _mine(data: dict, user: str | None) -> list[dict]:
@@ -265,19 +274,20 @@ def set_default(account: str, user: str | None) -> dict:
 
 def set_switch(account: str, capability: str, enabled: bool, user: str | None) -> dict:
     """Turn one switch on (only once Microsoft holds that permission; the route starts a sign-in otherwise) or off.
-    Off is kept here; Microsoft keeps the grant until the person removes it on their account page."""
+    The choice is kept here; Microsoft keeps the grant until the person removes it on their account page."""
     if capability not in CAPABILITIES:
         raise MicrosoftError("Unknown Microsoft permission")
     with _lock:
         ident = resolve_account(user, account)
         data = _load()
         item = data["accounts"][ident]
-        off = [c for c in item.get("off") or [] if c != capability]
+        picked = chosen(item) - {capability}
         if enabled and not has(item, capability):
             raise MicrosoftError("Give Kairos that permission for this account first", 409)
-        if not enabled:
-            off.append(capability)
-        item["off"] = sorted(set(off))
+        if enabled:
+            picked.add(capability)
+        item["chosen"] = sorted(picked)
+        item.pop("off", None)
         _save(data)
     return status(user)
 
@@ -313,8 +323,6 @@ def admin_code(*texts) -> str | None:
     for code in ADMIN_CODES:
         if re.search(rf"\b{code}\b", joined):
             return code
-    if re.search(r"\badmin(istrator)?\b.*\b(consent|approv)", joined, re.I):
-        return "admin_consent"
     return None
 
 
@@ -488,7 +496,7 @@ async def _save_sign_in(pending: dict, tokens: dict) -> str:
                                  == address.lower()), None)
         if account is None:
             ident = "msa_" + secrets.token_urlsafe(12)
-            account = data["accounts"][ident] = {"id": ident, "owner": owner, "added_at": time.time()}
+            account = data["accounts"][ident] = {"id": ident, "owner": owner, "added_at": time.time(), "chosen": []}
         granted = [_norm(s) for s in str(tokens.get("scope") or "").split()]
         granted = list(dict.fromkeys([*(account.get("granted_scopes") or []), *granted]))
         tenant = str(claims.get("tid") or "")
@@ -496,7 +504,10 @@ async def _save_sign_in(pending: dict, tokens: dict) -> str:
                        refresh_token=encrypt(refresh), access_token=encrypt(access),
                        expires_at=time.time() + int(tokens.get("expires_in") or 3600), tenant_id=tenant,
                        kind="personal" if tenant == PERSONAL_TENANT else "work" if tenant else "")
-        account["off"] = [c for c in account.get("off") or [] if c not in pending["capabilities"]]
+        # Only what this sign-in asked for comes on, whatever else Microsoft says the app holds (review M1).
+        account["chosen"] = sorted(chosen(account) | set(pending["capabilities"]))
+        account.pop("off", None)
+        account["client_id"] = pending["client_id"]
         for key in ("error", "needs_admin"):
             account.pop(key, None)
         data["blocked"] = [n for n in data.get("blocked") or [] if not (n.get("owner") == owner and
@@ -611,6 +622,9 @@ async def _token(ident: str, force: bool = False) -> str:
         app = _app()
         if not app.get("client_id"):
             raise MicrosoftError("Add your Microsoft app's Application (client) ID in Settings > Connectors first", 409)
+        if account.get("client_id") and account["client_id"] != app["client_id"]:   # review N1
+            _mark(ident, error="The Microsoft app registration changed, so this sign-in no longer works. Reconnect this account.")
+            raise MicrosoftError(f"The Microsoft app registration changed; reconnect {account.get('email')} in Library", 401)
         scopes = list(dict.fromkeys([*BASE_SCOPES, *(CAPABILITIES[c] for c in CAPABILITIES if has(account, c))]))
         async with _client(30) as client:
             with _reaching_microsoft():
@@ -1108,11 +1122,17 @@ async def files_list(ident: str, drive_id: str | None = None, item_id: str | Non
     return [_file_row(item) for item in result.get("value") or []]
 
 
-async def files_search(ident: str, query: str) -> list[dict]:
-    """OneDrive and the SharePoint sites the person can reach, through Microsoft Search (a read)."""
+async def files_search(ident: str, query: str, within: str = "all") -> list[dict]:
+    """OneDrive and the SharePoint sites the person can reach, through Microsoft Search (a read); within="onedrive"
+    keeps it to the person's own OneDrive (review N3)."""
     clean = " ".join(str(query or "").split())[:200]
     if not clean:
         raise MicrosoftError("query is what to look for")
+    if within == "onedrive":
+        safe = quote(clean.replace("'", "''"), safe="")
+        result = await request("GET", f"/me/drive/root/search(q='{safe}')", account=ident,
+                               params={"$select": _ITEM_FIELDS, "$top": "50"})
+        return [_file_row(item) for item in result.get("value") or []]
     result = await request("POST", "/search/query", account=ident, body={"requests": [{
         "entityTypes": ["driveItem"], "query": {"queryString": clean}, "from": 0, "size": 25}]})
     rows = []

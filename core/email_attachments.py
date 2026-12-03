@@ -344,7 +344,19 @@ async def describe_send(ctx, args: dict, draft: bool = False) -> tuple[str, str]
                 lines.append(f"- {safe_name(info.get('name'))} ({size_text(size) if size else 'exported when sent'}, "
                              "from Google Drive)")
             elif item.get("onedrive_item_id"):
-                lines.append(f"- OneDrive file {safe_name(item['onedrive_item_id'])} (checked when sent)")
+                # As for Drive (review S1): the bot's own grant first, then the file's name and size from its details.
+                from core import microsoft_graph as graph
+                from core.tool_registry import _tab_task_owner
+                owner = _tab_task_owner(ctx)
+                if bot_onedrive_refusal(owner, getattr(ctx, "agent_id", None), getattr(ctx, "is_admin", False),
+                                        item.get("onedrive_account")):
+                    lines.append(f"- OneDrive file {safe_name(item['onedrive_item_id'])} (refused: this bot has no access "
+                                 "to that OneDrive)")
+                    continue
+                chosen = graph.require(owner, item.get("onedrive_account"), "files_read")
+                info = await graph.files_info(chosen, item.get("onedrive_drive_id"), str(item["onedrive_item_id"]))
+                lines.append(f"- {safe_name(info.get('name'))} ({size_text(int(info.get('size') or 0))}, from OneDrive "
+                             f"{graph.label(chosen)})")
             else:
                 lines.append("- (not a file: it will be refused)")
         except Exception:  # noqa: BLE001 - the card still shows; the send refuses what it cannot attach

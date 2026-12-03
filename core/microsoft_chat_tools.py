@@ -43,6 +43,16 @@ def always_ask_name(tool: str, args) -> str | None:
     return None
 
 
+def handler_asks(tool: str, args) -> bool:
+    """Whether the handler makes the one approval card itself (review S2): every always-ask call, and any calendar
+    update of an existing event, whose attendees only the handler can see (it reads the event first). A bot's gate
+    (core/permissions.gate_bot_call) then skips its own card, so the person sees one card, never zero and never two."""
+    args = args if isinstance(args, dict) else {}
+    if always_ask_name(tool, args):
+        return True
+    return tool == "microsoft_calendar" and args.get("action") == "update" and bool(args.get("event_id"))
+
+
 def _emails(value) -> list[str]:
     if isinstance(value, list):
         items = value
@@ -103,6 +113,11 @@ async def execute(area: str, args: dict, ctx: ToolContext) -> str:
         held = safety_controls.halted(owner)   # the kill switch may have been turned on while the card waited
         if held:
             return f"Not run: {held}"
+        if area == "calendar":   # the blocked list may have changed while an invitation's card waited (review N5)
+            try:
+                safety_controls.check_recipients(safety_controls.recipients_in(args), user=owner, what="send")
+            except safety_controls.Blocked as problem:
+                return f"Not run: {problem}"
     try:
         result = await _run(area, action, args, account, owner)
     except graph.MicrosoftError as problem:
@@ -133,9 +148,15 @@ def _detail(area: str, action: str, args: dict) -> str:
         if args.get("event_id"):
             lines.append(f"Event: {str(args['event_id'])[:120]}")
     else:
-        for key in ("item_id", "name", "local_path", "email", "role", "link_type", "link_scope", "parent_id"):
+        for key in ("item_id", "name", "local_path", "email", "role", "link_type", "parent_id"):
             if args.get(key):
                 lines.append(f"{key.replace('_', ' ').title()}: {str(args[key])[:300]}")
+        scope = {"anonymous": "Anyone with the link, without signing in", "organization": "Anyone in the organization",
+                 "users": "Only the people it is shared with"}.get(str(args.get("link_scope") or ""))
+        if action == "link" and scope:   # review N2: who the link reaches, in plain words
+            lines.append(f"Who can open it: {scope}")
+        if action == "move":
+            lines.append("If the destination folder is shared, the people it is shared with can open this too.")
     return ("\n" + "\n".join(lines)) if lines else ""
 
 
@@ -152,7 +173,8 @@ async def _run(area: str, action: str, args: dict, account: str, owner: str):
     if action in ("list", "shared"):
         return await graph.files_list(account, drive, item, shared=action == "shared")
     if action == "search":
-        return await graph.files_search(account, args.get("query") or "")
+        return await graph.files_search(account, args.get("query") or "",
+                                        "onedrive" if args.get("within") == "onedrive" else "all")
     if action == "info":
         info = await graph.files_info(account, drive, item or "")
         return {**graph._file_row(info), "description": info.get("description")}
