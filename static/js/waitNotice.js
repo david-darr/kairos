@@ -15,7 +15,9 @@ export function waitNotice(entry, now, lastContact) {
   if (entry.turnId && lastContact && now - lastContact > LOST_CONTACT_SECONDS * 1000) {
     return { state: 'disconnected', label: 'Lost contact with Kairos', detail: '' };
   }
-  if (entry.text || entry.permission || !entry.connected || !entry.waitingSince) return null;
+  if (entry.permission || entry.stopping || !entry.connected) return null;
+  if (entry.waitingOnOpenAI) return { state: 'waiting', label: 'Waiting on OpenAI', detail: '' };
+  if (entry.text || !entry.waitingSince) return null;
   const waited = now / 1000 - entry.waitingSince;
   if (waited < WAIT_NOTICE_SECONDS) return null;
   return { state: 'waiting', label: `Still waiting on ${entry.provider || 'the model'} · ${formatWait(waited)}`, detail: entry.providerDetail || '' };

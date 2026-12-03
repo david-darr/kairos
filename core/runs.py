@@ -63,6 +63,7 @@ class EventKind(StrEnum):
     # A piece of a tool call's arguments while the model is still writing them (Makes unit C, 2026-11-30): only
     # from a provider that streams them, only for the calls core/make_drafts.py drafts. Shown live, never kept.
     TOOL_INPUT = "action_input"
+    PROVIDER_WAIT = "provider_wait"
     USAGE = "usage"
     # An account-level allowance reading (Claude's rate-limit message), not
     # this run's own spend.

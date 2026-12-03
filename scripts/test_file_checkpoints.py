@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -247,6 +248,66 @@ class SnapshotCacheTests(unittest.TestCase):
             second = cp._snapshot(self.root)
         self.assertEqual(first, second)
         self.assertEqual(calls, [])
+
+    def test_source_warmup_reuses_blobs_and_the_before_snapshot_picks_up_edits(self):
+        (self.root / ".git").write_text("test worktree marker")
+        kept = self.root / "kept.txt"
+        kept.write_text("stays")
+        self.age(kept)
+        changed = self.root / "changed.txt"
+        changed.write_text("at startup")
+        self.age(changed)
+        with patch.object(cp, "BASE_DIR", str(self.root)), patch.object(cp, "resolve_vault_dir", return_value=str(self.root)):
+            cp.warm_source(threading.Event())
+            self.assertFalse((cp.store() / "events").exists())
+            changed.write_text("before turn")
+            calls, hook = self.blob_writes()
+            with hook:
+                event = cp._start("chat:warm", None)
+        self.assertEqual(calls, [1])
+        blobs = event["roots"][0]["before_files"]
+        self.assertEqual(cp._read_object(cp._repo(self.root), blobs["changed.txt"]), ("blob", b"before turn"))
+
+    def test_send_during_warmup_waits_once_and_snapshots_its_own_before_state(self):
+        (self.root / ".git").write_text("test worktree marker")
+        for n in range(5):
+            (self.root / f"f{n}.txt").write_text(f"body {n}")
+            self.age(self.root / f"f{n}.txt")
+        edited = self.root / "f0.txt"
+        warming, release = threading.Event(), threading.Event()
+        real_files = cp._files
+        def slow_files(root):
+            if threading.current_thread().name == "warmup":
+                warming.set()
+                release.wait(5)
+            return real_files(root)
+        calls, hook = self.blob_writes()
+        with patch.object(cp, "BASE_DIR", str(self.root)), patch.object(cp, "_files", slow_files), \
+                patch.object(cp, "resolve_vault_dir", return_value=str(self.root)), hook:
+            self.assertTrue(cp.claim_source_warmup())
+            warm = threading.Thread(target=cp.warm_source, args=(threading.Event(),), name="warmup")
+            warm.start()
+            self.assertTrue(warming.wait(5))
+            edited.write_text("edited during warmup")
+            results = []
+            turn = threading.Thread(target=lambda: results.append(cp._start("chat:early", None)))
+            turn.start()
+            turn.join(0.3)
+            self.assertTrue(turn.is_alive(), "the send waits for the warmup instead of repeating it")
+            release.set()
+            warm.join(5)
+            turn.join(5)
+        # Every file once from the warmup; the turn re-reads only the fresh edit.
+        self.assertLessEqual(len(calls), 5 + 1)
+        before = results[0]["roots"][0]["before_files"]
+        self.assertEqual(cp._read_object(cp._repo(self.root), before["f0.txt"]), ("blob", b"edited during warmup"))
+        self.assertTrue(cp._source_warm_done.is_set())
+        self.assertIsNone(cp._source_warming)
+
+    def test_packaged_install_does_not_claim_a_warmup(self):
+        with patch.object(cp, "BASE_DIR", str(self.root)):
+            self.assertFalse(cp.claim_source_warmup())
+        self.assertTrue(cp._source_warm_done.is_set())
 
     def test_recent_edit_with_same_size_and_restored_mtime_is_still_seen(self):
         file = self.root / "note.txt"

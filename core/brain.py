@@ -195,6 +195,8 @@ class Brain:
         # (trigger, tokens before) so chat_service can record it for Chat
         # details, then clears the list.
         self.cli_compactions: list[dict] = []
+        self._model_usage_snapshot = None if resume_session_id else {}
+        self._model_usage_session = resume_session_id
         # Only used to exclude this session's own history from cross-session
         # search results (David's ask 2026-08-31, shared memory + cross-
         # session awareness — see core/hive_mind_server.py) — a session
@@ -778,10 +780,17 @@ class Brain:
                 f"{', and the agent' + chr(39) + 's own folder' if self.agent_id else ''}).")
 
     async def connect(self) -> None:
+        from core.provider_usage import claude_resume_snapshot, find_claude_log
+
         # Signed-in MCP servers need a live token in the header the CLI is
         # started with (core/mcp_oauth.py).
         await mcp_oauth.refresh_due(self.integration_ids)
         self._client = ClaudeSDKClient(options=self._options())
+        self._model_usage_snapshot = {}
+        if self.resume_session_id:
+            path = find_claude_log(cli_env.claude_dir(self.cli_account), self.resume_session_id)
+            self._model_usage_snapshot = await asyncio.to_thread(claude_resume_snapshot, path, self.resume_session_id)
+        self._model_usage_session = self.resume_session_id
         await self._client.connect()
 
     async def run_turn(self, user_text: str) -> str:
@@ -900,6 +909,8 @@ class Brain:
                 else:
                     if self.compact_handler and getattr(message, "subtype", None) == "compact_boundary":
                         self.compact_handler(self._compaction_notice(message))
+                    if isinstance(message, ResultMessage):
+                        self._result_model_usage(message)
                     self._observe(message)
         except (StopAsyncIteration, asyncio.CancelledError):
             pass
@@ -939,10 +950,19 @@ class Brain:
         self._pending_notifications.clear()
 
     async def _message_events(self, response_iter):
-        from core.provider_usage import same_usage
+        from dataclasses import replace
+        from core.provider_usage import same_usage, usage_covers
+        from core.token_usage import extract_context_tokens
 
         self.last_usage = self.last_turn_usage = self.context_model = None
         requests = {}
+        turn_compactions = []
+        post_compaction = self.pending_compaction[1] if self.pending_compaction else None
+
+        def measure_after(raw):
+            if post_compaction is not None and post_compaction["tokens_after"] is None:
+                post_compaction["tokens_after"] = extract_context_tokens(raw)
+
         last_main_request = None
         streamed_blocks = {}
         drafting = {}   # stream block index -> (call id, tool name) for the calls drafted live (Makes unit C)
@@ -970,7 +990,11 @@ class Brain:
 
                 self._observe(message)
                 if getattr(message, "subtype", None) == "compact_boundary" and not getattr(message, "parent_tool_use_id", None):
-                    self.cli_compactions.append(self._compaction_notice(message))
+                    if self.pending_compaction and self.pending_compaction[1]["tokens_after"] is None:
+                        self.pending_compaction = None  # a newer compaction happened before any measurement
+                    post_compaction = self._compaction_notice(message)
+                    self.cli_compactions.append(post_compaction)
+                    turn_compactions.append(post_compaction)
                     last_main_request = None
                 if isinstance(message, StreamEvent):
                     if message.parent_tool_use_id:
@@ -983,6 +1007,7 @@ class Brain:
                             self.context_model = start.get("model") or self.context_model
                             if start.get("usage"):
                                 requests[last_main_request] = {**requests.get(last_main_request, {}), **start["usage"]}
+                                measure_after(requests[last_main_request])
                         streamed_blocks = {}
                         drafting = {}
                     elif event.get("type") == "message_delta" and last_main_request in requests:
@@ -1051,9 +1076,7 @@ class Brain:
                     if not getattr(message, "parent_tool_use_id", None):
                         last_main_request = ident
                         self.context_model = message.model
-                        if self.cli_compactions and self.cli_compactions[-1].get("post_tokens") is None:
-                            from core.token_usage import extract_context_tokens
-                            self.cli_compactions[-1]["post_tokens"] = extract_context_tokens(requests.get(ident))
+                        measure_after(requests.get(ident))
                 if isinstance(message, AssistantMessage) and not getattr(message, 'parent_tool_use_id', None):
                     for block in message.content:
                         if isinstance(block, TextBlock):
@@ -1069,15 +1092,25 @@ class Brain:
                         yield runs.event(runs.EventKind.QUOTA, **quota)
                 if isinstance(message, ResultMessage):
                     self.last_usage = requests.get(last_main_request)
-                    self.last_turn_usage = runs.total(runs.normalize_usage(raw) for raw in requests.values())
+                    measured = runs.total(runs.normalize_usage(raw) for raw in requests.values())
                     reported = runs.normalize_usage(message.usage)
+                    billed = self._result_model_usage(message)
                     # No per-request usage seen (an SDK that sends none): the result's own total is the reply's
                     # usage, as it always was, marked partial since no request confirmed it; it is a sum over
                     # calls, so it never becomes a context reading.
-                    complete = (same_usage(self.last_turn_usage, reported) if self.last_turn_usage is not None
-                                else False)
-                    if self.last_turn_usage is None:
-                        self.last_turn_usage = reported
+                    complete = same_usage(measured, reported)
+                    self.last_turn_usage = measured or reported
+                    if turn_compactions:
+                        # The summary calls can be absent from both the stream and ResultMessage.usage.
+                        # Replace the measured sum with the reconciled billing delta, never add the full delta.
+                        complete = (billed is not None and usage_covers(billed, measured)
+                                    and usage_covers(billed, reported)
+                                    and not same_usage(billed, measured))
+                        if complete:
+                            count = measured.requests if measured else 0
+                            self.last_turn_usage = replace(billed, requests=count + len(turn_compactions))
+                        elif reported is not None and usage_covers(reported, measured) and not same_usage(measured, reported):
+                            self.last_turn_usage = reported
                     self.cli_session_id = message.session_id or self.cli_session_id
                     if message.is_error:
                         raise RuntimeError("Claude Code reported an unsuccessful turn")
@@ -1091,10 +1124,25 @@ class Brain:
                 pending_next.cancel()
                 await asyncio.gather(pending_next, return_exceptions=True)
 
+    def _result_model_usage(self, message):
+        from core.provider_usage import claude_model_delta, claude_model_snapshot
+
+        current = claude_model_snapshot(message.model_usage)
+        session = message.session_id or self._model_usage_session
+        previous = self._model_usage_snapshot
+        if self._model_usage_session and session != self._model_usage_session:
+            previous = None
+        self._model_usage_session = session
+        # Some error/local results carry an empty placeholder instead of the running counters.
+        self._model_usage_snapshot = current if current or not previous else None
+        return claude_model_delta(previous, current)
+
     async def compact(self):
         """Claude Code's own compaction of the resumed session, between turns: the Agent SDK's `/compact` slash
         command, answered by a compact_boundary system message and a result. Returns (notice, usage of the call).
         Raises when Claude Code does not confirm it, so nothing is recorded for a compaction that did not happen."""
+        from core.provider_usage import usage_covers
+
         await self.settle_background()
         if self._client is None:
             raise RuntimeError("Claude Code is not connected")
@@ -1105,9 +1153,14 @@ class Brain:
                 notice = self._compaction_notice(message)
             if isinstance(message, ResultMessage):
                 self.cli_session_id = message.session_id or self.cli_session_id
+                billed = self._result_model_usage(message)
                 if message.is_error:
                     raise RuntimeError("Claude Code could not compact the session")
                 usage = runs.normalize_usage(message.usage)
+                if usage is not None and not usage.total_tokens:
+                    usage = None
+                if billed is not None and usage_covers(billed, usage):
+                    usage = billed
                 break
         if notice is None:
             raise RuntimeError("Claude Code did not confirm the compaction")
@@ -1118,8 +1171,8 @@ class Brain:
     @staticmethod
     def _compaction_notice(message):
         meta = (getattr(message, "data", None) or {}).get("compact_metadata") or {}
-        return {"trigger": meta.get("trigger"), "pre_tokens": meta.get("pre_tokens"),
-                "post_tokens": meta.get("post_tokens")}
+        # post_tokens from Claude Code measures messages only, omitting the fixed prompt and tools.
+        return {"trigger": meta.get("trigger"), "pre_tokens": meta.get("pre_tokens"), "tokens_after": None}
 
     def _revoke_proxy(self) -> None:
         if self._proxy_token:
