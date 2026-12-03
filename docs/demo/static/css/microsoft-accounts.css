@@ -19,7 +19,7 @@
 .ms365-account-name strong, .ms365-account-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ms365-account-name small { color: var(--text-dim); }
 .ms365-chip { font-size: .75rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border-strong); color: var(--text-dim); }
-.ms365-areas { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+.ms365-areas { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 8px; }
 .ms365-area { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
 .ms365-area-name { width: 64px; flex: none; color: var(--text-dim); font-size: .85rem; }
 .ms365-switch { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 10px; border-radius: 999px;

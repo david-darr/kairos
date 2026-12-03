@@ -137,7 +137,7 @@ export function createMicrosoftPanel(host, place = 'library') {
     const info = account.switches?.[capability] || {};
     const key = `switch:${account.id}:${capability}`;
     return el('button', { type: 'button', role: 'switch', class: `ms365-switch${info.on ? ' on' : ''}`, 'data-capability': capability,
-      'aria-checked': String(!!info.on), disabled: !!state.busy || !!state.waiting,
+      'aria-checked': String(!!info.on), disabled: !!state.busy,
       'aria-label': `${text} ${capability.split('_')[0]} for ${account.email}${info.granted ? '' : ' (Microsoft asks you first)'}`,
       title: info.granted ? '' : 'Microsoft asks you to allow this first', onclick: () => toggle(account, capability, !info.on) },
     [el('span', { class: 'ms365-switch-dot', 'aria-hidden': 'true' }), el('span', { text: state.busy === key ? '…' : text })]);
@@ -177,7 +177,9 @@ export function createMicrosoftPanel(host, place = 'library') {
       onclick: () => state.picks.size ? codeSignIn() : toast('Choose at least one thing Kairos may read.', 'error') });
     const children = [el('div', { class: 'ms365-subtitle', text: 'Add an account' }),
       el('div', { class: 'meta', text: 'Work, school (like @gmu.edu) and personal accounts. Kairos asks only to read at first; writing, sending and file changes are asked for when you turn them on.' }),
-      el('div', { class: 'ms365-row' }, [hint]), picks, el('div', { class: 'ms365-row' }, [signInButton, code])];
+      el('div', { class: 'ms365-row' }, [hint]), picks, el('div', { class: 'ms365-row' }, [signInButton, code,
+        state.waiting ? el('button', { type: 'button', class: 'btn quiet', text: 'Stop waiting', 'data-act': 'ms-stop-waiting',
+          onclick: () => { stop(); state.waiting = ''; draw(); } }) : null])];
     if (state.device) {
       children.push(el('div', { class: 'ms365-device', role: 'status', 'data-device': state.device.id }, [
         el('div', {}, ['Open ', el('a', { href: state.device.verification_uri, target: '_blank', rel: 'noopener noreferrer', text: state.device.verification_uri }), ' on any device and enter:']),

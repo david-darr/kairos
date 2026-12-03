@@ -62,6 +62,8 @@ module.exports = async ({ js, waitFor, capture, navigate, overflow, writes, demo
     await waitFor(`(window.__msOpened || []).length > ${before}`);
     assert.match((await opened()).at(-1), /^https:\/\/login\.microsoftonline\.test\//, label + ' the consent page opens outside the app');
     assert.equal(await js("document.querySelector('[data-account=msa_company] [data-capability=files_write]').getAttribute('aria-checked')"), 'false', label + ' not on until Microsoft grants it');
+    assert.ok(await js("!!document.querySelector('[data-act=ms-stop-waiting]')"), label + ' a wait for Microsoft can be stopped');
+    await click('[data-act=ms-stop-waiting]');
     await click('[data-account=msa_company] [data-capability=mail_send]');   // back on for the pictures
     await waitFor("document.querySelector('[data-account=msa_company] [data-capability=mail_send]')?.getAttribute('aria-checked') === 'true'", 15000);
 
@@ -73,7 +75,10 @@ module.exports = async ({ js, waitFor, capture, navigate, overflow, writes, demo
     await waitFor(`(window.__msOpened || []).length > ${opens}`);
     assert.deepEqual(JSON.parse(lastWrite('POST', /\/api\/microsoft\/oauth\/start$/).body),
       { capabilities: ['mail_read', 'calendar_read'], login_hint: 'new.person@university.example' });
-    await click('[data-act=ms-code]').catch(() => {});
+    await waitFor("!!document.querySelector('[data-act=ms-stop-waiting]')");
+    assert.match(await js("document.querySelector('[data-act=ms-sign-in]').textContent"), /Waiting for Microsoft/, label + ' it says it waits for Microsoft');
+    await click('[data-act=ms-stop-waiting]');
+    await click('[data-act=ms-code]');
     await waitFor("document.querySelector('.ms365-code')?.textContent === 'KAIR-0SDM'", 15000);
     await js("[...document.querySelectorAll('.ms365-device button')].find(b => b.textContent === 'Cancel').click()");
 

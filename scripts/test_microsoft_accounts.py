@@ -347,6 +347,8 @@ class SignIn(Fixture):
         account = graph.status("chris")["accounts"][0]
         self.assertEqual(account["needs_admin"]["code"], "AADSTS90094")
         self.assertIn("david@gmu.edu", account["needs_admin"]["message"])
+        with self.assertRaises(graph.MicrosoftError):
+            graph.dismiss_blocked(notes[0]["id"], "pete")   # someone else's note is unknown
         graph.dismiss_blocked(notes[0]["id"], "chris")
         self.assertEqual(graph.status("chris")["blocked"], [])
         self.assertIsNone(graph.admin_code("access_denied", "AADSTS65004: User declined"), "a person's own No is not admin")

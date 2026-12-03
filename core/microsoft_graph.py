@@ -297,7 +297,10 @@ def disconnect(account: str, user: str | None) -> dict:
 def dismiss_blocked(note_id: str, user: str | None) -> dict:
     with _lock:
         data = _load()
-        data["blocked"] = [n for n in data.get("blocked") or [] if not (n.get("id") == note_id and n.get("owner") == user)]
+        kept = [n for n in data.get("blocked") or [] if not (n.get("id") == note_id and n.get("owner") == user)]
+        if len(kept) == len(data.get("blocked") or []):
+            raise MicrosoftError("Unknown note", 404)   # someone else's note is unknown too
+        data["blocked"] = kept
         _save(data)
     return status(user)
 

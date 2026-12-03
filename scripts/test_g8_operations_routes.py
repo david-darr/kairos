@@ -42,6 +42,7 @@ PUBLIC_PATTERNS = (r"^/custom-views/", r"^/tab-files/")
 BY_DESIGN = {
     "/api/integrations/oauth/callback": "browser redirect from the provider; state-checked, 400 without it",
     "/api/google/oauth/callback": "browser redirect from Google; state-checked, 400 without it",
+    "/api/microsoft/oauth/callback": "browser redirect from Microsoft; state-checked, 400 without it",
     "/api/designs/{design_id}/assets/{name}": "content-addressed and immutable; a sandboxed board frame sends no session",
     "/api/designs/{design_id}/boards/{slug}/assets/{name}": "same",
     "/api/design-fonts/{system_id}/{file}": "font files for sandboxed board frames",

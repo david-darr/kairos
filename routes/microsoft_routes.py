@@ -119,7 +119,10 @@ async def disconnect(account_id: str, user: str = Depends(require_user)) -> dict
 
 @router.delete("/blocked/{note_id}")
 async def dismiss(note_id: str, user: str = Depends(require_user)) -> dict:
-    return graph.dismiss_blocked(note_id[:64], user)
+    try:
+        return graph.dismiss_blocked(note_id[:64], user)
+    except graph.MicrosoftError as problem:
+        _fail(problem)
 
 
 @router.get("/oauth/callback", response_class=HTMLResponse)
