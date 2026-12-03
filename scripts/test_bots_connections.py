@@ -91,6 +91,17 @@ class Base(unittest.TestCase):
 
 
 class Inventory(Base):
+    def test_a_connector_not_added_yet_carries_the_mark_it_will_have_once_added(self):
+        from core import connector_accounts, connector_products
+        for catalog_id in ("notion", "sentry"):
+            row = self.app(f"catalog:{catalog_id}")
+            self.assertEqual(row["connector"]["mark"], catalog_id)
+            self.assertEqual(row["connector"]["color"], connector_products.COLORS[catalog_id])
+            entry = next(e for e in connector_products.catalog() if e["id"] == catalog_id)
+            added = integrations.create_mcp_server(entry["name"], "http", url=entry["url"])
+            self.assertEqual(connector_accounts.describe(added)["mark"], row["connector"]["mark"], "same mark before and after adding")
+            integrations.delete_integration(added["id"])
+
     def test_every_kind_of_app_appears_with_a_state_and_a_category(self):
         server = bot_mcp_config.save({"name": "acme", "transport": "http", "url": "https://mcp.acme.test/mcp"})
         found = self.inventory()

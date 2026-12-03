@@ -1222,7 +1222,7 @@
   function connectorAccountGroups(rows) {
     const groups = new Map();
     for (const row of rows.filter(r => r.kind === "mcp_server")) {
-      const c = row.connector || { key: row.id, product: row.name, product_id: row.name.toLowerCase(), description: "", mark: "", color: "", account: "Account 1", default: true, display: row.name };
+      const c = row.connector || { key: row.id, product: row.name, product_id: row.name.toLowerCase().replace(/[^a-z0-9]+/g, "_"), description: "", mark: row.name.toLowerCase().replace(/[^a-z0-9]+/g, "_"), color: "", account: "Account 1", default: true, display: row.name };
       const group = groups.get(c.key) || { key: c.key, product: c.product, product_id: c.product_id, description: c.description, mark: c.mark, color: c.color, accounts: [] };
       group.accounts.push({ id: row.id, label: c.account, display: c.display, default: c.default, name: row.name, enabled: row.enabled !== false,
         auth: row.auth, state: row.auth === "oauth" && !row.signed_in ? "signed_out" : (row.status?.state || "unchecked"), rea: !!row.rea_managed,

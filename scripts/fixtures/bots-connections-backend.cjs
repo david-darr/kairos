@@ -57,7 +57,7 @@ module.exports = ({ state, now }) => {
     const first = group.find(x => !x.added_account) || v;
     const product = v.connector_name || first.name;
     const account = v.account_label || (v.added_account ? v.name : 'Account 1');
-    return { key: groupKey(v), product, product_id: product.toLowerCase(), description: '', mark: product.toLowerCase(), color: '', account, accounts: group.length,
+    return { key: groupKey(v), product, product_id: product.toLowerCase().replace(/[^a-z0-9]+/g, '_'), description: '', mark: product.toLowerCase().replace(/[^a-z0-9]+/g, '_'), color: '', account, accounts: group.length,
       default: !v.added_account, display: group.length > 1 || v.account_label ? `${product} - ${account}` : v.name };
   }
 
@@ -120,7 +120,7 @@ module.exports = ({ state, now }) => {
       apps.push(app);
     }
     const urls = new Set(s.servers.map(v => v.catalog_id));
-    for (const item of CATALOG) if (!urls.has(item.id)) apps.push({ id: 'catalog:' + item.id, kind: 'mcp', label: item.label, category: item.category, description: item.description, state: 'available', reason: '', auth: item.auth, multi_account: false, accounts: [], used_by: [], limited_for: [], tools: null, catalog_id: item.id });
+    for (const item of CATALOG) if (!urls.has(item.id)) apps.push({ id: 'catalog:' + item.id, kind: 'mcp', label: item.label, category: item.category, description: item.description, state: 'available', reason: '', auth: item.auth, multi_account: false, accounts: [], used_by: [], limited_for: [], tools: null, catalog_id: item.id, connector: { product: item.label, product_id: item.id, mark: item.id, color: '' } });
     const needle = String(query.q || '').toLowerCase();
     const shown = apps.filter(a => (!needle || [a.label, a.description, a.category].join(' ').toLowerCase().includes(needle)) && (!query.category || a.category === query.category)
       && (query.mcp_only !== 'true' || a.kind === 'mcp') && (query.connected_only !== 'true' || ['connected', 'expired', 'failed', 'pending', 'off', 'added'].includes(a.state)));
