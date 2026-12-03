@@ -479,7 +479,7 @@ class SessionManager:
         session["antigravity_conversation_id"] = conversation_id
         return store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
 
-    def set_codex_thread_id(self, session_id: str, thread_id: Optional[str]) -> dict:
+    def set_codex_thread_id(self, session_id: str, thread_id: Optional[str], *, developer_instructions: bool = False) -> dict:
         """Records the Codex CLI thread id a session's first codex_cli turn
         created, so every later turn (including after a server restart)
         resumes the same server-side thread instead of starting a blank one.
@@ -487,6 +487,9 @@ class SessionManager:
         something the UI lists sessions by."""
         session = self._require(session_id)
         session["codex_thread_id"] = thread_id
+        # Bind the format to the actual thread so other resets of the thread
+        # ID cannot accidentally treat an older thread as already migrated.
+        session["codex_developer_thread_id"] = thread_id if developer_instructions else None
         return store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
 
     def register_artifact(self, session_id: str, url: str) -> None:

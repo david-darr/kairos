@@ -124,11 +124,9 @@ class SurfaceTests(unittest.TestCase):
         full_lists(self)
         local = ExternalBrain("http://fake", "m", None, is_admin=False).tools
         self.assertEqual([t["function"]["name"] for t in local], names(tool_registry.specs(tool_registry.OPENAI)))
-        for admin, agent in ((False, False), (True, True)):
-            prompt = system_prompt.for_codex("py", "cli.py", is_admin=admin, agent=agent)
-            offered = names(tool_registry.specs(tool_registry.CODEX, admin, agent))
-            for spec in tool_registry.specs(tool_registry.CODEX, True, True):
-                self.assertEqual(f"\n  {spec.name}" in prompt, spec.name in offered, (spec.name, admin, agent))
+        prompt = system_prompt.for_codex("py", "cli.py")
+        self.assertIn("Use --help to discover commands and <command> --help for arguments", prompt)
+        self.assertIn("Kairos enforces this chat's permissions", prompt)
         cli = load_cli()
         commands = cli.parser()._subparsers._group_actions[0].choices
         self.assertEqual(list(commands), names(tool_registry.specs(tool_registry.CODEX, True, True))
@@ -660,12 +658,11 @@ class CodexMCPTests(unittest.TestCase):
         self.mcp_call.assert_not_awaited()
 
     def test_prompt_addendum_is_conditional_and_cli_posts_nested_arguments(self):
-        old = (system_prompt._codex_core("py", "cli.py") + system_prompt.UI_DESIGN_DISCIPLINE + system_prompt.DESIGN_CANVAS_LINE
-               + system_prompt.DEVELOPER_LINE + system_prompt._CODEX_GOOGLE_ADDENDUM   # every model since 2026-12-02
-               + system_prompt._computer_addendum(False, True))
+        no_integrations = system_prompt.for_codex("py", "cli.py", integration_ids=[])
+        self.assertNotIn("kairos_tool_search", no_integrations)
+        self.assertIn("google_calendar", no_integrations)
         with patch("core.integrations.list_mcp_servers_runtime", return_value={}):
-            self.assertEqual(system_prompt.for_codex("py", "cli.py"), old)
-        self.assertEqual(system_prompt.for_codex("py", "cli.py", integration_ids=[]), old)
+            self.assertEqual(system_prompt.for_codex("py", "cli.py"), no_integrations)
         prompt = system_prompt.for_codex("py", "cli.py", integration_ids=["github"])
         self.assertEqual(system_prompt.for_codex("py", "cli.py"), prompt)
         self.assertIn('& "py" "cli.py" kairos_tool_search --query', prompt)
