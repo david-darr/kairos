@@ -31,6 +31,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## Simple Icons
+
+Source: https://github.com/simple-icons/simple-icons
+Release: npm simple-icons 16.38.0 (published 2026-11-15), downloaded once from the npm registry with `npm pack`. License: CC0 1.0 Universal (Public Domain Dedication).
+Unmodified SVG files for the connector products in static/vendor/simple-icons/ (65 of the package's 3,472 icons), with the package's LICENSE.md and DISCLAIMER.md beside them. static/js/connectorIcons.js lists which product uses which file and its official brand colour (from the package's data); static/js/connectorMarks.js draws them in the chat's connector chips, the + > Connectors popover and Settings > Connectors. Nothing is loaded from simpleicons.org or any CDN. Brands without an icon there keep their earlier mark.
+
+**Trademarks.** CC0 covers Simple Icons' own work, not the brands. Every logo is a trademark of its owner (Google, Slack Technologies, Atlassian, Notion Labs, GitHub, GitLab, Figma, HubSpot, Asana, Box, Intercom, Datadog, Netlify, Block (Square), Telegram, Discord, Signal Foundation, Matrix.org Foundation, Mattermost, Meta (WhatsApp), Apple (iMessage), Airtable, Dropbox, Stripe, PayPal, Cloudflare, Vercel, Supabase, Sentry and the others listed by the package's data). They are shown only to identify which product a connector is, and Kairos is not affiliated with or endorsed by any of them. The package's DISCLAIMER.md applies: users are asked to check each icon's licence and brand guidelines and to seek the permissions their project needs, and a brand may ask for its icon to be removed or changed. Whether an icon stays in a distributed build is the repository owner's call under that brand's guidelines.
+
 ## Geist and Geist Mono
 
 Source: https://github.com/vercel/geist-font
