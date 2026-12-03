@@ -254,9 +254,33 @@ class EscapeTests(unittest.TestCase):
         self.assertLess(time.time() - started, 30)
         self.assertEqual(r.exit_code, 137)
         self.assertIn("time or memory limit", r.stderr)
-        left = subprocess.run(["docker", "ps", "-aq", "--filter", f"label={sandbox.LABEL}"],
+        left = subprocess.run(["docker", "ps", "-aq", "--filter", f"label={sandbox.RUN_LABEL}"],
                               capture_output=True, text=True).stdout.strip()
         self.assertEqual(left, "")
+
+    def test_leftover_checks_see_this_runs_containers_only(self):
+        # The checks above filter by this process's RUN_LABEL so parallel runs on the same Docker
+        # cannot fail them; prove a live container really carries it (or those checks pass vacuously).
+        def ours():
+            return subprocess.run(["docker", "ps", "-q", "--filter", f"label={sandbox.RUN_LABEL}"],
+                                  capture_output=True, text=True).stdout.split()
+        worker = threading.Thread(target=run, args=("sleep 8",), kwargs={"timeout": 20})
+        worker.start()
+        try:
+            deadline, seen = time.time() + 60, []
+            while not seen and time.time() < deadline and worker.is_alive():
+                seen = ours()
+                time.sleep(0.2)
+            self.assertEqual(len(seen), 1, "the running sandbox carries this run's label")
+            labels = subprocess.run(["docker", "inspect", "-f", "{{json .Config.Labels}}", seen[0]],
+                                    capture_output=True, text=True).stdout
+            self.assertIn(f'"{sandbox.LABEL}"', labels)
+        finally:
+            worker.join(60)
+        other = subprocess.run([sys.executable, "-c", "from core import sandbox; print(sandbox.RUN_LABEL)"],
+                               capture_output=True, text=True, cwd=Path(__file__).resolve().parent.parent).stdout.strip()
+        self.assertTrue(other.startswith(f"{sandbox.LABEL}.run="), other)
+        self.assertNotEqual(other, sandbox.RUN_LABEL, "another process gets its own run id")
 
 
 @unittest.skipUnless(DOCKER_UP, "Docker is not running")
@@ -489,7 +513,7 @@ class BrowseTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 self.browse(bad)
         self.browse("https://example.com/")
-        left = subprocess.run(["docker", "ps", "-aq", "--filter", f"label={sandbox.LABEL}"],
+        left = subprocess.run(["docker", "ps", "-aq", "--filter", f"label={sandbox.RUN_LABEL}"],
                               capture_output=True, text=True).stdout.strip()
         self.assertEqual(left, "", "each browser is thrown away with its container")
         self.assertIn("@sha256:", sandbox_browser.BROWSER_IMAGE)

@@ -634,11 +634,18 @@ function designVersion(tab) {
 async function stepDesign(tab, delta) {
   const list = tab.designVersions || [];
   const latest = list.at(-1);
-  const now = tab.design.previewState() ?? latest;
+  // Step on from where the last click is going: the version on show changes only once it has loaded, so a
+  // second quick click used to repeat the first (v1, Newer twice, stopped at v2; seen under load 2026-12-03).
+  const now = tab.designStepTo ?? tab.design.previewState() ?? latest;
   const at = list.indexOf(now);
   const target = at >= 0 ? list[at + delta] : delta < 0 ? [...list].reverse().find(n => n < now) : list.find(n => n > now);
   if (target === undefined) return;
-  if (target === latest) tab.design.endPreview(); else await tab.design.previewVersion(target);
+  tab.designStepTo = target;
+  try {
+    if (target === latest) tab.design.endPreview(); else await tab.design.previewVersion(target);
+  } finally {
+    if (tab.designStepTo === target) tab.designStepTo = null;
+  }
   fadeIn(tab.content);
   designChanged(tab);
 }

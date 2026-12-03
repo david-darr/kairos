@@ -838,8 +838,12 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     });
     target.replaceChildren(el('h3', { text: 'Versions' }), el('p', { class: 'meta', text: 'Every change is a version. Restoring adds a new one, so nothing is lost. Naming a version keeps it.' }), ...rows);
   }
+  // The newest request wins: a version that loads after a later step or Back to current is dropped.
+  let previewTicket = 0;
   async function previewVersion(n) {
+    const ticket = ++previewTicket;
     const entry = await api(`/api/designs/${designId}/versions/${n}`);
+    if (ticket !== previewTicket) return;
     preview = { n, manifest: { ...design, ...entry.manifest } };
     banner.hidden = false;
     banner.replaceChildren(el('span', { text: `Previewing version ${n}, read only.` }),
@@ -849,7 +853,7 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     if (panel.dataset.kind === 'versions') versionsPanel(sheetContent || panel);
     onState?.();
   }
-  function endPreview() { preview = null; banner.hidden = true; build(); if (panel.dataset.kind === 'versions') versionsPanel(sheetContent || panel); onState?.(); }
+  function endPreview() { previewTicket++; preview = null; banner.hidden = true; build(); if (panel.dataset.kind === 'versions') versionsPanel(sheetContent || panel); onState?.(); }
   async function restore(n) {
     try { await api(`/api/designs/${designId}/versions/${n}/restore`, { method: 'POST' }); toast(`Restored version ${n} as a new version`, 'success'); preview = null; banner.hidden = true; await reloadAll(); }
     catch { /* api shows it. */ }

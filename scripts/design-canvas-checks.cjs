@@ -241,7 +241,11 @@ function serve(url, req, res) {
   });
   if (rest === '/versions') return json(Array.from({ length: d.multi ? d.version : 1 }, (_, i) => ({ n: i + 1, at: Date.now() / 1000 - (d.version - i) * 60, by: 'Claude', tool: i ? 'design_edit' : 'design_create', summary: i ? `Edit ${i + 1}` : 'Created', boards_changed: Object.keys(d.boards), changed_ids: {}, user_edit: false })));
   // One stored version: the manifest as it was (the boards stay where they are) and a board's HTML, at a version or now (the Code view).
-  if (/^\/versions\/\d+$/.test(rest)) return json({ n: Number(rest.slice(10)), manifest: { boards: d.boards, version: Number(rest.slice(10)) } });
+  if (/^\/versions\/\d+$/.test(rest)) {
+    const entry = { n: Number(rest.slice(10)), manifest: { boards: d.boards, version: Number(rest.slice(10)) } };
+    if (d.versionDelay) { setTimeout(() => json(entry), d.versionDelay); return true; }  // a slow version load (the stepper race)
+    return json(entry);
+  }
   const source = rest.match(/^\/boards\/([a-z0-9-]+)\/html$/);
   if (source && d.html[source[1]] !== undefined) { const v = url.searchParams.get('v'); return json({ html: d.html[source[1]] + (v ? `<!-- version ${v} -->` : ''), outline: [] }); }
   if (rest === '/board-action') return read(body => { const message = body.board && d.boards[body.board] ? act(d, body) : 'ok'; json({ message, design: view(m[1]) }); });
@@ -1000,6 +1004,17 @@ async function makes({ js, waitFor, delay, navigate, win, capture, base, errors,
         await click(`${active} .makes-step-next`); await click(`${active} .makes-step-next`);
         await waitFor(`document.querySelector('${active} .makes-step-label').textContent === 'v3 of 3'`);
         assert.equal(await js(`document.querySelector('${active} .design-banner').hidden`), true, `the latest version is not a preview (${where})`);
+        // Quick clicks while a version is still loading each take a step, and a late load never overrides a later step.
+        designs[SID].versionDelay = 400;
+        try {
+          await js(`(() => { const b = document.querySelector('${active} .makes-step-prev'); b.click(); b.click(); return true; })()`);
+          await waitFor(`document.querySelector('${active} .makes-step-label').textContent === 'v1 of 3'`);
+          await js(`(() => { const b = document.querySelector('${active} .makes-step-next'); b.click(); b.click(); return true; })()`);
+          await waitFor(`document.querySelector('${active} .makes-step-label').textContent === 'v3 of 3'`);
+          await delay(600);  // past the v2 load the first click started: it must not bring v2 back
+          assert.equal(await label(), 'v3 of 3', `two quick Newer clicks reach the latest and stay there (${where})`);
+          assert.equal(await js(`document.querySelector('${active} .design-banner').hidden`), true, `no stale preview banner (${where})`);
+        } finally { delete designs[SID].versionDelay; }
 
         // makes-fullscreen: a true overlay over the window; Escape leaves it and focus returns.
         await js(`(() => { const b = document.querySelector('${active} .makes-fullscreen-btn'); b.focus(); b.click(); })()`);  // a real press focuses the button first
