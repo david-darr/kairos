@@ -48,7 +48,18 @@ module.exports = ({ state, now }) => {
     ...(s.transport === 'stdio' ? { command: s.command, args: s.args } : { url: s.url }), has_api_key: !!s.apiKey,
     header_names: Object.keys(s.headers).sort(), env_names: Object.keys(s.env).sort(), call_timeout_minutes: s.call_timeout_minutes, result_budget: s.result_budget,
     origin: s.origin || 'added', oauth_client: s.oauth ? { client_id: s.oauth.client_id, scopes: s.oauth.scopes || '', has_secret: !!s.oauth.secret } : null,
-    auth: s.oauth || s.auth === 'oauth' ? 'oauth' : 'none', signed_in: !!s.signedIn, status: s.status || null, pinned: !!s.status, held_tools: s.held_tools || [] });
+    auth: s.oauth || s.auth === 'oauth' ? 'oauth' : 'none', signed_in: !!s.signedIn, status: s.status || null, pinned: !!s.status, held_tools: s.held_tools || [],
+    connector: describe(s), opt_in: !!s.chat_opt_in, tool_modes: { ...(s.modes || {}) } });
+  // core/connector_accounts.describe: a server's connector (its address) and its name there; an added account is "<name>-<label>".
+  const groupKey = v => v.connector || v.url || v.command || v.id;
+  function describe(v) {
+    const group = store().servers.filter(x => groupKey(x) === groupKey(v));
+    const first = group.find(x => !x.added_account) || v;
+    const product = v.connector_name || first.name;
+    const account = v.account_label || (v.added_account ? v.name : 'Account 1');
+    return { key: groupKey(v), product, product_id: product.toLowerCase(), description: '', mark: product.toLowerCase(), color: '', account, accounts: group.length,
+      default: !v.added_account, display: group.length > 1 || v.account_label ? `${product} - ${account}` : v.name };
+  }
 
   function secrets(given, previous, label, nameRe) {
     const out = {};
@@ -93,7 +104,7 @@ module.exports = ({ state, now }) => {
     const apps = [];
     for (const server of s.servers) {
       const state_ = !server.enabled ? 'off' : (server.oauth || server.auth === 'oauth') && !server.signedIn ? 'pending' : server.status?.state === 'down' ? 'failed' : server.status?.state === 'working' ? 'connected' : 'pending';
-      apps.push({ id: server.id, kind: 'mcp', label: server.name, category: server.category || 'Other', description: 'An MCP tool server.', state: state_, reason: state_ === 'pending' ? 'Sign in to finish setup.' : '',
+      apps.push({ id: server.id, kind: 'mcp', label: describe(server).display, connector: describe(server), category: server.category || 'Other', description: 'An MCP tool server.', state: state_, reason: state_ === 'pending' ? 'Sign in to finish setup.' : '',
         enabled: server.enabled, auth: server.oauth || server.auth === 'oauth' ? 'oauth' : 'none', multi_account: false, accounts: [{ id: 'server', label: server.name, status: state_ === 'connected' ? 'connected' : 'pending', error: null, default: true, alias: s.aliases[`${server.id}/server`] || '' }],
         tools: server.status?.tools ?? null, held_tools: 0, used_by: (s.users?.[server.id] || []), limited_for: [], catalog_id: server.catalog_id || null });
     }
@@ -345,6 +356,36 @@ module.exports = ({ state, now }) => {
       s.servers.push(server);
       s.customWrites = (s.customWrites || 0) + 1;
       return { connector: maskedServer(server), sign_in_url: body.auth === 'oauth' ? `https://auth.${server.id}.test/authorize?state=fixture` : null };
+    }
+    // Another account of a connector, and renaming one (routes/connectors_page_routes.py, core/connector_accounts.py).
+    if ((m = route.match(/^\/api\/mcp-connectors\/([^/]+)\/everywhere$/)) && method === 'POST') {
+      const server = s.servers.find(v => v.id === decodeURIComponent(m[1]));
+      if (!server) throw new Refusal(404, 'No such connector.');
+      delete server.chat_opt_in; s.everywhereWrites = (s.everywhereWrites || 0) + 1;
+      return { connector: maskedServer(server) };
+    }
+    if ((m = route.match(/^\/api\/mcp-connectors\/([^/]+)\/(accounts|account)$/))) {
+      const server = s.servers.find(v => v.id === decodeURIComponent(m[1]));
+      if (!server) throw new Refusal(404, 'No such connector.');
+      const label = String(body.label || '').trim().replace(/\s+/g, ' ');
+      if (!/^[A-Za-z0-9][A-Za-z0-9 ._@+-]{0,59}$/.test(label)) throw bad('Name the account in up to 60 letters, digits, spaces and . _ - @ +, such as Work or you@work.com.');
+      const group = s.servers.filter(v => groupKey(v) === groupKey(server) && v.id !== (m[2] === 'account' ? server.id : ''));
+      if (group.some(v => describe(v).account.toLowerCase() === label.toLowerCase())) throw bad('This connector already has an account with that name.');
+      if (m[2] === 'account' && method === 'PUT') { server.account_label = label; s.accountWrites = (s.accountWrites || 0) + 1; return { connector: maskedServer(server) }; }
+      if (method !== 'POST') return undefined;
+      if (server.transport === 'stdio') throw bad('A connector that runs a command on this computer has no accounts. To use other details, add it again through Add > Tool server or the import.');
+      const tokened = !server.oauth && server.auth !== 'oauth' && (server.apiKey || Object.keys(server.headers).length);
+      if (tokened && !String(body.token || '').trim()) throw bad('Paste the token, or choose another way to sign in.');
+      if (s.servers.length >= 20) throw bad('Kairos keeps up to 20 MCP servers. Remove one first.');
+      const first = s.servers.find(v => groupKey(v) === groupKey(server) && !v.added_account) || server;
+      const header = Object.keys(server.headers)[0] || '';
+      const added = { id: next(), name: `${first.name}-${label.replace(/[^A-Za-z0-9]+/g, '_')}`, transport: server.transport, url: server.url, command: server.command, args: [...server.args],
+        headers: tokened && header ? { [header]: body.token } : {}, env: {}, oauth: server.oauth, auth: server.auth, apiKey: tokened && !header ? body.token : null, enabled: true,
+        call_timeout_minutes: server.call_timeout_minutes, result_budget: server.result_budget, origin: server.origin, connector: groupKey(server), connector_name: describe(first).product,
+        account_label: label, added_account: true, chat_opt_in: true, modes: { ...(first.modes || {}) }, status: server.auth === 'oauth' || server.oauth ? null : { state: 'working', tools: 3, checked_at: clock(), error: null } };
+      s.servers.push(added);
+      s.accountWrites = (s.accountWrites || 0) + 1;
+      return { connector: maskedServer(added), sign_in_url: added.auth === 'oauth' || added.oauth ? `https://auth.${added.id}.test/authorize?state=fixture` : null };
     }
     if ((m = route.match(/^\/api\/mcp-connectors\/([^/]+)\/(tools|refresh)$/))) {
       const server = s.servers.find(v => v.id === decodeURIComponent(m[1]));

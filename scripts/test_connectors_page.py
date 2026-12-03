@@ -429,6 +429,60 @@ class CatalogAddresses(unittest.TestCase):
         self.assertEqual(integrations.follow_moved(made["id"])["url"], "https://mcp.atlassian.com/v2/mcp", "a second call changes nothing")
 
 
+class SixCatalogAddresses(unittest.TestCase):
+    """David, 2026-12-03: Canva, Klaviyo, context7, AllTrails and Indeed changed; Semgrep stays."""
+
+    def setUp(self):
+        clear()
+
+    def by_id(self, **kw):
+        return {s["id"]: s for s in integrations.mcp_catalog(**kw)}
+
+    def test_canva_and_klaviyo_have_the_documented_addresses(self):
+        catalog = self.by_id()
+        self.assertEqual(catalog["canva"]["url"], "https://api.canva.com/connect/v1/mcp")
+        self.assertEqual(catalog["klaviyo"]["url"], "https://mcp.klaviyo.com/mcp")
+        self.assertEqual(catalog["semgrep"]["url"], "https://mcp.semgrep.ai/mcp", "Semgrep is unchanged")
+
+    def test_a_saved_canva_moves_and_asks_for_a_fresh_sign_in(self):
+        made = integrations.create_mcp_server("canva", "http", url="https://mcp.canva.com/mcp", auth="oauth")
+        data = integrations._load()
+        data[made["id"]]["oauth"] = {"tokens": "x"}
+        integrations.write_json_atomic(integrations.integrations_file(), data)
+        moved = integrations.follow_moved(made["id"])
+        self.assertEqual(moved["url"], "https://api.canva.com/connect/v1/mcp")
+        card = next(i for i in integrations.list_integrations() if i["id"] == made["id"])
+        self.assertTrue(card["address_moved"] and not card["signed_in"], "the card says: address moved, sign in again")
+
+    def test_a_saved_klaviyo_with_the_query_flags_moves_to_the_plain_address(self):
+        old = "https://mcp.klaviyo.com/mcp?core-tools-only=true&disable-tools-with-user-generated-content=true"
+        made = integrations.create_mcp_server("klaviyo", "http", url=old, auth="oauth")
+        self.assertEqual(integrations.follow_moved(made["id"])["url"], "https://mcp.klaviyo.com/mcp")
+
+    def test_context7_needs_a_key_or_oauth_not_no_sign_in(self):
+        entry = self.by_id()["context7"]
+        self.assertEqual(entry["auth"], "oauth")
+        self.assertIn("API key", entry["description"])
+        from services import bot_mcp_config
+        added = bot_mcp_config.add_from_catalog("context7")
+        self.assertEqual(added["auth"], "oauth", "added as a sign-in server; a header token can be set on it")
+
+    def test_alltrails_and_indeed_leave_the_directory_but_saved_ones_still_work(self):
+        self.assertNotIn("alltrails", self.by_id())
+        self.assertNotIn("indeed", self.by_id())
+        self.assertIn("indeed", self.by_id(include_hidden=True))
+        from services import bot_connections, bot_mcp_config
+        with self.assertRaises(bot_mcp_config.McpConfigError):
+            bot_mcp_config.add_from_catalog("alltrails")
+        offered = {a["catalog_id"] for a in bot_connections._available_catalog(set())}
+        self.assertFalse({"alltrails", "indeed"} & offered)
+        made = integrations.create_mcp_server("indeed", "http", url="https://mcp.indeed.com/claude/mcp", auth="oauth")
+        self.assertTrue(integrations.get_integration(made["id"]))
+        self.assertEqual(bot_connections._catalog_match({"url": "https://mcp.indeed.com/claude/mcp"})["id"], "indeed",
+                         "a saved connection keeps its description and category")
+        self.assertEqual(integrations.follow_moved(made["id"])["url"], "https://mcp.indeed.com/claude/mcp", "nothing is deleted or moved")
+
+
 class ClaudeOwnConnectors(unittest.TestCase):
     """`claude mcp list` is never run here: a fake runner hands back its text."""
     LISTING = ("Checking MCP server health...\n\n"

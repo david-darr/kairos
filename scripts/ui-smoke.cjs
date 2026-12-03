@@ -69,6 +69,13 @@ function liveEvent(id, type, value) {
   liveBroadcast({ type, sessionId: id, turnId: run.turnId, revision: run.revision, value });
 }
 function liveFinish(id, status = 'done') { liveChange(id, { status, stopping: false, permission: null, error: null }); }
+// The artifact continuity check's handle on server-owned turns (artifact-continuity-checks.cjs).
+const artifactLiveControls = { emit(id, packet) {
+  if (packet.chunk) liveChunk(id, packet.chunk);
+  if (packet.permission) liveChange(id, { permission: packet.permission });
+  if (packet.error) liveChange(id, { status: 'failed', error: packet.error, permission: null });
+  if (packet.done) liveFinish(id);
+} };
 // The header's controls in plain words (text-controls-checks.cjs): its stand-in server answers only while demoState.textControls is set.
 const textControls = require('./text-controls-checks.cjs');
 const textControlsBackend = textControls.backend({ state: demoState, liveRuns, liveBroadcast, liveChange, liveChunk, liveFinish });
@@ -137,6 +144,9 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (url.pathname === "/api/sessions" && sessionDelay) await delay(sessionDelay);
+    // chat-open-race-checks.cjs: one chat's record and the model choices answer slowly, so a switch lands mid-load.
+    if (demoState.sessionOpenDelay && req.method === 'GET' && /^\/api\/sessions\/[^/]+$/.test(url.pathname)) await delay(demoState.sessionOpenDelay);
+    if (demoState.sessionOpenDelay && url.pathname === '/api/models/choices') await delay(demoState.sessionOpenDelay);
     if (url.pathname === "/api/auth/status" && authStatusDelay) await delay(authStatusDelay);
     if (demoState.sidebarDelay && (url.pathname === "/api/auth/status" || url.pathname === "/api/system/custom-tabs")) await delay(demoState.sidebarDelay);   // shell-speed-checks.cjs: a slow server behind the sidebar
     if (['/api/chat/artifacts', '/api/chat/artifacts/content'].includes(url.pathname) && (demoState.staleArtifacts || []).includes(url.searchParams.get('url'))) {
@@ -348,7 +358,7 @@ app.whenReady().then(async () => {
       if (/^node:electron\/js2c\//.test(details.sourceId || '')) { appConsole.push(details.message); console.log(`(Electron's own webview code logged: ${details.message} at ${details.sourceId})`); return; }
       errors.push(`${details.message} (${details.sourceId}:${details.lineNumber})`); return;
     }
-    if (details.level === 'error' || /ResizeObserver/i.test(details.message)) console.log(`(renderer error during ${stage}: ${details.message})`);
+    if (details.level === 'error' || /ResizeObserver/i.test(details.message)) console.log(`(renderer error during ${stage}: ${details.message} at ${details.sourceId}:${details.lineNumber})`);
     if (details.level === 'error' || /ResizeObserver/i.test(details.message))
       errors.push(/ResizeObserver/i.test(details.message) ? `${details.message} after ${lastCapture} (${details.sourceId}:${details.lineNumber})` : details.message);
   });
@@ -389,7 +399,9 @@ app.whenReady().then(async () => {
     await js("document.documentElement.dataset.appMode === 'bots' && matchMedia('(min-width: 769px)').matches ? import('/static/js/botsPopout.js').then(m => { try { localStorage.setItem('kairos:bots-popout-keep-open', 'true'); } catch {} m.openBotsPopout(); return true; }) : false");
   };
   // A phone Settings page pushes in over 280ms; its width is only meaningful once it has settled.
-  const overflow = async () => { await waitFor("document.getAnimations().filter(a => a.effect?.target?.closest?.('.settings-mobile-page')).length === 0"); return js(`Array.from(document.querySelectorAll('#view-content, #view-content .view-constrained, .chat-input-bar, .settings-content, .cal-left, .panel-dialog, .panel-dialog .modal-body, .forge-project-sidebar, .forge-workspace, .forge-pane, .forge-composer')).filter(e => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 2).map(e => ({class: e.className, width:e.clientWidth, scroll:e.scrollWidth}))`); };
+  // Settled layout first: a finite animation inside what is measured (a page slide, a pane's entrance such as the
+  // Makes overlay's 24px slide-in at 1100px) overflows only while it runs. Endless ones (spinners) never settle.
+  const overflow = async () => { await waitFor("document.getAnimations().filter(a => (a.playState === 'running' || a.pending) && Number.isFinite(a.effect?.getComputedTiming?.().endTime) && a.effect?.target?.closest?.('.settings-mobile-page, #view-content, .panel-dialog')).length === 0"); return js(`Array.from(document.querySelectorAll('#view-content, #view-content .view-constrained, .chat-input-bar, .settings-content, .cal-left, .panel-dialog, .panel-dialog .modal-body, .forge-project-sidebar, .forge-workspace, .forge-pane, .forge-composer')).filter(e => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 2).map(e => ({class: e.className, width:e.clientWidth, scroll:e.scrollWidth}))`); };
   const openPopup = async (opener, ready, label) => {
     // The open dialog, not the first .modal-panel: hidden panels (the Calendar
     // Archive) stay in the page after closing.
@@ -468,6 +480,18 @@ app.whenReady().then(async () => {
       assert.deepEqual(errors, [], 'Design canvas renderer errors');
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['design canvas'], errors }, null, 2));
       console.log('PASS: design canvas.'); console.log('Screenshots: ' + output); return;
+    }
+    if (process.argv.includes('--chat-open-race-only')) {  // Switching chats while one is still loading (chat-open-race-checks.cjs).
+      await require('./chat-open-race-checks.cjs')({ js, waitFor, delay, navigate, demoState, errors });
+      assert.deepEqual(errors, [], 'Chat open race renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['chat open race'], errors }, null, 2));
+      console.log('Screenshots: ' + output); return;
+    }
+    if (process.argv.includes('--artifact-continuity-only')) {  // Documents across chats, navigation and restart alone (artifact-continuity-checks.cjs).
+      await require('./artifact-continuity-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate, writes, demoState, reads, liveControls: artifactLiveControls });
+      assert.deepEqual(errors, [], 'Artifact continuity renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['artifact continuity'], errors }, null, 2));
+      console.log('Screenshots: ' + output); return;
     }
     if (process.argv.includes('--makes-only')) {  // The Makes pane alone: one pane for a chat's designs and files (artifact-pane-checks.cjs makes, design-canvas-checks.cjs makes).
       await require('./artifact-pane-checks.cjs').makes({ js, win, waitFor, capture, base, delay, navigate, errors });
@@ -938,13 +962,8 @@ app.whenReady().then(async () => {
     await require('./artifact-pane-checks.cjs').makes({ js, win, waitFor, capture, base, delay, navigate, errors });
     await require('./artifact-viewer-checks.cjs')({ js, win, waitFor, capture, delay, navigate });
     await require('./artifact-review-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes });
-    await require('./artifact-continuity-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate, writes, demoState, reads,
-      liveControls: { emit(id, packet) {
-        if (packet.chunk) liveChunk(id, packet.chunk);
-        if (packet.permission) liveChange(id, { permission: packet.permission });
-        if (packet.error) liveChange(id, { status: 'failed', error: packet.error, permission: null });
-        if (packet.done) liveFinish(id);
-      } } });
+    await require('./artifact-continuity-checks.cjs')({ js, win, waitFor, capture, base, delay, navigate, writes, demoState, reads, liveControls: artifactLiveControls });
+    await require('./chat-open-race-checks.cjs')({ js, waitFor, delay, navigate, demoState, errors });
     await require('./media-viewer-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState });
     await require('./settings-patch-checks.cjs')({ js, win, waitFor, delay, capture });
     // The Settings window laid out like the phone app, in both looks at two widths (2026-11-29). It changes the demo's admin and Bots flags, so they are put back.

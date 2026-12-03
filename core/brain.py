@@ -40,7 +40,7 @@ from core.constants import DATA_DIR, REPO_CODE_DIRS
 from core.middleware import local_api_base
 from core.vault import resolve_vault_dir
 from core.turn_taint import TurnTaint
-from core import bot_tool_catalog, connector_modes, make_drafts, tool_access
+from core import bot_tool_catalog, connector_accounts, connector_modes, make_drafts, tool_access
 
 # David's ask 2026-09-03: run_turn_stream() used to await the Claude Code CLI
 # subprocess with no timeout at all, so a hung/crashed subprocess (or a
@@ -511,7 +511,7 @@ class Brain:
             # conventions aren't lost) rather than relying purely on tool
             # *descriptions* to imply a model should proactively check
             # memory.
-            system_prompt={"type": "preset", "preset": "claude_code", "append": system_prompt.for_claude(self.is_admin, computer_available=bool(self.session_id or self.agent_id)) + projects.project_addendum(self.project_id) + _agent_addendum(self.agent_prompt)},
+            system_prompt={"type": "preset", "preset": "claude_code", "append": system_prompt.for_claude(self.is_admin, computer_available=bool(self.session_id or self.agent_id)) + projects.project_addendum(self.project_id) + _agent_addendum(self.agent_prompt) + connector_accounts.prompt_note(self.integration_ids)},
             # Lifecycle hooks (services/hook_service.py). Through the SDK's
             # own tool hooks, not can_use_tool: pre-approved tools never
             # reach can_use_tool, and a hook must see every call.

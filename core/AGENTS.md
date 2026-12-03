@@ -31,7 +31,7 @@ where state lives. Routes and services call into it; it never imports `tabs/`.
   `model_prices.py` (the bundled dated price snapshot), `price_feeds.py` (public price lists, daily),
   `context_breakdown.py` (what fills a local or API chat's window, by part). Token usage: `provider_usage.py`, `usage_upgrade.py`, `compaction_limits.py`, `codex_compaction.py`, `context_results.py`.
 - **Integrations:** `integrations.py`, `mcp_client.py`, `mcp_bridge.py`, `connector_modes.py` (each MCP tool's
-  Allowed / Ask / Off, Settings > Connectors), `net_guard.py` (connections checked against private addresses), `mcp_oauth.py`, `connectors/`, `channels/`, `email_send.py`, `email_attachments.py`
+  Allowed / Ask / Off, Settings > Connectors), `connector_accounts.py` (several accounts per connector, one record each), `connector_products.py` (a call's product and account for the chat's chips; `register_product` for built-ins), `net_guard.py` (connections checked against private addresses), `mcp_oauth.py`, `connectors/`, `channels/`, `email_send.py`, `email_attachments.py`
   (reading one, attaching on send and draft), `google_workspace.py`, Microsoft 365: `microsoft_graph.py` (accounts, sign-in, Graph), `microsoft_chat_tools.py`, `microsoft_connector.py`; `dav_client.py`. Push to devices: `mobile_activity.py`
   (the outbox and enrollments), `web_push.py` (browsers), `phone_push.py` (the
   iPhone app, through the push relay; `specs/phone-api.md`).

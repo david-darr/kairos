@@ -37,6 +37,8 @@ def clean_name(name) -> str:
         raise ValueError("Give it a name of up to 40 letters, digits, spaces, dots, - or _.")
     if integrations.reserved_server_name(name):
         raise ValueError("That name is Kairos's own. Choose another name.")
+    if integrations.splits_tool_names(name):
+        raise ValueError(integrations.DOUBLE_UNDERSCORE)
     if _taken(name):
         raise ValueError("You already have a connector with that name.")
     return name

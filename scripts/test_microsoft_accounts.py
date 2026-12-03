@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import httpx  # noqa: E402
 
 from core import accounts, email_attachments, email_read, email_send, email_write  # noqa: E402
-from core import microsoft_chat_tools as tools, microsoft_connector, microsoft_graph as graph  # noqa: E402
+from core import microsoft_chat_tools as tools, microsoft_graph as graph  # noqa: E402
 from core import bot_tool_catalog as catalog, permissions, safety_controls, tool_registry  # noqa: E402
 from core.secret_storage import decrypt, encrypt  # noqa: E402
 from core.turn_taint import TurnTaint  # noqa: E402
@@ -720,16 +720,22 @@ class BotsAndHooks(Fixture):
         self.assertIsNone(graph.request_kind("POST", "/search/query"))
         self.assertEqual(graph.request_kind("POST", "/me/unknown/thing"), bot_policy.OUTBOUND)
 
-    def test_the_connector_product_and_chip(self):
+    def test_registered_through_the_connector_products_hook(self):
+        from core import connector_products as products
         self.add("m1", "chris@company.example", "chris")
-        self.assertEqual(microsoft_connector.product()["logo"], "/static/img/connectors/microsoft.svg")
-        self.assertTrue(Path(__file__).resolve().parents[1].joinpath("static/img/connectors/microsoft.svg").is_file())
-        chip = microsoft_connector.chip("microsoft_calendar", {"action": "list_events"}, "chris")
-        self.assertEqual((chip["name"], chip["account"], chip["action"]), ("Microsoft 365", "chris@company.example", "Read events"))
-        self.assertEqual(microsoft_connector.chip("send_email", {"from_account": "chris@company.example"}, "chris")["action"], "Sent an email")
-        self.assertIsNone(microsoft_connector.chip("send_email", {"from_account": "x@gmail.example"}, "chris"))
-        self.assertEqual(microsoft_connector.accounts("pete"), [])
-        self.assertFalse(microsoft_connector.register(), "no shared hook until feat/connector-accounts is merged")
+        self.add("m2", "chris@school.example", "chris")
+        self.add("m3", "pete@company.example", "pete")
+        chip = products.chip_for("microsoft_calendar", {"action": "list_events", "account": "chris@school.example"}, "chris")
+        self.assertEqual((chip["name"], chip["mark"], chip["account"]), ("Outlook Calendar", "microsoft", "chris@school.example"))
+        chip = products.chip_for("microsoft_files", {"action": "search"}, "chris")
+        self.assertEqual((chip["name"], chip["account"]), ("OneDrive and SharePoint", "chris@company.example"), "the default it used")
+        chip = products.chip_for("microsoft_files", {"action": "list", "account": "pete@company.example"}, "chris")
+        self.assertIsNone(chip["account"], "a chip never names an account the owner could not use")
+        mail = products.chip_for("send_email", {"from_account": "chris@company.example"}, "chris")
+        self.assertEqual((mail["name"], mail["mark"]), ("Outlook", "microsoft"))
+        row = next(p for p in products.builtin_products("chris") if p["id"] == "microsoft")
+        self.assertEqual([a["label"] for a in row["accounts"]], ["chris@company.example", "chris@school.example"])
+        self.assertNotIn("pete@company.example", json.dumps(products.builtin_products("chris")))
 
     def test_routes(self):
         from fastapi import FastAPI

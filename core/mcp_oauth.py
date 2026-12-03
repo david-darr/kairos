@@ -190,6 +190,28 @@ def _remember_endpoints(item_id: str, context) -> None:
     _save_oauth(item_id, oauth)
 
 
+# Sign-in pages that let a person pick another account when asked (feat/connector-accounts): the documented OpenID
+# Connect value each one supports. Another provider gets the page unchanged, since an unknown prompt value can be
+# refused there; the Add account form says to sign out of the other account in the browser first.
+ACCOUNT_PROMPTS = {"accounts.google.com": "select_account", "login.microsoftonline.com": "select_account",
+                   "login.live.com": "select_account"}
+
+
+def choose_account_url(url: str, label: Optional[str] = None) -> str:
+    """The provider's sign-in address with prompt=select_account (and login_hint when the account's name is an email
+    address) for a provider in ACCOUNT_PROMPTS; any other address unchanged. An existing prompt is left alone."""
+    from urllib.parse import urlencode, urlsplit, urlunsplit
+    parts = urlsplit(url)
+    prompt = ACCOUNT_PROMPTS.get((parts.hostname or "").lower())
+    query = parse_qs(parts.query)
+    if not prompt or "prompt" in query:
+        return url
+    extra = {"prompt": prompt}
+    if label and re.fullmatch(r"[^@\s]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,}", label) and "login_hint" not in query:
+        extra["login_hint"] = label
+    return urlunsplit(parts._replace(query=(parts.query + "&" if parts.query else "") + urlencode(extra)))
+
+
 async def start_sign_in(item_id: str, redirect_uri: str) -> dict:
     """Begin signing in to one MCP server. Returns {"url": ...} for the
     browser, or {"signed_in": True} when stored tokens already work."""
@@ -220,6 +242,8 @@ async def start_sign_in(item_id: str, redirect_uri: str) -> dict:
     async def redirect_handler(authorization_url: str) -> None:
         if url_ready.done():
             return
+        if item.get("added_account"):   # another account of a connector: let the provider ask which account
+            authorization_url = choose_account_url(authorization_url, item.get("account_label"))
         try:  # the provider's own sign-in page is shown to a person, so it must be a safe address
             secure_url(authorization_url, "The provider's sign-in address")
             url_ready.set_result(authorization_url)

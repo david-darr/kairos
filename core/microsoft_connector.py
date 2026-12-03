@@ -1,79 +1,55 @@
-"""Microsoft 365 as a connector product with accounts, for the inline chat chip and the + menu's connector popup
-(2026-12-03). The connector-accounts builder (feat/connector-accounts) is adding the shared "connector product +
-account" hook in parallel; until it is merged, this small adapter holds what that hook needs, and register() hands it
-over the moment a hook module exists. Nothing here reads or returns a token.
+"""Microsoft 365 as connector products (2026-12-03), through core/connector_products.py's register_product (the hook
+feat/connector-accounts added): the chat's inline chips name the product, the account that really acted and what it
+did, and the + menu's Connectors popover lists the owner's Microsoft accounts. Imported by core/connector_products.py.
 
-    product()                       -> {"id", "name", "logo", "description", "tools"}
-    accounts(owner)                 -> [{"id", "label", "status"}]           the owner's own accounts only
-    chip(tool, args, owner)         -> {"product", "name", "logo", "account", "action"} or None
+- "microsoft": the + popover's row, with the owner's accounts (no tools of its own).
+- "microsoft_calendar" (Outlook Calendar) and "microsoft_files" (OneDrive and SharePoint): the two tools, each chip
+  naming the account exactly as core/microsoft_chat_tools.py resolves it for that owner (never the model's argument).
+- Outlook mail goes through the shared email tools (product "email"); register_email_brand makes a chip for an Outlook
+  mailbox read "Outlook" with the Microsoft mark, as a Gmail one reads "Gmail".
+Nothing here reads a token or decides access.
 """
 from __future__ import annotations
 
 from typing import Optional
 
-PRODUCT_ID = "microsoft"
-LOGO = "/static/img/connectors/microsoft.svg"
-TOOLS = {"microsoft_calendar": "Calendar", "microsoft_files": "OneDrive and SharePoint"}
-EMAIL_TOOLS = ("list_email", "read_email", "read_email_attachment", "draft_email", "organize_email", "send_email")
-_ACTIONS = {"list_calendars": "Listed calendars", "list_events": "Read events", "get": "Read an event",
-            "create": "Created an event", "update": "Changed an event", "delete": "Deleted",
-            "list": "Listed files", "shared": "Listed shared files", "search": "Searched files", "info": "Read file details",
-            "read": "Read a file", "download": "Downloaded a file", "permissions": "Read sharing", "upload": "Uploaded a file",
-            "create_folder": "Made a folder", "rename": "Renamed", "move": "Moved", "share": "Shared", "link": "Made a link",
-            "unshare": "Removed a share"}
-_EMAIL = {"list_email": "Searched mail", "read_email": "Read an email", "read_email_attachment": "Read an attachment",
-          "draft_email": "Saved a draft", "organize_email": "Organised mail", "send_email": "Sent an email"}
+from core import connector_products
+
+COLOR = "#0078D4"
+TOOLS = {"microsoft_calendar": ("Outlook Calendar", "Events in Outlook calendars", "calendar_read"),
+         "microsoft_files": ("OneDrive and SharePoint", "Files in OneDrive and SharePoint", "files_read")}
 
 
-def product() -> dict:
-    return {"id": PRODUCT_ID, "name": "Microsoft 365", "logo": LOGO,
-            "description": "Outlook mail, calendar, OneDrive and SharePoint", "tools": dict(TOOLS)}
-
-
-def accounts(owner: Optional[str]) -> list[dict]:
+def accounts(user: Optional[str]) -> list[dict]:
+    """The owner's own Microsoft accounts for the + popover; never a token."""
     from core import microsoft_graph
-    return [{"id": a["id"], "label": f"Microsoft 365 - {a.get('email')}",
-             "status": "error" if a.get("error") else "connected"} for a in microsoft_graph.accounts_for(owner)]
+    return [{"id": a["id"], "label": a.get("email") or a["id"]} for a in microsoft_graph.accounts_for(user)]
 
 
-def _is_outlook(address, owner) -> Optional[str]:
+def resolve(owner, requested, admin, tool) -> Optional[str]:
+    """The address of the account the call really uses, as the tool resolves it; None when it would not resolve."""
+    from core import microsoft_graph
+    capability = TOOLS.get(tool, (None, None, None))[2]
+    ident = microsoft_graph.resolve_account(owner, requested, capability)
+    return microsoft_graph.label(ident)
+
+
+def outlook_mailbox(owner, address) -> Optional[dict]:
+    """An email tool's chip for an Outlook mailbox of this owner reads "Outlook"."""
     from core import microsoft_graph
     wanted = str(address or "").strip().lower()
-    for item in microsoft_graph.accounts_for(owner):
-        if wanted and (item.get("email") or "").lower() == wanted:
-            return item.get("email")
+    if wanted and any((a.get("email") or "").lower() == wanted for a in microsoft_graph.accounts_for(owner)):
+        return {"product": "outlook", "name": "Outlook", "mark": "microsoft", "color": COLOR}
     return None
 
 
-def chip(tool: str, args, owner: Optional[str]) -> Optional[dict]:
-    """What the chat's inline chip shows for one call: the Microsoft calendar and files tools always, and an email tool
-    when the mailbox it names is an Outlook one. The account shown is the one named, else the owner's default."""
-    args = args if isinstance(args, dict) else {}
-    from core import microsoft_graph
-    if tool in TOOLS:
-        action = _ACTIONS.get(str(args.get("action") or ""), "Used")
-        try:
-            account = microsoft_graph.label(microsoft_graph.resolve_account(owner, args.get("account")))
-        except microsoft_graph.MicrosoftError:
-            account = ""
-    elif tool in EMAIL_TOOLS:
-        account = _is_outlook(args.get("account") or args.get("from_account"), owner)
-        if not account and not str(args.get("id") or args.get("reply_to") or "").startswith("m."):
-            return None
-        action = _EMAIL[tool]
-    else:
-        return None
-    return {"product": PRODUCT_ID, "name": "Microsoft 365", "logo": LOGO, "account": account or "", "action": action}
+def register() -> None:
+    connector_products.register_product("microsoft", "Microsoft 365", description="Outlook mail, calendar, OneDrive and SharePoint",
+                                        mark="microsoft", color=COLOR, accounts=accounts)
+    for tool, (name, description, _capability) in TOOLS.items():
+        connector_products.register_product(tool, name, description=description, mark="microsoft", color=COLOR,
+                                            tools=(tool,), resolve_account=resolve)
+    connector_products.register_email_brand(outlook_mailbox)
 
 
-def register() -> bool:
-    """Hand the product to the shared connector hook when it exists (feat/connector-accounts). True when it did."""
-    try:
-        from core import connector_products   # noqa: F401 - added by the parallel builder; absent until merged
-    except ImportError:
-        return False
-    hook = getattr(connector_products, "register_product", None)
-    if not callable(hook):
-        return False
-    hook({**product(), "accounts": accounts, "chip": chip})
-    return True
+register()

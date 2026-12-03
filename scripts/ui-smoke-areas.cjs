@@ -30,7 +30,7 @@ const AREAS = [
   { name: 'Browse', runs: [['ui-smoke', '--browse-only']],
     files: [/^static\/js\/(views\/browse|browseHome|browseLook|browseWindow|browserPane)\.js$/, /^static\/css\/browse\.css$/, /^scripts\/(browse-(ui|media)-checks\.cjs|fixtures\/browse-)/] },
   { name: 'Bots', runs: [['ui-smoke', '--bots-only']],
-    files: [/^static\/js\/(bots|botStatus|botNotifications|views\/bots|settingsIntegrations|connector)/, /^static\/css\/bots/, /^scripts\/(bots-.+-checks\.cjs|fixtures\/bots-)/] },
+    files: [/^static\/js\/(bots|botStatus|botNotifications|views\/bots|settingsIntegrations|connector)/, /^static\/css\/(bots|connectors)/, /^scripts\/(bots-.+-checks\.cjs|fixtures\/bots-)/] },
   { name: 'Agents (bot conversations, call, village)', runs: [['ui-smoke', '--agents-call-only'], ['ui-smoke', '--agents-ecosystem-only'], ['ui-smoke', '--agents-messenger-only'], ['ui-smoke', '--agents-layout-only'], ['ui-smoke', '--agents-birth-only'], ['ui-smoke', '--agents-profile-only'], ['ui-smoke', '--agents-phone-only']],
     files: [/^static\/js\/(agent[A-Z]|agentsMessenger|ecosystem|views\/agents|sessionChat|permissionPrompt|routinesPanel|call[A-Z])/, /^static\/css\/(agent-ecosystem|agents-messages|redesign-agents)\.css$/, /^scripts\/(agents-.+-checks|ecosystem-model-checks)\.cjs$/] },
   { name: 'Design canvas', runs: [['ui-smoke', '--design-only'], ['ui-smoke', '--makes-only']],

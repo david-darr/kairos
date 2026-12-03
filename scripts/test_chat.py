@@ -2808,9 +2808,9 @@ class McpClientTests(unittest.TestCase):
 
     def test_the_catalog_lists_hermes_servers_and_local_rea_and_marks_those_added(self):
         from core import integrations
-        catalog = integrations.mcp_catalog()
-        self.assertEqual(len(catalog), 66)
-        self.assertEqual(sum(1 for s in catalog if s["auth"] == "none"), 11)
+        catalog = integrations.mcp_catalog()   # AllTrails and Indeed are hidden, context7 now asks to sign in (2026-12-03)
+        self.assertEqual(len(catalog), 64)
+        self.assertEqual(sum(1 for s in catalog if s["auth"] == "none"), 9)
         self.assertTrue(all(s["name"] and s["description"] and (s.get("url") or s.get("package")
                             or s["transport"] == "builtin") for s in catalog))
         self.assertNotIn('roblox-studio', {s['id'] for s in catalog}, 'Roblox is an optional add-on')
