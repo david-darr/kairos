@@ -98,14 +98,20 @@ export function mountChatTimeline(main, messages, getSessionId) {
   // The space the transcript keeps under a header that floats over it (redesign-chat.css, scroll-padding-top).
   const headerRoom = () => parseFloat(getComputedStyle(messages).scrollPaddingTop) || 0;
 
-  function syncCurrent() {
+  // Every read before any write: a point's style.top or class written between two reads made the next read restyle the
+  // page again, so placing 17 points on a just-opened 140-message chat took 17 style passes, 443 ms on the main thread
+  // (chat-speed-checks, 2026-12-03). Reading all the cards first costs one.
+  function cardTops() {
+    const base = messages.getBoundingClientRect().top - messages.scrollTop;
+    return entries.map(entry => entry.card.getBoundingClientRect().top - base);
+  }
+
+  function markCurrent(tops) {
     const position = messages.scrollTop + headerRoom() + 64;
+    const atEnd = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 40;
     let current = 0;
-    entries.forEach((entry, index) => {
-      const target = entry.card.getBoundingClientRect().top - messages.getBoundingClientRect().top + messages.scrollTop;
-      if (target <= position) current = index;
-    });
-    if (messages.scrollHeight - messages.scrollTop - messages.clientHeight < 40) current = entries.length - 1;
+    tops.forEach((top, index) => { if (top <= position) current = index; });
+    if (atEnd) current = entries.length - 1;
     entries.forEach((entry, index) => {
       entry.button.classList.toggle('active', index === current);
       if (index === current) entry.button.setAttribute('aria-current', 'location');
@@ -113,15 +119,17 @@ export function mountChatTimeline(main, messages, getSessionId) {
     });
   }
 
+  function syncCurrent() { markCurrent(cardTops()); }
+
   function positionPoints() {
     rail.hidden = candidateCount < 8 || messages.scrollHeight <= messages.clientHeight + 50;
     if (rail.hidden) return;
     const transcriptHeight = Math.max(1, messages.scrollHeight);
-    entries.forEach(entry => {
-      const top = entry.card.getBoundingClientRect().top - messages.getBoundingClientRect().top + messages.scrollTop;
-      entry.button.style.top = `${Math.min(100, Math.max(0, top / transcriptHeight * 100))}%`;
+    const tops = cardTops();
+    entries.forEach((entry, index) => {
+      entry.button.style.top = `${Math.min(100, Math.max(0, tops[index] / transcriptHeight * 100))}%`;
     });
-    syncCurrent();
+    markCurrent(tops);
   }
 
   function update(session) {
