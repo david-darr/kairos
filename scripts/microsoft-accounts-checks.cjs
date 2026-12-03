@@ -125,11 +125,13 @@ module.exports = async ({ js, waitFor, capture, navigate, overflow, writes, demo
           for (const mode of ['night', 'default']) {
             win.setContentSize(width, height);
             await look(mode);
-            await js("import('/static/js/views/settings.js').then(m => m.openSettingsWindow('connections'))");
-            await waitFor("document.querySelector('.set-page')?.dataset.page === 'connections' && document.querySelectorAll('.ms365-settings .ms365-account').length === 2", 20000);
+            // The app's own way in: the window on a desktop, the full page on a phone (opening the window at phone width
+            // would pin it that narrow for every later Settings check).
+            await js("document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab: 'settings', section: 'connections' } })); true");
+            await waitFor("document.querySelectorAll('.ms365-settings .ms365-account').length === 2", 20000);
             const where = `settings ${size} ${mode === 'default' ? 'parchment' : 'night'}`;
             assert.match(await js("document.querySelector('.ms365-settings .ms365-app-line').textContent"), /App registration/, `${where}: the registration line`);
-            const off = await js("(() => { const h = document.querySelector('.bots-settings-host') || document.querySelector('.settings-content'); return h.scrollWidth - h.clientWidth; })()");
+            const off = await js("(() => { const h = document.querySelector('.settings-mobile-page .bots-settings-host, .modal-backdrop:not(.hidden) .bots-settings-host') || document.querySelector('.settings-mobile-page') || document.scrollingElement; return h.scrollWidth - h.clientWidth; })()");
             assert.ok(off <= 1, `${where}: no sideways scroll (${off}px)`);
             await js("document.querySelector('.ms365-card').scrollIntoView({ block: 'start' })");
             await capture?.(`microsoft-settings-${size}-${mode === 'default' ? 'parchment' : 'night'}`);
@@ -139,6 +141,8 @@ module.exports = async ({ js, waitFor, capture, navigate, overflow, writes, demo
       } finally {
         await closeSettings().catch(() => {});
         win.setContentSize(1440, 900);
+        // Leave the Settings window unpinned, so the next check sizes it afresh for the desktop.
+        await js("(() => { const w = document.querySelector('.settings-window'); if (w) { delete w.dataset.pinned; for (const p of ['position', 'left', 'top', 'width', 'height', 'maxWidth', 'maxHeight']) w.style[p] = ''; } return true; })()").catch(() => {});
         await look('night').catch(() => {});
         await restore();
       }
