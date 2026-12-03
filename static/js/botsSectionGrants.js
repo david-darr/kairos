@@ -168,7 +168,7 @@ export function mount(host, ctx) {
       h('span', { class: 'bots-row-hint', text: staleNote }), Button({ label: 'Reload', iconName: 'refresh-cw', onClick: () => load() })]));
     root.append(Card({ label: 'What it can reach', className: 'bots-grants-ceiling', children: ceilingLines(access).map(note) }));
     const apps = access.apps.flatMap(app => appRows(app));
-    root.append(Card({ label: 'Connected apps', children: apps.length ? apps : [note('No apps are connected yet. Add one in Settings > Connections > Integrations.')] }));
+    root.append(Card({ label: 'Connected apps', children: apps.length ? apps : [note('No apps are connected yet. Add one in Settings > Connectors.')] }));
     if (advancedNow(ctx)) root.append(nativeCard());
     if (focus) root.querySelector('.bots-grants-search')?.focus();
   }

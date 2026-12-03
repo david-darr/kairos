@@ -25,7 +25,7 @@ for (const admin of [true, false]) {
   assert.deepEqual(Array.from(board[1].sections, section => section.id), ['appearance', 'layout', 'notifications', 'reach-me', 'safety', 'shortcuts']);
   // "Integrations" and "Connected apps" are one page, "Connections", for members too (its chat and calendar half is admin-only inside the page).
   const connections = board.find(group => group.id === 'connections').sections.find(section => section.id === 'connections');
-  assert.ok(connections && connections.label === 'Integrations' && ['calendar', 'email', 'bots', 'apps', 'integrations', 'connected apps'].every(word => connections.keywords.includes(word)));
+  assert.ok(connections && connections.label === 'Connectors' && ['calendar', 'email', 'bots', 'apps', 'integrations', 'connected apps'].every(word => connections.keywords.includes(word)));
   assert.ok(!ids(board).includes('integrations') && !ids(board).includes('bot-apps'), 'the two old ids are aliases, not pages');
   assert.ok(!board.find(group => group.id === 'bots').sections.some(section => section.id === 'connections'));
   assert.ok(!(board.find(group => group.id === 'access')?.sections || []).some(section => section.id === 'remote'));

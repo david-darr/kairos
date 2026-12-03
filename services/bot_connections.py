@@ -184,7 +184,7 @@ def _native_apps(owner: str, agents: list[dict], google: GoogleAdapter, email: E
                 accounts = google.accounts(owner)
                 app["accounts"] = _apply_aliases("google", accounts)
                 if not google.configured():
-                    app["state"], app["reason"] = "unavailable", "Add your Google OAuth client ID in Settings > Integrations first."
+                    app["state"], app["reason"] = "unavailable", "Add your Google OAuth client ID in Settings > Connectors first."
             elif spec["id"] == "email":
                 app["accounts"] = _apply_aliases("email", email.accounts(owner))
         except Exception as error:  # a broken upstream shows as unavailable, never as an empty list that hides it

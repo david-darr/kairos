@@ -476,14 +476,16 @@ class UnattendedConnectors(unittest.TestCase):
         self.assertFalse(brain._options().strict_mcp_config)
         self.assertGreater(brain._hook_timeout(), 3600, "the hook may wait the unattended hour")
         for read in ("mcp__claude_ai_Gmail__search_threads", "mcp__claude_ai_Gmail__get_thread",
-                     "mcp__claude_ai_Gmail__list_labels", "mcp__claude_ai_Google_Drive__download_file_content"):
+                     "mcp__claude_ai_Gmail__list_labels"):
             self.assertIsNone(brain._unattended_refusal(read), read)
             self.assertFalse(brain._connector_needs_ok(read), read)
         # Review M2: not a deny-list of two words. Every non-read verb, and an unknown one, waits in the Inbox.
         for outside in ("mcp__claude_ai_Gmail__send_message", "mcp__claude_ai_Gmail__forward", "mcp__claude_ai_Gmail__reply",
                         "mcp__claude_ai_Google_Calendar__create_event", "mcp__claude_ai_Google_Calendar__respond_to_event",
                         "mcp__claude_ai_Google_Drive__share_file", "mcp__claude_ai_Gmail__frobnicate",
-                        "mcp__claude_ai_Gmail__getaway_post"):
+                        "mcp__claude_ai_Gmail__getaway_post",
+                        # Connectors review S2 (2026-12-02): download, fetch and query are not plain reads, so they wait too.
+                        "mcp__claude_ai_Google_Drive__download_file_content", "mcp__claude_ai_Gmail__fetch_url", "mcp__claude_ai_Google_Drive__query_files"):
             self.assertIsNone(brain._unattended_refusal(outside), outside)
             self.assertTrue(brain._connector_needs_ok(outside), outside)
         self.assertIn("was not given", brain._unattended_refusal("mcp__claude_ai_Slack__post_message"))

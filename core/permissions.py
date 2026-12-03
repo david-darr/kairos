@@ -606,7 +606,8 @@ async def decide(*, surface: str, tool: str, arguments: dict, title: str = "", d
                  target: str | None = None, choices: list[dict] | None = None,
                  timeout: float = DEFAULT_TIMEOUT_SECONDS, is_admin: bool = False,
                  force_prompt: bool = False, agent_id: str | None = None,
-                 mcp: tuple | None = None, bot_context: dict | None = None) -> Decision:
+                 mcp: tuple | None = None, bot_context: dict | None = None,
+                 connector_mode: str | None = None) -> Decision:
     """Answer from a rule, or ask the person and wait. A bot's grant ceiling is judged first (Auto and
     Full cannot lift it); then its approval level (core/bot_policy.py), which can only narrow what the
     ceiling allows. `bot_context` is trusted caller state: provider, invocation_id, cwd, outer."""
@@ -618,6 +619,21 @@ async def decide(*, surface: str, tool: str, arguments: dict, title: str = "", d
     if denied is not None:
         return denied
     target = target if target is not None else derive_target(tool, arguments)
+    # A connector tool's mode from Settings > Connectors (core/connector_modes.py), worked out by the caller (it already
+    # asks again for a non-read tool once the turn read outside text). Off refuses; Ask always asks (no saved rule stands
+    # in); Allowed answers only in a chat the person is watching, never for a bot or a run nobody watches.
+    if connector_mode == "off":
+        return Decision("deny", f"{tool} is turned off in Settings > Connectors.")
+    if connector_mode == "ask":
+        force_prompt = True
+    elif (connector_mode == "allow" and surface.startswith("chat:") and not (agent_id or _surface_bot(surface))
+            and _ask_queue(surface) is not None):
+        # Only while the person is there: the chat's window is open, and a turn nobody started by hand (a background
+        # turn, a nested chat's turn) only while they have that chat on screen (core/chat_watch.py, review N2).
+        data = _load()
+        _record(data, {"decision": "allow", "source": "connector_allowed", "tool": tool, "content": target})
+        _save(data)
+        return Decision("allow", "Allowed in Settings > Connectors.")
     # Builder imports/connections and first-run app commands need explicit
     # review when requested, even on an Auto surface.
     #

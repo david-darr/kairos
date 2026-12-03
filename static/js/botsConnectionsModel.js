@@ -94,7 +94,7 @@ export function serverBadges(server) {
   return badges;
 }
 // The page's one filter set (Settings > Connections, 2026-11-17): All, Connected, Not connected, Tool servers.
-export const FILTERS = [['all', 'All'], ['connected', 'Connected'], ['not_connected', 'Not connected'], ['mcp', 'Tool servers']];
+export const FILTERS = [['all', 'All'], ['connected', 'Connected'], ['not_connected', 'Not connected'], ['mcp', 'Connectors']];
 // A bot MCP server counts as connected when it is on and its last test worked.
 export const serverConnected = server => !!server.enabled && server.status?.state === 'working';
 export function serverHealth(server) {

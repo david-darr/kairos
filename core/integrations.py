@@ -100,6 +100,8 @@ def _masked(item: dict) -> dict:
                                 "has_secret": bool(client.get("client_secret_encrypted"))} if client else None)
         out["auth"] = item.get("auth") or ("key" if item.get("api_key_encrypted") else "none")
         out["signed_in"] = bool((item.get("oauth") or {}).get("tokens"))
+        # Moved to a provider's new catalog address (follow_moved) and not signed in again yet.
+        out["address_moved"] = bool(item.get("moved_from_catalog")) and not out["signed_in"]
         status = item.get("status")
         if out["auth"] == "oauth":
             # A sign-in, sign-out or dead refresh changes the tokens without a check,
@@ -110,6 +112,7 @@ def _masked(item: dict) -> dict:
                 status = None
         out["status"] = status
         out["pinned"] = "pinned_tools" in item
+        out["tool_modes"] = dict(item.get("tool_modes") or {})   # Settings > Connectors (core/connector_modes.py)
         out["held_tools"] = [{"name": name, **{k: held[k] for k in ("kind", "description")}}
                              for name, held in sorted((item.get("held_tools") or {}).items())]
     elif item["kind"] in ("caldav_calendar", "carddav_contacts", "ical_feed"):
@@ -124,6 +127,93 @@ def list_integrations() -> list[dict]:
 
 
 CATALOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcp_catalog.json")
+# Catalog addresses a provider has moved since the Hermes snapshot, each checked on the provider's own MCP page
+# (2026-12-02). Kept here, not in the generated JSON, so a regeneration cannot bring the old address back; a server
+# added at an old address moves to the new one the next time it is checked or signed in to (follow_moved).
+CATALOG_MOVED = {
+    "https://mcp.atlassian.com/v1/mcp/authv2": "https://mcp.atlassian.com/v2/mcp",   # support.atlassian.com, Rovo remote MCP
+    "https://mcp.datadoghq.com/api/unstable/mcp-server/mcp": "https://mcp.datadoghq.com/v1/mcp",   # docs.datadoghq.com/mcp_server/setup
+    "https://netlify-mcp.netlify.app/mcp": "https://mcp.netlify.com/mcp",   # docs.netlify.com agent setup guides
+    "https://mcp.squareup.com/sse": "https://mcp.squareup.com/mcp",   # developer.squareup.com/docs/mcp
+}
+
+
+# -- addresses an account without machine access may not reach (review S1, 2026-12-02) ------------------------------
+# A remote MCP server is called from this computer, so for an account without the machine-access grant it may not be
+# this computer or its private network: the same rule as model connections (accounts.refuse_host_only_address), plus
+# what the name resolves to, checked when the server is saved and again before Kairos connects or hands it to a model.
+_resolved: dict = {}   # host -> (checked at, private?)
+
+
+def _private_address(text: str) -> bool:
+    import ipaddress
+    try:
+        address = ipaddress.ip_address(text.split("%")[0])
+    except ValueError:
+        return False
+    return (address.is_loopback or address.is_private or address.is_link_local or address.is_unspecified
+            or address.is_reserved or address.is_multicast
+            or (getattr(address, "ipv4_mapped", None) is not None and _private_address(str(address.ipv4_mapped))))
+
+
+def _resolves_private(host: str) -> bool:
+    import socket
+    now = time.time()
+    hit = _resolved.get(host)
+    if hit and now - hit[0] < 60:
+        return hit[1]
+    try:
+        found = {info[4][0] for info in socket.getaddrinfo(host, None)}
+    except (OSError, UnicodeError):
+        found = set()
+    private = any(_private_address(a) for a in found)
+    _resolved[host] = (now, private)
+    return private
+
+
+def refuse_private_mcp(url: str, what: str = "connect to a tool server") -> None:
+    """Raise accounts.MachineAccessDenied (a ValueError) when an account without machine access names this
+    computer or its network, as written or as the name resolves now. Accounts with the grant: no check."""
+    from urllib.parse import urlsplit
+    if accounts.has_machine_access():
+        return
+    accounts.refuse_host_only_address(url, what)
+    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    if _private_address(host) or (host and _resolves_private(host)):
+        raise accounts.MachineAccessDenied(f"This account can't {what} on this computer or its network. "
+                                           "Ask an admin to turn on machine access, or use a hosted address.")
+
+
+def reachable(item: dict) -> bool:
+    """Whether Kairos may connect to this http server for the current account now (the address check above)."""
+    if item.get("mcp_type") != "http":
+        return True
+    try:
+        refuse_private_mcp(item.get("url") or "")
+        return True
+    except ValueError:
+        return False
+
+
+def follow_moved(item_id: str) -> Optional[dict]:
+    """Move a server added at a catalog address its provider retired to the new address. Its sign-in and saved
+    secrets were made for the old address, so they are dropped (the person signs in again). Returns the record."""
+    data = _load()
+    item = data.get(item_id)
+    if not item or item.get("kind") != "mcp_server":
+        return item
+    new = CATALOG_MOVED.get((item.get("url") or "").rstrip("/")) or CATALOG_MOVED.get(item.get("url") or "")
+    if not new:
+        return item
+    from urllib.parse import urlsplit
+    same_host = urlsplit(item.get("url") or "").hostname == urlsplit(new).hostname
+    item["url"] = new
+    # A sign-in was issued for the old address, so it goes; a saved key or header stays only on the same host.
+    for key in ("oauth", "status") + (() if same_host else ("api_key_encrypted", "headers_encrypted")):
+        item.pop(key, None)
+    item["moved_from_catalog"] = True   # the card says it was signed out because the address moved
+    write_json_atomic(integrations_file(), data)
+    return item
 
 
 def mcp_catalog() -> list[dict]:
@@ -134,7 +224,7 @@ def mcp_catalog() -> list[dict]:
     Server integration."""
     import json
     with open(CATALOG_FILE, encoding="utf-8") as f:
-        servers = json.load(f)["servers"]
+        servers = [{**s, "url": CATALOG_MOVED.get(s.get("url"), s.get("url"))} for s in json.load(f)["servers"]]
     # REA is a local command rather than a hosted HTTP endpoint. Keep it
     # separate from the Hermes-sourced JSON catalog and its regeneration rule.
     from core.rea_integration import REA_PACKAGE, existing
@@ -184,6 +274,8 @@ def list_mcp_servers_runtime(only_ids: Optional[list[str]] = None) -> dict[str, 
             if is_rea(item):
                 cfg.setdefault("env", {})["REA_MCP_INPUT_SCHEMA_PROFILE"] = "compact"
         else:
+            if not reachable(item):
+                continue   # an address this account may not reach (review S1): never handed to a model
             cfg = {"type": "sse" if item.get("http_kind") == "sse" else "http", "url": item["url"]}
             if item.get("auth") == "oauth":
                 # Signed in through core/mcp_oauth.py, which keeps the token
@@ -241,6 +333,9 @@ def record_check(item_id: Optional[str] = None, tools: Optional[list[dict]] = No
         # The server's own read-only claim for each tool that made one; app grants classify from it (kept apart so
         # the discovered catalog's shape stays as composer references expect it).
         item["tool_read_only"] = {t["name"]: t["read_only"] for t in tools if isinstance(t.get("read_only"), bool)}
+        # What the Connectors page's tool modes judge by (core/connector_modes.py): annotations and free-text arguments.
+        from core import connector_modes
+        item["tool_hints"] = {t["name"]: connector_modes.hints_of(t) for t in tools}
         if "pinned_tools" not in item:
             item["pinned_tools"] = {n: c["fingerprint"] for n, c in current.items()}
         pinned = item["pinned_tools"]
@@ -270,7 +365,7 @@ def reference_tools(only_ids=None, user=None, is_admin=False, surface="claude") 
                 or (item.get("auth") == "oauth" and not (item.get("oauth") or {}).get("tokens"))):
             continue
         for name, tool in (item.get("discovered_tools") or {}).items():
-            if (name in (item.get("held_tools") or {})
+            if (name in (item.get("held_tools") or {}) or (item.get("tool_modes") or {}).get(name) == "off"
                     or (item.get("pinned_tools") or {}).get(name) != tool.get("fingerprint")):
                 continue
             if surface == "openai":
@@ -290,6 +385,15 @@ def held_tools(only_ids: Optional[list[str]] = None) -> dict[str, set]:
     return {item["name"]: set(item.get("held_tools") or {}) for item in _load().values()
             if item.get("kind") == "mcp_server" and (only_ids is None or item["id"] in only_ids)
             and item.get("held_tools")}
+
+
+def hidden_tools(only_ids: Optional[list[str]] = None) -> dict[str, set]:
+    """Tool names no model is offered, by server name: those held for review and those turned Off on the Connectors page."""
+    from core import connector_modes
+    out = {name: set(tools) for name, tools in held_tools(only_ids).items()}
+    for name, tools in connector_modes.off_tools(only_ids).items():
+        out.setdefault(name, set()).update(tools)
+    return out
 
 
 def claude_tool_name(server: str, tool: str) -> str:
@@ -380,6 +484,7 @@ def create_mcp_server(name: str, mcp_type: str, command: Optional[str] = None,
         # so a token or sign-in never crosses the network in the clear. Imported here: core/mcp_oauth imports this module.
         from core import mcp_oauth
         mcp_oauth.secure_url(url, "The address")
+        refuse_private_mcp(url)
     if auth not in (None, "oauth") or (auth == "oauth" and mcp_type != "http"):
         raise ValueError("auth may only be 'oauth', and only for an http MCP server")
     data = _load()
@@ -402,7 +507,7 @@ def create_mcp_server(name: str, mcp_type: str, command: Optional[str] = None,
     if auth:
         data[item_id]["auth"] = auth
     if previous:
-        for key in ("pinned_tools", "enabled", "call_timeout_minutes", "result_budget", "origin", "http_kind"):
+        for key in ("pinned_tools", "enabled", "call_timeout_minutes", "result_budget", "origin", "http_kind", "tool_modes"):
             if key in previous:
                 data[item_id][key] = previous[key]
         if keep_api_key and not api_key:
@@ -443,6 +548,8 @@ def save_mcp_config(fields: dict, replace_id: Optional[str] = None) -> dict:
     value, True keeps it, a missing name is removed. Tool pins, health and a still-valid sign-in carry over."""
     if fields.get("mcp_type") == "stdio":
         accounts.require_machine_access("A local MCP command")
+    elif fields.get("url"):
+        refuse_private_mcp(fields["url"])   # the paste editor, a custom connector and an import alike (review S1)
     data = _load()
     previous = data.get(replace_id) if replace_id else None
     if replace_id and (not previous or previous["kind"] != "mcp_server"):
@@ -481,7 +588,7 @@ def save_mcp_config(fields: dict, replace_id: Optional[str] = None) -> dict:
         item["oauth_client"] = {"client_id": client["client_id"], "scopes": client.get("scopes", ""),
                                 "client_secret_encrypted": old_secret if secret in ("keep", True) else (encrypt(secret) if secret else None)}
     if previous:
-        for keep in ("pinned_tools", "held_tools", "discovered_tools", "status"):
+        for keep in ("pinned_tools", "held_tools", "discovered_tools", "status", "tool_modes"):
             if keep in previous:
                 item[keep] = previous[keep]
         if previous.get("url") == item["url"] and previous.get("auth") == item.get("auth") and previous.get("oauth"):

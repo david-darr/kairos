@@ -40,7 +40,7 @@ from core.constants import DATA_DIR, REPO_CODE_DIRS
 from core.middleware import local_api_base
 from core.vault import resolve_vault_dir
 from core.turn_taint import TurnTaint
-from core import bot_tool_catalog, make_drafts, tool_access
+from core import bot_tool_catalog, connector_modes, make_drafts, tool_access
 
 # David's ask 2026-09-03: run_turn_stream() used to await the Claude Code CLI
 # subprocess with no timeout at all, so a hung/crashed subprocess (or a
@@ -56,8 +56,8 @@ FOLLOWUP_GRACE_SECONDS = 15
 # A connector tool a run nobody watches may call without asking: one whose name says it only reads (review M2,
 # 2026-12-02). Everything else a named connector offers (send, reply, share, invite, post, create an event, an unknown
 # verb) waits for the owner's OK in the Inbox, after the blocked-recipient check.
-_CONNECTOR_READ = re.compile(r"^(get|list|search|read|download|fetch|find|query|view|lookup|look_up|describe|count|show)"
-                             r"(?:[_-]|$)", re.I)
+# One rule with the Connectors page's default tool modes (core/connector_modes.plain_read): a looking verb, and not
+# query, fetch or download (review S2), so a named connector's database query or fetch of any address waits too.
 
 
 def connector_key(name: str) -> str:
@@ -282,8 +282,9 @@ class Brain:
         # lists the server's tools itself, so the held ones are refused here
         # by name; this list feeds the fingerprint, so an open chat picks up
         # a hold or an acceptance on its next message.
+        # A tool turned Off on the Connectors page (core/connector_modes.py) is refused the same way.
         disabled = [*disabled, *sorted(integrations.claude_tool_name(server, tool)
-                                       for server, tools in integrations.held_tools(self.integration_ids).items()
+                                       for server, tools in integrations.hidden_tools(self.integration_ids).items()
                                        for tool in tools)]
         # Real gap found live: acceptEdits only auto-approves file-edit-type
         # prompts — a custom in-process MCP tool like search_sessions still
@@ -551,7 +552,7 @@ class Brain:
         server = tool_name.split("__")[1]
         if server in self._explicit_servers or not connector_named(server, self.allowed_connectors):
             return False
-        return not _CONNECTOR_READ.search(tool_name.rsplit("__", 1)[-1])
+        return not connector_modes.plain_read(tool_name.rsplit("__", 1)[-1])
 
     async def _connector_ok(self, tool_name: str, args: dict, tool_use_id) -> Optional[str]:
         """Ask the owner in the Inbox (task surface, always asked: no saved rule stands in). None when allowed."""
@@ -692,6 +693,10 @@ class Brain:
             tool_name in ("Bash", "PowerShell") or user_tab_write
         ))
         use_id = getattr(context, "tool_use_id", None)
+        # A connector tool's mode from the Connectors page (core/connector_modes.py): Off refuses, Ask always asks, Allowed
+        # runs without asking in a chat the person is in. A bot's tools come through its proxy, judged by its grants.
+        connector_mode = None if self.agent_id else connector_modes.claude_mode(
+            tool_name, self.integration_ids, self.turn_taint.tainted)
         decision = await permissions.decide(
             surface=self.surface,
             tool=tool_name,
@@ -701,7 +706,7 @@ class Brain:
             agent_id=self.agent_id,
             title=getattr(context, "title", None) or getattr(context, "display_name", None) or tool_name,
             description=getattr(context, "description", None) or getattr(context, "decision_reason", None) or "",
-            force_prompt=force_prompt,
+            force_prompt=force_prompt, connector_mode=connector_mode,
             bot_context=({"provider": "claude", "invocation_id": use_id, "cwd": self.cwd_override or self.vault_dir,
                           "outer": tool_name.startswith(bot_tool_catalog.HIVE_PREFIX)} if self.agent_id else None),
         )
