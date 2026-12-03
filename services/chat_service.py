@@ -1348,7 +1348,7 @@ def prepare_native_compaction(session_id: str) -> None:
     brain = _brains.get(session_id)
     session = session_manager.get_session(session_id) or {}
     state = session.get("context_state") or {}
-    if state.get("measurement") != "request" or not state.get("capacity_tokens"):
+    if state.get("measurement") != "request":
         return
     if isinstance(brain, Brain):
         _prepare_claude_compaction(session_id, brain, state)
@@ -1356,7 +1356,7 @@ def prepare_native_compaction(session_id: str) -> None:
     thread = session.get("codex_thread_id")
     if type(brain) is not CodexBrain or not thread or thread != brain.thread_id or brain.forge:
         return
-    limit = compaction_limits.codex_threshold(state.get("model"), state["capacity_tokens"])
+    limit = compaction_limits.codex_idle_threshold(state.get("model"), state.get("capacity_tokens"))
     if limit is None or state["used_tokens"] < limit:
         return
 
@@ -1378,7 +1378,8 @@ def prepare_native_compaction(session_id: str) -> None:
                 if usage:
                     side.usage(usage)
             reading = token_usage.build_context_state(
-                {"input_tokens": after}, {"effective": state["capacity_tokens"], "source": "provider_thread"},
+                {"input_tokens": after}, {"effective": state.get("capacity_tokens"), "source": state.get("capacity_source"),
+                                          "estimated": state.get("estimated_capacity")},
                 state.get("model"))
             if reading:
                 session_manager.set_context_state(session_id, {**reading, "measurement": "occupancy",
@@ -1397,12 +1398,16 @@ def prepare_native_compaction(session_id: str) -> None:
 
 
 def _prepare_claude_compaction(session_id, brain, state):
-    """Claude Code compacts itself mid-reply near the end of its window (CLAUDE_CODE_AUTO_COMPACT_WINDOW). An idle
-    session past SOFT_PERCENT of that window is compacted now instead, with Claude Code's own /compact."""
+    """Give an idle session a chance to /compact before Claude Code's native trigger."""
     from core import compaction_limits
-    window = compaction_limits.claude_window(state.get("model") or brain.model)
-    if (brain._client is None or getattr(brain, "read_only", False) or not window
-            or state["used_tokens"] < window * compaction_limits.SOFT_PERCENT // 100):
+    capacity = state.get("capacity_tokens")
+    window = (getattr(brain, "auto_compact_window", None)
+              or compaction_limits.claude_window(state.get("model") or brain.model))
+    if capacity:
+        window = min(window or capacity, capacity)
+    threshold = compaction_limits.claude_idle_threshold(window)
+    if (brain._client is None or getattr(brain, "read_only", False) or threshold is None
+            or state["used_tokens"] < threshold):
         return
 
     async def work():
@@ -1412,15 +1417,14 @@ def _prepare_claude_compaction(session_id, brain, state):
             notice, usage = await brain.compact()
             record = {"trigger": "cli", "method": "cli", "by": "Claude Code", "cli_trigger": "idle",
                       "tokens_before": notice.get("pre_tokens") or state["used_tokens"],
-                      "tokens_after": notice.get("post_tokens"), "written_ahead": True}
+                      "tokens_after": None, "written_ahead": True}
             endpoint = _resolve_endpoint(session_id)
             context = runs.side_context("compact", session_id=session_id, endpoint=endpoint, model=state.get("model"))
             context.counters["compaction"] = record
             with runs.SideRun("compact", context=context) as side:
                 if usage:
                     side.usage(usage)
-            if record["tokens_after"] is None:
-                brain.pending_compaction = (context.run_id, record)  # filled in by the next turn's measurement
+            brain.pending_compaction = (context.run_id, record)
             session_manager.clear_context_state(session_id)
         except asyncio.CancelledError:
             # Mid-/compact the connection is mid-reply: close it, so the message reconnects and resumes the session.
@@ -1639,9 +1643,9 @@ def _record_claude_idle_compaction(session_id, brain, notice):
         return
     record = {"trigger": "cli", "method": "cli", "by": "Claude Code",
               "cli_trigger": notice.get("trigger"), "tokens_before": notice.get("pre_tokens"),
-              "tokens_after": notice.get("post_tokens"), "written_ahead": True}
-    run_id = _record_compaction(session_id, record)
-    if run_id and record["tokens_after"] is None:
+              "tokens_after": None, "written_ahead": True}
+    run_id = _record_compaction(session_id, record, endpoint=_resolve_endpoint(session_id), model=brain.model)
+    if run_id:
         brain.pending_compaction = (run_id, record)
     session_manager.clear_context_state(session_id)
 
@@ -1702,27 +1706,32 @@ def _record_turn_telemetry(session_id: str, endpoint: dict, brain, turn_usage) -
             # measured total (core/context_breakdown.py).
             from core import context_breakdown
             live = brain.actual if isinstance(brain, _BotRecovery) else brain
-            pending = getattr(live, "pending_compaction", None)
-            if isinstance(pending, tuple):
-                run_id, record = pending
-                _record_compaction(session_id, {**record, "tokens_after": state["used_tokens"]}, run_id)
-                live.pending_compaction = None
             parts = context_breakdown.for_brain(live, state.get("used_tokens"))
             if parts:
                 state["parts"] = parts
         session_manager.set_context_state(session_id, state)
     except Exception:
         logger.exception("context state update failed for session %s", session_id)
-    # Claude Code compacted its own context during the turn: nothing was shown in the chat; record it so
-    # Chat details can say it happened.
+    # Native compaction boundaries are recorded for Chat details. Claude's compacting turn already carries
+    # its full measured usage, so these boundary records carry no additional tokens.
     live = brain.actual if isinstance(brain, _BotRecovery) else brain
+    pending = getattr(live, "pending_compaction", None)
+    if isinstance(pending, tuple) and pending[1]["tokens_after"] is not None:
+        run_id, record = pending
+        _record_compaction(session_id, record, run_id)
+        live.pending_compaction = None
     noted = getattr(live, "cli_compactions", None)
     if isinstance(noted, list) and noted:
+        claude = endpoint.get("kind") == "claude_cli"
         for item in noted:
-            _record_compaction(session_id, {"trigger": "cli", "method": "cli", "by": item.get("by", "Claude Code"),
-                                            "cli_trigger": item.get("trigger"), "tokens_before": item.get("pre_tokens"),
-                                            "tokens_after": item.get("post_tokens"),
-                                            "tokens_after_estimated": item.get("post_tokens_estimated", False)})
+            record = {"trigger": "cli", "method": "cli", "by": item.get("by", "Claude Code"),
+                      "cli_trigger": item.get("trigger"), "tokens_before": item.get("pre_tokens"),
+                      "tokens_after": item.get("tokens_after", item.get("post_tokens")),
+                      "tokens_after_estimated": item.get("post_tokens_estimated", False)}
+            run_id = _record_compaction(session_id, record, endpoint=endpoint if claude else None,
+                                        model=getattr(live, "context_model", None) if claude else None)
+            if claude and run_id and item is noted[-1] and record["tokens_after"] is None:
+                live.pending_compaction = (run_id, record)
         noted.clear()
 
 
@@ -1888,15 +1897,15 @@ async def compact_session(session_id: str) -> dict:
         return await _compact_session(session_id)
 
 
-def _record_compaction(session_id: str, record: dict, run_id: Optional[str] = None) -> Optional[str]:
-    """A compaction's record on its run (unit 6): on the summary's own run, or, for a prune that made no model
-    call, on a run of its own that names no model and costs nothing. Never fails the compaction."""
+def _record_compaction(session_id: str, record: dict, run_id: Optional[str] = None, *,
+                       endpoint: Optional[dict] = None, model: Optional[str] = None) -> Optional[str]:
+    """Annotate an existing summary run or record a standalone compaction boundary."""
     try:
         if run_id:
             from core import session_manager_store
             session_manager_store.annotate_run(run_id, compaction=json.dumps(record))
             return run_id
-        context = runs.RunContext(runs.SIDE, purpose="compact", session_id=session_id)
+        context = runs.side_context("compact", session_id=session_id, endpoint=endpoint, model=model)
         context.counters["compaction"] = record
         runs.record(context, runs.Tally(), "finished")
         return context.run_id

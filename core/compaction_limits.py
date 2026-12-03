@@ -2,7 +2,9 @@
 from core import model_catalog, settings
 
 CLAUDE_WINDOW = 400_000
+CLAUDE_MIN_WINDOW = 150_000
 CLAUDE_RESERVE = 33_000
+CLAUDE_IDLE_RESERVE = CLAUDE_RESERVE + 7_000
 SOFT_PERCENT = 85
 HARD_PERCENT = 95
 
@@ -13,8 +15,17 @@ def override():
 
 
 def claude_window(model):
+    configured = override()
+    if configured is not None:
+        return max(configured, CLAUDE_MIN_WINDOW)
     entry = model_catalog.get_model("claude_cli", model)
-    return override() or (CLAUDE_WINDOW if not model or (entry and entry["context_window"] == 1_000_000) else None)
+    return CLAUDE_WINDOW if not model or (entry and entry["context_window"] == 1_000_000) else None
+
+
+def claude_idle_threshold(window):
+    if window and window > CLAUDE_IDLE_RESERVE:
+        return min(window * SOFT_PERCENT // 100, window - CLAUDE_IDLE_RESERVE)
+    return None
 
 
 def codex_args():
@@ -25,13 +36,19 @@ def codex_args():
 def codex_threshold(model, usable_window):
     meta = model_catalog.get_model("codex_cli", model) or {}
     # The provider's 90% default uses the nominal context, before the CLI's
-    # effective-window percentage. Without the nominal value, defer to Codex.
+    # effective-window percentage. Without the nominal value, only use an explicit override.
     window = meta.get("context_window") or (500_000 if model == "gpt-6.1-sol" else None)
-    if not window:
+    explicit = override()
+    configured = explicit or meta.get("auto_compact_token_limit")
+    limit = window * 9 // 10 if window else explicit
+    if not limit:
         return None
-    limit = window * 9 // 10
-    configured = override() or meta.get("auto_compact_token_limit")
-    return min(configured or limit, limit, usable_window)
+    return min(configured or limit, limit, usable_window or limit)
+
+
+def codex_idle_threshold(model, usable_window):
+    limit = codex_threshold(model, usable_window)
+    return limit * SOFT_PERCENT // 100 if limit else None
 
 
 def external_threshold(model, window):

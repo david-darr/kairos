@@ -228,6 +228,19 @@ async def retry_with_model(session_id: str, body: FallbackRequest, user: str = D
     return {"ok": True, "model_endpoint_id": endpoint["id"]}
 
 
+def _display_context(session, endpoint):
+    from core import compaction_limits
+
+    state = session.get("context_state")
+    if not state or endpoint.get("kind") != "codex_cli" or compaction_limits.override() is None:
+        return state
+    limit = compaction_limits.codex_threshold(state.get("model"), state.get("capacity_tokens"))
+    if limit is None:
+        return state
+    return {**state, "capacity_tokens": limit, "percent": round(state["used_tokens"] / limit * 100, 1),
+            "capacity_source": "codex_compact_limit", "estimated_capacity": False}
+
+
 @router.get("/{session_id}/context")
 async def get_session_context(session_id: str, user: str = Depends(require_user)) -> dict:
     """This chat's current context occupancy (David's ask 2026-09-15), for
@@ -242,7 +255,8 @@ async def get_session_context(session_id: str, user: str = Depends(require_user)
     """
     from services.chat_live import require_session
     session = require_session(session_id, user)
-    state = session.get("context_state")
+    endpoint = model_endpoints.get_endpoint(session.get("model_endpoint_id") or "") or {}
+    state = _display_context(session, endpoint)
     if not state:
         return {"available": False}
     return {"available": True, **state}
@@ -256,7 +270,7 @@ async def get_session_usage(session_id: str, user: str = Depends(require_user)) 
     from services.chat_live import require_session
     session = require_session(session_id, user)
     endpoint = model_endpoints.get_endpoint(session.get("model_endpoint_id") or "") or {}
-    context = session.get("context_state") or None
+    context = _display_context(session, endpoint)
     model = {"model": session.get("model_override") or endpoint.get("model") or (context or {}).get("model"),
              "provider": endpoint.get("name"), "kind": endpoint.get("kind"),
              "context_window": (context or {}).get("capacity_tokens"),
