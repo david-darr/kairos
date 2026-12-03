@@ -1,17 +1,18 @@
 // The Make a bot look picker (unit 3b, 2026-11-17; the "Make a bot" board of the redesign mock, the
 // desktop form of the iPhone's MascotPicker). A live preview of the bot, the six pastels as round
-// swatches, all eight shapes as tiles (the five newer ones tagged "New"), the accessories mascot.js
-// draws, and Shuffle. Every pick redraws the preview with a 0.9 to 1 pop on the bouncy spring.
+// swatches, all eight shapes as tiles (the five newer ones tagged "New"), the parts mascot.js draws
+// (eyes, glasses, extras, textures), and Shuffle. Every pick redraws the preview with a 0.9 to 1 pop on the bouncy spring.
 //
 // One component serves the new-bot dialogs and the bot's look editor. It returns the parts so a
 // dialog can lay them out itself: `preview` (the face, an optional name and job, Shuffle) and
 // `controls` (Colour, Shape, Accessory); `root` holds both, stacked, for narrow places. The spec it
-// reports is the one the backend validates: { version: 3, character: 'ajar', shape, color, acc, finish }.
+// reports is the one the backend validates: a v4 look { version, character, shape, color, eyes, glasses, extra, texture }.
 import { el } from './api.js';
-import { AJAR_COLORS, AJAR_COLOR_NAMES, AJAR_SHAPES, AJAR_SHAPE_NAMES, AJAR_ACCESSORIES, AJAR_ACCESSORY_NAMES,
-  toAjarSpec, mascotUrl, createMascot } from './mascot.js';
+import { AJAR_COLORS, AJAR_COLOR_NAMES, AJAR_SHAPES, AJAR_SHAPE_NAMES, EYES, EYE_NAMES, GLASSES, GLASSES_NAMES, EXTRAS, EXTRA_NAMES,
+  TEXTURES, TEXTURE_NAMES, toAjarSpec, mascotUrl, createMascot } from './mascot.js';
 import { NEW_SHAPES } from './kip.js';
 
+const GROUP_WORDS = { color: 'body', shape: 'shape', eyes: 'eyes', glasses: 'glasses', extra: 'extra', texture: 'texture' };
 const choose = values => values[Math.floor(Math.random() * values.length)];
 
 export function lookPicker(initial, onChange = () => {}, { size = 210, caption = false } = {}) {
@@ -30,7 +31,7 @@ export function lookPicker(initial, onChange = () => {}, { size = 210, caption =
   const groups = new Map();
   const group = (key, title, label, values, build) => {
     const heading = el('div', { class: 'blp-label', text: title });
-    const grid = el('div', { class: `blp-grid blp-${key}`, role: 'radiogroup', 'aria-label': `Kip ${key === 'color' ? 'body' : key === 'acc' ? 'accessory' : 'shape'}` });
+    const grid = el('div', { class: `blp-grid blp-${key}`, role: 'radiogroup', 'aria-label': `Kip ${GROUP_WORDS[key] || key}` });
     const buttons = values.map(value => {
       const button = build(value, label(value));
       button.type = 'button'; button.dataset.value = value; button.setAttribute('role', 'radio');
@@ -59,7 +60,10 @@ export function lookPicker(initial, onChange = () => {}, { size = 210, caption =
   const controls = el('div', { class: 'blp-controls' }, [
     ...group('color', 'Colour', value => AJAR_COLOR_NAMES[value.slice(1).toLowerCase()] || value, AJAR_COLORS, swatch),
     ...group('shape', 'Shape', value => AJAR_SHAPE_NAMES[value], AJAR_SHAPES, tile),
-    ...group('acc', 'Accessory', value => AJAR_ACCESSORY_NAMES[value], AJAR_ACCESSORIES, tile)]);
+    ...group('eyes', 'Eyes', value => EYE_NAMES[value], EYES, tile),
+    ...group('glasses', 'Glasses', value => GLASSES_NAMES[value], GLASSES, tile),
+    ...group('extra', 'Extras', value => EXTRA_NAMES[value], EXTRAS, tile),
+    ...group('texture', 'Texture', value => TEXTURE_NAMES[value], TEXTURES, tile)]);
   const root = el('div', { class: 'blp-root' }, [preview, controls]);
 
   function change(key, value) {
@@ -69,8 +73,9 @@ export function lookPicker(initial, onChange = () => {}, { size = 210, caption =
   }
   shuffle.addEventListener('click', () => {
     let next;
-    do next = { ...spec, color: choose(AJAR_COLORS), shape: choose(AJAR_SHAPES), acc: choose(AJAR_ACCESSORIES) };
-    while (next.color === spec.color && next.shape === spec.shape && next.acc === spec.acc);
+    const parts = ['eyes', 'glasses', 'extra', 'texture'];
+    do next = { ...spec, color: choose(AJAR_COLORS), shape: choose(AJAR_SHAPES), eyes: choose(EYES), glasses: choose(GLASSES), extra: choose(EXTRAS), texture: choose(TEXTURES) };
+    while (next.color === spec.color && next.shape === spec.shape && parts.every(key => next[key] === spec[key]));
     spec = next; dirty = true; sync(); pop(); onChange({ ...spec });
   });
   // The checked state, the preview and the tile pictures (shapes in the current colour, accessories on the current shape).
@@ -80,8 +85,8 @@ export function lookPicker(initial, onChange = () => {}, { size = 210, caption =
       const on = button.dataset.value === spec[key];
       button.setAttribute('aria-checked', String(on)); button.tabIndex = on ? 0 : -1;
       const image = button.querySelector('img');
-      // Shapes use the iPhone framing; accessories use the whole 140 box so Rays and Quill are not cut at the tile edge.
-      if (image) image.src = key === 'shape' ? mascotUrl({ ...spec, shape: button.dataset.value, acc: 'none' }, 'idle', 'iphone') : mascotUrl({ ...spec, acc: button.dataset.value });
+      // Shapes use the iPhone framing; the parts use the whole 140 box so Rays and Quill are not cut at the tile edge.
+      if (image) image.src = key === 'shape' ? mascotUrl({ ...spec, shape: button.dataset.value, glasses: 'none', extra: 'none' }, 'idle', 'iphone') : mascotUrl({ ...spec, [key]: button.dataset.value });
     }
   }
   // Static pictures carry the colours of the theme they were drawn in: redraw them when it changes.

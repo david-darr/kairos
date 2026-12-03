@@ -36,7 +36,7 @@ export async function openReadyGallery({ onAdd } = {}) {
 
   let active = 'all';
   const cards = data.bots.map(persona => {
-    const face = agentAvatar({ id: persona.id, avatar: look(persona.look?.color, persona.look?.shape, persona.look?.acc) }, 44);
+    const face = agentAvatar({ id: persona.id, avatar: look(persona.look?.color, persona.look?.shape, persona.look?.acc, persona.look) }, 44);
     const add = Button({ label: 'Add', iconName: 'plus', onClick: () => { dialog.close(); onAdd?.(persona); } });
     add.setAttribute('aria-label', `Add ${persona.name}`);
     const routines = (persona.routines || []).length;

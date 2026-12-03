@@ -35,7 +35,7 @@
 [data-app-mode="bots"] .blp-swatch:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 5px; }
 
 /* Shapes and accessories as tiles; the chosen one is ringed in gold, "New" sits top left (never over the point). */
-[data-app-mode="bots"] .blp-shape, [data-app-mode="bots"] .blp-acc { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+[data-app-mode="bots"] .blp-shape, [data-app-mode="bots"] :is(.blp-eyes, .blp-glasses, .blp-extra, .blp-texture) { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
 [data-app-mode="bots"] .blp-tile {
   position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 4px 8px; cursor: pointer;
   font: 400 var(--bots-text-hint-lg) / 1.2 var(--bots-font-sans); color: var(--bots-ink-secondary);

@@ -80,7 +80,7 @@ function colorSwatches(ctx) {
   const buttons = M.COLOR_KEYS.map(key => {
     const b = el('button', { type: 'button', role: 'radio', class: 'bots-swatch', 'data-color': key, 'aria-label': names[key], title: names[key] });
     b.style.setProperty('--swatch', `var(--m-body-${key})`);
-    b.addEventListener('click', () => { ctx.draft.avatar = { ...ctx.draft.avatar, ...M.look(key, ctx.draft.avatar.shape, ctx.draft.avatar.acc) }; ctx.touch(); ctx.syncs.forEach(s => s()); });
+    b.addEventListener('click', () => { ctx.draft.avatar = M.look(key, ctx.draft.avatar.shape, ctx.draft.avatar.acc, ctx.draft.avatar); ctx.touch(); ctx.syncs.forEach(s => s()); });
     return b;
   });
   group.append(...buttons);
@@ -218,7 +218,7 @@ async function openBotDialog({ advanced, ready = null, preset = null, mode = 'cr
 // it on the left; the name and job fields and the look controls on the right. Every look pick lands
 // in the draft as the spec the backend validates (M.look keeps colour, shape and accessory to its lists).
 function buildSimple(ctx) {
-  const picker = lookPicker(ctx.draft.avatar, spec => { ctx.draft.avatar = M.look(spec.color, spec.shape, spec.acc); ctx.touch(); }, { caption: true });
+  const picker = lookPicker(ctx.draft.avatar, spec => { ctx.draft.avatar = M.lookOf(spec); ctx.touch(); }, { caption: true });
   const caption = () => picker.setCaption(squashText(ctx.draft.name), String(ctx.draft.role || '').trim());
   ctx.syncs.push(() => { picker.set(ctx.draft.avatar); caption(); });
   const fields = Card({ children: [textField(ctx, { title: 'Name', key: 'name', maxLength: M.LIMITS.name, placeholder: 'e.g. Juniper', autofocus: true }),
@@ -280,7 +280,7 @@ function buildAdvanced(ctx, { defaultsMode, openGallery }) {
   if (defaultsMode) identity.push(Card({ label: 'Colour', children: [el('div', { class: 'bots-row' }, [colorSwatches(ctx)])] }));
   else {
     // Built once, so a pick keeps its focus; a starting role or carried draft is laid in with set().
-    const picker = lookPicker(draft.avatar, spec => { draft.avatar = M.look(spec.color, spec.shape, spec.acc); ctx.touch(); }, { size: 168 });
+    const picker = lookPicker(draft.avatar, spec => { draft.avatar = M.lookOf(spec); ctx.touch(); }, { size: 168 });
     const holder = el('div', { class: 'bots-picker-host' }, [picker.root]);
     ctx.syncs.push(() => picker.set(draft.avatar));
     identity.push(Card({ label: 'Look', children: [holder] }));
