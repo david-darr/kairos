@@ -17,7 +17,7 @@ Chat: `chat_routes.py`, `session_routes.py`, `background_task_routes.py`,
 `settings_routes.py`, `permission_routes.py`, `safety_routes.py` (kill switch, blocked recipients), `system_routes.py`,
 `remote_routes.py`. Tools for Codex: `tool_routes.py`. A chat's makes, an app's sandboxed frame, Library > Makes, copies, an app's storage and the export: `make_routes.py`. The Kairos iPhone app:
 `phone_app_routes.py` (pairing, session, paired phones, home, native push;
-`specs/phone-api.md`). It shares the /api/phone prefix with the telephone
+`specs/phone-api.md`) and `phone_tab_routes.py` (its tab list and the page a tab runs in; the page's one script is `static/phone/phoneTabHost.js`, outside `static/js` because it is not part of the web app or its demo). It shares the /api/phone prefix with the telephone
 connection, `phone_routes.py`, and nothing else.
 
 ## Rules

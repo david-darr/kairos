@@ -26,6 +26,8 @@ share the prefix and nothing else.
 | `GET /api/phone/devices` | any sign-in | The account's own paired phones; `current` marks the phone asking. |
 | `DELETE /api/phone/devices/{id}` | any sign-in, own phones only | `204`. The token dies at once, its streams and websockets close, its push registration goes. Another account's phone: `404`. |
 | `GET /api/phone/home` | any sign-in | `{usage, next_event, needs_you, running}` for the caller's account. |
+| `GET /api/phone/tabs` | any sign-in | The account's custom tabs that are on, approved and mounted: `[{slug, name, icon_svg, kind (user or prebuilt), has_view, style (shared or own), routes}]`; `routes` are the tab's own route paths. An old-format tab shows only for an account that may open it. Not in the contract yet (unit 2a of the iOS platforms plan; 2b adds it to PHONE-API.md). |
+| `GET /api/phone/tabs/{slug}/page?look=night\|light` | any sign-in | The HTML page a tab runs in: the app's own stylesheets, the phone layout and look, then `/static/phone/phoneTabHost.js`, which imports the tab's view and calls `render`. No inline script and no token in it. Off: `409 This tab is off.`; unapproved or changed since approval: `409 This tab needs your approval on the desktop.`; not mounted yet: `409` restart line; unknown or not this account's: `404 This tab is not available in this account.`; no view: `404`. |
 | `POST /api/phone/push/register` | a paired phone, for itself | `204`. Stores the phone's Apple tokens and its notice level (`detail`, optional: `generic` or `hideTitles`; missing or unknown counts as `generic`). One registration per phone; sending again replaces it. |
 | `DELETE /api/phone/push/register` | a paired phone, for itself | `204`. Removes it (and asks the relay to forget the phone). |
 | `POST /api/phone/push/activity` | a paired phone, for itself | `204`. A Live Activity's push token for one of the caller's own chat runs. Someone else's run: `404`. |
@@ -34,6 +36,12 @@ share the prefix and nothing else.
 | `POST /api/auth/login` | (changed) | Wrong tries are now limited; see "Sign-in try limit". |
 
 Every other route takes the phone's token unchanged: `Authorization: Bearer kph_...` in place of the session cookie.
+
+What a tab's page loads answers a phone token as it answers a browser (`scripts/test_phone_tabs.py`): `/static/**` is public
+static files (no sign-in of any kind, so a phone token, a wrong one and none all get the file; the middleware's phone checks
+are for `/api/` only), `/tab-files/<slug>/view.js` and `view.css` need a sign-in and the tab approved and on, and the tab's own
+routes are the tab's own. Which of these a tab's page may call from the phone is the iPhone app's decision (D2: the tab's own
+routes from the list above, `/static/**`, that tab's files and the chat-session routes), enforced in its scheme handler.
 
 ## How a token signs in
 
