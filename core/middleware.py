@@ -62,8 +62,11 @@ APP_PAGE_SCRIPT_HASHES = _app_page_script_hashes()
 def content_security_policy(path: str) -> str:
     """The app's own policy. The app page ("/") adds the hash of its import map; every other response has none."""
     hashes = APP_PAGE_SCRIPT_HASHES if path == "/" else ""
+    frames = "frame-src 'self' https: http://127.0.0.1:* http://localhost:*"
+    if re.fullmatch(r"/api/phone/tabs/[A-Za-z][A-Za-z0-9_]*/page", path):
+        frames = "frame-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'; object-src 'none'"
     return ("default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" + hashes + "; "
-            "frame-src 'self' https: http://127.0.0.1:* http://localhost:*; img-src 'self' data: blob:; "
+            + frames + "; img-src 'self' data: blob:; "
             # Your own animation for the Animated background plays from a local object URL.
             "media-src 'self' blob:; "
             # Desktop notifications show the bot's face, a data: SVG; Chromium
@@ -330,6 +333,7 @@ class AccountContextMiddleware:
         from starlette.requests import HTTPConnection
         from core import accounts
         session = still_valid = None
+        phone_token = None
         refusal = None
         try:
             connection = HTTPConnection(scope)
@@ -363,7 +367,12 @@ class AccountContextMiddleware:
         guard = _SessionGuard(scope, receive, send, session, still_valid) if session else None
         try:
             if guard:
-                await self.app(scope, guard.receive, guard.send)
+                receive, send = guard.receive, guard.send
+            slugs = connection.headers.getlist("x-kairos-phone-tab") if scope["type"] == "http" else []
+            if slugs:
+                from core.phone_tab_routing import serve_scoped
+                await serve_scoped(self.app, scope, receive, send, slugs[0] if len(slugs) == 1 else "",
+                                   authenticated=phone_token is not None and guard is not None)
             else:
                 await self.app(scope, receive, send)
         finally:

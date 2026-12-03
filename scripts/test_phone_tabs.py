@@ -33,7 +33,7 @@ import anyio.from_thread  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 import app as kairos  # noqa: E402
-from core import accounts, custom_tabs, phone_devices, tab_folders  # noqa: E402
+from core import accounts, custom_tabs, phone_devices, settings, tab_folders  # noqa: E402
 from core.auth import auth_manager  # noqa: E402
 from routes import auth_routes, phone_tab_routes  # noqa: E402
 
@@ -89,11 +89,31 @@ def folder_tab(slug, *, view=True, own_style=False, name=None):
     return folder
 
 
-def approve_and_mount(slug):
+def approve(slug):
     pending = next(e for e in custom_tabs.pending_approvals() if e["id"] == slug)
     with patch.object(accounts, "has_machine_access", return_value=True):
         custom_tabs.approve_user_tab(slug, pending["fingerprint"])
+
+
+def approve_and_mount(slug):
+    approve(slug)
     assert custom_tabs.mount_one(kairos.app, slug), slug
+
+
+def legacy_tab(slug, *, manifest_id=None, view=True, per_account=False):
+    (Path(custom_tabs.USER_ROUTES_DIR) / f"tab_{slug}.py").write_text(
+        f'''from fastapi import APIRouter, Depends
+from core.middleware import require_user
+TAB_MANIFEST = {{"id": {manifest_id or slug!r}, "label": {slug.title()!r}, "icon_svg": "<svg/>"}}
+TAB_PER_ACCOUNT = {per_account!r}
+router = APIRouter(prefix="/api/{slug}", dependencies=[Depends(require_user)])
+
+@router.get("/ping")
+def ping():
+    return {{"pong": 1}}
+''', encoding="utf-8")
+    if view:
+        (Path(custom_tabs.USER_VIEWS_DIR) / f"{slug}.js").write_text("export function render(c) {}\n", encoding="utf-8")
 
 
 def setUpModule():
@@ -111,11 +131,13 @@ def setUpModule():
     # An old-format tab (routes, view and a manifest in the legacy folders): one copy of its data for the whole install,
     # so only the first admin's account may open it.
     custom_tabs.ensure_user_tab_dirs()
-    (Path(custom_tabs.USER_ROUTES_DIR) / "tab_oldtab.py").write_text(
-        'from fastapi import APIRouter, Depends\nfrom core.middleware import require_user\nTAB_MANIFEST = {"id": "oldtab", "label": "Old Tab", "icon_svg": "<svg/>"}\n'
-        'router = APIRouter(prefix="/api/oldtab", dependencies=[Depends(require_user)])\n\n@router.get("/ping")\ndef ping():\n    return {"pong": 1}\n', encoding="utf-8")
-    (Path(custom_tabs.USER_VIEWS_DIR) / "oldtab.js").write_text("export function render(c) {}\n", encoding="utf-8")
-    approve_and_mount("oldtab")
+    legacy_tab("oldtab")
+    legacy_tab("alias", manifest_id="alpha")
+    legacy_tab("headless", view=False)
+    legacy_tab("peraccount", per_account=True)
+    legacy_tab("pending")
+    for slug in ("oldtab", "alias", "headless", "peraccount"):
+        approve_and_mount(slug)
 
 
 def tearDownModule():
@@ -143,7 +165,8 @@ class TabList(unittest.TestCase):
         tab = next(t for t in r.json() if t["slug"] == "alpha")
         self.assertEqual({k: tab[k] for k in ("name", "icon_svg", "kind", "has_view", "style")},
                          {"name": "Alpha Tab", "icon_svg": ICON, "kind": "user", "has_view": True, "style": "shared"})
-        self.assertEqual(tab["routes"], ["/api/tab-alpha/item/{item_id}", "/api/tab-alpha/ping"])
+        self.assertEqual(tab["routes"], [{"path": "/api/tab-alpha/item/{item_id}", "method": "GET"},
+                                         {"path": "/api/tab-alpha/ping", "method": "GET"}])
         self.assertEqual(set(tab), {"slug", "name", "icon_svg", "kind", "has_view", "style", "routes"})
         self.assertEqual(r.json(), sorted(r.json(), key=lambda t: t["slug"]))
 
@@ -177,6 +200,52 @@ class TabList(unittest.TestCase):
         self.assertEqual((page.status_code, page.json()), (409, {"detail": "This tab is off."}))
         self.assertEqual((route.status_code, route.json()), (page.status_code, page.json()))
 
+    def test_legacy_manifest_id_cannot_claim_another_mounted_tab(self):
+        client = phone(TOKENS["ana"])
+        tabs = {tab["slug"]: tab for tab in client.get("/api/phone/tabs").json()}
+        self.assertEqual(tabs["alpha"]["name"], "Alpha Tab")
+        self.assertEqual(tabs["alias"]["name"], "Alias")
+        self.assertEqual(tabs["alias"]["routes"], [{"path": "/api/alias/ping", "method": "GET"}])
+        self.assertIn('data-view-url="/custom-views/alias.js"', client.get("/api/phone/tabs/alias/page").text)
+        self.assertIn('data-view-url="/tab-files/alpha/view.js"', client.get("/api/phone/tabs/alpha/page").text)
+
+    def test_reapproval_does_not_publish_replacement_while_old_router_is_mounted(self):
+        folder = folder_tab("replaced")
+        approve_and_mount("replaced")
+        client = phone(TOKENS["ana"])
+        self.assertIn("replaced", slugs(client.get("/api/phone/tabs")))
+        route_file = folder / "routes.py"
+        route_file.write_text(route_file.read_text(encoding="utf-8").replace("/ping", "/new"), encoding="utf-8")
+        approve("replaced")
+        self.assertFalse(custom_tabs.mount_one(kairos.app, "replaced"))
+        self.assertNotIn("replaced", slugs(client.get("/api/phone/tabs")))
+        page = client.get("/api/phone/tabs/replaced/page")
+        self.assertEqual((page.status_code, page.json()["detail"]), (409, phone_tab_routes._CHANGED))
+        self.assertEqual(client.get("/api/tab-replaced/ping", headers={"X-Kairos-Phone-Tab": "replaced"}).status_code, 404)
+
+    def test_other_accounts_get_the_same_404_for_private_legacy_states_and_assets(self):
+        ana, ben = phone(TOKENS["ana"]), phone(TOKENS["ben"])
+        page = "/api/phone/tabs/oldtab/page"
+        asset = "/custom-views/oldtab.js"
+        unknown = ben.get("/api/phone/tabs/missing/page")
+        get_setting = settings.get_setting
+        self.assertEqual(ana.get(asset).status_code, 200)
+        self.assertEqual(ben.get("/custom-views/peraccount.js").status_code, 200)
+        self.assertEqual(ben.get("/api/phone/tabs/peraccount/page").status_code, 200)
+        for state, key, value in (("on", None, None), ("off", "disabled_user_tabs", ["oldtab"]),
+                                  ("unapproved", custom_tabs._APPROVED_FINGERPRINTS_KEY, {})):
+            with self.subTest(state=state), patch.object(
+                    settings, "get_setting", side_effect=lambda name: value if name == key else get_setting(name)):
+                response = ben.get(page)
+                self.assertEqual((response.status_code, response.json()), (unknown.status_code, unknown.json()))
+                self.assertEqual(ben.get(asset).status_code, 404)
+                self.assertEqual(BROWSERS["ben"].get(asset).status_code, 404)
+                if state != "on":
+                    self.assertEqual(ana.get(page).status_code, 409)
+                    self.assertEqual(ana.get(asset).status_code, 404)
+        self.assertEqual(ben.get("/api/phone/tabs/pending/page").json(), unknown.json())
+        self.assertEqual(ana.get("/api/phone/tabs/pending/page").status_code, 409)
+
     def test_an_unapproved_tab_is_left_out_and_a_tab_changed_since_approval_needs_approving_again(self):
         folder_tab("delta")
         self.assertNotIn("delta", slugs(phone(TOKENS["ana"]).get("/api/phone/tabs")))
@@ -199,13 +268,22 @@ class TabList(unittest.TestCase):
         r = phone(TOKENS["ana"]).get("/api/phone/tabs/zeta/page")
         self.assertEqual((r.status_code, r.json()), (404, {"detail": "This tab has no screen of its own."}))
 
+    def test_an_approved_legacy_tab_without_a_view_stays_headless(self):
+        client = phone(TOKENS["ana"])
+        tab = next(t for t in client.get("/api/phone/tabs").json() if t["slug"] == "headless")
+        self.assertFalse(tab["has_view"])
+        page = client.get("/api/phone/tabs/headless/page")
+        self.assertEqual((page.status_code, page.json()), (404, {"detail": "This tab has no screen of its own."}))
+        self.assertEqual(client.get("/custom-views/headless.js").status_code, 404)
+
     def test_a_prebuilt_tab_is_listed_as_prebuilt_once_it_is_on(self):
         self.assertNotIn("school", slugs(phone(TOKENS["ana"]).get("/api/phone/tabs")))
         custom_tabs.set_template_enabled("school", True)
         self.assertTrue(custom_tabs.mount_one(kairos.app, "school"))
         tab = next(t for t in phone(TOKENS["ana"]).get("/api/phone/tabs").json() if t["slug"] == "school")
         self.assertEqual((tab["kind"], tab["name"], tab["has_view"]), ("prebuilt", "School", True))
-        self.assertTrue(all(p.startswith("/api/tab-school") for p in tab["routes"]) and tab["routes"])
+        self.assertTrue(tab["routes"])
+        self.assertTrue(all(route["path"].startswith("/api/tab-school") for route in tab["routes"]))
         self.assertEqual(phone(TOKENS["ana"]).get("/api/phone/tabs/school/page").status_code, 200)
 
 
@@ -240,6 +318,16 @@ class TabPage(unittest.TestCase):
         self.assertIn('data-appearance="default"', self.get(look="light").text)
         self.assertEqual(self.get(look="sepia").status_code, 422)
 
+    def test_phone_page_csp_blocks_frames_forms_and_base_urls(self):
+        def csp(response):
+            return dict(part.strip().split(" ", 1) for part in response.headers["content-security-policy"].split(";"))
+
+        phone_policy = csp(self.get())
+        for directive in ("frame-src", "frame-ancestors", "form-action", "base-uri", "object-src"):
+            self.assertEqual(phone_policy[directive], "'none'")
+        self.assertEqual(phone_policy["script-src"], "'self'")
+        self.assertIn("https:", csp(phone(TOKENS["ana"]).get("/api/phone/tabs"))["frame-src"])
+
     def test_an_own_style_tab_says_so_on_its_root(self):
         folder_tab("eta", own_style=True)
         approve_and_mount("eta")
@@ -265,6 +353,101 @@ class TabPage(unittest.TestCase):
         self.assertNotIn("Authorization", host)
 
 
+class ScopedRoutes(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        for slug, source in (
+            ("sibling", '''from fastapi import APIRouter
+router = APIRouter()
+
+@router.get("/api/fixture-shared/fixed")
+def fixed():
+    return {"handler": "sibling"}
+'''),
+            ("routing", '''from fastapi import APIRouter
+from fastapi.responses import RedirectResponse
+router = APIRouter()
+inner = APIRouter()
+
+@router.get("/api/health")
+def overlap_core():
+    return {"handler": "tab"}
+
+@router.api_route("/api/fixture-shared/{item}", methods=["GET", "POST"])
+def item(item: str):
+    return {"item": item}
+
+@inner.get("/item/{name}")
+def nested(name: str):
+    return {"name": name}
+
+@inner.get("/redirect/{kind}")
+def redirect(kind: str):
+    targets = {
+        "own": "/api/fixture-owned/item/next",
+        "core": "/api/health",
+        "sibling": "/api/fixture-shared/fixed",
+        "external": "https://example.invalid/",
+        "ambiguous": "/api/fixture-owned/item/a%2Fb",
+    }
+    return RedirectResponse(targets[kind])
+
+@inner.post("/method")
+def method():
+    return RedirectResponse("/api/fixture-shared/free", status_code=303)
+
+@inner.post("/submit")
+def submit():
+    return RedirectResponse("/api/fixture-owned/item/saved", status_code=303)
+
+router.include_router(inner, prefix="/api/fixture-owned")
+'''),
+        ):
+            folder = folder_tab(slug)
+            (folder / "routes.py").write_text(source, encoding="utf-8")
+            approve_and_mount(slug)
+
+    def request(self, method, path, *, slug="routing"):
+        return phone(TOKENS["ana"]).request(method, path, follow_redirects=False, headers={"X-Kairos-Phone-Tab": slug})
+
+    def test_overlap_filters_by_method_and_scoped_requests_must_resolve_to_the_tab(self):
+        listing = phone(TOKENS["ana"]).get("/api/phone/tabs").json()
+        routes = next(t["routes"] for t in listing if t["slug"] == "routing")
+        self.assertNotIn({"path": "/api/health", "method": "GET"}, routes)
+        self.assertNotIn({"path": "/api/fixture-shared/{item}", "method": "GET"}, routes)
+        self.assertIn({"path": "/api/fixture-shared/{item}", "method": "POST"}, routes)
+        self.assertIn({"path": "/api/fixture-owned/item/{name}", "method": "GET"}, routes)
+        self.assertEqual(self.request("GET", "/api/health").status_code, 404)
+        self.assertEqual(self.request("GET", "/api/fixture-shared/fixed").status_code, 404)
+        self.assertEqual(self.request("GET", "/api/fixture-shared/free").status_code, 404)
+        self.assertEqual(self.request("POST", "/api/fixture-shared/fixed").json(), {"item": "fixed"})
+        self.assertEqual(self.request("GET", "/api/fixture-owned/item/hello?ignored=1").json(), {"name": "hello"})
+        self.assertEqual(self.request("POST", "/api/fixture-owned/item/hello").status_code, 404)
+        self.assertEqual(self.request("GET", "/api/fixture-owned/item/hello/").status_code, 404)
+        self.assertEqual(self.request("GET", "/api/fixture-owned/item/hello%2F").status_code, 404)
+        self.assertEqual(self.request("GET", "/api/fixture-owned/item/%2e%2e").status_code, 404)
+        self.assertEqual(self.request("GET", "/api/fixture-owned/item/hello", slug="sibling").status_code, 404)
+        self.assertEqual(phone(TOKENS["ana"]).get("/api/health").status_code, 200)
+        self.assertEqual(BROWSERS["ana"].get("/api/fixture-owned/item/hello",
+                                             headers={"X-Kairos-Phone-Tab": "routing"}).status_code, 401)
+
+    def test_redirects_recheck_destination_origin_path_and_effective_method(self):
+        for kind in ("core", "sibling", "external", "ambiguous"):
+            with self.subTest(kind=kind):
+                response = self.request("GET", f"/api/fixture-owned/redirect/{kind}")
+                self.assertEqual(response.status_code, 404)
+                self.assertNotIn("location", response.headers)
+        response = self.request("POST", "/api/fixture-owned/method")
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn("location", response.headers)
+        own = self.request("GET", "/api/fixture-owned/redirect/own")
+        self.assertEqual(own.status_code, 307)
+        self.assertEqual(self.request("GET", own.headers["location"]).json(), {"name": "next"})
+        changed_method = self.request("POST", "/api/fixture-owned/submit")
+        self.assertEqual(changed_method.status_code, 303)
+        self.assertEqual(self.request("GET", changed_method.headers["location"]).json(), {"name": "saved"})
+
+
 class WhatAPhoneTokenOpens(unittest.TestCase):
     """The page loads /static/** and the tab's own files. Recorded here: what answers a phone token, and that
     these two reads add nothing else to what a phone may call."""
@@ -285,7 +468,8 @@ class WhatAPhoneTokenOpens(unittest.TestCase):
         self.assertEqual(p.get("/api/tab-alpha/ping").json(), {"pong": 1})
         self.assertEqual(Client(kairos.app).get("/tab-files/alpha/view.js").status_code, 401)
         self.assertEqual(Client(kairos.app).get("/api/tab-alpha/ping").status_code, 401)
-        self.assertEqual(phone(TOKENS["ben"]).get("/custom-views/oldtab.js").status_code, 200)  # the legacy view file: same as a browser
+        self.assertEqual(p.get("/custom-views/oldtab.js").status_code, 200)
+        self.assertEqual(phone(TOKENS["ben"]).get("/custom-views/oldtab.js").status_code, 404)
         self.assertEqual(p.get("/tab-files/nothere/view.js").status_code, 404)
 
     def test_the_two_new_routes_are_plain_reads_and_nothing_else_is_registered_under_them(self):
