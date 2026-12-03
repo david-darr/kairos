@@ -51,10 +51,18 @@ function fadeIn(canvas) {
   }));
 }
 
-async function sceneCanvas(name, W, H) {
+// One draw per scene and size at a time (2026-12-03): opening a chat calls show() for the same scene up to three times
+// before the first draw lands in the cache, and each drew it again (three 75-145 ms freezes after a long chat opened,
+// chat-speed-checks). A call while that draw is under way now shares it.
+const drawing = new Map();  // key -> the draw's promise
+function sceneCanvas(name, W, H) {
   const palette = halftonePalette();
   const key = `${name} ${W}x${H} ${JSON.stringify(palette)} ${sourceKey(name)} ${backgroundEffectKey()}`;
-  if (cache.has(key)) { const hit = cache.get(key); cache.delete(key); cache.set(key, hit); return hit; }
+  if (cache.has(key)) { const hit = cache.get(key); cache.delete(key); cache.set(key, hit); return Promise.resolve(hit); }
+  if (!drawing.has(key)) drawing.set(key, drawScene(name, W, H, palette, key).finally(() => drawing.delete(key)));
+  return drawing.get(key);
+}
+async function drawScene(name, W, H, palette, key) {
   const scene = SCENES[name];
   const focus = sceneFocus(name);
   const img = await loadDitherImage(halftoneSource(name), halftoneVersion(name));
