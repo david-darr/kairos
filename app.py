@@ -235,7 +235,8 @@ async def lifespan(_app: FastAPI):
     await swarm_service.startup(_app)
     from core import file_checkpoints
     checkpoint_stop = threading.Event()
-    checkpoint_warmup = asyncio.create_task(asyncio.to_thread(file_checkpoints.warm_source, checkpoint_stop))
+    checkpoint_warmup = (asyncio.create_task(asyncio.to_thread(file_checkpoints.warm_source, checkpoint_stop))
+                         if file_checkpoints.claim_source_warmup() else None)
     try:
         # Startup after Swarm must share its cleanup boundary (2026-10-15).
         from core import mobile_activity
@@ -296,7 +297,8 @@ async def lifespan(_app: FastAPI):
             # Saves still waiting to be written (tasks and run history, core/store_writer.py) land now.
             from core import store_writer
             store_writer.flush()
-            await checkpoint_warmup
+            if checkpoint_warmup is not None:
+                await checkpoint_warmup
 
 
 app = FastAPI(title="Kairos", lifespan=lifespan)

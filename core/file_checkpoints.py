@@ -344,16 +344,23 @@ def _snapshot_all(roots: list[Path]) -> list[tuple[str, dict[str, str], list[str
         return [job.result() for job in jobs]
 
 
-def warm_source(stop: threading.Event) -> None:
-    """Populate the local account's dev-checkout cache before its first turn."""
+def claim_source_warmup() -> bool:
+    """Mark the local dev checkout as warming before the warmup thread starts, so a send that arrives
+    first waits for it instead of repeating the cold snapshot. False for a packaged install (no checkout)."""
     global _source_warming
-    root = Path(BASE_DIR).resolve()
-    if stop.is_set() or not (root / ".git").exists():
-        return
+    if not (Path(BASE_DIR).resolve() / ".git").exists():
+        return False
+    _source_warming = store()
+    _source_warm_done.clear()
+    return True
+
+
+def warm_source(stop: threading.Event) -> None:
+    """Populate the local account's dev-checkout cache before its first turn (claimed by claim_source_warmup)."""
+    global _source_warming
     try:
-        _source_warm_done.clear()
-        _source_warming = store()
-        _snapshot(root, stop)
+        if not stop.is_set():
+            _snapshot(Path(BASE_DIR).resolve(), stop)
     except Exception:
         logger.exception("could not warm file checkpoints for %s", root)
     finally:

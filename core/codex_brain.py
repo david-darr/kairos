@@ -873,7 +873,12 @@ class CodexBrain:
         try:
             rc = await asyncio.wait_for(proc.wait(), CODEX_EXIT_WAIT_SECONDS)
         except asyncio.TimeoutError:
-            raise RuntimeError("Codex closed its output but did not exit.") from None
+            # A turn Codex already reported complete keeps its reply; the caller reaps the process tree.
+            if not completed or failure:
+                raise RuntimeError("Codex closed its output but did not exit.") from None
+            logger.warning("codex (chat %s) finished its turn but had not exited after %ss",
+                           self.session_id, CODEX_EXIT_WAIT_SECONDS)
+            rc = 0
         stderr_tail = await _stderr_tail(stderr_task)
         if failure or rc != 0 or not completed:
             await codex_questions.clear(self.session_id, reset_rounds=False)

@@ -276,6 +276,25 @@ class ChatTests(unittest.TestCase):
                 _ = [chunk async for chunk in brain._consume_process(FakeProc(b'{"type":"turn.failed","error":{"message":"bad model"}}\n'), stderr, True, 'test')]
         asyncio.run(run())
 
+    def test_codex_completed_turn_survives_a_slow_exit_but_an_unfinished_one_fails(self):
+        async def run(lines):
+            class FakeProc:
+                returncode = None
+                def __init__(self):
+                    self.stdout = asyncio.StreamReader(); self.stdout.feed_data(lines); self.stdout.feed_eof()
+                async def wait(self): await asyncio.sleep(30)
+            brain = CodexBrain(vault_dir=str(self.root))
+            stderr = asyncio.create_task(asyncio.sleep(0, result=b''))
+            with patch.object(codex_brain_module, "CODEX_EXIT_WAIT_SECONDS", 0.02), \
+                 patch.object(brain, "_read_turn_usage", lambda fresh: None):
+                return [item async for item in brain._consume_process(FakeProc(), stderr, True, 'test')]
+        done = (b'{"type":"thread.started","thread_id":"t1"}\n{"type":"turn.started"}\n'
+                b'{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}\n')
+        items = asyncio.run(run(done + b'{"type":"turn.completed"}\n'))
+        self.assertEqual([i.data["text"] for i in items if i.kind is runs.EventKind.TEXT], ["OK"])
+        with self.assertRaisesRegex(RuntimeError, "did not exit"):
+            asyncio.run(run(done))
+
     def test_cli_dispatch_and_thread_preservation(self):
         async def run():
             for kind, cls in [("claude", "Brain"), ("codex", "CodexBrain")]:
