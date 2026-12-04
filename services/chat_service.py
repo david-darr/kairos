@@ -76,6 +76,8 @@ async def session_operation(session_id: str):
 # Set by services/chat_live.py for the turns it runs: their tool steps go out
 # on the live feed for every chat, not only Forge's.
 LIVE_STEPS: contextvars.ContextVar[bool] = contextvars.ContextVar("chat_live_steps", default=False)
+# The live turn reads this event after its checkpoint has finished, including on Stop.
+LIVE_CHECKPOINT: contextvars.ContextVar[dict | None] = contextvars.ContextVar("chat_live_checkpoint", default=None)
 
 # Set by services/chat_live.py for a turn nobody started by hand (a nested chat's turn, a report waking its parent,
 # services/chat_family.py): its approvals and questions wait in the owner's Bots Inbox instead of the chat window,
@@ -907,14 +909,15 @@ async def stream_message(session_id: str, text: str, attachment_ids: list[str] |
     again. turn_note: a private line sent to the model with this message only."""
     tag = log_files.set_log_tag(session_id)  # see send_message
     try:
+        stream = _stream_message(session_id, text, attachment_ids, is_admin, reference_context,
+                                 references, accepted_index, turn_note)
         if claimed:
-            async for chunk in _stream_message(session_id, text, attachment_ids, is_admin, reference_context,
-                                               references, accepted_index, turn_note):
-                yield chunk
+            async with contextlib.aclosing(stream):
+                async for chunk in stream:
+                    yield chunk
         else:
-            async with session_operation(session_id):
-                async for chunk in _stream_message(session_id, text, attachment_ids, is_admin, reference_context,
-                                                   references, accepted_index, turn_note):
+            async with session_operation(session_id), contextlib.aclosing(stream):
+                async for chunk in stream:
                     yield chunk
     finally:
         session = session_manager.get_session(session_id) or {}
@@ -976,6 +979,8 @@ async def _stream_message(session_id: str, text: str, attachment_ids: list[str] 
         session = session_manager.get_session(session_id) or {}
         async with file_checkpoints.around_turn(f"chat:{session_id}", session.get("workspace_dir"),
                                                  bot=bool(session.get("agent_id"))) as checkpoint:
+            if LIVE_STEPS.get():
+                LIVE_CHECKPOINT.set(checkpoint)
             # Closed here, not left to garbage collection, so a stopped turn
             # has finished stopping before the code below judges the stop.
             async with contextlib.aclosing(_stream_with_permission_prompts(

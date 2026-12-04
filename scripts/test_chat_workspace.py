@@ -12,7 +12,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 
@@ -29,7 +29,7 @@ from core import session_manager_store as store  # noqa: E402
 from core.middleware import require_user  # noqa: E402
 from core.session_manager import session_manager  # noqa: E402
 from routes import chat_workspace_routes  # noqa: E402
-from services import chat_live, chat_workspace as ws, confined_files  # noqa: E402
+from services import chat_live, chat_service, chat_workspace as ws, confined_files  # noqa: E402
 from test_data_support import (TestDataDirectory, make_test_directory_link, remove_test_directory_link,
                                short_test_name)
 
@@ -259,6 +259,46 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
                     actual = {row["path"]: (row["status"], row.get("via_shell", False)) for row in rows}
                     self.assertEqual(actual, {"added.txt": ("added", True), "modified.txt": ("modified", True),
                                               "deleted.txt": ("deleted", True), "structured.txt": ("added", False)})
+
+    async def test_turn_completion_sends_a_workspace_refresh_to_the_owner(self):
+        sid = self.chat(pinned=True, owner="amy")
+        self.addCleanup(chat_live._runs.pop, sid, None)
+        endpoint = {"id": "e", "name": "E", "kind": "claude_cli"}
+
+        class Brain:
+            async def events(self_brain, prompt, stream=True):
+                if prompt in ("structured", "same contents"):
+                    yield runs.tool_started("write", "Write", {"file_path": str(self.folder / "tool.txt")})
+                    (self.folder / "tool.txt").write_text("structured change")
+                    yield runs.tool_finished("write", True, "written")
+                elif prompt == "shell":
+                    (self.folder / "shell.txt").write_text("unstructured change")
+                elif prompt == "other root":
+                    (self.vault / "other.txt").write_text("outside the pinned workspace")
+                yield runs.text("reply")
+                yield runs.result(True)
+
+        for prompt in ("unchanged", "structured", "same contents", "shell", "other root"):
+            with self.subTest(prompt=prompt):
+                with (patch.object(chat_service, "_get_brain", AsyncMock(return_value=(Brain(), False))),
+                      patch.object(chat_service, "_resolve_endpoint", return_value=endpoint),
+                      patch.object(chat_service, "_compact_if_nearly_full", AsyncMock()),
+                      patch.object(chat_service, "_reply_hook"),
+                      patch.object(chat_service, "_record_turn_telemetry"),
+                      patch.object(chat_live, "_ensure_ticker"),
+                      patch.object(chat_live, "_broadcast"),
+                      patch.object(chat_live, "broadcast_owner") as emit):
+                    chat_live.start(sid, prompt, [], True, "", [], user="amy")
+                    await chat_live._tasks[sid]
+                self.assertEqual(chat_live.current_turn(sid)["status"], "done")
+                packets = [call.args[0] for call in emit.call_args_list]
+                self.assertEqual([p.get("finished", False) for p in packets],
+                                 {"structured": [False, True], "shell": [True]}.get(prompt, []))
+                for packet in packets:
+                    self.assertEqual(packet["type"], "workspace_changed")
+                    self.assertEqual(chat_live.visible_packet(packet, "amy"), packet)
+                    with patch("core.auth.auth_manager.is_admin", return_value=True):
+                        self.assertIsNone(chat_live.visible_packet(packet, "bea"))
 
     async def test_shell_changes_exclude_private_names_and_other_checkpoint_roots(self):
         sid = self.chat(pinned=True)
@@ -603,20 +643,6 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LivePacketVisibilityTests(unittest.TestCase):
-    def test_turn_completion_sends_a_workspace_refresh_to_the_owner(self):
-        sid = session_manager.create_session("Mine", owner_user="amy")["id"]
-        try:
-            run = {"status": "processing", "revision": 0, "turnId": "finished-turn"}
-            with patch.object(chat_live, "_broadcast"), patch.object(chat_live, "broadcast_owner") as emit:
-                chat_live._finish(sid, run, "done")
-            packet, = emit.call_args.args
-            self.assertTrue(packet["finished"])
-            self.assertEqual(chat_live.visible_packet(packet, "amy"), packet)
-            with patch("core.auth.auth_manager.is_admin", return_value=True):
-                self.assertIsNone(chat_live.visible_packet(packet, "bea"))
-        finally:
-            store.delete_all_sessions()
-
     def test_the_packet_reaches_only_its_chats_owner(self):
         sid = None
         try:

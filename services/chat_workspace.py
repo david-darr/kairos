@@ -595,7 +595,7 @@ def read_file(session, root_id, name):
         return out
 
 
-def note_write(session_id, turn_id, targets, *, checkpoint_id=None):
+def note_write(session_id, turn_id, targets, *, checkpoint_id=None, checkpoint=None):
     """Record explicit successful file-tool targets. Packets carry only relative paths and basenames."""
     try:
         session = session_manager.get_session(session_id)
@@ -642,11 +642,21 @@ def note_write(session_id, turn_id, targets, *, checkpoint_id=None):
                     inside[relative] = seen
                 except (OSError, ValueError):
                     continue
-            if not inside and not outside:
-                return None
             key = accounts.effective_account(), session_id
             with _lock:
                 note = _touched.get(key)
+                # A successful tool can leave a file's contents unchanged. Compare to the
+                # before snapshot, while still refreshing any paths already shown live.
+                if checkpoint:
+                    baseline = _root_event(checkpoint, root)
+                    if baseline:
+                        before = baseline['before_files']
+                        skipped = set(baseline['before_skipped'])
+                        shown = note['paths'].get(root.identity, {}) if note and note['turn'] == turn_id else {}
+                        inside = {name: seen for name, seen in inside.items()
+                                  if name in shown or name in skipped or seen != before.get(name)}
+                if not inside and not outside:
+                    return None
                 if not note or note['turn'] != turn_id:
                     note = _touched[key] = dict(turn=turn_id, checkpoint=checkpoint_id, paths={}, outside={})
                 paths = note['paths'].setdefault(root.identity, {})

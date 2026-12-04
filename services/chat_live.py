@@ -215,8 +215,15 @@ def _finish(session_id: str, run: dict, status: str, error: str | None = None) -
     run["endedAt"] = time.time()
     from services import chat_workspace
     chat_workspace.forget(session_id)
-    broadcast_owner({"type": "workspace_changed", "sessionId": session_id, "turnId": run["turnId"],
-                     "paths": [], "outside": [], "finished": True})
+    checkpoint = chat_service.LIVE_CHECKPOINT.get() or {}
+    if run.get("_workspace_written") or (
+        checkpoint.get("source") == f"chat:{session_id}" and any(
+            root.get("workspace_changes") or root.get("workspace_unprotected")
+            for root in checkpoint["roots"]
+        )
+    ):
+        broadcast_owner({"type": "workspace_changed", "sessionId": session_id, "turnId": run["turnId"],
+                         "paths": [], "outside": [], "finished": True})
 
 
 def _responded(run: dict) -> None:
@@ -434,6 +441,7 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                       turn_note: str = "") -> None:
     run["_started"] = True
     chat_service.LIVE_STEPS.set(True)  # this task's own context only
+    checkpoint_token = chat_service.LIVE_CHECKPOINT.set(None)
     chat_service.UNATTENDED_TURN.set(bool(run.get("_unattended")))  # and this: a nested chat's turn nobody watches
     runs.DRAFTS_WATCHED.set(True)      # and so its API or local model streams its tool rounds (core/providers/tool_stream.py)
     try:
@@ -491,10 +499,19 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                         elif key == "workspace_write":
                             from services import chat_workspace
                             checkpoint_id, targets = value
-                            changed = await asyncio.to_thread(chat_workspace.note_write, session_id, run["turnId"],
-                                                              targets, checkpoint_id=checkpoint_id)
-                            if changed:
-                                broadcast_owner(changed)
+                            write = asyncio.create_task(asyncio.to_thread(
+                                chat_workspace.note_write, session_id, run["turnId"], targets,
+                                checkpoint_id=checkpoint_id, checkpoint=chat_service.LIVE_CHECKPOINT.get()))
+                            try:
+                                await asyncio.shield(write)
+                            except asyncio.CancelledError:
+                                # The final checkpoint needs this receipt even if Stop arrived during the read.
+                                await write
+                                raise
+                            finally:
+                                if write.done() and not write.cancelled() and (changed := write.result()):
+                                    run["_workspace_written"] = True
+                                    broadcast_owner(changed)
                         elif key == "tool_input":
                             _draft(session_id, run, value)
         if run.get("_filter"):
@@ -518,6 +535,7 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
             run["_could_not_start"] = chat_service.start_refusal(error)
         _finish(session_id, run, "failed", _client_error(error))
     finally:
+        chat_service.LIVE_CHECKPOINT.reset(checkpoint_token)
         # A draft whose tool never ran (stopped, failed, or the model gave up on the call) is thrown away.
         if run.get("_drafts"):
             _send_drafts(session_id, run, run["_drafts"].drop_all())
