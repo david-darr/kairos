@@ -36,10 +36,10 @@ const DEFAULT_GROUPS = {
 // under Home (2026-11-17, David: Bots gets its own button), so it is no longer a default pin; a layout that
 // already pins it keeps the pin saved, and the sidebar draws the row only (app.js adds the tab to the desktop sidebar).
 export const DEFAULT_PINS = ["notes", "library", "calendar", "email", "tasks"];
-// The top of the desktop sidebar (David, 2026-11-17): Home, Chats and Bots always lead it, and any other tab can join
+// The top of the desktop sidebar (David, 2026-11-17): Home, Chats, Kip (2026-12-04) and Bots always lead it, and any other tab can join
 // them under Bots (CRM, say), up to MAX_TOP. Set from a tab's right-click menu, by dragging a pin up in Edit, or in
 // Settings > Layout. A tab up there is drawn once: its pin, if it has one, stays saved and comes back when it leaves.
-export const FIXED_TOP = ["home", "chat", "botsHome"];
+export const FIXED_TOP = ["home", "chat", "kip", "botsHome"];
 export const MAX_TOP = 6;
 const defaults = () => ({
   groups: structuredClone(DEFAULT_GROUPS), hiddenTabs: [], pinned: DEFAULT_PINS.slice(), top: [],
