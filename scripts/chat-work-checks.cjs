@@ -163,7 +163,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, work, root }) => {
   } finally {
     work.stop();
     win.setContentSize(1440, 900); await delay(300);
-    await js("localStorage.removeItem('kairos:chat-rail')");
+    await js("localStorage.setItem('kairos:chat-rail', 'closed')");   // as ui-smoke starts it
     await setTheme(startTheme);
   }
   console.log('PASS: the work strip (a saved reply closed with its chips and only its answer, notes and steps inside, a step opens to what it did, file cards, an old reply unchanged; a live reply with the running step, folded notes and a finished strip; Night and Parchment; a phone).');

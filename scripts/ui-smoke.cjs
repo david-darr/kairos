@@ -469,6 +469,9 @@ app.whenReady().then(async () => {
     // emulate it for real DOM focus/keyboard events.
     win.webContents.debugger.attach("1.3");
     await win.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+    // The Session Rail opens by itself from 1400 px (R1); every older check measures the chat without it. The rail's own checks
+    // (chat-rail, chat-family, chat-work) set what they need and put this back.
+    await js("localStorage.setItem('kairos:chat-rail', 'closed')");
     await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
     // --mascot-off runs the suite with Settings > Appearance > Show the mascot off (saved, so reloads keep it).
     const mascotOff = () => process.argv.includes('--mascot-off') ? js("import('/static/js/appearance.js').then(m => { m.updateAppearance({ mascot: false }); return true; })") : null;

@@ -185,7 +185,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, reads, rail, root }
   } finally {
     rail.stop();
     win.setContentSize(1440, 900); await delay(300);
-    await js("localStorage.removeItem('kairos:chat-rail')");
+    await js("localStorage.setItem('kairos:chat-rail', 'closed')");   // as ui-smoke starts it
     await setTheme(startTheme);
   }
   console.log('PASS: the Session Rail (always there, open by default from 1400 px and remembered, Environment, Connectors with Sign in, Background tasks, one request when open, a side pane taking its place under 1500 px, a phone sheet; Night and Parchment).');

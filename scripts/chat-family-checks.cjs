@@ -282,6 +282,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, family, roo
   } finally {
     family.stop();
     win.setContentSize(1440, 900); await delay(300);
+    await js("localStorage.setItem('kairos:chat-rail', 'closed')");   // as ui-smoke starts it
     await setTheme(startTheme);
   }
   console.log('PASS: nested chats (sidebar and history nesting and folding, the Session Rail beside the chat and as a phone sheet in Night and Parchment, keyboard and focus, Stop, jumping, the delete choice).');

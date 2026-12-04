@@ -118,9 +118,10 @@ export function mountSessionRail({ header, host, main, getSessionId, open, tasks
     backdrop.hidden = !shown || !phone();
   }
 
-  // A side pane open on a window under ROOM_FROM wide has the rail's room. Asked for by the button, it opens over the
+  // A side pane open on a window under ROOM_FROM wide (or maximized) has the rail's room. Asked for by the button, it opens over the
   // pane's edge instead (is-over) rather than squeezing the pane.
-  const tight = () => !phone() && window.innerWidth < ROOM_FROM && host.classList.contains('has-pane');
+  // A maximized pane has the whole row at any width.
+  const tight = () => !phone() && host.classList.contains('has-pane') && (window.innerWidth < ROOM_FROM || host.classList.contains('pane-maximized'));
   const crowded = () => tight() && !forced;
   // A chat with no session yet (Home, a new chat before its first message) has nothing to show: no button, no rail.
   const here = () => !!getSessionId();
