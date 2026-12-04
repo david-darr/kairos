@@ -496,7 +496,8 @@ export function createNotchShell({ card, bridge, hideCard, renderReadings, refre
       ring.append(logoRing(provider, h && !signedOut ? h.used : 0), build('span', 'n-pct', pct));
       rings.push(ring);
     }
-    const others = groups.filter(group => !providers.some(provider => provider.id === group.id));
+    // A second account of a subscription shows as its own word, not in the +N after the rings.
+    const others = groups.filter(group => !providers.some(provider => provider.id === group.id) && !(group.provider && group.account && group.account.default === false));
     if (others.length) {
       const more = labelled(build('span', 'n-models'), others.map(group => group.name).join(', '), `${others.length} more model${others.length === 1 ? '' : 's'}: ${others.map(group => group.name).join(', ')}`);
       more.append(modelLogo(others[0], 14), build('span', '', `+${others.length}`));
