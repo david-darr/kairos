@@ -105,7 +105,7 @@ function renderCard() {
   if (hoverId === 'all' || !providers().some(x => x.id === hoverId)) {
     if (hoverId !== 'all' && !group) { hideCard(); return; }
     // A second account of a subscription has its own windows; any other model shows what Kairos counted.
-    card.innerHTML = !group ? allModelsHtml() : group.provider && group.snap ? quotaCardHtml(group.name, group.mark, group.provider, group.snap) : tokensCardHtml(group);
+    card.innerHTML = !group ? allModelsHtml() : group.provider && group.account?.default === false && group.snap ? quotaCardHtml(group.name, group.mark, group.provider, group.snap) : tokensCardHtml(group);
     placeCard(); return;
   }
   const p = providers().find(x => x.id === hoverId);

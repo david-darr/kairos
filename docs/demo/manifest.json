@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "160c36c0969a47da0394a48ab9f8fb5184a6d997c3c420c98cc358621680e14a",
+  "app.js": "a57fb7cc2e6ffb318f3a39f1d19067734d34ca0668f01d59fd748cb19d89d10a",
   "fixtures.js": "a783aa0810e2dd9d396547987d816f74017cdedf647f635643d8a3b56af637a6",
   "index.html": "f18c3ebfb0c4cce9864212fa700278a0c8c9e1273febe791213781709e61f714",
   "shim.js": "464210e6fe08a0d97632e3fc779ad56d8cab2b8033b038658f063c1bef448d04",
@@ -1758,7 +1758,7 @@
   "static/js/taskActivity.js": "729ee06df10c02d967b311f6efad3fee7a9f58e9eed70a816484e35c29a52681",
   "static/js/topBlur.js": "8711e3d033afe8b3323f041d6bdab2de8ef18f2e71092cef5bbe8bc9294391e9",
   "static/js/turnEndpoint.js": "bda0823d8196632b1db02cac31be9427b9538a7cbaaf755e302721308879e6e6",
-  "static/js/usage-overlay.js": "13ebe18d3d0d6b2fdb18bdae02b936220d56fca6563b2f2cc65764c417279a4f",
+  "static/js/usage-overlay.js": "1d213519fb0205d4bbcdc23f757b5553b38f3b1b316d3d86a6461b787ed137bf",
   "static/js/usageMeter.js": "fa089bddc6993f23da5007729765a12b4aa04d3134bd3067bafff8dd12450ffc",
   "static/js/vaultEditor.js": "9e1f3794db0e8e412cbe6e8ff21ddcda80fce20e58b9fd9e9875e68f8febf463",
   "static/js/vaultExplorer.js": "94cf12cf65a1eb9b7eec58897a5d360817e3ef76c4fcd0851fd1457a7cc5aae1",
