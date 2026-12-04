@@ -100,9 +100,14 @@
 /* What used to be a loose banner over the chat ("limit reached", "context") is one quiet line above the bar. */
 [data-app-mode="bots"] .is-companion .bots-chat-notices { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; flex: none; box-sizing: border-box;
   width: min(calc(100% - 40px), var(--chat-column)); margin: 0 auto; padding: 0 8px 6px; font: 12.5px/1.4 var(--rd-font-ui); color: var(--rd-ink-faint, var(--rd-ink-dim)); }
-[data-app-mode="bots"] .is-companion .bots-chat-notices:not(:has(> :not([hidden]))) { display: none; }
-[data-app-mode="bots"] .is-companion .bots-chat-notices > * { margin: 0; padding: 0; border: 0; background: none; box-shadow: none; font: inherit; color: inherit; }
-[data-app-mode="bots"] .is-companion .bots-chat-notices button { padding: 0; border: 0; background: none; color: var(--rd-ink-dim); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; min-height: 0; }
+[data-app-mode="bots"] .is-companion .bots-chat-notices:not(:has(.bots-limit:not([hidden]) > *, .bots-context-pill:not([hidden]))) { display: none; }
+[data-app-mode="bots"] .is-companion .bots-chat-notices .bots-limit-host { display: contents; }
+[data-app-mode="bots"] .is-companion .bots-chat-notices .bots-limit { gap: 4px 12px; }
+[data-app-mode="bots"] .is-companion .bots-chat-notices .bots-limit-pill { min-height: 20px; padding: 0; border: 0; background: none; color: inherit; font: inherit; gap: 6px; }
+[data-app-mode="bots"] .is-companion .bots-chat-notices .bots-limit-pill:hover { color: var(--rd-ink-dim); }
+[data-app-mode="bots"] .is-companion .bots-chat-notices :is(.bots-context-pill, .bots-limit-continue) { min-height: 20px; padding: 0; border: 0; border-radius: 4px; background: none; box-shadow: none; color: var(--rd-ink-dim); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+[data-app-mode="bots"] .is-companion .bots-chat-notices :is(.bots-context-pill, .bots-limit-continue) svg { display: none; }
+[data-app-mode="bots"] .is-companion .bots-chat-notices button:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
 
 /* -- 4. Inside the one panel (the shell is side-panel.css) ------------------------------------------------------------------ */
 .side-panel .kp-ident { display: flex; align-items: center; gap: 14px; }
@@ -117,6 +122,7 @@
 .side-panel .kp-field::placeholder { color: var(--rd-ink-faint, var(--rd-ink-dim)); }
 .side-panel .kp-field.kp-time { width: 124px; padding: 0 8px 0 12px; font-size: 13px; }
 .side-panel .kp-field:disabled { opacity: .6; }
+.side-panel select.kp-field { padding: 0 8px 0 10px; text-overflow: ellipsis; cursor: pointer; }
 .side-panel .kp-account { display: flex; flex-direction: column; }
 .side-panel .kp-scopes { display: flex; flex-wrap: wrap; gap: 6px; padding-left: calc(var(--sp-lead) + var(--sp-gap)); margin: -2px 0 8px; }
 .side-panel .kp-scope { display: inline-grid; place-items: center; height: 24px; padding: 0 10px; border: 1px solid var(--rd-line); border-radius: 12px; font-size: 12px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }

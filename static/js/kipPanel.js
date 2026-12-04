@@ -1,6 +1,6 @@
 // Kip's one right-side panel (2026-12-04 redesign; it was two: the old bot settings sheet behind "..." and Details behind the panel
 // button). It lives in the shared shell (sidePanel.js) and has three views, one at a time:
-//   details   Kip's face, name and status; Call and Reach me; its name and its look; What I can see (each connected account and what it
+//   details   Kip's face, name and status; Call and Reach me; its name, its look and the model it thinks with; What I can see (each connected account and what it
 //             may read there); Daily help (the watch, the morning note and its time, quiet hours); Devices; Recent activity
 //             (de-duplicated, with counts, collapsed); one line on safety.
 //   look      the look editor, inside the same panel (Back returns to details): a live preview, tabs for Shape, Eyes, Glasses, Extras
@@ -8,7 +8,8 @@
 //             point are not parts and cannot be turned off.
 //   today     the day's brief (drawn by botsFrontDesk.js into the node the page hands over).
 // Everything shown is this person's own, read from GET /api/front-desk/panel, /watch and /today; no token ever reaches the page. Every
-// switch saves at once; the name saves on Enter or when the field is left; the look saves with Save (POST /api/front-desk/companion).
+// switch saves at once; the name saves on Enter or when the field is left; the look saves with Save (POST /api/front-desk/companion); the model saves when
+// it is picked (PATCH /api/agents/{id}).
 // Pure helpers are in kipPanelModel.js and kipRowModel.js (tested in Node). Styles: side-panel.css (the shell) and kip-companion.css.
 import { icon } from './botsIcons.js';
 import { agentAvatar } from './agentAvatar.js';
@@ -36,7 +37,7 @@ const choose = values => values[Math.floor(Math.random() * values.length)];
 
 // shell: a createSidePanel() handle. todayHost: the node the front desk draws Today into.
 export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, navigate, todayHost, onView } = {}) {
-  let disposed = false, generation = 0, panel = null, watch = null, routines = [], busy = false, poll = 0, note = '', view = '', allActivity = false, lookEditor = null;
+  let disposed = false, generation = 0, panel = null, watch = null, routines = [], models = null, modelPick, busy = false, poll = 0, note = '', view = '', allActivity = false, lookEditor = null;
   const request = async (path, options = {}) => (await import('./api.js')).api(path, { toast: false, ...options });
   const write = (path, method, body) => request(path, { method, body: JSON.stringify(body) });
   const settings = section => () => navigate?.('settings', { section });
@@ -60,6 +61,15 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     finally { busy = false; if (!disposed) paint(true); }
   }
 
+  async function saveModel(select) {
+    const id = agent?.()?.id;
+    if (!id || busy) return;
+    busy = true; note = '';
+    try { await write(`/api/agents/${encodeURIComponent(id)}`, 'PATCH', { endpoint_id: select.value || null }); modelPick = select.value; document.dispatchEvent(new CustomEvent('jarvis:agents-changed', { detail: { agentId: id, source: 'kip' } })); }
+    catch (error) { note = cleanError(error); }
+    finally { busy = false; if (!disposed) paint(true); }
+  }
+
   // -- Details ---------------------------------------------------------------------------------------------------------------
   function details() {
     const record_ = kip(), view_ = agent?.() || {}, name = shownName();
@@ -76,9 +86,16 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     field.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); field.blur(); } else if (event.key === 'Escape' && field.value !== field.defaultValue) { event.stopPropagation(); field.value = field.defaultValue; } });
     field.addEventListener('change', () => saveName(field));
     const words = lookWords(lookNames.spec?.(record_.avatar || record_.look), lookNames);
-    const identity = panelSection('Name and look', [
+    // The model: the connections this account has (GET /api/models). Kip follows the app's default until one is picked.
+    const model = make('select', { class: 'kp-field kp-select', id: 'kp-model', 'aria-label': 'Model', disabled: !models || busy }, [
+      make('option', { value: '', text: 'Default' }), ...(models || []).map(item => make('option', { value: item.id, text: item.name || item.id }))]);
+    const current = modelPick !== undefined ? modelPick : view_.endpoint_id;  // what was just picked, until the page has read it back
+    model.value = (models || []).some(item => item.id === current) ? current : '';
+    model.addEventListener('change', () => saveModel(model));
+    const identity = panelSection('Your Kip', [
       panelRow({ title: 'Name', tail: field }),
-      panelRow({ title: 'Look', detail: record_.picture ? 'A picture' : words, tail: panelButton('Change', { onClick: () => show('look') }) })]);
+      panelRow({ title: 'Look', detail: record_.picture ? 'A picture' : words, tail: panelButton('Change', { onClick: () => show('look') }) }),
+      panelRow({ title: 'Model', detail: 'What it thinks with', tail: model })]);
 
     // What I can see
     const accounts = accountRows(panel?.accounts || []);
@@ -211,7 +228,7 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
   // A redraw must not take the field someone is typing in: it waits unless forced.
   function paint(force = false) {
     if (disposed || view !== 'details') return;
-    if (!force && shell.body.contains(document.activeElement) && document.activeElement.matches('input')) return;
+    if (!force && shell.body.contains(document.activeElement) && document.activeElement.matches('input, select')) return;
     details();
   }
   function show(next, { focus = true, section = '' } = {}) {
@@ -229,6 +246,7 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     } else {
       details();
       if (section === 'activity') { allActivity = true; details(); requestAnimationFrame(() => shell.body.querySelector('#kp-activity')?.scrollIntoView({ block: 'start' })); }
+      if (section === 'model') requestAnimationFrame(() => shell.body.querySelector('#kp-model')?.focus());
     }
     shell.body.scrollTop = 0;
     if (focus && view !== 'look') (before === 'look' ? shell.body.querySelector('.kp-face') || shell.closeButton : shell.closeButton).focus();
@@ -237,11 +255,12 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
 
   async function load() {
     const own = ++generation;
-    const [panelRead, watchRead, todayRead] = await Promise.allSettled([request('/api/front-desk/panel'), request('/api/front-desk/watch'), request('/api/front-desk/today')]);
+    const [panelRead, watchRead, todayRead, modelsRead] = await Promise.allSettled([request('/api/front-desk/panel'), request('/api/front-desk/watch'), request('/api/front-desk/today'), request('/api/models')]);
     if (disposed || own !== generation) return;
     if (panelRead.status === 'fulfilled') panel = panelRead.value;
     if (watchRead.status === 'fulfilled') watch = watchRead.value;
     if (todayRead.status === 'fulfilled') routines = (todayRead.value?.sections || []).find(section => section.id === 'routines')?.rows || [];
+    if (modelsRead.status === 'fulfilled' && Array.isArray(modelsRead.value)) models = modelsRead.value; else models ||= [];
     if (panelRead.status === 'rejected' && !panel) note = 'Could not load the details. Try again in a moment.';
     paint();
   }

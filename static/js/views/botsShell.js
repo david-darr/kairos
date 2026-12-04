@@ -471,7 +471,8 @@ export async function render(container, tabId, options = {}) {
   function noChat(problem) {
     closeChat();
     const choose = h('button', { type: 'button', class: 'bots-btn primary', text: 'Choose its model' });
-    choose.addEventListener('click', () => openBotSettings(agent.id, { section: 'model', opener: choose }));
+    // Kip's model is chosen in its one panel (Details); every other bot's in its settings sheet.
+    choose.addEventListener('click', () => (companionPage ? openPanel('details', { opener: choose, section: 'model' }) : openBotSettings(agent.id, { section: 'model', opener: choose })));
     const retry = h('button', { type: 'button', class: 'bots-btn', text: 'Try again' });
     retry.addEventListener('click', () => newThread({ first: true }));
     chatHost.replaceChildren(h('div', { class: 'bots-chat-blocked', role: 'status' }, [

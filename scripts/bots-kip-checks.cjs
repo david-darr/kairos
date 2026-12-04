@@ -29,7 +29,9 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await win.loadURL(base);
     await waitFor("!!document.querySelector('.nc-cards')");
     // The day's brief has no fixture lane; answer it here. Six runs of one routine: the panel must show them as one line.
-    await js(`(() => { const real = window.fetch.bind(window); window.fetch = (input, init) => String(input?.url || input).includes('/api/front-desk/today')
+    await js(`(() => { const real = window.fetch.bind(window); window.fetch = (input, init) => window.__kipLimit && String(input?.url || input).includes('/api/bot-limit-resets')
+      ? Promise.resolve(new Response(JSON.stringify({ endpoints: [{ endpoint_id: 'codex', name: 'Codex', blocked: true, used_percent: 100 }] }), { headers: { 'Content-Type': 'application/json' } }))
+      : String(input?.url || input).includes('/api/front-desk/today')
       ? Promise.resolve(new Response(JSON.stringify({ date_label: 'Friday', sections: [{ id: 'needs', label: 'Needs you', rows: [], more: 0, empty: 'Nothing needs you right now.' },
         { id: 'routines', label: 'Routines', rows: ${JSON.stringify(ROUTINES)}, more: 0 }], tabs: [] }), { headers: { 'Content-Type': 'application/json' } })) : real(input, init); return true; })()`);
 
@@ -236,7 +238,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.equal(await js("document.querySelector('#kc-panel .kp-name').textContent"), 'Juniper');
     assert.equal(await js("document.querySelector('#kc-panel .kp-status').textContent"), 'Checked your day 12 minutes ago');
     assert.deepEqual(await js("[...document.querySelectorAll('#kc-panel .kp-two button')].map(n => n.textContent.trim())"), ['Call', 'Reach me']);
-    assert.deepEqual(await js("[...document.querySelectorAll('#kc-panel .sp-sec-title')].map(n => n.textContent)"), ['Name and look', 'What I can see', 'Daily help', 'Devices', 'Recent activity']);
+    assert.deepEqual(await js("[...document.querySelectorAll('#kc-panel .sp-sec-title')].map(n => n.textContent)"), ['Your Kip', 'What I can see', 'Daily help', 'Devices', 'Recent activity']);
     assert.equal(/make chief|\bteam\b|\bjob\b/i.test(await panelText()), false, 'no Make chief, Team or Job');
     assert.deepEqual(await js("[...document.querySelectorAll('#kc-panel .kp-account')].map(a => a.querySelector('.sp-row-title').textContent + ' ' + [...a.querySelectorAll('.kp-scope.is-on')].map(c => c.textContent).join('+'))"),
       ['Google Mail+Calendar+Files', 'Microsoft 365 Mail'], 'each account and what Kip may read there');
@@ -258,6 +260,12 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await js("(() => { const i = document.querySelector('#kp-name'); i.focus(); i.value = 'Sage'; i.dispatchEvent(new Event('change', { bubbles: true })); })()");
     await waitFor("document.querySelector('.kc-name').textContent === 'Sage' && document.querySelector('.rd-kip-row .rd-kip-name').textContent === 'Sage' && document.querySelector('#kc-panel .kp-name').textContent === 'Sage'", 6000);
     assert.equal((await call('/api/front-desk/companion')).body.name, 'Sage', 'the name was saved');
+
+    // So is the model it thinks with: one of this account's connections, saved when it is picked.
+    const picked = await js("(() => { const select = document.querySelector('#kp-model'), option = [...select.options].find(o => o.value && o.value !== select.value); if (!option) return ''; select.value = option.value; select.dispatchEvent(new Event('change', { bubbles: true })); return option.value; })()");
+    assert.ok(picked, 'the model row lists this account\'s connections');
+    await waitFor(`fetch('/api/agents/${bot.id}').then(r => r.json()).then(d => (d.agent || d).endpoint_id === ${JSON.stringify(picked)})`, 6000);
+    await waitFor(`document.querySelector('#kp-model') && !document.querySelector('#kp-model').disabled && document.querySelector('#kp-model').value === ${JSON.stringify(picked)}`, 6000);
 
     // The look is changed here too: the same panel, a second view, Kip's own parts. Save writes the look.
     await js("[...document.querySelectorAll('#kc-panel .sp-row')].find(n => n.querySelector('.sp-row-title').textContent === 'Look').querySelector('button').click()");
@@ -397,6 +405,18 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await capture('mobile-kip-drawer');
     await win.setContentSize(1440, 900); await delay(400);
     await js("import('/static/js/mobileSidebar.js').then(m => m.closeDrawer?.())"); await delay(300);
+    // A limit that is reached is one quiet line above the prompt bar, never a loose banner over the chat.
+    assert.equal(await visible('.is-companion .bots-chat-notices'), 0, 'nothing to say, no line');
+    await js("window.__kipLimit = true");
+    await navigate('home'); await delay(200);
+    await js("document.querySelector('.rd-kip-row').click()");
+    await waitFor("!!document.querySelector('.is-companion .bots-chat-notices .bots-limit-pill')", 10000);
+    assert.equal(await js("document.querySelector('.is-companion .bots-limit-pill').textContent"), 'Codex: limit reached');
+    assert.deepEqual(await js(`(() => { const line = document.querySelector('.is-companion .bots-chat-notices'), bar = document.querySelector('.chat-input-bar').getBoundingClientRect(), box = line.getBoundingClientRect(), pill = getComputedStyle(line.querySelector('.bots-limit-pill'));
+      return [box.height <= 28, box.bottom <= bar.top + 1, bar.top - box.bottom < 12, Math.round(box.left) === Math.round(bar.left), pill.backgroundColor, pill.borderTopWidth]; })()`), [true, true, true, true, 'rgba(0, 0, 0, 0)', '0px'], 'one plain line, on the left edge of the prompt bar, directly above it');
+    assert.equal(await js("document.querySelectorAll('.is-companion .bots-chat-toolbar:not([hidden]), .is-companion .kc-head .bots-limit').length"), 0, 'and nowhere else');
+    await capture('desktop-kip-limit');
+    await js("window.__kipLimit = false");
     // Last, because a turn then runs: typing wakes Send, and sending adds a bubble.
     await js("(() => { const i = document.querySelector('#chat-input'); i.focus(); i.value = 'Move the sync to 4'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
     await waitFor("!document.querySelector('#chat-send').disabled");

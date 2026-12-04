@@ -1,7 +1,7 @@
 // Kip's sidebar row, as data (Kip K2, 2026-12-04). Pure: no DOM, no network, so Node can test it
 // (scripts/test_kip_row_model.cjs). kipCompanion.js reads GET /api/front-desk/companion; kipRow.js draws this.
 //
-// The row is Kip's face (a static image), its name and one small line under it. At the right: a gold dot when Kip left a
+// The row is Kip's face (a static image) and its name, on one line; `sub` is the row's tooltip (2026-12-04, it was a second line). At the right: a gold dot when Kip left a
 // note that is unread, a count when things need the person. Both never show at once; the count wins, because it asks for
 // more than a note does.
 
@@ -13,7 +13,7 @@ export const countText = value => {
   return Number.isFinite(n) && n > 0 ? (n > 99 ? '99+' : String(n)) : '';
 };
 
-// One small line under the name. A paused Kip says so first, then what needs the person, then a note.
+// The row's tooltip. A paused Kip says so first, then what needs the person, then a note.
 export function rowSub(companion) {
   const c = companion || {};
   if (c.status === 'paused') return 'Paused';
