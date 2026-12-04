@@ -286,7 +286,7 @@ def approved_view_path(slug: str) -> str | None:
     return path if os.path.isfile(path) and not os.path.islink(path) else None
 
 
-def approved_view_bytes(slug: str) -> bytes | None:
+def approved_view_bytes(slug: str, *, mounted: dict | None = None) -> bytes | None:
     """Capture the exact approved view bytes before returning them to a client.
 
     Recheck the tree after the read to avoid serving bytes from a source tree
@@ -304,6 +304,8 @@ def approved_view_bytes(slug: str) -> bytes | None:
         logger.exception("custom_tabs: couldn't validate user-tab view while serving")
         return None
     if before != after or not user_tab_is_approved(slug):
+        return None
+    if mounted is not None and (before != mounted["fingerprint"] or not _entry_allowed(mounted)):
         return None
     return content
 
@@ -505,6 +507,53 @@ def _is_first_admins_account(signed_out=False) -> bool:
         return signed_out
 
 
+def mounted_entry_for_account(app, slug: str) -> dict | None:
+    entry = getattr(app.state, "custom_tab_entries", {}).get(slug)
+    mod = getattr(app.state, "custom_tab_modules", {}).get(slug)
+    if entry is None or mod is None:
+        return None
+    if _first_admin_only(entry, mod) and not _is_first_admins_account():
+        return None
+    return entry
+
+
+def active_mounted_entry(app, slug: str) -> dict | None:
+    entry = mounted_entry_for_account(app, slug)
+    return entry if entry is not None and _entry_allowed(entry) else None
+
+
+def mounted_manifest(app, slug: str) -> dict | None:
+    entry = active_mounted_entry(app, slug)
+    if entry is None:
+        return None
+    return _manifest(entry, app.state.custom_tab_modules[slug])
+
+
+def phone_tab_status(app, slug: str) -> str | None:
+    """Report current source status without importing it or exposing private tabs."""
+    mounted = getattr(app.state, "custom_tab_entries", {})
+    if slug in mounted and mounted_entry_for_account(app, slug) is None:
+        return None
+    entry = _candidates().get(slug)
+    if entry is None:
+        return None
+    if entry["format"] == "legacy" and (slug not in mounted or mounted[slug]["format"] != "legacy"):
+        if not _is_first_admins_account():
+            return None
+    if not entry["enabled"]:
+        return "off"
+    if not entry["approved"] and entry["status"] != "invalid":
+        return "needs_approval"
+    return entry["status"]
+
+
+def mounted_legacy_view_bytes(app, slug: str) -> bytes | None:
+    entry = active_mounted_entry(app, slug)
+    if entry is None or entry["format"] != "legacy":
+        return None
+    return approved_view_bytes(slug, mounted=entry)
+
+
 def _mount(app, slug: str, mod: ModuleType) -> bool:
     # Track the tab slug instead of prefix collisions: another tab may
     # legitimately share a prefix, and an empty prefix is valid too.
@@ -601,27 +650,35 @@ def folder_file_bytes(slug: str, filename: str) -> bytes | None:
     return tab_folders.file_bytes(entry, filename, _folder_allowed)
 
 
+def _manifest(entry: dict, mod: ModuleType) -> dict | None:
+    slug = entry["slug"]
+    if entry["format"] == "legacy":
+        manifest = getattr(mod, "TAB_MANIFEST", None)
+        if not manifest:
+            return None
+        view_url = f"{USER_VIEWS_URL}/{slug}.js" if f"views/{slug}.js" in entry["files"] else None
+        style_url = None
+        style_mode = "shared"
+    else:
+        meta = entry["_metadata"]
+        manifest = dict(label=meta["name"], icon_svg=meta.get("icon_svg", ""))
+        view_url = f"{tab_folders.FILES_URL}/{slug}/view.js" if "view.js" in entry["files"] else None
+        style_url = f"{tab_folders.FILES_URL}/{slug}/view.css" if "view.css" in entry["files"] else None
+        style_mode = meta.get("style", "shared")
+    return dict(id=slug, label=manifest.get("label", slug), icon_svg=manifest.get("icon_svg", ""),
+                view_url=view_url, style_url=style_url, style=style_mode,
+                user_tab=entry["kind"] == "user", format=entry["format"])
+
+
 def list_manifests() -> list[dict]:
     manifests = []
-    for slug, mod in discover():
+    for _, mod in discover():
         entry = mod._jarvis_tab_entry
-        user = entry["kind"] == "user"
-        if entry["format"] == "legacy":
-            manifest = getattr(mod, "TAB_MANIFEST", None)
-            if not manifest or (_first_admin_only(entry, mod) and not _is_first_admins_account()):
-                continue
-            view_url = f"{USER_VIEWS_URL}/{slug}.js" if user else None
-            style_url = None
-            style_mode = "shared"
-        else:
-            meta = entry["_metadata"]
-            manifest = dict(id=slug, label=meta["name"], icon_svg=meta.get("icon_svg", ""))
-            view_url = f"{tab_folders.FILES_URL}/{slug}/view.js" if "view.js" in entry["files"] else None
-            style_url = f"{tab_folders.FILES_URL}/{slug}/view.css" if "view.css" in entry["files"] else None
-            style_mode = meta.get("style", "shared")
-        manifests.append(dict(id=manifest.get("id", slug), label=manifest.get("label", slug),
-            icon_svg=manifest.get("icon_svg", ""), view_url=view_url, style_url=style_url,
-            style=style_mode, user_tab=user, format=entry["format"]))
+        if (_first_admin_only(entry, mod) and not _is_first_admins_account()) or not _entry_allowed(entry):
+            continue
+        manifest = _manifest(entry, mod)
+        if manifest is not None:
+            manifests.append(manifest)
     return manifests
 
 
