@@ -68,7 +68,11 @@ const check = async (name, fn) => { await fn(); passed.push(name); };
   });
   await check('the theme tokens behind every body colour exist', () => {
     const theme = fs.readFileSync(path.join(root, 'static/css/kairos-theme.css'), 'utf8');
-    for (const key of M.KIP_COLOR_KEYS) assert.match(theme, new RegExp(`--m-body-${key}:\\s*#${key}`, 'i'));
+    for (const key of M.AJAR_COLOR_KEYS) assert.match(theme, new RegExp(`--m-body-${key}:\\s*#${key}`, 'i'));
+    for (const key of M.KIP_COLOR_KEYS.filter(key => !M.AJAR_COLOR_KEYS.includes(key))) {
+      assert.match(theme, new RegExp(`--m-kip-body-${key}:\\s*#${key}`, 'i'));
+      assert.ok(M.liveStyle({ color: `#${key}` }).includes(`var(--m-kip-body-${key})`));
+    }
     const css = fs.readFileSync(path.join(root, 'static/css/mascot.css'), 'utf8');
     for (const name of ['--m-point', '--m-stage', '--m-shadow', '--m-halo', '--m-danger', '--m-ripple', '--m-dim', '--m-faint', '--m-gold-hi', '--m-gold-text', '--m-rose', '--m-line', '--m-ink-body', '--m-ink-eye', '--m-pastel-eye', '--m-ink-fixed'])
       assert.ok(css.includes(name + ':'), name);
