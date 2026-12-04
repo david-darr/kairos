@@ -1,8 +1,8 @@
 ---
 name: design-canvas
-description: Design screens, pages, posters, slides, documents and PDFs, and social posts on Kairos's Design canvas with the design_* tools, in a look chosen for the brief, the same way on every model.
+description: Design websites, app screens, posters, slides, documents and PDFs, social posts, logos, icons and diagrams on Kairos's Design canvas with the design_* tools - grounded in real references, in a look chosen for the brief, looked at and fixed before the reply.
 metadata:
-  version: "1.1.0"
+  version: "2.0.0"
 ---
 
 # Design canvas
@@ -12,6 +12,51 @@ A design is a canvas of boards. Each board is one plain HTML fragment (no
 variables. Kairos gives every element a short id (`data-kd="btn7"`); edits
 address elements by those ids. For deeper UI and UX guidance read
 `ui-ux-pro-max` and call `ui_design`.
+
+## The bar
+
+The person compares this with the best design tools they use. A design that is
+correct but looks like a template has failed. Three things decide it, in this
+order, and none is optional:
+
+1. **Real references first.** Never design a real product, brand, place or
+   site from memory or from an old style document. Gather what is real, then
+   design from it (next section).
+2. **A point of view.** One strong idea per piece: a look chosen for this
+   brief, a real type scale, a layout with a clear first read, real imagery or
+   crafted illustration.
+3. **Look, then fix.** Every board you write comes back as a picture. Look at
+   it the way the person will, find what is weak, fix it, look again. Never
+   send a design you have not seen, and never say you did not look.
+
+**Your reply** is the design link the tool returns and one line on what you
+made. No section-by-section walkthrough, no list of what you checked.
+
+## References first
+
+Before the first board, collect what the design must be true to:
+
+- **The person's own files.** A logo, screenshots, photos or a document they
+  attached: `design_reference` (with `files`, or with nothing for every
+  attached image) copies them into the design's assets, shows them to you and
+  returns the `assets/...` paths to place.
+- **Kairos itself** (the app, its website, Kip, a Kairos poster or deck):
+  `design_create` with `kit: "kairos"` and no boards (or `design_reference`
+  `kit: "kairos"` on a design that exists). You get real screenshots of the
+  current desktop and phone app, the current website, the logo and Kip, with
+  notes on how Kairos looks today; `theme: "night"` or `"parchment"` sets the
+  colour tokens. Build from what the pictures show. Show the real screenshots
+  in device frames instead of redrawing the app, and use the kit's Kip.
+- **Any other real product, brand or site.** Read it before you design it:
+  `browse` its live page for the real copy, sections and names; open the
+  source or files the person pointed at; use the `computer` browser's
+  screenshot if you have it. Use the real name, real copy and real numbers.
+  If you cannot reach it, say so in your one line and mark what you assumed.
+- **A redesign** keeps what is true (the content, the sections people use, the
+  brand's marks) and changes how it looks. List the current sections first.
+
+Missing facts become visible placeholders like [DATE]; never invent a price,
+a date, a quote or a statistic.
 
 ## Pictures
 
@@ -30,7 +75,15 @@ for text in the picture; set type in HTML on top.
 Place the returned path in `<img src="assets/...">` with real `alt` text and
 `object-fit: cover` in a sized frame. Text over a photo gets a scrim, a
 gradient from the look's `--ds-bg`, so contrast holds.
-Never draw people, objects or scenes with SVG or CSS.
+
+A person, a place, food or a product is a real image (above), never clip art
+drawn in SVG or CSS. What is drawn in code, as inline `<svg>` and with care:
+logos and marks, icons, diagrams, charts' surroundings, patterns, device
+frames, and flat or geometric illustration in the look's own colours. Draw it
+on a grid, with a few confident shapes, consistent stroke widths and rounded
+joins; then look at the picture, and if it reads as clip art, replace it.
+A product design shows the product: a real screenshot from the references, or
+the screen built properly in HTML inside a device frame, never a grey box.
 
 ## Direction first: pick a look for this brief
 
@@ -46,8 +99,10 @@ look like the same template.
 3. Pass it as `look` to `design_create`. Without a look, design_create creates
    nothing and returns the three directions.
 
-The Kairos look (parchment, bistre, gold) is only for work about Kairos itself,
-or when the person asks for it. If the person names colours, fonts or a brand,
+The Kairos look is only for work about Kairos itself, or when the person asks
+for it; it always starts from the Kairos kit (References first), which shows
+how Kairos looks today: a warm Night theme, a Parchment theme, a dot-grid
+ground, Kip the mascot, gold pill buttons. If the person names colours, fonts or a brand,
 pick the closest look and change only those tokens with `design_tokens`.
 
 ## A style from the person's own references
@@ -85,6 +140,7 @@ the person asked for and pick the format; never invent a width or height.
 | document or PDF of one or more pages: report, guide, proposal, handout, worksheet, cheat sheet | `document` | (none) | `letter` (default) or `a4`; pages flow (read `pdf-document`) |
 | exactly one printed page: one-pager, flyer, certificate, one-page resume | `print` | `portrait` or `landscape` | `letter` (default) or `a4` |
 | web banner, ad unit, cover image | `banner` | `landscape` | `header` 3:1 (default), `leaderboard`, `billboard`, `linkedin`, `skyscraper` |
+| logo, icon or icon set, diagram, flowchart, infographic | `graphic` | `landscape` (or `portrait`) | `sheet` 1600x1000 (default), or `icon` 1024x1024 for one app icon |
 | email, newsletter | `email` | (none) | 600 wide |
 | exact pixel sizes the person gave | `custom` | (none) | pass `w` and `h` |
 
@@ -99,20 +155,20 @@ the person asked for and pick the format; never invent a width or height.
 
 ## Workflow
 
-1. `creative_direction`, then `design_create` with the look and the first board
-   (or the first page's pair): `{title, look, boards: [{title, format, orientation, size?, html, mobile_html?}]}`.
+1. References first (above), then `creative_direction`, then `design_create`
+   with the look and the first board (or the first page's pair):
+   `{title, look, boards: [{title, format, orientation, size?, html, mobile_html?}]}`.
+   With a `kit`, create with no boards, look at the kit, then add boards.
 2. Add the other boards one at a time with `design_add_board` (same fields).
    The person watches the design build beside the chat as you go.
-3. Put the design link the tool returns in your reply.
-4. Read the notes every call returns: they flag type below the format's floor,
-   empty placeholder boxes, grey bars standing in for text, low contrast and a
-   mostly blank board. Fix each with `design_edit` before you hand over.
-   `design_snapshot` shows a board as an image if you can read images.
-5. Change things with `design_edit`, never by recreating the design or
+3. **Look, then fix** (next section) after every board. This is the step
+   that makes the difference; do not skip it to save time.
+4. Change things with `design_edit`, never by recreating the design or
    rewriting a board. One call may carry up to 20 operations on one board.
-6. Rename, duplicate, delete, reorder or move boards: `design_boards`.
+5. Rename, duplicate, delete, reorder or move boards: `design_boards`.
    Colours and type for the whole design, or another look: `design_tokens`.
    Comments the user pinned: `design_comments`.
+6. Reply with the design link the tool returns and one line.
 7. Files: `design_export` with `html` (offline zip), `png`, `pdf`, `pptx` or
    `docx` (Word, document boards). PPTX is editable: every slide (or poster,
    social or print board) becomes real PowerPoint text boxes, shapes, pictures
@@ -122,6 +178,135 @@ the person asked for and pick the format; never invent a width or height.
    `fonts: "design"` when they have the look's fonts installed. The export
    notes flag any text that may overflow in PowerPoint; shorten it and export
    again.
+
+## Look, then fix
+
+`design_create`, `design_add_board` and `design_edit` return the board as a
+picture (a tall page as its screens, top to bottom; a phone page three screens
+to a picture), lines marked **Measured** (what the real layout shows: text off
+the edge or cut off at the bottom, text over text, a blurry picture, an empty
+band) and **Notes** (type below the floor, placeholders, low contrast, a
+mostly blank board). Then:
+
+1. Fix every Measured line and Note. They are facts, not opinions.
+2. Look at the picture as a stranger would for three seconds. What do you see
+   first? Is that the right thing? Then run the checklist the tool returns:
+   focal point and reading order, type scale and breaks, spacing rhythm and
+   dead space, imagery, contrast and accent, truth to the references, and
+   "would a senior designer sign this, or is it a template?".
+3. Name the weakest part and make it better with `design_edit`. The result
+   shows the board again. Do at least one round of fixes on every board; two
+   on the board people see first (a hero, a title slide, a poster).
+4. `design_snapshot` with an element `id` shows that element at twice its
+   size: use it for a logo, an icon row, small type or a chart.
+5. If a tool says there is no picture (the desktop app is not connected), read
+   `design_outline` closely and say in your one line that you could not check
+   the design as an image.
+
+What usually needs fixing on the first look: the headline is too small or
+breaks badly; everything is the same size and weight; margins are uneven;
+half the board is empty or one corner is cramped; cards are all identical
+boxes; the picture is missing, tiny or stretched; body text is too wide to
+read (over 75 characters a line); the accent is used everywhere so nothing
+stands out.
+
+## Craft
+
+- **Type scale.** Pick four or five sizes and use only those; the largest is
+  at least three times the body size (far more on posters and slides). Tight
+  leading on big headlines (0.9 to 1.05), open on body (1.45 to 1.65).
+  Headlines with `text-wrap: balance`; no orphan words. Uppercase labels are
+  small and tracked (.08em to .16em). Numbers that matter are huge.
+- **Hierarchy.** Three levels at most on one board: the thing, its support,
+  the detail. Make the difference between levels obvious, not polite.
+- **Layout.** Compose on a grid (12 columns on wide boards, 4 on a phone) with
+  one spacing rhythm from `--ds-space-*`. Align edges. Break the grid once, on
+  purpose: an overlap, a bleed, an oversized number, a picture that crosses a
+  section edge. Vary section layouts down a page; never five identical bands.
+- **Density.** Empty space is a choice, placed around the focal point. Dead
+  space is space nobody chose. Product screens are dense with real, specific
+  content (names, numbers, times); posters and title slides are sparse.
+- **Depth and finish.** Layered grounds (a soft radial glow, a texture from
+  `image_pattern`, a hairline frame), soft shadows (`var(--ds-shadow-1|2)` or
+  a see-through black), gradients inside shapes and scrims. Rounded corners on
+  one radius scale. These finishing colours may be raw `rgba()`; flat text,
+  ground and border colours come from tokens.
+- **Imagery.** Every design has something to look at that is not text: a real
+  screenshot in a device frame, a photo, a crafted SVG illustration, a big
+  number, a chart, a pattern. Crop boldly; let pictures bleed.
+- **Not a template.** Avoid: a centred headline over three identical icon
+  cards; emoji as icons; a purple-to-blue gradient; every element in a
+  rounded box; "Lorem", "Feature one", "Your tagline here"; decorative blobs
+  that mean nothing. Write copy as a good copywriter would: specific, short,
+  in the brand's voice.
+- **Motion.** Boards are still. When motion matters (a hover, a page
+  transition, a loading state), show the states as separate boards or add a
+  small caption under the element ("Kip blinks; the card lifts 2px on hover").
+
+## Playbooks by kind
+
+**Website or landing page** (`website`, a desktop and mobile pair). Sections in
+order: a nav with the real logo; a hero with one promise in the largest type,
+one line of support, one primary action and the product shown for real; proof
+(numbers, logos, a quote); three to five feature sections, each with its own
+layout and its own picture; a secondary story (how it works, the mascot, the
+name); pricing or download; a footer with real links. The hero must fit in
+the first screen (900px on desktop, 780px on mobile) with the action visible.
+Desktop content sits in a 1120 to 1200px column inside the 1440 board. The
+mobile board is designed, not shrunk: one column, 16 to 20px side padding,
+type resized, the nav collapsed. Use `<style>` with classes so sections share
+rules. Expect 3,000 to 6,000px of desktop height for a full home page.
+
+**App screen or UI mockup** (`app`). Build the real screen, not a sketch of
+one: a status bar (time, signal, battery), a title area, the content, and a
+tab bar or a floating action. Touch targets 44px or more, 16 to 20px side
+padding, body 15 to 17px, a clear primary action in the thumb zone. Fill it
+with believable data (real names, times, counts; mixed states such as done,
+due and missed). Show state with more than colour. Icons are inline SVG on a
+24px grid with a 1.75px stroke, all in one style. One screen per board; link
+them with `data-kd-goto`. For a desktop app use `custom` at the window size
+the person gave or `website` `desktop`.
+
+**Poster, flyer or social post** (`poster`, `social`, `banner`). One idea, read
+from across a room: a headline of two to five words at 160 to 320px, one image
+or illustration that carries the mood, and the facts (what, when, where, how
+much) grouped once in a clear block. Three type sizes. Use the whole board:
+bleed the picture or a colour to the edges, keep text 60 to 90px from them.
+Get a real picture (Pictures) or draw one bold illustration; never a board of
+only text on a flat ground unless type is the picture.
+
+**Slide deck** (`slides`). One idea per slide, said in the headline as a full
+claim ("Signups tripled in a quarter", not "Traction"). Mix the archetypes
+below; never the same layout twice in a row. Keep one frame on every slide: the
+same margins (120 to 160px), a small footer (deck name, slide number) and the
+same title position. Numbers become charts or one huge figure. Body text 32px
+or more, at most about 40 words a slide. The title and closing slides get the
+most care.
+
+**Document or one-pager** (`document`, `print`). Read `pdf-document`. A cover or
+a strong header, a clear reading column (60 to 75 characters a line), headings
+on a scale, pull-outs for the numbers that matter, tables with hairlines and no
+boxes. One accent colour. A one-pager is a designed page, not a memo: a
+headline, three or four blocks on a grid, a figure or chart, a clear next step.
+
+**Logo or icon** (`graphic`). A logo board is a sheet that shows a decision:
+two or three concepts, each as a mark and a wordmark, then the chosen one in
+use (on light, on dark, at 24px, as an app icon). Draw marks as inline SVG
+from a few geometric shapes on a grid, one idea each (a letter, a shape that
+says the name), no gradients until the form works in one colour. Set
+wordmarks in the look's display face with deliberate tracking. Icons: one
+`viewBox="0 0 24 24"`, one stroke width, rounded caps and joins, optical
+alignment, the whole set on one row to compare. `design_snapshot` with the
+element id checks each at twice its size.
+
+**Diagram, flowchart or infographic** (`graphic`). Lay it out on a grid first:
+boxes of equal size in rows or columns, 48px or more between them. Draw nodes
+as HTML boxes (so text wraps and stays text) and connectors as one inline
+`<svg>` layer over them with straight or right-angle lines, arrowheads from a
+`<marker>`, labels on a `var(--ds-bg)` chip so lines never run through words.
+One direction of flow. Colour means something (one accent for the main path).
+Check that no line crosses a box and every label is readable at full size.
+Charts of numbers stay `<figure data-chart>` tables.
 
 ## design_edit operations
 
@@ -149,7 +334,8 @@ changes nothing and says what is valid; read it and try again.
   `var(--ds-font-display)` (headlines), `var(--ds-font-sans)` (everything else),
   `var(--ds-font-mono)`, `var(--ds-size-1..7)`, `var(--ds-space-1..8)`,
   `var(--ds-radius-s|m|l|pill)`, `var(--ds-border-w)`, `var(--ds-shadow-1|2)`.
-  No raw hex colours. `design_tokens` lists the values and the look's guide.
+  No raw hex for text, grounds or borders (shadows, gradient stops and SVG
+  paint may be raw). `design_tokens` lists the values and the look's guide.
 - Follow the look's guide (`design_tokens` shows it): its headline weight and
   case, its button style, its one accent moment. Copy its components
   (button.primary, button.secondary, card, list.row, nav.bar, tab.bar, input,
@@ -174,7 +360,7 @@ changes nothing and says what is valid; read it and try again.
 
 ## Charts: write the numbers, Kairos draws them
 
-Never draw a chart by hand with divs or SVG. Put a plain table in a figure and
+Never draw a chart of numbers by hand with divs or SVG. Put a plain table in a figure and
 name the chart; every save draws it in the look's colours (bar, line, donut)
 or as big numbers (stat), and the PowerPoint export makes it a native chart.
 

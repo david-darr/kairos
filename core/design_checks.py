@@ -185,8 +185,11 @@ def _imagery_notes(root: Element, fmt: str, assets: Optional[set[str]], credits:
             notes.append(f'Photo by {creator} needs its credit on the board: "Photo: {credit.get("title") or ""} '
                          f'by {creator}, {label}" in small type.')
     if drawn:
-        notes.append("This board draws a picture in code; use a real image (image_generate, image_search, image_treat) "
-                     "or a pattern (image_pattern) instead.")
+        # Reworded 2026-12-04: a logo, an icon, a diagram or a flat illustration drawn with care belongs in code;
+        # a person, a place or a product drawn as clip art still does not.
+        notes.append("This board draws a picture in code. That suits a logo, icon, diagram, pattern or a flat "
+                     "illustration drawn with care; a person, place, food or product wants a real image "
+                     "(image_generate, image_search, image_treat). Look at it: if it reads as clip art, replace it.")
     return notes
 
 

@@ -7,7 +7,7 @@ description: |
   asked to create, design or make a poster, flyer, or one-page promo graphic.
 license: MIT
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
 ---
 
 # Poster: a designed, legible poster on the Design canvas
@@ -21,7 +21,7 @@ way, it is checked as it is built, and the person can change any word later.
 
 Follow the Pictures section in `design-canvas` for photos, generation,
 licensed search and credits, treatments, patterns and placement. A type-led
-layout is fine; never draw people, objects or scenes with SVG or CSS.
+layout is fine; never draw people, places or products as clip art in SVG or CSS (a bold flat illustration or pattern in the look's colours, drawn with care, is fine).
 
 ## Steps
 
@@ -35,7 +35,7 @@ layout is fine; never draw people, objects or scenes with SVG or CSS.
    format: "poster", orientation: "portrait", html}]}`. Start from the
    `poster-stack`, `big-number` or `grid-12` skeleton in `design-canvas`:
    - a kicker (who or what, small, in the accent text colour);
-   - the headline, huge: 140 to 220px, `var(--ds-font-display)`, the look's
+   - the headline, huge: 160 to 320px, `var(--ds-font-display)`, the look's
      weight and case, two to five words;
    - the facts as a short block or grid (when, where, who, price), 28 to 40px;
    - one call to action on an accent fill with `var(--ds-on-accent)` text;
@@ -48,13 +48,17 @@ layout is fine; never draw people, objects or scenes with SVG or CSS.
    any text on it, and the credit line `image_search` gives). Only when no photo
    fits the subject, use `image_pattern` for a texture behind the type. A
    finished poster always has a picture or a texture.
-5. **Read the notes** the tool returns (type below 20px, empty boxes, contrast)
-   and fix each with `design_edit`. With image reading, `design_snapshot` and
-   look at it: the headline should be readable at thumbnail size.
+5. **Look, then fix.** Every call returns the poster as a picture, with Measured
+   lines and Notes (type below 20px, empty boxes, contrast, text cut off). Fix
+   each with `design_edit`, then look at the picture as someone walking past
+   would: is the headline readable from across a room, is there one focal
+   point, is the whole board used, do the facts sit together? Improve the
+   weakest part and look again. At least two rounds on a poster.
 6. **Hand it over.** `design_export` with `png` for sharing and printing at
    home, `pdf` for a print shop, `pptx` if they want to change the words in
-   PowerPoint (the text, shapes and pictures come out editable).
-   Put the design link and the export link in your reply.
+   PowerPoint (the text, shapes and pictures come out editable), when the
+   person asked for a file. Your reply is the design link (and the export
+   link if you made one) and one line.
 
 ## Notes
 

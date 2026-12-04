@@ -201,6 +201,14 @@ async def _get_brain(session_id: str, endpoint: dict, is_admin: bool = False) ->
             if brain.model != expected_model or getattr(brain, 'effort', None) != expected_effort:
                 await close_session_brain(session_id)
                 brain = None
+    # 2026-12-04: a chat that starts designing moves to the strongest model and high effort (core/design_turns.py);
+    # reconnect at this turn boundary, resuming the same conversation, as a bot's changed model does above.
+    if brain is not None and not session.get('agent_id'):
+        from core import design_turns
+        wanted = design_turns.expected(endpoint, session_id, session)
+        if wanted and (brain.model, getattr(brain, 'effort', None)) != wanted:
+            await close_session_brain(session_id)
+            brain = None
     if brain is not None:
         # A signed-in MCP server's token renewed here changes the header the
         # open Claude connection was built with, so the check below
@@ -300,6 +308,11 @@ def _build_brain(endpoint: dict, session_id: Optional[str], is_admin: bool = Fal
         if effort is None or not model_catalog.validate_effort(endpoint["kind"], cli_model or None, effort,
                                                                cli_env.account_for_endpoint(endpoint)):
             effort = agent.get("model_effort")
+    if recovery_selection is None and session_id and not agent_id:
+        from core import design_turns
+        wanted = design_turns.expected(endpoint, session_id, session)
+        if wanted:
+            cli_model, effort = wanted
     # A turn on a connection shared with this account signs in as the OWNER (core/cli_env.py); fixed here, when
     # the brain is built, so a reconnect later in some other context cannot change whose login it uses.
     cli_account = cli_env.account_for_endpoint(endpoint)
