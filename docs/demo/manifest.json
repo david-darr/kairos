@@ -1,8 +1,8 @@
 {
  "built": {
-  "app.js": "d25bc3a5bf6f3d2889436ddc9434698a71f56bb7a4bd13fce5742699b8c396ca",
+  "app.js": "5cacd6989c648d69fa4165066ae026778b716d64cbcd5911ca77f23a7870bc30",
   "fixtures.js": "b48b06089c8b8d4aff2096e6d661411756eb211d499d68a5962173f51d996a87",
-  "index.html": "f59118f400943ab53880509bbbb61b895b1e2b70bb0cd226d08b30ecb1cfb01c",
+  "index.html": "d0f3e2b13e6f4253093108cc369eb4bfe2167ec2c8cc6e40996d1cd47c0a7e49",
   "shim.js": "bda014318dad4a3a21dbb48b325d15d9493393dac3621806c27993f80a38f486",
   "static/css/account-switcher.css": "2c49551975602d8eeadefea2e1fbf4c649964326ddbb93a9819eafb5c7536926",
   "static/css/agent-ecosystem.css": "b40994f8cd2083cc7dbbce7b6ef625dfaef1013079488f5ca9caafb6d80ebad4",
@@ -1362,7 +1362,7 @@
   "static/img/model-marks/qwen.svg": "dcb3ba2f2b55ccbacbade0ca0bf98921fbaf8a07848972974b4a9bf8077376cf",
   "static/img/model-marks/together.svg": "b3ec218e7e0b0432a2ce07f5ec98a1dcd24f808c74d5fee624ab31e4947feef3",
   "static/img/model-marks/zhipu.svg": "d4c3fe5ff92820b2ae5e3ddaaa30e6fc622cb746b75baad97f4bb2428fa25c5d",
-  "static/index.html": "1f490dbfa67a858df3cacd209a753621e3c413028b2e33a61632fbbd8f3a8716",
+  "static/index.html": "2291f27d8b12e9db1351b47f1478f68db1104f2597b5053b137b5b9836213f57",
   "static/js/accountSwitcher.js": "138bac5a0024f778155313124f83d8888333d121097f3ae80774bf75ffdf2e31",
   "static/js/activityModel.js": "bb1c88f838a5fd48f7d88a8e99eb1293992734eba0c37436a95a7bab53ac75ce",
   "static/js/agentAvatar.js": "25b2797a2d48b9dfdefc90b04389595062341705597f5442b13bd7b30d965438",
@@ -1963,7 +1963,7 @@
   "static/js/views/botsTeamMap.js": "4568709d075e7c98c448c0f459fc341bbc5baacbfbc19376fbd96854c38910c7",
   "static/js/views/browse.js": "1bc84368aceb740ca6c1ff4864fa3d52fa85c63c0f8a4e92b210a00cc0812c7d",
   "static/js/views/calendar.js": "8d720b2c348044369d513b96192f19442b87210ccc37cf9ebb3d6038b5d86050",
-  "static/js/views/chat.js": "0c66e72594aa10b5ee7fbc6168c35c0aa1fb3a1969f348b2593fac7fb8cf03d3",
+  "static/js/views/chat.js": "f1c259611df35cdeaf95701e5611ec9c981c37f419779032482784faea6eabb2",
   "static/js/views/cookbook.js": "193fb4e480ab427a131af4844daa2df3d778350dd9abaf5599f54bde2a0736a9",
   "static/js/views/design.js": "1979ff3dff6c49a14684b1e1d0955dcea2da1d24d2933e14e3759294d7048156",
   "static/js/views/email.js": "9345136a858791524518113c58ce4d1591b40c2f30c737f94496281cc85a29ef",

@@ -420,6 +420,10 @@ class Tally:
     last_output_at: Optional[float] = None
     # Tool-call quality counts (unit 3), only from adapters that judge their calls.
     tool_quality: dict = field(default_factory=dict)
+    # How much reply text had streamed when each tool step began or ended, by that step's timeline time: where the model's
+    # working notes end and its answer begins (core/work_steps.py). Not part of the stored timeline.
+    chars: int = 0
+    chars_at: dict = field(default_factory=dict)
 
     def step(self, kind: str, name: Optional[str] = None, ok: Optional[bool] = None, detail="",
              seconds: Optional[float] = None) -> None:
@@ -436,8 +440,10 @@ class Tally:
                     observer(item, CURRENT.get())
                 except Exception:
                     logger.exception("tool event observer failed")
+        before = len(self.timeline)
         if item.kind is EventKind.TEXT:
             self.parts.append(item.data["text"])
+            self.chars += len(item.data["text"])
             if item.data["text"]:
                 now = time.time()
                 if self.first_output_at is None:
@@ -469,6 +475,8 @@ class Tally:
             self.step("checkpoint", detail=item.data)
         elif item.kind is EventKind.RESULT:
             self.finished = item
+        if item.kind in (EventKind.TOOL_STARTED, EventKind.TOOL_FINISHED) and len(self.timeline) > before:
+            self.chars_at[self.timeline[-1]["at"]] = self.chars
 
     @property
     def usage(self) -> Optional[Usage]:

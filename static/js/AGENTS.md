@@ -8,7 +8,7 @@ per tab (`views/chat.js`, `views/settings.js`, `views/tool-store.js` and so on).
 
 - `chat*`: the chat surface; `chatStream.js` mirrors live turns from the
   server, `chatActivity.js` draws the activity chip. Nested chats: `chatFamilyTree.js` (nesting and folding in
-  every chat list), `chatSessionRail.js` (the Session Rail), `chatFamilyDelete.js`; styles in `../css/chat-family.css`. `chatUsageRing.js`: the model usage ring under the prompt (`chat.css`).
+  every chat list), `chatSessionRail.js` (the always-on Session Rail shell; its sections are `chatRailSections.js`), `chatFamilyDelete.js`; styles in `../css/chat-family.css`. `chatUsageRing.js`: the model usage ring under the prompt (`chat.css`). `chatWorkStrip.js` (with `chatWorkModel.js`, `chat-work.css`): the collapsed work strip and file cards under a reply.
 - `mobile*` and `phone*`: the phone layout. `redesign*`: the desktop redesign.
 - `iphonePairing.js`: "Pair the iPhone app" in Settings > Remote Access (the native app, not the phone layout).
   `settingsSignIns.js`: the Claude and ChatGPT sign-ins on Settings > Models and connections.

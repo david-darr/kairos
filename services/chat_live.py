@@ -469,6 +469,7 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                             _broadcast({"type": "tool_event", "sessionId": session_id,
                                         "turnId": run["turnId"], "revision": run["revision"], "value": value})
                         elif key == "tool_step":
+                            value["text_at"] = len(run["text"])   # what the screen holds: where the working notes end (A2)
                             _stepped(run, value)
                             run["toolSteps"].append(value)
                             run["revision"] += 1

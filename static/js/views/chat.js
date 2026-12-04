@@ -7,7 +7,9 @@ import { deleteFamilyChoice } from '../chatFamilyDelete.js';
 import { showConversationMenu, closeConversationMenu } from '../redesignConversations.js';
 import { mountMobileVoiceRow } from '../mobileVoiceRow.js';
 import { openConnectorsPopup, closeConnectorsPopup } from '../chatConnectorsPopup.js';
-import { liveConnectorChips, savedConnectorChips } from '../chatConnectorChips.js';
+import { savedConnectorChips } from '../chatConnectorChips.js';
+import { liveWorkStrip, savedWorkStrip } from '../chatWorkStrip.js';
+import { splitSaved } from '../chatWorkModel.js';
 import { api, apiRecent, el, toast, confirmDialog, modelMark, openPanelDialog } from "../api.js";
 import { openModelSetup } from "../modelSetup.js";
 import { ICONS } from "../icons.js";
@@ -108,7 +110,7 @@ function messageCard(role, text, ts, status = 'complete', imageSources = [], fai
   if (agent) { agent.dataset.ts = String(ts || Date.now() / 1000); return agent; }
   const time = new Date((ts || Date.now() / 1000) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const body = el("div", { class: "msg-body" });
-  renderMessageBody(body, text, activeSessionId, role === 'assistant');
+  renderMessageBody(body, role === 'assistant' && failure?.work ? splitSaved(text, failure.work).answer : text, activeSessionId, role === 'assistant');   // the notes sit in the work strip
   const copyBtn = el("button", { type: "button", class: "msg-action-btn", title: "Copy" });
   copyBtn.insertAdjacentHTML("beforeend", ICON_COPY);
   copyBtn.addEventListener("click", async () => {
@@ -150,6 +152,11 @@ function messageCard(role, text, ts, status = 'complete', imageSources = [], fai
   return card;
 }
 
+// A file card under a reply opens that file in the workspace pane; with no workspace listening it opens Chat files.
+function openWorkFile(sessionId, path) {
+  if (document.dispatchEvent(new CustomEvent('kairos:open-workspace-file', { detail: { sessionId, path }, cancelable: true }))) openChatFiles(sessionId);
+}
+
 // Your attachments in the bubble (the media viewer, 2026-11-07): pictures in
 // the order sent, then other files. A saved attachment carries its chat-file
 // link, so the viewer can show its details and offer it to the Documents pane;
@@ -189,7 +196,15 @@ function addRewindActions(messages, session) {
     if (msg.role === 'assistant' && msg.run_id && !cards[index].querySelector('.chat-computer-step')) {
       mountComputerHistory(cards[index], session.id, msg.run_id);
     }
-    if (msg.role === 'assistant' && msg.connectors?.length && !cards[index].querySelector('.msg-connectors:not([hidden])')) {
+    const strip = msg.role === 'assistant' && msg.work?.steps?.length && !cards[index].querySelector('.work-strip')
+      && savedWorkStrip(msg.work, { runId: msg.run_id, notes: splitSaved(msg.content, msg.work).notes, onOpenFile: path => openWorkFile(session.id, path) });
+    if (strip) {
+      const body = cards[index].querySelector('.msg-body');
+      cards[index].querySelector('.msg-connectors')?.remove();
+      cards[index].classList.add('has-work-strip');
+      cards[index].insertBefore(strip.node, body);
+      if (strip.files) body.after(strip.files);
+    } else if (msg.role === 'assistant' && !msg.work?.steps?.length && msg.connectors?.length && !cards[index].querySelector('.msg-connectors:not([hidden])')) {
       cards[index].querySelector('.msg-connectors')?.remove();
       const body = cards[index].querySelector('.msg-body');
       if (body) cards[index].insertBefore(savedConnectorChips(msg.connectors, { runId: msg.run_id }), body);
@@ -698,9 +713,9 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
   const initial = chatStream.getInFlight(sessionId);
   const activity = createChatActivity();
   replyCard.insertBefore(activity.node, replyBody);
-  // Each connector call this turn makes, as a chip with its product's mark (chatConnectorChips.js).
-  const connectorChips = liveConnectorChips();
-  replyCard.insertBefore(connectorChips.node, replyBody);
+  // The turn's steps in one collapsed strip, with the model's notes folded in and a card for each file it wrote (chatWorkStrip.js).
+  const workStrip = liveWorkStrip({ onOpenFile: path => openWorkFile(sessionId, path) });
+  replyCard.insertBefore(workStrip.node, replyBody); replyBody.after(workStrip.files);
   // Deliberately not touching sendBtn.disabled here: syncChatBusy() below
   // owns that control now and flips it into stop mode, so disabling it would
   // remove the only way to end the turn this function is rendering.
@@ -708,7 +723,9 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
 
   const paint = (entry) => {
     activity.update(entry);
-    connectorChips.update(entry.toolSteps || []);
+    const shown = workStrip.update(entry);   // what the body shows: the answer, the notes being in the strip
+    replyCard.classList.toggle('has-work-strip', shown.has);
+    if (entry.status === 'done') replyCard.dataset.done = '1';
     // A tool asked for something it has not been granted. Show it here, in
     // the chat that asked, while the reply is still being produced.
     // Only on its own chat's screen (review M3); the card names the chat it belongs to.
@@ -737,7 +754,7 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
       replyCard.insertBefore(note, replyBody);
     }
     if (entry.text && !entry.textControl) {
-      renderMessageBody(replyBody, entry.text, sessionId, true, { live: entry.status === 'processing' });
+      renderMessageBody(replyBody, shown.answer, sessionId, true, { live: entry.status === 'processing' });
       if (entry.status === "processing") replyBody.appendChild(cursor);
     }
     if (entry.status === "done" && entry.textControl) {
@@ -765,14 +782,14 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
       // The backend already saved whatever had streamed, so the text on
       // screen is the text that was kept.
       cursor.remove();
-      renderMessageBody(replyBody, entry.text, sessionId);
+      renderMessageBody(replyBody, shown.answer, sessionId);
       if (!entry.text) replyBody.textContent = 'Stopped before a response started.';
       replyCard.append(el('div', { class: 'msg-stopped', role: 'status', text: 'Stopped · partial reply saved' }));
       unsubscribe();
     } else if (entry.status === "failed") {
       replyCard.removeAttribute('data-live-turn');
       cursor.remove();
-      renderMessageBody(replyBody, entry.text, sessionId);
+      renderMessageBody(replyBody, shown.answer, sessionId);
       replyCard.append(el('div', { class: 'msg-interrupted', role: 'status',
         text: `${entry.error || 'The selected model failed.'}${entry.text ? ' The partial reply was saved.' : ''}` }));
       replyCard.classList.add("msg-failed");
