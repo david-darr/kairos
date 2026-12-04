@@ -14,6 +14,7 @@
 import { h, messageTray, touchTray, reactionBar, versionSwitcher, replyQuote, citationBadges, userEditor } from './botsMessageActions.js';
 import { attachmentGallery } from './botsChatAttachments.js';
 import { callSummaryParts, callDetailsNode } from './callSummaryDetails.js';
+import { mountTopBlur } from './topBlur.js';
 
 export const WINDOW_SIZE = 120, TOP_REVEAL_PX = 250, FOLLOW_PX = 80, QUIET_GAP = 900, JOIN_GAP = 300;
 export const COLLAPSE_CHARS = 600, COLLAPSE_LINES = 8;
@@ -282,6 +283,9 @@ export function mountTranscript(host, opts) {
   const announcer = h('div', { class: 'bots-announcer', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
   const root = h('div', { class: 'bots-transcript-wrap' }, [pinned, scroller, later, jump, announcer]);
   host.append(root);
+  // The shared top blur (topBlur.js): messages dissolve at the top of the pane. A page whose header floats over the conversation (Kip's)
+  // hands over that header and the node that holds both (opts.topBlur); otherwise it is a short fade on the pane's own top edge.
+  const topBlur = mountTopBlur(opts.topBlur ? { scroller, ...opts.topBlur } : { scroller, host: root, layerHost: root, edge: true });
   const voiceChanged = event => {
     if (event.detail?.agentId !== opts.agent.id || !event.detail.agent) return;
     const before = opts.agent; opts.agent = { ...before, ...event.detail.agent };
@@ -538,6 +542,6 @@ export function mountTranscript(host, opts) {
     isFollowing: () => follow.following(),
     announce(text) { announcer.textContent = ''; setTimeout(() => { if (!disposed) announcer.textContent = text; }, 30); },
     redraw: () => draw({ keep: true }),
-    dispose() { disposed = true; clearSpeechTimer(); speechEpoch++; speech?.destroy(); document.removeEventListener('kairos:bots-saved', voiceChanged); document.removeEventListener('kairos:bots-rolledback', voiceChanged); nodes.forEach(destroyRow); clearInterval(liveTimer); clearTimeout(flashTimer); root.remove(); },
+    dispose() { disposed = true; topBlur.dispose(); clearSpeechTimer(); speechEpoch++; speech?.destroy(); document.removeEventListener('kairos:bots-saved', voiceChanged); document.removeEventListener('kairos:bots-rolledback', voiceChanged); nodes.forEach(destroyRow); clearInterval(liveTimer); clearTimeout(flashTimer); root.remove(); },
   };
 }

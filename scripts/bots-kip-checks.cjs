@@ -1,8 +1,12 @@
-// Kip's sidebar row, companion page and Details panel (Kip K2, K3, K4, 2026-12-04).
+// Kip's sidebar row, its page and its one right-side panel (Kip K2 to K4, redesigned 2026-12-04).
 // Run: node scripts/run-electron-test.cjs scripts/ui-smoke.cjs --kip-only   (the same as --bots-kip-only; part 3 of the full run does it too)
-//   K2: a row between Chats and Bots with Kip's face, name and state; the dot, the count, Paused; it opens Kip inside Kairos mode.
-//   K3: Kip's one conversation as a companion; the prompt bar is the ordinary one; Tasks, Make, Today and the rest live behind More.
-//   K4: the Details panel: what Kip can see, daily help, devices, recent activity; saves at once; Escape returns focus.
+//   Row:    between Chats and Bots, one line, the same height, icon column and text edge as Home, Chats and Bots; the dot, the count.
+//   Page:   one floating header (face, name, one true status line); a conversation of bubbles, where the brief is a message and routine
+//           runs are one quiet line; the prompt bar is the Chats prompt bar itself; the shared top blur.
+//   Panel:  ONE panel (the shared shell, sidePanel.js) with Details, Look and Today. The name and the look are changed in it; switches
+//           save at once; Recent activity is de-duplicated and never wraps; no "Make chief", "Team" or "Job".
+//   Phone:  the drawer row lines up, the page fits, the panel is a full sheet.
+// Pictures: Night and Light (Parchment), desktop and phone, of the page, the panel and the look editor.
 const assert = require('node:assert/strict');
 const { isolateBotsCheck } = require('./bots-check-support.cjs');
 
@@ -16,16 +20,20 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     body: ${body === undefined ? 'undefined' : JSON.stringify(JSON.stringify(body))} }).then(async r => ({ status: r.status, body: await r.json() }))`);
   const visible = selector => js(`[...document.querySelectorAll(${JSON.stringify(selector)})].filter(n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden').length`);
   const reread = () => js("import('/static/js/kipCompanion.js').then(m => m.refreshCompanion()).then(() => true)");
+  const look = async mode => { await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: ${JSON.stringify(mode)} }))`); await delay(350); };
   const lane = () => demoState.botsFdBot;
+  const panelText = () => js("document.querySelector('#kc-panel').textContent");
+  const ROUTINES = Array.from({ length: 6 }, (_, i) => ({ id: `run${i}`, text: 'Daily content cycle', note: 'Finished' }));
   try {
     demoState.botsLive = true;
     await win.loadURL(base);
     await waitFor("!!document.querySelector('.nc-cards')");
-    // The Today panel's read has no fixture lane; answer it here so the page runs clean.
+    // The day's brief has no fixture lane; answer it here. Six runs of one routine: the panel must show them as one line.
     await js(`(() => { const real = window.fetch.bind(window); window.fetch = (input, init) => String(input?.url || input).includes('/api/front-desk/today')
-      ? Promise.resolve(new Response(JSON.stringify({ date_label: 'Friday', sections: [{ id: 'needs', label: 'Needs you', rows: [], more: 0, empty: 'Nothing needs you right now.' }], tabs: [] }), { headers: { 'Content-Type': 'application/json' } })) : real(input, init); return true; })()`);
+      ? Promise.resolve(new Response(JSON.stringify({ date_label: 'Friday', sections: [{ id: 'needs', label: 'Needs you', rows: [], more: 0, empty: 'Nothing needs you right now.' },
+        { id: 'routines', label: 'Routines', rows: ${JSON.stringify(ROUTINES)}, more: 0 }], tabs: [] }), { headers: { 'Content-Type': 'application/json' } })) : real(input, init); return true; })()`);
 
-    // -- K2: no Kip yet, no row -------------------------------------------------------------------------------------------------
+    // -- The row: no Kip yet, no row ---------------------------------------------------------------------------------------------
     await reread();
     assert.equal(await visible('#rd-primary .rd-kip-row'), 0, 'no row while this account has no Kip');
     const ensured = await call('/api/front-desk/ensure', 'POST', {});
@@ -35,144 +43,254 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await reread();
     await waitFor("!!document.querySelector('#rd-primary .rd-kip-row:not([hidden])')");
 
-    // Between Chats and Bots, in keyboard order, with the name and the face as a static image (no live SVG in a list row).
     assert.deepEqual(await js("[...document.querySelectorAll('#rd-primary > .nav-item')].map(n => n.dataset.tab || n.classList.contains('rd-history-trigger') && 'chats')"),
       ['home', 'chats', 'kip', 'botsHome'], 'Home, Chats, Kip, Bots');
     assert.equal(await js("document.querySelector('.rd-kip-row .rd-kip-name').textContent"), 'Your Kip', 'a new Kip is "Your Kip" until it is named');
-    assert.equal(await visible('.rd-kip-row .rd-kip-sub'), 0, 'no second line while unnamed and quiet');
     assert.equal(await js("document.querySelectorAll('.rd-kip-row kairos-mascot, .rd-kip-row svg').length"), 0, 'the face is a static image, never a live mascot');
     assert.match(await js("document.querySelector('.rd-kip-row .rd-kip-face img').getAttribute('src')"), /^data:image\/svg\+xml/);
-    assert.equal(await js("Math.round(document.querySelector('.rd-kip-row .rd-kip-face .agent-avatar').getBoundingClientRect().width)"), 26, 'the face is 26 px');
     assert.equal(await js("document.querySelector('.rd-kip-row').getAttribute('aria-label')"), 'Your Kip');
 
-    // It shows the saved name and look within one refresh of a change, with "Your Kip" as the small line once named.
+    // It lines up: the same height as Home, Chats and Bots, the face centred in their icon column, the name on their text edge, one line.
+    const rows = await js(`(() => {
+      const edge = node => { const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT); let t; while ((t = walk.nextNode())) if (t.textContent.trim()) { const r = document.createRange(); r.selectNodeContents(t); return Math.round(r.getBoundingClientRect().left); } return -1; };
+      return [...document.querySelectorAll('#rd-primary > .nav-item')].map(row => { const box = row.getBoundingClientRect(), mark = (row.querySelector('.rd-kip-face') || row.querySelector('svg')).getBoundingClientRect();
+        return { tab: row.dataset.tab || 'chats', height: Math.round(box.height), left: Math.round(box.left), icon: Math.round(mark.left + mark.width / 2), text: edge(row) }; }); })()`);
+    const [home, , kipRow] = rows;
+    assert.equal(kipRow.tab, 'kip');
+    for (const row of rows) {
+      assert.equal(row.height, home.height, `${row.tab} row is as tall as Home (${home.height})`);
+      assert.equal(row.left, home.left, `${row.tab} row starts where Home starts`);
+      assert.ok(Math.abs(row.icon - home.icon) <= 1, `${row.tab} icon sits in Home's icon column (${row.icon} vs ${home.icon})`);
+      assert.ok(Math.abs(row.text - home.text) <= 1, `${row.tab} label sits on Home's text edge (${row.text} vs ${home.text})`);
+    }
+    assert.equal(await js("document.querySelectorAll('.rd-kip-row .rd-kip-sub, .rd-kip-row .rd-kip-text').length"), 0, 'no second line in the row');
+
+    // It shows the saved name and look within one refresh of a change; what the second line said is the tooltip.
     assert.equal((await call('/api/front-desk/companion', 'POST', { name: 'Juniper', look: { shape: 'squircle', color: 'ink' } })).status, 200);
     await reread();
     await waitFor("document.querySelector('.rd-kip-row .rd-kip-name').textContent === 'Juniper'");
-    assert.equal(await js("document.querySelector('.rd-kip-row .rd-kip-sub').textContent"), 'Your Kip');
+    assert.equal(await js("document.querySelector('.rd-kip-row').title"), 'Your Kip');
     assert.match(await js("document.querySelector('.rd-kip-row .agent-avatar').dataset.avatarSpec"), /"shape":"squircle"/, 'the new look is drawn');
-
-    // A note: the gold dot and "Left you a note"; read it and both go.
+    // A note: the gold dot; read it and it goes. What needs the person: a count, which wins over the dot.
     lane().unread = 1; await reread();
     await waitFor("!!document.querySelector('.rd-kip-row .rd-kip-dot')");
-    assert.equal(await js("document.querySelector('.rd-kip-row .rd-kip-sub').textContent"), 'Left you a note');
     assert.equal(await js("document.querySelector('.rd-kip-row').getAttribute('aria-label')"), 'Juniper, left you a note');
-    lane().unread = 0; await reread();
-    await waitFor("!document.querySelector('.rd-kip-row .rd-kip-dot')");
-    // What needs the person: a count, which wins over the dot.
-    lane().unread = 1; lane().needs = 2; lane().status = 'needs'; await reread();
+    lane().needs = 2; lane().status = 'needs'; await reread();
     await waitFor("document.querySelector('.rd-kip-row .rd-kip-count')?.textContent === '2'");
     assert.equal(await visible('.rd-kip-row .rd-kip-dot'), 0, 'the count replaces the dot');
     assert.equal(await js("document.querySelector('.rd-kip-row').getAttribute('aria-label')"), 'Juniper, 2 things need you', 'a screen reader hears the name and the state');
-    assert.equal(await js("document.querySelector('.rd-kip-row .rd-kip-sub').textContent"), 'Needs you');
+    assert.equal(await js("Math.round(document.querySelector('.rd-kip-row').getBoundingClientRect().height)"), home.height, 'the row keeps its height with a count');
     lane().unread = 0; lane().needs = 0; lane().status = 'paused'; await reread();
-    await waitFor("document.querySelector('.rd-kip-row .rd-kip-sub').textContent === 'Paused'");
+    await waitFor("document.querySelector('.rd-kip-row').title === 'Paused'");
     lane().status = 'idle'; await reread();
-    await waitFor("document.querySelector('.rd-kip-row .rd-kip-sub').textContent === 'Your Kip'");
-
+    await waitFor("document.querySelector('.rd-kip-row').title === 'Your Kip'");
     // It is fixed: no tab menu, and it is not a tab to add to the top or hide.
     await js("document.querySelector('.rd-kip-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 160 }))");
     await delay(200);
     assert.equal(await visible('.rd-conv-menu, .rd-ctx, [role=menu]'), 0, 'no tab menu on Kip\'s row');
     assert.ok(await js("import('/static/js/layout.js').then(m => m.FIXED_TOP.includes('kip'))"), 'kip is a fixed top row');
     await capture('desktop-kip-row');
-
     // The rail keeps the face, with the dot on its corner.
     lane().unread = 1; await reread();
     await js("document.getElementById('sidebar-toggle').click()");
     await waitFor("document.documentElement.classList.contains('sidebar-collapsed')");
     await delay(400);
     assert.equal(await visible('.rd-kip-row .rd-kip-face'), 1, 'the rail shows Kip\'s face');
-    assert.equal(await visible('.rd-kip-row .rd-kip-text'), 0, 'and no label');
     assert.equal(await visible('.rd-kip-row .rd-kip-dot'), 1, 'and the dot');
     await capture('desktop-kip-rail');
     await js("document.getElementById('sidebar-toggle').click()");
     await waitFor("!document.documentElement.classList.contains('sidebar-collapsed')");
     lane().unread = 0; await reread();
 
-    // -- K3: the row opens Kip in Kairos mode ------------------------------------------------------------------------------------
+    // -- What the Chats prompt bar is, read from Chats itself ----------------------------------------------------------------------
+    const barShape = `(() => { const bar = document.querySelector('.chat-input-bar'); if (!bar) return null;
+      const style = (node, keys) => { const c = getComputedStyle(node); return Object.fromEntries(keys.map(k => [k, c[k]])); };
+      return { tree: [...bar.querySelectorAll('.chat-input-top, .chat-input-bottom, .chat-input-left, .chat-input-right, #chat-input, #overflow-plus-btn, #chat-mic, #chat-send')].map(n => n.parentElement.className.split(' ')[0] + '>' + (n.id || n.className.split(' ')[0])),
+        classes: bar.className.split(' ').filter(c => !/^(ms-|is-|forge)/.test(c)).sort().join(' '), dock: !!bar.closest('.chat-composer-dock'),
+        bar: style(bar, ['borderRadius', 'backgroundColor', 'borderTopWidth', 'borderTopColor', 'paddingTop', 'paddingLeft', 'paddingRight', 'paddingBottom', 'boxShadow', 'display']),
+        send: style(bar.querySelector('#chat-send'), ['width', 'height', 'borderRadius', 'backgroundColor', 'color']),
+        mic: style(bar.querySelector('#chat-mic'), ['width', 'height', 'borderRadius', 'backgroundColor', 'borderTopColor', 'color']),
+        plus: style(bar.querySelector('#overflow-plus-btn'), ['width', 'height', 'borderRadius', 'backgroundColor']),
+        text: style(bar.querySelector('#chat-input'), ['fontSize', 'fontFamily', 'color', 'backgroundColor']) }; })()`;
+    await navigate('chat', { sessionId: 's1' });
+    await waitFor("!!document.querySelector('#chat-main #chat-input')", 15000);
+    await delay(400);
+    const chatsBar = await js(barShape);
+    assert.equal(await js("document.querySelectorAll('#chat-main .top-blur-layer').length"), 1, 'Chats draws the shared top blur');
+
+    // -- The page ----------------------------------------------------------------------------------------------------------------
+    // Seed the conversation: a brief (two things that need the person, six runs of one routine), a question and its answer.
+    const main = (await call('/api/front-desk/companion')).body.main_thread_id;
+    assert.ok(main, 'Kip has one main thread');
+    require('./fixtures/bots-chat-backend.cjs').latest.seed(main, [
+      { role: 'assistant', kind: 'fd_card', type: 'fd_card', fd_kind: 'brief', fd_status: 'open', ts: NOW - 3600, fd_data: { date_label: 'Friday', greeting: 'Good morning.', morning_line: 'Two things could use you today.', sections: [
+        { id: 'needs', label: 'Needs you', rows: [
+          { id: 'n1', text: 'Reply to Dana about the venue', note: 'She asked for an answer by noon.', actions: [{ kind: 'draft', label: 'Draft a reply', arg: 'n1' }] },
+          { id: 'n2', text: 'Dentist moved to 3:30', note: 'It now overlaps your team sync.', actions: [] }], more: 0 },
+        { id: 'day', label: 'Your day', rows: [], more: 0 },
+        { id: 'routines', label: 'Routines', rows: ROUTINES, more: 0 }] } },
+      { role: 'user', content: 'Thanks. What does the afternoon look like?', ts: NOW - 1800 },
+      { role: 'assistant', content: 'After the dentist at 3:30 you are free until dinner. I kept 5:00 clear in case the sync runs over.', ts: NOW - 1790 }]);
     await js("document.querySelector('.rd-kip-row').click()");
-    await waitFor(`!!document.querySelector('.bots-shell.is-companion[data-agent-id="${bot.id}"] .bots-composer-input')`, 8000);
+    await waitFor(`!!document.querySelector('.bots-shell.is-companion[data-agent-id="${bot.id}"] #chat-input')`, 8000);
+    await waitFor("document.querySelectorAll('.is-companion .bots-msg').length >= 2 && !!document.querySelector('.is-companion .fd-talk')", 8000);
     assert.equal(await js("document.documentElement.dataset.appMode"), 'kairos', 'Kip opens inside Kairos mode, not Bots mode');
     assert.equal(await js("document.documentElement.dataset.view"), 'kip');
     assert.ok(await js("document.querySelector('.rd-kip-row').classList.contains('active')"), 'the selection sits on Kip\'s row');
-    assert.equal(await js("document.querySelector('.rd-bots-row')?.classList.contains('active')"), false, 'and not on Bots');
-    // One face, one name (a pill that opens the look), one status line; no hero switch and no per-message faces.
-    assert.equal(await visible('.kc-hero'), 1, 'one hero');
-    assert.equal(await js("document.querySelectorAll('.kc-hero kairos-mascot, .kc-hero .agent-avatar').length"), 1, 'one live face');
+    assert.equal(await js("localStorage.getItem('jarvis:agent-chat:' + document.querySelector('.bots-shell').dataset.agentId)"), main, 'the page opened Kip\'s main thread');
+
+    // One header: one face, one name, one status line. Nothing of the old page, and no loose banner.
+    assert.equal(await visible('.kc-head'), 1, 'one header');
+    assert.equal(await js("document.querySelectorAll('.kc-head kairos-mascot, .kc-head .agent-avatar').length"), 1, 'one live face');
     assert.equal(await js("document.querySelector('.kc-name').textContent"), 'Juniper');
-    assert.match(await js("document.querySelector('.kc-status').textContent"), /^Checked your day 12 minutes ago$/);
-    assert.equal(await js("document.querySelectorAll('.bots-sections-switch, .bots-hero-switch, .fd-tabs, .fd-header').length"), 0, 'no hero switch, tab bar or header of the old page');
-    assert.equal(await js("document.querySelectorAll('.bots-msg-face').length > 0 ? [...document.querySelectorAll('.bots-msg-face')].filter(n => n.getClientRects().length).length : 0"), 0, 'no face on each message');
-    // The header icons, in order: More, Call, Details.
-    assert.deepEqual(await js("[...document.querySelectorAll('.bots-topbar > button')].filter(b => b.getClientRects().length).map(b => b.getAttribute('aria-label'))"),
-      ['More', 'Call Juniper', 'Show details'], 'the header icons');
-    // The prompt bar is the ordinary one: the same composer the bot pages use, not a companion composer.
-    assert.equal(await visible('.fd-page-chat .bots-composer .bots-composer-input'), 1);
-    assert.equal(await js("document.querySelectorAll('.kc-composer, .composer-companion').length"), 0, 'no second composer');
-    assert.ok(await js("document.querySelector('.fd-page-chat .bots-composer').getBoundingClientRect().bottom > innerHeight - 140"), 'the composer sits at the bottom');
+    assert.equal(await js("document.querySelector('.kc-status').textContent"), 'Checked your day 12 minutes ago');
+    assert.equal(await js("[...document.querySelectorAll('.kc-hero, .bots-topbar, .bots-hero, .bots-sections-switch, .bots-hero-switch, .fd-tabs, .fd-header, .bots-chat-toolbar, .bots-fd-status, .fd-watching')].filter(n => n.getClientRects().length).length"), 0, 'no second header, toolbar, tab bar or status strip');
+    assert.equal(await js("[...document.querySelectorAll('.bots-msg-face')].filter(n => n.getClientRects().length).length"), 0, 'no face on each message');
+    assert.deepEqual(await js("[...document.querySelectorAll('.kc-head > button')].filter(b => b.getClientRects().length && !b.classList.contains('kc-who')).map(b => b.getAttribute('aria-label'))"),
+      ['More', 'Call Juniper', 'Details'], 'the header buttons');
+    assert.ok(await js("(() => { const who = document.querySelector('.kc-who').getBoundingClientRect(), page = document.querySelector('.is-companion .bots-page').getBoundingClientRect(); return Math.abs((who.left + who.width / 2) - (page.left + page.width / 2)) <= 1; })()"), 'the face and name are centred');
+    // The status is never stale: a check from an earlier day says so plainly, and a Kip that never checked says nothing.
+    lane().last_check_at = NOW - 29 * 86400; await reread();
+    await waitFor("document.querySelector('.kc-status').textContent === 'Not checked today'");
+    lane().last_check_at = null; await reread();
+    await waitFor("document.querySelector('.kc-status').textContent === ''");
+    assert.equal(await visible('.kc-status'), 0, 'an empty status takes no room');
+    lane().last_check_at = NOW - 720; await reread();
+    await waitFor("document.querySelector('.kc-status').textContent === 'Checked your day 12 minutes ago'");
+
+    // A conversation, not a stack of run cards: the brief is one message; six routine runs are one quiet line.
+    assert.equal(await js("document.querySelectorAll('.is-companion .fd-card').length"), 1, 'one brief');
+    assert.equal(await js("document.querySelector('.fd-talk .fd-talk-lead').textContent"), 'Good morning. Two things could use you today.');
+    assert.equal(await js("document.querySelectorAll('.fd-talk .fd-brief-row').length"), 2, 'only the two things that need the person are listed');
+    assert.equal(await js("/Daily content cycle/.test(document.querySelector('.is-companion .bots-log').textContent)"), false, 'no routine run is drawn in the chat');
+    assert.equal(await js("document.querySelector('.fd-talk-quiet').textContent"), '6 routine runs finished. See recent activity');
+    assert.equal(await js("/Your day/.test(document.querySelector('.fd-talk').textContent)"), false, 'a section with nothing in it is left out');
+    assert.equal(await js("document.querySelectorAll('.is-companion .bots-msg.user').length"), 1);
+    assert.ok(await js("(() => { const mine = document.querySelector('.is-companion .bots-msg.user').getBoundingClientRect(), its = document.querySelector('.is-companion .bots-msg.bot').getBoundingClientRect(); return mine.right > its.right && its.left < mine.left; })()"), 'mine on the right, Kip\'s on the left');
+
+    // The prompt bar IS the Chats prompt bar: the same elements, classes and ids, and the same look, rule for rule.
+    const kipBar = await js(barShape);
+    assert.deepEqual(kipBar.tree, chatsBar.tree, 'the same elements in the same places');
+    assert.equal(kipBar.classes, chatsBar.classes, 'the same classes on the bar');
+    assert.ok(kipBar.dock && chatsBar.dock, 'both sit in the composer dock');
+    for (const part of ['bar', 'send', 'mic', 'plus', 'text']) assert.deepEqual(kipBar[part], chatsBar[part], `the ${part} looks the same as in Chats`);
+    assert.equal(await js("document.querySelectorAll('.bots-composer-row, .bots-composer-input, .kc-composer').length"), 0, 'no second composer');
+    assert.equal(await js("document.querySelector('#chat-input').placeholder"), 'Message Juniper');
+    assert.ok(await js("document.querySelector('.chat-input-bar').getBoundingClientRect().bottom > innerHeight - 60"), 'the bar sits at the bottom');
+    assert.ok(await js("(() => { const call = document.querySelector('.chat-input-right .agent-call-open'), mic = document.querySelector('#chat-mic'); if (!call) return true; const a = call.getBoundingClientRect(), b = mic.getBoundingClientRect(); return Math.round(a.width) === Math.round(b.width) && Math.round(a.height) === Math.round(b.height); })()"), 'Call is the same round button as Dictate');
+    // The shared top blur: one layer behind the header, nothing while the chat is at its top, growing as it scrolls.
+    assert.equal(await js("document.querySelectorAll('.kc-head > .top-blur-layer').length"), 1, 'the top blur layer sits in the header');
+    assert.equal(await js("document.querySelectorAll('.is-companion .top-blur-layer').length"), 1, 'and there is only one');
+    assert.ok(await js("document.querySelector('.is-companion .bots-log, .is-companion .top-blur-scroll').closest('.bots-page').querySelector('.top-blur-scroll') !== null"), 'the scroller carries the fade');
     await capture('desktop-kip-chat');
 
-    // The same thread as before: Kip's main thread.
-    assert.equal(await js("document.querySelector('.bots-shell').dataset.agentId"), bot.id);
-    const main = (await call('/api/front-desk/companion')).body.main_thread_id;
-    assert.ok(main, 'Kip has one main thread');
-    assert.equal(await js("localStorage.getItem('jarvis:agent-chat:' + document.querySelector('.bots-shell').dataset.agentId)"), main, 'the page opened that thread');
-
-    // Bots still lists Kip, and its card opens the same page.
-    await navigate('botsShell', { agentId: bot.id });
-    await waitFor("document.documentElement.dataset.view === 'kip' && !!document.querySelector('.bots-shell.is-companion .bots-composer-input')", 8000);
-    assert.equal(await js("document.documentElement.dataset.appMode"), 'kairos', 'a link to the bot page lands on the same Kip page');
-
-    // More: Tasks, Make, Today, Inbox, Routines, Access, then the settings.
-    const more = async () => { await js("document.querySelector('.bots-hero-more').click()"); await waitFor("!!document.querySelector('.bots-menu [role=menuitem]')"); };
-    await more();
-    assert.deepEqual(await js("[...document.querySelectorAll('.bots-menu [role=menuitem]')].slice(0, 6).map(n => n.textContent.trim())"),
-      ['Tasks', 'Make', 'Today', 'Inbox', 'Routines', 'Access']);
-    await js("[...document.querySelectorAll('.bots-menu [role=menuitem]')].find(n => n.textContent.trim() === 'Tasks').click()");
-    await waitFor("!!document.querySelector('.fd-page-tasks') && !document.querySelector('.fd-page-tasks').hidden && document.querySelector('.fd-page-chat').hidden");
-    assert.equal(await visible('.kc-sectionbar'), 1, 'a way back to the chat');
-    assert.equal(await js("document.querySelector('.kc-section-title').textContent"), 'Tasks');
-    await js("document.querySelector('.kc-back').click()");
-    await waitFor("!document.querySelector('.fd-page-chat').hidden && document.querySelector('.kc-sectionbar').hidden");
-    await more();
-    await js("[...document.querySelectorAll('.bots-menu [role=menuitem]')].find(n => n.textContent.trim() === 'Today').click()");
-    await waitFor("document.querySelector('#kc-panel[data-mode=today]') && !document.querySelector('#kc-panel').hidden && !!document.querySelector('#kc-panel .fd-today-section')");
-    assert.match(await js("document.querySelector('#kc-panel').textContent"), /Needs you[\s\S]*Nothing needs you right now/, 'the brief is reachable from More');
-    await js("document.querySelector('#kc-panel .kc-panel-close').click()");
-    await waitFor("document.querySelector('#kc-panel').hidden");
-
-    // Clicking the face opens its look (the identity page of its settings).
-    await js("document.querySelector('.kc-face').click()");
-    await waitFor("!!document.querySelector('#bots-panel') && !document.querySelector('#bots-panel').hidden", 6000);
-    await js("document.querySelector('#bots-panel [aria-label=\"Close panel\"]').click()");
-    await waitFor("!document.querySelector('#bots-panel') || document.querySelector('#bots-panel').hidden || !document.querySelector('.bots-shell').classList.contains('has-panel')", 4000);
-
-    // -- K4: the Details panel ---------------------------------------------------------------------------------------------------
+    // "See recent activity" opens the one panel at Recent activity, where the six runs are ONE line with a count.
     lane().panel = {
       active_at: NOW - 720,
       accounts: [{ provider: 'google', id: 'g1', address: 'ada@example.com', error: null, read: { mail: true, calendar: true, files: true } },
         { provider: 'microsoft', id: 'm1', address: 'ada@school.example', error: null, read: { mail: true, calendar: false, files: false } }],
       quiet: { enabled: true, start: '22:00', end: '07:00' },
       devices: [{ id: 'this-computer', kind: 'computer', name: 'Ada\'s PC', current: true, access: false }, { id: 'p1', kind: 'phone', name: 'Ada\'s iPhone', current: false, last_seen_at: NOW - 3 * 3600 }],
-      activity: [{ at: NOW - 600, text: 'Sorted 14 emails' }, { at: NOW - 86400 - 600, text: 'Drafted 1 reply. Saved in Kairos, not sent.' }],
+      activity: [{ at: NOW - 600, text: 'Sorted 14 emails' }, { at: NOW - 900, text: 'Sorted 14 emails' }, { at: NOW - 86400 - 600, text: 'Drafted 1 reply. Saved in Kairos, not sent.' },
+        { at: NOW - 86400 - 900, text: 'Read the long thread about the spring offsite venue, the caterer and the bus, and wrote a short summary of it for you' }],
     };
-    await js("document.querySelector('.kc-details').click()");
-    await waitFor("!!document.querySelector('#kc-panel .kc-phead') && !!document.querySelector('#kc-panel .kc-account')");
+    await js("document.querySelector('.fd-talk-link').click()");
+    await waitFor("!document.querySelector('#kc-panel').hidden && !!document.querySelector('#kc-panel #kp-activity .kp-act')");
+    assert.deepEqual(await js("[...document.querySelectorAll('#kp-activity .kp-act')].map(n => n.querySelector('.kp-act-text').textContent)"),
+      ['Sorted 14 emails×2', 'Drafted 1 reply. Saved in Kairos, not sent.', 'Read the long thread about the spring offsite venue, the caterer and the bus, and wrote a short summary of it for you', 'Daily content cycle: Finished×6'],
+      'each different line once, with its count');
+    assert.ok(await js("[...document.querySelectorAll('#kp-activity .kp-act')].every(n => n.getBoundingClientRect().height <= 34)"), 'no activity line wraps');
+    assert.ok(await js("[...document.querySelectorAll('#kp-activity .kp-act-time')].every(n => n.getBoundingClientRect().right <= document.querySelector('#kc-panel .sp-body').getBoundingClientRect().right - 17)"), 'the times sit in one column inside the panel');
+    await js("document.querySelector('#kc-panel .sp-close').click()");
+    await waitFor("document.querySelector('#kc-panel').hidden");
+
+    // -- ONE panel ---------------------------------------------------------------------------------------------------------------
+    // Every way in opens the same panel: the name and face, Details, and More > Today. The old settings sheet never opens here.
+    const onePanel = async why => {
+      assert.equal(await js("[...document.querySelectorAll('.side-panel, #bots-panel, .bots-panel, .kc-panel')].filter(n => n.getClientRects().length).map(n => n.id).join()"), 'kc-panel', `one panel (${why})`);
+      assert.deepEqual(await js("(() => { const p = document.querySelector('#kc-panel'); return [Math.round(p.getBoundingClientRect().width), p.querySelectorAll('.sp-head').length, p.querySelectorAll('.sp-close').length]; })()"), [360, 1, 1], `one width, one header, one close (${why})`);
+    };
+    await js("document.querySelector('.kc-who').click()");
+    await waitFor("document.querySelector('#kc-panel[data-view=details]') && !document.querySelector('#kc-panel').hidden && !!document.querySelector('#kc-panel .kp-account')");
+    await onePanel('the name');
+    assert.equal(await js("document.querySelector('#kc-panel .sp-title').textContent"), 'Details');
     assert.equal(await js("document.querySelector('.kc-details').getAttribute('aria-pressed')"), 'true');
-    assert.equal(await js("document.querySelector('#kc-panel .kc-phead h2').textContent"), 'Juniper');
-    assert.equal(await js("document.querySelector('#kc-panel .kc-phead p').textContent"), 'Active 12 minutes ago');
-    assert.deepEqual(await js("[...document.querySelectorAll('#kc-panel .kc-two button')].map(n => n.textContent.trim())"), ['Call', 'Reach me']);
-    assert.deepEqual(await js("[...document.querySelectorAll('#kc-panel .kc-sec-title')].map(n => n.textContent)"), ['What I can see', 'Daily help', 'Devices', 'Recent activity']);
-    assert.deepEqual(await js("[...document.querySelectorAll('#kc-panel .kc-account')].map(a => a.querySelector('.kc-row-title').textContent + ' ' + [...a.querySelectorAll('.kc-scope.is-on')].map(c => c.textContent).join('+'))"),
+    await js("document.querySelector('.kc-who').click()");
+    await waitFor("document.querySelector('#kc-panel').hidden");
+    const more = async () => { await js("document.querySelector('.bots-hero-more').click()"); await waitFor("!!document.querySelector('[role=menu] [role=menuitem]')"); };
+    const pick = label => js(`[...document.querySelectorAll('[role=menu] [role=menuitem]')].find(n => n.textContent.trim() === ${JSON.stringify(label)}).click()`);
+    await more();
+    const items = await js("[...document.querySelectorAll('[role=menu] [role=menuitem]')].map(n => n.textContent.trim())");
+    assert.deepEqual(items.slice(0, 6), ['Tasks', 'Make', 'Today', 'Inbox', 'Routines', 'Access']);
+    assert.equal(items.some(label => /chief|team|job|panel|settings/i.test(label)), false, `no way into a second panel, and no Make chief (${items.join(', ')})`);
+    await pick('Today');
+    await waitFor("document.querySelector('#kc-panel[data-view=today]') && !document.querySelector('#kc-panel').hidden && !!document.querySelector('#kc-panel .fd-today-section')");
+    await onePanel('Today');
+    assert.equal(await js("document.querySelector('#kc-panel .sp-title').textContent"), 'Today');
+    assert.match(await panelText(), /Needs you[\s\S]*Nothing needs you right now/, 'the brief is reachable from More');
+    await js("document.querySelector('.kc-details').click()");
+    await waitFor("!!document.querySelector('#kc-panel[data-view=details] .kp-account')");
+    await onePanel('Details');
+
+    // Details: who it is, what it can see, daily help, devices, activity. No "Make chief", no "Team", no "Job".
+    assert.equal(await js("document.querySelector('#kc-panel .kp-name').textContent"), 'Juniper');
+    assert.equal(await js("document.querySelector('#kc-panel .kp-status').textContent"), 'Checked your day 12 minutes ago');
+    assert.deepEqual(await js("[...document.querySelectorAll('#kc-panel .kp-two button')].map(n => n.textContent.trim())"), ['Call', 'Reach me']);
+    assert.deepEqual(await js("[...document.querySelectorAll('#kc-panel .sp-sec-title')].map(n => n.textContent)"), ['Name and look', 'What I can see', 'Daily help', 'Devices', 'Recent activity']);
+    assert.equal(/make chief|\bteam\b|\bjob\b/i.test(await panelText()), false, 'no Make chief, Team or Job');
+    assert.deepEqual(await js("[...document.querySelectorAll('#kc-panel .kp-account')].map(a => a.querySelector('.sp-row-title').textContent + ' ' + [...a.querySelectorAll('.kp-scope.is-on')].map(c => c.textContent).join('+'))"),
       ['Google Mail+Calendar+Files', 'Microsoft 365 Mail'], 'each account and what Kip may read there');
-    assert.match(await js("document.querySelector('#kc-panel').textContent"), /ada@example\.com · read only/);
-    assert.match(await js("document.querySelector('#kc-panel').textContent"), /22:00 to 07:00 \(from Reach me\)/);
-    assert.match(await js("document.querySelector('#kc-panel').textContent"), /Ada's iPhone[\s\S]*Paired · seen 3 hours ago/);
-    assert.match(await js("document.querySelector('#kc-panel').textContent"), /Sorted 14 emails[\s\S]*Yesterday[\s\S]*Drafted 1 reply/);
+    assert.match(await panelText(), /ada@example\.com · read only/);
+    assert.match(await panelText(), /Quiet hours22:00 to 07:00/);
+    assert.match(await panelText(), /Ada's iPhonePaired · seen 3 hours ago/);
     assert.equal(await js("/token|secret|refresh/i.test(document.querySelector('#kc-panel').innerHTML)"), false, 'nothing in the panel shows a token');
-    assert.equal(await js("document.querySelector('#kc-panel').textContent.includes('ada@example.com') && !document.querySelector('#kc-panel').textContent.includes('another')"), true);
+    // One grid: every row starts on the same left edge, every lead mark is in one column, nothing is wider than the panel.
+    const grid = await js(`(() => { const body = document.querySelector('#kc-panel .sp-body'), left = Math.round(body.getBoundingClientRect().left) + 18;
+      return { left, rows: [...body.querySelectorAll('.sp-row, .sp-sec-title, .kp-act, .kp-ident, .kp-two')].map(n => Math.round(n.getBoundingClientRect().left)), marks: [...new Set([...body.querySelectorAll('.sp-mark')].map(n => Math.round(n.getBoundingClientRect().left)))],
+        heights: [...body.querySelectorAll('.sp-row')].map(n => Math.round(n.getBoundingClientRect().height)), wide: body.scrollWidth > body.clientWidth }; })()`);
+    assert.ok(grid.rows.every(x => x === grid.left), `every row starts on one left edge (${[...new Set(grid.rows)].join(', ')} vs ${grid.left})`);
+    assert.deepEqual(grid.marks, [grid.left], 'the lead marks share one column');
+    assert.ok(grid.heights.every(height => height === 44), `every row is 44 px (${[...new Set(grid.heights)].join(', ')})`);
+    assert.equal(grid.wide, false, 'nothing is wider than the panel');
     await capture('desktop-kip-panel');
+
+    // The name is changed here and saves at once.
+    await js("(() => { const i = document.querySelector('#kp-name'); i.focus(); i.value = 'Sage'; i.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await waitFor("document.querySelector('.kc-name').textContent === 'Sage' && document.querySelector('.rd-kip-row .rd-kip-name').textContent === 'Sage' && document.querySelector('#kc-panel .kp-name').textContent === 'Sage'", 6000);
+    assert.equal((await call('/api/front-desk/companion')).body.name, 'Sage', 'the name was saved');
+
+    // The look is changed here too: the same panel, a second view, Kip's own parts. Save writes the look.
+    await js("[...document.querySelectorAll('#kc-panel .sp-row')].find(n => n.querySelector('.sp-row-title').textContent === 'Look').querySelector('button').click()");
+    await waitFor("document.querySelector('#kc-panel[data-view=look]') && document.querySelectorAll('#kp-look-tiles .kp-tile').length > 3", 8000);
+    await onePanel('Look');
+    assert.equal(await js("document.querySelector('#kc-panel .sp-title').textContent"), 'Look');
+    assert.equal(await visible('#kc-panel .sp-back'), 1, 'a way back to Details');
+    assert.deepEqual(await js("[...document.querySelectorAll('#kc-panel .kp-tab')].map(n => n.textContent)"), ['Shape', 'Eyes', 'Glasses', 'Extras', 'Textures']);
+    assert.equal(await js("document.querySelectorAll('#kc-panel .kp-swatch').length"), 10, 'ink and the nine muted colours');
+    const partNames = async tab => { await js(`document.querySelector('#kp-tab-${tab}').click()`); await delay(120); return js("[...document.querySelectorAll('#kp-look-tiles .kp-tile')].map(n => n.getAttribute('aria-label'))"); };
+    const allParts = [...await partNames('glasses'), ...await partNames('extra')];
+    assert.equal(allParts.some(name => /frog|cloud|bow|beret|headphone|sunglass/i.test(name)), false, `none of the parts David ruled out (${allParts.join(', ')})`);
+    assert.ok(await js("document.querySelector('#kc-panel .sp-btn-primary').disabled"), 'Save waits for a change');
+    const eyes = await partNames('eyes');
+    assert.ok(eyes.length >= 4, 'Kip\'s own eye styles');
+    await capture('desktop-kip-look');
+    await js("[...document.querySelectorAll('#kp-look-tiles .kp-tile')].find(n => n.getAttribute('aria-checked') === 'false').click()");
+    await js("[...document.querySelectorAll('#kc-panel .kp-swatch')].find(n => n.dataset.value !== 'ink').click()");
+    await waitFor("!document.querySelector('#kc-panel .sp-btn-primary').disabled");
+    const chosen = await js("({ eyes: document.querySelector('#kp-look-tiles .kp-tile[aria-checked=true]').dataset.value, color: document.querySelector('#kc-panel .kp-swatch[aria-checked=true]').dataset.value })");
+    await js("document.querySelector('#kc-panel .sp-btn-primary').click()");
+    await waitFor("!!document.querySelector('#kc-panel[data-view=details] .kp-ident')", 6000);
+    const savedLook = (await call('/api/front-desk/companion')).body.look;
+    assert.equal(savedLook.eyes, chosen.eyes, 'the eyes were saved');
+    assert.equal(String(savedLook.color).toLowerCase(), chosen.color.toLowerCase(), 'the colour was saved');
+    await waitFor(`document.querySelector('.rd-kip-row .agent-avatar').dataset.avatarSpec.includes(${JSON.stringify(`"eyes":"${chosen.eyes}"`)})`, 6000);
+    // Back from the editor without saving changes nothing; Escape in the editor goes back one level, not out.
+    await js("document.querySelector('#kc-panel .kp-face').click()");
+    await waitFor("document.querySelector('#kc-panel[data-view=look]') && document.querySelectorAll('#kp-look-tiles .kp-tile').length > 3");
+    await js("document.querySelector('#kc-panel .sp-back').focus()");
+    win.webContents.focus();
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }); win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    await waitFor("!!document.querySelector('#kc-panel[data-view=details] .kp-ident') && !document.querySelector('#kc-panel').hidden");
 
     // Every switch saves at once and survives a reload of the panel.
     const switchOf = label => `document.querySelector('#kc-panel [role=switch][aria-label="${label}"]')`;
@@ -185,44 +303,113 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await js(`${switchOf('Morning note')}.click()`);
     await waitFor(`${switchOf('Morning note')}.getAttribute('aria-checked') === 'false'`);
     assert.equal(demoState.botsFdWork.watch.morning.on, false, 'the morning note is off');
-    await js("(() => { const i = document.querySelector('#kc-panel .kc-time-input'); i.value = '07:30'; i.dispatchEvent(new Event('change', { bubbles: true })); })()");
-    await waitFor("document.querySelector('#kc-panel .kc-time-input').value === '07:30'");
+    await js("(() => { const i = document.querySelector('#kc-panel .kp-time'); i.value = '07:30'; i.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await waitFor("document.querySelector('#kc-panel .kp-time').value === '07:30'");
     await delay(300);
     assert.equal(demoState.botsFdWork.watch.morning.time, '07:30', 'the time was saved');
     assert.ok(lane().writes.some(w => w.body.morning_time === '07:30'));
-    // Closing and reopening reads it again from the server side.
-    await js("document.querySelector('#kc-panel .kc-panel-close').click()");
+    await js("document.querySelector('#kc-panel .sp-close').click()");
     await waitFor("document.querySelector('#kc-panel').hidden");
     await js("document.querySelector('.kc-details').click()");
-    await waitFor("!!document.querySelector('#kc-panel .kc-time-input') && document.querySelector('#kc-panel .kc-time-input').value === '07:30'");
+    await waitFor("!!document.querySelector('#kc-panel .kp-time') && document.querySelector('#kc-panel .kp-time').value === '07:30'");
     assert.equal(await js(`${switchOf('Morning note')}.getAttribute('aria-checked')`), 'false', 'the switch survived');
     // Escape closes it and focus returns to the button that opened it.
-    await js("document.querySelector('#kc-panel .kc-panel-close').focus()");
+    await js("document.querySelector('#kc-panel .sp-close').focus()");
     win.webContents.focus();
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }); win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });  // a real key press
     await waitFor("document.querySelector('#kc-panel').hidden");
     assert.equal(await js("document.activeElement === document.querySelector('.kc-details')"), true, 'focus is back on Details');
 
+    // More > Tasks leaves the chat and offers the way back; a link to the bot page lands on this same page.
+    await more(); await pick('Tasks');
+    await waitFor("!!document.querySelector('.fd-page-tasks') && !document.querySelector('.fd-page-tasks').hidden && document.querySelector('.fd-page-chat').hidden");
+    assert.equal(await visible('.kc-sectionbar'), 1, 'a way back to the chat');
+    assert.equal(await js("document.querySelector('.kc-section-title').textContent"), 'Tasks');
+    assert.ok(await js("document.querySelector('.kc-sectionbar').getBoundingClientRect().top >= document.querySelector('.kc-head').getBoundingClientRect().bottom - 1"), 'the header does not cover it');
+    await js("document.querySelector('.kc-back').click()");
+    await waitFor("!document.querySelector('.fd-page-chat').hidden && document.querySelector('.kc-sectionbar').hidden");
+    await navigate('botsShell', { agentId: bot.id });
+    await waitFor("document.documentElement.dataset.view === 'kip' && !!document.querySelector('.bots-shell.is-companion #chat-input')", 8000);
+    assert.equal(await js("document.documentElement.dataset.appMode"), 'kairos', 'a link to the bot page lands on the same Kip page');
+
+    // -- Pictures: Night and Light, desktop -----------------------------------------------------------------------------------------
+    await waitFor("document.querySelectorAll('.is-companion .bots-msg').length >= 2", 8000);
+    for (const [mode, name] of [['night', 'night'], ['default', 'light']]) {
+      await look(mode);
+      if (!(await js("document.querySelector('#kc-panel').hidden"))) { await js("document.querySelector('#kc-panel .sp-close').click()"); await waitFor("document.querySelector('#kc-panel').hidden"); }
+      await delay(300);
+      await capture(`kip-desktop-${name}-chat`);
+      await js("document.querySelector('.kc-details').click()");
+      await waitFor("!!document.querySelector('#kc-panel[data-view=details] .kp-account')");
+      await delay(300);
+      await capture(`kip-desktop-${name}-details`);
+      await js("document.querySelector('#kc-panel .kp-face').click()");
+      await waitFor("document.querySelector('#kc-panel[data-view=look]') && document.querySelectorAll('#kp-look-tiles .kp-tile img').length > 3", 8000);
+      await delay(400);
+      await capture(`kip-desktop-${name}-look`);
+      await js("document.querySelector('#kc-panel .sp-back').click()");
+      await waitFor("!!document.querySelector('#kc-panel[data-view=details] .kp-ident')");
+      await js("document.querySelector('#kc-panel .sp-close').click()");
+      await waitFor("document.querySelector('#kc-panel').hidden");
+    }
+
     // -- A phone: the drawer row, the page at full width, the panel as a full sheet ---------------------------------------------------
-    await win.setContentSize(390, 844); await delay(600);
+    await win.setContentSize(390, 844); await delay(700);
     assert.equal(await js("document.querySelector('.kc-menu').getClientRects().length > 0"), true, 'the menu button is there on a phone');
     assert.ok(await js("document.documentElement.scrollWidth <= innerWidth + 1"), 'no sideways scroll');
-    assert.ok(await js("[...document.querySelectorAll('.bots-topbar > button')].every(b => b.getBoundingClientRect().width >= 44 && b.getBoundingClientRect().height >= 44)"), '44 px touch targets');
-    assert.ok(await js("(() => { const c = document.querySelector('.fd-page-chat .bots-composer').getBoundingClientRect(); return c.bottom <= innerHeight && c.top > 0; })()"), 'the composer is on screen');
-    await capture('mobile-kip-chat');
-    await js("document.querySelector('.kc-details').click()");
-    await waitFor("!!document.querySelector('#kc-panel .kc-phead')");
-    assert.deepEqual(await js("(() => { const r = document.querySelector('#kc-panel').getBoundingClientRect(); return [r.left, r.top, r.width >= innerWidth - 1]; })()"), [0, 0, true], 'the panel is a full sheet');
-    await capture('mobile-kip-panel');
-    await js("document.querySelector('#kc-panel .kc-panel-close').click()");
-    await waitFor("document.querySelector('#kc-panel').hidden");
+    assert.ok(await js("[...document.querySelectorAll('.kc-head > button')].filter(b => b.getClientRects().length && !b.classList.contains('kc-who')).every(b => b.getBoundingClientRect().width >= 44 && b.getBoundingClientRect().height >= 44)"), '44 px touch targets in the header');
+    assert.ok(await js("(() => { const who = document.querySelector('.kc-who').getBoundingClientRect(); return [...document.querySelectorAll('.kc-head > button')].filter(b => b.getClientRects().length && !b.classList.contains('kc-who')).every(b => { const r = b.getBoundingClientRect(); return r.right <= who.left + 1 || r.left >= who.right - 1; }); })()"), 'the name does not run under the buttons');
+    assert.ok(await js("(() => { const c = document.querySelector('.chat-input-bar').getBoundingClientRect(); return c.bottom <= innerHeight && c.top > 0 && c.left >= 0 && c.right <= innerWidth; })()"), 'the prompt bar is on screen');
+    assert.ok(await js("[...document.querySelectorAll('.chat-input-bar #overflow-plus-btn, .chat-input-bar #chat-send')].every(b => b.getBoundingClientRect().width >= 44 && b.getBoundingClientRect().height >= 44)"), '44 px targets in the bar');
+    assert.equal(await visible('.chat-input-bar #chat-mic'), 0, 'Dictate is in the + menu on a phone, as in Chats');
+    for (const [mode, name] of [['night', 'night'], ['default', 'light']]) {
+      await look(mode);
+      await capture(`kip-phone-${name}-chat`);
+      await js("document.querySelector('.kc-details').click()");
+      await waitFor("!!document.querySelector('#kc-panel[data-view=details] .kp-account')");
+      assert.deepEqual(await js("(() => { const r = document.querySelector('#kc-panel').getBoundingClientRect(); return [r.left, r.top, r.width >= innerWidth - 1, r.height >= innerHeight - 1]; })()"), [0, 0, true, true], 'the panel is a full sheet');
+      assert.equal(await js("document.querySelector('#kc-panel .sp-body').scrollWidth > document.querySelector('#kc-panel .sp-body').clientWidth"), false, 'nothing is wider than the sheet');
+      await delay(300);
+      await capture(`kip-phone-${name}-details`);
+      await js("document.querySelector('#kc-panel .kp-face').click()");
+      await waitFor("document.querySelector('#kc-panel[data-view=look]') && document.querySelectorAll('#kp-look-tiles .kp-tile img').length > 3", 8000);
+      await delay(400);
+      await capture(`kip-phone-${name}-look`);
+      await js("document.querySelector('#kc-panel .sp-back').click()");
+      await waitFor("!!document.querySelector('#kc-panel[data-view=details] .kp-ident')");
+      await js("document.querySelector('#kc-panel .sp-close').click()");
+      await waitFor("document.querySelector('#kc-panel').hidden");
+    }
+    await look('night');
+    // The drawer: Kip's row is as tall as the others, its face in their icon column, its name on their text edge.
     await js("document.querySelector('.kc-menu').click()");
     await waitFor("document.documentElement.classList.contains('ms-drawer-open')");
-    assert.equal(await js("document.querySelector('.ms-drawer-row[data-drawer=kip] .ms-drawer-label').textContent"), 'Juniper');
+    await delay(500);
+    assert.equal(await js("document.querySelector('.ms-drawer-row[data-drawer=kip] .ms-drawer-label').textContent"), 'Sage');
     assert.equal(await js("document.querySelector('.ms-drawer-row[data-drawer=kip]').getAttribute('aria-current')"), 'page');
+    const drawer = await js(`[...document.querySelectorAll('.ms-drawer-row')].filter(n => n.getClientRects().length && n.querySelector('.ms-drawer-label')).slice(0, 5).map(row => { const mark = (row.querySelector('.ms-drawer-face, .agent-avatar') || row.querySelector('svg')).getBoundingClientRect();
+      return { id: row.dataset.drawer, height: Math.round(row.getBoundingClientRect().height), icon: Math.round(mark.left + mark.width / 2), text: Math.round(row.querySelector('.ms-drawer-label').getBoundingClientRect().left) }; })`);
+    const kipDrawer = drawer.find(row => row.id === 'kip'), other = drawer.find(row => row.id !== 'kip');
+    assert.ok(kipDrawer && other, 'the drawer lists Kip beside the other rows');
+    assert.equal(kipDrawer.height, other.height, 'the drawer row is as tall as the others');
+    assert.ok(Math.abs(kipDrawer.icon - other.icon) <= 1, `the face sits in the drawer's icon column (${kipDrawer.icon} vs ${other.icon})`);
+    assert.ok(Math.abs(kipDrawer.text - other.text) <= 1, `the name sits on the drawer's text edge (${kipDrawer.text} vs ${other.text})`);
     await capture('mobile-kip-drawer');
     await win.setContentSize(1440, 900); await delay(400);
+    await js("import('/static/js/mobileSidebar.js').then(m => m.closeDrawer?.())"); await delay(300);
+    // Last, because a turn then runs: typing wakes Send, and sending adds a bubble.
+    await js("(() => { const i = document.querySelector('#chat-input'); i.focus(); i.value = 'Move the sync to 4'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    await waitFor("!document.querySelector('#chat-send').disabled");
+    await js("document.querySelector('#chat-send').click()");
+    await waitFor("[...document.querySelectorAll('.is-companion .bots-msg.user')].some(n => n.textContent.includes('Move the sync to 4'))", 8000);
+    await waitFor("document.querySelector('#chat-send').dataset.mode !== 'stop'", 15000).catch(() => {});
+
+  } catch (error) {
+    await capture('kip-failure').catch(() => {});  // the page as it was, before the clean-up below reloads it
+    throw error;
   } finally {
+    await win.setContentSize(1440, 900);
+    await look('night').catch(() => {});  // the look every check starts from
     await win.loadURL(base).catch(() => {});
     await waitFor("!!document.querySelector('.nc-cards')").catch(() => {});
     await restore();

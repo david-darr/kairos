@@ -191,13 +191,13 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
       const label = `header fade, ${size}, ${mode}`;
       await js("(() => { const m = document.getElementById('chat-messages'); const pad = document.createElement('div'); pad.className = 'fade-check-pad'; pad.style.cssText = 'height:2400px;flex:none'; m.append(pad); m.scrollTop = 0; m.dispatchEvent(new Event('scroll')); return true; })()");
       await delay(250);
-      const fade = () => js(`(() => { const main = document.getElementById('chat-main'), m = document.getElementById('chat-messages'), f = main.querySelector('.chat-top-fade'), head = f?.parentElement;
+      const fade = () => js(`(() => { const main = document.getElementById('chat-main'), m = document.getElementById('chat-messages'), f = main.querySelector('.top-blur-layer'), head = f?.parentElement;
         if (!f) return null; const s = getComputedStyle(f), r = f.getBoundingClientRect(), hr = head.getBoundingClientRect(), mr = m.getBoundingClientRect(), cr = main.getBoundingClientRect();
         const first = m.querySelector('.msg')?.getBoundingClientRect();
         const buttons = [...head.querySelectorAll('button')].filter(b => b.getClientRects().length && getComputedStyle(b).visibility !== 'hidden');
         const hit = buttons.every(b => { const q = b.getBoundingClientRect(); const n = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return !!n && b.contains(n); });
         const band = getComputedStyle(head).backgroundColor; const alpha = band === 'transparent' ? 0 : band.includes('/') ? parseFloat(band.split('/')[1]) : band.startsWith('rgba') ? parseFloat(band.slice(band.lastIndexOf(',') + 1)) : 1;
-        return { amount: main.style.getPropertyValue('--chat-top-fade'), on: main.classList.contains('has-top-fade'), shown: s.visibility === 'visible', pointer: s.pointerEvents,
+        return { amount: main.style.getPropertyValue('--top-blur'), on: main.classList.contains('has-top-blur'), shown: s.visibility === 'visible', pointer: s.pointerEvents,
           blur: /blur/.test(s.backdropFilter), fromTop: Math.abs(r.top - mr.top) <= 1 && r.bottom > hr.bottom, transcriptTop: Math.round(mr.top - cr.top), headTop: Math.round(hr.top - cr.top),
           headBottom: Math.round(hr.bottom), firstTop: first ? Math.round(first.top) : null, room: getComputedStyle(m).scrollPaddingTop, headH: Math.round(hr.height), band: alpha,
           mask: /gradient/.test(getComputedStyle(m).maskImage || getComputedStyle(m).webkitMaskImage), hit, buttons: buttons.length }; })()`);

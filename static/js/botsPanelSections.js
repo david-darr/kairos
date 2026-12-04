@@ -292,9 +292,11 @@ function identitySection(ctx) {
   } });
   const jobRow = TextRow({ title: 'Job', hint: 'What is this bot for?', value: agent.role || '', maxLength: 200, onCommit: v => ctx.update({ role: v.trim() }) });
   const blurbRow = TextRow({ title: 'Introduction', value: agent.blurb || '', maxLength: 4000, multiline: true, onCommit: v => ctx.update({ blurb: v }) });
-  const groupRow = teamRow(ctx);
+  // Kip (the front desk) is the person's own companion, not a member of a team: no Job, no Team, no Make chief (2026-12-04).
+  const front = agent.builtin === 'front_desk';
+  const groupRow = front ? null : teamRow(ctx);
   const look = h('div', { class: 'bots-avatar-host' });
-  const wrap = h('div', { 'data-panel-card': 'identity' }, [Card({ className: 'bots-identity', children: [nameRow, jobRow, blurbRow, groupRow] }), caps('Look'), look]);
+  const wrap = h('div', { 'data-panel-card': 'identity' }, [Card({ className: 'bots-identity', children: front ? [nameRow, blurbRow] : [nameRow, jobRow, blurbRow, groupRow] }), caps('Look'), look]);
   ctx.mountAvatar(look);
   wrap.nameField = nameRow.field;
   return wrap;

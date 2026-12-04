@@ -43,15 +43,19 @@ export function rowModel(companion) {
   };
 }
 
-// The line under the face in the chat header (K3): what Kip is doing now, or when it last looked.
+// The one status line in the chat header and at the top of Details: what Kip is doing now, or when it last looked. It is never stale
+// (2026-12-04; it read "Checked your day 29 days ago"): a check from an earlier day says "Not checked today", and a Kip that has never
+// checked says nothing at all.
 export function statusLine(companion, now = Date.now()) {
   const c = companion || {};
-  if (c.status === 'paused') return 'Paused. Not checking anything.';
+  if (c.status === 'paused') return 'Paused';
   if (c.status === 'working') return 'Working on something for you';
-  if (c.status === 'needs') return Number(c.needs_count) === 1 ? 'One thing needs you' : `${Number(c.needs_count) || 'Something'} things need you`;
+  if (c.status === 'needs') return Number(c.needs_count) === 1 ? 'One thing needs you' : `${Number(c.needs_count) || 'Some'} things need you`;
   const at = Number(c.last_check_at);
-  if (!Number.isFinite(at) || at <= 0) return 'Not checking anything yet';
-  return `Checked your day ${ago(at, now)}`;
+  if (!Number.isFinite(at) || at <= 0) return '';
+  const then = new Date(at * 1000), today = new Date(now);
+  const sameDay = then.getFullYear() === today.getFullYear() && then.getMonth() === today.getMonth() && then.getDate() === today.getDate();
+  return sameDay ? `Checked your day ${ago(at, now)}` : 'Not checked today';
 }
 
 // "just now", "12 minutes ago", "3 hours ago", "2 days ago". `at` is in seconds, `now` in milliseconds.

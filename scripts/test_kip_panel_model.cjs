@@ -1,7 +1,7 @@
 // Kip's Details panel, as data (Kip K4, 2026-12-04): plain-Node checks of static/js/kipPanelModel.js, which has no DOM,
 // storage or network.
 // Run: node scripts/test_kip_panel_model.cjs
-//   - "Active 12 minutes ago", Paused and "Not active yet"
+//   - recent activity, de-duplicated with counts; the look in words
 //   - an account row: provider name, address and "read only", and a chip for each of Mail, Calendar and Files
 //   - a device line: this computer's access, a phone's last seen
 //   - quiet hours in words; the daily switch is on only while the watch runs; the activity time label
@@ -20,14 +20,6 @@ const check = (name, fn) => { fn(); passed.push(name); };
   const NOW = 1_800_000_000_000;
   const at = seconds => NOW / 1000 - seconds;
 
-  check('the line under the name', () => {
-    assert.equal(M.activeLine({ status: 'idle' }, { active_at: at(720) }, NOW, ago), 'Active 12 minutes ago');
-    assert.equal(M.activeLine({ status: 'idle', last_check_at: at(7200) }, null, NOW, ago), 'Active 2 hours ago', 'falls back to the companion\'s last check');
-    assert.equal(M.activeLine({ status: 'paused' }, { active_at: at(60) }, NOW, ago), 'Paused');
-    assert.equal(M.activeLine({ status: 'idle' }, { active_at: null }, NOW, ago), 'Not active yet');
-    assert.equal(M.activeLine(null, null, NOW, ago), 'Not active yet');
-  });
-
   check('an account row: the provider, the address, read only, and its chips', () => {
     const rows = M.accountRows([
       { provider: 'google', id: 'g1', address: 'ada@example.com', error: null, read: { mail: true, calendar: true, files: true } },
@@ -41,16 +33,16 @@ const check = (name, fn) => { fn(); passed.push(name); };
   });
 
   check('a device line', () => {
-    assert.equal(M.deviceLine({ kind: 'computer', access: false }, NOW, ago), 'This computer · files and screen: no access');
-    assert.equal(M.deviceLine({ kind: 'computer', access: true }, NOW, ago), 'This computer · files and screen: access on');
+    assert.equal(M.deviceLine({ kind: 'computer', access: false }, NOW, ago), 'This computer · no file or screen access');
+    assert.equal(M.deviceLine({ kind: 'computer', access: true }, NOW, ago), 'This computer · files and screen on');
     assert.equal(M.deviceLine({ kind: 'phone', last_seen_at: at(3 * 3600) }, NOW, ago), 'Paired · seen 3 hours ago');
     assert.equal(M.deviceLine({ kind: 'phone' }, NOW, ago), 'Paired');
   });
 
   check('quiet hours and the daily switch', () => {
-    assert.equal(M.quietLine({ enabled: true, start: '22:00', end: '07:00' }), '22:00 to 07:00 (from Reach me)');
-    assert.equal(M.quietLine({ enabled: false, start: '22:00', end: '07:00' }), 'Off. Set in Reach me.');
-    assert.equal(M.quietLine(null), 'Off. Set in Reach me.');
+    assert.equal(M.quietLine({ enabled: true, start: '22:00', end: '07:00' }), '22:00 to 07:00');
+    assert.equal(M.quietLine({ enabled: false, start: '22:00', end: '07:00' }), 'Off');
+    assert.equal(M.quietLine(null), 'Off');
     assert.equal(M.dailyOn({ enabled: true, state: 'working' }), true);
     assert.equal(M.dailyOn({ enabled: false, state: 'paused' }), false);
     assert.equal(M.dailyOn({ enabled: true, state: 'off' }), false);
@@ -64,6 +56,23 @@ const check = (name, fn) => { fn(); passed.push(name); };
     assert.equal(M.activityLabel(sec(new Date(2026, 11, 3, 23, 59)), now), 'Yesterday');
     assert.match(M.activityLabel(sec(new Date(2026, 10, 20, 9, 0)), now), /Nov/);
     assert.equal(M.activityLabel('nonsense', now), '');
+  });
+
+  check('recent activity is de-duplicated, newest first, and collapsed', () => {
+    const grouped = M.groupActivity([
+      { at: 300, text: 'Checked your day. Nothing new.' }, { at: 200, text: 'Checked your day.  Nothing new.' }, { at: 250, text: 'Drafted 2 replies' },
+      { at: 100, text: 'Checked your day. Nothing new.' }, { at: 90, text: '' }],
+      [{ text: 'Daily content cycle', note: 'Finished' }, { text: 'Daily content cycle', note: 'Finished' }, { text: 'Daily content cycle', note: 'Finished' }, { text: 'Metrics snapshot', note: 'Finished' }], 2);
+    assert.deepEqual(grouped.rows.map(r => [r.text, r.count, r.at]), [['Checked your day. Nothing new.', 3, 300], ['Drafted 2 replies', 1, 250], ['Daily content cycle: Finished', 3, 0], ['Metrics snapshot: Finished', 1, 0]]);
+    assert.equal(grouped.shown.length, 2); assert.equal(grouped.more, 2);
+    assert.deepEqual(M.groupActivity(null, undefined), { rows: [], shown: [], more: 0 });
+  });
+
+  check('the look in words', () => {
+    const names = { shapes: { round: 'Round', tall: 'Tall' }, colors: { b5c7a5: 'Sage' }, eyes: { pill: 'Pill', bright: 'Bright' } };
+    assert.equal(M.lookWords({ shape: 'round', color: 'ink', eyes: 'pill' }, names), 'Round, ink, pill eyes');
+    assert.equal(M.lookWords({ shape: 'tall', color: '#B5C7A5', eyes: 'bright' }, names), 'Tall, sage, bright eyes');
+    assert.equal(M.lookWords(null, names), '');
   });
 
   console.log(`PASS: ${passed.length} Kip panel model checks.`);
