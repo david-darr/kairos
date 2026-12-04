@@ -1,0 +1,441 @@
+﻿/* KairosAgents/Design/Palette.swift and Components.swift. Loaded only by the
+   phone tab host, after the shared app and tab sheets. */
+html[data-phone-tab="true"] {
+  color-scheme: dark;
+  --phone-ground: #1b1612;
+  --phone-glow: #4a3524;
+  --phone-surface: rgb(242 232 216 / .065);
+  --phone-raised: rgb(242 232 216 / .11);
+  --phone-solid: #2a221c;
+  --phone-surface-2: #3a3029;
+  --phone-line: rgb(242 232 216 / .11);
+  --phone-line-strong: rgb(242 232 216 / .2);
+  --phone-ink: #f2e8d8;
+  --phone-dim: #c9bba8;
+  --phone-faint: #a8998a;
+  --phone-gold: #e2b154;
+  --phone-gold-hi: #edc274;
+  --phone-gold-deep: #c9933a;
+  --phone-gold-text: #e2b154;
+  --phone-danger: #e8836e;
+  --phone-working: #8cb8d9;
+  --phone-success: #6fbf73;
+  --phone-glass: rgb(52 41 34 / .62);
+
+  --phone-on-gold: #1b1612;
+  --phone-gold-fill: linear-gradient(var(--phone-gold-hi), var(--phone-gold-deep));
+  --phone-font: var(--k-font-sans);
+  --phone-display: var(--k-font-serif);
+  --phone-gutter: clamp(12px, 5vw, 20px);
+  --phone-safe-top: env(safe-area-inset-top, 0px);
+  --phone-safe-right: env(safe-area-inset-right, 0px);
+  --phone-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --phone-safe-left: env(safe-area-inset-left, 0px);
+  --phone-radius-tile: 14px;
+  --phone-radius-field: 18px;
+  --phone-radius-card: 20px;
+  --phone-radius-group: 22px;
+  --phone-radius-panel: 28px;
+  --phone-pill: 999px;
+  --phone-target: 44px;
+}
+html[data-phone-tab="true"][data-phone-look="light"] {
+  color-scheme: light;
+  --phone-ground: #f3eadb;
+  --phone-glow: #fbf6ee;
+  --phone-surface: rgb(251 246 238 / .78);
+  --phone-raised: rgb(251 246 238 / .95);
+  --phone-solid: #fbf6ee;
+  --phone-surface-2: #ede2d0;
+  --phone-line: rgb(184 137 59 / .3);
+  --phone-line-strong: rgb(184 137 59 / .5);
+  --phone-ink: #3a2a20;
+  --phone-dim: #6b5646;
+  --phone-faint: #7a6553;
+  --phone-gold: #b8893b;
+  --phone-gold-hi: #d9b260;
+  --phone-gold-deep: #9c7430;
+  --phone-gold-text: #83601f;
+  --phone-danger: #a8432f;
+  --phone-working: #4f84a8;
+  --phone-success: #4f6e4a;
+  --phone-glass: rgb(251 246 238 / .6);
+}
+
+/* Map shared tokens at the body so existing tabs and body-mounted dialogs
+   pick up the phone palette without changes to their markup or scripts. */
+html[data-phone-tab="true"] body {
+  --text: var(--phone-ink);
+  --text-dim: var(--phone-dim);
+  --text-faint: var(--phone-faint);
+  --accent: var(--phone-gold-text);
+  --danger: var(--phone-danger);
+  --success: var(--phone-success);
+  --border: var(--phone-line);
+  --bg-panel: var(--phone-solid);
+  --surface-2: var(--phone-surface-2);
+  --rd-ground: var(--phone-ground);
+  --rd-ink: var(--phone-ink);
+  --rd-ink-dim: var(--phone-dim);
+  --rd-ink-faint: var(--phone-faint);
+  --rd-line: var(--phone-line);
+  --rd-line-strong: var(--phone-line-strong);
+  --rd-surface-solid: var(--phone-solid);
+  --rd-glass-tint-strong: var(--phone-glass);
+  --rd-gold: var(--phone-gold);
+  --rd-gold-hi: var(--phone-gold-hi);
+  --rd-gold-deep: var(--phone-gold-deep);
+  --rd-gold-fill: var(--phone-gold-fill);
+  --rd-on-gold: var(--phone-on-gold);
+  --rd-working: var(--phone-working);
+  --rd-focus: var(--phone-gold-text);
+  --rd-r-field: var(--phone-radius-field);
+  --rd-r-card: var(--phone-radius-card);
+  --rd-r-group: var(--phone-radius-group);
+  --rd-r-tile: var(--phone-radius-tile);
+  --rd-radius-card: var(--phone-radius-card);
+  --rd-font-ui: var(--phone-font);
+  --rd-font-title: var(--phone-display);
+  background: radial-gradient(ellipse 520px 420px at 88% 0%, var(--phone-glow), transparent), var(--phone-ground);
+  color: var(--phone-ink);
+  font: 400 16px/1.45 var(--phone-font);
+  margin: 0;
+}
+html[data-phone-tab="true"] body::before { display: none; }
+html[data-phone-tab="true"] #app { height: 100dvh; }
+html[data-phone-tab="true"] #content { padding: 0; }
+html[data-phone-tab="true"] #view-content[data-view] {
+  --ink: var(--phone-ink);
+  --dim: var(--phone-dim);
+  --card: var(--phone-surface);
+  --line: var(--phone-line);
+  --gold: var(--phone-gold);
+  --radius-card: var(--phone-radius-card);
+  --font-ui: var(--phone-font);
+  --font-display: var(--phone-display);
+  box-sizing: border-box;
+  background: transparent;
+  min-width: 0;
+  width: 100%;
+  /* The desktop shell reserves room for its own mobile chrome. */
+  padding: calc(4px + var(--phone-safe-top)) calc(var(--phone-gutter) + var(--phone-safe-right))
+    calc(20px + var(--phone-safe-bottom)) calc(var(--phone-gutter) + var(--phone-safe-left)) !important;
+  scroll-padding-block: var(--phone-safe-top) var(--phone-safe-bottom);
+  overflow-wrap: anywhere;
+  color: var(--phone-ink);
+  font: 400 16px/1.45 var(--phone-font);
+}
+html[data-phone-tab="true"] #view-content > .view-constrained {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding-bottom: 0;
+}
+html[data-phone-tab="true"] #view-content :where(img, video, canvas, pre) { max-width: 100%; }
+html[data-phone-tab="true"] #view-content pre { white-space: pre-wrap; }
+html[data-phone-tab="true"] #view-content :is(.view-header, .crm-hero, .tab-actions) {
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 8px;
+  margin-block-end: 12px;
+}
+html[data-phone-tab="true"] #view-content[data-view] :is(h1, .view-header.view-header h2, .crm-hero .crm-title) {
+  height: auto;
+  font: 600 32px/1.12 var(--phone-font);
+  color: var(--phone-ink);
+}
+html[data-phone-tab="true"] #view-content :is(h2, h3, .section-title) {
+  color: var(--phone-ink);
+}
+html[data-phone-tab="true"] #view-content :is(h2, h3, .section-title):not(.view-header h2, .crm-title) {
+  font: 600 20px/1.2 var(--phone-font);
+}
+html[data-phone-tab="true"] #view-content .tab-display {
+  font: italic 600 28px/1.1 var(--phone-display);
+}
+html[data-phone-tab="true"] #view-content :is(p, .sub) { line-height: 1.45; }
+html[data-phone-tab="true"] #view-content :is(.meta, .muted, .sub, small) { color: var(--phone-dim); }
+html[data-phone-tab="true"] #view-content .tab-section-label {
+  color: var(--phone-faint);
+  font: 500 11.5px/1.3 var(--phone-font);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+html[data-phone-tab="true"] #view-content a:not(.btn) {
+  color: var(--phone-gold-text);
+  text-underline-offset: .16em;
+}
+
+/* Keep the size rules independent of the visuals. This also covers custom
+   icon buttons and button-like controls inside the shared overlays. */
+html[data-phone-tab="true"] :is(#view-content, .modal-panel, #toast-host)
+  :is(button, .btn, [role="button"], [role="tab"], summary, input[type="button"], input[type="submit"], input[type="reset"]) {
+  min-width: var(--phone-target);
+  min-height: var(--phone-target);
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html[data-phone-tab="true"] :is(#view-content, .modal-panel, #toast-host)
+  :is(button:not([class]), .btn, [role="button"]:not([class]), input[type="button"], input[type="submit"], input[type="reset"]) {
+  background: var(--phone-raised);
+  border: 1px solid var(--phone-line);
+  border-radius: var(--phone-pill);
+  box-shadow: none;
+  color: var(--phone-ink);
+  font: 500 16px/1.2 var(--phone-font);
+  padding-inline: 14px;
+}
+html[data-phone-tab="true"] :is(#view-content, .modal-panel, #toast-host)
+  :is(button, .btn, [role="button"], input[type="submit"]):is(.primary, .btn-primary) {
+  background: var(--phone-gold-fill);
+  border-color: rgb(255 255 255 / .28);
+  color: var(--phone-on-gold);
+  min-height: 54px;
+  font-weight: 600;
+}
+html[data-phone-tab="true"] :is(#view-content, .modal-panel, #toast-host) :is(.btn.quiet, .btn.secondary) {
+  background: transparent;
+  color: var(--phone-dim);
+}
+html[data-phone-tab="true"] :is(#view-content, .modal-panel, #toast-host)
+  :is(button, .btn, [role="button"]):is(.destructive, .danger, .btn-danger) {
+  background: color-mix(in srgb, var(--phone-danger) 10%, transparent);
+  color: var(--phone-danger);
+}
+html[data-phone-tab="true"] :is(#view-content, .modal-panel, #toast-host) :focus-visible {
+  outline: 2px solid var(--phone-gold-text);
+  outline-offset: 2px;
+}
+html[data-phone-tab="true"] :is(#view-content, .modal-panel)
+  :is(input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"], [type="image"]), select, textarea, .custom-select-trigger) {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: var(--phone-target);
+  max-width: 100%;
+  background: var(--phone-raised);
+  border: 1px solid var(--phone-line-strong);
+  border-radius: var(--phone-radius-field);
+  color: var(--phone-ink);
+  /* 16px also avoids input-focus zoom in WebKit. */
+  font: 400 16px/1.25 var(--phone-font);
+}
+html[data-phone-tab="true"] :is(#view-content, .modal-panel) textarea { min-height: 88px; }
+html[data-phone-tab="true"] :is(#view-content, .modal-panel) ::placeholder { color: var(--phone-faint); }
+html[data-phone-tab="true"] :is(#view-content, .modal-panel) label:has(input[type="checkbox"], input[type="radio"]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--phone-target);
+  min-width: var(--phone-target);
+}
+html[data-phone-tab="true"] :is(#view-content, .modal-panel) input:is([type="checkbox"], [type="radio"]) {
+  accent-color: var(--phone-gold);
+}
+html[data-phone-tab="true"] :is(#view-content, .modal-panel) input:is([type="checkbox"], [type="radio"]):not(label input) {
+  min-height: var(--phone-target);
+  min-width: var(--phone-target);
+}
+html[data-phone-tab="true"] :is(#view-content, .modal-panel)
+  :is(input[type="checkbox"]:is(.toggle, [role="switch"]), button[role="switch"]) {
+  appearance: none;
+  box-sizing: border-box;
+  position: relative;
+  flex: none;
+  width: 52px;
+  height: var(--phone-target);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--phone-pill);
+  background: transparent;
+  color: var(--phone-ink);
+}
+html[data-phone-tab="true"] :is(#view-content, .modal-panel)
+  :is(input[type="checkbox"]:is(.toggle, [role="switch"]), button[role="switch"])::before {
+  content: "";
+  position: absolute;
+  inset: 6px 0;
+  border-radius: inherit;
+  background: var(--phone-surface-2);
+  border: 1px solid var(--phone-line-strong);
+}
+html[data-phone-tab="true"] :is(#view-content, .modal-panel)
+  :is(input[type="checkbox"]:is(.toggle, [role="switch"]), button[role="switch"])::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-start: 4px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: currentColor;
+}
+html[data-phone-tab="true"] :is(#view-content, .modal-panel)
+  :is(input[type="checkbox"]:is(.toggle, [role="switch"]):checked, button[role="switch"][aria-checked="true"]) { color: var(--phone-on-gold); }
+html[data-phone-tab="true"] :is(#view-content, .modal-panel)
+  :is(input[type="checkbox"]:is(.toggle, [role="switch"]):checked, button[role="switch"][aria-checked="true"])::before { background: var(--phone-gold); }
+html[data-phone-tab="true"] :is(#view-content, .modal-panel)
+  :is(input[type="checkbox"]:is(.toggle, [role="switch"]):checked, button[role="switch"][aria-checked="true"])::after { inset-inline-start: 24px; }
+
+html[data-phone-tab="true"] #view-content :is(.card, .panel, .tab-section, [class$="-card"], [class$="-panel"], .workspace-stat, .crm-stat, .crm-detail) {
+  min-width: 0;
+  background: var(--phone-surface);
+  border: 1px solid var(--phone-line);
+  border-radius: var(--phone-radius-card);
+  box-shadow: none;
+}
+html[data-phone-tab="true"] #view-content .tab-section { padding: 16px; }
+html[data-phone-tab="true"] #view-content :is(.card, .tab-section) > :first-child { margin-block-start: 0; }
+html[data-phone-tab="true"] #view-content .school-overview > .document-grid {
+  background: var(--phone-surface);
+  border-radius: var(--phone-radius-card);
+}
+html[data-phone-tab="true"] #view-content .school-overview .school-course-card {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--phone-line);
+  border-radius: 0;
+}
+html[data-phone-tab="true"] #view-content .school-overview .school-course-card:last-child { border-bottom: 0; }
+html[data-phone-tab="true"] #view-content :is(.tab-list, .list-group) {
+  list-style: none;
+  padding: 0;
+  border-radius: var(--phone-radius-card);
+  background: var(--phone-surface);
+  border: 1px solid var(--phone-line);
+}
+html[data-phone-tab="true"] #view-content :is(.tab-list, .list-group) > li {
+  min-height: var(--phone-target);
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--phone-line);
+}
+html[data-phone-tab="true"] #view-content :is(.tab-list, .list-group) > li:last-child { border-bottom: 0; }
+html[data-phone-tab="true"] #view-content :is(.badge, .pill, .tab-pill) {
+  display: inline-block;
+  max-width: 100%;
+  background: var(--phone-raised);
+  border: 1px solid var(--phone-line);
+  border-radius: var(--phone-pill);
+  color: var(--phone-dim);
+  padding: 3px 12px;
+  font: 500 13px/1.3 var(--phone-font);
+}
+html[data-phone-tab="true"] #view-content :is(.tab-segmented, .rd-segmented, [role="tablist"]) {
+  max-width: 100%;
+  flex-wrap: wrap;
+  padding: 4px;
+  gap: 2px;
+  background: var(--phone-glass);
+  border: 1px solid var(--phone-line);
+  border-radius: var(--phone-pill);
+}
+html[data-phone-tab="true"] #view-content :is(.tab-actions, .tab-segmented) { display: flex; }
+html[data-phone-tab="true"] #view-content :is(.tab-segmented, [role="tablist"]) :is(button, [role="tab"]) {
+  flex: 1 1 auto;
+  border-radius: var(--phone-pill);
+  border-color: transparent;
+  background: transparent;
+  color: var(--phone-dim);
+}
+html[data-phone-tab="true"] #view-content :is(.tab-segmented, [role="tablist"]) :is([aria-selected="true"], [aria-pressed="true"]) {
+  background: var(--phone-raised);
+  color: var(--phone-ink);
+  font-weight: 600;
+}
+html[data-phone-tab="true"] #view-content :is(.empty-state, .rd-empty-state, .loading, .tab-loading, .crm-skel),
+html[data-phone-tab="true"] #view-content[role="status"]:not(:has(*)) {
+  color: var(--phone-dim);
+  text-align: center;
+}
+html[data-phone-tab="true"] #view-content :is(.empty-state, .rd-empty-state, .loading, .tab-loading) {
+  padding: 24px 16px;
+  border: 1px solid var(--phone-line);
+  border-radius: var(--phone-radius-card);
+  background: var(--phone-surface);
+}
+html[data-phone-tab="true"] #view-content .crm-skel { background: var(--phone-surface); }
+
+html[data-phone-tab="true"] .modal-backdrop,
+html[data-phone-tab="true"] dialog::backdrop { background: rgb(18 14 11 / .55); }
+html[data-phone-tab="true"] :is(dialog, .modal-panel, .tab-sheet) {
+  box-sizing: border-box;
+  max-width: calc(100% - 2 * var(--phone-gutter) - var(--phone-safe-left) - var(--phone-safe-right));
+  max-height: calc(100dvh - 2 * var(--phone-gutter) - var(--phone-safe-top) - var(--phone-safe-bottom));
+  overflow: auto;
+  padding: 16px;
+  background: var(--phone-solid);
+  color: var(--phone-ink);
+  border: 1px solid var(--phone-line);
+  border-radius: var(--phone-radius-panel);
+}
+html[data-phone-tab="true"] #toast-host {
+  inset-inline: calc(var(--phone-gutter) + var(--phone-safe-left)) calc(var(--phone-gutter) + var(--phone-safe-right));
+  bottom: calc(12px + var(--phone-safe-bottom));
+  align-items: stretch;
+}
+html[data-phone-tab="true"] :is(#toast-host .toast, #view-content .toast) {
+  max-width: 100%;
+  background: var(--phone-solid);
+  border: 1px solid var(--phone-line-strong);
+  border-radius: var(--phone-radius-group);
+  color: var(--phone-ink);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  html[data-phone-tab="true"] #view-content :is(.table-wrap, [class$="-table-wrap"]) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  html[data-phone-tab="true"] #view-content table {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    overflow: visible;
+    background: transparent;
+  }
+  html[data-phone-tab="true"] #view-content :is(thead, tbody, tfoot) { display: block; }
+  html[data-phone-tab="true"] #view-content tr {
+    display: block;
+    margin-block: 0 8px;
+    background: var(--phone-surface);
+    border: 1px solid var(--phone-line);
+    border-radius: var(--phone-radius-card);
+  }
+  html[data-phone-tab="true"] #view-content :is(th, td) {
+    display: block;
+    width: auto;
+    min-width: 0;
+    padding: 8px 12px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    border-bottom: 1px solid var(--phone-line);
+  }
+  html[data-phone-tab="true"] #view-content :is(th, td):last-child { border-bottom: 0; }
+  /* Keep the original headers accessible. Only collapse their visual row
+     when every data cell already supplies a label. */
+  html[data-phone-tab="true"] #view-content table:has(tbody td[data-label]):not(:has(td:not([data-label]))) thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  html[data-phone-tab="true"] #view-content td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--phone-faint);
+    font: 500 13px/1.3 var(--phone-font);
+  }
+  html[data-phone-tab="true"] #view-content .crm-summary {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-inline: 0;
+    overflow: visible;
+  }
+  html[data-phone-tab="true"] #view-content .crm-stat { min-width: 0; }
+  html[data-phone-tab="true"] #view-content .crm-stat-name { white-space: normal; }
+  html[data-phone-tab="true"] #view-content .crm-chips { flex-wrap: wrap; overflow: visible; }
+  html[data-phone-tab="true"] #view-content .crm-more-body { inset-inline: auto 0; }
+}

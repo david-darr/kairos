@@ -202,9 +202,57 @@ it streams and shows permission prompts. Give `host` a fixed height. Use existin
 `.title`, `.meta`, `.btn`, `.btn.primary`, `.btn.quiet`, `.disclosure-panel`
 and theme tokens such as `--text`, `--bg-panel`, `--border`, `--accent`.
 Use currentColor stroke SVGs; the manifest icon needs no shared icon edit.
-The current `.view-constrained` maximum width is 1200px; Library pages use
-1440px. Let content shrink on phones. The existing `.tab-build-form` is a
-560px maximum-width column with 16px gaps and `.tab-build-field` labels.
+Build a view for every new interactive tab. The same `view.js` and optional
+`view.css` open on desktop and iPhone. Kairos automatically lists an enabled,
+mounted tab on paired phones after approval. A tab with `view.js` can be opened
+there without a manifest flag or separate install. Use the tab's own authenticated
+`/api/tab-<slug>/…` routes for its data and actions, so they work in the phone's
+restricted web view.
+
+Start with a single-column layout that works at 320–430px and let it grow
+on desktop using relative widths and `minmax(0, 1fr)`. Let rows of controls
+wrap. Use headings, sections, labelled inputs, real buttons, and lists for
+records. Give buttons a 44px minimum target in both directions. When data
+needs a table, use `th scope="col"` and repeat the column heading as each
+cell's `data-label` for the phone's stacked cards. Add explicit table, row group,
+row and cell roles when using this stacked layout so WebKit retains table
+semantics. Use `.tab-pill` for status, `.tab-actions` for wrapping action
+rows, `.tab-segmented` with `aria-pressed` for mutually exclusive filters,
+`.empty-state` for empty results, and `.tab-loading` with `role="status"`
+while loading. The phone applies the Night or Light palette and component
+styles automatically. Use CSS for layout and existing tokens for color.
+
+Starter for `view.js` using the Tracker route above. Wire the write actions
+your tab needs into the same layout.
+
+```js
+import { api, el } from "/static/js/api.js";
+
+export async function render(container) {
+  const title = el("header", { class: "view-header" }, [el("h2", { text: "Tracker" })]);
+  const content = el("section", { class: "card tab-section", "aria-label": "Items" });
+  container.replaceChildren(el("div", { class: "view-constrained" }, [title, content]));
+
+  async function load() {
+    content.replaceChildren(el("p", { class: "tab-loading", role: "status", text: "Loading items…" }));
+    try {
+      const items = await api("/api/tab-tracker/items");
+      if (!content.isConnected) return;
+      content.replaceChildren(items.length
+        ? el("ul", { class: "tab-list" }, items.map(item => el("li", { text: item.title })))
+        : el("p", { class: "empty-state", text: "Your tracked items will appear here." }));
+    } catch {
+      if (!content.isConnected) return;
+      content.replaceChildren(
+        el("p", { role: "alert", text: "Items could not be loaded." }),
+        el("button", { type: "button", class: "btn", text: "Try again", onclick: load })
+      );
+    }
+  }
+
+  await load();
+}
+```
 
 Read `tabs/school/` (routes, service, sync hook and view) and `tabs/crm/`
 (passive capture, background cleanup, calendar items and styles) as worked
@@ -239,7 +287,19 @@ Before handing it over, run this checklist using the files you wrote:
 - Check all Kairos imports use only `core.tab_api`; local imports are relative.
 - Confirm every written source file is inside `custom-tabs/<slug>/` and there are no links.
 - Check initial loads, empty results and failed requests, including async actions, produce visible states.
-- Check delayed updates and cleanup, phone-width layout, and tab-owned encrypted storage if used.
+- Check delayed updates and cleanup, and tab-owned encrypted storage if used.
+- Render the phone preview at 390 CSS px in both Night and Light. For an
+  approved, mounted tab, open `/api/phone/tabs/<slug>/page?look=night` and
+  `?look=light` in a signed-in browser with a 390px viewport. For source
+  awaiting approval, preview the view and its CSS in an isolated local browser
+  harness with fixture responses and the app's phone host markup and sheets
+  (including `/static/phone/phoneTabTheme.css` last). Keep the harness outside
+  the tab's source and do not approve the tab on the person's behalf.
+  After loading, check the document and view scroller have
+  `scrollWidth <= clientWidth`, check visible buttons are at least 44px
+  wide and high, and fix any overflow in the view source. Open the main
+  controls and check the layout again. If the browser or fixture preview is
+  unavailable, report which preview remains unverified.
 - Tell the user where to review and approve it, and what sources/data it reads.
 
 ## Share it to the Kairos Store
