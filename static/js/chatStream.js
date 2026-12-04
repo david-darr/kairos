@@ -100,6 +100,11 @@ function _packet(packet) {
     if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('kairos:design-changed', { detail: packet }));
     return;
   }
+  // A tool just wrote a file in a chat's workspace (services/chat_workspace.py: paths only): the workspace pane and its button read it.
+  if (packet.type === 'workspace_changed') {
+    if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('kairos:workspace-changed', { detail: packet }));
+    return;
+  }
   // A chat's app, document, diagram or code got a version (core/chat_makes.py): the Makes pane opens or redraws it (chatContent.js).
   if (packet.type === 'make_changed') {
     if (typeof document !== 'undefined') document.dispatchEvent(new CustomEvent('kairos:make-changed', { detail: packet }));

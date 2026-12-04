@@ -3,8 +3,8 @@
 //
 // The demo backend (demo/fixtures.js, workspaceDemo) stands in for a chat's workspace: a small project called "capstone"
 // with three files changed in the chat (CoursePage.jsx, schema.sql, seed.sql).
-// Checked, in Night and Parchment at the desktop width and at 1100 px: the Workspace button says the chat has changes; it opens the
-// pane beside the chat; the tree lists "Changed in this chat" first, then the folder, one level at a time; the newest changed file
+// Checked, in Night and Parchment at the desktop width and at 1100 px: the Workspace button opens the
+// pane beside the chat (and says the chat has changes once read; at 1100 px a row in the Chat tools menu); the tree lists "Changed in this chat" first, then the folder, one level at a time; the newest changed file
 // opens in a tab with line numbers and syntax colours, green lines it added and a red line it removed; the viewer is read only;
 // files open in tabs that close (button and Ctrl+W) and the next tab is chosen; arrow keys move in the tree; Escape closes the pane and focus
 // goes back to the button; opening Makes replaces the pane and the reverse; no sideways scroll. Pictures go to
@@ -61,12 +61,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
         await openChat('s1');
         const narrow = width <= 1100, opener = narrow ? tools : button;
         await waitFor(`!!document.querySelector(${q(opener)})`);
-        if (!narrow) {
-          await waitFor(`document.querySelector(${q(button)}).classList.contains('has-changes')`);
-          assert.ok(await js(`document.querySelector(${q(button)}).classList.contains('has-changes')`), `${label}: the Workspace button says this chat has changed files`);
-          assert.ok(/3 changed/.test(await js(`document.querySelector(${q(button)}).title`)), `${label}: and how many`);
-          assert.equal(await js(`document.querySelector(${q(button)}).getAttribute('aria-pressed')`), 'false');
-        }
+        if (!narrow) assert.equal(await js(`document.querySelector(${q(button)}).getAttribute('aria-pressed')`), 'false');
         await openPane(narrow);
         await waitFor("!!document.querySelector('.chat-workspace-pane .cm-editor .cm-line')");
         if (!narrow) assert.equal(await js(`document.querySelector(${q(button)}).getAttribute('aria-pressed')`), 'true', `${label}: the button shows the pane open`);
@@ -146,7 +141,12 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
         // Escape closes the pane and gives focus back to the button.
         await closePane();
         assert.ok(await js(`document.activeElement === document.querySelector(${q(opener)})`), `${label}: Escape closes the pane and focus goes back to what opened it: ${await active()}`);
-        if (!narrow) assert.equal(await js(`document.querySelector(${q(button)}).getAttribute('aria-pressed')`), 'false');
+        if (!narrow) {
+          assert.equal(await js(`document.querySelector(${q(button)}).getAttribute('aria-pressed')`), 'false');
+          // Once the pane has read the chat, the button says it has changed files (opening or switching to a chat reads nothing extra).
+          assert.ok(await js(`document.querySelector(${q(button)}).classList.contains('has-changes')`), `${label}: the Workspace button says this chat has changed files`);
+          assert.ok(/3 changed/.test(await js(`document.querySelector(${q(button)}).title`)), `${label}: and how many`);
+        }
       }
     }
 
@@ -176,9 +176,9 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
     await openChat('s1');
     await waitFor(`!!document.querySelector(${q(button)})`);
     await delay(300);
-    assert.ok(await js(`!document.querySelector(${q(button)}).classList.contains('has-changes')`), 'no dot when nothing changed');
     await click(button);
     await waitFor("!!document.querySelector('.chat-workspace-pane .cw-row[data-group=\"folder\"]')");
+    await waitFor(`!document.querySelector(${q(button)}).classList.contains('has-changes')`);
     assert.deepEqual(await rows('changed'), [], 'no changed group');
     assert.ok(/Nothing has changed/.test(await js("document.querySelector('.chat-workspace-pane .cw-message').textContent")), 'the empty pane says so');
     await shot('empty-night');

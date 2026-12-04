@@ -9,6 +9,19 @@ import { baseName, closeTab, createTree, openTab, tabKey } from './chatWorkspace
 // lines shown in red. The data is the owner-only /api/sessions/{id}/workspace routes (services/chat_workspace.py).
 
 let pane = null;
+// How many files each chat has changed, as far as this window has read it (the header button's dot).
+const counts = new Map();
+export const workspaceChangedCount = sessionId => counts.get(sessionId) || 0;
+export function noteWorkspaceCount(sessionId, count) {
+  if (counts.get(sessionId) === count) return;
+  counts.set(sessionId, count);
+  document.dispatchEvent(new CustomEvent('kairos:workspace-count', { detail: { sessionId } }));
+}
+let counting = null;
+export function refreshWorkspaceCount(sessionId) {
+  clearTimeout(counting);
+  counting = setTimeout(() => api(`/api/sessions/${encodeURIComponent(sessionId)}/workspace/roots`).then(roots => noteWorkspaceCount(sessionId, Number(roots?.changed) || 0)).catch(() => {}), 400);
+}
 export const isChatWorkspaceOpen = () => !!pane;
 export const chatWorkspaceSession = () => pane?.sessionId || null;
 
@@ -257,6 +270,7 @@ export async function openChatWorkspace(sessionId, { path = '' } = {}) {
     if (disposed || pane !== current) return;
     const root = roots.roots[0];
     state.rootId = root.id; state.changes = changes;
+    noteWorkspaceCount(sessionId, changes?.files?.length ?? (Number(roots.changed) || 0));
     head.setSub(root.kind === 'vault' ? 'Vault' : root.label);
     tree.setChanges(changes?.files || [], changes?.outside || []);
     await tree.setRoot({ label: root.kind === 'vault' ? 'Vault' : root.label, start: root.start });
