@@ -41,7 +41,9 @@ class ExternalBrain:
                  project_id: str | None = None, endpoint_id: str | None = None,
                  integration_ids: list[str] | None = None, allow_user_tab_source: bool = False,
                  supports_images: bool = False, agent_id: str | None = None, agent_prompt: str = "",
-                 window: int | None = None, helper: bool = False, read_only: bool = False):
+                 window: int | None = None, helper: bool = False, read_only: bool = False,
+                 reply_style: bool = False):
+        self.reply_style = reply_style and not helper  # system_prompt.REPLY_STYLE; fixed for this connection's life
         self.base_url = base_url
         self.model = model
         self.api_key = api_key
@@ -106,7 +108,8 @@ class ExternalBrain:
             # Projects (David's ask 2026-09-12) appended the same way as
             # core/brain.py/core/codex_brain.py — see core/projects.py's
             # project_addendum().
-            seeded.insert(0, {"role": "system", "content": system_prompt.for_external(is_admin, allow_user_tab_source, computer_available=bool(session_id or agent_id))
+            seeded.insert(0, {"role": "system", "content": system_prompt.for_external(is_admin, allow_user_tab_source, computer_available=bool(session_id or agent_id),
+                                                           reply_style=self.reply_style)
                              + (system_prompt.DEFERRED_TOOLS_ADDENDUM if self._deferred else "")
                              + projects.project_addendum(project_id)
                              + (f"\n\n{agent_prompt}" if agent_prompt else "")})

@@ -61,6 +61,11 @@ COLORS = {"gold": "#D9B260", "powder": "#B9D2E3", "sand": "#E8C39E", "rose": "#D
 _SEED_SHAPES = ("round", "squircle", "tall")
 SHAPES = _SEED_SHAPES + ("dome", "wide", "hex", "scallop", "ghost")
 ACCESSORIES = ("none", "laurel", "spectacles", "quill", "rays", "scarf")
+# Look v4 parts (services/agent_service.py AJAR_EYES and the rest, static/js/kipParts.js).
+EYES = ("pill", "round", "wide", "bright", "level", "sleepy", "smiling", "small")
+GLASSES = ("none", "round", "half", "frames", "visor")
+EXTRAS = ("none", "laurel", "quill", "rays", "scarf", "wings", "forelock", "sprig")
+TEXTURES = ("flat", "halftone", "pixel", "engraved", "grain")
 _LOCK = threading.Lock()
 
 
@@ -200,12 +205,18 @@ def _text(args: dict, key: str, limit: int, required: bool = False) -> Optional[
     return value
 
 
+_PART_KEYS = {"eyes": "eyes", "glasses": "glasses", "extra": "extra", "texture": "texture"}
+
+
 def _look(args: dict, name: str, current: Optional[dict] = None) -> Optional[dict]:
-    """A Kip look from colour, shape and accessory names; unnamed parts keep the current look or a pick from the name."""
-    if current is not None and not any(args.get(key) is not None for key in ("color", "shape", "accessory")):
+    """A Kip look from colour, shape and part names; unnamed parts keep the current look or a pick from the name.
+    "accessory" stays as the older name for the one accessory (spectacles are glasses now)."""
+    keys = ("color", "shape", "accessory", *_PART_KEYS)
+    if current is not None and not any(args.get(key) is not None for key in keys):
         return None
+    from services import agent_service as agents
     seed = sum(ord(c) for c in name)
-    base = current or {"color": list(COLORS.values())[seed % 6], "shape": _SEED_SHAPES[seed % 3], "acc": "none"}
+    base = agents.avatar_as_v4(current) or {"color": list(COLORS.values())[seed % 6], "shape": _SEED_SHAPES[seed % 3]}
     color = args.get("color")
     if color is not None and str(color).lower() not in COLORS:
         raise Refused(f"color is one of {', '.join(COLORS)}.")
@@ -215,9 +226,19 @@ def _look(args: dict, name: str, current: Optional[dict] = None) -> Optional[dic
     acc = args.get("accessory")
     if acc is not None and acc not in ACCESSORIES:
         raise Refused(f"accessory is one of {', '.join(ACCESSORIES)}.")
-    return {"version": 3, "character": "ajar", "shape": shape or base.get("shape") or SHAPES[0],
+    look = {"version": 4, "character": "ajar", "shape": shape or base.get("shape") or SHAPES[0],
             "color": COLORS[str(color).lower()] if color is not None else str(base.get("color") or "#D9B260").upper(),
-            "acc": acc or base.get("acc") or "none", "finish": "flat"}
+            "eyes": base.get("eyes", "pill"), "glasses": base.get("glasses", "none"),
+            "extra": base.get("extra", "none"), "texture": base.get("texture", "flat")}
+    if acc is not None:
+        look["glasses"], look["extra"] = ("round", "none") if acc == "spectacles" else ("none", acc)
+    offered = {"eyes": EYES, "glasses": GLASSES, "extra": EXTRAS, "texture": TEXTURES}
+    for key in _PART_KEYS:
+        if args.get(key) is not None:
+            if args[key] not in offered[key]:
+                raise Refused(f"{key} is one of {', '.join(offered[key])}.")
+            look[key] = args[key]
+    return agents.validate_avatar(look)
 
 
 def _free_name(wanted: str, taken) -> str:
@@ -470,6 +491,10 @@ _LOOK_PROPS = {
     "color": {"type": "string", "enum": list(COLORS), "description": "Kip body colour."},
     "shape": {"type": "string", "enum": list(SHAPES)},
     "accessory": {"type": "string", "enum": list(ACCESSORIES)},
+    "eyes": {"type": "string", "enum": list(EYES)},
+    "glasses": {"type": "string", "enum": list(GLASSES)},
+    "extra": {"type": "string", "enum": list(EXTRAS), "description": "Something worn or carried: laurel, quill, rays, scarf, wings, forelock, sprig."},
+    "texture": {"type": "string", "enum": list(TEXTURES)},
 }
 _ROUTINE = {"type": "object", "additionalProperties": False, "required": ["name", "instructions"], "properties": {
     "name": {"type": "string", "maxLength": 200},

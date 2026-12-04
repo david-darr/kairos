@@ -21,6 +21,9 @@ Sizes: `full` (24 x 24 pixels, 24 x 12 cells) and `mini` (12 x 12 pixels,
   `▀` (upper half: foreground = top pixel, background = bottom pixel).
 - `kip-<state>.txt`, `kip-mini-<state>.txt`: the still frame as plain
   half-blocks with no colour, for terminals without truecolour.
+- `parts.json`: Kip's look v4 parts (eyes, glasses, extras, textures, colours) as SVG
+  fragments in the 140 box, with the layer order; the bite and the gold point are
+  not parts and are always drawn. From `static/js/kipParts.js`.
 - `text_face` (three lines, `unicode` and `ascii`) and `spinner` in
   kip.json: the plain-terminal tiers.
 

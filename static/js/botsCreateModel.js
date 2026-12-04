@@ -17,6 +17,12 @@ export const COLOR_KEYS = Object.freeze(['d9b260', 'b9d2e3', 'e8c39e', 'd99a92',
 // 2026-11-17: the original three, then the iPhone's five (services/agent_service.py AJAR_SHAPES, mascot.js).
 export const SHAPES = Object.freeze(['round', 'squircle', 'tall', 'dome', 'wide', 'hex', 'scallop', 'ghost']);
 export const ACCESSORIES = Object.freeze(['none', 'laurel', 'spectacles', 'quill', 'rays', 'scarf']);
+// Look v4 parts (static/js/kipParts.js, services/agent_service.py AJAR_EYES and the rest). A bot keeps
+// the six pastels; the muted Kip colours and the ink body are Kip's own.
+export const EYES = Object.freeze(['pill', 'round', 'wide', 'bright', 'level', 'sleepy', 'smiling', 'small']);
+export const GLASSES = Object.freeze(['none', 'round', 'half', 'frames', 'visor']);
+export const EXTRAS = Object.freeze(['none', 'laurel', 'quill', 'rays', 'scarf', 'wings', 'forelock', 'sprig']);
+export const TEXTURES = Object.freeze(['flat', 'halftone', 'pixel', 'engraved', 'grain']);
 
 // The fields saved defaults may carry (services/bot_record.py DEFAULT_FIELDS, minus the
 // ones the dialog has no control for).
@@ -55,10 +61,20 @@ export const STARTERS = Object.freeze([
     soul: 'Check only the sources you are given, report changes that matter, and stay silent when nothing is new. Do not repeat an alert you already sent.' },
 ]);
 
-export function look(color = COLOR_KEYS[0], shape = SHAPES[0], acc = ACCESSORIES[0]) {
+// A v4 look from a colour, a shape and one v3-style accessory (spectacles become the round glasses);
+// `parts` may name eyes, glasses, extra and texture, which win over the accessory. Unknown names fall back.
+export function look(color = COLOR_KEYS[0], shape = SHAPES[0], acc = ACCESSORIES[0], parts = {}) {
   const key = COLOR_KEYS.includes(String(color).replace('#', '').toLowerCase()) ? String(color).replace('#', '').toLowerCase() : COLOR_KEYS[0];
-  return { version: 3, character: 'ajar', shape: SHAPES.includes(shape) ? shape : SHAPES[0], color: '#' + key.toUpperCase(), acc: ACCESSORIES.includes(acc) ? acc : ACCESSORIES[0], finish: 'flat' };
+  const pick = (value, list, fallback) => (list.includes(value) ? value : fallback);
+  const accessory = pick(acc, ACCESSORIES, ACCESSORIES[0]);
+  return { version: 4, character: 'ajar', shape: pick(shape, SHAPES, SHAPES[0]), color: '#' + key.toUpperCase(),
+    eyes: pick(parts?.eyes, EYES, EYES[0]),
+    glasses: pick(parts?.glasses, GLASSES, accessory === 'spectacles' ? 'round' : 'none'),
+    extra: pick(parts?.extra, EXTRAS, accessory === 'spectacles' ? 'none' : accessory),
+    texture: pick(parts?.texture, TEXTURES, TEXTURES[0]) };
 }
+// The look a picker reports (a v4 spec), as a draft look.
+export const lookOf = spec => look(spec?.color, spec?.shape, 'none', spec);
 export const colorOf = avatar => String(avatar?.color || '').toLowerCase();
 
 let counter = 0;
@@ -147,8 +163,8 @@ export function applyStart(draft, start, { kind = 'preset' } = {}) {
   next.role = start.role || '';
   next.blurb = start.blurb || '';
   next.soul = start.soul || '';
-  if (start.avatar && typeof start.avatar === 'object' && start.avatar.version === 3) next.avatar = { ...start.avatar };
-  else if (start.look) next.avatar = look(start.look.color, start.look.shape, start.look.acc);
+  if (start.avatar && typeof start.avatar === 'object' && (start.avatar.version === 3 || start.avatar.version === 4)) next.avatar = { ...start.avatar };
+  else if (start.look) next.avatar = look(start.look.color, start.look.shape, start.look.acc, start.look);
   next.memory_seed = (start.memory_seed || []).map(n => ({ section: n.section, text: n.text }));
   // A ready-made bot's routines are offered switched off, so the person turns on what they want.
   next.routines = (start.routines || []).map(r => routineFromTemplate(r, { enabled: kind !== 'ready' }));

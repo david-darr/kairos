@@ -102,6 +102,17 @@ AJAR_SHAPES = LEGACY_SEED_SHAPES + ("dome", "wide", "hex", "scallop", "ghost")
 AJAR_ACCESSORIES = ("none", "laurel", "spectacles", "quill", "rays", "scarf")
 AJAR_FINISHES = ("flat", "halftone")
 AJAR_COLORS = tuple(color.upper() for color in COLORS)
+# Look spec v4 (Kip companion update K0, 2026-12-03; static/js/kipParts.js mirrors this): the look is
+# drawn from parts, {version: 4, character, shape, color, eyes, glasses, extra, texture}. The bite and
+# the gold point are Kairos's signature and are not parts, so no field can turn them off. The three
+# muted colours and Kairos's own ink body are Kip's (the front desk), never a bot's: a bot's colour is
+# also its chip colour (COLORS).
+AJAR_EYES = ("pill", "round", "wide", "bright", "level", "sleepy", "smiling", "small")
+AJAR_GLASSES = ("none", "round", "half", "frames", "visor")
+AJAR_EXTRAS = ("none", "laurel", "quill", "rays", "scarf", "wings", "forelock", "sprig")
+AJAR_TEXTURES = ("flat", "halftone", "pixel", "engraved", "grain")
+KIP_EXTRA_COLORS = ("#A9C9C2", "#C9A08A", "#A7A3C9")
+KIP_COLORS = AJAR_COLORS + KIP_EXTRA_COLORS
 _LEGACY_SHAPES = {"round": "round", "squircle": "squircle", "pill": "tall", "bean": "tall"}
 
 
@@ -158,7 +169,10 @@ def ajar_from_legacy(avatar: Optional[dict], agent_id: str = "", color: Optional
             "acc": "spectacles" if "glasses" in accessories else "none", "finish": "flat"}
 
 
-def _validate_ajar(value: dict) -> dict:
+def _validate_ajar(value: dict, kip: bool = False) -> dict:
+    version = value.get("version")
+    if version == 4:
+        return _validate_kip_look(value, kip)
     allowed = {"version", "character", "shape", "color", "acc", "finish"}
     if set(value) - allowed or not {"version", "shape", "color"}.issubset(value):
         raise ValueError("avatar needs version, shape and color, with supported mascot fields only")
@@ -177,11 +191,60 @@ def _validate_ajar(value: dict) -> dict:
             "acc": value.get("acc", "none"), "finish": value.get("finish", "flat")}
 
 
-def validate_avatar(value: dict, agent_id: str = "", agent_color: Optional[str] = None) -> dict:
-    """A clean v3 (Ajar) spec. A v3 spec is checked against the closed
-    vocabulary; a valid v2 dot-face spec is still accepted and converted."""
-    if isinstance(value, dict) and value.get("version") == 3:
-        return _validate_ajar(value)
+def _validate_kip_look(value: dict, kip: bool) -> dict:
+    """A v4 look, checked against the closed vocabulary. One that a v3 record can say is stored as v3
+    (so the iPhone app and older readers keep working); one that cannot (new eyes, glasses with an
+    extra, a new texture, Kip's colours) is stored as v4. Unknown or extra fields, including anything
+    that would hide the bite or the point, are refused."""
+    allowed = {"version", "character", "shape", "color", "eyes", "glasses", "extra", "texture"}
+    if set(value) - allowed or not {"version", "shape", "color"}.issubset(value):
+        raise ValueError("avatar needs version, shape and color, with supported mascot fields only")
+    if value.get("character", "ajar") != "ajar":
+        raise ValueError("unknown avatar character")
+    if value["shape"] not in AJAR_SHAPES:
+        raise ValueError("unknown avatar shape")
+    parts = {"eyes": ("pill", AJAR_EYES), "glasses": ("none", AJAR_GLASSES), "extra": ("none", AJAR_EXTRAS),
+             "texture": ("flat", AJAR_TEXTURES)}
+    clean = {}
+    for key, (default, offered) in parts.items():
+        clean[key] = value.get(key, default)
+        if not isinstance(clean[key], str) or clean[key] not in offered:
+            raise ValueError(f"unknown avatar {key}")
+    color = value["color"]
+    if color == "ink" and kip:
+        clean_color = "ink"
+    elif isinstance(color, str) and color.upper() in (KIP_COLORS if kip else AJAR_COLORS):
+        clean_color = color.upper()
+    else:
+        raise ValueError("avatar color must be one of the offered colors")
+    glasses, extra = clean["glasses"], clean["extra"]
+    one_accessory = (glasses == "none" and extra in AJAR_ACCESSORIES) or (glasses == "round" and extra == "none")
+    if (clean["eyes"] == "pill" and clean_color in AJAR_COLORS and one_accessory
+            and clean["texture"] in AJAR_FINISHES):
+        return {"version": 3, "character": "ajar", "shape": value["shape"], "color": clean_color,
+                "acc": "spectacles" if glasses == "round" else extra, "finish": clean["texture"]}
+    return {"version": 4, "character": "ajar", "shape": value["shape"], "color": clean_color, **clean}
+
+
+def avatar_as_v4(avatar: Optional[dict]) -> Optional[dict]:
+    """Any stored Ajar look as a v4 look (a v3 record reads as v4: spectacles become the round glasses,
+    the other accessories extras, the finish the texture)."""
+    if not is_ajar(avatar):
+        return None
+    if avatar.get("version") == 4:
+        return dict(avatar)
+    acc = avatar.get("acc", "none")
+    return {"version": 4, "character": "ajar", "shape": avatar["shape"], "color": avatar["color"], "eyes": "pill",
+            "glasses": "round" if acc == "spectacles" else "none", "extra": acc if acc in AJAR_EXTRAS else "none",
+            "texture": avatar.get("finish", "flat")}
+
+
+def validate_avatar(value: dict, agent_id: str = "", agent_color: Optional[str] = None, kip: bool = False) -> dict:
+    """A clean Ajar spec: v3, or v4 when the look needs it. A v3 or v4 spec is checked against the
+    closed vocabulary; a valid v2 dot-face spec is still accepted and converted. `kip` is for the front
+    desk's own look only: it may use Kairos's ink body and the three muted Kip colours."""
+    if isinstance(value, dict) and value.get("version") in (3, 4):
+        return _validate_ajar(value, kip)
     required = {"form", "color", "finish", "face", "accessory"}
     extra = {"version", "eyes", "mouth", "accent", "accessories", "style"}
     if not isinstance(value, dict) or not required.issubset(value) or set(value) - required - extra:
@@ -209,7 +272,7 @@ def validate_avatar(value: dict, agent_id: str = "", agent_color: Optional[str] 
 
 
 def is_ajar(avatar) -> bool:
-    return isinstance(avatar, dict) and avatar.get("version") == 3 and avatar.get("character") == "ajar"
+    return isinstance(avatar, dict) and avatar.get("version") in (3, 4) and avatar.get("character") == "ajar"
 
 
 # The palette before the Kairos rebrand (2026-10-06); an agent saved with one
@@ -469,10 +532,12 @@ class AgentService:
                 elif key == "peers":
                     value = self._check_peers(value, agent_id)
                 elif key == "avatar":
-                    value = validate_avatar(value, agent_id, agent.get("color"))
+                    # Kip (the front desk) may use Kairos's ink body and the muted Kip colours; a bot may not.
+                    value = validate_avatar(value, agent_id, agent.get("color"), kip=agent.get("builtin") == "front_desk")
                 changes[key] = value
-            # A new look carries its body colour to the bot's colour (mascot, 2026-10-22).
-            if "avatar" in changes and "color" not in changes:
+            # A new look carries its body colour to the bot's colour (mascot, 2026-10-22). Kip's ink body and
+            # muted colours are not chip colours (COLORS), so Kip's colour field stays as it was.
+            if "avatar" in changes and "color" not in changes and changes["avatar"]["color"].lower() in COLORS:
                 changes["color"] = changes["avatar"]["color"].lower()
             # 2026-10-14: validate the complete selection before mutating the
             # identity. A connection switch without an explicit new version

@@ -126,6 +126,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, family, roo
     const lefts = Object.fromEntries(sidebar.map(s => [s.split(':')[0], Number(s.split(':')[2])]));
     const fold = await box('#sidebar [data-for="f1"]');
     assert.ok(lefts.f2 >= lefts.f1 && lefts.f2 > fold.l + 14 && lefts.f3 === lefts.f2, 'a child sits a step in, past the fold of its parent: ' + sidebar);
+    assert.equal(lefts.f2, lefts.f1, 'the sidebar child starts under its parent title (past the fold): ' + sidebar);
     await click('#sidebar [data-for="f1"]');
     await waitFor("['f2','f3'].every(id => { const r = document.querySelector('#sidebar .rd-chats-today [data-session-id=\"' + id + '\"]'); return !r || !r.getClientRects().length; })");
     assert.equal(await js("document.querySelector('#sidebar [data-for=\"f1\"]').getAttribute('aria-expanded')"), 'false', 'the fold says it is folded');
@@ -140,6 +141,20 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, family, roo
     assert.deepEqual(popout, ['f1', 'f2', 'f4', 'f3'], 'the history popout nests them too');
     assert.ok(await js("document.querySelector('#rd-history .rd-history-open[data-session-id=\"f4\"]').closest('.rd-history-row').classList.contains('is-nested-chat')"), 'a nested row is marked');
     await shot('desktop-history-nested');
+    // S1: the Conversations list's rows (#sessions-list, behind the history button) nest the same way.
+    const drawer = await js(`(() => Object.fromEntries([...document.querySelectorAll('#sessions-list .session-item')].filter(r => ['f1','f2','f3','f4'].includes(r.dataset.sessionId)).map(r => [r.dataset.sessionId, { margin: parseFloat(getComputedStyle(r).marginLeft), next: r.classList.contains('has-next-sibling'), overflow: getComputedStyle(r).overflow, elbow: getComputedStyle(r, '::before').content }])))()`);
+    assert.equal(drawer.f2.margin, 18, 'a Conversations child is 18 px in: ' + JSON.stringify(drawer));
+    assert.equal(drawer.f4.margin, 36);
+    assert.ok(drawer.f2.next && drawer.f2.overflow === 'visible' && drawer.f2.elbow !== 'none', 'its elbow is drawn and not clipped: ' + JSON.stringify(drawer));
+    // S1: a child sits 18 px deeper per level with an elbow, and a smaller, dimmer title.
+    const nest = await js(`(() => Object.fromEntries(['f1','f2','f3','f4'].map(id => { const row = document.querySelector('#rd-history .rd-history-open[data-session-id="' + id + '"]').closest('.rd-history-row'); const cs = getComputedStyle(row); const name = row.querySelector('.rd-history-name');
+      return [id, { margin: parseFloat(cs.marginLeft), next: row.classList.contains('has-next-sibling'), elbow: getComputedStyle(row, '::before').content, size: parseFloat(getComputedStyle(name).fontSize), color: getComputedStyle(name).color }]; })))()`);
+    assert.equal(nest.f1.margin, 0, 'a top chat is not indented');
+    assert.equal(nest.f2.margin, 18, 'a first-level child is 18 px in: ' + JSON.stringify(nest));
+    assert.equal(nest.f4.margin, 36, 'a second-level child is 36 px in');
+    assert.ok(nest.f2.next && !nest.f3.next && !nest.f4.next, 'only a child with a later sibling carries its line on: ' + JSON.stringify(nest));
+    assert.ok(nest.f2.elbow !== 'none' && nest.f4.elbow !== 'none' && nest.f1.elbow === 'none', 'the elbow is drawn on children only');
+    assert.ok(nest.f2.size === 13 && nest.f2.color !== nest.f1.color, 'a child title is 13 px and dimmer: ' + JSON.stringify(nest));
     await click('#rd-history [data-for="f2"]');
     await waitFor("!document.querySelector('#rd-history .rd-history-open[data-session-id=\"f4\"]')?.getClientRects().length");
     await click('#rd-history [data-for="f2"]');
@@ -245,6 +260,14 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, family, roo
     await click('.csr-row[data-session-id="f1"] .csr-open');
     await waitFor("document.querySelector('#chat-messages')?.dataset.sessionId === 'f1'");
     assert.ok(await js("document.getElementById('chat-session-rail')?.hidden !== false && document.querySelector('.chat-session-rail-backdrop')?.hidden !== false"), 'the sheet closes on a jump');
+    // S1 on a phone: the Chats list nests a child 18 px in, with an elbow and a smaller title.
+    await navigate('mobileLaunch', { mobilePage: 1 }); await delay(500);
+    await waitFor("!!document.querySelector('.ms-history-row.is-nested-chat')");
+    const phoneRows = await js(`(() => Object.fromEntries([...document.querySelectorAll('.ms-history-row')].filter(r => ['f1','f2','f3','f4'].includes(r.dataset.sessionId)).map(r => [r.dataset.sessionId, { margin: parseFloat(getComputedStyle(r).marginLeft), next: r.classList.contains('has-next-sibling'), elbow: getComputedStyle(r, '::before').content, overflow: getComputedStyle(r).overflow }])))()`);
+    assert.equal(phoneRows.f1.margin, 0);
+    assert.equal(phoneRows.f2.margin, 18, 'a phone child is 18 px in: ' + JSON.stringify(phoneRows));
+    assert.ok(phoneRows.f2.next && !phoneRows.f3.next, 'the phone list carries the elbow on past a child with a later sibling');
+    await shot('phone-chats-nested');
   } finally {
     family.stop();
     win.setContentSize(1440, 900); await delay(300);

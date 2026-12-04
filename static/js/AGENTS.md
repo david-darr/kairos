@@ -8,7 +8,7 @@ per tab (`views/chat.js`, `views/settings.js`, `views/tool-store.js` and so on).
 
 - `chat*`: the chat surface; `chatStream.js` mirrors live turns from the
   server, `chatActivity.js` draws the activity chip. Nested chats: `chatFamilyTree.js` (nesting and folding in
-  every chat list), `chatSessionRail.js` (the Session Rail), `chatFamilyDelete.js`; styles in `../css/chat-family.css`. The chat's workspace pane: `chatWorkspacePane.js`, `chatWorkspaceTree.js`, `../css/chat-workspace.css`.
+  every chat list), `chatSessionRail.js` (the Session Rail), `chatFamilyDelete.js`; styles in `../css/chat-family.css`. `chatUsageRing.js`: the model usage ring under the prompt (`chat.css`). The chat's workspace pane: `chatWorkspacePane.js`, `chatWorkspaceTree.js`, `../css/chat-workspace.css`.
 - `mobile*` and `phone*`: the phone layout. `redesign*`: the desktop redesign.
 - `iphonePairing.js`: "Pair the iPhone app" in Settings > Remote Access (the native app, not the phone layout).
   `settingsSignIns.js`: the Claude and ChatGPT sign-ins on Settings > Models and connections.
@@ -18,6 +18,8 @@ per tab (`views/chat.js`, `views/settings.js`, `views/tool-store.js` and so on).
 - `studioContent*.js`: the Content section of the Studio tab (Content Studio team: channels, pipeline, approvals, scoreboard, report).
 - `forge*`, `agent*`, `vault*`, `design*`, `call*`, `notch*`, `swarm*`: one
   feature each.
+- Kip's look (`mascot.js` draws it, `kipParts.js` is its pure data: look spec v4 `{shape, color, eyes, glasses, extra, texture}`; v3 reads as v4;
+  the bite and the gold point are never parts). `scripts/build_kip_assets.cjs` writes the parts to `static/img/mascot/kip/parts.json` for the iPhone app.
 - Home is the New chat screen (2026-11-17): `views/home.js` renders the chat view's start screen (and the phone's launch page).
   The cards under the composer are `homeCards.js` (drawing, Customize, the leave animation) over `homeCardsModel.js` (pure: the
   packer, data shaping, a tab's card contract; tested by `scripts/test_home_cards.cjs`) and `static/css/redesign-newchat.css`.

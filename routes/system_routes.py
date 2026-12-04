@@ -3,6 +3,7 @@ wipe (David's ask 2026-08-31, matching Odysseus's diagnostics/backup/
 admin_wipe routes). All admin-gated: this surface can read health details
 across every domain and destroy data globally.
 """
+import asyncio
 import os
 import shutil
 import time
@@ -211,8 +212,8 @@ async def approve_custom_tab(slug: str, body: ApproveCustomTabRequest, request: 
 
 
 @custom_views_router.get("/custom-views/{slug}.js")
-async def custom_tab_view(slug: str, user: str = Depends(require_user)):
-    result = custom_tabs.approved_view_bytes(slug)
+async def custom_tab_view(slug: str, request: Request, user: str = Depends(require_user)):
+    result = await asyncio.to_thread(custom_tabs.mounted_legacy_view_bytes, request.app, slug)
     if result is None:
         raise HTTPException(status_code=404, detail="custom tab view is not approved")
     return Response(content=result, media_type="application/javascript",

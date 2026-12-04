@@ -1449,7 +1449,7 @@
       working: list([{ id: 's1', title: 'Tune the garden composer', project_name: 'Kairos garden' }]) };
     if (route === '/api/workspace/vet') return { ok: true, path: url.searchParams.get('path') };
     if (route === '/api/workspace/browse') return { path: 'C:\\Users\\Alex\\Documents', parent: 'C:\\Users\\Alex', selectable: true, dirs: forgeProjects.map(p => ({ name: p.name, path: p.path })), truncated: false };
-    if (route === "/api/settings") return { onboarding_complete: true, vault_dir: "C:\\Users\\Alex\\Documents\\Vault",
+    if (route === "/api/settings") return { onboarding_complete: true, chat_reply_style: state.chatReplyStyle || "direct", vault_dir: "C:\\Users\\Alex\\Documents\\Vault",
       computer_use: state.computerUse || { enabled: true, allow_non_admins: false, allow_reactions: false, desktop: false } };
     const computers = state.empty ? [] : [
       { owner: 'chat:' + (state.computerChat || 's1'), url: 'https://example.com/', title: 'Example Domain', last_action: now - 20,

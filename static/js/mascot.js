@@ -24,6 +24,9 @@
 // so mascotUrl resolves the tokens through a probe and caches per theme.
 import { BAYER4 } from './dither.js';
 import { kipFrame, kipSvg, kipStripSvg, KIP_LOOPS, KIP_STILL, hexOf, rgbOf, shapeDistance, NEW_SHAPES } from './kip.js';
+import { KIP_VERSION, KIP_COLOR_KEYS, KIP_COLORS, KIP_COLOR_NAMES, EYES, EYE_NAMES, GLASSES, GLASSES_NAMES, EXTRAS, EXTRA_NAMES, TEXTURES, TEXTURE_NAMES,
+  eyesMarkup, glassesMarkup, extraMarkup, textureDefs, hasPatternTexture, cleanParts, partsFromV3, legacyAccessory } from './kipParts.js';
+export { EYES, EYE_NAMES, GLASSES, GLASSES_NAMES, EXTRAS, EXTRA_NAMES, TEXTURES, TEXTURE_NAMES, KIP_COLORS, KIP_COLOR_KEYS, KIP_COLOR_NAMES } from './kipParts.js';
 
 export const MASCOT_STATES = ['idle', 'thinking', 'listening', 'speaking', 'success', 'needs', 'error', 'sleeping'];
 // Two poses that are not bot statuses, for the desktop notch (Kairos Notch
@@ -38,6 +41,8 @@ export const STATE_WORDS = { idle: 'idle', thinking: 'thinking', listening: 'lis
 export const LEGACY_SEED_SHAPES = ['round', 'squircle', 'tall'];
 export const AJAR_SHAPES = [...LEGACY_SEED_SHAPES, ...NEW_SHAPES];
 export const AJAR_SHAPE_NAMES = { round: 'Round', squircle: 'Squircle', tall: 'Tall', dome: 'Dome', wide: 'Wide', hex: 'Hex', scallop: 'Scallop', ghost: 'Ghost' };
+// The v3 vocabulary: kept to read old looks and for Appearance > Kip (flat, halftone, pixel). A v4 look
+// has glasses, extra and texture instead (kipParts.js).
 export const AJAR_ACCESSORIES = ['none', 'laurel', 'spectacles', 'quill', 'rays', 'scarf'];
 export const AJAR_FINISHES = ['flat', 'halftone', 'pixel'];
 // The six agent pastels (services/agent_service.py COLORS). Each key names its
@@ -47,7 +52,7 @@ export const AJAR_COLORS = AJAR_COLOR_KEYS.map(key => '#' + key.toUpperCase());
 export const AJAR_COLOR_NAMES = { d9b260: 'Gold', b9d2e3: 'Powder', e8c39e: 'Sand', d99a92: 'Rose', b5c7a5: 'Sage', cdbfd9: 'Lilac' };
 export const AJAR_ACCESSORY_NAMES = { none: 'None', laurel: 'Laurel', spectacles: 'Spectacles', quill: 'Quill', rays: 'Rays', scarf: 'Scarf' };
 // Kairos itself: ink, round, no accessory. 'ink' is never a stored bot colour.
-export const KAIROS_SPEC = Object.freeze({ version: 3, character: 'ajar', shape: 'round', color: 'ink', acc: 'none', finish: 'flat' });
+export const KAIROS_SPEC = Object.freeze({ version: KIP_VERSION, character: 'ajar', shape: 'round', color: 'ink', eyes: 'pill', glasses: 'none', extra: 'none', texture: 'flat' });
 
 // -- specs ---------------------------------------------------------------------
 
@@ -83,26 +88,27 @@ export function nearestAjarColor(value) {
 // The old v1 forms 'scallop' and 'hexagon' are deliberately NOT mapped to the new Scallop and Hex
 // (David, 2026-11-16): they keep their seed-based shape, so those bots look as before.
 const LEGACY_SHAPES = { round: 'round', squircle: 'squircle', pill: 'tall', bean: 'tall' };
-export function isAjarSpec(spec) { return !!spec && typeof spec === 'object' && spec.version === 3 && spec.character === 'ajar'; }
+export function isAjarSpec(spec) { return !!spec && typeof spec === 'object' && (spec.version === 3 || spec.version === 4) && spec.character === 'ajar'; }
 
-// Any spec in, a clean v3 spec out. A v2 dot-face spec (or none) is migrated
-// the way the backend migrates stored bots: its colour to the nearest pastel,
-// pill and bean to tall, glasses to spectacles, the rest from the bot's id.
+// Any spec in, a clean v4 spec out. A v3 look reads as v4 (spectacles become the round glasses, the
+// other accessories extras, the finish the texture); a v2 dot-face spec (or none) is migrated the way
+// the backend migrates stored bots: its colour to the nearest pastel, pill and bean to tall, glasses
+// to the round glasses, the rest from the bot's id.
 export function toAjarSpec(raw, { id, color } = {}) {
   const seed = hashId(id);
   if (isAjarSpec(raw)) {
-    return { version: 3, character: 'ajar',
+    const upper = String(raw.color).toUpperCase();
+    return { version: KIP_VERSION, character: 'ajar',
       shape: AJAR_SHAPES.includes(raw.shape) ? raw.shape : LEGACY_SEED_SHAPES[seed % 3],
-      color: raw.color === 'ink' ? 'ink' : AJAR_COLORS.includes(String(raw.color).toUpperCase()) ? String(raw.color).toUpperCase() : nearestAjarColor(raw.color) || nearestAjarColor(color) || AJAR_COLORS[seed % 6],
-      acc: AJAR_ACCESSORIES.includes(raw.acc) ? raw.acc : 'none',
-      finish: AJAR_FINISHES.includes(raw.finish) ? raw.finish : 'flat' };
+      color: raw.color === 'ink' ? 'ink' : KIP_COLORS.includes(upper) ? upper : nearestAjarColor(raw.color) || nearestAjarColor(color) || AJAR_COLORS[seed % 6],
+      ...cleanParts(raw) };
   }
   const legacy = raw && typeof raw === 'object' ? raw : {};
   const accessories = [legacy.accessory, ...(Array.isArray(legacy.accessories) ? legacy.accessories : [])];
-  return { version: 3, character: 'ajar',
+  return { version: KIP_VERSION, character: 'ajar',
     shape: LEGACY_SHAPES[legacy.form] || LEGACY_SEED_SHAPES[seed % 3],
     color: nearestAjarColor(legacy.color) || nearestAjarColor(color) || AJAR_COLORS[seed % 6],
-    acc: accessories.includes('glasses') ? 'spectacles' : 'none', finish: 'flat' };
+    eyes: 'pill', ...partsFromV3(accessories.includes('glasses') ? 'spectacles' : 'none', 'flat') };
 }
 export function defaultMascot(id, color) { return toAjarSpec(null, { id, color }); }
 // Like toAjarSpec, but keeps Kairos's own ink body (never a bot's).
@@ -117,9 +123,14 @@ export function normalizeMascot(raw, context) {
 // Bots by id, for <kairos-mascot bot="id">. agentAvatar.js keeps it current.
 const bots = new Map();
 export function rememberBot(agent) { if (agent?.id) bots.set(agent.id, agent); }
-// The front desk is Kairos's own Kip, never a bot pastel (David, 2026-11-02: "Its character should also be the normal Kip icon").
+// The front desk is Kip itself. It draws its own saved look (Kip companion update K1, 2026-12-03; the server gives
+// every Kip the ink round look until the person changes it, which is Kairos's own Kip as before), and falls back
+// to that look when a record carries none. A bot draws its own look, or one seeded from its id.
 export const isFrontDesk = agent => agent?.builtin === 'front_desk';
-export function botMascot(agent) { return isFrontDesk(agent) ? { ...KAIROS_SPEC } : toAjarSpec(agent?.avatar, { id: agent?.id, color: agent?.color }); }
+export function botMascot(agent) {
+  if (isFrontDesk(agent) && !agent.avatar) return { ...KAIROS_SPEC };
+  return toAjarSpec(agent?.avatar, { id: agent?.id, color: agent?.color });
+}
 
 // -- tokens ----------------------------------------------------------------------
 
@@ -129,7 +140,7 @@ const bodyVar = spec => spec.color === 'ink' ? 'var(--m-ink-body)' : `var(--m-bo
 const eyeVar = spec => spec.color === 'ink' ? 'var(--m-ink-eye)' : 'var(--m-pastel-eye)';
 const TOKEN_NAMES = ['--m-point', '--m-stage', '--m-shadow', '--m-halo', '--m-danger', '--m-ripple', '--m-dim', '--m-gold-hi',
   '--m-gold-text', '--m-acc', '--m-rose', '--m-line', '--m-ink-body', '--m-ink-eye', '--m-pastel-eye', '--m-ink-fixed', '--m-faint',
-  ...AJAR_COLOR_KEYS.map(key => `--m-body-${key}`)];
+  ...KIP_COLOR_KEYS.map(key => `--m-body-${key}`)];
 let themeVersion = 0, tokenCache = null;
 if (hasDom) {
   const bump = () => { themeVersion++; tokenCache = null; };
@@ -171,6 +182,13 @@ export const POSE_CSS = `
 .ajar[data-finish=pixel] :is(.aj-eye,.aj-mouth){rx:0}
 .ajar[data-finish=pixel] :is(.aj-happy,.aj-shut,.aj-brow){stroke-linecap:butt}
 .ajar .aj-eye{fill:var(--m-eye);transform-box:fill-box;transform-origin:center}
+.ajar .aj-glint{fill:var(--m-body)}
+.ajar .aj-lid{stroke:var(--m-eye);stroke-width:2.6;stroke-linejoin:round}
+.ajar .aj-eye-line{fill:none;stroke:var(--m-eye);stroke-width:4;stroke-linecap:round}
+.ajar[data-finish=pixel] .aj-eye-line{stroke-linecap:butt}
+.ajar[data-state=success] .aj-glint,.ajar[data-state=sleeping] .aj-glint{opacity:0}
+.ajar .aj-tx-line{stroke:var(--m-eye);stroke-width:1.4;opacity:.3}
+.ajar .aj-tx-dot{fill:var(--m-eye);opacity:.32}
 .ajar .aj-happy,.ajar .aj-shut{fill:none;stroke:var(--m-eye);stroke-width:5;stroke-linecap:round;opacity:0}
 .ajar .aj-brow{fill:none;stroke:var(--m-eye);stroke-width:3.5;stroke-linecap:round;transform-box:fill-box;transform-origin:center}
 .ajar .aj-brows{opacity:0}
@@ -185,7 +203,12 @@ export const POSE_CSS = `
 .ajar .aj-ripple path{fill:none;stroke:var(--m-ripple);stroke-width:3;stroke-linecap:round;opacity:0;transform-box:fill-box;transform-origin:center}
 .ajar .aj-z text{fill:var(--m-dim);font-family:Cormorant Garamond,Garamond,serif;font-style:italic;opacity:0}
 .ajar .acc-laurel ellipse{fill:var(--m-gold-hi);stroke:var(--m-gold-text);stroke-width:1}
-.ajar .acc-spectacles{fill:none;stroke:var(--m-gold-text);stroke-width:2.6}
+.ajar :is(.acc-spectacles,.acc-glasses){fill:none;stroke:var(--m-gold-text);stroke-width:2.6;stroke-linejoin:round;stroke-linecap:round}
+.ajar .acc-glasses .tint{fill:var(--m-point);fill-opacity:.38;stroke:none}
+.ajar .acc-wings path{fill:var(--m-gold-hi);stroke:var(--m-gold-text);stroke-width:1}
+.ajar .acc-forelock path{fill:var(--m-body);stroke:var(--m-gold-text);stroke-width:2;stroke-linejoin:round}
+.ajar .acc-sprig{fill:var(--m-gold-text);stroke:var(--m-gold-text);stroke-width:2.4;stroke-linecap:round}
+.ajar .acc-sprig .stem{fill:none}
 .ajar .acc-quill .vane{fill:var(--m-gold-hi);stroke:var(--m-gold-text);stroke-width:1.2}
 .ajar .acc-quill .spine{fill:none;stroke:var(--m-dim);stroke-width:2;stroke-linecap:round}
 .ajar .acc-rays line{stroke:var(--m-point);stroke-width:3.4;stroke-linecap:round}
@@ -259,24 +282,6 @@ const SHAPES = {
   ghost: `<path d="${circlePath(70, 74, 42)}M28 74H112V110Q98 128 84 110Q70 128 56 110Q42 128 28 110Z"/>`,
 };
 export const SHAPE_PATHS = SHAPES;
-function accessoryMarkup(acc) {
-  if (acc === 'laurel') {
-    const leaves = [];
-    for (let k = 0; k < 7; k++) { const deg = 200 + k * 12, a = deg * Math.PI / 180, x = 70 + 48 * Math.cos(a), y = 76 + 48 * Math.sin(a);
-      leaves.push(`<ellipse cx="${fixed(x)}" cy="${fixed(y)}" rx="6" ry="3" transform="rotate(${deg + 90} ${fixed(x)} ${fixed(y)})"/>`); }
-    return { front: `<g class="acc acc-laurel">${leaves.join('')}</g>` };
-  }
-  if (acc === 'rays') {
-    const rays = [];
-    for (let k = 0; k < 5; k++) { const a = (198 + k * 19) * Math.PI / 180;
-      rays.push(`<line x1="${fixed(70 + 52 * Math.cos(a))}" y1="${fixed(76 + 52 * Math.sin(a))}" x2="${fixed(70 + 62 * Math.cos(a))}" y2="${fixed(76 + 62 * Math.sin(a))}"/>`); }
-    return { back: `<g class="acc acc-rays">${rays.join('')}</g>` };
-  }
-  if (acc === 'quill') return { back: '<g class="acc acc-quill"><path class="vane" d="M30 108 C14 92 10 66 18 44 C28 62 34 86 30 108Z"/><path class="spine" d="M31 112 C24 90 20 66 18 46"/></g>' };
-  if (acc === 'scarf') return { neck: '<g class="acc acc-scarf"><path d="M34 98 Q70 110 106 98 L104 107 Q70 119 36 107Z"/><path d="M44 104 L40 124 L50 124 L53 107Z"/></g>' };
-  if (acc === 'spectacles') return { face: '<g class="acc acc-spectacles"><circle cx="55" cy="75" r="11"/><circle cx="79" cy="75" r="11"/><path d="M66 73 q1 -3 2 0"/></g>' };
-  return {};
-}
 const SPARK = Array.from({ length: 6 }, (_, k) => { const a = (k * 60 + 15) * Math.PI / 180;
   return `<line x1="${fixed(100 + 15 * Math.cos(a))}" y1="${fixed(36 + 15 * Math.sin(a))}" x2="${fixed(100 + 22 * Math.cos(a))}" y2="${fixed(36 + 22 * Math.sin(a))}"/>`; }).join('');
 
@@ -290,25 +295,26 @@ export const IPHONE_FRAME = '16 26 108 108';
 export function ajarMarkup(rawSpec, { state = 'idle', clipId = 'ajc' + (++uid), style = '', standalone = false, tone = '', grid = PIXEL_GRID, frame = '' } = {}) {
   const spec = normalizeMascot(rawSpec?.color === 'ink' ? { ...KAIROS_SPEC, ...rawSpec } : rawSpec);
   const pose = MASCOT_POSES.includes(state) ? state : 'idle';
-  const acc = accessoryMarkup(spec.acc);
-  const halftone = spec.finish === 'halftone' && tone, pixel = spec.finish === 'pixel';
+  const extra = extraMarkup(spec.extra), glasses = glassesMarkup(spec.glasses), eyes = eyesMarkup(spec.eyes);
+  const halftone = spec.texture === 'halftone' && tone, pixel = spec.texture === 'pixel';
+  const pattern = hasPatternTexture(spec.texture), patternId = `${clipId}-tx`;
+  const shape = SHAPES[spec.shape] || SHAPES.round;
   const head = standalone ? ` xmlns="http://www.w3.org/2000/svg" width="140" height="140"` : '';
-  return `<svg class="ajar"${head} viewBox="${frame === 'iphone' ? IPHONE_FRAME : '0 0 140 140'}" data-state="${pose}" data-shape="${spec.shape}" data-acc="${spec.acc}" data-finish="${halftone ? 'halftone' : pixel ? 'pixel' : 'flat'}" style="${style}" aria-hidden="true" focusable="false">`
+  return `<svg class="ajar"${head} viewBox="${frame === 'iphone' ? IPHONE_FRAME : '0 0 140 140'}" data-state="${pose}" data-shape="${spec.shape}" data-acc="${legacyAccessory(spec)}" data-eyes="${spec.eyes}" data-glasses="${spec.glasses}" data-extra="${spec.extra}" data-finish="${halftone ? 'halftone' : pixel ? 'pixel' : pattern ? spec.texture : 'flat'}" style="${style}" aria-hidden="true" focusable="false">`
     + (standalone ? `<style>${POSE_CSS}</style>` : '')
-    + `<defs><clipPath id="${clipId}"><path class="aj-bite" clip-rule="evenodd" d="M-10 -10H150V150H-10Z M80 36a20 20 0 1 0 40 0a20 20 0 1 0 -40 0Z"/></clipPath></defs>`
+    + `<defs><clipPath id="${clipId}"><path class="aj-bite" clip-rule="evenodd" d="M-10 -10H150V150H-10Z M80 36a20 20 0 1 0 40 0a20 20 0 1 0 -40 0Z"/></clipPath>${pattern ? textureDefs(spec.texture, patternId) : ''}</defs>`
     + '<ellipse class="aj-shadow" cx="70" cy="129" rx="36" ry="5"/>'
     + '<circle class="aj-voice" cx="70" cy="76" r="52"/>'
-    + (acc.back || '')
+    + (extra.back || '')
     + '<g class="aj-hop"><g class="aj-tilt"><g class="aj-breathe">'
     + (pixel ? `<g class="aj-body">${pixelBody(spec.shape, grid)}</g>`
-      : `<g class="aj-body" clip-path="url(#${clipId})">${SHAPES[spec.shape] || SHAPES.round}${halftone ? `<image class="aj-tone" href="${tone}" x="0" y="0" width="140" height="140" preserveAspectRatio="none"/>` : ''}</g>`)
-    + (acc.neck || '')
+      : `<g class="aj-body" clip-path="url(#${clipId})">${shape}${pattern ? shape.replace('/>', ` fill="url(#${patternId})"/>`) : ''}${halftone ? `<image class="aj-tone" href="${tone}" x="0" y="0" width="140" height="140" preserveAspectRatio="none"/>` : ''}</g>`)
+    + (extra.neck || '')
     + '<g class="aj-face"><g class="aj-brows"><path class="aj-brow l" d="M48 54 L61 52"/><path class="aj-brow r" d="M73 52 L86 54"/></g>'
-    + '<g class="aj-eyes"><g class="aj-gaze"><rect class="aj-eye" x="49" y="62" width="12" height="26" rx="6"/><rect class="aj-eye" x="73" y="62" width="12" height="26" rx="6"/>'
-    + '<path class="aj-happy" d="M48 79 q7 -13 14 0 M72 79 q7 -13 14 0"/><path class="aj-shut" d="M48 78 h14 M72 78 h14"/></g></g>'
+    + `<g class="aj-eyes"><g class="aj-gaze">${eyes.eyes}${eyes.happy}${eyes.shut}</g></g>`
     + '<rect class="aj-mouth" x="61" y="96" width="12" height="4" rx="2"/>'
-    + (acc.face || '') + '</g>'
-    + (acc.front || '')
+    + glasses + '</g>'
+    + (extra.front || '')
     + '</g></g></g>'
     + '<g class="aj-orbit"><g class="aj-pt"><circle class="aj-halo" cx="100" cy="36" r="10"/><circle class="aj-point" cx="100" cy="36" r="9"/></g></g>'
     + `<g class="aj-spark">${SPARK}</g>`
@@ -324,10 +330,12 @@ const urls = new Map();
 function remember(map, key, value) { if (map.size >= 512) map.delete(map.keys().next().value); map.set(key, value); return value; }
 export function mascotUrl(rawSpec, pose = 'idle', frame = '') {
   const spec = normalizeMascot(rawSpec?.color === 'ink' ? { ...KAIROS_SPEC, ...rawSpec } : rawSpec);
-  const finish = (spec.color === 'ink' ? kipFinish() : spec.finish) === 'pixel' ? 'pixel' : 'flat';
-  const key = `${themeVersion}|${pose}|${spec.shape}|${spec.color}|${spec.acc}|${finish}|${frame}`;
+  // A static picture draws pixel and the pattern textures; halftone needs a canvas, so it stays flat.
+  const wanted = spec.color === 'ink' ? kipFinish() : spec.texture;
+  const texture = ['pixel', 'engraved', 'grain'].includes(wanted) ? wanted : 'flat';
+  const key = `${themeVersion}|${pose}|${spec.shape}|${spec.color}|${spec.eyes}|${spec.glasses}|${spec.extra}|${texture}|${frame}`;
   if (urls.has(key)) return urls.get(key);
-  const svg = ajarMarkup({ ...spec, finish }, { state: pose, clipId: 'ajc', style: resolvedStyle(spec), standalone: true, frame });
+  const svg = ajarMarkup({ ...spec, texture }, { state: pose, clipId: 'ajc', style: resolvedStyle(spec), standalone: true, frame });
   return remember(urls, key, `data:image/svg+xml,${encodeURIComponent(svg)}`);
 }
 const pngs = new Map();
@@ -360,13 +368,13 @@ export function kipPalette(rawSpec) {
 const kips = new Map();
 export function kipUrl(rawSpec, state = 'idle', frame) {
   const spec = normalizeMascot(rawSpec);
-  const f = frame ?? KIP_STILL[state] ?? 0, key = `${themeVersion}|${state}|${f}|${spec.shape}|${spec.color}|${spec.acc}`;
+  const f = frame ?? KIP_STILL[state] ?? 0, key = `${themeVersion}|${state}|${f}|${spec.shape}|${spec.color}|${legacyAccessory(spec)}`;
   if (kips.has(key)) return kips.get(key);
   return remember(kips, key, `data:image/svg+xml,${encodeURIComponent(kipSvg(kipFrame(state, f, spec, kipPalette(spec))))}`);
 }
 // Every frame of a state's loop in one strip, for CSS steps() playback.
 export function kipStripUrl(rawSpec, state = 'walk') {
-  const spec = normalizeMascot(rawSpec), key = `${themeVersion}|strip|${state}|${spec.shape}|${spec.color}|${spec.acc}`;
+  const spec = normalizeMascot(rawSpec), key = `${themeVersion}|strip|${state}|${spec.shape}|${spec.color}|${legacyAccessory(spec)}`;
   if (kips.has(key)) return { url: kips.get(key), frames: KIP_LOOPS[state] };
   const pal = kipPalette(spec), frames = Array.from({ length: KIP_LOOPS[state] }, (_, f) => kipFrame(state, f, spec, pal));
   return { url: remember(kips, key, `data:image/svg+xml,${encodeURIComponent(kipStripSvg(frames))}`), frames: frames.length };
@@ -537,8 +545,8 @@ export class KairosMascot extends ElementBase {
       : agent ? botMascot(agent) : this.getAttribute('bot') ? toAjarSpec(null, { id: this.getAttribute('bot') }) : { ...KAIROS_SPEC };
     // An explicit finish wins; Kairos's own Kip follows the person's Kip style; a bot keeps its own look.
     const asked = this.getAttribute('finish');
-    if (AJAR_FINISHES.includes(asked)) spec = { ...spec, finish: asked };
-    else if (spec.color === 'ink') spec = { ...spec, finish: kipFinish() };
+    if (AJAR_FINISHES.includes(asked)) spec = { ...spec, texture: asked };
+    else if (spec.color === 'ink') spec = { ...spec, texture: kipFinish() };
     return spec;
   }
   connectedCallback() {
@@ -546,7 +554,7 @@ export class KairosMascot extends ElementBase {
     this._render();
     watch(this);
     followPointer(this, this.hasAttribute('follow-pointer'));
-    if (!this._onAppearance) { this._onAppearance = () => { if (this.spec.finish === 'halftone') this._drawn = ''; this._render(); }; }
+    if (!this._onAppearance) { this._onAppearance = () => { if (this.spec.texture === 'halftone') this._drawn = ''; this._render(); }; }
     document.addEventListener('kairos:appearance', this._onAppearance);
   }
   disconnectedCallback() {
@@ -567,13 +575,13 @@ export class KairosMascot extends ElementBase {
     const size = this._size(), px = size || this.clientWidth || 96;
     if (size) { this.style.width = size + 'px'; this.style.height = size + 'px'; }
     // Halftone dots need room; a small Kip draws flat instead.
-    if (spec.finish === 'halftone' && px < HALFTONE_MIN) spec = { ...spec, finish: 'flat' };
-    const tone = spec.finish === 'halftone' && hasDom && this.isConnected ? halftoneBody(spec, px) : '';
+    if (spec.texture === 'halftone' && px < HALFTONE_MIN) spec = { ...spec, texture: 'flat' };
+    const tone = spec.texture === 'halftone' && hasDom && this.isConnected ? halftoneBody(spec, px) : '';
     const frame = this.getAttribute('frame') === 'iphone' ? 'iphone' : '';
     const grid = pixelGrid(px), signature = JSON.stringify([spec, tone && tone.length, size, grid, frame]);
     if (signature === this._drawn) { this._sync(); return; }
-    const swap = this._finish && this._finish !== spec.finish && !reducedMotion();
-    this._drawn = signature; this._finish = spec.finish;
+    const swap = this._finish && this._finish !== spec.texture && !reducedMotion();
+    this._drawn = signature; this._finish = spec.texture;
     this.innerHTML = ajarMarkup(spec, { state: this.state, clipId: this._clip, style: liveStyle(spec), tone, grid, frame });
     if (swap) { this.classList.add('kip-swap'); clearTimeout(this._swapTimer); this._swapTimer = setTimeout(() => this.classList.remove('kip-swap'), 320); }
     this._sync();

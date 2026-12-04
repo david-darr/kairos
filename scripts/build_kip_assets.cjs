@@ -99,6 +99,9 @@ async function build() {
     files.set(`kip-${name}.txt`, Buffer.from(K.kipHalfBlocks(K.kipFrame(state, K.KIP_STILL[state], SPEC, pals.night), { color: false, hole: pals.night.eye }).join('\n') + '\n'));
     files.set(`kip-mini-${name}.txt`, Buffer.from(K.kipHalfBlocks(K.kipMiniFrame(state, K.KIP_STILL[state], SPEC, pals.night), { n: 12, color: false, hole: pals.night.eye }).join('\n') + '\n'));
   }
+  // Look v4 parts (static/js/kipParts.js) for the iPhone app: names, layer order and each part's SVG fragment.
+  const Parts = await import(pathToFileURL(path.join(root, 'static', 'js', 'kipParts.js')).href);
+  files.set('parts.json', Buffer.from(JSON.stringify(Parts.partsCatalogue(), null, 1) + '\n'));
   files.set('README.md', Buffer.from(README));
   return files;
 }
@@ -126,6 +129,9 @@ Sizes: \`full\` (24 x 24 pixels, 24 x 12 cells) and \`mini\` (12 x 12 pixels,
   \`▀\` (upper half: foreground = top pixel, background = bottom pixel).
 - \`kip-<state>.txt\`, \`kip-mini-<state>.txt\`: the still frame as plain
   half-blocks with no colour, for terminals without truecolour.
+- \`parts.json\`: Kip's look v4 parts (eyes, glasses, extras, textures, colours) as SVG
+  fragments in the 140 box, with the layer order; the bite and the gold point are
+  not parts and are always drawn. From \`static/js/kipParts.js\`.
 - \`text_face\` (three lines, \`unicode\` and \`ascii\`) and \`spinner\` in
   kip.json: the plain-terminal tiers.
 

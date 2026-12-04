@@ -26,6 +26,8 @@ share the prefix and nothing else.
 | `GET /api/phone/devices` | any sign-in | The account's own paired phones; `current` marks the phone asking. |
 | `DELETE /api/phone/devices/{id}` | any sign-in, own phones only | `204`. The token dies at once, its streams and websockets close, its push registration goes. Another account's phone: `404`. |
 | `GET /api/phone/home` | any sign-in | `{usage, next_event, needs_you, running}` for the caller's account. |
+| `GET /api/phone/tabs` | any sign-in | Returns `[{slug, name, icon_svg, kind, has_view, style, routes}]` for this account's enabled tabs whose mounted version is still approved. `kind` is `user` or `prebuilt` and `style` is `shared` or `own`. Each route is `{path, method}` for one HTTP method and path template. |
+| `GET /api/phone/tabs/{slug}/page?look=night\|light` | any sign-in | Returns the app stylesheets and phone layout, then loads `/static/phone/phoneTabHost.js` to import the tab's view and call `render`. The page has no inline script or token. Unknown and inaccessible tabs return `404 This tab is not available in this account.`. For an accessible tab, off returns `409 This tab is off.`, pending approval returns `409 This tab needs your approval on the desktop.`, an approved version awaiting a restart returns `409` with the restart message, and a mounted tab without a view returns `404 This tab has no screen of its own.`. |
 | `POST /api/phone/push/register` | a paired phone, for itself | `204`. Stores the phone's Apple tokens and its notice level (`detail`, optional: `generic` or `hideTitles`; missing or unknown counts as `generic`). One registration per phone; sending again replaces it. |
 | `DELETE /api/phone/push/register` | a paired phone, for itself | `204`. Removes it (and asks the relay to forget the phone). |
 | `POST /api/phone/push/activity` | a paired phone, for itself | `204`. A Live Activity's push token for one of the caller's own chat runs. Someone else's run: `404`. |
@@ -34,6 +36,32 @@ share the prefix and nothing else.
 | `POST /api/auth/login` | (changed) | Wrong tries are now limited; see "Sign-in try limit". |
 
 Every other route takes the phone's token unchanged: `Authorization: Bearer kph_...` in place of the session cookie.
+
+### Custom tabs on the phone
+
+The list and page use the canonical mounted slug and verify the mounted fingerprint against current source and approval.
+Approving a replacement leaves it unavailable on the phone until Kairos mounts that exact version. `has_view` is true
+only when the approved source includes the tab's view file. Unknown tabs and tabs outside the caller's account use the same
+page response before off or approval status is disclosed.
+
+`/static/**` is public. `/tab-files/<slug>/view.js` and `view.css` require a sign-in and an approved, enabled tab.
+The legacy `/custom-views/<slug>.js` also requires an active mounted legacy tab and applies the same account gate as its
+routes. Legacy tabs belong to the first admin's account unless the mounted module declares `TAB_PER_ACCOUNT = True`.
+The phone page's Content Security Policy blocks frames, form submissions, base URLs and embedded objects.
+
+For each tab-owned request (D2), the iPhone scheme handler must match the normalized path and HTTP method against the
+selected tab's `routes` and set `X-Kairos-Phone-Tab` to that tab's slug itself when forwarding the phone token. It must
+discard page-supplied authorization and scope headers. A route descriptor applies only to its stated method. Treat path
+parameters as single segments unless the router declares a path converter that spans segments. Kairos omits method and
+template pairs that can overlap core or sibling routes and checks the actual first full router match on every scoped call.
+Requests for another owner, ambiguous matches and paths requiring slash normalization return `404` before any endpoint runs.
+
+Disable automatic redirect following. Before forwarding credentials again, check the redirect against the same origin,
+tab, normalized path and the method that will actually be sent, then attach the same scope header on the new request.
+Kairos checks redirect destinations and strips disallowed redirects by returning `404`. Scoped redirects accept
+root-relative or same-origin absolute destinations. `303` switches to GET except for HEAD, `307` and `308` preserve the
+method, and `301` and `302` are allowed for GET and HEAD only. Apply the scheme handler's separate allowlist to
+`/static/**`, the selected tab's assets and the chat-session routes. Keep redirect checks on those requests too.
 
 ## How a token signs in
 

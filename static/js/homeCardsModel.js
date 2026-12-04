@@ -114,9 +114,10 @@ export function resetShort(ms, now = Date.now(), locale) {
   return d.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
 }
 
-// One row per model group. A model without a 5-hour or weekly figure shows what it has.
-export function usageRows(models = [], now = Date.now(), locale) {
-  return modelGroups(models).slice(0, 5).map(group => {
+// One row per model group (Home's card shows five; the chat's usage popover passes Infinity for all). A model without
+// a 5-hour or weekly figure shows what it has.
+export function usageRows(models = [], now = Date.now(), locale, limit = 5) {
+  return modelGroups(models).slice(0, limit).map(group => {
     const windows = group.snap?.windows || [];
     const hour = windows.find(w => w.id === 'session') || null;
     const week = windows.find(w => w.id === 'weekly') || null;

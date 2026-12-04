@@ -618,12 +618,15 @@ def value(): return {{"answer": answer}}
             with patch.object(accounts, "effective_account", return_value="aaaaaaaaaaaa"):
                 self.assertEqual(self.client.get("/legacy/jobs").json(), {"answer": 99})
                 self.assertIn("jobs", [m["id"] for m in tabs.list_manifests()])
+                self.assertEqual(self.client.get("/custom-views/jobs.js").status_code, 200)
             with patch.object(accounts, "effective_account", return_value="bbbbbbbbbbbb"):
                 self.assertEqual(self.client.get("/legacy/jobs").status_code, 404)
                 ids = [m["id"] for m in tabs.list_manifests()]
                 self.assertNotIn("jobs", ids, "a shared legacy tab is hidden from other accounts")
                 self.assertIn("minecraft", ids, "a legacy tab that keeps accounts apart is listed")
                 self.assertEqual(self.client.get("/legacy/minecraft").json(), {"answer": 99})
+                self.assertEqual(self.client.get("/custom-views/jobs.js").status_code, 404)
+                self.assertEqual(self.client.get("/custom-views/minecraft.js").status_code, 200)
             with patch.object(accounts, "effective_account", side_effect=accounts.NoAccount("nobody")):
                 self.assertEqual(self.client.get("/legacy/jobs").status_code, 401)
 

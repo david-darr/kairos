@@ -21,6 +21,8 @@ const root = path.resolve(__dirname, '..');
 // a CRLF checkout (core.autocrlf) must hash the same text or the policy blocks it.
 const source = fs.readFileSync(path.join(root, 'core', 'design_render.py'), 'utf8').replace(/\r\n/g, '\n');
 const VIEWER = source.match(/VIEWER_SCRIPT = r"""([\s\S]*?)"""/)[1];
+// A render URL can be visible to Electron before its document has a root.
+const BOARD_MODE_PROBE = 'document.documentElement?.dataset.kdMode';
 const HASH = 'sha256-' + crypto.createHash('sha256').update(VIEWER, 'utf8').digest('base64');
 const RESET = source.match(/\nRESET = """([\s\S]*?)"""/)[1];
 const reset = (w, h, min) => RESET.replace(/%\((w|h|min)\)s/g, (_, k) => ({ w, h, min })[k]).replace(/%%/g, '%');
@@ -455,7 +457,7 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
       await js(`${C}.fit(false); ${C}.setMode('${mode}'); 1`);
       await waitFor(`!!document.querySelector('.design-board[data-slug="${slug}"] iframe')`);
       // The frame is the board: the viewer's click lands where the page shows it.
-      for (let i = 0; i < 40; i++) { if (await frameJs(slug, "document.documentElement.dataset.kdMode", MID).catch(() => null) === mode) break; await delay(50); }
+      for (let i = 0; i < 40; i++) { if (await frameJs(slug, BOARD_MODE_PROBE, MID).catch(() => null) === mode) break; await delay(50); }
       const posts = state.posts.length;
       const spot = await frameJs(slug, "(() => { const r = document.querySelector('h1').getBoundingClientRect(); return { x: (r.left + 4) / innerWidth, y: (r.top + r.height / 2) / innerHeight }; })()", MID);
       await frameJs(slug, `(() => { const t = document.querySelector('h1'); const r = t.getBoundingClientRect(); const o = { bubbles: true, cancelable: true, clientX: r.left + 4, clientY: r.top + r.height / 2, view: window };
@@ -616,7 +618,7 @@ async function run({ js, waitFor, delay, navigate, win, capture, liveBroadcast, 
   for (const mode of ['select', 'comment', 'text']) {
     await js(`${C}.setMode('${mode}'); ${C}.zoomToBoard('home')`);
     await waitFor("!!document.querySelector('.makes-pane .design-board[data-slug=\"home\"] iframe')");
-    for (let i = 0; i < 40; i++) { if (await frameJs('home', 'document.documentElement.dataset.kdMode', PID).catch(() => null) === mode) break; await delay(50); }
+    for (let i = 0; i < 40; i++) { if (await frameJs('home', BOARD_MODE_PROBE, PID).catch(() => null) === mode) break; await delay(50); }
     const posts = state.posts.length;
     await frameJs('home', `(() => { const t = document.querySelector('h1'), r = t.getBoundingClientRect(); const o = { bubbles: true, cancelable: true, clientX: r.left + 4, clientY: r.top + r.height / 2, view: window }; t.dispatchEvent(new MouseEvent('click', o)); ${mode === 'text' ? "t.dispatchEvent(new MouseEvent('dblclick', o));" : ''} return 1; })()`, PID);
     if (mode === 'select') await waitFor("!!document.querySelector('.chat-reference-chip')");
@@ -1069,7 +1071,7 @@ async function makes({ js, waitFor, delay, navigate, win, capture, base, errors,
         await js(`(() => { const c = document.querySelector('${active} .design-canvas').designCanvas; c.setMode('select'); c.zoomToBoard('home'); })()`);
         await waitFor(`!!document.querySelector('${active} .design-board[data-slug="home"] iframe')`);
         const frame = () => win.webContents.mainFrame.framesInSubtree.filter(f => f !== win.webContents.mainFrame && f.url.includes(`/designs/${SID}/boards/home/render`)).at(-1);
-        for (let i = 0; i < 60 && !(await frame()?.executeJavaScript("document.documentElement.dataset.kdMode").catch(() => null)); i++) await delay(50);
+        for (let i = 0; i < 60 && !(await frame()?.executeJavaScript(BOARD_MODE_PROBE).catch(() => null)); i++) await delay(50);
         await frame().executeJavaScript(`(() => { const t = document.querySelector('h1'), r = t.getBoundingClientRect(); t.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: r.left + 4, clientY: r.top + r.height / 2, view: window })); return 1; })()`);
         await waitFor("!!document.querySelector('.chat-reference-chip')");
         await js("document.querySelectorAll('.chat-reference-chip button').forEach(b => b.click()); document.querySelector('.makes-pane .design-canvas').designCanvas.setMode('pan')");
@@ -1218,4 +1220,4 @@ async function makesShots({ js, waitFor, delay, navigate, win, capture, phase })
   }
 }
 
-module.exports = { serve, run, makes, makesShots };
+module.exports = { serve, run, makes, makesShots, BOARD_MODE_PROBE };

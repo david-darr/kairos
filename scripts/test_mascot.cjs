@@ -18,6 +18,8 @@ const check = async (name, fn) => { await fn(); passed.push(name); };
 (async () => {
   const M = await import(pathToFileURL(path.join(root, 'static/js/mascot.js')).href);
   const K = await import(pathToFileURL(path.join(root, 'static/js/kip.js')).href);
+  const P = await import(pathToFileURL(path.join(root, 'static/js/kipParts.js')).href);
+  const base4 = () => ({ version: 4, character: 'ajar', shape: 'round', color: '#B5C7A5', eyes: 'pill', glasses: 'none', extra: 'none', texture: 'flat' });
   const bot = { version: 3, character: 'ajar', shape: 'tall', color: '#D99A92', acc: 'scarf', finish: 'flat' };
 
   await check('every state has its own markup, for Kairos and a bot', () => {
@@ -66,7 +68,7 @@ const check = async (name, fn) => { await fn(); passed.push(name); };
   });
   await check('the theme tokens behind every body colour exist', () => {
     const theme = fs.readFileSync(path.join(root, 'static/css/kairos-theme.css'), 'utf8');
-    for (const key of M.AJAR_COLOR_KEYS) assert.match(theme, new RegExp(`--m-body-${key}:\\s*#${key}`, 'i'));
+    for (const key of M.KIP_COLOR_KEYS) assert.match(theme, new RegExp(`--m-body-${key}:\\s*#${key}`, 'i'));
     const css = fs.readFileSync(path.join(root, 'static/css/mascot.css'), 'utf8');
     for (const name of ['--m-point', '--m-stage', '--m-shadow', '--m-halo', '--m-danger', '--m-ripple', '--m-dim', '--m-faint', '--m-gold-hi', '--m-gold-text', '--m-rose', '--m-line', '--m-ink-body', '--m-ink-eye', '--m-pastel-eye', '--m-ink-fixed'])
       assert.ok(css.includes(name + ':'), name);
@@ -118,23 +120,23 @@ const check = async (name, fn) => { await fn(); passed.push(name); };
     for (const shape of M.AJAR_SHAPES) assert.equal(M.toAjarSpec({ ...bot, shape }).shape, shape, shape + ' is kept');
   });
   await check('v3 specs normalise and hostile values never reach the markup', () => {
-    assert.deepEqual(M.toAjarSpec(bot), bot);
+    assert.deepEqual(M.toAjarSpec(bot), { version: 4, character: 'ajar', shape: 'tall', color: '#D99A92', eyes: 'pill', glasses: 'none', extra: 'scarf', texture: 'flat' }, 'a v3 look reads as v4');
     const hostile = M.toAjarSpec({ ...bot, shape: '"><script>', color: '#D99A92"/><x', acc: 'onload=1' }, { id: 'x' });
-    assert.ok(M.AJAR_SHAPES.includes(hostile.shape) && M.AJAR_COLORS.includes(hostile.color) && hostile.acc === 'none');
+    assert.ok(M.AJAR_SHAPES.includes(hostile.shape) && M.AJAR_COLORS.includes(hostile.color) && hostile.extra === 'none' && hostile.glasses === 'none');
     assert.ok(!M.ajarMarkup(hostile).includes('<script'));
   });
   await check('v2 dot faces still read, as their nearest Ajar', () => {
     const v2 = { form: 'pill', color: '#FA70AB', finish: 'plush', face: 'smile', accessory: 'glasses' };
-    assert.deepEqual(M.toAjarSpec(v2, { id: 'a1' }), { version: 3, character: 'ajar', shape: 'tall', color: '#D99A92', acc: 'spectacles', finish: 'flat' });
+    assert.deepEqual(M.toAjarSpec(v2, { id: 'a1' }), { version: 4, character: 'ajar', shape: 'tall', color: '#D99A92', eyes: 'pill', glasses: 'round', extra: 'none', texture: 'flat' });
     assert.deepEqual(M.toAjarSpec(null, { id: 'a1', color: '#b9d2e3' }).color, '#B9D2E3');
   });
   await check('v2 and v3 specs both validate in the backend, the same way', () => {
     const python = path.join(root, '.venv', 'Scripts', 'python.exe');
     const script = `import json, sys
-from services.agent_service import validate_avatar, nearest_ajar_color, ajar_from_legacy
+from services.agent_service import validate_avatar, nearest_ajar_color, ajar_from_legacy, avatar_as_v4
 v2 = {'form': 'pill', 'color': '#FA70AB', 'finish': 'plush', 'face': 'smile', 'accessory': 'glasses'}
 v3 = ${JSON.stringify(bot)}
-out = {'v2': validate_avatar(v2, 'a1'), 'v3': validate_avatar(v3), 'none': ajar_from_legacy(None, 'a1', '#d9b260'),
+out = {'v2': avatar_as_v4(validate_avatar(v2, 'a1')), 'v3': validate_avatar(v3), 'none': avatar_as_v4(ajar_from_legacy(None, 'a1', '#d9b260')),
        'near': [nearest_ajar_color(c) for c in ['#FA70AB', '#DD6ADC', '#A25BFF', '#4778FF', '#00B1FF', '#04BB9F', '#B6D80B', '#FFCC38', '#FF8066', '#777777']]}
 bad = 0
 for value in [{**v3, 'color': 'ink'}, {**v3, 'acc': 'bow'}, {**v3, 'x': 1}, {**v2, 'form': 'octopus'}]:
@@ -147,7 +149,7 @@ print(json.dumps(out))`;
     assert.equal(result.status, 0, result.stderr);
     const out = JSON.parse(result.stdout.trim().split('\n').pop());
     assert.deepEqual(out.v2, M.toAjarSpec({ form: 'pill', color: '#FA70AB', finish: 'plush', face: 'smile', accessory: 'glasses' }, { id: 'a1' }));
-    assert.deepEqual(out.v3, bot);
+    assert.deepEqual(out.v3, bot, 'a v3 look is stored as v3');
     assert.deepEqual(out.none, M.toAjarSpec(null, { id: 'a1', color: '#d9b260' }), 'the default from an id agrees');
     assert.deepEqual(out.near, ['#FA70AB', '#DD6ADC', '#A25BFF', '#4778FF', '#00B1FF', '#04BB9F', '#B6D80B', '#FFCC38', '#FF8066', '#777777'].map(M.nearestAjarColor));
     assert.equal(out.refused, 4);
@@ -194,7 +196,7 @@ print(json.dumps(out))`;
     assert.ok(M.ajarMarkup(M.KAIROS_SPEC, { finish: 'pixel' }).includes('data-finish="flat"'), 'a flat spec is unchanged');
     assert.equal(M.pixelGrid(16), 14); assert.equal(M.pixelGrid(40), 14); assert.equal(M.pixelGrid(96), 20); assert.equal(M.pixelGrid(0), 20);
     assert.equal(M.pixelBody('round', 20), M.pixelBody('round', 20), 'a body is built once per shape and grid');
-    const kairos = M.ajarMarkup({ ...M.KAIROS_SPEC, finish: 'pixel' }, { state: 'needs' });
+    const kairos = M.ajarMarkup({ ...M.KAIROS_SPEC, texture: 'pixel' }, { state: 'needs' });
     assert.ok(kairos.includes('data-finish="pixel"') && kairos.includes('data-state="needs"'), 'Kairos itself draws in the pixel style');
   });
   await check('the pixel pose sheet keeps the eyes and point readable and stays crisp', () => {
@@ -205,6 +207,130 @@ print(json.dumps(out))`;
     assert.ok(/kairos-mascot\[still\] \* \{ animation: none !important/.test(css), 'a still pixel Kip does not move');
     assert.ok(/@media \(prefers-reduced-motion: reduce\) \{\s*kairos-mascot, kairos-mascot \* \{ animation: none !important/.test(css), 'reduced motion stops it');
     assert.ok(/kip-swap/.test(css.slice(0, css.indexOf('@media (prefers-reduced-motion: reduce)'))), 'the style crossfade is inside the motion gate');
+  });
+  // -- look v4: the parts (Kip companion update K0) ----------------------------------------------
+  await check('every v3 look draws exactly as before (golden hashes from before the parts)', () => {
+    const golden = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'mascot-v3-golden.json'), 'utf8'));
+    const crypto = require('node:crypto');
+    const hash = svg => crypto.createHash('sha1').update(svg.replace(/ data-acc="[^"]*"/, '').replace(/ data-eyes="[^"]*" data-glasses="[^"]*" data-extra="[^"]*"/, '')).digest('hex').slice(0, 16);
+    let count = 0;
+    for (const [key, expected] of Object.entries(golden)) {
+      const [shape, acc, finish, state, color] = key.split('|');
+      const svg = M.ajarMarkup({ version: 3, character: 'ajar', shape, color, acc, finish }, { state, clipId: 'c', style: '', tone: 'data:image/png;base64,AA==' });
+      assert.equal(hash(svg), expected, key);
+      count++;
+    }
+    assert.equal(count, 1440, 'every shape x accessory x finish x pose x (pastel, ink)');
+  });
+  await check('look v4 vocabulary, defaults and the colour tokens', () => {
+    assert.deepEqual(P.EYES, ['pill', 'round', 'wide', 'bright', 'level', 'sleepy', 'smiling', 'small']);
+    assert.deepEqual(P.GLASSES, ['none', 'round', 'half', 'frames', 'visor']);
+    assert.deepEqual(P.EXTRAS, ['none', 'laurel', 'quill', 'rays', 'scarf', 'wings', 'forelock', 'sprig']);
+    assert.deepEqual(P.TEXTURES, ['flat', 'halftone', 'pixel', 'engraved', 'grain']);
+    assert.deepEqual(P.KIP_COLOR_KEYS.slice(0, 6), M.AJAR_COLOR_KEYS, 'the six pastels stay first, so no seed moves');
+    assert.deepEqual(P.KIP_COLOR_KEYS.slice(6), ['a9c9c2', 'c9a08a', 'a7a3c9'], 'Mist, Clay and Dusk');
+    assert.deepEqual(M.KAIROS_SPEC, { version: 4, character: 'ajar', shape: 'round', color: 'ink', eyes: 'pill', glasses: 'none', extra: 'none', texture: 'flat' });
+    assert.deepEqual(P.LAYER_ORDER, ['back', 'body', 'texture', 'neck', 'eyes', 'glasses', 'front', 'point']);
+    assert.deepEqual(P.partsFromV3('spectacles', 'pixel'), { glasses: 'round', extra: 'none', texture: 'pixel' });
+    assert.deepEqual(P.partsFromV3('quill', 'flat'), { glasses: 'none', extra: 'quill', texture: 'flat' });
+    assert.equal(P.legacyAccessory({ glasses: 'round', extra: 'none' }), 'spectacles');
+  });
+  await check('every v4 combination draws in every pose, with the bite and the point, no filter and no colour', () => {
+    const base = { version: 4, character: 'ajar', shape: 'round', color: '#B5C7A5', eyes: 'pill', glasses: 'none', extra: 'none', texture: 'flat' };
+    const one = (spec, state, extra = {}) => {
+      const svg = M.ajarMarkup(spec, { state, clipId: 'k', style: M.liveStyle(spec), tone: 'data:image/png;base64,AA==', ...extra });
+      assert.ok(svg.includes('class="aj-bite"') && svg.includes('class="aj-point"'), 'the bite and the point are always drawn');
+      assert.ok(!svg.includes('<filter') && !COLOR.test(svg) && !/NaN|undefined/.test(svg), JSON.stringify(spec) + ' ' + state);
+      const ids = [...svg.matchAll(/ id="([^"]+)"/g)].map(m => m[1]);
+      assert.equal(new Set(ids).size, ids.length, 'ids are unique');
+      for (const id of ids) assert.ok(svg.includes(`url(#${id})`) || (id === 'k' && spec.texture === 'pixel'), id + ' is used');
+      return svg;
+    };
+    let drawn = 0;
+    for (const eyes of P.EYES) for (const glasses of P.GLASSES) for (const extra of P.EXTRAS) for (const texture of P.TEXTURES) {
+      const spec = { ...base, eyes, glasses, extra, texture };
+      for (const state of drawn % 7 === 0 ? M.MASCOT_POSES : ['idle', 'sleeping']) { one(spec, state); drawn++; }
+    }
+    assert.ok(drawn > 1600, 'every combination drew: ' + drawn);
+    for (const eyes of P.EYES) for (const state of M.MASCOT_POSES) {
+      const svg = one({ ...base, eyes }, state);
+      assert.ok(svg.includes(`data-eyes="${eyes}"`) && svg.includes('class="aj-happy"') && svg.includes('class="aj-shut"'), `${eyes} has its shut and happy forms`);
+      assert.ok(svg.includes('class="aj-eye') , `${eyes} has an eye`);
+    }
+    for (const color of [...M.KIP_COLORS, 'ink']) one({ ...base, color }, 'idle');
+  });
+  await check('the layers run back extras, body, texture, neck, eyes, glasses, front extras, point', () => {
+    const spec = { ...base4(), texture: 'engraved', extra: 'scarf', glasses: 'half' };
+    const svg = M.ajarMarkup(spec, { clipId: 'k', style: '' });
+    const at = text => { const i = svg.indexOf(text); assert.ok(i >= 0, text); return i; };
+    assert.ok(at('class="aj-body"') < at('fill="url(#k-tx)"') && at('fill="url(#k-tx)"') < at('acc-scarf') && at('acc-scarf') < at('class="aj-eyes"')
+      && at('class="aj-eyes"') < at('acc-glasses') && at('acc-glasses') < at('class="aj-orbit"'), 'body, texture, neck, eyes, glasses, point');
+    const back = M.ajarMarkup({ ...base4(), extra: 'wings' }, { clipId: 'k' }), front = M.ajarMarkup({ ...base4(), extra: 'sprig' }, { clipId: 'k' });
+    assert.ok(back.indexOf('acc-wings') < back.indexOf('class="aj-body"'), 'wings are a back extra');
+    assert.ok(front.indexOf('acc-sprig') > front.indexOf('class="aj-face"') && front.indexOf('acc-sprig') < front.indexOf('class="aj-orbit"'), 'a sprig is a front extra');
+    assert.ok(M.ajarMarkup({ ...base4(), texture: 'engraved' }, { clipId: 'k' }).includes('<pattern id="k-tx"'), 'the engraved pattern');
+    assert.ok(!M.ajarMarkup({ ...base4(), texture: 'flat' }, { clipId: 'k' }).includes('<pattern'), 'flat has no pattern');
+    const pixel = M.ajarMarkup({ ...base4(), texture: 'pixel', extra: 'wings', eyes: 'bright' }, { clipId: 'k' });
+    assert.ok(pixel.includes('data-finish="pixel"') && pixel.includes('acc-wings'), 'pixel draws the body as cells and keeps the new parts as drawn');
+    for (const texture of ['engraved', 'grain']) {
+      assert.ok(M.ajarMarkup({ ...base4(), texture }, { clipId: 'k' }).includes(`data-finish="${texture}"`), texture);
+    }
+  });
+  await check('unknown part names never reach the markup', () => {
+    const hostile = M.toAjarSpec({ version: 4, character: 'ajar', shape: 'round', color: '#B5C7A5', eyes: '"><script>', glasses: 'onload=1', extra: 'bow', texture: 'x' });
+    assert.deepEqual([hostile.eyes, hostile.glasses, hostile.extra, hostile.texture], ['pill', 'none', 'none', 'flat']);
+    assert.ok(!M.ajarMarkup({ ...hostile, eyes: '"><script>' }).includes('<script'));
+    assert.equal(M.toAjarSpec({ version: 4, character: 'ajar', shape: 'round', color: '#A9C9C2' }).color, '#A9C9C2', 'Mist is a colour');
+  });
+  await check('the bite and the point cannot be turned off, and unknown parts are refused by the server', () => {
+    const python = path.join(root, '.venv', 'Scripts', 'python.exe');
+    const script = `import json
+from services.agent_service import validate_avatar, avatar_as_v4
+good = {'version': 4, 'character': 'ajar', 'shape': 'dome', 'color': '#B5C7A5', 'eyes': 'wide', 'glasses': 'visor', 'extra': 'wings', 'texture': 'grain'}
+out = {'good': validate_avatar(good), 'v3like': validate_avatar({**good, 'eyes': 'pill', 'glasses': 'round', 'extra': 'none', 'texture': 'halftone'}),
+       'v3back': avatar_as_v4(validate_avatar({'version': 3, 'character': 'ajar', 'shape': 'tall', 'color': '#D99A92', 'acc': 'spectacles', 'finish': 'halftone'})),
+       'mist_bot': 0, 'mist_kip': validate_avatar({**good, 'color': '#A9C9C2'}, kip=True)['color'], 'ink_kip': validate_avatar({**good, 'color': 'ink'}, kip=True)['color']}
+bad = 0
+for value in [{**good, 'eyes': 'x'}, {**good, 'glasses': 'monocle'}, {**good, 'extra': 'bow'}, {**good, 'texture': 'plaid'}, {**good, 'bite': False},
+              {**good, 'point': None}, {**good, 'bite': 'off'}, {**good, 'color': 'ink'}, {**good, 'color': '#A9C9C2'}, {**good, 'color': '#123456'},
+              {'version': 4, 'character': 'ajar', 'shape': 'round'}, {**good, 'character': 'robot'}, {**good, 'eyes': ['pill']}]:
+    try: validate_avatar(value)
+    except ValueError: bad += 1
+out['refused'] = bad
+print(json.dumps(out))`;
+    const result = spawnSync(fs.existsSync(python) ? python : 'python', ['-c', script], { cwd: root, encoding: 'utf8',
+      env: { ...process.env, PYTHONPATH: root, JARVIS_DATA_DIR: fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'mascot4-')) } });
+    assert.equal(result.status, 0, result.stderr);
+    const out = JSON.parse(result.stdout.trim().split('\n').pop());
+    assert.equal(out.refused, 13, 'every bad look is refused (bite and point are not fields; ink and the muted colours are Kip-only)');
+    assert.deepEqual(out.good, { version: 4, character: 'ajar', shape: 'dome', color: '#B5C7A5', eyes: 'wide', glasses: 'visor', extra: 'wings', texture: 'grain' });
+    assert.deepEqual(out.v3like, { version: 3, character: 'ajar', shape: 'dome', color: '#B5C7A5', acc: 'spectacles', finish: 'halftone' }, 'a look a v3 record can say stays v3');
+    assert.deepEqual(out.v3back, M.toAjarSpec({ version: 3, character: 'ajar', shape: 'tall', color: '#D99A92', acc: 'spectacles', finish: 'halftone' }), 'the server and the client read v3 as the same v4');
+    assert.deepEqual([out.mist_kip, out.ink_kip], ['#A9C9C2', 'ink']);
+  });
+  await check('compactLook says a look the way the server stores it: v3 when a v3 record can, else v4', () => {
+    const base = base4();
+    const cases = [{}, { extra: 'scarf' }, { glasses: 'round' }, { glasses: 'round', extra: 'quill' }, { glasses: 'half' }, { eyes: 'wide' }, { extra: 'wings' },
+      { texture: 'pixel' }, { texture: 'halftone' }, { texture: 'grain' }, { color: '#A9C9C2' }, { color: 'ink' }, { color: '#D9B260', extra: 'laurel', texture: 'halftone' }]
+      .map(change => ({ ...base, ...change }));
+    const python = path.join(root, '.venv', 'Scripts', 'python.exe');
+    const script = `import json, sys
+from services.agent_service import validate_avatar
+out = []
+for look in json.loads(sys.argv[1]):
+    try: out.append(validate_avatar(look, kip=True))
+    except ValueError: out.append(None)
+print(json.dumps(out))`;
+    const result = spawnSync(fs.existsSync(python) ? python : 'python', ['-c', script, JSON.stringify(cases)], { cwd: root, encoding: 'utf8',
+      env: { ...process.env, PYTHONPATH: root, JARVIS_DATA_DIR: fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'mascot-compact-')) } });
+    assert.equal(result.status, 0, result.stderr);
+    const stored = JSON.parse(result.stdout.trim().split('\n').pop());
+    cases.forEach((look, i) => assert.deepEqual(P.compactLook(look), stored[i], JSON.stringify(look)));
+    assert.equal(P.compactLook(base).version, 3, 'the plain look is a v3 look');
+    assert.equal(P.compactLook({ ...base, eyes: 'round' }).version, 4);
+    // The picker's accessory group keeps the old attribute for the old checks and readers.
+    const svg = M.ajarMarkup({ ...base, glasses: 'round' }, { clipId: 'k' });
+    assert.ok(svg.includes('data-acc="spectacles"') && M.ajarMarkup({ ...base, extra: 'quill' }, { clipId: 'k' }).includes('data-acc="quill"'));
   });
   // -- the Kip style setting ---------------------------------------------------------------
   const S = await import(pathToFileURL(path.join(root, 'static/js/kipStyle.js')).href);

@@ -33,7 +33,7 @@ STATIC, DEMO, OUT = REPO / "static", REPO / "demo", REPO / "docs" / "demo"
 LEFT_OUT = ("usage-overlay.html", "browse-window.html", "js/browseWindow.js", "css/usage-overlay.css", "img/mascot/", "fonts/looks/")
 # The hero and the lazy PDF viewer/worker keep their own module files.
 # The site also draws the mascot (Kairos Mascot build spec, 2026-10-22).
-KEPT_JS = ("js/dither.js", "js/mascot.js", "js/kip.js", "js/vendor/pdf.mjs", "js/vendor/pdf.worker.mjs")
+KEPT_JS = ("js/dither.js", "js/mascot.js", "js/kip.js", "js/kipParts.js", "js/vendor/pdf.mjs", "js/vendor/pdf.worker.mjs")
 DEMO_STYLE = """<style>
   .demo-badge { position: fixed; z-index: 10200; right: 14px; bottom: 14px; padding: 6px 12px; border-radius: 999px;
     background: #2A1F18; color: #F3EADB; font: 500 11px/1.4 Jost, "Segoe UI", sans-serif; pointer-events: none; opacity: .92; }

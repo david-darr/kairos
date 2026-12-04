@@ -19,6 +19,7 @@ from core.session_manager import session_manager
 from core import session_manager_store as store
 from routes import agent_routes, front_desk_routes
 from services import front_desk, front_desk_cards as cards, bot_record
+from services import agent_service as svc
 from services.agent_service import agent_service
 from services.task_service import task_service
 REAL_CONNECTIONS = front_desk.connections
@@ -272,6 +273,135 @@ class FrontDeskCase(unittest.TestCase):
         self.assertEqual(value["sections"][0]["more"], 1)
         self.assertEqual(sum(len(r["actions"]) for r in value["sections"][0]["rows"]), 1)
         self.assertNotIn("join_url", cards.clean_data("prep", {"title": "Meet", "when_label": "Now", "lines": [], "join_url": "javascript:bad"}))
+
+    # -- Kip's identity (Kip companion update K1) -------------------------------------------------------
+
+    def test_a_new_kip_is_unnamed_and_has_the_ink_look(self):
+        bot = front_desk.ensure()
+        state = front_desk.read_state()
+        self.assertFalse(state["named"])
+        self.assertEqual(state["onboarding"], {"step": "start", "done_at": None})
+        self.assertEqual(bot["avatar"], svc.validate_avatar(front_desk.DEFAULT_LOOK, kip=True))
+        self.assertEqual((bot["avatar"]["color"], bot["avatar"]["shape"]), ("ink", "round"))
+        companion = front_desk.companion("david")
+        self.assertEqual((companion["name"], companion["named"], companion["display_name"], companion["subtitle"]),
+                         ("Kip", False, "Your Kip", ""))
+        self.assertEqual(companion["look"], front_desk.DEFAULT_LOOK)
+        self.assertEqual((companion["status"], companion["unread"], companion["needs_count"], companion["picture"]), ("idle", 0, 0, None))
+        self.assertEqual(companion["bot_id"], bot["id"])
+        self.assertEqual(companion["main_thread_id"], front_desk.main_thread_id())
+
+    def test_an_existing_kip_keeps_its_name_and_gets_the_ink_look_once(self):
+        bot = front_desk.ensure()
+        # An earlier install: stamped long ago, no identity fields, a stored pastel look it never showed.
+        old = {k: v for k, v in front_desk.read_state().items() if k not in ("named", "onboarding", "look_v1")}
+        self.state_file.write_text(json.dumps(old), encoding="utf-8")
+        agent_service.mutate_bot(bot["id"], lambda a: a.update(avatar={"version": 3, "character": "ajar", "shape": "tall",
+                                                                       "color": "#D9B260", "acc": "scarf", "finish": "flat"}))
+        self.assertTrue(front_desk.read_state()["named"], "an existing Kip counts as named: it keeps 'Kip'")
+        front_desk.ensure()
+        self.assertEqual(agent_service.get(bot["id"])["avatar"]["color"], "ink")
+        self.assertEqual(agent_service.get(bot["id"])["name"], "Kip")
+        self.assertEqual(front_desk.companion("david")["display_name"], "Kip")
+        # Once: a look the person chose afterwards is not put back.
+        web.post("/api/front-desk/companion", json={"look": {"version": 4, "shape": "dome", "color": "#A9C9C2"}}).raise_for_status()
+        front_desk.ensure()
+        self.assertEqual(agent_service.get(bot["id"])["avatar"]["shape"], "dome")
+
+    def test_the_companion_routes_save_name_and_look(self):
+        bot = front_desk.ensure()
+        got = web.get("/api/front-desk/companion")
+        self.assertEqual(got.status_code, 200)
+        self.assertEqual(got.json()["display_name"], "Your Kip")
+        look = {"version": 4, "character": "ajar", "shape": "dome", "color": "#A9C9C2", "eyes": "wide", "glasses": "half",
+                "extra": "wings", "texture": "grain"}
+        saved = web.post("/api/front-desk/companion", json={"look": look, "name": "  Pip  "})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        body = saved.json()
+        self.assertEqual((body["name"], body["named"], body["display_name"], body["subtitle"]), ("Pip", True, "Pip", "Your Kip"))
+        self.assertEqual(body["look"], look)
+        self.assertEqual(agent_service.get(bot["id"])["name"], "Pip")
+        self.assertEqual(agent_service.get(bot["id"])["color"], bot["color"], "Kip's colour field is not a chip colour")
+        self.assertTrue(front_desk.read_state()["named"])
+        # Only what the body names changes.
+        web.post("/api/front-desk/companion", json={"name": "Pippa"}).raise_for_status()
+        self.assertEqual(web.get("/api/front-desk/companion").json()["look"], look)
+
+    def test_a_rename_updates_the_first_line_of_the_instructions_unless_edited(self):
+        bot = front_desk.ensure()
+        web.post("/api/front-desk/companion", json={"name": "Pip"}).raise_for_status()
+        soul = agent_service.get(bot["id"])["soul"]
+        self.assertEqual(soul.split("\n")[0], "You are Pip, the person's Kip (assistant) in Kairos.")
+        self.assertEqual(soul.split("\n")[1:], front_desk.FRONT_DESK_SOUL.split("\n")[1:], "only the first line changes")
+        web.post("/api/front-desk/companion", json={"name": "Pippa"}).raise_for_status()
+        self.assertTrue(agent_service.get(bot["id"])["soul"].startswith("You are Pippa, the person's Kip"))
+        # The person edits the instructions: a rename leaves them alone.
+        edited = agent_service.get(bot["id"])["soul"] + "\nAlways answer in French."
+        agent_service.update(bot["id"], soul=edited)
+        web.post("/api/front-desk/companion", json={"name": "Wren"}).raise_for_status()
+        self.assertEqual(agent_service.get(bot["id"])["soul"], edited)
+        self.assertEqual(agent_service.get(bot["id"])["name"], "Wren")
+
+    def test_names_are_cleaned_and_limited_and_bad_looks_refused(self):
+        bot = front_desk.ensure()
+        for bad in ("", "   ", "x" * 41):
+            self.assertEqual(web.post("/api/front-desk/companion", json={"name": bad}).status_code, 400, repr(bad))
+        self.assertEqual(web.post("/api/front-desk/companion", json={"name": "A\u0000B\u0007C\n\td"}).json()["name"], "A B C d")
+        self.assertEqual(web.post("/api/front-desk/companion", json={"name": "y" * 40}).json()["name"], "y" * 40)
+        for look in ({"version": 4, "shape": "round", "color": "#123456"}, {"version": 4, "shape": "round", "color": "ink", "bite": False},
+                     {"version": 4, "shape": "round", "color": "ink", "eyes": "x"}, {"form": "round"}):
+            self.assertEqual(web.post("/api/front-desk/companion", json={"look": look}).status_code, 400, str(look))
+        self.assertEqual(agent_service.get(bot["id"])["avatar"]["color"], "ink", "a refused look changes nothing")
+        self.assertEqual(web.post("/api/front-desk/companion", json={}).status_code, 400, "nothing to save")
+        other = agent_service.create("Taken")
+        self.assertEqual(web.post("/api/front-desk/companion", json={"name": "taken"}).status_code, 409)
+        self.assertEqual(agent_service.get(bot["id"])["name"], "y" * 40)
+
+    def test_someone_else_cannot_read_or_change_kip(self):
+        front_desk.ensure()
+        before = web.get("/api/front-desk/companion").json()
+        app.dependency_overrides[require_user] = lambda: "mallory"
+        self.addCleanup(app.dependency_overrides.__setitem__, require_user, lambda: "david")
+        for call in (lambda: web.get("/api/front-desk/companion"),
+                     lambda: web.post("/api/front-desk/companion", json={"name": "Hijacked"})):
+            self.assertIn(call().status_code, (403, 404))
+        app.dependency_overrides[require_user] = lambda: "david"
+        self.assertEqual(web.get("/api/front-desk/companion").json(), before)
+
+    def test_an_owner_in_the_body_is_refused(self):
+        front_desk.ensure()
+        for body in ({"name": "X", "owner": "someone"}, {"user": "bea"}, {"owner_user": "bea"}):
+            self.assertEqual(web.post("/api/front-desk/companion", json=body).status_code, 422)
+
+    def test_the_status_follows_the_kill_switch_waiting_questions_and_work(self):
+        bot = front_desk.ensure()
+        with patch("core.safety_controls.halted", return_value="held"):
+            self.assertEqual(front_desk.companion("david")["status"], "paused")
+        with patch("services.front_desk_work.needs_input_count", return_value=2):
+            c = front_desk.companion("david")
+            self.assertEqual((c["status"], c["needs_count"]), ("needs", 2))
+        with patch("services.task_service.task_service.list_tasks", return_value=[{"agent_id": bot["id"], "status": "running"}]):
+            self.assertEqual(front_desk.companion("david")["status"], "working")
+        agent_service.update(bot["id"], enabled=False)
+        self.assertEqual(front_desk.companion("david")["status"], "paused")
+
+    def test_unread_counts_the_notes_since_the_read_cursor(self):
+        front_desk.ensure()
+        sid = front_desk.main_thread_id()
+        self.assertEqual(front_desk.companion("david")["unread"], 0)
+        session_manager.update_thread(sid, lambda t: t.update(unread=True, last_read_index=len(session_manager.get_session(sid)["messages"]) - 1))
+        session_manager.append_message(sid, "assistant", "Left you a note")
+        session_manager.append_message(sid, "assistant", "And another")
+        self.assertEqual(front_desk.companion("david")["unread"], 2)
+
+    def test_a_picture_is_allowed_and_shown(self):
+        bot = front_desk.ensure()
+        asset = "a" * 32
+        with patch("services.bot_avatar_service.exists", return_value=True):
+            agent_service.update(bot["id"], avatar_image={"asset_id": asset, "shape": "circle", "zoom": 1, "focus_x": .5, "focus_y": .5})
+        picture = front_desk.companion("david")["picture"]
+        self.assertEqual(picture["asset_id"], asset)
+        self.assertEqual(picture["url"], f"/api/agents/{bot['id']}/avatar-image/{asset}")
 
 
 if __name__ == "__main__":

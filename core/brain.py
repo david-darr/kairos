@@ -157,12 +157,15 @@ class Brain:
                  integration_ids: list[str] | None = None, session_id: str | None = None,
                  model: str | None = None, is_admin: bool = False, project_id: str | None = None,
                  effort: str | None = None, resume_session_id: str | None = None,
-                 agent_id: str | None = None, agent_prompt: str = "", read_only: bool = False):
+                 agent_id: str | None = None, agent_prompt: str = "", read_only: bool = False,
+                 reply_style: bool = False):
         self.vault_dir = vault_dir or resolve_vault_dir()
         # A chat with an agent: its frozen identity and notes, appended to the
         # system prompt (core/session_manager.py set_agent).
         self.agent_prompt = agent_prompt
         self.read_only = read_only
+        # Whether this connection was told to write replies directly (system_prompt.REPLY_STYLE); fixed for its life.
+        self.reply_style = reply_style
         # The agent this brain works for (services/agent_service.py), if any:
         # agent-only tools, and permission requests to that agent's inbox.
         self.agent_id = agent_id
@@ -511,7 +514,7 @@ class Brain:
             # conventions aren't lost) rather than relying purely on tool
             # *descriptions* to imply a model should proactively check
             # memory.
-            system_prompt={"type": "preset", "preset": "claude_code", "append": system_prompt.for_claude(self.is_admin, computer_available=bool(self.session_id or self.agent_id)) + projects.project_addendum(self.project_id) + _agent_addendum(self.agent_prompt) + connector_accounts.prompt_note(self.integration_ids)},
+            system_prompt={"type": "preset", "preset": "claude_code", "append": system_prompt.for_claude(self.is_admin, computer_available=bool(self.session_id or self.agent_id), reply_style=self.reply_style) + projects.project_addendum(self.project_id) + _agent_addendum(self.agent_prompt) + connector_accounts.prompt_note(self.integration_ids)},
             # Lifecycle hooks (services/hook_service.py). Through the SDK's
             # own tool hooks, not can_use_tool: pre-approved tools never
             # reach can_use_tool, and a hook must see every call.

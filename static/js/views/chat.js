@@ -49,6 +49,7 @@ import { attachmentMedia } from '../mediaInline.js';
 import { mediaKind, isInlineMedia, contentURL } from '../mediaItems.js';
 import { openMediaViewer, closeMediaViewer } from '../mediaViewer.js';
 import { motionMs, motionCurve } from '../motionTokens.js';
+import { mountUsageRing, MODEL_EVENT, REPLY_EVENT } from '../chatUsageRing.js';
 
 // Composer rebuilt to match Odysseus's actual chat-input-bar structure
 // (David's ask 2026-08-31, cross-checked against the real repo at
@@ -794,6 +795,7 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
         if (sessionsList) refreshSessions(sessionsList, messages);
         // The turn that just finished is what produced the new reading.
         refreshContextMeter(sessionId);
+        document.dispatchEvent(new Event(REPLY_EVENT));  // and moved the usage ring's quotas
         // A finished reply sends the next queued message; a stopped or
         // failed one pauses the queue until Resume.
         refreshRewindActions(sessionId, messages);
@@ -1286,6 +1288,8 @@ export async function render(container, tabId, options = {}) {
   const contextPill = el("button", { type: 'button', id: "context-pill", class: "context-pill", hidden: true,
     'aria-label': 'Conversation capacity', 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
     onclick: () => toggleUsageMeter(contextPill) });
+  // Model usage under the prompt (U1): the two-ring meter for this chat's model; its popover opens Chat details.
+  const usageRing = mountUsageRing({ onDetails: anchor => toggleUsageMeter(anchor) });
 
   const sendBtn = el("button", { class: "btn", id: "chat-send", title: "Send" });
   sendBtn.insertAdjacentHTML("beforeend", ICON_SEND);
@@ -1391,6 +1395,7 @@ export async function render(container, tabId, options = {}) {
       promptContext.remove(); promptFoot.remove();
       inputLeft.append(workspacePill);
       mobileHeader.insertBefore(contextPill, mobileHeader.querySelector('.chat-phone-tools'));
+      mobileHeader.insertBefore(usageRing.button, contextPill);
       inputHelp.append(composerHint);
       extraTools.append(captureItem, docItem, workspaceItem, browseItem, computerBtn, integrationsItem, compactBtn, computerWatch, inputHelp);
       overflowMenu.replaceChildren(attachItem, cameraItem, skillItem, composerDivider, composerOptions, extraTools);
@@ -1410,7 +1415,7 @@ export async function render(container, tabId, options = {}) {
       // the card, and the hint and the context meter sit under it.
       promptContext.append(workspacePill);
       dock.insertBefore(promptContext, composer);
-      promptFoot.replaceChildren(composerHint, contextPill);
+      promptFoot.replaceChildren(composerHint, usageRing.button, contextPill);
       dock.append(promptFoot);
     }
   };
@@ -1635,7 +1640,7 @@ export async function render(container, tabId, options = {}) {
   const cleanup = () => {
     if (disposed) return;
     disposed = true;
-    disposePaneToolbar();
+    disposePaneToolbar(); usageRing.dispose();
     sessionRail.dispose(); offFold();
     backgroundTasks.dispose(); if (activeBackgroundTasks === backgroundTasks) activeBackgroundTasks = null; document.removeEventListener('kairos:bg-followup', backgroundFollowup);
     disposeVoiceRow(); disposeMic(); disposeMobileChat(); disposeMobileComposer(); mobileModelSheet.dispose();
@@ -2504,6 +2509,7 @@ async function refreshModelPicker(currentEndpointId, modelOverride = null, model
   const menu = document.getElementById("model-picker-menu");
   if (!label || !menu) return;
   const sessionId = activeSessionId;
+  document.dispatchEvent(new CustomEvent(MODEL_EVENT, { detail: { endpointId: currentEndpointId || null } }));  // the usage ring follows the model
   const endpoints = await apiRecent("/api/models/choices").catch(() => []);
   if (generation !== modelPickerGeneration || sessionId !== activeSessionId || !menu.isConnected) return;
   // Focus is restored after a rebuild, so choosing a connection with the
