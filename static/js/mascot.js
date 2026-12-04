@@ -300,7 +300,7 @@ export function ajarMarkup(rawSpec, { state = 'idle', clipId = 'ajc' + (++uid), 
   const pattern = hasPatternTexture(spec.texture), patternId = `${clipId}-tx`;
   const shape = SHAPES[spec.shape] || SHAPES.round;
   const head = standalone ? ` xmlns="http://www.w3.org/2000/svg" width="140" height="140"` : '';
-  return `<svg class="ajar"${head} viewBox="${frame === 'iphone' ? IPHONE_FRAME : '0 0 140 140'}" data-state="${pose}" data-shape="${spec.shape}" data-eyes="${spec.eyes}" data-glasses="${spec.glasses}" data-extra="${spec.extra}" data-finish="${halftone ? 'halftone' : pixel ? 'pixel' : pattern ? spec.texture : 'flat'}" style="${style}" aria-hidden="true" focusable="false">`
+  return `<svg class="ajar"${head} viewBox="${frame === 'iphone' ? IPHONE_FRAME : '0 0 140 140'}" data-state="${pose}" data-shape="${spec.shape}" data-acc="${legacyAccessory(spec)}" data-eyes="${spec.eyes}" data-glasses="${spec.glasses}" data-extra="${spec.extra}" data-finish="${halftone ? 'halftone' : pixel ? 'pixel' : pattern ? spec.texture : 'flat'}" style="${style}" aria-hidden="true" focusable="false">`
     + (standalone ? `<style>${POSE_CSS}</style>` : '')
     + `<defs><clipPath id="${clipId}"><path class="aj-bite" clip-rule="evenodd" d="M-10 -10H150V150H-10Z M80 36a20 20 0 1 0 40 0a20 20 0 1 0 -40 0Z"/></clipPath>${pattern ? textureDefs(spec.texture, patternId) : ''}</defs>`
     + '<ellipse class="aj-shadow" cx="70" cy="129" rx="36" ry="5"/>'

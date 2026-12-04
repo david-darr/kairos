@@ -308,6 +308,30 @@ print(json.dumps(out))`;
     assert.deepEqual(out.v3back, M.toAjarSpec({ version: 3, character: 'ajar', shape: 'tall', color: '#D99A92', acc: 'spectacles', finish: 'halftone' }), 'the server and the client read v3 as the same v4');
     assert.deepEqual([out.mist_kip, out.ink_kip], ['#A9C9C2', 'ink']);
   });
+  await check('compactLook says a look the way the server stores it: v3 when a v3 record can, else v4', () => {
+    const base = base4();
+    const cases = [{}, { extra: 'scarf' }, { glasses: 'round' }, { glasses: 'round', extra: 'quill' }, { glasses: 'half' }, { eyes: 'wide' }, { extra: 'wings' },
+      { texture: 'pixel' }, { texture: 'halftone' }, { texture: 'grain' }, { color: '#A9C9C2' }, { color: 'ink' }, { color: '#D9B260', extra: 'laurel', texture: 'halftone' }]
+      .map(change => ({ ...base, ...change }));
+    const python = path.join(root, '.venv', 'Scripts', 'python.exe');
+    const script = `import json, sys
+from services.agent_service import validate_avatar
+out = []
+for look in json.loads(sys.argv[1]):
+    try: out.append(validate_avatar(look, kip=True))
+    except ValueError: out.append(None)
+print(json.dumps(out))`;
+    const result = spawnSync(fs.existsSync(python) ? python : 'python', ['-c', script, JSON.stringify(cases)], { cwd: root, encoding: 'utf8',
+      env: { ...process.env, PYTHONPATH: root, JARVIS_DATA_DIR: fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'mascot-compact-')) } });
+    assert.equal(result.status, 0, result.stderr);
+    const stored = JSON.parse(result.stdout.trim().split('\n').pop());
+    cases.forEach((look, i) => assert.deepEqual(P.compactLook(look), stored[i], JSON.stringify(look)));
+    assert.equal(P.compactLook(base).version, 3, 'the plain look is a v3 look');
+    assert.equal(P.compactLook({ ...base, eyes: 'round' }).version, 4);
+    // The picker's accessory group keeps the old attribute for the old checks and readers.
+    const svg = M.ajarMarkup({ ...base, glasses: 'round' }, { clipId: 'k' });
+    assert.ok(svg.includes('data-acc="spectacles"') && M.ajarMarkup({ ...base, extra: 'quill' }, { clipId: 'k' }).includes('data-acc="quill"'));
+  });
   // -- the Kip style setting ---------------------------------------------------------------
   const S = await import(pathToFileURL(path.join(root, 'static/js/kipStyle.js')).href);
   await check('the Kip style setting has four values and migrates the old on/off', () => {

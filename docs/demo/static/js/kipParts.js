@@ -134,6 +134,15 @@ export function cleanParts(raw) {
   };
 }
 
+// The smallest look that says the same thing: a v3 look when a v3 record can say it (the plain pill eyes, one
+// accessory, one of the six pastels, flat or halftone), else the v4 look. services/agent_service.py stores by the same
+// rule, so the iPhone app keeps reading every look it could read before.
+export function compactLook(look, pastels = KIP_COLORS.slice(0, 6)) {
+  const one = look.glasses === 'none' ? V3_ACCESSORIES.includes(look.extra) : look.glasses === 'round' && look.extra === 'none';
+  if (look.eyes !== 'pill' || !one || !pastels.includes(look.color) || !['flat', 'halftone'].includes(look.texture)) return { ...look };
+  return { version: 3, character: look.character || 'ajar', shape: look.shape, color: look.color, acc: legacyAccessory(look), finish: look.texture };
+}
+
 // Everything a second implementation (the iPhone app) needs: names, order, and each part's markup.
 export function partsCatalogue() {
   return {
