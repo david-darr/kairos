@@ -7,10 +7,9 @@ per tab (`views/chat.js`, `views/settings.js`, `views/tool-store.js` and so on).
 ## Where things are (by name prefix)
 
 - `chat*`: the chat surface; `chatStream.js` mirrors live turns from the server, `chatActivity.js` draws the activity chip. Nested chats: `chatFamilyTree.js` (nesting and folding in
-  every chat list), `chatSessionRail.js` (the Session Rail), `chatFamilyDelete.js`; styles in `../css/chat-family.css`. `chatUsageRing.js`: the model usage ring under the prompt (`chat.css`). The chat's workspace pane: `chatWorkspacePane.js`, `chatWorkspaceTree.js`, `../css/chat-workspace.css`.
+  every chat list), `chatSessionRail.js` (the Session Rail), `chatFamilyDelete.js`; styles in `../css/chat-family.css`. `chatUsageRing.js`: the model usage ring under the prompt (`../css/chat.css`). The chat's workspace pane: `chatWorkspacePane.js`, `chatWorkspaceTree.js`, `../css/chat-workspace.css`.
 - `mobile*` and `phone*`: the phone layout. `redesign*`: the desktop redesign.
-- `iphonePairing.js`: "Pair the iPhone app" in Settings > Remote Access (the native app, not the phone layout).
-  `settingsSignIns.js`: the Claude and ChatGPT sign-ins on Settings > Models and connections.
+- `iphonePairing.js`: "Pair the iPhone app" in Settings > Remote Access (the native app, not the phone layout). `settingsSignIns.js`: the Claude and ChatGPT sign-ins on Settings > Models and connections.
 - Settings > Connectors: `botsSectionConnections.js` with `connectorTools.js`, `connectorsCustom.js`, `connectorsClaude.js`, `connectorsMessaging.js`, `connectorsAccounts.js` (a connector's accounts), `microsoftAccounts.js` (Microsoft 365 accounts, also Library > Microsoft 365). In chats: `chatConnectorsPopup.js` (+ > Connectors), `chatConnectorChips.js` (a reply's connector chips), `connectorMarks.js` (a product's mark) with `connectorIcons.js` (its Simple Icons file and brand colour; the files are in `static/vendor/simple-icons/`); styles in `../css/connectors.css`.
 - `bots*` and `views/botsHome.js`, `views/botsShell.js`: the Bots mode (2026-10-28):
   `appModes.js` holds the three modes; `botsUi.js` the row kit; `static/css/bots.css` its tokens.
