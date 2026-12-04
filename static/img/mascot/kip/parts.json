@@ -1,0 +1,247 @@
+{
+ "format": "kairos-kip-parts",
+ "version": 4,
+ "box": 140,
+ "layers": [
+  "back",
+  "body",
+  "texture",
+  "neck",
+  "eyes",
+  "glasses",
+  "front",
+  "point"
+ ],
+ "fixed": {
+  "bite": "always cut from the upper right of the body",
+  "point": "always drawn, in the bite",
+  "note": "never parts; a look cannot turn them off"
+ },
+ "colors": [
+  {
+   "key": "d9b260",
+   "hex": "#D9B260",
+   "name": "Gold",
+   "token": "--m-body-d9b260"
+  },
+  {
+   "key": "b9d2e3",
+   "hex": "#B9D2E3",
+   "name": "Powder",
+   "token": "--m-body-b9d2e3"
+  },
+  {
+   "key": "e8c39e",
+   "hex": "#E8C39E",
+   "name": "Sand",
+   "token": "--m-body-e8c39e"
+  },
+  {
+   "key": "d99a92",
+   "hex": "#D99A92",
+   "name": "Rose",
+   "token": "--m-body-d99a92"
+  },
+  {
+   "key": "b5c7a5",
+   "hex": "#B5C7A5",
+   "name": "Sage",
+   "token": "--m-body-b5c7a5"
+  },
+  {
+   "key": "cdbfd9",
+   "hex": "#CDBFD9",
+   "name": "Lilac",
+   "token": "--m-body-cdbfd9"
+  },
+  {
+   "key": "a9c9c2",
+   "hex": "#A9C9C2",
+   "name": "Mist",
+   "token": "--m-body-a9c9c2"
+  },
+  {
+   "key": "c9a08a",
+   "hex": "#C9A08A",
+   "name": "Clay",
+   "token": "--m-body-c9a08a"
+  },
+  {
+   "key": "a7a3c9",
+   "hex": "#A7A3C9",
+   "name": "Dusk",
+   "token": "--m-body-a7a3c9"
+  },
+  {
+   "key": "ink",
+   "name": "Ink",
+   "token": "--m-ink-body",
+   "note": "Kairos itself; follows the theme"
+  }
+ ],
+ "eyes": [
+  {
+   "id": "pill",
+   "name": "Pill",
+   "eyes": "<rect class=\"aj-eye\" x=\"49\" y=\"62\" width=\"12\" height=\"26\" rx=\"6\"/><rect class=\"aj-eye\" x=\"73\" y=\"62\" width=\"12\" height=\"26\" rx=\"6\"/>",
+   "happy": "<path class=\"aj-happy\" d=\"M48 79 q7 -13 14 0 M72 79 q7 -13 14 0\"/>",
+   "shut": "<path class=\"aj-shut\" d=\"M48 78 h14 M72 78 h14\"/>"
+  },
+  {
+   "id": "round",
+   "name": "Round",
+   "eyes": "<circle class=\"aj-eye\" cx=\"55\" cy=\"75\" r=\"8.5\"/><circle class=\"aj-eye\" cx=\"79\" cy=\"75\" r=\"8.5\"/>",
+   "happy": "<path class=\"aj-happy\" d=\"M48 79 q7 -13 14 0 M72 79 q7 -13 14 0\"/>",
+   "shut": "<path class=\"aj-shut\" d=\"M48 78 h14 M72 78 h14\"/>"
+  },
+  {
+   "id": "wide",
+   "name": "Wide",
+   "eyes": "<g class=\"aj-eye\"><rect x=\"47.5\" y=\"59\" width=\"15\" height=\"31\" rx=\"7.5\"/><circle class=\"aj-glint\" cx=\"57\" cy=\"67\" r=\"2.6\"/></g><g class=\"aj-eye\"><rect x=\"71.5\" y=\"59\" width=\"15\" height=\"31\" rx=\"7.5\"/><circle class=\"aj-glint\" cx=\"81\" cy=\"67\" r=\"2.6\"/></g>",
+   "happy": "<path class=\"aj-happy\" d=\"M47 79 q8 -14.9 16 0 M71 79 q8 -14.9 16 0\"/>",
+   "shut": "<path class=\"aj-shut\" d=\"M47 78 h16 M71 78 h16\"/>"
+  },
+  {
+   "id": "bright",
+   "name": "Bright",
+   "eyes": "<g class=\"aj-eye\"><circle cx=\"55\" cy=\"75\" r=\"10\"/><circle class=\"aj-glint\" cx=\"58\" cy=\"71\" r=\"3.2\"/><circle class=\"aj-glint\" cx=\"52\" cy=\"79\" r=\"1.5\"/></g><g class=\"aj-eye\"><circle cx=\"79\" cy=\"75\" r=\"10\"/><circle class=\"aj-glint\" cx=\"82\" cy=\"71\" r=\"3.2\"/><circle class=\"aj-glint\" cx=\"76\" cy=\"79\" r=\"1.5\"/></g>",
+   "happy": "<path class=\"aj-happy\" d=\"M47 79 q8 -14.9 16 0 M71 79 q8 -14.9 16 0\"/>",
+   "shut": "<path class=\"aj-shut\" d=\"M47 78 h16 M71 78 h16\"/>"
+  },
+  {
+   "id": "level",
+   "name": "Level",
+   "eyes": "<rect class=\"aj-eye\" x=\"47\" y=\"72\" width=\"16\" height=\"6\" rx=\"3\"/><rect class=\"aj-eye\" x=\"71\" y=\"72\" width=\"16\" height=\"6\" rx=\"3\"/>",
+   "happy": "<path class=\"aj-happy\" d=\"M47 79 q8 -14.9 16 0 M71 79 q8 -14.9 16 0\"/>",
+   "shut": "<path class=\"aj-shut\" d=\"M47 78 h16 M71 78 h16\"/>"
+  },
+  {
+   "id": "sleepy",
+   "name": "Sleepy",
+   "eyes": "<path class=\"aj-eye aj-lid\" d=\"M47 74a8 8 0 0 0 16 0Z\"/><path class=\"aj-eye aj-lid\" d=\"M71 74a8 8 0 0 0 16 0Z\"/>",
+   "happy": "<path class=\"aj-happy\" d=\"M47 79 q8 -14.9 16 0 M71 79 q8 -14.9 16 0\"/>",
+   "shut": "<path class=\"aj-shut\" d=\"M47 78 h16 M71 78 h16\"/>"
+  },
+  {
+   "id": "smiling",
+   "name": "Smiling",
+   "eyes": "<path class=\"aj-eye aj-eye-line\" d=\"M48 79q7 -13 14 0\"/><path class=\"aj-eye aj-eye-line\" d=\"M72 79q7 -13 14 0\"/>",
+   "happy": "<path class=\"aj-happy\" d=\"M48 79 q7 -13 14 0 M72 79 q7 -13 14 0\"/>",
+   "shut": "<path class=\"aj-shut\" d=\"M48 78 h14 M72 78 h14\"/>"
+  },
+  {
+   "id": "small",
+   "name": "Small",
+   "eyes": "<circle class=\"aj-eye\" cx=\"55\" cy=\"75\" r=\"4.2\"/><circle class=\"aj-eye\" cx=\"79\" cy=\"75\" r=\"4.2\"/>",
+   "happy": "<path class=\"aj-happy\" d=\"M50 79 q5 -9.3 10 0 M74 79 q5 -9.3 10 0\"/>",
+   "shut": "<path class=\"aj-shut\" d=\"M50 78 h10 M74 78 h10\"/>"
+  }
+ ],
+ "glasses": [
+  {
+   "id": "none",
+   "name": "None",
+   "markup": ""
+  },
+  {
+   "id": "round",
+   "name": "Spectacles",
+   "markup": "<g class=\"acc acc-spectacles\"><circle cx=\"55\" cy=\"75\" r=\"11\"/><circle cx=\"79\" cy=\"75\" r=\"11\"/><path d=\"M66 73 q1 -3 2 0\"/></g>"
+  },
+  {
+   "id": "half",
+   "name": "Half-moons",
+   "markup": "<g class=\"acc acc-glasses\"><path d=\"M44 74h22a11 11 0 0 1 -22 0Z\"/><path d=\"M68 74h22a11 11 0 0 1 -22 0Z\"/><path d=\"M66 74h2\"/></g>"
+  },
+  {
+   "id": "frames",
+   "name": "Frames",
+   "markup": "<g class=\"acc acc-glasses\"><rect x=\"44\" y=\"64\" width=\"22\" height=\"22\" rx=\"5\"/><rect x=\"68\" y=\"64\" width=\"22\" height=\"22\" rx=\"5\"/><path d=\"M66 73h2\"/></g>"
+  },
+  {
+   "id": "visor",
+   "name": "Visor",
+   "markup": "<g class=\"acc acc-glasses\"><rect class=\"tint\" x=\"40\" y=\"64\" width=\"54\" height=\"22\" rx=\"11\"/><rect x=\"40\" y=\"64\" width=\"54\" height=\"22\" rx=\"11\"/></g>"
+  }
+ ],
+ "extras": [
+  {
+   "id": "none",
+   "name": "None",
+   "layer": null,
+   "markup": ""
+  },
+  {
+   "id": "laurel",
+   "name": "Laurel",
+   "layer": "front",
+   "markup": "<g class=\"acc acc-laurel\"><ellipse cx=\"24.9\" cy=\"59.6\" rx=\"6\" ry=\"3\" transform=\"rotate(290 24.9 59.6)\"/><ellipse cx=\"29.3\" cy=\"50.6\" rx=\"6\" ry=\"3\" transform=\"rotate(302 29.3 50.6)\"/><ellipse cx=\"35.5\" cy=\"42.7\" rx=\"6\" ry=\"3\" transform=\"rotate(314 35.5 42.7)\"/><ellipse cx=\"43.2\" cy=\"36.2\" rx=\"6\" ry=\"3\" transform=\"rotate(326 43.2 36.2)\"/><ellipse cx=\"52.0\" cy=\"31.5\" rx=\"6\" ry=\"3\" transform=\"rotate(338 52.0 31.5)\"/><ellipse cx=\"61.7\" cy=\"28.7\" rx=\"6\" ry=\"3\" transform=\"rotate(350 61.7 28.7)\"/><ellipse cx=\"71.7\" cy=\"28.0\" rx=\"6\" ry=\"3\" transform=\"rotate(362 71.7 28.0)\"/></g>"
+  },
+  {
+   "id": "quill",
+   "name": "Quill",
+   "layer": "back",
+   "markup": "<g class=\"acc acc-quill\"><path class=\"vane\" d=\"M30 108 C14 92 10 66 18 44 C28 62 34 86 30 108Z\"/><path class=\"spine\" d=\"M31 112 C24 90 20 66 18 46\"/></g>"
+  },
+  {
+   "id": "rays",
+   "name": "Rays",
+   "layer": "back",
+   "markup": "<g class=\"acc acc-rays\"><line x1=\"20.5\" y1=\"59.9\" x2=\"11.0\" y2=\"56.8\"/><line x1=\"28.5\" y1=\"44.7\" x2=\"20.5\" y2=\"38.7\"/><line x1=\"40.9\" y1=\"32.9\" x2=\"35.3\" y2=\"24.6\"/><line x1=\"56.5\" y1=\"25.8\" x2=\"54.0\" y2=\"16.1\"/><line x1=\"73.6\" y1=\"24.1\" x2=\"74.3\" y2=\"14.2\"/></g>"
+  },
+  {
+   "id": "scarf",
+   "name": "Scarf",
+   "layer": "neck",
+   "markup": "<g class=\"acc acc-scarf\"><path d=\"M34 98 Q70 110 106 98 L104 107 Q70 119 36 107Z\"/><path d=\"M44 104 L40 124 L50 124 L53 107Z\"/></g>"
+  },
+  {
+   "id": "wings",
+   "name": "Wings",
+   "layer": "back",
+   "markup": "<g class=\"acc acc-wings\"><path d=\"M36 104 C20 102 8 94 3 80 C9 83 14 83 18 81 C10 76 6 68 6 58 C12 65 18 68 24 68 C17 62 14 54 15 45 C23 56 32 63 42 68Z\"/><path d=\"M36 104 C20 102 8 94 3 80 C9 83 14 83 18 81 C10 76 6 68 6 58 C12 65 18 68 24 68 C17 62 14 54 15 45 C23 56 32 63 42 68Z\" transform=\"matrix(-1 0 0 1 140 0)\"/></g>"
+  },
+  {
+   "id": "forelock",
+   "name": "Forelock",
+   "layer": "front",
+   "markup": "<g class=\"acc acc-forelock\"><path d=\"M50 40 C38 22 56 10 68 22 C60 20 55 27 60 37Z\"/></g>"
+  },
+  {
+   "id": "sprig",
+   "name": "Sprig",
+   "layer": "front",
+   "markup": "<g class=\"acc acc-sprig\"><path class=\"stem\" d=\"M58 36 C56 26 58 18 64 12\"/><ellipse cx=\"52\" cy=\"24\" rx=\"6\" ry=\"3\" transform=\"rotate(30 52 24)\"/><ellipse cx=\"66\" cy=\"22\" rx=\"6\" ry=\"3\" transform=\"rotate(-35 66 22)\"/><ellipse cx=\"62\" cy=\"11\" rx=\"5\" ry=\"2.6\" transform=\"rotate(-60 62 11)\"/></g>"
+  }
+ ],
+ "textures": [
+  {
+   "id": "flat",
+   "name": "Flat",
+   "pattern": ""
+  },
+  {
+   "id": "halftone",
+   "name": "Halftone",
+   "pattern": ""
+  },
+  {
+   "id": "pixel",
+   "name": "Pixel",
+   "pattern": ""
+  },
+  {
+   "id": "engraved",
+   "name": "Engraved",
+   "pattern": "<pattern id=\"{id}\" width=\"6\" height=\"6\" patternUnits=\"userSpaceOnUse\" patternTransform=\"rotate(40)\"><line class=\"aj-tx-line\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"6\"/></pattern>"
+  },
+  {
+   "id": "grain",
+   "name": "Grain",
+   "pattern": "<pattern id=\"{id}\" width=\"17\" height=\"17\" patternUnits=\"userSpaceOnUse\"><g class=\"aj-tx-dot\"><circle cx=\"3\" cy=\"4\" r=\"1\"/><circle cx=\"11\" cy=\"2\" r=\".8\"/><circle cx=\"14\" cy=\"10\" r=\"1.1\"/><circle cx=\"6\" cy=\"12\" r=\".8\"/><circle cx=\"9\" cy=\"7\" r=\".6\"/></g></pattern>"
+  }
+ ],
+ "legacy": {
+  "v3": "acc spectacles reads as glasses round; every other acc as extra; finish as texture"
+ }
+}

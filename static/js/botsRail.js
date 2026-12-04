@@ -587,7 +587,7 @@ export function mountBotsRail(nav, { popout = false } = {}) {
     const facts = everyone.map(railRow);
     const rows = [...threads.entries()].map(([id, data]) => [id, data.rows.map(r => [r.id, r.title, r.status, r.updated_at, r.thread?.pinned, r.thread?.unread, r.thread?.folder_id, r.thread?.snoozed_until])]);
     const universal = advanced && !searchReady(query) && getPref('universalPins') === 'true';
-    const next = JSON.stringify([advanced, universal, prefs, departments, rooms, facts, roster.map(b => [b.id, b.color, b.avatar, b.folders, b.section]), hidden.length, [...pinnedIds], query, rows, root.dataset.botsAgent, root.dataset.botsSession, [...showAll],
+    const next = JSON.stringify([advanced, universal, prefs, departments, rooms, facts, roster.map(b => [b.id, b.color, b.avatar, b.folders, b.section]), desk && [desk.avatar, desk.avatar_image], hidden.length, [...pinnedIds], query, rows, root.dataset.botsAgent, root.dataset.botsSession, [...showAll],
       renaming, selection && [selection.agentId, [...selection.ids]]]);
     if (!force && next === signature) { markActive(); return; }
     signature = next;

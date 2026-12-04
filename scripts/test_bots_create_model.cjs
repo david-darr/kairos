@@ -30,10 +30,23 @@ const check = async (name, fn) => { await fn(); passed.push(name); };
     assert.deepEqual([...M.ACCESSORIES], A.AJAR_ACCESSORIES);
     for (const shape of M.SHAPES) {
       const spec = M.look('d99a92', shape, 'scarf');
-      assert.deepEqual(spec, { version: 3, character: 'ajar', shape, color: '#D99A92', acc: 'scarf', finish: 'flat' });
+      assert.deepEqual(spec, { version: 4, character: 'ajar', shape, color: '#D99A92', eyes: 'pill', glasses: 'none', extra: 'scarf', texture: 'flat' });
       assert.deepEqual(M.buildPayload(M.emptyDraft({ name: 'Wren', avatar: spec }), { advanced: false }).profile.avatar, spec);
     }
     assert.equal(M.look('d99a92', 'blob').shape, 'round', 'an unknown shape falls back to round');
+  });
+
+  await check('look v4: the parts match the mascot, spectacles become glasses, unknown names fall back', async () => {
+    const A = await import(pathToFileURL(path.join(__dirname, '..', 'static', 'js', 'mascot.js')).href);
+    assert.deepEqual([...M.EYES], A.EYES);
+    assert.deepEqual([...M.GLASSES], A.GLASSES);
+    assert.deepEqual([...M.EXTRAS], A.EXTRAS);
+    assert.deepEqual([...M.TEXTURES], A.TEXTURES);
+    assert.deepEqual(M.look('d99a92', 'tall', 'spectacles'), { version: 4, character: 'ajar', shape: 'tall', color: '#D99A92', eyes: 'pill', glasses: 'round', extra: 'none', texture: 'flat' });
+    assert.deepEqual(M.look('d99a92', 'tall', 'none', { eyes: 'wide', glasses: 'visor', extra: 'wings', texture: 'grain' }),
+      { version: 4, character: 'ajar', shape: 'tall', color: '#D99A92', eyes: 'wide', glasses: 'visor', extra: 'wings', texture: 'grain' });
+    assert.deepEqual(M.lookOf({ color: '#B5C7A5', shape: 'dome', eyes: 'bogus', glasses: 'half', extra: 'x', texture: 'engraved' }),
+      { version: 4, character: 'ajar', shape: 'dome', color: '#B5C7A5', eyes: 'pill', glasses: 'half', extra: 'none', texture: 'engraved' });
   });
 
   await check('validation names the first problem for each rule', () => {
@@ -111,7 +124,7 @@ const check = async (name, fn) => { await fn(); passed.push(name); };
   await check('the Simple payload is a name, a job and a look, with defaults filling the rest', () => {
     const payload = M.buildPayload(M.emptyDraft({ name: '  Wren  ', role: ' Reads things ', blurb: 'ignored', soul: 'ignored too', avatar: M.look('b5c7a5', 'tall', 'scarf') }), { advanced: false });
     assert.deepEqual(payload, {
-      profile: { name: 'Wren', role: 'Reads things', avatar: { version: 3, character: 'ajar', shape: 'tall', color: '#B5C7A5', acc: 'scarf', finish: 'flat' }, color: '#b5c7a5' },
+      profile: { name: 'Wren', role: 'Reads things', avatar: { version: 4, character: 'ajar', shape: 'tall', color: '#B5C7A5', eyes: 'pill', glasses: 'none', extra: 'scarf', texture: 'flat' }, color: '#b5c7a5' },
       approval_mode: 'full', use_defaults: true, origin: { kind: 'blank' } });
   });
 

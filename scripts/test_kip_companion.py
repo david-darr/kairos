@@ -1,0 +1,87 @@
+"""Kip's identity across accounts (Kip companion update K1, 2026-12-03): every account has its own Kip, name, look and
+setup state; one account's changes never reach another's.
+
+Runs on a throwaway data folder with two accounts, as scripts/test_accounts.py does.
+
+    .venv/Scripts/python.exe -B -X utf8 scripts/test_kip_companion.py
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from scripts.tab_test_support import TemporaryDirectory
+
+_DATA = TemporaryDirectory(prefix="kairos-kip-companion-", dir=tempfile.gettempdir())
+os.environ["JARVIS_DATA_DIR"] = _DATA.name
+
+from core import account_migration, accounts  # noqa: E402
+from core.auth import auth_manager  # noqa: E402
+
+
+class KipPerAccount(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        account_migration.run(_DATA.name)
+
+    def setUp(self):
+        from core import session_manager_store
+        self.addCleanup(session_manager_store.close)
+        auth_manager._users = {"users": {}}
+        auth_manager._sessions = {}
+        auth_manager.create_user("david-darr", "password-one-1", is_admin=True)
+        auth_manager.create_user("bea", "password-two-2")
+        self.first, self.second = (auth_manager.account_id(n) for n in ("david-darr", "bea"))
+        from services import front_desk
+        self.front_desk = front_desk
+        for p in (patch("services.front_desk_cards.post_card"), patch.object(front_desk, "connections", return_value={})):
+            p.start()
+            self.addCleanup(p.stop)
+        front_desk.ensure_all()
+
+    def test_each_account_starts_unnamed_with_the_ink_look_and_its_own_setup_state(self):
+        for account_id in (self.first, self.second):
+            with accounts.as_account(account_id):
+                state = self.front_desk.read_state()
+                self.assertFalse(state["named"])
+                self.assertEqual(state["onboarding"], {"step": "start", "done_at": None})
+                companion = self.front_desk.companion("x")
+                self.assertEqual((companion["display_name"], companion["look"]["color"]), ("Your Kip", "ink"))
+                state_file = Path(accounts.account_dir(account_id)) / "front_desk" / "state.json"
+                self.assertEqual(json.loads(state_file.read_text(encoding="utf-8"))["named"], False)
+
+    def test_one_accounts_name_and_look_never_reach_the_other(self):
+        look = {"version": 4, "character": "ajar", "shape": "hex", "color": "#C9A08A", "eyes": "bright", "glasses": "visor",
+                "extra": "sprig", "texture": "engraved"}
+        with accounts.as_account(self.first):
+            saved = self.front_desk.save_companion(name="Pip", look=look, user="david-darr")
+            first_id = saved["bot_id"]
+        with accounts.as_account(self.second):
+            other = self.front_desk.companion("bea")
+            self.assertNotEqual(other["bot_id"], first_id)
+            self.assertEqual((other["name"], other["named"], other["display_name"]), ("Kip", False, "Your Kip"))
+            self.assertEqual(other["look"], self.front_desk.DEFAULT_LOOK)
+            from services.agent_service import agent_service
+            self.assertEqual(agent_service.get(other["bot_id"])["soul"], self.front_desk.FRONT_DESK_SOUL, "its instructions are untouched")
+            self.assertIsNone(agent_service.get(first_id), "it cannot even see the other account's Kip")
+            # The same name is free here: names are per account.
+            second = self.front_desk.save_companion(name="Pip", user="bea")
+            self.assertEqual(second["name"], "Pip")
+            self.assertTrue(self.front_desk.read_state()["named"])
+        with accounts.as_account(self.first):
+            again = self.front_desk.companion("david-darr")
+            self.assertEqual((again["name"], again["look"]), ("Pip", look))
+
+    def test_the_companion_of_an_account_without_a_kip_is_none(self):
+        with accounts.as_account(self.first):
+            self.front_desk.update_state({"bot_id": None})
+            self.assertIsNone(self.front_desk.companion("x"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -77,7 +77,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
   demoState.botsLive = true; demoState.botsAttention = { items: [], feed: [], events: {}, runs: {}, prefs: {}, failNext: null, responses: [] };
   await navigate('agents', { agentId: 'a1' });
   await waitFor("!!document.querySelector('.bots-rail-row .agent-mascot img') && !!document.querySelector('.bots-hero kairos-mascot svg.ajar')");
-  assert.equal(await js("document.querySelectorAll('.agent-dot-avatar img[src^=\"data:image/svg+xml\"]').length > 0 && [...document.querySelectorAll('.agent-mascot')].every(n => JSON.parse(n.dataset.avatarSpec).version === 3)"), true, 'every face is a v3 Ajar');
+  assert.equal(await js("document.querySelectorAll('.agent-dot-avatar img[src^=\"data:image/svg+xml\"]').length > 0 && [...document.querySelectorAll('.agent-mascot')].every(n => JSON.parse(n.dataset.avatarSpec).version === 4)"), true, 'every face reads as a v4 Ajar');
   // Scout needs the person, Archivist works: the sidebar rows carry those states (the rail face itself stays a static idle face).
   assert.equal(await js("document.querySelector('.bots-rail-row[data-agent-id=\"a1\"]').dataset.state"), 'needs_you');
   assert.equal(await js("document.querySelector('.bots-rail-row[data-agent-id=\"a2\"]').dataset.state"), 'working');

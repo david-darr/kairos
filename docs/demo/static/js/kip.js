@@ -1,10 +1,12 @@
 // Kip in its pixel style (Kairos Mascot build spec, 2026-10-22; David named
 // the mascot Kip, in flat, pixel and halftone styles): the character on a 24 by 24
 // grid, used in the Agents village and in the terminal (the CLI reads the
-// sheets this module builds, static/img/mascot/kip/). No DOM and no imports,
-// so scripts/build_kip_assets.cjs and scripts/test_mascot.cjs load it from
-// disk. Colours come in as a palette the caller resolved from the theme
+// sheets this module builds, static/img/mascot/kip/). No DOM and no imports
+// but kipParts.js (pure data), so scripts/build_kip_assets.cjs and
+// scripts/test_mascot.cjs load it from disk. The pixel sprites draw the body and
+// one v3 accessory only; the newer eyes, glasses and extras fall back to the body. Colours come in as a palette the caller resolved from the theme
 // tokens; nothing here names a colour of its own.
+import { legacyAccessory } from './kipParts.js';
 
 export const KIP_GRID = 24;
 export const KIP_MINI_GRID = 12;
@@ -170,7 +172,7 @@ export function kipFrame(state, frame, spec = {}, pal, level) {
   const feetX = feet === 1 ? [7, 8, 14, 15] : feet === 2 ? [8, 9, 13, 14] : [8, 9, 14, 15];
   for (const x of feetX) put(x + ox, fy, outline);
   const cx = 11.5 + ox, cy = 12.5 + oy;
-  const acc = spec.acc || 'none';
+  const acc = spec.acc || legacyAccessory(spec);
   if (acc === 'laurel') for (let a = 205; a <= 289; a += 12) {
     const r = a * Math.PI / 180;
     put(Math.floor(cx + 9.3 * Math.cos(r)), Math.floor(cy + 9.3 * Math.sin(r)), hexOf(pal.goldHi));
@@ -259,7 +261,7 @@ export function kipMiniFrame(state, frame, spec = {}, pal) {
   }
   const feetX = feet === 1 ? [3, 7] : feet === 2 ? [4, 8] : [4, 7];
   for (const x of feetX) put(x + ox, 11 + oy, outline);
-  const acc = spec.acc || 'none';
+  const acc = spec.acc || legacyAccessory(spec);
   if (acc === 'scarf') for (const key of B) { const [x, y] = key.split(',').map(Number); if (y === 8) put(x + ox, y + oy, hexOf(pal.rose)); }
   if (acc === 'laurel') for (const [x, y] of [[1, 3], [2, 2], [3, 1]]) put(x + ox, y + oy, hexOf(pal.goldHi));
   if (acc === 'rays') for (const [x, y] of [[0, 3], [2, 0], [5, 0]]) put(x + ox, y + oy, hexOf(pal.gold));
