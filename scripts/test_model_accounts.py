@@ -67,6 +67,11 @@ def _id_token(claims):
 class ModelAccounts(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # Python can run Windows' `ver` once to populate platform.uname().
+        # Cache it before the tests install the subprocess fence.
+        if os.name == "nt":
+            import platform
+            platform.uname()
         account_migration.run(_DATA.name)
 
     def setUp(self):
@@ -297,8 +302,7 @@ class ModelAccounts(unittest.TestCase):
             (folder / "auth.json").write_text("{not json", encoding="utf-8")
             self.assertFalse(cli_sign_ins.details("codex", row["id"])["signed_in"])
 
-    def test_usage_is_read_per_sign_in_and_the_ring_follows_the_default(self):
-        work, personal = self._two_claude(self.bea)
+    def test_usage_lists_each_signed_in_account_with_the_default_first(self):
         percent = {"work-token": 70, "home-token": 10}
 
         class FakeResponse:
@@ -325,21 +329,39 @@ class ModelAccounts(unittest.TestCase):
                 return FakeResponse(headers["Authorization"].split()[1])
 
         with accounts.as_account(self.bea):
-            for row, token in ((work, "work-token"), (personal, "home-token")):
-                (Path(cli_sign_ins.folder_of("claude", row["id"])) / ".credentials.json").write_text(json.dumps(
+            personal = model_endpoints.create_endpoint("Claude Code", kind="claude_cli")
+            cli_sign_ins.rename("claude", cli_sign_ins.FIRST, "Personal")
+            work = cli_sign_ins.add("claude", "FedStack")
+            cli_sign_ins.add("claude", "Signed out")
+            for sign_in, token in ((cli_sign_ins.FIRST, "home-token"), (work["id"], "work-token")):
+                (Path(cli_sign_ins.folder_of("claude", sign_in)) / ".credentials.json").write_text(json.dumps(
                     {"claudeAiOauth": {"accessToken": token, "expiresAt": _now_ms() + 3_600_000}}), encoding="utf-8")
+            Path(cli_env.claude_json(cli_sign_ins.who("claude", work["id"]))).write_text(json.dumps(
+                {"oauthAccount": {"emailAddress": "me@fedstack.example"}}), encoding="utf-8")
+
+            personal_account = {"sign_in": "first", "name": "Personal", "email": None, "default": True}
+            work_account = {"sign_in": work["id"], "name": "FedStack", "email": "me@fedstack.example", "default": False}
             with patch.object(quota_usage.httpx, "Client", FakeClient):
-                self.assertEqual(cli_sign_ins.usage("claude", work["id"])["windows"][0]["used_percent"], 70)
-                self.assertEqual(cli_sign_ins.usage("claude", personal["id"])["windows"][0]["used_percent"], 10)
                 overlay = quota_usage.get_usage_overlay()
+                self.assertEqual([p["account"] for p in overlay["providers"]], [personal_account, work_account])
+                self.assertEqual([p["windows"][0]["used_percent"] for p in overlay["providers"]], [10, 70])
                 by_endpoint = {m["id"]: m for m in overlay["models"]}
-                self.assertEqual(by_endpoint[work["endpoint_ids"][0]]["quota"]["windows"][0]["used_percent"], 70)
-                self.assertEqual(by_endpoint[personal["endpoint_ids"][0]]["quota"]["windows"][0]["used_percent"], 10)
-                self.assertEqual(len(overlay["providers"]), 1)
-                self.assertNotEqual(overlay["providers"][0]["status"], "ok", "ring: the first sign-in, not signed in")
+                for endpoint_id, reading in zip((personal["id"], work["endpoint_ids"][0]), overlay["providers"]):
+                    self.assertEqual(by_endpoint[endpoint_id]["account"], reading["account"])
+                    self.assertEqual(by_endpoint[endpoint_id]["quota"]["windows"], reading["windows"])
+                self.assertNotIn("-token", json.dumps(overlay))
                 cli_sign_ins.set_default("claude", work["id"])
-                ring = quota_usage.get_usage_overlay()["providers"]
-                self.assertEqual(ring[0]["windows"][0]["used_percent"], 70, "the ring shows the default sign-in")
+                providers = quota_usage.get_usage_overlay()["providers"]
+                self.assertEqual([p["account"] for p in providers],
+                                 [{**work_account, "default": True}, {**personal_account, "default": False}])
+
+        with accounts.as_account(self.cal):
+            model_endpoints.create_endpoint("Claude Code", kind="claude_cli")
+            with patch.object(quota_usage.httpx, "Client", FakeClient):
+                other = quota_usage.get_usage_overlay()
+            self.assertEqual([p["account"] for p in other["providers"]],
+                             [{"sign_in": "first", "name": "First sign-in", "email": None, "default": True}])
+            self.assertEqual(other["providers"][0]["windows"], [])
 
     def test_signing_out_runs_the_cli_in_that_folder_only(self):
         work, personal = self._two_claude(self.bea)

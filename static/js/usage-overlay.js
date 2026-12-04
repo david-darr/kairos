@@ -36,7 +36,12 @@ let statuses = [];  // the raw provider readings, for the notch's sign-in and pa
 
 function applyReadings(data) {
   const next = {};
-  for (const p of (data && data.providers) || []) next[p.provider] = toSnap(p);
+  // One reading per account now: the notch's ring is the default account's, the others show as their own words.
+  const isDefault = {};
+  for (const p of (data && data.providers) || []) {
+    if (next[p.provider] && !(p.account?.default && !isDefault[p.provider])) continue;
+    next[p.provider] = toSnap(p); isDefault[p.provider] = !!p.account?.default;
+  }
   snaps = next;
   groups = modelGroups((data && data.models) || []);
   statuses = (data && data.providers) || [];
@@ -74,19 +79,13 @@ function allModelsHtml() {
 }
 
 let hoverId = 'claude';
-function renderCard() {
-  if (hoverId === 'all' || !providers().some(x => x.id === hoverId)) {
-    const group = groups.find(g => g.id === hoverId);
-    if (hoverId !== 'all' && !group) { hideCard(); return; }
-    card.innerHTML = group ? tokensCardHtml(group) : allModelsHtml();
-    placeCard(); return;
-  }
-  const p = providers().find(x => x.id === hoverId);
-  const snap = p.snap;
-  let html = `<div class="c-head">${markHtml(p.mark)}<span class="c-title">${esc(p.name + ' Usage')}</span></div>`;
+// One account's (or one provider's) windows. `name` already carries the account ("Claude · FedStack") when the
+// provider has several.
+function quotaCardHtml(name, mark, id, snap) {
+  let html = `<div class="c-head">${markHtml(mark)}<span class="c-title">${esc(name + ' Usage')}</span></div>`;
   if (staleOf(snap) && snap.fetched_at) html += `<div class="c-sub">Updated ${ago(snap.fetched_at)}</div>`;
   if (snap.status === 'needsAuth') {
-    html += `<div class="c-note">${esc(SIGN_IN[p.id] || '')}<br>${esc(snap.note)}</div>`;
+    html += `<div class="c-note">${esc(SIGN_IN[id] || '')}<br>${esc(snap.note)}</div>`;
   } else if (!snap.windows.length) {
     html += `<div class="c-note">${esc(snap.note || 'Waiting for first reading…')}</div>`;
   } else {
@@ -99,7 +98,18 @@ function renderCard() {
     }
     if (snap.note) html += `<div class="c-note">${esc(snap.note)}</div>`;
   }
-  card.innerHTML = html;
+  return html;
+}
+function renderCard() {
+  const group = groups.find(g => g.id === hoverId);
+  if (hoverId === 'all' || !providers().some(x => x.id === hoverId)) {
+    if (hoverId !== 'all' && !group) { hideCard(); return; }
+    // A second account of a subscription has its own windows; any other model shows what Kairos counted.
+    card.innerHTML = !group ? allModelsHtml() : group.provider && group.account?.default === false && group.snap ? quotaCardHtml(group.name, group.mark, group.provider, group.snap) : tokensCardHtml(group);
+    placeCard(); return;
+  }
+  const p = providers().find(x => x.id === hoverId);
+  card.innerHTML = quotaCardHtml(group?.name || p.name, p.mark, p.id, p.snap);
   placeCard();
 }
 function edgeIsVertical() { return notchEdge === 'left' || notchEdge === 'right'; }

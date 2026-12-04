@@ -23,7 +23,7 @@ per tab (`views/chat.js`, `views/settings.js`, `views/tool-store.js` and so on).
 - Shared chat parts (2026-12-04), one of each: `chatComposerBar.js` (the prompt bar; `views/chat.js` and `botsComposer.js` in bar mode both build it), `topBlur.js` + `../css/top-blur.css` (the top blur of Chats, bot chats and Kip), `sidePanel.js` + `../css/side-panel.css` (the right-side panel shell and its row kit; Kip and `chatSidePanel.js` use it; the side chat has the top blur too).
 - Home is the New chat screen (2026-11-17): `views/home.js` renders the chat view's start screen (and the phone's launch page).
   The cards under the composer are `homeCards.js` (drawing, Customize, the leave animation) over `homeCardsModel.js` (pure: the
-  packer, data shaping, a tab's card contract; tested by `scripts/test_home_cards.cjs`) and `static/css/redesign-newchat.css`.
+  packer, data shaping, a tab's card contract; tested by `scripts/test_home_cards.cjs`) and `static/css/redesign-newchat.css`. Model usage is one group per sign-in (`quotaReadings.js` `groupKey`, "Claude · Personal"; the chat ring and Bots plan use it).
   Card choice and order live in `layout.js` (`home`, `hiddenHome`). A tab's card is data from its `home_cards` hook, never markup
   (`skill_templates/build-home-card`). The kill switch's line over the cards: `safetyBanner.js` (Settings: `views/settingsSafety.js`). Weeks run Sunday to Saturday: `calendarWeek.js` is the one rule (Calendar tab and card).
 - `browserPane.js`: the side browser. In the desktop app its page is a native view drawn above the HTML, so anything shown over it must hide it.

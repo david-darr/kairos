@@ -20,7 +20,7 @@ from pathlib import Path
 
 import httpx
 
-from core import cli_env, model_endpoints, model_marks, token_usage
+from core import cli_env, cli_sign_ins, model_endpoints, model_marks, token_usage
 
 CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 REFRESH_SECONDS = 300
@@ -311,14 +311,36 @@ def sign_in_reading(kind, who, force=False):
     return _provider(kind, lambda: SIGN_IN_READERS[kind](who), force=force, slot=_key(kind, who))
 
 
-def _default_who(kind):
-    """The profile's default sign-in for a CLI (core/cli_sign_ins.py): None when it is the first one."""
-    from core import cli_sign_ins
-    try:
-        chosen = cli_sign_ins.default_of(kind)
-        return None if chosen == cli_sign_ins.FIRST else cli_sign_ins.who(kind, chosen)
-    except (KeyError, ValueError, cli_env.SignInUnavailable):
-        return None
+def _cli_readings(name, first_connected, force):
+    """Read the profile's sign-ins in default-first order, once per account."""
+    sign_ins = cli_sign_ins.list_sign_ins(name)
+    readings, providers = {}, []
+    if not first_connected and len(sign_ins) == 1:
+        return readings, providers
+
+    first_reading = None
+    for row in sign_ins:
+        sign_in = row["id"]
+        try:
+            details = cli_sign_ins.details(name, sign_in)
+            if row["first"] and not (first_connected or details["signed_in"]):
+                continue
+            who = cli_sign_ins.who(name, sign_in)
+            reading = sign_in_reading(name, who, force=force)
+        except (KeyError, cli_env.SignInUnavailable):
+            # The sign-in may have been removed since we listed it.
+            continue
+        account = {"sign_in": sign_in, "name": row["name"], "email": details["email"], "default": row["default"]}
+        readings[sign_in] = {**reading, "account": account}
+        if row["first"]:
+            first_reading = readings[sign_in]
+        if details["signed_in"] or (row["first"] and reading["windows"]):
+            # The first CLI can also have a login in the machine keyring.
+            providers.append(readings[sign_in])
+    if not providers and first_reading:
+        # Keep the existing status row for a lone connection that needs attention.
+        providers.append(first_reading)
+    return readings, providers
 
 
 # Subscriptions first (in READERS order), then local models, then APIs.
@@ -340,6 +362,7 @@ def _model_entry(endpoint, reading, totals, recent):
         "mark": model_marks.mark_for(endpoint),
         "provider": reading["provider"] if reading else None,
         "status": MODEL_STATUS.get(reading["status"], "unavailable") if reading else "connected",
+        "account": reading["account"] if reading else None,
         "quota": reading,
         # Fresh tokens (new input, cache writes, output); cache reads are cheap
         # re-reads and stay out, as on Home. Lifetime includes pre-split totals.
@@ -349,37 +372,27 @@ def _model_entry(endpoint, reading, totals, recent):
 
 
 def get_usage_overlay(force_provider=None):
-    """Readings for every subscription CLI endpoint that is connected, and
-    every connected model with its quota or recorded usage.
-    `force_provider` refreshes that one now (raises RefreshThrottled if it was
-    read moments ago); the rest come from cache as usual."""
+    """Readings per subscription account and per model, in provider order.
+
+    `force_provider` refreshes that provider's readings (raises RefreshThrottled
+    if a reading was refreshed moments ago)."""
     endpoints = model_endpoints.list_endpoints()
     kinds = {endpoint["kind"] for endpoint in endpoints if not endpoint.get("cli_sign_in")}
     readings, providers = {}, []
     for name, (kind, reader) in READERS.items():
-        if kind in kinds:
-            reading = _provider(name, reader, force=(name == force_provider))
-            readings[kind] = reading
-    # The ring shows the profile's default sign-in; each model below shows its own sign-in's reading.
-    by_sign_in = {}
-    for endpoint in endpoints:
-        sign_in = endpoint.get("cli_sign_in")
-        name = cli_env.ENDPOINT_KIND.get(endpoint["kind"])
-        if sign_in and name and (name, sign_in) not in by_sign_in:
-            try:
-                who = cli_env.account_for_endpoint(endpoint)
-                by_sign_in[(name, sign_in)] = sign_in_reading(name, who, force=(name == force_provider))
-            except cli_env.SignInUnavailable:
-                by_sign_in[(name, sign_in)] = None
-    for name, (kind, reader) in READERS.items():
-        who = _default_who(name) if name in SIGN_IN_READERS else None
-        ring = by_sign_in.get((name, who.sign_in)) if who else readings.get(kind)
-        # Only a provider with windows gets a ring; every model is in `models`.
-        if ring and (name != 'antigravity' or ring.get('windows')):
-            providers.append(ring)
+        force = name == force_provider
+        if name in SIGN_IN_READERS:
+            readings[kind], rows = _cli_readings(name, kind in kinds, force)
+            providers.extend(rows)
+        elif kind in kinds:
+            account = {"sign_in": cli_sign_ins.FIRST, "name": "First sign-in", "email": None, "default": True}
+            reading = {**_provider(name, reader, force=force), "account": account}
+            readings[kind] = {cli_sign_ins.FIRST: reading}
+            if reading["windows"]:
+                providers.append(reading)
     totals, recent = token_usage.get_usage_summary(), token_usage.get_recent_usage()
-    models = [_model_entry(endpoint, by_sign_in.get((cli_env.ENDPOINT_KIND.get(endpoint["kind"]), endpoint["cli_sign_in"]))
-                           if endpoint.get("cli_sign_in") else readings.get(endpoint["kind"]), totals, recent)
+    models = [_model_entry(endpoint, readings.get(endpoint["kind"], {}).get(endpoint.get("cli_sign_in") or cli_sign_ins.FIRST),
+                           totals, recent)
               for endpoint in sorted(endpoints, key=lambda e: KIND_ORDER.get(e["kind"], len(KIND_ORDER)))]
     return {"providers": providers, "models": models}
 

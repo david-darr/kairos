@@ -797,6 +797,13 @@ app.whenReady().then(async () => {
       console.log('PASS: model sign-ins (Settings list, email, plan, usage, add, sign in, default, rename, remove asks; the model menu names them; desktop and phone).');
       console.log('Screenshots: ' + output); return;
     }
+    if (process.argv.includes('--usage-accounts-only')) {  // model usage per account: Home's card, the chat's usage ring and its popover (usage-accounts-checks.cjs)
+      await require('./usage-accounts-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, overflow });
+      assert.deepEqual(errors, [], 'usage accounts renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['usage accounts'], errors }, null, 2));
+      console.log('PASS: model usage per account (Home rows labelled, default first; the ring names the chat\'s account; the popover lists each; Night and Light).');
+      console.log('Screenshots: ' + output); return;
+    }
     if (process.argv.includes('--composer-voice-only')) {  // Dictate and Open Mic beside Send, in every composer with voice (composer-voice-checks.cjs, 2026-11-30)
       await require('./composer-voice-checks.cjs')({ js, win, waitFor, capture, delay, navigate, writes, demoState, base, errors });
       if (process.env.COMPOSER_VOICE_SHOTS_ONLY !== '1') assert.deepEqual(errors, [], 'No composer voice renderer errors');
@@ -1015,6 +1022,7 @@ app.whenReady().then(async () => {
     await js("document.getElementById('onboarding-overlay').classList.add('hidden')");
     await require('./model-setup-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, writes });
     await require('./model-accounts-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, writes, overflow });
+    await require('./usage-accounts-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, overflow });
     await require('./slash-help-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState, writes });
     console.log('PASS: model setup desktop/phone onboarding, install approval/progress, sign-ins, API test, local background handoff, skip and re-entry.');
     // Forge Preview uses the same fixture backend, navigation and popup checks.

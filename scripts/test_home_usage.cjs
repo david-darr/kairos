@@ -89,3 +89,17 @@ assert.ok(thin.textContent.includes('Not enough data yet: 3 runs in the last 7 d
 assert.equal(context.render({ models: [{ id: 'l1', name: 'q', kind: 'local', status: 'connected', quota: null, recorded: {}, stats: null }] })
   .all(n => (n.attrs.class || '').includes('rd-usage-speed')).length, 0, 'no runs, no line');
 console.log('PASS: every connected model listed, shared account windows, real meters, 50/80% boundaries, reset copy, tiny usage, stale age, sign-in diagnostics, logos and recorded tokens.');
+{ // Two accounts of one provider: one labelled group each, the default first, each with its own two meters.
+  const acct = (sign_in, name, isDefault) => ({ sign_in, name, email: null, default: isDefault });
+  const reading = (hour, week) => ({ provider: 'claude', status: 'ok', windows: [{ name: '5-hour', used_percent: hour }, { name: 'Weekly', used_percent: week }] });
+  const duo = context.render({ models: [
+    sub('f1', 'claude', reading(72, 90), { account: acct('fed', 'FedStack', false) }),
+    sub('p1', 'claude', reading(34, 61), { account: acct('first', 'Personal', true) }),
+    sub('x1', 'codex', { provider: 'codex', status: 'ok', windows: [{ name: 'Weekly', used_percent: 83 }] }, { account: acct('first', 'First sign-in', true) })] });
+  const names = duo.all(n => n.attrs['data-provider']).map(n => n.children[0].textContent);
+  assert.deepEqual([...names], ['Claude · Personal', 'Claude · FedStack', 'Codex'], 'Each account is labelled, a single account is not');
+  const meters = duo.all(n => n.attrs.role === 'meter').map(n => n.attrs['aria-valuenow']);
+  assert.deepEqual([...meters], ['34', '61', '72', '90', '83'], 'Each account draws its own readings');
+  const lone = context.render({ models: [sub('p1', 'claude', reading(34, 61), { account: acct('first', 'Personal', true) })] });
+  assert.equal(lone.all(n => n.attrs['data-provider'])[0].children[0].textContent, 'Claude', 'One account shows just the provider');
+}

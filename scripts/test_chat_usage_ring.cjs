@@ -3,6 +3,7 @@
 //   - the label beside the ring: "5h 34% · Week 61%", one window alone, the recorded-tokens line for a model with no quota,
 //     the sign-in note, and never a percent that was not measured
 //   - the popover lists every group (Home's card stops at five), the chat's own flagged
+//   - two sign-ins of one provider (Personal and FedStack) are two labelled groups, the default first; the ring is the chat's own
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -64,6 +65,31 @@ const check = (name, fn) => { fn(); passed.push(name); };
   check('a chat whose model is not listed has no row', () => {
     assert.equal(R.rowsFor(models, 'ghost', NOW).here, null);
     assert.equal(R.rowsFor([], 'c1', NOW).rows.length, 0);
+  });
+
+  // Two Claude accounts (core/quota_usage.py): every model entry carries `account`; the default one leads.
+  const acct = (sign_in, name, isDefault) => ({ sign_in, name, email: null, default: isDefault });
+  const two = [
+    { id: 'f1', name: 'Claude Code (FedStack)', provider: 'claude', kind: 'claude_cli', status: 'ok', quota: quota(72, 90), account: acct('fed', 'FedStack', false), recorded: {} },
+    { id: 'p1', name: 'Claude Code', provider: 'claude', kind: 'claude_cli', status: 'ok', quota: quota(34, 61), account: acct('first', 'Personal', true), recorded: {} },
+    { id: 'x1', name: 'Codex', provider: 'codex', kind: 'codex_cli', status: 'ok', quota: quota(8, null), account: acct('first', 'First sign-in', true), recorded: {} },
+  ];
+  check('two accounts of one provider are two labelled groups, the default first', () => {
+    const { rows } = R.rowsFor(two, 'p1', NOW);
+    assert.deepEqual(rows.map(r => r.id), ['claude', 'claude:fed', 'codex']);
+    assert.deepEqual(rows.map(r => r.name), ['Claude · Personal', 'Claude · FedStack', 'Codex']);
+  });
+  check('the ring shows the account the chat uses, with its own figures and name', () => {
+    const fed = R.rowsFor(two, 'f1', NOW).here, own = R.rowsFor(two, 'p1', NOW).here;
+    assert.equal(R.groupIdFor(two, 'f1'), 'claude:fed');
+    assert.equal(fed.name, 'Claude · FedStack');
+    assert.equal(R.ringLabel(fed), '5h 72% · Week 90%');
+    assert.equal(R.ringLabel(own), '5h 34% · Week 61%');
+    assert.match(fed.aria, /^Claude · FedStack: weekly 90 percent/);
+  });
+  check('an account whose default has no model entry still labels itself', () => {
+    const { here } = R.rowsFor(two.slice(0, 1), 'f1', NOW);
+    assert.equal(here.name, 'Claude', 'a lone account needs no label');
   });
   console.log(`PASS: ${passed.length} checks\n - ${passed.join('\n - ')}`);
 })().catch(error => { console.error(error); process.exit(1); });
