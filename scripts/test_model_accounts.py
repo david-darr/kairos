@@ -363,6 +363,70 @@ class ModelAccounts(unittest.TestCase):
                              [{"sign_in": "first", "name": "First sign-in", "email": None, "default": True}])
             self.assertEqual(other["providers"][0]["windows"], [])
 
+    def test_davids_real_shape_lists_both_claude_sign_ins(self):
+        """The shape of David's own profile (2026-12-04): the first Claude sign-in is named "Personal" (first_names), one
+        added sign-in "Fedstack" (sign_ins), the default is the first (nothing stored), and there is a first claude_cli
+        connection plus the sign-in's own. Both must be in `providers` (Home and the notch read them), the first
+        flagged default, and each model carries its own account."""
+        percent = {"personal-token": 34, "fedstack-token": 72}
+
+        class FakeResponse:
+            status_code = 200
+
+            def __init__(self, token):
+                self.token = token
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"five_hour": {"utilization": percent[self.token], "resets_at": None},
+                        "seven_day": {"utilization": percent[self.token] + 20, "resets_at": None}}
+
+        class FakeClient:
+            def __init__(self, *a, **k):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def get(self, url, headers):
+                return FakeResponse(headers["Authorization"].split()[1])
+
+        with accounts.as_account(self.first):
+            fed_id = "fe0d57ac01"
+            # Written the way the app keeps it, not through add(): first_names.claude and one sign-in, no "default".
+            (Path(accounts.account_dir()) / cli_sign_ins.FILE).write_text(json.dumps({
+                "first_names": {"claude": "Personal"},
+                "sign_ins": [{"id": fed_id, "kind": "claude", "name": "Fedstack", "created_at": 1.0}]}), encoding="utf-8")
+            first_endpoint = model_endpoints.create_endpoint("Claude Code", kind="claude_cli")
+            fed_endpoint = model_endpoints.create_endpoint("Claude Code (Fedstack)", kind="claude_cli", cli_sign_in=fed_id)
+            for sign_in in (cli_sign_ins.FIRST, fed_id):
+                os.makedirs(cli_sign_ins.folder_of("claude", sign_in), exist_ok=True)
+            for sign_in, token in ((cli_sign_ins.FIRST, "personal-token"), (fed_id, "fedstack-token")):
+                (Path(cli_sign_ins.folder_of("claude", sign_in)) / ".credentials.json").write_text(json.dumps(
+                    {"claudeAiOauth": {"accessToken": token, "expiresAt": _now_ms() + 3_600_000}}), encoding="utf-8")
+            self.assertEqual([(r["id"], r["name"], r["default"]) for r in cli_sign_ins.list_sign_ins("claude")],
+                             [("first", "Personal", True), (fed_id, "Fedstack", False)])
+            with patch.object(quota_usage.httpx, "Client", FakeClient):
+                overlay = quota_usage.get_usage_overlay()
+                quota_usage._bot_plan_cache.clear()
+                plan = quota_usage.get_bot_plan()
+            self.assertEqual([(p["provider"], p["account"]["name"], p["account"]["default"]) for p in overlay["providers"]],
+                             [("claude", "Personal", True), ("claude", "Fedstack", False)])
+            self.assertEqual([p["windows"][0]["used_percent"] for p in overlay["providers"]], [34, 72])
+            self.assertEqual([p["status"] for p in overlay["providers"]], ["ok", "ok"])
+            by_id = {m["id"]: m for m in overlay["models"]}
+            self.assertEqual(by_id[first_endpoint["id"]]["account"]["name"], "Personal")
+            self.assertEqual(by_id[fed_endpoint["id"]]["account"]["name"], "Fedstack")
+            self.assertEqual(by_id[fed_endpoint["id"]]["quota"]["windows"][0]["used_percent"], 72)
+            # The Bots plan (the Home card and the iOS panel read it) lists both too.
+            self.assertEqual([p["account"]["name"] for p in plan["providers"] if p["provider"] == "claude"], ["Personal", "Fedstack"])
+            self.assertNotIn("-token", json.dumps(overlay))
+
     def test_signing_out_runs_the_cli_in_that_folder_only(self):
         work, personal = self._two_claude(self.bea)
         fake = Path(_DATA.name, "fake_claude_logout.py")

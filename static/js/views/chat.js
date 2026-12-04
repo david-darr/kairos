@@ -53,7 +53,7 @@ import { attachmentMedia } from '../mediaInline.js';
 import { mediaKind, isInlineMedia, contentURL } from '../mediaItems.js';
 import { openMediaViewer, closeMediaViewer } from '../mediaViewer.js';
 import { motionMs, motionCurve } from '../motionTokens.js';
-import { mountUsageRing, MODEL_EVENT, REPLY_EVENT } from '../chatUsageRing.js';
+import { mountUsageRing, contextReading, MODEL_EVENT, REPLY_EVENT, CONTEXT_EVENT } from '../chatUsageRing.js';
 
 // Composer rebuilt to match Odysseus's actual chat-input-bar structure
 // (David's ask 2026-08-31, cross-checked against the real repo at
@@ -1301,13 +1301,8 @@ export async function render(container, tabId, options = {}) {
       refocusPill = false;
     }
   }
-  // Context meter (David's ask 2026-09-15) — how full THIS chat's context
-  // currently is, which is a different question from the Home tab's
-  // cumulative token spend. Hidden until a turn actually reports usable
-  // usage, so it never occupies the composer with a placeholder.
-  const contextPill = el("button", { type: 'button', id: "context-pill", class: "context-pill", hidden: true,
-    'aria-label': 'Conversation capacity', 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
-    onclick: () => toggleUsageMeter(contextPill) });
+  // Context meter (David's ask 2026-09-15): how full THIS chat's context is. Since 2026-12-04 it has no pill of its own: the
+  // reading is one line in the Model usage popover (chatUsageRing.js), and Chat details has the full breakdown.
   // Model usage under the prompt (U1): the two-ring meter for this chat's model; its popover opens Chat details.
   const usageRing = mountUsageRing({ onDetails: anchor => toggleUsageMeter(anchor) });
 
@@ -1352,7 +1347,6 @@ export async function render(container, tabId, options = {}) {
   const agentItem = menuItem(ICONS.agents || ICON_PROMPT, 'Mention an agent', () => { closeMenu(overflowMenu); chatReferences?.openPicker({ kind: 'agent' }); });
   const noteItem = menuItem(ICONS.notes || ICON_DOC, 'Vault note', () => { closeMenu(overflowMenu); chatReferences?.openPicker({ kind: 'note' }); });
   inputLeft.replaceChildren(overflowWrap, workspacePill);
-  mobileHeader.insertBefore(contextPill, mobileHeader.querySelector('.chat-phone-tools'));
   const inputRight = promptBar.right;
 
   const composer = promptBar.bar;
@@ -1412,8 +1406,7 @@ export async function render(container, tabId, options = {}) {
       // Phones keep the workspace in the composer and the meter in the header.
       promptContext.remove(); promptFoot.remove();
       inputLeft.append(workspacePill);
-      mobileHeader.insertBefore(contextPill, mobileHeader.querySelector('.chat-phone-tools'));
-      mobileHeader.insertBefore(usageRing.button, contextPill);
+      mobileHeader.insertBefore(usageRing.button, mobileHeader.querySelector('.chat-phone-tools'));
       inputHelp.append(composerHint);
       extraTools.append(captureItem, docItem, workspaceItem, browseItem, computerBtn, integrationsItem, compactBtn, computerWatch, inputHelp);
       overflowMenu.replaceChildren(attachItem, cameraItem, skillItem, composerDivider, composerOptions, extraTools);
@@ -1430,10 +1423,10 @@ export async function render(container, tabId, options = {}) {
       inputLeft.insertBefore(permissionWrap, workspacePill);
       inputLeft.append(computerWatch);
       // Desktop prompt card (desktop redesign, 2026-10-28): where the chat runs sits on a tab above
-      // the card, and the hint and the context meter sit under it.
+      // the card, and the hint and the Model usage button sit under it.
       promptContext.append(workspacePill);
       dock.insertBefore(promptContext, composer);
-      promptFoot.replaceChildren(composerHint, usageRing.button, contextPill);
+      promptFoot.replaceChildren(composerHint, usageRing.button);
       dock.append(promptFoot);
     }
   };
@@ -2305,95 +2298,52 @@ function setupChatModel() {
 // falls on its own after a compaction and is per-chat by construction (each
 // session stores its own; see core/session_manager.py's set_context_state).
 //
-// Everything here fails quiet: no reading, no meter. A number is only ever
-// rendered when the server sent a real measurement, and a percentage only
-// when a capacity is genuinely known — an estimated capacity says so in the
-// tooltip rather than passing itself off as measured.
-function formatTokens(n) {
-  if (!Number.isFinite(n)) return '';
-  if (n >= 1000000) return `${(n / 1000000).toFixed(n >= 10000000 ? 0 : 1)}M`;
-  if (n >= 1000) return `${(n / 1000).toFixed(n >= 100000 ? 0 : 1)}k`;
-  return String(n);
-}
-
-// Same "getting full" threshold the pill already turns amber at — the
-// button offers the fix for the state the meter is already warning about,
-// rather than a separately-tuned number.
+// Everything here fails quiet: no reading, no line. A number is only ever shown when the server sent a real
+// measurement, and a percentage only when a capacity is genuinely known (contextReading in chatUsageRing.js).
+// Same "getting full" threshold the reading turns amber at: the Compact button offers the fix for the state the
+// meter is already warning about, rather than a separately-tuned number.
 const COMPACT_SHOW_THRESHOLD = 70;
 
+let contextShownFor = null;
+function paintContext(sessionId, reading) {
+  contextShownFor = reading ? sessionId : null;
+  document.dispatchEvent(new CustomEvent(CONTEXT_EVENT, { detail: { reading } }));
+}
+
 async function refreshContextMeter(sessionId) {
-  const pill = document.getElementById('context-pill');
   const compactBtn = document.getElementById('chat-compact');
-  if (!pill) return;
+  if (!document.getElementById('chat-messages')) return;
   if (closeUsageMeter && document.getElementById('usage-meter')?.dataset.sessionId !== sessionId) closeUsageMeter();
-  if (!sessionId) { pill.hidden = true; if (compactBtn) compactBtn.hidden = true; return; }
+  // Another chat's reading is never left standing while this one's is read.
+  if (contextShownFor !== sessionId) paintContext(null, null);
+  if (!sessionId) { if (compactBtn) compactBtn.hidden = true; return; }
   let state = null;
   try { state = await api(`/api/sessions/${sessionId}/context`); } catch { /* a missing reading is not an error worth surfacing */ }
-  // The chat may have been switched while that request was in flight — a
-  // stale reading must never be painted onto a different session's composer.
-  if (sessionId !== activeSessionId || !pill.isConnected) return;
-  if (!state || !state.available || !Number.isFinite(state.used_tokens)) {
-    if (compactBtn) compactBtn.hidden = true;
-    // No context reading, but the chat may still have recorded runs (a provider that reports no prompt size,
-    // a reading cleared by a model switch): the pill then opens the usage meter alone, so a reopened chat
-    // shows its stored figures before any new turn (unit 1).
+  // The chat may have been switched while that request was in flight: a stale reading must never be shown for a
+  // different session.
+  if (sessionId !== activeSessionId || !document.getElementById('chat-messages')) return;
+  const measured = !!state && state.available && Number.isFinite(state.used_tokens);
+  const percent = measured && Number.isFinite(state.percent) ? state.percent : null;
+  if (compactBtn) compactBtn.hidden = !(percent !== null && percent >= COMPACT_SHOW_THRESHOLD);
+  let hasRuns = false;
+  if (!measured) {
+    // No context reading, but the chat may still have recorded runs (a provider that reports no prompt size, a
+    // reading cleared by a model switch): the popover then says "n/a" and Chat details shows the stored figures.
     let usage = null;
     try { usage = await api(`/api/sessions/${sessionId}/usage`); } catch { /* no usage is not an error worth surfacing */ }
-    if (sessionId !== activeSessionId || !pill.isConnected) return;
-    if (!usage || !usage.runs) { pill.hidden = true; return; }
-    delete pill.dataset.level;
-    pill.replaceChildren(contextText('unavailable', 'n/a'));
-    pill.title = 'Context unavailable. Open Chat details for recorded usage.';
-    pill.setAttribute('aria-label', 'Context unavailable. Open Chat details');
-    pill.hidden = false;
-    return;
+    if (sessionId !== activeSessionId || !document.getElementById('chat-messages')) return;
+    hasRuns = !!usage?.runs;
   }
-
-  const used = state.used_tokens;
-  const capacity = Number.isFinite(state.capacity_tokens) ? state.capacity_tokens : null;
-  const percent = Number.isFinite(state.percent) ? state.percent : null;
-  if (compactBtn) compactBtn.hidden = !(percent !== null && percent >= COMPACT_SHOW_THRESHOLD);
-  pill.replaceChildren();
-  if (percent !== null && capacity) {
-    // A ring that fills with the conversation: 2*pi*7 is the circumference.
-    const ring = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    ring.setAttribute('viewBox', '0 0 18 18');
-    ring.setAttribute('class', 'context-ring');
-    ring.setAttribute('aria-hidden', 'true');
-    ring.innerHTML = `<circle cx="9" cy="9" r="7" class="context-ring-track"/><circle cx="9" cy="9" r="7" class="context-ring-fill" pathLength="100" stroke-dasharray="${Math.min(percent, 100)} 100" transform="rotate(-90 9 9)"/>`;
-    // Purely visual thresholds for "getting full" — they change the colour,
-    // never the reported number.
-    pill.dataset.level = percent >= 90 ? 'high' : percent >= 70 ? 'warn' : 'ok';
-    pill.append(ring, contextText(`${percent}%`));
-    const basis = state.estimated_capacity ? 'estimated capacity' : 'reported by the provider';
-    pill.title = `Context: ${used.toLocaleString()} of ${capacity.toLocaleString()} tokens (${basis}).`;
-    if (state.estimated_occupancy) pill.title += ' Context use estimated by the provider after compaction.';
-  } else {
-    // Real measurement, unknown ceiling: show the honest absolute number
-    // rather than inventing a denominator to make a percentage out of.
-    delete pill.dataset.level;
-    pill.append(contextText(formatTokens(used)));
-    pill.title = `Context: ${used.toLocaleString()} tokens. No context capacity is published for this model.`;
-  }
-  if (Number.isFinite(state.updated_at)) pill.title += `\nMeasured ${new Date(state.updated_at * 1000).toLocaleString()}.`;
-  pill.setAttribute('aria-label', pill.title);
-  pill.hidden = false;
+  paintContext(sessionId, contextReading(state, hasRuns));
 }
 
-// The pill's words: "Context" and the reading. A phone's 44px pill drops the word, and `short` stands in for a
-// long reading there (static/css/interface.css).
-function contextText(value, short) {
-  return el('span', { class: 'context-text' }, [el('span', { class: 'context-label', text: 'Context ' }),
-    el('span', { class: 'context-value', text: value, ...(short ? { 'data-short': short } : {}) })]);
-}
-
-// The usage meter (Session Usage and Model Tracking, unit 1): the pill's popover with this chat's recorded
+// The usage meter (Session Usage and Model Tracking, unit 1): the Model usage popover's Chat details, with this chat's recorded
 // figures and a Compact button. Read fresh on every open; a stale reading is never painted onto another chat.
 let closeUsageMeter = null;
 async function toggleUsageMeter(pill) {
   if (closeUsageMeter) { closeUsageMeter(); return; }
   const sessionId = activeSessionId;
-  if (!sessionId) { toast(pill.title); return; }
+  if (!sessionId) return;
   const menu = el('div', { class: 'overflow-menu usage-meter-popover rd-menu', id: 'usage-meter', role: 'dialog', 'aria-label': 'Chat details',
     'data-session-id': sessionId });
   const close = () => {

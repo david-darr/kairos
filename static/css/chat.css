@@ -241,23 +241,8 @@
 .model-custom-details[open] summary::before { transform: rotate(90deg); }
 .model-custom-details summary:hover { color: var(--text); }
 
-/* -- context meter ------------------------------------------------------ */
-/* Deliberately quiet: this reports state, it is not a control. It stays
-   hidden entirely until a turn reports a real measurement. */
-/* Context: a small ring, the share of the window this chat now fills. */
-.context-pill { display: flex; align-items: center; gap: 5px; padding: 4px 6px; border-radius: 999px; font-size: 11px; color: var(--text-faint); cursor: default; }
-.context-pill[hidden] { display: none; }
 #overflow-menu .overflow-menu-item[hidden] { display: none; }
-.context-ring { width: 16px; height: 16px; flex-shrink: 0; }
-.context-ring-track { fill: none; stroke: var(--border-strong); stroke-width: 2.2; }
-.context-ring-fill { fill: none; stroke: var(--text-dim); stroke-width: 2.2; stroke-linecap: round; transition: stroke-dasharray var(--rd-dur-tab) var(--rd-ease); }
-.context-text { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.context-pill[data-level='warn'] .context-ring-fill { stroke: var(--warn); }
-.context-pill[data-level='warn'] .context-text { color: var(--warn); }
-.context-pill[data-level='high'] .context-ring-fill { stroke: var(--danger); }
-.context-pill[data-level='high'] .context-text { color: var(--danger); }
-@media (prefers-reduced-motion: reduce) { .context-ring-fill { transition: none; } }
-/* Chat details: the context pill's popover (Session Usage and Model Tracking), after Hermes mobile's
+/* Chat details: the Model usage popover's details view (Session Usage and Model Tracking), after Hermes mobile's
    Session Details in Kairos's own tokens. Context, Model and Usage cards; a full sheet on a phone.
    Figures are read-only; n/a is dimmed, never shown as zero. */
 .usage-meter-popover { width: 340px; z-index: 70; overflow-y: auto; }
@@ -969,10 +954,11 @@
 
 /* -- usage ring under the prompt (chat workspace unit U1, 2026-12-03; static/js/chatUsageRing.js) --------------------
    The two-ring model meter (outer weekly, inner 5-hour, as Home's Model usage card) and its popover. The prompt bar is
-   untouched: the ring sits in the foot line beside the context pill, or in the phone header where the pill is. */
+   untouched: the button sits in the foot line under the prompt, or in the phone header. */
 .usage-ring-root { position: relative; display: inline-flex; flex: none; min-width: 0; margin-inline-start: auto; }
 .usage-ring-root:not(:has(.usage-ring:not([hidden]))) { display: none; }
-.usage-ring { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 9px 0 3px; border: 1px solid transparent; border-radius: 999px; background: transparent;
+/* The ring is 26 px: in a 32 px pill it sits 3 px from the top, the bottom and the left edge alike (border included). */
+.usage-ring { display: inline-flex; align-items: center; gap: 7px; box-sizing: border-box; height: 32px; padding: 0 12px 0 2px; border: 1px solid transparent; border-radius: 999px; background: transparent;
   color: var(--rd-ink-dim, var(--text-dim)); font: 11.5px var(--rd-font-ui, inherit); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
 .usage-ring[hidden] { display: none; }
 .usage-ring:hover, .usage-ring[aria-expanded="true"] { border-color: var(--rd-line, var(--border)); background: color-mix(in srgb, var(--rd-ink, var(--text)) 7%, transparent); color: var(--rd-ink, var(--text)); }
@@ -998,17 +984,28 @@
 .usage-ring-key { flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .usage-ring-key-hour { background: var(--rd-working, var(--accent)); }
 .usage-ring-key-week { background: var(--rd-gold, var(--accent)); }
-.usage-ring-foot { display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--rd-line, var(--border)); }
+/* This chat's context, one line: the label, the reading, what it is of, and a thin bar when the window is known. */
+.usage-ring-context { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 8px 0; border-top: 1px solid var(--rd-line, var(--border)); font-size: 12px; color: var(--text-dim); }
+.usage-ring-ctx-label { font-size: var(--rd-label-size, 11px); font-weight: 600; letter-spacing: var(--rd-label-tracking, .1em); text-transform: uppercase; color: var(--text-faint); }
+.usage-ring-ctx-value { font-size: 13.5px; font-weight: 600; color: var(--rd-ink, var(--text)); font-variant-numeric: tabular-nums; }
+.usage-ring-ctx-detail { font-variant-numeric: tabular-nums; }
+.usage-ring-ctx-bar { flex: 0 0 100%; height: 4px; margin-top: 4px; border-radius: 2px; overflow: hidden; background: var(--rd-line, var(--border)); }
+.usage-ring-ctx-bar i { display: block; height: 100%; border-radius: inherit; background: var(--text-dim); transition: width var(--rd-dur-tab, 200ms) var(--rd-ease, ease); }
+.usage-ring-context[data-level='warn'] .usage-ring-ctx-value { color: var(--warn); }
+.usage-ring-context[data-level='warn'] .usage-ring-ctx-bar i { background: var(--warn); }
+.usage-ring-context[data-level='high'] .usage-ring-ctx-value { color: var(--danger); }
+.usage-ring-context[data-level='high'] .usage-ring-ctx-bar i { background: var(--danger); }
+@media (prefers-reduced-motion: reduce) { .usage-ring-ctx-bar i { transition: none; } }
+.usage-ring-actions { display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--rd-line, var(--border)); }
 .usage-ring-details { min-height: 30px; padding: 4px 12px; border: 1px solid var(--rd-line-strong, var(--border-strong)); border-radius: 999px; background: transparent; color: var(--rd-ink, var(--text)); font: 500 12px var(--rd-font-ui, inherit); cursor: pointer; }
 .usage-ring-details:hover { background: color-mix(in srgb, var(--rd-ink, var(--text)) 8%, transparent); }
 @media (max-width: 768px) {
-  /* In the header, in the slot beside the context pill: the rings alone, a 44 px target; the popover drops from the header. */
+  /* In the header: the rings alone, a 44 px target; the popover drops from the header. */
   .usage-ring-root { margin-inline-start: 0; }
   .usage-ring { width: 44px; height: 44px; padding: 0; justify-content: center; border-radius: 50%; }
   .usage-ring-label { display: none; }
   .usage-ring-pop { position: fixed; inset-inline: 12px; top: 72px; bottom: auto; width: auto; max-width: none; max-height: calc(100dvh - 96px); overflow-y: auto; }
   .usage-ring-details { min-height: 44px; }
-  .chat-mobile-header:has(.usage-ring-root:not(:has(.usage-ring[hidden]))) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px 44px 44px; }
-  .chat-mobile-header:has(.usage-ring-root:not(:has(.usage-ring[hidden]))):has(.context-pill[hidden]) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px 44px; }
+  .chat-mobile-header:has(.usage-ring-root:not(:has(.usage-ring[hidden]))) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px 44px; }
 }
 @media (prefers-reduced-motion: no-preference) { .usage-ring-week, .usage-ring-hour { transition: stroke-dasharray var(--rd-dur-tab, 200ms) var(--rd-ease, ease); } }
