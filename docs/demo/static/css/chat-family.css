@@ -2,8 +2,19 @@
    Colours and motion come from the shared tokens only, so Night and Parchment both follow. */
 
 /* -- a chat under the chat that started it, in every list ------------------------------------------------ */
-.is-nested-chat { margin-inline-start: calc(var(--family-level, 0) * 14px); max-width: calc(100% - var(--family-level, 0) * 14px); position: relative; }
-.is-nested-chat::before { content: ''; position: absolute; left: -8px; top: 6px; bottom: 6px; width: 1px; background: var(--rd-line-strong, var(--border-strong)); }
+/* A child sits 18 px deeper per level, joined to its parent by an elbow line (::before; ::after carries it on down when a
+   sibling follows), with a smaller, dimmer title (S1, 2026-12-03). Logical properties keep right-to-left right. */
+.is-nested-chat { --family-step: 18px; margin-inline-start: calc(var(--family-level, 0) * var(--family-step)); max-width: calc(100% - var(--family-level, 0) * var(--family-step)); position: relative; font-size: 13px; }
+.is-nested-chat::before { content: ''; position: absolute; inset-inline-start: -11px; top: -3px; height: calc(50% + 3px); width: 10px; pointer-events: none;
+  border-inline-start: 1.5px solid var(--rd-line-strong, var(--border-strong)); border-bottom: 1.5px solid var(--rd-line-strong, var(--border-strong)); border-end-start-radius: 7px; }
+.is-nested-chat.has-next-sibling::after { content: ''; position: absolute; inset-inline-start: -11px; top: 50%; bottom: -3px; pointer-events: none;
+  border-inline-start: 1.5px solid var(--rd-line-strong, var(--border-strong)); }
+.is-nested-chat :is(.rd-chat-row-name, .rd-chat-row-title, .rd-history-name, .ms-history-main strong) { font-size: 13px; color: var(--rd-ink-dim, var(--text-dim)); }
+/* Rows that clip their own overflow would cut the elbow off. */
+.session-item.is-nested-chat, .ms-history-row.is-nested-chat { overflow: visible; }
+/* The Conversations list sets its own margin with an id selector; a child's indent must beat it. */
+.kairos-redesign:is([data-view=chat], [data-view=home], [data-view=mobileLaunch]) #sessions-list .session-item.is-nested-chat {
+  margin-inline-start: calc(var(--family-level, 0) * var(--family-step)); max-width: calc(100% - var(--family-level, 0) * var(--family-step)); }
 .is-nested-chat[hidden], .chat-family-fold[hidden], .rd-chat-family[hidden] { display: none; }
 .chat-family-fold { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 22px; min-width: 22px; padding: 0; margin-inline-end: 2px;
   border: 0; border-radius: 6px; background: transparent; color: var(--rd-ink-dim, var(--text-dim)); cursor: pointer; }
@@ -14,11 +25,13 @@
 .rd-chat-family { display: flex; align-items: center; min-width: 0; }
 .rd-chat-family > .rd-chat-row { flex: 1 1 auto; min-width: 0; }
 /* In the sidebar a child lines up past its parent's fold (22 px), not under it. */
-.rd-chat-list .rd-chat-row.is-nested-chat { margin-inline-start: calc(var(--family-level, 0) * 24px); max-width: calc(100% - var(--family-level, 0) * 24px); }
+.rd-chat-list .rd-chat-row.is-nested-chat { margin-inline-start: calc(24px + (var(--family-level, 1) - 1) * var(--family-step)); max-width: calc(100% - 24px - (var(--family-level, 1) - 1) * var(--family-step)); }
 .rd-history-row > .chat-family-fold { align-self: center; }
 @media (max-width: 768px) {
   .chat-family-fold { width: 44px; height: 44px; min-width: 44px; margin-inline-end: 0; }
-  .is-nested-chat { margin-inline-start: calc(var(--family-level, 0) * 12px); max-width: calc(100% - var(--family-level, 0) * 12px); }
+  /* The phone's Chats list draws a row separator in ::before (and one rule hides it) and clips overflow; a child's elbow replaces it. */
+  .kairos-redesign[data-view=mobileLaunch] .ms-shell .ms-history-row.is-nested-chat { overflow: visible; }
+  .kairos-redesign[data-view=mobileLaunch] .ms-shell .ms-history-row.is-nested-chat::before { display: block; top: -3px; inset-inline-start: -11px; right: auto; width: 10px; height: calc(50% + 3px); background: none; }
 }
 
 /* -- a brief from a parent, a report from a child ---------------------------------------------------------- */

@@ -135,6 +135,7 @@
       return json({ stopping: active });
     }
     if (path === "/api/settings/computer-use") { state.computerUse = body; return json({ ok: true }); }
+    if (path === "/api/settings/reply-style") { state.chatReplyStyle = body.style === "detailed" ? "detailed" : "direct"; return json({ ok: true, chat_reply_style: state.chatReplyStyle }); }
     const workspaceMatch = path.match(/^\/api\/sessions\/([^/]+)\/workspace$/);
     if (workspaceMatch) {
       if (store.sessions[workspaceMatch[1]]) store.sessions[workspaceMatch[1]].workspace_dir = body.path;

@@ -44,6 +44,9 @@ DEFAULTS: dict[str, Any] = {
     # message (roadmap phase 3, 2026-10-05; services/chat_service.py).
     "auto_compact": True,
     "auto_compact_tokens": None,
+    # How an ordinary chat's replies are written (chat workspace unit A1, 2026-12-03; core/system_prompt.py REPLY_STYLE):
+    # "direct" (the default) leads with the answer and does not narrate steps, "detailed" leaves that block out. Per account.
+    "chat_reply_style": "direct",
     # A local/API chat on any window gets the core tools and finds the rest
     # through the tool search (2026-10-28): the whole list resent every turn
     # was about 11,000 tokens. Off restores the full list on a large window.
@@ -149,7 +152,7 @@ def update_settings(**fields) -> dict:
 ACCOUNT_KEYS = {"vault_dir", "auto_enabled_builtins", "seeded_skills", "seeded_skill_hashes",
                 "vault_pins", "vault_daily_folder", "vault_daily_template", "forge_root", "design_default_look",
                 "onboarding_complete", "auto_compact", "auto_compact_tokens", "helper_endpoint_id", "computer_steps_days",
-                "ring_preference"}
+                "ring_preference", "chat_reply_style"}
 
 
 def _account_file(account_id=None) -> str:

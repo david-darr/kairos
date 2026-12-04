@@ -269,7 +269,8 @@ class CodexBrain:
                  session_id: str | None = None, model: str | None = None, is_admin: bool = False,
                  project_id: str | None = None, effort: str | None = None, agent_prompt: str = "",
                  agent_auto: bool = False, agent_id: str | None = None, read_only: bool = False,
-                 integration_ids: list[str] | None = None):
+                 integration_ids: list[str] | None = None, reply_style: bool = False):
+        self.reply_style = reply_style  # system_prompt.REPLY_STYLE; fixed for this connection's life
         self.cwd = cwd_override or vault_dir or resolve_vault_dir()
         # A chat with an agent (services/agent_service.py): its frozen
         # identity and notes. Codex reaches Kairos through its CLI, which has
@@ -609,7 +610,7 @@ class CodexBrain:
             full_access=self.is_admin and self.permission_mode == "auto" and not self.agent_auto,
             agent=bool(self.agent_id), computer_available=bool(self.session_id or self.agent_id),
             integration_ids=self.integration_ids, read_only=self.read_only,
-            agent_roots=self._agent_roots() if self.agent_auto else None,
+            agent_roots=self._agent_roots() if self.agent_auto else None, reply_style=self.reply_style,
         )
         # Codex 0.173 restores its developer message on resume and only
         # renders it again when building a new context window. Keep the

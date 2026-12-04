@@ -1082,6 +1082,24 @@ async function renderAddedModelsPanel(body, status, page) {
       + claudeMinNote + " Lower limits can still apply to Codex, API and local chats.",
     control: el("div", { class: "set-row-actions" }, [compactTokens, saveCompactTokens]),
   })]);
+  // Replies (chat workspace unit A1, 2026-12-03; core/system_prompt.py REPLY_STYLE): Direct (the default) tells an ordinary chat to
+  // lead with the answer and not narrate its steps; Detailed leaves that out. Per account; an open chat takes it at its next message.
+  const replyStyle = customSelect({ class: "reply-style", "aria-label": "Replies" }, [
+    el("option", { value: "direct", text: "Direct" }), el("option", { value: "detailed", text: "Detailed" })]);
+  replyStyle.value = settings.chat_reply_style === "detailed" ? "detailed" : "direct";
+  replyStyle.addEventListener("change", async () => {
+    try {
+      const saved = await api("/api/settings/reply-style", { method: "POST", body: JSON.stringify({ style: replyStyle.value }) });
+      replyStyle.value = saved.chat_reply_style;
+      toast(saved.chat_reply_style === "detailed" ? "Replies are detailed" : "Replies are direct", "success");
+    } catch (problem) { toast(problem.message, "error"); }
+  });
+  const replies = group({ title: "Replies", cls: "reply-style-settings" }, [row({
+    title: "How chats write replies",
+    description: "Direct leads with the answer and leaves out the step-by-step narration, since every tool call is already shown. "
+      + "Detailed lets the model explain as it goes. Bots keep their own voice either way. A chat already open takes the change at its next message.",
+    control: replyStyle,
+  })]);
   // Helpers (roadmap phase 5, 2026-10-06; core/helpers.py): the model the
   // delegate tool's read-only helpers run on. Never Claude or Codex, whose own
   // tools can't be limited to reading.
@@ -1109,7 +1127,7 @@ async function renderAddedModelsPanel(body, status, page) {
     const list = endpoints.filter((e) => e.kind === kind && !e.shared);
     return group({ title }, list.length ? list.map(endpointRow) : [empty("None added")]);
   }), ...(sharedList.length ? [group({ title: "Shared with you", description: "Connections other accounts on this Kairos let you use." }, sharedList.map(endpointRow))] : []),
-  longChats, helpers);
+  longChats, replies, helpers);
   if (!endpoints.length) body.prepend(note(["Nothing added yet. ", el("button", { type: "button", class: "btn quiet", text: "Add a model", onclick: () => selectSection("add-models") })]));
 }
 
