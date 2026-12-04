@@ -603,7 +603,7 @@ app.whenReady().then(async () => {
     // The Bots redesign (2026-10-28): --bots-<name>-only runs scripts/bots-<name>-checks.cjs; the full run does them all.
     const runBotsCheck = (file) => require('./' + file)({ js, waitFor, delay, navigate, win, capture, writes, reads, demoState, base, overflow,
       agents: calendarFixtures.agentsFixture, fixtures: calendarFixtures, liveChunk, liveEvent, liveFinish, liveChange, liveBroadcast, liveRuns, openPopup, closePopup });
-    const botsFlag = process.argv.map(arg => arg.match(/^--bots-([a-z0-9-]+)-only$/)?.[1]).find(Boolean);
+    const botsFlag = process.argv.map(arg => arg.match(/^--bots-([a-z0-9-]+)-only$/)?.[1]).find(Boolean) || (process.argv.includes('--kip-only') ? 'kip' : undefined);  // --kip-only: Kip's row, page and panel
     if (botsFlag) {
       const file = `bots-${botsFlag}-checks.cjs`;
       assert.ok(botsChecks.includes(file), 'No such Bots check: scripts/' + file);

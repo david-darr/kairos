@@ -11,6 +11,11 @@
 // (botsFaceZoom.js).
 //
 // The bot panel (botsPanelHost.js, botsPanel.js) is still the home of every setting; the Access rows and the More menu open it on a section.
+//
+// Kip (2026-12-04, Kip K3): the front desk is laid out as a companion (options.companion, set by views/kip.js, which is the only door; Kip's
+// old Bots-mode page is gone). A centred face (live, 84 px) with its name in a pill and one status line, no hero switch: the page's other
+// sections (Tasks, Make, Inbox, Routines, Access) and Today open from the More menu, and Details (kipPanel.js) opens on the right. The
+// conversation is the same thread and the same prompt bar as before.
 import { api, confirmDialog, toast } from '../api.js';
 import { mountBotsChat } from '../botsChat.js';
 import { botKip, stateForBot } from '../botsKip.js';
@@ -24,6 +29,8 @@ import { GlassSwitch, reducedMotion } from '../botsPageParts.js';
 import { playFaceZoom } from '../botsFaceZoom.js';
 import { ongoingCallName } from '../agentCall.js';
 import * as chatStream from '../chatStream.js';
+import { companion as kipRecord, onCompanion, refreshCompanion } from '../kipCompanion.js';
+import { statusLine as kipStatusLine } from '../kipRowModel.js';
 
 const SHELL_CSS = '/static/css/bots-shell.css';
 const PAGE_CSS = '/static/css/bots-page.css';
@@ -98,12 +105,19 @@ export async function render(container, tabId, options = {}) {
     return undefined;
   }
   let agent = detail.agent;
-  remember(agent.id);
+  // Kip has one page (views/kip.js): a link that still reaches the bot page of the front desk goes there, with what it carried.
+  if (agent.builtin === 'front_desk' && !options.companion) {
+    const carried = Object.fromEntries(['sessionId', 'messageId', 'panel', 'panelPage', 'panelCard'].filter(key => options[key]).map(key => [key, options[key]]));
+    go('kip', carried);
+    return undefined;
+  }
+  if (!options.companion) remember(agent.id);
 
   container.classList.add('bots-shell-view');
   let disposed = false, mainId = '', kipState = '', models = [], approval = '';
-  let threads = [], currentId = '', needsCount = 0, sectionNow = 'chat', chat = null, opening = 0, fdTab = 'chat';
+  let threads = [], currentId = '', needsCount = 0, tasksCount = 0, sectionNow = 'chat', chat = null, opening = 0, fdTab = 'chat';
   const fdMode = agent.builtin === 'front_desk';
+  const companionPage = fdMode && !!options.companion;
   const SECTIONS_NOW = fdMode ? SECTIONS_FD : SECTIONS;
   const threadIds = () => new Set(threads.map(item => item.id));
   const offs = [];
@@ -113,21 +127,34 @@ export async function render(container, tabId, options = {}) {
   const back = h('button', { type: 'button', class: 'bots-glass-btn bots-head-back rd-press rd-press-round', 'aria-label': 'All bots', title: 'All bots', onclick: () => go('botsHome') }, [icon('arrow-left', { size: 18 })]);
   const callButton = h('button', { type: 'button', class: 'bots-glass-btn bots-hero-call rd-press rd-press-round', 'aria-label': `Call ${agent.name}`, title: 'Call', disabled: true }, [icon('phone', { size: 18 })]);
   const moreButton = h('button', { type: 'button', class: 'bots-glass-btn bots-hero-more rd-press rd-press-round', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu' }, [icon('ellipsis', { size: 18 })]);
-  const topbar = h('div', { class: 'bots-topbar' }, [back, h('span', { class: 'bots-head-fill' }), callButton, moreButton]);
+  // Kip's page: no way back to All bots (Kip is a place of its own). On a phone the menu opens the drawer; at the right, More, Call and Details.
+  const menuButton = h('button', { type: 'button', class: 'bots-glass-btn kc-menu rd-press rd-press-round', 'aria-label': 'Open menu', 'aria-haspopup': 'dialog', 'aria-controls': 'ms-drawer', 'aria-expanded': 'false' }, [icon('ellipsis', { size: 18 })]);
+  menuButton.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h11"/></svg>';
+  menuButton.addEventListener('click', () => import('../mobileSidebar.js').then(module => module.openDrawer(menuButton)));
+  const detailsButton = h('button', { type: 'button', class: 'bots-glass-btn kc-details rd-press rd-press-round', 'aria-label': 'Show details', title: 'Details', 'aria-pressed': 'false', 'aria-controls': 'kc-panel' }, [icon('panel-right', { size: 18 })]);
+  const topbar = h('div', { class: 'bots-topbar' }, companionPage
+    ? [menuButton, h('span', { class: 'bots-head-fill' }), moreButton, callButton, detailsButton]
+    : [back, h('span', { class: 'bots-head-fill' }), callButton, moreButton]);
 
   // -- Hero ---------------------------------------------------------------------------------------------
   const faceBox = h('div', { class: 'bots-hero-face' });
+  const FACE = companionPage ? 84 : 104;
   let kip = null, faceKey = '';
   const paintFace = () => {
     const key = JSON.stringify([agent.avatar, agent.avatar_image, agent.color, agent.id]);
     if (key === faceKey) return;
     faceKey = key;
-    if (agent.avatar_image && !fdMode) { kip = null; faceBox.replaceChildren(agentAvatar(agent, 104)); return; }
-    kip = botKip(agent, { size: 104, state: kipState || 'idle', beat: 'arrive' });
+    if (agent.avatar_image && (!fdMode || companionPage)) { kip = null; faceBox.replaceChildren(agentAvatar(agent, FACE)); return; }
+    kip = botKip(agent, { size: FACE, state: kipState || 'idle', beat: 'arrive' });
     faceBox.replaceChildren(kip);
     if (fdMode) queueMicrotask(() => chat?.repaint?.());  // the front desk sets its own pose again on the new face
   };
-  const nameEl = h('h1', { class: 'bots-hero-name bots-head-name', text: agent.name });
+  // The name Kip is called by: "Your Kip" until the person names it (the companion record), else its name.
+  const shownName = () => (companionPage ? kipRecord()?.display_name || agent.name : agent.name);
+  const nameEl = companionPage
+    ? h('button', { type: 'button', class: 'kc-name rd-press', 'aria-haspopup': 'dialog', text: shownName() })
+    : h('h1', { class: 'bots-hero-name bots-head-name', text: agent.name });
+  const kcStatus = h('p', { class: 'kc-status', 'aria-live': 'polite' });
   const metaEl = h('div', { class: 'bots-hero-meta' });
   const statusEl = h('div', { class: 'bots-head-status', 'aria-live': 'polite' });
   const fdStatus = h('div', { class: 'bots-fd-status' });
@@ -138,12 +165,26 @@ export async function render(container, tabId, options = {}) {
   const paintMeta = () => {
     const parts = [agent.role, modelLabel(), approval ? APPROVAL_WORDS[approval] || approval : ''].filter(Boolean);
     metaEl.textContent = parts.join(' · ');
-    nameEl.textContent = agent.name;
+    nameEl.textContent = shownName();
   };
   const sectionSwitch = GlassSwitch({ kind: 'tabs', label: `${agent.name} sections`, value: 'chat', className: 'bots-sections-switch',
     options: SECTIONS_NOW.map(id => ({ value: id, label: SECTION_LABELS[id], id: `bots-sec-tab-${id}`, controls: `bots-sec-${id}` })),
     onChange: (value, move) => showSection(value, move) });
-  const hero = h('div', { class: 'bots-hero' }, [faceBox, h('div', { class: 'bots-hero-id' }, [nameEl, metaEl, statusEl, fdMode ? fdStatus : null]), h('div', { class: 'bots-hero-switch rd-arrive', style: '--i:1' }, [sectionSwitch])]);
+  // Clicking Kip's face or its name opens its look (the identity page of its settings; the look picker is K5).
+  const openLook = () => openBotSettings(agent.id, { section: 'identity', opener: nameEl });
+  const faceButton = h('button', { type: 'button', class: 'kc-face rd-press', 'aria-haspopup': 'dialog', onclick: openLook }, [faceBox]);
+  if (companionPage) nameEl.addEventListener('click', openLook);
+  const hero = companionPage
+    ? h('div', { class: 'bots-hero kc-hero' }, [faceButton, nameEl, kcStatus, fdStatus])
+    : h('div', { class: 'bots-hero' }, [faceBox, h('div', { class: 'bots-hero-id' }, [nameEl, metaEl, statusEl, fdMode ? fdStatus : null]), h('div', { class: 'bots-hero-switch rd-arrive', style: '--i:1' }, [sectionSwitch])]);
+  const paintKipStatus = () => {
+    if (!companionPage) return;
+    kcStatus.textContent = kipStatusLine(kipRecord());
+    const word = shownName();
+    faceButton.setAttribute('aria-label', `Change how ${word} looks`);
+    nameEl.setAttribute('aria-label', `${word}, change how it looks`);
+    nameEl.textContent = word;
+  };
 
   // -- Chat section: a column of threads and the conversation ----------------------------------------------
   const threadEl = h('span', { class: 'bots-head-thread', hidden: true });
@@ -231,9 +272,16 @@ export async function render(container, tabId, options = {}) {
   } else secNodes.chat.append(chatGrid);
   // No entrance on the wrapper: the chat inside it is measured by the call pill and the composer, and the cards in the other sections rise on their own.
   const secWrap = h('div', { class: 'bots-secwrap' }, [...new Set(SECTIONS_NOW.map(id => secNodes[id]))]);
-  const page = h('div', { class: 'bots-page' }, [topbar, hero, secWrap]);
+  // Kip's page, away from the chat (Tasks, Make, Inbox, Routines, Access): a bar with the way back and the section's name.
+  const sectionBar = h('div', { class: 'kc-sectionbar', hidden: true }, [
+    h('button', { type: 'button', class: 'bots-btn kc-back rd-press', onclick: () => showSection('chat') }, [icon('arrow-left', { size: 16 }), h('span', { text: 'Back to chat' })]),
+    h('h2', { class: 'kc-section-title' })]);
+  // The right side: Details (kipPanel.js) or Today, one at a time. Closed until the person opens it.
+  const todayHost = h('div', { class: 'kc-today' });
+  const panelHost = h('aside', { id: 'kc-panel', class: 'kc-panel', hidden: true });
+  const page = h('div', { class: 'bots-page' }, [topbar, hero, ...(companionPage ? [sectionBar] : []), secWrap]);
   const main = h('div', { class: 'bots-shell-main' }, [page]);
-  const shell = h('div', { class: agent.builtin === 'front_desk' ? 'bots-shell is-frontdesk' : 'bots-shell', 'data-agent-id': agent.id, 'data-bot-name': agent.name, 'data-section': 'chat' }, [main]);
+  const shell = h('div', { class: agent.builtin === 'front_desk' ? `bots-shell is-frontdesk${companionPage ? ' is-companion' : ''}` : 'bots-shell', 'data-agent-id': agent.id, 'data-bot-name': agent.name, 'data-section': 'chat' }, companionPage ? [main, panelHost] : [main]);
   withBotColor(shell, agent.color);
   container.replaceChildren(shell);
   document.documentElement.dataset.botsAgent = agent.id;
@@ -277,6 +325,7 @@ export async function render(container, tabId, options = {}) {
     }
     if (fdMode && FD_TABS.includes(next)) { fdTab = next; chat?.selectTab?.(next); }
     sectionNow = next; shell.dataset.section = next;
+    if (companionPage) { sectionBar.hidden = next === 'chat'; sectionBar.querySelector('.kc-section-title').textContent = SECTION_LABELS[next] || ''; shell.classList.toggle('kc-away', next !== 'chat'); }
     sectionSwitch.select(next);
     mountSection(next);
     if (next === 'inbox') mounted.inbox?.redraw?.();
@@ -309,6 +358,7 @@ export async function render(container, tabId, options = {}) {
     const away = !!activeThread && !!mainId && activeThread.id !== mainId;
     threadEl.textContent = away ? `> ${activeThread.title || 'Untitled'}` : '';
     threadEl.hidden = !away;
+    if (companionPage) { paintKipStatus(); return; }
     nameEl.setAttribute('aria-label', `${agent.name}${away ? `, ${threadEl.textContent.slice(2)}` : ''}`);
   };
   offs.push(chatStream.subscribeAll(paintState));
@@ -388,7 +438,8 @@ export async function render(container, tabId, options = {}) {
     // The front desk (Phase 5) has its own page around the conversation: Chat, Tasks and Make tabs.
     const next = fdMode
       ? (await import('../botsFrontDesk.js')).mountFrontDesk(chatHost, { agent, sessionId: id, embedded: true, tab: fdTab, slots: { status: fdStatus },
-        kip: { setState: value => kip?.setState?.(value), beat: name => kip?.beat?.(name) }, onTasksBadge: n => sectionSwitch.setBadge('tasks', n), onChatReady: () => setCall(),
+        todayHost: companionPage ? todayHost : undefined,
+        kip: { setState: value => kip?.setState?.(value), beat: name => kip?.beat?.(name) }, onTasksBadge: n => { tasksCount = n; sectionSwitch.setBadge('tasks', n); }, onChatReady: () => setCall(),
         onThreadChanged: () => { readThreads(); } })
       : await mountBotsChat(chatHost, { agent, sessionId: id, initialMessage: landOn, onRetry: () => openThread(id),
         onThreadChanged: () => { readThreads(); }, mentions: () => visibleBots(knownBots).filter(bot => bot.id !== agent.id) });
@@ -429,6 +480,57 @@ export async function render(container, tabId, options = {}) {
     await readThreads();
     if (item.id === currentId) { rememberThread(agent.id, null); await openThread(pickThread('')); }
   }
+  // -- Kip's right side: Details (kipPanel.js) or Today, one at a time -------------------------------------------------------------
+  // Closed until the person opens it; the choice is kept on this device. Escape closes it and focus goes back to the button (or the
+  // More menu's item) that opened it. A phone shows it as a full sheet (kip-companion.css).
+  const PANEL_KEY = 'kairos:kip-panel';
+  let panelMode = '', panelHandle = null, panelRun = 0, panelOpener = null;
+  const keepPanel = mode => { try { localStorage.setItem(PANEL_KEY, mode); } catch { /* Device storage is optional. */ } };
+  function closePanel({ restore = true } = {}) {
+    if (!panelMode) return;
+    panelRun++; panelMode = ''; shell.dataset.kipPanel = '';
+    panelHandle?.dispose?.(); panelHandle = null;
+    chat?.setTodayOpen?.(false);
+    panelHost.hidden = true; panelHost.replaceChildren();
+    shell.classList.remove('has-kip-panel'); detailsButton.setAttribute('aria-pressed', 'false');
+    if (restore) { (panelOpener?.isConnected ? panelOpener : detailsButton).focus?.(); keepPanel(''); }
+  }
+  async function openPanel(mode, { focus = true } = {}) {
+    if (!companionPage || disposed || panelMode === mode) return;
+    const run = ++panelRun;
+    panelHandle?.dispose?.(); panelHandle = null; chat?.setTodayOpen?.(false);
+    panelMode = mode; shell.dataset.kipPanel = mode; panelOpener = mode === 'details' ? detailsButton : moreButton;  // focus goes back to the control that opened it
+    panelHost.hidden = false; panelHost.dataset.mode = mode; shell.classList.add('has-kip-panel');
+    detailsButton.setAttribute('aria-pressed', String(mode === 'details'));
+    keepPanel(mode);
+    if (mode === 'today') {
+      const close = h('button', { type: 'button', class: 'bots-glass-btn kc-panel-close rd-press rd-press-round', 'aria-label': 'Close', onclick: () => closePanel() }, [icon('x', { size: 16 })]);
+      panelHost.setAttribute('aria-label', 'Today');
+      panelHost.replaceChildren(h('div', { class: 'kc-panel-head' }, [h('h2', { text: 'Today' }), close]), todayHost);
+      chat?.setTodayOpen?.(true);
+      if (focus) close.focus();
+      return;
+    }
+    panelHost.setAttribute('aria-label', `About ${shownName()}`);
+    const module = await import('../kipPanel.js');
+    if (run !== panelRun || disposed) return;
+    panelHandle = module.mountKipPanel(panelHost, { agent: () => agent, record: kipRecord, refresh: refreshCompanion, onClose: () => closePanel(), onLook: openLook,
+      onCall: () => chat?.openCall?.(), canCall: () => !callButton.disabled, navigate: go, focus });
+  }
+  const togglePanel = mode => (panelMode === mode ? closePanel() : openPanel(mode));
+  if (companionPage) {
+    detailsButton.addEventListener('click', () => togglePanel('details'));
+    // On the window, in the capture phase: a handler of another layer on the document may stop the key before it reaches the panel.
+    const onPanelKey = event => { if (event.key === 'Escape' && panelMode && panelHost.contains(event.target)) { event.preventDefault(); event.stopPropagation(); closePanel(); } };
+    window.addEventListener('keydown', onPanelKey, true);
+    offs.push(() => window.removeEventListener('keydown', onPanelKey, true));
+    offs.push(() => closePanel({ restore: false }));
+    offs.push(onCompanion(() => { paintMeta(); paintKipStatus(); }));
+    const tick = setInterval(paintKipStatus, 60000);
+    offs.push(() => clearInterval(tick));
+    let remembered = ''; try { remembered = localStorage.getItem(PANEL_KEY) || ''; } catch { /* Device storage is optional. */ }
+    if (remembered === 'details' && !phone()) queueMicrotask(() => openPanel('details', { focus: false }));
+  }
   newConvo.addEventListener('click', () => newThread());
   callButton.addEventListener('click', () => chat?.openCall?.());
   moreButton.addEventListener('click', async () => {
@@ -436,6 +538,15 @@ export async function render(container, tabId, options = {}) {
       const { openBotMenu } = await import('../botsPanel.js');
       await openBotMenu(moreButton, agent, { onChanged: () => document.dispatchEvent(new CustomEvent('jarvis:agents-changed', { detail: { source: 'panel' } })), onClose: () => go('botsHome'),
         lead: [
+          // Kip's page keeps its other pages here (the hero's switch is gone): Tasks, Make, Today, then Inbox, Routines and Access.
+          ...(companionPage ? [
+            { label: tasksCount ? `Tasks (${tasksCount})` : 'Tasks', iconName: 'check', onSelect: () => showSection('tasks') },
+            { label: 'Make', iconName: 'pencil', onSelect: () => showSection('make') },
+            { label: 'Today', iconName: 'calendar-clock', onSelect: () => togglePanel('today') },
+            { label: 'Inbox', iconName: 'messages-square', onSelect: () => showSection('inbox') },
+            { label: 'Routines', iconName: 'clock', onSelect: () => showSection('routines') },
+            { label: 'Access', iconName: 'shield', onSelect: () => showSection('access') },
+            { separator: true }] : []),
           // Later than the menu's own close, which puts focus back on the button: the panel keeps the focus it takes.
           { label: 'All settings', iconName: 'settings', onSelect: () => setTimeout(() => openBotSettings(agent.id, { opener: moreButton }), 0) },
           { label: 'Its computer', iconName: 'monitor', onSelect: () => import('../botsWorkbenchHost.js').then(m => m.openWorkbench(agent.id, { threadId: currentId, tab: 'computer', opener: moreButton }))
