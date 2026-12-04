@@ -436,6 +436,15 @@ async def session_family(session_id: str, user: str = Depends(require_user)) -> 
         raise HTTPException(status_code=404, detail="session not found")
 
 
+@router.get("/{session_id}/rail")
+async def session_rail(session_id: str, user: str = Depends(require_user)) -> dict:
+    """The Session Rail's Environment and Connectors (services/chat_rail.py): where this chat runs, its folder, branch,
+    project, model and permission, and the connectors it can use. Owner only."""
+    from services import chat_rail
+    from services.chat_live import require_session
+    return await chat_rail.rail(require_session(session_id, user))
+
+
 @router.delete("/{session_id}")
 @idle_session
 async def delete_session(session_id: str, children: Optional[Literal["keep", "delete"]] = None,

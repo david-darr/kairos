@@ -8,7 +8,7 @@ Domain logic behind the routes. Routes stay thin and call these; these call
 - **Chat:** `chat_service.py` (one live brain per session), `chat_live.py`
   (server-owned turns, broadcast to every open client), `chat_background.py`,
   `chat_summary.py`, `background_tasks.py`. Nested chats (a chat's child chats, their reports, the
-  Session Rail's family, deleting a parent): `chat_family.py`. The header's permission mode and model: `chat_controls.py`
+  Session Rail's family, deleting a parent): `chat_family.py`. The Session Rail's Environment and Connectors: `chat_rail.py`. The header's permission mode and model: `chat_controls.py`
   (one path for the header and for words); `chat_text_controls.py` applies a typed header command or approval.
   A chat's read-only workspace (tree, file, changes from checkpoints; owner only): `chat_workspace.py`; path confinement shared with Forge: `confined_files.py`.
 - **Agents:** `agent_service.py`, `agent_handoff.py`, `agent_calls.py`,

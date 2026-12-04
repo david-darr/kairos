@@ -65,3 +65,27 @@ export function connectorMark(info = {}, size = 18) {
   node.textContent = (name.trim()[0] || '?').toUpperCase();
   return node;
 }
+
+// Marks for what Kairos does itself (the chat's work strip, chatWorkStrip.js): drawn here, nothing fetched. One per kind of
+// step: Terminal, Files (edited and read), Search, Web, Browser, Computer, Memory, Skills.
+const S = d => `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const BUILTIN = {
+  terminal: S('<path d="M4 17l6-5-6-5"/><path d="M12 19h8"/>'),
+  edit: S('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'),
+  read: S('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>'),
+  search: S('<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>'),
+  web: S('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>'),
+  browser: S('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/>'),
+  computer: S('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'),
+  memory: S('<path d="M12 3a6 6 0 0 0-6 6c0 2 1 3 1 5h10c0-2 1-3 1-5a6 6 0 0 0-6-6z"/><path d="M10 18h4M10.5 21h3"/>'),
+  skills: S('<path d="M12 3l2.5 5.5L20 9l-4 4 1 6-5-3-5 3 1-6-4-4 5.5-.5z"/>'),
+  agent: S('<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>'),
+  other: S('<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/>'),
+};
+/** A built-in step's mark (a neutral tile, like a connector with no logo). `kind` as core/work_steps.kind_of names it. */
+export function builtinMark(kind, size = 16) {
+  const node = el('span', { class: 'connector-mark is-neutral is-builtin', 'aria-hidden': 'true', 'data-kind': kind });
+  node.style.setProperty('--cm-size', `${size}px`);
+  node.innerHTML = BUILTIN[kind] || BUILTIN.other;
+  return node;
+}

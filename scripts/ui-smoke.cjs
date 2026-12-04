@@ -82,6 +82,12 @@ const textControlsBackend = textControls.backend({ state: demoState, liveRuns, l
 // Nested chats and the Session Rail (chat-family-checks.cjs): its stand-in family answers only while demoState.chatFamily is set.
 const chatFamily = require('./chat-family-checks.cjs');
 const chatFamilyBackend = chatFamily.backend({ state: demoState, fixture, liveRuns, liveBroadcast, now });
+// The always-on Session Rail (chat-rail-checks.cjs): its background tasks answer only while demoState.chatRail is set.
+const chatRail = require('./chat-rail-checks.cjs');
+const chatRailBackend = chatRail.backend({ state: demoState });
+// The work strip under a reply (chat-work-checks.cjs): its saved and live chats answer only while demoState.chatWork is set.
+const chatWork = require('./chat-work-checks.cjs');
+const chatWorkBackend = chatWork.backend({ state: demoState, liveRuns, liveBroadcast });
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   // The site (docs/) may read GitHub's public release data; nothing else leaves.
@@ -101,6 +107,8 @@ const server = http.createServer(async (req, res) => {
     if (designChecks.serve(url, req, res)) return;  // The Design canvas (design-canvas-checks.cjs).
     if (makesApps.serve(url, req, res)) return;  // A chat's makes and an app's sandboxed frame (makes-app-checks.cjs).
     if (chatFamilyBackend.serve(url, req, res)) return;  // Nested chats (chat-family-checks.cjs), only while it runs.
+    if (chatWorkBackend.serve(url, req, res)) return;  // The work strip's chats (chat-work-checks.cjs), only while it runs.
+    if (chatRailBackend.serve(url, req, res)) return;  // The Session Rail's background tasks (chat-rail-checks.cjs), only while it runs.
     // A chat's background tasks (static/js/backgroundTasks.js): none in the demo.
     if (/^\/api\/chat\/background\/[^/]+$/.test(url.pathname)) {
       res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ items: [], notes: [] })); return;
@@ -461,6 +469,9 @@ app.whenReady().then(async () => {
     // emulate it for real DOM focus/keyboard events.
     win.webContents.debugger.attach("1.3");
     await win.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+    // The Session Rail opens by itself from 1400 px (R1); every older check measures the chat without it. The rail's own checks
+    // (chat-rail, chat-family, chat-work) set what they need and put this back.
+    await js("localStorage.setItem('kairos:chat-rail', 'closed')");
     await waitFor("!!document.querySelector('.nc-cards') && !document.querySelector('.nc-cards .skeleton')");
     // --mascot-off runs the suite with Settings > Appearance > Show the mascot off (saved, so reloads keep it).
     const mascotOff = () => process.argv.includes('--mascot-off') ? js("import('/static/js/appearance.js').then(m => { m.updateAppearance({ mascot: false }); return true; })") : null;
@@ -836,6 +847,20 @@ app.whenReady().then(async () => {
       console.log('Screenshots: ' + output);
       return;
     }
+    if (process.argv.includes('--chat-rail-only')) {  // The always-on Session Rail (chat-rail-checks.cjs).
+      await chatRail({ js, win, waitFor, delay, navigate, reads, rail: chatRailBackend, root });
+      assert.deepEqual(errors, [], 'No Session Rail renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['session rail'], errors }, null, 2));
+      console.log('Screenshots: ' + output);
+      return;
+    }
+    if (process.argv.includes('--chat-work-only')) {  // The work strip and file cards (chat-work-checks.cjs).
+      await chatWork({ js, win, waitFor, delay, navigate, work: chatWorkBackend, root });
+      assert.deepEqual(errors, [], 'No work strip renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['work strip'], errors }, null, 2));
+      console.log('Screenshots: ' + output);
+      return;
+    }
     if (process.argv.includes('--chat-workspace-only')) {  // The chat workspace pane: tree, tabs, read-only code viewer (chat-workspace-checks.cjs).
       await require('./chat-workspace-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
       assert.deepEqual(errors, [], 'No chat workspace renderer errors');
@@ -903,6 +928,8 @@ app.whenReady().then(async () => {
       await require('./chat-popups-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
       // Nested chats and the Session Rail (the same run as --chat-family-only); it puts the window and look back.
       await chatFamily({ js, win, waitFor, delay, navigate, writes, family: chatFamilyBackend, root });
+      await chatRail({ js, win, waitFor, delay, navigate, reads, rail: chatRailBackend, root });   // the same run as --chat-rail-only
+      await chatWork({ js, win, waitFor, delay, navigate, work: chatWorkBackend, root });   // and --chat-work-only
       await require('./chat-workspace-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });  // the chat workspace pane
     }
     if (process.argv.includes('--desktop-layout-only')) {  // Desktop Notes, Vault home and Tasks layouts alone.
