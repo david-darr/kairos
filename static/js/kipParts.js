@@ -25,11 +25,14 @@ export const GLASSES_NAMES = Object.freeze({ none: 'None', round: 'Spectacles', 
 export const EXTRA_NAMES = Object.freeze({ none: 'None', laurel: 'Laurel', quill: 'Quill', rays: 'Rays', scarf: 'Scarf', wings: 'Wings', forelock: 'Forelock', sprig: 'Sprig' });
 export const TEXTURE_NAMES = Object.freeze({ flat: 'Flat', halftone: 'Halftone', pixel: 'Pixel', engraved: 'Engraved', grain: 'Grain' });
 
-// Body colours: the six agent pastels first (so a seed over the first six never moves), then the
-// three muted additions. Each key names its theme token --m-body-<key>; the spec stores '#' + KEY.
-export const KIP_COLOR_KEYS = Object.freeze(['d9b260', 'b9d2e3', 'e8c39e', 'd99a92', 'b5c7a5', 'cdbfd9', 'a9c9c2', 'c9a08a', 'a7a3c9']);
+// Keep the agent pastels in seed order. Kip also has three muted colours.
+export const AJAR_COLOR_KEYS = Object.freeze(['d9b260', 'b9d2e3', 'e8c39e', 'd99a92', 'b5c7a5', 'cdbfd9']);
+export const AJAR_COLORS = Object.freeze(AJAR_COLOR_KEYS.map(key => '#' + key.toUpperCase()));
+const KIP_EXTRA_COLOR_KEYS = ['a9c9c2', 'c9a08a', 'a7a3c9'];
+export const KIP_COLOR_KEYS = Object.freeze([...AJAR_COLOR_KEYS, ...KIP_EXTRA_COLOR_KEYS]);
 export const KIP_COLORS = Object.freeze(KIP_COLOR_KEYS.map(key => '#' + key.toUpperCase()));
 export const KIP_COLOR_NAMES = Object.freeze({ d9b260: 'Gold', b9d2e3: 'Powder', e8c39e: 'Sand', d99a92: 'Rose', b5c7a5: 'Sage', cdbfd9: 'Lilac', a9c9c2: 'Mist', c9a08a: 'Clay', a7a3c9: 'Dusk' });
+export const bodyColorToken = key => key === 'ink' ? '--m-ink-body' : `${KIP_EXTRA_COLOR_KEYS.includes(key) ? '--m-kip-body-' : '--m-body-'}${key}`;
 
 // Look spec v3 ({ acc, finish }) read as v4: spectacles became the round glasses, every other
 // accessory an extra, the finish the texture.
@@ -137,7 +140,7 @@ export function cleanParts(raw) {
 // The smallest look that says the same thing: a v3 look when a v3 record can say it (the plain pill eyes, one
 // accessory, one of the six pastels, flat or halftone), else the v4 look. services/agent_service.py stores by the same
 // rule, so the iPhone app keeps reading every look it could read before.
-export function compactLook(look, pastels = KIP_COLORS.slice(0, 6)) {
+export function compactLook(look, pastels = AJAR_COLORS) {
   const one = look.glasses === 'none' ? V3_ACCESSORIES.includes(look.extra) : look.glasses === 'round' && look.extra === 'none';
   if (look.eyes !== 'pill' || !one || !pastels.includes(look.color) || !['flat', 'halftone'].includes(look.texture)) return { ...look };
   return { version: 3, character: look.character || 'ajar', shape: look.shape, color: look.color, acc: legacyAccessory(look), finish: look.texture };
@@ -148,7 +151,7 @@ export function partsCatalogue() {
   return {
     format: 'kairos-kip-parts', version: KIP_VERSION, box: 140, layers: [...LAYER_ORDER],
     fixed: { bite: 'always cut from the upper right of the body', point: 'always drawn, in the bite', note: 'never parts; a look cannot turn them off' },
-    colors: KIP_COLOR_KEYS.map(key => ({ key, hex: '#' + key.toUpperCase(), name: KIP_COLOR_NAMES[key], token: `--m-body-${key}` })).concat([{ key: 'ink', name: 'Ink', token: '--m-ink-body', note: 'Kairos itself; follows the theme' }]),
+    colors: KIP_COLOR_KEYS.map(key => ({ key, hex: '#' + key.toUpperCase(), name: KIP_COLOR_NAMES[key], token: bodyColorToken(key) })).concat([{ key: 'ink', name: 'Ink', token: bodyColorToken('ink'), note: 'Kairos itself; follows the theme' }]),
     eyes: EYES.map(id => ({ id, name: EYE_NAMES[id], ...eyesMarkup(id) })),
     glasses: GLASSES.map(id => ({ id, name: GLASSES_NAMES[id], markup: glassesMarkup(id) })),
     extras: EXTRAS.map(id => { const m = extraMarkup(id); return { id, name: EXTRA_NAMES[id], layer: m.back ? 'back' : m.neck ? 'neck' : m.front ? 'front' : null, markup: m.back || m.neck || m.front || '' }; }),

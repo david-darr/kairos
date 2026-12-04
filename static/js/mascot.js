@@ -24,9 +24,9 @@
 // so mascotUrl resolves the tokens through a probe and caches per theme.
 import { BAYER4 } from './dither.js';
 import { kipFrame, kipSvg, kipStripSvg, KIP_LOOPS, KIP_STILL, hexOf, rgbOf, shapeDistance, NEW_SHAPES } from './kip.js';
-import { KIP_VERSION, KIP_COLOR_KEYS, KIP_COLORS, KIP_COLOR_NAMES, EYES, EYE_NAMES, GLASSES, GLASSES_NAMES, EXTRAS, EXTRA_NAMES, TEXTURES, TEXTURE_NAMES,
+import { AJAR_COLOR_KEYS, AJAR_COLORS, bodyColorToken, KIP_VERSION, KIP_COLOR_KEYS, KIP_COLORS, EYES, EYE_NAMES, GLASSES, GLASSES_NAMES, EXTRAS, EXTRA_NAMES, TEXTURES, TEXTURE_NAMES,
   eyesMarkup, glassesMarkup, extraMarkup, textureDefs, hasPatternTexture, cleanParts, partsFromV3, legacyAccessory } from './kipParts.js';
-export { EYES, EYE_NAMES, GLASSES, GLASSES_NAMES, EXTRAS, EXTRA_NAMES, TEXTURES, TEXTURE_NAMES, KIP_COLORS, KIP_COLOR_KEYS, KIP_COLOR_NAMES } from './kipParts.js';
+export { AJAR_COLOR_KEYS, AJAR_COLORS, EYES, EYE_NAMES, GLASSES, GLASSES_NAMES, EXTRAS, EXTRA_NAMES, TEXTURES, TEXTURE_NAMES, KIP_COLORS, KIP_COLOR_KEYS, KIP_COLOR_NAMES } from './kipParts.js';
 
 export const MASCOT_STATES = ['idle', 'thinking', 'listening', 'speaking', 'success', 'needs', 'error', 'sleeping'];
 // Two poses that are not bot statuses, for the desktop notch (Kairos Notch
@@ -47,8 +47,6 @@ export const AJAR_ACCESSORIES = ['none', 'laurel', 'spectacles', 'quill', 'rays'
 export const AJAR_FINISHES = ['flat', 'halftone', 'pixel'];
 // The six agent pastels (services/agent_service.py COLORS). Each key names its
 // theme token, --m-body-<key>; the spec stores '#' + key, upper case.
-export const AJAR_COLOR_KEYS = ['d9b260', 'b9d2e3', 'e8c39e', 'd99a92', 'b5c7a5', 'cdbfd9'];
-export const AJAR_COLORS = AJAR_COLOR_KEYS.map(key => '#' + key.toUpperCase());
 export const AJAR_COLOR_NAMES = { d9b260: 'Gold', b9d2e3: 'Powder', e8c39e: 'Sand', d99a92: 'Rose', b5c7a5: 'Sage', cdbfd9: 'Lilac' };
 export const AJAR_ACCESSORY_NAMES = { none: 'None', laurel: 'Laurel', spectacles: 'Spectacles', quill: 'Quill', rays: 'Rays', scarf: 'Scarf' };
 // Kairos itself: ink, round, no accessory. 'ink' is never a stored bot colour.
@@ -136,11 +134,12 @@ export function botMascot(agent) {
 
 const hasDom = typeof document !== 'undefined';
 const bodyKey = spec => spec.color === 'ink' ? 'ink' : String(spec.color || '').replace('#', '').toLowerCase();
-const bodyVar = spec => spec.color === 'ink' ? 'var(--m-ink-body)' : `var(--m-body-${bodyKey(spec)})`;
+const bodyToken = spec => bodyColorToken(bodyKey(spec));
+const bodyVar = spec => `var(${bodyToken(spec)})`;
 const eyeVar = spec => spec.color === 'ink' ? 'var(--m-ink-eye)' : 'var(--m-pastel-eye)';
 const TOKEN_NAMES = ['--m-point', '--m-stage', '--m-shadow', '--m-halo', '--m-danger', '--m-ripple', '--m-dim', '--m-gold-hi',
-  '--m-gold-text', '--m-acc', '--m-rose', '--m-line', '--m-ink-body', '--m-ink-eye', '--m-pastel-eye', '--m-ink-fixed', '--m-faint',
-  ...KIP_COLOR_KEYS.map(key => `--m-body-${key}`)];
+  '--m-gold-text', '--m-acc', '--m-rose', '--m-line', '--m-ink-body', '--m-ink-eye', '--m-pastel-eye', '--m-ink-fixed', '--m-faint'];
+const BODY_TOKENS = KIP_COLOR_KEYS.map(bodyColorToken);
 let themeVersion = 0, tokenCache = null;
 if (hasDom) {
   const bump = () => { themeVersion++; tokenCache = null; };
@@ -155,15 +154,15 @@ export function mascotTokens() {
   probe.style.display = 'none';
   (document.body || document.documentElement).append(probe);
   const out = {};
-  for (const name of TOKEN_NAMES) { probe.style.color = ''; probe.style.color = `var(${name})`; out[name] = getComputedStyle(probe).color; }
+  for (const name of [...TOKEN_NAMES, ...BODY_TOKENS]) { probe.style.color = ''; probe.style.color = `var(${name})`; out[name] = getComputedStyle(probe).color; }
   probe.remove();
   return (tokenCache = out);
 }
 function resolvedStyle(spec) {
   const t = mascotTokens();
-  const vars = { '--m-body': spec.color === 'ink' ? t['--m-ink-body'] : t[`--m-body-${bodyKey(spec)}`],
+  const vars = { '--m-body': t[bodyToken(spec)],
     '--m-eye': spec.color === 'ink' ? t['--m-ink-eye'] : t['--m-pastel-eye'] };
-  for (const name of TOKEN_NAMES) if (!name.startsWith('--m-body-')) vars[name] = t[name];
+  for (const name of TOKEN_NAMES) vars[name] = t[name];
   return Object.entries(vars).map(([k, v]) => `${k}:${v}`).join(';');
 }
 
@@ -360,7 +359,7 @@ export function mascotPng(spec, pose = 'needs', size = 64) {
 export function kipPalette(rawSpec) {
   const spec = normalizeMascot(rawSpec?.color === 'ink' ? { ...KAIROS_SPEC, ...rawSpec } : rawSpec), t = mascotTokens();
   const hex = name => hexOf(rgbOf(t[name]));
-  return { body: spec.color === 'ink' ? hex('--m-ink-body') : hex(`--m-body-${bodyKey(spec)}`),
+  return { body: hex(bodyToken(spec)),
     eye: spec.color === 'ink' ? hex('--m-ink-eye') : hex('--m-pastel-eye'),
     gold: hex('--m-point'), goldHi: hex('--m-gold-hi'), goldText: hex('--m-gold-text'), rose: hex('--m-rose'),
     danger: hex('--m-danger'), inkDim: hex('--m-dim'), inkFaint: hex('--m-faint'), stage: hex('--m-stage'), inkFixed: hex('--m-ink-fixed') };
@@ -435,7 +434,7 @@ export function halftoneBody(rawSpec, px) {
   if (tones.has(key)) return tones.get(key);
   const canvas = document.createElement('canvas'); canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d'), t = mascotTokens();
-  ctx.fillStyle = spec.color === 'ink' ? t['--m-ink-body'] : t[`--m-body-${bodyKey(spec)}`];
+  ctx.fillStyle = t[bodyToken(spec)];
   const cell = Math.max(3, size / 24), n = Math.ceil(size / cell), scale = 140 / size;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const x = (i + .5) * cell * scale, y = (j + .5) * cell * scale, d = insideBody(spec.shape, x, y);

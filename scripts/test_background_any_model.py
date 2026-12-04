@@ -17,7 +17,7 @@ from scripts.test_data_support import TestDataDirectory
 fixture = TestDataDirectory(prefix='bg-any-model-')
 os.environ['JARVIS_DATA_DIR'] = fixture.name
 
-from core import chat_tasks, helpers, model_endpoints, settings, tool_registry
+from core import chat_tasks, helpers, model_endpoints, settings, store_writer, tool_registry
 from core.session_manager import session_manager
 from services import background_tasks as bg, chat_service
 from services.agent_service import agent_service
@@ -344,6 +344,9 @@ with patch('uvicorn.run', side_effect=lambda app, **kw: asyncio.run(check(app)))
 
 
 def tearDownModule():
+    # Closed test loops can still have coalesced task saves. Land them before
+    # deleting the fixture so the exit flush cannot recreate it.
+    store_writer.flush()
     fixture.cleanup()
 
 

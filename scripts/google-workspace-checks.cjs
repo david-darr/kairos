@@ -185,10 +185,20 @@ module.exports = async ({ js: rendererJs, waitFor, capture, navigate, overflow, 
     })()`), label + ' desktop Today period and range selector share a centered row above the grid with an agenda-only sidebar');
   }
 
+  // A day link remounts Calendar. Pick a date other than today in this week so
+  // the create dialog must use the selected agenda's date after the remount.
+  const eventDay = await js(`import('/static/js/googleCalendar.js').then(({ dateOnly }) => {
+    const day = new Date();
+    day.setDate(day.getDate() + (day.getDay() === 6 ? -1 : 1));
+    return dateOnly(day);
+  })`);
+  await navigate('calendar', { day: eventDay });
+  const panelReady = "document.querySelector('.cal-day-panel')?.getAttribute('aria-busy') === 'false'";
+  const eventCard = title => `[...document.querySelectorAll('.cal-day-panel .cal-selected-agenda .card.cal-google-event')].find(c => c.querySelector('.title')?.textContent === ${JSON.stringify(title)})`;
   const weekRead = reads.length;
   await js("[...document.querySelectorAll('.cal-range-switch button')].find(b=>b.textContent==='Week').click()");
   await requestAfter(reads, weekRead, r => r.path === '/api/calendar/events');
-  await waitFor("document.querySelectorAll('.cal-week-day').length === 7 && !!document.querySelector('.cal-today-line')");
+  await waitFor(`${panelReady} && document.querySelectorAll('.cal-week-day').length === 7 && !!document.querySelector('.cal-today-line')`);
   await capture(label + '-calendar-week-google');
   assert.deepEqual(await overflow(), [], label + ' Week fits within Calendar');
   assert.ok(await js("!document.documentElement.classList.contains('kairos-redesign') || (document.querySelector('.cal-week-header').scrollWidth <= document.querySelector('.cal-grid').clientWidth && !!document.querySelector('.cal-legend'))"), label + ' v2 Week fits all seven columns and has its calendar legend');
@@ -204,6 +214,7 @@ module.exports = async ({ js: rendererJs, waitFor, capture, navigate, overflow, 
   await waitFor("!!document.querySelector('.cal-event-dialog')");
   assert.equal(await js("document.querySelector('.cal-event-dialog select[aria-label=Calendar]').value"), 'demo@example.com');
   assert.equal(await js("document.querySelectorAll('.cal-event-dialog select[aria-label=Calendar] option').length"), 3);
+  assert.equal(await js(`document.querySelector('.cal-event-dialog input[aria-label="Start"]').value.slice(0, 10)`), eventDay);
   await capture(label + '-calendar-create-picker');
   const createWrite = writes.length;
   await js(`document.querySelector('.cal-event-dialog input[aria-label="Event title"]').value='Smoke Google event'; document.querySelector('.cal-event-dialog').requestSubmit()`);
@@ -211,21 +222,21 @@ module.exports = async ({ js: rendererJs, waitFor, capture, navigate, overflow, 
   await waitFor("!document.querySelector('.cal-event-dialog')");
   const created = writes.slice(createWrite).find(w => w.path === '/api/google/calendar/action');
   assert.equal(JSON.parse(created.body).calendar_id, 'demo@example.com');
-  await waitFor("[...document.querySelectorAll('.cal-day-panel .card')].some(c=>c.textContent.includes('Smoke Google event'))");
-  await js("[...document.querySelectorAll('.cal-day-panel .card')].find(c=>c.textContent.includes('Smoke Google event')).querySelector('button').click()");
+  await waitFor(`${panelReady} && !!(${eventCard('Smoke Google event')})`);
+  await js(`(${eventCard('Smoke Google event')}).querySelector('button').click()`);
   await waitFor("!!document.querySelector('.cal-event-dialog')");
   assert.ok(await js("document.querySelector('.cal-event-dialog select[aria-label=Calendar]').disabled"));
   const editWrite = writes.length;
   await js(`document.querySelector('.cal-event-dialog input[aria-label="Event title"]').value='Smoke edited event'; document.querySelector('.cal-event-dialog').requestSubmit()`);
   await requestAfter(writes, editWrite, w => w.path === '/api/google/calendar/action' && JSON.parse(w.body).action === 'update');
   const edited = JSON.parse(writes.slice(editWrite).find(w => w.path === '/api/google/calendar/action').body);
-  await waitFor("!document.querySelector('.cal-event-dialog') && [...document.querySelectorAll('.cal-day-panel .card')].some(c=>c.textContent.includes('Smoke edited event'))");
-  await js(`[...document.querySelectorAll('.cal-day-panel .card')].find(c=>c.textContent.includes('Smoke edited event')).querySelector('button[aria-label="Delete event"]').click()`);
+  await waitFor(`!document.querySelector('.cal-event-dialog') && ${panelReady} && !!(${eventCard('Smoke edited event')})`);
+  await js(`(${eventCard('Smoke edited event')}).querySelector('button[aria-label="Delete event"]').click()`);
   await waitFor("!!document.querySelector('.panel-dialog')");
   const deleteWrite = writes.length;
   await js("document.querySelector('.panel-dialog .btn.danger').click()");
   await requestAfter(writes, deleteWrite, w => w.path === '/api/google/calendar/action' && JSON.parse(w.body).action === 'delete' && JSON.parse(w.body).event_id === edited.event_id);
-  await waitFor("![...document.querySelectorAll('.cal-day-panel .card')].some(c=>c.textContent.includes('Smoke edited event'))");
+  await waitFor(`${panelReady} && !(${eventCard('Smoke edited event')})`);
   const monthRead = reads.length;
   await js("[...document.querySelectorAll('.cal-range-switch button')].find(b=>b.textContent==='Month').click()");
   await requestAfter(reads, monthRead, r => r.path === '/api/calendar/events');

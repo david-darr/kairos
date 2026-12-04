@@ -317,6 +317,7 @@ async def _no_account(request, exc):
 
 app.include_router(auth_routes.router)
 app.include_router(session_routes.router)
+from routes import chat_workspace_routes; app.include_router(chat_workspace_routes.router)  # a chat's read-only workspace
 app.include_router(chat_routes.router)
 from routes import background_task_routes; app.include_router(background_task_routes.router)
 app.include_router(skills_routes.router)

@@ -184,7 +184,6 @@ export async function render(container, tab, options = {}) {
     viewDay = new Date(today.getFullYear(), today.getMonth(), today.getDate());
     viewMonth = new Date(today.getFullYear(), today.getMonth(), 1);
     viewWeek = new Date(today.getFullYear(), today.getMonth(), today.getDate() - weekOffset(today));
-    createBar._dateInput.value = dateOnly(today);
     selectedDayKey = today.toDateString();
     renderGrid(monthLabel, grid, createBar, dayPanel);
   };
@@ -215,10 +214,9 @@ export async function render(container, tab, options = {}) {
 
 function buildCreateBar() {
   const bar = el('div', { class: 'cal-create-bar' });
-  bar._dateInput = el('input', { type: 'date', value: dateOnly(new Date()) });
   bar._calendars = [];
   bar.append(el('button', { type: 'button', class: 'btn primary', text: (phoneCalendar() ? '+' : 'New event'), onclick: () => {
-    const day = new Date(`${bar._dateInput.value}T00:00:00`);
+    const day = selectedDayKey ? new Date(selectedDayKey) : new Date();
     eventDialog(bar._calendars, bar._refresh, null, day, bar._owner);
   } }));
   return bar;
@@ -247,7 +245,6 @@ async function renderGridContent(monthLabel, grid, createBar, dayPanel) {
 
   const gridEnd = new Date(gridStart);
   gridEnd.setDate(gridEnd.getDate() + (mode === 'day' ? 1 : mode === 'week' ? 7 : 42));
-  if (mode === 'day') createBar._dateInput.value = dateOnly(gridStart);
 
   const items = (await api(`/api/calendar/events?start=${encodeURIComponent(gridStart.toISOString())}&end=${encodeURIComponent(gridEnd.toISOString())}`)).filter(item => !hiddenSources.has(item.source));
 
@@ -277,7 +274,7 @@ async function renderGridContent(monthLabel, grid, createBar, dayPanel) {
     monthLabel.textContent = mode === 'day' ? gridStart.toLocaleDateString(undefined, phoneCalendar() ? { month: 'long', year: 'numeric' } : { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
       : `${gridStart.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} \u2013 ${last.toLocaleDateString(undefined, { ...(last.getMonth() !== gridStart.getMonth() ? { month: 'short' } : {}), day: 'numeric', ...(!phoneCalendar() ? { year: 'numeric' } : {}) })}`;
     weekGrid(grid, gridStart, items, (date, dayItems) => {
-      selectedDayKey = date.toDateString(); createBar._dateInput.value = dateOnly(date);
+      selectedDayKey = date.toDateString();
       viewDay = new Date(date);
       renderDayPanel(dayPanel, date, dayItems, refresh);
     }, (item, date, dayItems) => {
@@ -323,10 +320,8 @@ async function renderGridContent(monthLabel, grid, createBar, dayPanel) {
     const overflow = dayItems.length - 2;
     if (overflow > 0 && !(phoneCalendar() && isOtherMonth)) cell.appendChild(el("div", { class: "cal-event-pill overflow", text: `+${overflow} more` }));
 
-    const dateForForm = dateOnly(cursor);
     const dayDate = new Date(cursor);
     cell.addEventListener("click", () => {
-      createBar._dateInput.value = dateForForm;
       selectedDayKey = dayKey;
       viewDay = new Date(dayDate);
       renderDayPanel(dayPanel, dayDate, dayItems, refresh);

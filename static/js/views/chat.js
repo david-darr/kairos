@@ -20,6 +20,7 @@ import { renderMessageBody, copyText, hideArtifact, mountArtifactPane, setArtifa
 import { openBrowser, closeBrowser } from "../browserPane.js";
 import { openChatFiles, closeChatFiles, refreshChatFiles } from "../chatFilesPane.js";
 import { openChatComputer, closeChatComputer, updateChatComputer } from "../chatComputerPane.js";
+import { openChatWorkspace, closeChatWorkspace } from "../chatWorkspacePane.js";
 import { mountComputerHistory, computerDetail } from '../runTimeline.js';
 import { createRecorder, transcribeBlob, getSpeechStatus, isRecordingSupported } from "../voiceInput.js";
 import { createOpenMic } from "../openMic.js";
@@ -871,6 +872,7 @@ async function paintPromptProject(projectId) {
 export async function render(container, tabId, options = {}) {
   closeDocumentsMenu?.(); closeConnectorsPopup();
   closeChatFiles();
+  closeChatWorkspace();
   closeChatComputer();
   container.innerHTML = "";
   container.classList.add("chat-layout");
@@ -1151,6 +1153,7 @@ export async function render(container, tabId, options = {}) {
     menuItem(ICON_PLUS, 'New chat', () => { closeMenu(phoneToolsMenu); startNewChat(); }),
     phoneModel,
     menuItem(ICON_DOC, 'Files in this chat', () => { closeMenu(phoneToolsMenu); filesBtn.click(); }),
+    menuItem(ICON_DOC, 'Workspace', () => { closeMenu(phoneToolsMenu); phoneToolsBtn.focus(); if (activeSessionId) openChatWorkspace(activeSessionId); }),
     menuItem(ICON_DOC, 'Generated documents', () => { closeMenu(phoneToolsMenu); showArtifactPane(phoneToolsBtn); }),
     phoneSummary,
   );
@@ -1479,6 +1482,7 @@ export async function render(container, tabId, options = {}) {
     closeMediaViewer();
     activeWebCapture?.();
     closeChatFiles();
+    closeChatWorkspace();
     closeChatComputer();
     computerInfo = null;
     computerBtn.hidden = true;
@@ -1675,6 +1679,7 @@ export async function render(container, tabId, options = {}) {
     closeMediaViewer();
     activeWebCapture?.();
     closeChatFiles();
+    closeChatWorkspace();
     closeChatComputer();
     clearInterval(computerTimer);
     detachComputer();
@@ -3125,6 +3130,7 @@ async function openSession(sessionId, sessionsList, messages) {
   closeMediaViewer();
   activeWebCapture?.();
   closeChatFiles();
+  closeChatWorkspace();
   closeChatComputer();
   chatReferences?.clear();
   // Disposed on session switch, not carried across: the pane belongs to the

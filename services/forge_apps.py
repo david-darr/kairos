@@ -204,7 +204,7 @@ class ForgeApps:
                        if any(exists(lock) for lock in locks)), 'npm')
         package = {}
         if exists('package.json'):
-            package = json.loads(self.sessions._text(confined(root, 'package.json')))
+            package = json.loads(self.sessions._text(root, 'package.json'))
             if not isinstance(package, dict) or not isinstance(package.get('scripts', {}), dict):
                 raise ValueError('package.json must contain an object with a scripts object.')
             scripts = package.get('scripts') or {}
@@ -228,7 +228,7 @@ class ForgeApps:
         if exists('manage.py'):
             suggestions.append('python manage.py runserver 127.0.0.1:{port} --noreload')
         if exists('app.py') or exists('wsgi.py'):
-            text = self.sessions._text(confined(root, 'app.py' if exists('app.py') else 'wsgi.py'))
+            text = self.sessions._text(root, 'app.py' if exists('app.py') else 'wsgi.py')
             if re.search(r'\bflask\b', text, re.I):
                 suggestions.append('python -m flask --app ' + ('app' if exists('app.py') else 'wsgi') + ' run --host 127.0.0.1 --port {port}')
         if exists('bin/rails'):

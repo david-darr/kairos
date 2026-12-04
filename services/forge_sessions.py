@@ -1,5 +1,4 @@
 """Forge chats, isolated worktrees and confined review operations."""
-import difflib
 import hashlib
 import os
 import re
@@ -10,9 +9,9 @@ from pathlib import Path
 from core import file_checkpoints, model_endpoints
 from core.session_manager import session_manager
 from core.untrusted import wrap_untrusted
-from services import forge_git, forge_projects as projects_module
+from services import confined_files, forge_git, forge_projects as projects_module
 
-TEXT_CAP = 1024 * 1024
+TEXT_CAP = confined_files.TEXT_CAP
 INSTRUCTIONS_CAP = 32 * 1024
 
 
@@ -27,56 +26,8 @@ class NoCommits(ValueError):
         super().__init__(f'{name} has no commits yet. Make a first commit to start a session.')
 
 
-def _linked(path):
-    return path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction())
-
-
-def confined(root, name, directory=False):
-    """Reject escapes, Git metadata, Windows aliases and every linked component."""
-    if not isinstance(name, str) or '\\' in name or ':' in name or '\0' in name:
-        raise ValueError('Use a relative worktree path with forward slashes.')
-    parts = name.split('/') if name else []
-    if any(p in ('', '.', '..') or p.casefold() == '.git' or p.endswith(('.', ' '))
-           or re.match(r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)', p, re.I)
-           or any(ord(c) < 32 for c in p) for p in parts):
-        raise ValueError('Unsafe worktree path.')
-    if not parts and not directory:
-        raise ValueError('Choose a file in the worktree.')
-    path = root
-    for part in parts:
-        path = path / part
-        if _linked(path):
-            raise ValueError('Links cannot be opened or reverted.')
-    if not path.resolve().is_relative_to(root):
-        raise ValueError('Path escapes the worktree.')
-    return path
-
-
-def _hunks(path, patch):
-    lines = patch.splitlines(keepends=True)
-    starts = [i for i, line in enumerate(lines) if line.startswith('@@ ')]
-    result = []
-    for n, start in enumerate(starts):
-        body = ''.join(lines[start:starts[n + 1] if n + 1 < len(starts) else len(lines)])
-        match = re.match(r'@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@', lines[start])
-        if not match:
-            raise ValueError('Could not parse Git hunk.')
-        result.append(dict(hash=hashlib.sha256((path + '\0' + body).encode()).hexdigest(),
-                           old_start=int(match[1]), old_count=int(match[2] or 1),
-                           new_start=int(match[3]), new_count=int(match[4] or 1), patch=body))
-    return ''.join(lines[:starts[0]]) if starts else patch, result
-
-
-def _new_patch(name, text):
-    def quote(value):
-        import json
-        return json.dumps(value, ensure_ascii=False)
-    lines = list(difflib.unified_diff([], text.splitlines(keepends=True),
-                                    fromfile='/dev/null', tofile=quote('b/' + name)))
-    body = ''
-    for line in lines:
-        body += line if line.endswith('\n') else line + '\n\\ No newline at end of file\n'
-    return f'diff --git {quote("a/" + name)} {quote("b/" + name)}\nnew file mode 100644\n' + body if lines else ''
+_linked, _hunks, _new_patch = confined_files.linked, confined_files.hunks, confined_files.new_patch
+confined = confined_files.confined
 
 
 class ForgeSessions:
@@ -91,7 +42,7 @@ class ForgeSessions:
             raise KeyError('Project not found.')
         path = projects_module.vet_project(project['path'])
         code, actual = forge_git.run_git(path, 'repo', check=False)
-        if code or os.path.normcase(actual.strip()) != os.path.normcase(path):
+        if code or not os.path.samefile(actual.strip(), path):
             raise ValueError('Forge sessions require a Git repository root with an initial commit.')
         return project, Path(path)
 
@@ -221,7 +172,7 @@ class ForgeSessions:
             for key, folder, recipe in (('actual', raw, 'repo'), ('common_root', raw, 'common'), ('common_repo', repo, 'common')):
                 reads[key] = forge_git.POOL.submit(forge_git.run_git, folder, recipe)
         if details['isolation'] == 'in_place':
-            if raw != repo:
+            if not raw.exists() or not raw.samefile(repo):
                 raise ValueError('In-place workspace no longer matches the project.')
         else:
             root = Path(details['forge_root'])
@@ -232,15 +183,15 @@ class ForgeSessions:
             if f'worktree {raw}\0' not in registered and f'worktree {raw.as_posix()}\0' not in registered:
                 raise ValueError('Worktree is no longer registered with this project.')
         root = Path(projects_module.vet_project(str(raw)))
-        if root != raw or _linked(raw / '.git'):
+        if str(root) != str(raw) or _linked(raw / '.git'):
             raise ValueError('Worktree root or Git metadata cannot be a link.')
         start()  # only after the link check: git never runs against unvetted metadata
         actual = reads['actual'].result()[1].strip()
-        if os.path.normcase(actual) != os.path.normcase(str(root)):
+        if not os.path.samefile(actual, root):
             raise ValueError('Git working directory no longer matches this session.')
         def common(folder, key):
             return (folder / reads[key].result()[1].strip()).resolve()
-        if common(root, 'common_root') != common(repo, 'common_repo'):
+        if not common(root, 'common_root').samefile(common(repo, 'common_repo')):
             raise ValueError('Git metadata no longer belongs to this project.')
         return root
 
@@ -276,12 +227,12 @@ class ForgeSessions:
             if not name:
                 continue
             try:
-                text = self._text(confined(root, name))
+                text = self._text(root, name)
                 patch = _new_patch(name, text)
                 _, hunks = _hunks(name, patch)
                 rows.append(dict(path=name, added=len(text.splitlines()), removed=0, binary=False,
                                  untracked=True, patch=patch, hunks=hunks))
-            except ValueError:
+            except (OSError, ValueError):
                 rows.append(dict(path=name, added=None, removed=None, binary=True,
                                  untracked=True, patch='', hunks=[]))
         return dict(base_commit=base, files=sorted(rows, key=lambda r: r['path']))
@@ -326,11 +277,13 @@ class ForgeSessions:
             return {'ok': True}
 
     def checkpoints(self, session_id):
-        workspace = self.get(session_id)['forge']['worktree']
+        workspace = self.workspace(session_id)
+        with confined_files.anchor(workspace) as opened:
+            identity = opened.identity
         events = file_checkpoints.list_events(source=f'chat:{session_id}')
         for event in events:
             event['roots'] = [r for r in event['roots']
-                              if os.path.normcase(r['path']) == os.path.normcase(workspace)]
+                              if r['identity'] == identity or (not r['identity'] and r['path'] == str(workspace))]
         return events
 
     def undo(self, session_id, event_id, confirmed=False):
@@ -341,8 +294,10 @@ class ForgeSessions:
             if event['source'] != f'chat:{session_id}':
                 raise KeyError('Checkpoint not found for this session.')
             selections = []
+            with confined_files.anchor(root) as opened:
+                identity = opened.identity
             for info in event['roots']:
-                if os.path.normcase(info['path']) != os.path.normcase(str(root)):
+                if (info['identity'] != identity if info.get('identity') else info['path'] != str(root)):
                     continue
                 for change in info.get('changes', []):
                     confined(root, change['path'])
@@ -404,32 +359,17 @@ class ForgeSessions:
                                  changed=child in changed or any(p.startswith(child + '/') for p in changed))
         return {'path': name, 'entries': sorted(entries.values(), key=lambda r: (not r['directory'], r['name'].casefold()))}
 
-    @staticmethod
-    def _text(path, cap=TEXT_CAP):
-        if not path.is_file():
-            raise ValueError('Choose a regular text file.')
-        with path.open('rb') as handle:
-            body = handle.read(cap + 1)
-        if len(body) > cap:
-            raise ValueError('File exceeds the text size limit.')
-        if b'\0' in body:
-            raise ValueError('Binary files cannot be opened as text.')
-        try:
-            return body.decode('utf-8')
-        except UnicodeDecodeError as exc:
-            raise ValueError('Binary or non-UTF-8 file cannot be opened as text.') from exc
+    _text = staticmethod(confined_files.read_text)
 
     def file(self, session_id, name):
         root = self.workspace(session_id)
-        return self._editor_file(confined(root, name), name)
+        return self._editor_file(root, name)
 
     @staticmethod
-    def _editor_file(path, name):
-        if not path.is_file():
-            raise ValueError('Choose a regular file.')
-        with path.open('rb') as handle:
-            body = handle.read(TEXT_CAP + 1)
-            stamp = os.fstat(handle.fileno()).st_mtime_ns
+    def _editor_file(root, name):
+        with confined_files.anchor(root) as opened, opened.file(name) as (_, stream, info):
+            body = stream.read(TEXT_CAP + 1)
+            stamp = info.st_mtime_ns
         if len(body) > TEXT_CAP:
             raise ValueError('File exceeds the text size limit.')
         binary = b'\0' in body
@@ -448,15 +388,13 @@ class ForgeSessions:
             raise ValueError('File exceeds the text size limit.')
         with self.lock:
             root = self.workspace(session_id)
-            path = confined(root, name)
-            current = self._editor_file(path, name)
+            current = self._editor_file(root, name)
             if current['binary']:
                 raise ValueError('Binary files are read only.')
             if not overwrite and (current['hash'] != expected_hash or current['mtime'] != expected_mtime):
                 raise ReviewConflict('This file changed on disk. Reload it or overwrite with your edits.')
             # Revalidate before opening, and compare the opened file before any writes.
-            path = confined(root, name)
-            with path.open('r+b') as handle:
+            with confined_files.anchor(root) as opened, opened.file(name, write=True) as (_, handle, _):
                 existing = handle.read(TEXT_CAP + 1)
                 stamp = str(os.fstat(handle.fileno()).st_mtime_ns)
                 if hashlib.sha256(existing).hexdigest() != current['hash'] or stamp != current['mtime']:
@@ -478,10 +416,7 @@ class ForgeSessions:
         remaining, parts = INSTRUCTIONS_CAP, []
         for name in ('AGENTS.md', 'CLAUDE.md'):
             try:
-                path = confined(root, name)
-                if not path.is_file():
-                    continue
-                with path.open('rb') as handle:
+                with confined_files.anchor(root) as opened, opened.file(name) as (_, handle, _):
                     body = handle.read(remaining)
                 remaining -= len(body)
                 if b'\0' in body:
