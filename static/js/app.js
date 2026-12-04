@@ -18,6 +18,7 @@ import { registration as notificationRegistration } from './mobileNotifications.
 import { mountMobileChrome } from './mobileChrome.js';
 import { mountPageSearch } from './mobilePageSearch.js';
 import { phoneRoute, initMobileShell, isPhoneShell } from './mobileShell.js';
+import { kipBotId, onCompanion } from './kipCompanion.js';
 import { hasLeaveGuard, canLeaveView } from './leaveGuard.js';
 
 import { mountForgeRail } from './forgeRail.js';
@@ -153,6 +154,12 @@ export function switchTab(tabId, options = {}) {
 // the mode and the phone route are worked out (Phase 1 design, section 7). The
 // normalizer keeps only the fields it knows; the panel page and card ride along.
 function routeLegacy(tabId, options = {}) {
+  // Kip is one place (2026-12-04): its row, its Bots card, a notification and a link all open the Kip page in Kairos, not
+  // a bot page in Bots mode. A bot id that is not Kip, or an id not known yet, goes on as before (botsShell sends Kip on).
+  if (tabId === 'botsShell' && options.agentId && options.agentId === kipBotId()) {
+    const { agentId, ...rest } = options;
+    return { tab: 'kip', options: rest };
+  }
   if (tabId !== 'agents') return { tab: tabId, options };
   const { tab, ...rest } = normalizeBotsTarget('agents', options);
   for (const key of ['panelPage', 'panelCard']) if (tab === 'botsShell' && typeof options[key] === 'string') rest[key] = options[key];
@@ -243,7 +250,7 @@ async function performSwitchNow(tabId, options = {}, ctx = {}) {
   if (activeUnmount) { activeUnmount(); activeUnmount = null; }
 
   activeTab = tabId;
-  activeAgentId = tabId === 'botsShell' ? (options.agentId || null) : null;
+  activeAgentId = tabId === 'botsShell' ? (options.agentId || null) : tabId === 'kip' ? (kipBotId() || null) : null;
   // Home keeps its own view id (`home`) while it shows the New chat start screen; the chat styles list it beside `chat`.
   // On a phone Home is the Chats launch page (`mobileLaunch`), so `data-home` says it was reached from the Home row.
   const viewId = tabId;
@@ -717,6 +724,7 @@ async function startApp() {
     window.jarvis.browse.restoreWindows?.().catch(console.error);
   }
   const customTabs = await buildSidebar();
+  onCompanion(() => {});  // Kip's row and the phone drawer read Kip's name, face and count from one shared read (kipCompanion.js)
   setupSidebar();
   setupMobileMenu();
   mountAccountSwitcher(await api('/api/auth/status').catch(() => null)).catch(() => {});
@@ -756,7 +764,7 @@ async function startApp() {
   document.addEventListener("jarvis:tabs-changed", async () => {
     for (const id of Object.keys(customViewUrls)) delete modules[id];
     const tabs = await buildSidebar({ fresh: true });
-    if (activeTab && activeTab !== 'forgeShell' && activeTab !== 'botsShell' && activeTab !== 'botsAutomations' && activeTab !== 'mobileLaunch' && ![...NAV, ...FORGE_NAV, ...BOTS_NAV].some((item) => item.id === activeTab) && !tabs.some((item) => item.id === activeTab)) switchTab("home");
+    if (activeTab && activeTab !== 'forgeShell' && activeTab !== 'botsShell' && activeTab !== 'botsAutomations' && activeTab !== 'mobileLaunch' && activeTab !== 'kip' && ![...NAV, ...FORGE_NAV, ...BOTS_NAV].some((item) => item.id === activeTab) && !tabs.some((item) => item.id === activeTab)) switchTab("home");
   });
   document.addEventListener("kairos:layout", () => { buildSidebar(); });
   commandPalette.init({ nav: NAV, customTabs: customTabs || [], switchTab, openSettings });

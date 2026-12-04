@@ -498,7 +498,10 @@ export async function mountBotsChat(host, options) {
       const latest = transcript.loadedIds().at(-1);
       if (!latest || latest === lastRead || document.hidden || !document.hasFocus() || hasAfter) return;
       lastRead = latest;
-      try { await call(`/api/bot-chat/${enc(sid)}/read`, { method: 'POST', body: { message_id: latest } }); } catch { lastRead = null; }
+      try {
+        await call(`/api/bot-chat/${enc(sid)}/read`, { method: 'POST', body: { message_id: latest } });
+        document.dispatchEvent(new CustomEvent('kairos:bot-read', { detail: { sessionId: sid } }));  // Kip's sidebar dot clears at once (kipCompanion.js)
+      } catch { lastRead = null; }
     }, 300);
   }
   const presence = () => {

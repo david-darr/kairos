@@ -1937,6 +1937,8 @@
     if (route === "/api/integrations/contacts") return [];
     const connectorTool = route.match(/^\/api\/mcp-connectors\/([^/]+)\/tools$/);
     if (connectorTool) return connectorTools(connectorTool[1]);
+    // Kip's sidebar row reads this (kipCompanion.js); the demo has no front desk, so it answers "none" and the row stays hidden.
+    if (route === "/api/front-desk/companion") return { _status: 404, detail: "Front desk not found" };
     if (route === "/api/bot-attention/needs-you") return { rows: [] };  // the Bots sidebar's Inbox count
     if (route === "/api/bot-pulse") return {};  // the sidebar's one poll: no versions, so the rail reads each list whole
     if (route === "/api/sandbox/changes") return [

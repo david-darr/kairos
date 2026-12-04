@@ -7,6 +7,9 @@ import { chatPage } from './mobileShell.js';
 import { badgeCounts } from './mobileActivity.js';
 import { registerMobileDrawer, isMainDrawerZone } from './mobileDrawers.js';
 import { motionMs, motionCurve } from './motionTokens.js';
+import { agentAvatar } from './agentAvatar.js';
+import { companion, onCompanion } from './kipCompanion.js';
+import { rowModel } from './kipRowModel.js';
 
 // The phone's sliding sidebar (David, 2026-11-02, as the Claude app has it;
 // it replaced the bottom tab bar of 2026-10-22). The brand at the top; Home,
@@ -53,6 +56,8 @@ const ROWS = [
     }
     else go('chat', { mobilePage: chatPage() });
   } },
+  // Kip (2026-12-04): its face and name from the shared read (kipCompanion.js); hidden until this account has a Kip.
+  { id: 'kip', label: 'Your Kip', kip: true, open: () => go('kip') },
   { id: 'forge', label: 'Forge', admin: true, open: () => go('forgeHome') },
   { id: 'bots', label: 'Bots', admin: true, badge: 'bots', open: () => go('botsHome') },
 ];
@@ -65,6 +70,7 @@ const setHidden = (node, value) => { if (node.hidden !== value) node.hidden = va
 function selection() {
   if (mode() === 'forge') return 'forge';
   if (mode() === 'bots') return 'bots';
+  if (document.documentElement.dataset.view === 'kip') return 'kip';
   const view = document.documentElement.dataset.view;
   if (view === 'mobileLaunch' && document.documentElement.hasAttribute('data-home')) return 'home';  // Home is the launch page on a phone
   return { home: 'home', mobileLaunch: 'chats', chat: 'chats' }[view] || 'more';
@@ -74,7 +80,7 @@ const controls = () => [...drawer.querySelectorAll('button')].filter(node => !no
 
 function row(id, label, action) {
   const node = document.createElement('button'); node.type = 'button'; node.className = 'ms-drawer-row'; node.dataset.drawer = id;
-  node.innerHTML = `${GLYPHS[id]}<span class="ms-drawer-label"></span>`;
+  node.innerHTML = `${GLYPHS[id] || '<span class="ms-drawer-face" aria-hidden="true"></span>'}<span class="ms-drawer-label"></span>`;
   node.querySelector('.ms-drawer-label').textContent = label;
   node.addEventListener('click', () => { haptic(); action(); });
   return node;
@@ -89,6 +95,7 @@ function build() {
   for (const item of ROWS) {
     const node = row(item.id, item.label, () => { close(false); item.open(); });
     if (item.admin) node.dataset.admin = 'true';
+    if (item.kip) node.hidden = true;
     if (item.badge) node.dataset.badge = item.badge;
     nav.append(node);
   }
@@ -127,10 +134,26 @@ function paintProfile() {
   drawer.querySelector('.ms-drawer-profile').setAttribute('aria-label', `${name}, Settings`);
 }
 
+// Kip's row: its face, its name (or "Your Kip"), a gold dot for a note, a count for what needs the person.
+function paintKip(node, current) {
+  const model = rowModel(companion());
+  setHidden(node, !model);
+  if (current === 'kip') node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
+  if (!model || node.dataset.key === model.key) return;
+  node.dataset.key = model.key;
+  node.setAttribute('aria-label', model.aria);
+  node.querySelector('.ms-drawer-face').replaceChildren(agentAvatar(model.agent, 28, model.pose));
+  node.querySelector('.ms-drawer-label').textContent = model.name;
+  node.querySelector('.ms-drawer-badge')?.remove(); node.querySelector('.ms-drawer-dot')?.remove();
+  if (model.tail.kind === 'count') { const badge = document.createElement('span'); badge.className = 'ms-drawer-badge'; badge.setAttribute('aria-hidden', 'true'); badge.textContent = model.tail.text; node.append(badge); }
+  else if (model.tail.kind === 'dot') { const dot = document.createElement('span'); dot.className = 'ms-drawer-dot'; dot.setAttribute('aria-hidden', 'true'); node.append(dot); }
+}
+
 function paintRows() {
   const current = selection();
   const { need, live } = badgeCounts();
   for (const node of nav.querySelectorAll('.ms-drawer-row')) {
+    if (node.dataset.drawer === 'kip') { paintKip(node, current); continue; }
     if (node.dataset.admin) setHidden(node, !hasMode(node.dataset.drawer));
     if (node.dataset.drawer === current) node.setAttribute('aria-current', 'page'); else node.removeAttribute('aria-current');
     const label = node.querySelector('.ms-drawer-label').textContent;
@@ -376,6 +399,7 @@ export function mountSidebar() {
   addEventListener('resize', () => { release(); schedule(); });
   phone.addEventListener('change', schedule); document.addEventListener('kairos:appearance', schedule);
   document.addEventListener('kairos:mobile-activity', schedule);
+  onCompanion(schedule);
   // Entrance motion ends without changing the DOM; place the button again once the page has settled.
   document.getElementById('content')?.addEventListener('animationend', schedule);
   update();

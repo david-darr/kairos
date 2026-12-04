@@ -56,14 +56,19 @@ module.exports = context => {
     const a = bot(); if (!a) return null;
     const named = lane().named === true;
     return { bot_id: a.id, main_thread_id: main(), name: a.name, named, display_name: named ? a.name : 'Your Kip', subtitle: named ? 'Your Kip' : '',
-      look: clone(a.avatar), avatar: clone(a.avatar), picture: null, status: 'idle', needs_count: 0, unread: lane().unread || 0, last_check_at: null,
-      onboarding: { step: 'start', done_at: null } };
+      look: clone(a.avatar), avatar: clone(a.avatar), picture: null, status: lane().status || 'idle', needs_count: lane().needs || 0, unread: lane().unread || 0,
+      last_check_at: lane().last_check_at ?? null, onboarding: { step: 'start', done_at: null } };
   };
+  // What Kip's Details panel reads (Kip K4, routes/front_desk_watch_routes.py /panel): the account's own accounts, quiet hours, devices, activity.
+  const panel = () => ({ active_at: lane().last_check_at ?? null, accounts: [], setup: { google: false, microsoft: false },
+    quiet: { enabled: false, start: '22:00', end: '07:00' }, devices: [{ id: 'this-computer', kind: 'computer', name: 'This computer', current: true, access: false }],
+    activity: [], ...(lane().panel || {}) });
   return {
     read(route) {
       if (!state.botsLive) return undefined;
       if (route === '/api/front-desk/state') return clone(view());
       if (route === '/api/front-desk/companion') return bot() ? clone(companion()) : { _status: 404, detail: 'Front desk not found' };
+      if (route === '/api/front-desk/panel') return bot() ? clone(panel()) : { _status: 404, detail: 'Front desk not found' };
       if (route === '/api/front-desk/roster') return core.store().agents.filter(a => !a.hidden).map(a => ({
         id: a.id, name: a.name, role: a.role || '', blurb: a.blurb || '', status: a.status || 'idle' }));
       return undefined;
@@ -80,6 +85,22 @@ module.exports = context => {
         }
         if (body.look !== undefined) bot().avatar = { ...INK, ...clone(body.look), version: 4, character: 'ajar' };
         return clone(companion());
+      }
+      // The panel's morning-note switch and time (PATCH /api/front-desk/watch/settings); every write is logged for the checks.
+      if (state.botsLive && route === '/api/front-desk/watch/settings' && method === 'PATCH') {
+        const log = lane().writes ||= [];
+        log.push({ route, method, body: clone(body) });
+        const watch = state.botsFdWork?.watch;
+        if (watch) watch.morning = { ...(watch.morning || { on: true, time: '08:00' }), ...(body.morning_on !== undefined ? { on: !!body.morning_on } : {}), ...(body.morning_time ? { time: body.morning_time } : {}) };
+        return clone(watch?.morning || {});
+      }
+      // The panel's "Look for ways to help" switch pauses or resumes the watch routine (PATCH /api/bot-routines/{id}).
+      const watch = state.botsFdWork?.watch;
+      if (state.botsLive && watch?.routine_id && route === `/api/bot-routines/${watch.routine_id}` && method === 'PATCH') {
+        if (body.expected_revision !== watch.revision) return { _status: 409, detail: 'This routine changed. Try again.' };
+        (lane().writes ||= []).push({ route, method, body: clone(body) });
+        Object.assign(watch, { enabled: !!body.enabled, state: body.enabled ? 'working' : 'paused', revision: watch.revision + 1 });
+        return { id: watch.routine_id, enabled: watch.enabled, revision: watch.revision };
       }
       if (!state.botsLive || route !== '/api/front-desk/ensure' || method !== 'POST') return undefined;
       if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length)

@@ -84,6 +84,11 @@
     background: var(--rd-ink); color: var(--rd-ground); font: 600 11px/20px var(--rd-font-ui); text-align: center;
   }
   .kairos-redesign .ms-drawer-badge[hidden] { display: none; }
+  /* Kip's row (2026-12-04): its face where the other rows have an icon; a gold dot for a note, the count when something needs the person. */
+  .kairos-redesign .ms-drawer-face { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: 0 -3px; }
+  .kairos-redesign .ms-drawer-face .agent-avatar { display: block; }
+  .kairos-redesign .ms-drawer-dot { flex: none; width: 10px; height: 10px; margin-right: 4px; border-radius: 50%; background: var(--rd-gold-fill); }
+  .kairos-redesign .ms-drawer-row[data-drawer="kip"] .ms-drawer-badge { background: var(--rd-gold-fill); color: var(--rd-on-gold); }
 
   /* The bottom: the profile (to Settings) and New chat. */
   .kairos-redesign .ms-drawer-foot { display: flex; align-items: center; gap: 10px; margin-top: auto; padding-top: 14px; border-top: 1px solid var(--rd-line); }

@@ -1,0 +1,124 @@
+/* Kip, the companion page and its Details panel (Kip K3 and K4, 2026-12-04; layout from the plan's mock, art and palette are Kairos's own).
+   Kip's page is Kip's one conversation (botsShell.js with options.companion, opened by views/kip.js inside Kairos mode). The page carries the
+   Bots scope on its own wrapper , because every Bots rule is scoped to [data-app-mode="bots"].
+   What changes here is the layout and the bubbles. The prompt bar is the ordinary one (bots-composer.css) and is NOT restyled.
+   Theme tokens only; no raw colours. */
+
+/* -- The view ------------------------------------------------------------------------------------------------------ */
+.view.kip-view { padding: 0; overflow: hidden; animation: none; }
+
+/* -- The page: header icons, the centred face, the status ---------------------------------------------------------- */
+[data-app-mode="bots"] .bots-shell.is-companion { display: flex; flex-direction: row; background: transparent; }
+[data-app-mode="bots"] .is-companion .bots-page { padding: 6px 24px 0; }
+[data-app-mode="bots"] .is-companion .bots-topbar { justify-content: flex-end; gap: 4px; padding: 8px 0 0; min-height: 46px; }
+[data-app-mode="bots"] .is-companion .bots-topbar .bots-head-fill { flex: 1; }
+[data-app-mode="bots"] .is-companion .kc-menu { display: none; }
+[data-app-mode="bots"] .is-companion .kc-details[aria-pressed="true"] { background: var(--bots-menu-active); color: var(--bots-ink); }
+[data-app-mode="bots"] .is-companion .kc-hero { display: flex; flex-direction: column; align-items: center; flex-wrap: nowrap; gap: 2px; padding: 0 0 6px; text-align: center; }
+[data-app-mode="bots"] .is-companion .kc-face { display: grid; place-items: center; width: 90px; height: 90px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
+[data-app-mode="bots"] .is-companion .kc-face:hover { background: var(--bots-raised-hover); }
+[data-app-mode="bots"] .is-companion .kc-face:focus-visible, [data-app-mode="bots"] .is-companion .kc-name:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }
+[data-app-mode="bots"] .is-companion .bots-hero-face { width: 84px; height: 84px; }
+[data-app-mode="bots"] .is-companion .bots-hero-face .bots-kip { --kip-size: 84px; }
+[data-app-mode="bots"] .is-companion .kc-name {
+  margin: 0; padding: 3px 16px; border: 1px solid var(--bots-hairline-dense); border-radius: var(--bots-radius-pill, 999px);
+  background: var(--bots-card); color: var(--bots-ink); font: 600 16px/1.35 var(--bots-font-sans); cursor: pointer;
+}
+[data-app-mode="bots"] .is-companion .kc-name:hover { background: var(--bots-raised-hover); }
+[data-app-mode="bots"] .is-companion .kc-status { margin: 4px 0 0; font-size: 12.5px; color: var(--bots-ink-tertiary); }
+[data-app-mode="bots"] .is-companion .kc-hero .bots-fd-status { margin-top: 2px; }
+[data-app-mode="bots"] .is-companion .kc-hero .fd-watching { display: none; }
+[data-app-mode="bots"] .is-companion .fd-watching-dock:not([hidden]) { display: none; }
+[data-app-mode="bots"] .is-companion.kc-away .kc-hero { display: none; }
+
+/* Away from the chat (Tasks, Make, Inbox, Routines, Access): the way back, and the page's name. */
+[data-app-mode="bots"] .is-companion .kc-sectionbar { display: flex; align-items: center; gap: 12px; flex: none; padding: 6px 0 12px; }
+[data-app-mode="bots"] .is-companion .kc-sectionbar[hidden] { display: none; }
+[data-app-mode="bots"] .is-companion .kc-back { display: inline-flex; align-items: center; gap: 6px; }
+[data-app-mode="bots"] .is-companion .kc-section-title { margin: 0; font: 600 18px/1.2 var(--bots-font-sans); color: var(--bots-ink); }
+
+/* -- The conversation: plain bubbles, wide cards, no face on each message ------------------------------------------------- */
+[data-app-mode="bots"] .is-companion .bots-msg-face { display: none; }
+[data-app-mode="bots"] .is-companion .bots-log { max-width: 760px; gap: 6px; }
+[data-app-mode="bots"] .is-companion .bots-msg { margin-top: 8px; }
+[data-app-mode="bots"] .is-companion .bots-msg.bot { max-width: min(640px, 92%); }
+[data-app-mode="bots"] .is-companion .bots-msg.user { max-width: min(560px, 86%); }
+[data-app-mode="bots"] .is-companion .bots-msg-bubble { padding: 10px 16px; border-radius: 20px; }
+[data-app-mode="bots"] .is-companion .bots-msg.bot .bots-msg-bubble { background: var(--bots-card); box-shadow: inset 0 0 0 1px var(--bots-hairline-dense); }
+[data-app-mode="bots"] .is-companion .bots-msg.bot.join-prev .bots-msg-bubble:first-child { border-top-left-radius: 8px; }
+[data-app-mode="bots"] .is-companion .bots-day { font-size: 12px; margin: 16px 0 6px; padding: 0; }
+/* The cards (brief, approval, draft) read as wide bubbles. */
+[data-app-mode="bots"] .is-companion .fd-card { max-width: min(640px, 100%); border-radius: 20px; }
+
+/* -- The Details panel (and Today): a rounded sheet on the right, a full sheet on a phone ------------------------------------- */
+.kip-view .kc-panel {
+  position: relative; display: flex; flex-direction: column; flex: none; width: 340px; margin: 10px 12px 12px 0; padding: 0; box-sizing: border-box; min-height: 0;
+  border-radius: 20px; background: var(--bots-card); box-shadow: inset 0 0 0 1px var(--bots-hairline-dense); overflow: hidden; color: var(--bots-ink); font-family: var(--bots-font-sans);
+}
+.kip-view .kc-panel[hidden] { display: none; }
+.kip-view .kc-panel-close { position: absolute; top: 10px; right: 10px; z-index: 2; }
+.kip-view .kc-panel-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 6px 18px; }
+.kip-view .kc-panel-head h2 { margin: 0; font: 600 18px/1.2 var(--bots-font-sans); }
+.kip-view .kc-panel-head .kc-panel-close { position: static; }
+.kip-view .kc-panel-body { display: flex; flex-direction: column; gap: 14px; padding: 18px; overflow-y: auto; min-height: 0; flex: 1; }
+.kip-view .kc-phead { display: flex; align-items: center; gap: 12px; padding-right: 30px; }
+.kip-view .kc-phead-face { display: grid; place-items: center; flex: none; width: 72px; height: 72px; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
+.kip-view .kc-phead-face:hover { background: var(--bots-raised-hover); }
+.kip-view .kc-phead-text { min-width: 0; }
+.kip-view .kc-phead h2 { margin: 0; font: 600 19px/1.2 var(--bots-font-sans); overflow-wrap: anywhere; }
+.kip-view .kc-phead p { margin: 2px 0 0; font-size: 13px; color: var(--bots-ink-tertiary); }
+.kip-view .kc-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.kip-view .kc-wide { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; border-radius: 12px; }
+.kip-view .kc-ghost { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; width: 100%; border-radius: 12px; background: transparent; }
+.kip-view .kc-sec { display: flex; flex-direction: column; gap: 8px; }
+.kip-view .kc-sec-title { margin: 4px 0 0; font: 500 12.5px/1.3 var(--bots-font-sans); color: var(--bots-ink-tertiary); }
+.kip-view .kc-row { display: flex; align-items: center; gap: 10px; min-height: 34px; }
+.kip-view .kc-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.kip-view .kc-row-title { overflow-wrap: anywhere; }
+.kip-view .kc-row-text small { color: var(--bots-ink-tertiary); font-size: 12px; line-height: 1.35; }
+.kip-view .kc-mark { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 7px; background: var(--bots-raised); color: var(--bots-ink-secondary); font: 700 12px/1 var(--bots-font-sans); }
+.kip-view .kc-account { display: flex; flex-direction: column; gap: 6px; }
+.kip-view .kc-scopes { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 36px; }
+.kip-view .kc-scope { padding: 3px 10px; border-radius: 10px; border: 1px solid var(--bots-hairline-dense); font-size: 12px; color: var(--bots-ink-tertiary); }
+.kip-view .kc-scope.is-on { background: var(--bots-menu-active); color: var(--bots-ink); border-color: var(--bots-accent-border); }
+.kip-view .kc-empty { margin: 0; font-size: 13px; color: var(--bots-ink-tertiary); line-height: 1.4; }
+.kip-view .kc-switch { position: relative; flex: none; width: 38px; height: 22px; padding: 0; border-radius: 11px; border: 1px solid var(--bots-hairline-dense); background: var(--bots-raised); cursor: pointer; }
+.kip-view .kc-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--bots-ink-tertiary); transition: transform var(--rd-dur-spring-snappy, .15s) var(--rd-spring-snappy, ease); }
+.kip-view .kc-switch[aria-checked="true"] { background: var(--rd-gold-fill, var(--bots-accent)); border-color: transparent; }
+.kip-view .kc-switch[aria-checked="true"]::after { transform: translateX(16px); background: var(--rd-on-gold, var(--bots-accent-ink)); }
+.kip-view .kc-switch[disabled] { opacity: .5; cursor: default; }
+.kip-view .kc-switch:focus-visible, .kip-view .kc-time-input:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }
+.kip-view .kc-time { display: inline-flex; align-items: center; gap: 8px; }
+.kip-view .kc-time-input { width: 108px; padding: 3px 6px; border: 1px solid var(--bots-hairline-dense); border-radius: 8px; background: var(--bots-control); color: var(--bots-ink); font: inherit; font-size: 13px; }
+.kip-view .kc-chipbtn { min-height: 30px; padding: 0 12px; border-radius: 14px; }
+.kip-view .kc-act { display: flex; gap: 8px; font-size: 13.5px; line-height: 1.4; color: var(--bots-ink-secondary); }
+.kip-view .kc-act time { flex: none; min-width: 64px; color: var(--bots-ink-tertiary); font-size: 12px; }
+.kip-view .kc-note-error { margin: 0; font-size: 12.5px; color: var(--bots-danger); }
+.kip-view .kc-safety { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--bots-ink-tertiary); }
+.kip-view .kc-link { padding: 0; border: 0; background: none; color: var(--bots-accent-text); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.kip-view .kc-today { padding: 4px 18px 18px; overflow-y: auto; min-height: 0; flex: 1; }
+.kip-view .kc-today .fd-today-title { display: none; }
+
+/* A narrow window: the panel floats over the page instead of squeezing the chat. */
+@media (max-width: 1060px) {
+  .kip-view .kc-panel { position: absolute; top: 0; right: 0; bottom: 0; z-index: 6; margin: 10px 10px 10px 0; box-shadow: inset 0 0 0 1px var(--bots-hairline-dense), 0 12px 40px rgba(var(--shade-rgb), .35); }
+}
+
+/* -- A phone: the menu button, a full-width chat, the panel as a full sheet ------------------------------------------------------ */
+@media (max-width: 768px) {
+  [data-app-mode="bots"] .is-companion .kc-menu { display: grid; margin-right: auto; }
+  [data-app-mode="bots"] .is-companion .bots-page { padding: calc(6px + var(--mobile-safe-top, 0px)) 8px 0; }
+  [data-app-mode="bots"] .is-companion .bots-glass-btn { min-width: 44px; min-height: 44px; }
+  [data-app-mode="bots"] .is-companion .kc-hero { padding-bottom: 2px; }
+  [data-app-mode="bots"] .is-companion .kc-face { width: 72px; height: 72px; }
+  [data-app-mode="bots"] .is-companion .bots-hero-face, [data-app-mode="bots"] .is-companion .bots-hero-face .bots-kip { --kip-size: 68px; width: 68px; height: 68px; }
+  [data-app-mode="bots"] .is-companion .bots-msg.bot, [data-app-mode="bots"] .is-companion .bots-msg.user { max-width: 94%; }
+  .kip-view .kc-panel { position: fixed; inset: 0; z-index: 30; width: auto; margin: 0; border-radius: 0; padding-top: var(--mobile-safe-top, 0px); }
+  .kip-view .kc-panel-close { top: calc(10px + var(--mobile-safe-top, 0px)); min-width: 44px; min-height: 44px; }
+  .kip-view .kc-switch { width: 48px; height: 28px; border-radius: 14px; }
+  .kip-view .kc-switch::after { width: 22px; height: 22px; }
+  .kip-view .kc-switch[aria-checked="true"]::after { transform: translateX(20px); }
+  .kip-view .kc-chipbtn, .kip-view .kc-wide, .kip-view .kc-ghost { min-height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) { .kip-view .kc-switch::after { transition: none; } }
