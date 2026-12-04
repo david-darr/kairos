@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from core.middleware import require_admin, require_user
 from core.session_manager import session_manager
 from core import session_manager_store as store
-from routes import agent_routes, front_desk_routes
+from routes import agent_routes, front_desk_routes, front_desk_watch_routes
 from services import front_desk, front_desk_cards as cards, bot_record
 from services import agent_service as svc
 from services.agent_service import agent_service
@@ -26,6 +26,7 @@ REAL_CONNECTIONS = front_desk.connections
 
 app = FastAPI()
 app.include_router(front_desk_routes.router)
+app.include_router(front_desk_watch_routes.router)
 app.include_router(agent_routes.router)
 app.dependency_overrides[require_admin] = lambda: "david"; app.dependency_overrides[require_user] = lambda: "david"
 web = TestClient(app)
@@ -367,6 +368,19 @@ class FrontDeskCase(unittest.TestCase):
             self.assertIn(call().status_code, (403, 404))
         app.dependency_overrides[require_user] = lambda: "david"
         self.assertEqual(web.get("/api/front-desk/companion").json(), before)
+
+    def test_the_details_panel_read_is_the_owners_alone_and_read_only(self):
+        # Kip K4 (2026-12-04): GET /api/front-desk/panel feeds the Details panel; nothing writes through it.
+        front_desk.ensure()
+        with patch("services.front_desk_panel.accounts", return_value=[]), patch("services.front_desk_panel.devices", return_value=[]):
+            body = web.get("/api/front-desk/panel")
+            self.assertEqual(body.status_code, 200)
+            self.assertEqual(set(body.json()), {"active_at", "accounts", "setup", "quiet", "devices", "activity"})
+            for method in (web.post, web.put, web.patch, web.delete):
+                self.assertEqual(method("/api/front-desk/panel").status_code, 405)
+            app.dependency_overrides[require_user] = lambda: "mallory"
+            self.addCleanup(app.dependency_overrides.__setitem__, require_user, lambda: "david")
+            self.assertIn(web.get("/api/front-desk/panel").status_code, (403, 404), "someone else is refused")
 
     def test_an_owner_in_the_body_is_refused(self):
         front_desk.ensure()

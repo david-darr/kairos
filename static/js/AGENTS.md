@@ -14,19 +14,18 @@ per tab (`views/chat.js`, `views/settings.js`, `views/tool-store.js` and so on).
 - `bots*` and `views/botsHome.js`, `views/botsShell.js`: the Bots mode (2026-10-28):
   `appModes.js` holds the three modes; `botsUi.js` the row kit; `static/css/bots.css` its tokens.
 - `studioContent*.js`: the Content section of the Studio tab (Content Studio team: channels, pipeline, approvals, scoreboard, report).
-- `forge*`, `agent*`, `vault*`, `design*`, `call*`, `notch*`, `swarm*`: one
-  feature each.
+- `forge*`, `agent*`, `vault*`, `design*`, `call*`, `notch*`, `swarm*`: one feature each.
 - Kip's look (`mascot.js` draws it, `kipParts.js` is its pure data: look spec v4 `{shape, color, eyes, glasses, extra, texture}`; v3 reads as v4;
   the bite and the gold point are never parts). `scripts/build_kip_assets.cjs` writes the parts to `static/img/mascot/kip/parts.json` for the iPhone app.
+- Kip's page (2026-12-04): `kipCompanion.js` (one shared read of its companion record), `kipRow.js` over `kipRowModel.js` (its sidebar and drawer row), `views/kip.js` (its one
+  conversation as a companion: `views/botsShell.js` with `options.companion`, inside Kairos mode; only `<body>` carries the Bots scope), `kipPanel.js` over `kipPanelModel.js` (Details), `../css/kip-companion.css`.
 - Home is the New chat screen (2026-11-17): `views/home.js` renders the chat view's start screen (and the phone's launch page).
   The cards under the composer are `homeCards.js` (drawing, Customize, the leave animation) over `homeCardsModel.js` (pure: the
   packer, data shaping, a tab's card contract; tested by `scripts/test_home_cards.cjs`) and `static/css/redesign-newchat.css`.
   Card choice and order live in `layout.js` (`home`, `hiddenHome`). A tab's card is data from its `home_cards` hook, never markup
   (`skill_templates/build-home-card`). The kill switch's line over the cards: `safetyBanner.js` (Settings: `views/settingsSafety.js`). Weeks run Sunday to Saturday: `calendarWeek.js` is the one rule (Calendar tab and card).
-- `browserPane.js`: the side browser. In the desktop app its page is a native
-  view drawn above the HTML, so anything shown over it must hide it.
-- `vendor/`: third-party bundles, built by `scripts/build-chat-vendor.cjs` and
-  `scripts/build-forge-vendor.cjs`. Do not edit by hand.
+- `browserPane.js`: the side browser. In the desktop app its page is a native view drawn above the HTML, so anything shown over it must hide it.
+- `vendor/`: third-party bundles, built by `scripts/build-chat-vendor.cjs` and `scripts/build-forge-vendor.cjs`. Do not edit by hand.
 - The Makes pane: `makesPane.js` (the header), `makesViewer.js` (an app, document, diagram or code),
   `makesBridge.js` (an app's only door out of its sandboxed frame), `makesDraft.js` (a make the model is still writing,
   as text in the Code view), `makesExportStorage.js` (window.kairos in an exported app's file: its storage kept in
