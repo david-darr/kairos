@@ -1555,6 +1555,12 @@
     // Must precede the generic /api/sessions/ match below, which would
     // otherwise swallow this and return a whole session object.
     if (route.endsWith("/context")) return { available: true, used_tokens: 48200, capacity_tokens: 258400, percent: 18.7, updated_at: now, estimated_capacity: false, capacity_source: "cli_cache", model: "synthetic-model" };
+    // The Session Rail (chatRailSections.js): where this chat runs, its connectors. Made-up names.
+    if (route.startsWith("/api/sessions/") && route.endsWith("/rail")) return { id: route.split("/")[3], family: null, where: "This computer",
+      folder: { kind: "pinned", name: "capstone", path: "C:\\Users\\demo\\Projects\\capstone" }, branch: "feature/enrollments", project: { id: "p1", name: "Capstone" },
+      model: { name: "Synthetic model", model: "" }, permission: "Base",
+      connectors: { on: 2, reconnect: 1, items: [{ key: "atlassian", product: "Atlassian", mark: "atlassian", color: "#0052CC", accounts: 1, state: "working" },
+        { key: "google", product: "Google Drive", mark: "google_drive", color: "#4285F4", accounts: 1, state: "signed_out" }] } };
     // The usage meter (unit 1): one chat's sums from its runs; null where the provider reported nothing.
     if (route.startsWith("/api/sessions/") && route.endsWith("/usage")) return { session_id: route.split("/")[3], source: "runs", turns: 6, runs: 7, reported_runs: 7,
       input_tokens: 182400, fresh_input_tokens: 18300, output_tokens: 9120, cache_read_tokens: 151300, cache_write_tokens: 12800, total_tokens: 204320, cache_hit_percent: 83, tool_calls: 14,

@@ -82,6 +82,9 @@ const textControlsBackend = textControls.backend({ state: demoState, liveRuns, l
 // Nested chats and the Session Rail (chat-family-checks.cjs): its stand-in family answers only while demoState.chatFamily is set.
 const chatFamily = require('./chat-family-checks.cjs');
 const chatFamilyBackend = chatFamily.backend({ state: demoState, fixture, liveRuns, liveBroadcast, now });
+// The always-on Session Rail (chat-rail-checks.cjs): its background tasks answer only while demoState.chatRail is set.
+const chatRail = require('./chat-rail-checks.cjs');
+const chatRailBackend = chatRail.backend({ state: demoState });
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   // The site (docs/) may read GitHub's public release data; nothing else leaves.
@@ -101,6 +104,7 @@ const server = http.createServer(async (req, res) => {
     if (designChecks.serve(url, req, res)) return;  // The Design canvas (design-canvas-checks.cjs).
     if (makesApps.serve(url, req, res)) return;  // A chat's makes and an app's sandboxed frame (makes-app-checks.cjs).
     if (chatFamilyBackend.serve(url, req, res)) return;  // Nested chats (chat-family-checks.cjs), only while it runs.
+    if (chatRailBackend.serve(url, req, res)) return;  // The Session Rail's background tasks (chat-rail-checks.cjs), only while it runs.
     // A chat's background tasks (static/js/backgroundTasks.js): none in the demo.
     if (/^\/api\/chat\/background\/[^/]+$/.test(url.pathname)) {
       res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ items: [], notes: [] })); return;
@@ -836,6 +840,13 @@ app.whenReady().then(async () => {
       console.log('Screenshots: ' + output);
       return;
     }
+    if (process.argv.includes('--chat-rail-only')) {  // The always-on Session Rail (chat-rail-checks.cjs).
+      await chatRail({ js, win, waitFor, delay, navigate, reads, rail: chatRailBackend, root });
+      assert.deepEqual(errors, [], 'No Session Rail renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['session rail'], errors }, null, 2));
+      console.log('Screenshots: ' + output);
+      return;
+    }
     if (process.argv.includes('--chat-popups-only')) {  // Every popup, menu and side panel in a chat (chat-popups-checks.cjs).
       const problems = await require('./chat-popups-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
       if (process.env.POPUPS_SOFT === '1') console.log('Renderer errors: ' + JSON.stringify(errors));
@@ -895,6 +906,7 @@ app.whenReady().then(async () => {
       await require('./chat-popups-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
       // Nested chats and the Session Rail (the same run as --chat-family-only); it puts the window and look back.
       await chatFamily({ js, win, waitFor, delay, navigate, writes, family: chatFamilyBackend, root });
+      await chatRail({ js, win, waitFor, delay, navigate, reads, rail: chatRailBackend, root });   // the same run as --chat-rail-only
     }
     if (process.argv.includes('--desktop-layout-only')) {  // Desktop Notes, Vault home and Tasks layouts alone.
       await require('./desktop-layout-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState });

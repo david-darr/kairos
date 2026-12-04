@@ -257,6 +257,8 @@ export function mountBackgroundTasks({ host, messages, getSessionId, onOpenCompu
   document.addEventListener('click', outside); document.addEventListener('keydown', escape);
   return {
     toggle() { opened ? close() : open(); },
+    open: id => open(id || null),
+    getItems: () => items,   // the Session Rail's Background section (chatRailSections.js)
     getState: () => ({ opened, count: items.filter(active).length, available: items.length > 0 }),
     setSession(sid) {
       close(); sessionId = sid; items = []; seen.clear();

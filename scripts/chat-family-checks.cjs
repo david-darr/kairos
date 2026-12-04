@@ -4,7 +4,7 @@
 // A family of four chats stands in for the backend while demoState.chatFamily is set (backend() below): "Launch plan"
 // started "Venue research" and "Press release", and "Venue research" started "Mill pricing", which is working.
 // Checked: children sit under their parent in the sidebar and the history popout, and fold; the header button is
-// hidden on a chat with no family; the rail opens beside the chat at desktop width and as a sheet on a phone, in
+// always there (R1: a chat with no family shows one quiet line); the rail opens beside the chat at desktop width and as a sheet on a phone, in
 // Night and Parchment, keyboard reachable with focus handled; Stop stops a running child; a row jumps to that chat;
 // deleting a parent asks what happens to its children. Pictures go to CHAT_FAMILY_SHOTS (default
 // data/ui-review/chat-family).
@@ -63,10 +63,15 @@ function backend({ state, fixture, liveRuns, liveBroadcast, now }) {
       const id = parts[3];
       if (!IDS.includes(id) || !family()[id]) return false;
       if (parts.length === 4 && req.method === 'GET') return json({ ...family()[id], permission_mode: 'base', messages: messages(id) });
-      if (parts[4] === 'family' && req.method === 'GET') {
+      const tree = () => {
         const parent = family()[id].parent_id;
-        return json({ id, root_id: family()[id].root_id || id, level: levelOf(id), max_depth: 3,
-          parent: parent ? { ...node(parent, levelOf(id) - 1), children: [] } : null, self: node(id, levelOf(id)) });
+        return { id, root_id: family()[id].root_id || id, level: levelOf(id), max_depth: 3,
+          parent: parent ? { ...node(parent, levelOf(id) - 1), children: [] } : null, self: node(id, levelOf(id)) };
+      };
+      if (parts[4] === 'family' && req.method === 'GET') return json(tree());
+      if (parts[4] === 'rail' && req.method === 'GET') {   // R1: the open rail's one request, the family inside it
+        return json({ id, family: tree(), where: 'This computer', folder: { kind: 'vault', name: 'Vault', path: 'C:\vault' }, branch: null, project: null,
+          model: { name: 'Test model', model: '' }, permission: 'Base', connectors: { on: 0, reconnect: 0, items: [] } });
       }
       if (parts.length === 4 && req.method === 'DELETE') {
         const choice = url.searchParams.get('children');
@@ -110,10 +115,13 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, family, roo
     // -- desktop ----------------------------------------------------------------------------------------------
     win.setContentSize(1440, 900); await delay(400);
     await setTheme('default');
+    await js("localStorage.removeItem('kairos:chat-rail')");
     await openChat('s1');
     await delay(500);
-    assert.equal(await js("!!document.querySelector('.chat-family-toggle') && document.querySelector('.chat-family-toggle').hidden"), true,
-      'a chat with no family has no Session family button');
+    assert.ok(await js("!!document.querySelector('.chat-family-toggle') && !document.querySelector('.chat-family-toggle').hidden"),
+      'a chat with no family still has the Session rail button (R1)');
+    await waitFor("!!document.querySelector('#chat-session-rail:not([hidden]) .csr-empty')");
+    assert.equal(await js("document.querySelector('#chat-session-rail .csr-empty').textContent"), 'No chats started from this one yet.', 'one quiet line when there is no family');
 
     // The sidebar's Today list: each child under its parent, a step in per level, and a fold on the top chat.
     await waitFor("!!document.querySelector('#sidebar .rd-chat-family [data-for=\"f1\"]')");
@@ -164,6 +172,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, family, roo
 
     for (const [mode, look] of [['default', 'parchment'], ['night', 'night']]) {
       await setTheme(mode);
+      await js("localStorage.setItem('kairos:chat-rail', 'closed')");   // the click below opens it, with focus on the first row
       await openChat('f2');
       await waitFor(`!!document.querySelector(${q(toggleShown)})`);
       const caption = await js("[...document.querySelectorAll('#chat-messages .chat-family-caption')].map(n => n.textContent)");
@@ -204,7 +213,9 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, family, roo
     assert.deepEqual(top.map(r => r.split(':')[0]), ['f1', 'f2', 'f4', 'f3'], 'on the top chat the rail lists its whole family: ' + top);
     const pad = Object.fromEntries(top.map(r => [r.split(':')[0], parseFloat(r.split(':')[2])]));
     assert.ok(pad.f4 > pad.f2 && pad.f2 === pad.f3, 'a grandchild sits a step further in: ' + top);
-    assert.equal(await js("document.querySelector('#chat-session-rail .csr-section')?.querySelector('h3')?.textContent"), 'This chat', 'no "Started by" on a top chat');
+    assert.deepEqual(await js("[...document.querySelectorAll('#chat-session-rail .csr-label > :first-child')].map(n => n.textContent)"), ['Environment', 'Chats in this session', 'Connectors'],
+      'the rail has the same sections in every chat');
+    assert.equal(await js("document.querySelector('#chat-session-rail [data-rail-section=\"chats\"] .csr-label small').textContent"), 'Level 1 of 3');
     await click('#chat-session-rail .csr-close');
     await waitFor("document.getElementById('chat-session-rail')?.hidden !== false");
 

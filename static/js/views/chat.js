@@ -1092,8 +1092,9 @@ export async function render(container, tabId, options = {}) {
   const docItem = menuItem(ICON_DOC, "Documents", () => { closeMenu(overflowMenu); openDocumentsMenu(overflowBtn); });
   const workspaceItem = menuItem(ICON_WORKSPACE, "Workspace", () => { closeMenu(overflowMenu); openWorkspaceModal(); });
   const skillItem = menuItem(ICON_PROMPT, "Use a skill", () => { closeMenu(overflowMenu); chatReferences?.openPicker({ kind: 'skill' }); });
+  const openConnectorSettings = () => import("./settings.js").then((m) => m.openSettingsWindow("connections"));
   const integrationsItem = menuItem(ICON_PLUG, "Connectors", () => { closeMenu(overflowMenu); closeDocumentsMenu?.(); openConnectorsPopup({ anchor: overflowBtn,
-    sessionId: () => activeSessionId, onManage: () => import("./settings.js").then((m) => m.openSettingsWindow("connections")) }); });
+    sessionId: () => activeSessionId, onManage: openConnectorSettings }); });
   // Side browser (David's ask 2026-09-15) — an explicit user action, which
   // is the only way the pane ever opens. The other entry point is activating
   // a link in a reply (see app.js's onOpenRequest). Nothing opens it
@@ -1354,7 +1355,9 @@ export async function render(container, tabId, options = {}) {
     backgroundTasks, getComputer: () => computerInfo, openComputer: showComputer, menu: phoneToolsMenu });
   // Nested chats (2026-12-02): this chat's parent and children in a rail beside it (chatSessionRail.js).
   const sessionRail = mountSessionRail({ header: mobileHeader, host: container, main, getSessionId: () => activeSessionId,
-    open: id => openSession(id, sessionsList, messages) });
+    open: id => openSession(id, sessionsList, messages), tasks: backgroundTasks,
+    openConnectors: () => openConnectorsPopup({ anchor: overflowBtn, sessionId: () => activeSessionId, onManage: openConnectorSettings }),
+    openSettings: openConnectorSettings });
   const offFold = onFoldChange(() => { if (sessionsList.isConnected) refreshSessions(sessionsList, messages, true); });
   const backgroundFollowup = event => { if (event.detail.sessionId === activeSessionId) { const msg = event.detail.message; messages.appendChild(messageCard('assistant', msg.content, msg.ts, 'complete', [], msg)); } };
   document.addEventListener('kairos:bg-followup', backgroundFollowup);

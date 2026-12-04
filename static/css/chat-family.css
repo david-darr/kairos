@@ -54,21 +54,39 @@
 @media (max-width: 768px) { .chat-family-toggle { width: 44px; height: 44px; } }
 
 /* -- the rail beside the chat ------------------------------------------------------------------------------ */
-.chat-session-rail { display: flex; flex-direction: column; flex: 0 0 288px; width: 288px; min-width: 0; min-height: 0; position: relative; z-index: 5;
+.chat-session-rail { display: flex; flex-direction: column; flex: 0 0 288px; width: 288px; min-width: 0; min-height: 0; position: relative; z-index: 5; order: 20; /* after any side pane */
   border-left: 1px solid var(--rd-line, var(--border)); background: var(--rd-surface-solid, var(--bg-panel-solid)); color: var(--rd-ink, var(--text)); }
 .chat-session-rail[hidden], .chat-session-rail-backdrop[hidden] { display: none; }
 .csr-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 14px 12px 10px 16px; border-bottom: 1px solid var(--rd-line, var(--border)); }
 .csr-heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .csr-heading h2 { margin: 0; font: 600 14px/1.3 var(--rd-font-ui, inherit); }
-.csr-level { font-size: 11px; color: var(--text-faint); }
 .csr-close { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px;
   background: transparent; color: var(--text-dim); cursor: pointer; }
 .csr-close svg { width: 16px; height: 16px; }
 .csr-close:hover { background: color-mix(in srgb, var(--rd-ink, var(--text)) 8%, transparent); color: var(--text); }
 .csr-close:focus-visible, .csr-open:focus-visible, .csr-stop:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: -2px; }
-.csr-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 8px 8px 16px; overscroll-behavior: contain; }
-.csr-section + .csr-section { margin-top: 10px; }
-.csr-label { margin: 6px 8px 4px; font-size: var(--rd-label-size, 11px); font-weight: 600; letter-spacing: var(--rd-label-tracking, .1em); text-transform: uppercase; color: var(--text-faint); }
+.csr-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 8px 12px; overscroll-behavior: contain; }
+.csr-section { padding: 12px 8px; }
+.csr-section + .csr-section { border-top: 1px solid var(--rd-line, var(--border)); }
+.csr-label { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 13.5px; font-weight: 600; color: var(--text); }
+.csr-label small { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--text-faint); }
+.csr-label small.is-warn { color: var(--warn); }
+.csr-link { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: 6px; }
+.csr-link:hover { color: var(--accent); }
+.csr-link:focus-visible, .csr-pill:focus-visible, .csr-task:focus-visible, .csr-more:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
+.csr-link::after { content: '›'; color: var(--text-faint); }
+.csr-env-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 4px 0; font-size: 13px; color: var(--text-dim); }
+.csr-env-icon, .csr-task-icon { display: inline-flex; flex: none; color: var(--text-faint); }
+.csr-env-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.csr-ok { flex: none; font-size: 12px; color: var(--success); }
+.csr-pill { flex: none; padding: 3px 11px; border: 1px solid var(--border); border-radius: var(--rd-radius-pill, 999px); background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.csr-pill:hover { border-color: var(--accent); }
+.csr-task { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 4px 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-dim); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.csr-task:hover { color: var(--text); }
+.csr-task.is-finished { color: var(--text-faint); }
+.csr-task-age { flex: none; font-style: normal; font-size: 12px; color: var(--text-faint); }
+.csr-more { padding: 4px 0; border: 0; background: transparent; color: var(--text-faint); font: inherit; font-size: 12.5px; cursor: pointer; border-radius: 6px; }
+.csr-more:hover { color: var(--text); }
 .csr-list { display: flex; flex-direction: column; gap: 2px; }
 .csr-row { display: flex; align-items: stretch; gap: 4px; min-width: 0; padding-left: calc(var(--csr-depth, 0) * 14px); }
 .csr-open { display: flex; flex: 1 1 auto; min-width: 0; padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; }
@@ -88,8 +106,11 @@ button.csr-open:hover { background: color-mix(in srgb, var(--rd-ink, var(--text)
 .csr-stop { flex: none; align-self: center; min-height: 30px; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--rd-radius-pill, 999px);
   background: transparent; color: var(--danger); font: 500 12px var(--rd-font-ui, inherit); cursor: pointer; }
 .csr-stop:hover { border-color: var(--danger); }
-.csr-empty { margin: 4px 10px; font-size: 12px; color: var(--text-faint); }
+.csr-empty { margin: 0; font-size: 12px; color: var(--text-faint); }
 @media (min-width: 769px) and (max-width: 1100px) { .chat-session-rail { flex-basis: 256px; width: 256px; } }
+/* Asked for while a side pane has the room: over the pane's edge, not squeezing it. */
+.chat-layout > .chat-session-rail.is-over { position: absolute; top: 0; right: 0; bottom: 0; z-index: 40; box-shadow: var(--shadow-elevated); }
+.chat-layout:has(> .chat-session-rail.is-over) { position: relative; }
 
 /* -- on a phone: a sheet over the chat ---------------------------------------------------------------------- */
 .chat-session-rail-backdrop { position: fixed; inset: 0; z-index: 1490; background: var(--scrim); }
@@ -100,3 +121,5 @@ button.csr-open:hover { background: color-mix(in srgb, var(--rd-ink, var(--text)
 .chat-session-rail.is-sheet .csr-close { width: 44px; height: 44px; }
 .chat-session-rail.is-sheet .csr-open { min-height: 44px; padding: 10px 12px; }
 .chat-session-rail.is-sheet .csr-stop { min-height: 44px; min-width: 64px; }
+.chat-session-rail.is-sheet :is(.csr-pill, .csr-task, .csr-more, .csr-link) { min-height: 44px; }
+.chat-session-rail.is-sheet .csr-pill { min-width: 64px; }
