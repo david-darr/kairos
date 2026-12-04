@@ -210,7 +210,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
       // The Session view on the shell's grid: every section starts 18 px from the panel's edge.
       const lefts = await js(`[...document.querySelectorAll('${panel} .csr-label, ${panel} .csr-env-row')].map(n => Math.round(n.getBoundingClientRect().left - document.querySelector(${q(panel)}).getBoundingClientRect().left))`);
       assert.ok(lefts.length > 4 && lefts.every(x => x === 19), `${look}: the Session view's rows share one left edge (18 px inside the border): ${lefts}`);
-      assert.deepEqual(await js(`[...document.querySelectorAll('${panel} .csr-label > :first-child')].map(n => n.textContent)`), ['Environment', 'Chats in this session', 'Connectors', 'Changes'],
+      assert.deepEqual(await js(`[...document.querySelectorAll('${panel} .csr-label > :first-child')].map(n => n.textContent)`), ['Environment', 'Context', 'Connectors', 'Changes'],
         `${look}: the sections of a chat with a workspace`);
       await shot(`session-${look}`);
       // The Workspace button switches what is inside: the same box, wider to the left, nothing else moves.

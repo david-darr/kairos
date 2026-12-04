@@ -67,18 +67,29 @@ module.exports = async ({ js, win, waitFor, delay, navigate, reads, rail, root }
     await js("localStorage.removeItem('kairos:chat-rail')");
     let from = reads.length;
     await openChat('s1');
-    await waitFor("!!document.querySelector('#chat-session-rail:not([hidden]) [data-rail-section=\"connectors\"] .csr-pill')");
+    await waitFor("!!document.querySelector('#chat-session-rail:not([hidden]) [data-rail-section=\"connectors\"] .csr-link')");
     assert.ok(await js("!!document.querySelector('.chat-family-toggle') && !document.querySelector('.chat-family-toggle').hidden"), 'the button is in a chat with no family');
     assert.equal(await js("document.querySelector('.chat-family-toggle').getAttribute('aria-expanded')"), 'true', 'it says the rail is open');
     assert.ok(!(await js("document.activeElement?.closest?.('#chat-session-rail')")), 'opening by itself takes no focus');
-    assert.deepEqual(await titles(), ['Environment', 'Chats in this session', 'Connectors', 'Changes', 'Background tasks'], 'sections in order (this chat has a workspace, so Changes is there): ' + await titles());
+    assert.deepEqual(await titles(), ['Environment', 'Context', 'Connectors', 'Changes', 'Background tasks'], 'sections in the order Claude Code has them (no chats started here, so that section is left out): ' + await titles());
     const env = await text('[data-rail-section="environment"] .csr-env-text');
-    assert.deepEqual(env, ['This computer', 'capstone', 'feature/enrollments', 'Project: Capstone', 'Synthetic model · Base'], 'environment rows: ' + env);
+    assert.deepEqual(env, ['This computer', 'capstone · C:\\Users\\demo\\Projects', 'feature/enrollments', 'Project: Capstone', 'Synthetic model · Base'], 'environment rows: ' + env);
+    // One row is one line: every row of the rail is 32 px tall, its words 14 px, its section title 13 px.
+    const rhythm = await js("(() => { const rows = [...document.querySelectorAll('#chat-session-rail .csr-env-row, #chat-session-rail .csr-task')].map(n => Math.round(n.getBoundingClientRect().height)); const size = sel => getComputedStyle(document.querySelector('#chat-session-rail ' + sel)).fontSize; return { rows: [...new Set(rows)], text: size('.csr-env-row'), title: size('.csr-label') }; })()");
+    assert.deepEqual(rhythm, { rows: [32], text: '14px', title: '13px' }, 'the rail keeps one rhythm: ' + JSON.stringify(rhythm));
+    assert.deepEqual(await text('[data-rail-section="context"] .csr-ctx-used, [data-rail-section="context"] .csr-ctx-of, [data-rail-section="context"] .csr-ctx-free'), ['19% used', '48.2k / 258.4k', '210.2k free'], 'Context says how full the chat is');
     assert.equal(await js("document.querySelectorAll('[data-rail-section=\"environment\"] .csr-env-row')[1].title"), 'C:\\Users\\demo\\Projects\\capstone', 'the folder row names the full path on hover');
     assert.equal(await js("document.querySelector('[data-rail-section=\"connectors\"] .csr-label small').textContent"), '1 to reconnect');
+    // Connectors is one row until it is opened.
+    assert.equal(await js("document.querySelectorAll('[data-rail-section=\"connectors\"] .csr-connector').length"), 0, 'closed, Connectors is one row');
+    assert.equal(await js("document.querySelector('[data-rail-section=\"connectors\"] .csr-link').getAttribute('aria-expanded')"), 'false');
+    await shot('desktop-collapsed-parchment');
+    await js("document.querySelector('#chat-session-rail [data-rail-section=\"connectors\"] .csr-link[aria-expanded=\"false\"]')?.click(), true");
+    await waitFor("document.querySelectorAll('[data-rail-section=\"connectors\"] .csr-connector').length === 2");
+    assert.equal(await js("document.querySelector('[data-rail-section=\"connectors\"] .csr-link').getAttribute('aria-expanded')"), 'true');
     assert.deepEqual(await text('[data-rail-section="connectors"] .csr-env-text'), ['Atlassian', 'Google Drive']);
     assert.deepEqual(await text('[data-rail-section="connectors"] .csr-ok, [data-rail-section="connectors"] .csr-pill'), ['On', 'Sign in']);
-    assert.equal(await js("document.querySelector('[data-rail-section=\"chats\"] .csr-empty').textContent"), 'No chats started from this one yet.');
+    assert.equal(await js("!!document.querySelector('[data-rail-section=\"chats\"]')"), false, 'a chat that started no chats has no Chats section');
     assert.equal(calls(from, /^\/api\/sessions\/s1\/(rail|family)$/).join(','), '/api/sessions/s1/rail', 'an open rail reads /rail alone (it carries the family): ' + calls(from, /sessions\/s1\//));
     await delay(500);   // the panel has slid in
     const open = await box('#chat-side-panel'), chat = await box('#chat-main');
@@ -155,6 +166,20 @@ module.exports = async ({ js, win, waitFor, delay, navigate, reads, rail, root }
     assert.equal(await js("document.querySelector('[data-rail-section=\"background\"] .csr-task.is-finished').textContent.trim()"), '2 finished');
     assert.ok(await js("document.querySelector('.chat-family-toggle').classList.contains('has-running')"), 'the button shows work in the background');
     await shot('desktop-background');
+    // The pictures the rail is judged by against Claude Code's (a maximized 1920x1080 window, both looks): the whole
+    // window, and the panel alone.
+    win.setContentSize(1920, 1080); await delay(600);
+    const connectors = open => js(`document.querySelector('#chat-session-rail [data-rail-section="connectors"] .csr-link[aria-expanded="${!open}"]')?.click(), true`);
+    await connectors(false);   // as Claude Code's rail rests: Connectors is one row
+    for (const [mode, look] of [['night', 'night'], ['default', 'light']]) {
+      await setTheme(mode); await delay(300);
+      await shot(`rail-window-${look}-1920`);
+      const at = await js("(() => { const r = document.getElementById('chat-side-panel').getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) }; })()");
+      fs.writeFileSync(path.join(folder, `rail-panel-${look}.png`), (await win.webContents.capturePage(at)).toPNG());
+    }
+    await setTheme('default');
+    await connectors(true);
+    win.setContentSize(1440, 900); await delay(400);
     await click('[data-rail-section="background"] .csr-more');
     await waitFor("document.querySelectorAll('[data-rail-section=\"background\"] .csr-task:not(.is-finished)').length === 5");
     assert.ok(!(await js("!!document.querySelector('[data-rail-section=\"background\"] .csr-more')")), 'Show more is gone once everything shows');
@@ -171,6 +196,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, reads, rail, root }
       await waitFor("!!document.querySelector('.chat-family-toggle:not([hidden])')");
       assert.equal(await railOpen(), false, `${look}: a phone starts on the chat`);
       await click('.chat-family-toggle');
+      await waitFor("!!document.querySelector('#chat-side-panel.is-sheet:not([hidden]) [data-rail-section=\"connectors\"] .csr-link')");
+      await js("document.querySelector('#chat-session-rail [data-rail-section=\"connectors\"] .csr-link[aria-expanded=\"false\"]')?.click(), true");
       await waitFor("!!document.querySelector('#chat-side-panel.is-sheet:not([hidden]) [data-rail-section=\"connectors\"] .csr-pill')");
       const sheet = await box('#chat-side-panel');
       assert.ok(sheet.l >= -1 && sheet.r <= sheet.W + 1 && Math.abs(sheet.b - sheet.H) <= 2, `${look}: a sheet from the bottom: ${JSON.stringify(sheet)}`);

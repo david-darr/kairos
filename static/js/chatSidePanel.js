@@ -80,7 +80,10 @@ export function mountChatSidePanel({ host, main }) {
     if (phone()) { if (panel.root.parentNode !== document.body) document.body.append(backdrop, panel.root); }
     else {
       backdrop.remove();
-      if (panel.root.parentNode !== host) host.append(handle, panel.root);
+      // Always to the right of the chat: a panel shown before the chat column was put in the page (a new chat opens
+      // with the Session view) would otherwise end up on its left.
+      const before = main.parentNode === host && !(main.compareDocumentPosition(panel.root) & Node.DOCUMENT_POSITION_FOLLOWING);
+      if (panel.root.parentNode !== host || before) host.append(handle, panel.root);
     }
   }
   const paneOpen = () => host.classList.contains('has-pane');

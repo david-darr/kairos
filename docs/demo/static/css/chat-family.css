@@ -55,38 +55,57 @@
 
 /* -- the Session view of the chat's one side panel (chatSidePanel.js; the box, header and close button are the shared
       shell's, side-panel.css). Every row sits on the shell's grid: 18 px at the sides, hairlines between sections. ------ */
-.csr-close:focus-visible, .csr-open:focus-visible, .csr-stop:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: -2px; }
+/* Redrawn 2026-12-04 to read like Claude Code's rail: one row is one line (a 16 px icon, 14 px words, what belongs at the
+   right end), 32 px to a row, a 13 px title over each section, a hairline between sections, nothing boxed. */
+.csr-open:focus-visible, .csr-stop:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: -2px; }
 .csr-body { display: flex; flex-direction: column; min-width: 0; }
-.csr-section { padding: 14px 0; }
-.csr-section:first-child { padding-top: 0; }
+.csr-section { padding: 14px 0 12px; }
+.csr-section:first-child { padding-top: 2px; }
 .csr-section + .csr-section { border-top: 1px solid var(--rd-line, var(--border)); }
-.csr-label { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 13.5px; font-weight: 600; color: var(--text); }
-.csr-label small { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--text-faint); }
+.csr-label { display: flex; align-items: center; gap: 8px; min-height: 24px; margin: 0 0 4px; font-size: 13px; font-weight: 600; letter-spacing: .01em; color: var(--text); }
+.csr-label:last-child { margin-bottom: 0; }
+.csr-label small { margin-left: auto; font-size: 13px; font-weight: 400; color: var(--text-faint); white-space: nowrap; }
 .csr-label small.is-warn { color: var(--warn); }
-.csr-link { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: 6px; }
+/* A section that opens: its title is the button, with a chevron that turns when it is open. */
+.csr-link { display: inline-flex; align-items: center; gap: 8px; min-height: 24px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: 6px; }
 .csr-link:hover { color: var(--accent); }
 .csr-link:focus-visible, .csr-pill:focus-visible, .csr-task:focus-visible, .csr-more:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
-.csr-link::after { content: '›'; color: var(--text-faint); }
-.csr-env-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 4px 0; font-size: 13px; color: var(--text-dim); }
-.csr-env-icon, .csr-task-icon { display: inline-flex; flex: none; color: var(--text-faint); }
+.csr-link::after { content: ''; width: 6px; height: 6px; margin-left: 1px; border: solid var(--text-faint); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform var(--rd-dur-menu, .16s) ease; }
+.csr-link[aria-expanded="true"]::after { transform: rotate(45deg) translate(-1px, -1px); }
+@media (prefers-reduced-motion: reduce) { .csr-link::after { transition: none; } }
+.csr-env-row { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 32px; font-size: 14px; color: var(--text-dim); }
+.csr-env-icon, .csr-task-icon { display: inline-flex; flex: none; width: 16px; height: 16px; color: var(--text-faint); }
 .csr-env-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.csr-ok { flex: none; font-size: 12px; color: var(--success); }
-.csr-pill { flex: none; padding: 3px 11px; border: 1px solid var(--border); border-radius: var(--rd-radius-pill, 999px); background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
-.csr-pill:hover { border-color: var(--accent); }
-.csr-task { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 4px 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-dim); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.csr-path { color: var(--text-faint); }
+.csr-connector { gap: 11px; }
+.csr-ok { flex: none; font-size: 13px; color: var(--success); }
+.csr-pill { flex: none; min-height: 28px; padding: 3px 12px; border: 1px solid var(--rd-line, var(--border)); border-radius: 8px; background: color-mix(in srgb, var(--rd-ink, var(--text)) 7%, transparent);
+  color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.csr-pill:hover { background: color-mix(in srgb, var(--rd-ink, var(--text)) 12%, transparent); }
+/* Context: how full, in a line, a thin bar and what is left. */
+.csr-ctx-head { display: flex; align-items: baseline; gap: 10px; min-height: 28px; font-size: 14px; color: var(--text); }
+.csr-ctx-of { margin-left: auto; font-size: 13px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.csr-ctx-bar { height: 4px; margin: 4px 0 8px; border-radius: 2px; background: color-mix(in srgb, var(--rd-ink, var(--text)) 12%, transparent); overflow: hidden; }
+.csr-ctx-bar i { display: block; height: 100%; border-radius: 2px; background: var(--rd-working, var(--accent)); }
+.csr-ctx-bar.is-high i { background: var(--warn); }
+.csr-ctx-bar.is-full i { background: var(--danger); }
+.csr-ctx-free { min-height: 22px; font-size: 13px; color: var(--text-faint); }
+/* Background tasks and the chats of this session: the same row. */
+.csr-task { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; min-height: 32px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-dim); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
 .csr-task:hover { color: var(--text); }
 .csr-task.is-finished { color: var(--text-faint); }
-.csr-task-age { flex: none; font-style: normal; font-size: 12px; color: var(--text-faint); }
-.csr-more { padding: 4px 0; border: 0; background: transparent; color: var(--text-faint); font: inherit; font-size: 12.5px; cursor: pointer; border-radius: 6px; }
+.csr-task-age { flex: none; font-style: normal; font-size: 13px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.csr-more { display: block; min-height: 28px; padding: 0; border: 0; background: transparent; color: var(--text-faint); font: inherit; font-size: 13px; cursor: pointer; border-radius: 6px; text-align: left; }
 .csr-more:hover { color: var(--text); }
-.csr-list { display: flex; flex-direction: column; gap: 2px; }
-.csr-row { display: flex; align-items: stretch; gap: 4px; min-width: 0; padding-left: calc(var(--csr-depth, 0) * 14px); }
-.csr-open { display: flex; flex: 1 1 auto; min-width: 0; padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; }
-button.csr-open:hover { background: color-mix(in srgb, var(--rd-ink, var(--text)) 7%, transparent); }
-.csr-open.is-here { cursor: default; background: color-mix(in srgb, var(--rd-ink, var(--text)) 9%, transparent); }
-.csr-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.csr-title { font-size: 13px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.csr-state { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-dim); }
+.csr-list { display: flex; flex-direction: column; }
+.csr-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding-left: calc(var(--csr-depth, 0) * 14px); }
+.csr-open { display: flex; flex: 1 1 auto; min-width: 0; min-height: 32px; align-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-dim); text-align: left; font: inherit; cursor: pointer; }
+button.csr-open:hover { color: var(--text); }
+.csr-open.is-here { cursor: default; color: var(--text); }
+.csr-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 10px; width: 100%; min-width: 0; }
+.csr-title { font-size: 14px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.csr-open.is-here .csr-title { font-weight: 550; }
+.csr-state { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-faint); white-space: nowrap; }
 .csr-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--text-faint); }
 .csr-dot.is-working { background: var(--rd-working, var(--accent)); }
 .csr-dot.is-waiting { background: var(--warn); }
@@ -94,18 +113,19 @@ button.csr-open:hover { background: color-mix(in srgb, var(--rd-ink, var(--text)
 .csr-dot.is-failed { background: var(--danger); }
 .csr-row[data-status="waiting"] .csr-state { color: var(--warn); }
 .csr-row[data-status="failed"] .csr-state { color: var(--danger); }
-.csr-line { font-size: 12px; color: var(--text-dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.csr-stop { flex: none; align-self: center; margin-left: 10px; min-height: 30px; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--rd-radius-pill, 999px);
+/* What a chat is doing right now: a second, quieter line under its name, only when there is one. */
+.csr-line { grid-column: 1 / -1; padding-bottom: 5px; font-size: 12.5px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.csr-stop { flex: none; min-height: 24px; padding: 2px 9px; border: 1px solid var(--rd-line, var(--border)); border-radius: 6px;
   background: transparent; color: var(--danger); font: 500 12px var(--rd-font-ui, inherit); cursor: pointer; }
 .csr-stop:hover { border-color: var(--danger); }
-.csr-empty { margin: 0; font-size: 12px; color: var(--text-faint); }
+.csr-empty { margin: 0; min-height: 28px; display: flex; align-items: center; font-size: 13px; color: var(--text-faint); }
 .csr-changes .csr-env-text { display: flex; align-items: center; gap: 10px; }
 .csr-plus { color: var(--success); font-variant-numeric: tabular-nums; }
 .csr-minus { color: var(--danger); font-variant-numeric: tabular-nums; }
 
 /* -- on a phone the Session view is a sheet from the bottom: 44 px targets ------------------------------------ */
 @media (max-width: 768px) {
-  .csr-open { min-height: 44px; padding: 10px 12px; }
+  .csr-open, .csr-row { min-height: 44px; }
   .csr-stop { min-height: 44px; min-width: 64px; }
   .csr-body :is(.csr-pill, .csr-task, .csr-more, .csr-link) { min-height: 44px; }
   .csr-pill { min-width: 64px; }

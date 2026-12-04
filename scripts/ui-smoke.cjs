@@ -861,6 +861,13 @@ app.whenReady().then(async () => {
       console.log('Screenshots: ' + output);
       return;
     }
+    if (process.argv.includes('--window-controls-only')) {  // The rail is always there; nothing under the Windows window buttons (window-controls-checks.cjs).
+      await require('./window-controls-checks.cjs')({ js, win, waitFor, delay, navigate, root });
+      assert.deepEqual(errors, [], 'No window controls renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['window controls'], errors }, null, 2));
+      console.log('Screenshots: ' + output);
+      return;
+    }
     if (process.argv.includes('--chat-work-only')) {  // The work strip and file cards (chat-work-checks.cjs).
       await chatWork({ js, win, waitFor, delay, navigate, work: chatWorkBackend, root });
       assert.deepEqual(errors, [], 'No work strip renderer errors');
@@ -938,6 +945,7 @@ app.whenReady().then(async () => {
       await chatRail({ js, win, waitFor, delay, navigate, reads, rail: chatRailBackend, root });   // the same run as --chat-rail-only
       await chatWork({ js, win, waitFor, delay, navigate, work: chatWorkBackend, root });   // and --chat-work-only
       await require('./chat-workspace-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });  // the chat workspace pane
+      await require('./window-controls-checks.cjs')({ js, win, waitFor, delay, navigate, root });  // the same run as --window-controls-only
     }
     if (process.argv.includes('--desktop-layout-only')) {  // Desktop Notes, Vault home and Tasks layouts alone.
       await require('./desktop-layout-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState });

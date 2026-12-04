@@ -8,7 +8,8 @@
 // Wanted or not: remembered on this device. With nothing remembered it is wanted on a desktop window 1400 px wide or
 // more. The panel shows one thing at a time: while the workspace or another side pane (Makes, Browser, Files) is open the
 // session steps aside, and comes back when that closes; its button always switches the panel to it. David asked for it
-// always there: a chat with no family shows one quiet line in its Chats section.
+// always there (2026-12-04: also in a new chat before its first message, where it shows where the chat will run and
+// nothing is read): the button never hides, and a chat with no family shows one quiet line in its Chats section.
 // A session that is not showing costs no extra request: it reads the family as before, a showing one reads /rail (which
 // carries it). Both answers say whether the chat has a reason to offer its workspace (`workspace`), passed on as
 // `kairos:workspace-reason` so the Workspace button costs no request of its own.
@@ -24,7 +25,7 @@ const remembered = () => { try { return localStorage.getItem(STORE); } catch { r
 const remember = open => { try { localStorage.setItem(STORE, open ? 'open' : 'closed'); } catch { /* optional */ } };
 
 export function mountSessionRail({ header, side, getSessionId, open, tasks = null, openConnectors = null, openSettings = null, openWorkspace = null, workspaceInfo = null }) {
-  let family = null, data = null, reason = null, isOpen = false, disposed = false, request = 0, timer = 0, poll = 0, liveKey = '', expandTasks = false, focusPending = false;
+  let family = null, data = null, reason = null, isOpen = false, disposed = false, request = 0, timer = 0, poll = 0, liveKey = '', expandTasks = false, focusPending = false, askedBlank = false;
   const toggle = el('button', { type: 'button', class: 'chat-pane-icon chat-family-toggle',
     'aria-expanded': 'false', 'aria-controls': 'chat-side-panel', 'aria-label': 'Session rail', title: 'Session rail' });
   toggle.innerHTML = ICON_FAMILY;
@@ -32,8 +33,6 @@ export function mountSessionRail({ header, side, getSessionId, open, tasks = nul
 
   const body = el('div', { id: 'chat-session-rail', class: 'csr-body' });
   const shown = () => side.isShowing('session');
-  // A chat with no session yet (Home, a new chat before its first message) has nothing to show: no button, no session.
-  const here = () => !!getSessionId();
 
   const hasFamily = () => !!(family && (family.parent || family.self.children?.length));
   const busy = () => {
@@ -56,7 +55,7 @@ export function mountSessionRail({ header, side, getSessionId, open, tasks = nul
     const back = focusKey();
     const ctx = { data, family, tasks: tasks?.getItems?.() || [], phone: phone(), expandTasks,
       workspace: reason, changes: workspaceInfo?.(getSessionId()) || null,
-      jump, stop, showMoreTasks: () => { expandTasks = true; draw(); },
+      jump, stop, redraw: () => draw(), showMoreTasks: () => { expandTasks = true; draw(); },
       openConnectors: () => { if (phone() || !openConnectors) { leaveSheet(); openSettings?.(); } else openConnectors(); },
       openSettings: () => { leaveSheet(); openSettings?.(); },
       openWorkspace: view => { leaveSheet(); openWorkspace?.(view); },
@@ -83,7 +82,6 @@ export function mountSessionRail({ header, side, getSessionId, open, tasks = nul
     const has = hasFamily();
     if (has && watched !== getSessionId()) watch();
     if (!has) { clearTimeout(watching); watching = 0; watched = null; }
-    toggle.hidden = !here();
     toggle.classList.toggle('has-running', (has && busy()) || live());
     toggle.setAttribute('aria-expanded', String(shown()));
     toggle.setAttribute('aria-pressed', String(shown()));
@@ -117,15 +115,17 @@ export function mountSessionRail({ header, side, getSessionId, open, tasks = nul
 
   const view = side.register('session', {
     title: 'Session', label: 'Session rail', node: body, priority: 1, sheet: true,
-    wanted: () => isOpen && here(),
-    dismiss() { isOpen = false; focusPending = false; if (!phone()) remember(false); },
+    // A chat with a session shows it as remembered. The start screen (Home, a new chat before its first message) keeps
+    // its own look: the button is there, and the session opens when the person asks for it.
+    wanted: () => isOpen && (!!getSessionId() || askedBlank),
+    dismiss() { isOpen = false; askedBlank = false; focusPending = false; if (!phone()) remember(false); },
     opener: () => toggle,
     focus: () => { const row = body.querySelector('.csr-open:not(.is-here)'); row?.focus({ preventScroll: true }); return !!row; },
     onShow() { paint(); load(); },
     onHide() { clearTimeout(poll); paint(); if (!disposed) load(); },   // back to the cheaper family read
   });
 
-  function show() { isOpen = true; focusPending = true; if (!phone()) remember(true); side.request('session'); }
+  function show() { isOpen = true; askedBlank = !getSessionId(); focusPending = true; if (!phone()) remember(true); side.request('session'); }
   // Leaving a phone sheet for something else (a chat, a task, Settings) closes it without forgetting the choice.
   function leaveSheet() { if (phone() && shown()) { isOpen = false; side.sync(); } }
 
@@ -147,11 +147,10 @@ export function mountSessionRail({ header, side, getSessionId, open, tasks = nul
     }
   };
 
-  toggle.hidden = true;
   toggle.addEventListener('click', () => (shown() ? side.dismiss('session') : show()));
   document.addEventListener('keydown', onKey, true);
   // Another chat opened: read its session (the panel stays and follows the chat).
-  const onSession = () => { reason = null; toggle.hidden = !here(); side.sync(); soon(0); };
+  const onSession = () => { reason = null; side.sync(); soon(0); };
   document.addEventListener('kairos:chat-session', onSession);
   // The panel changed what it shows (the workspace opened or closed, a side pane took the place): the button follows.
   const onPanel = () => { toggle.setAttribute('aria-expanded', String(shown())); toggle.setAttribute('aria-pressed', String(shown())); };
@@ -171,7 +170,6 @@ export function mountSessionRail({ header, side, getSessionId, open, tasks = nul
   // Where it starts: what this device remembers, else wanted on a wide desktop window. It never takes focus by itself.
   isOpen = remembered() ? remembered() === 'open' : window.innerWidth >= OPEN_FROM && !phone();
   if (phone()) isOpen = false;
-  toggle.hidden = !here();
   side.sync();
   if (!shown()) load();
 

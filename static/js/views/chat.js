@@ -723,6 +723,7 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
   // remove the only way to end the turn this function is rendering.
   if (sendBtn) syncChatBusy(true);
 
+  let drewText = false;
   const paint = (entry) => {
     activity.update(entry);
     const shown = workStrip.update(entry);   // what the body shows: the answer, the notes being in the strip
@@ -758,6 +759,12 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
     if (entry.text && !entry.textControl) {
       renderMessageBody(replyBody, shown.answer, sessionId, true, { live: entry.status === 'processing' });
       if (entry.status === "processing") replyBody.appendChild(cursor);
+      drewText = true;
+    } else if (!entry.text && drewText && entry.status === 'processing') {
+      // What was typed so far turned out to be narration (an `interim` packet, chatStream.js): it leaves the reply
+      // for its quiet line in the work strip, and the reply waits for the answer.
+      replyBody.replaceChildren(cursor);
+      drewText = false;
     }
     if (entry.status === "done" && entry.textControl) {
       // A header change typed in words: no reply, one line, and the header follows.
@@ -1479,6 +1486,7 @@ export async function render(container, tabId, options = {}) {
   syncBeam();
 
   container.append(sessionsPanel, sessionsBackdrop, main);
+  sidePanel.sync();   // the chat column is in the page now: a panel already showing (a new chat's Session view) takes its place to the right of it
   const disposeAnchor = keepReadingPosition(messages);
   // Opening a saved chat: the New chat cards wait until it has landed, so they never load for a screen that is not shown.
   const redesignChat = mountRedesignChat(container, { deferCards: !!options.sessionId });  // redesignChat.js; inert with the preview off

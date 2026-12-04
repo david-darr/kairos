@@ -120,8 +120,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, family, roo
     await delay(500);
     assert.ok(await js("!!document.querySelector('.chat-family-toggle') && !document.querySelector('.chat-family-toggle').hidden"),
       'a chat with no family still has the Session rail button (R1)');
-    await waitFor("!!document.querySelector('#chat-session-rail:not([hidden]) .csr-empty')");
-    assert.equal(await js("document.querySelector('#chat-session-rail .csr-empty').textContent"), 'No chats started from this one yet.', 'one quiet line when there is no family');
+    await waitFor("!!document.querySelector('#chat-session-rail:not([hidden]) [data-rail-section=\"environment\"]')");
+    assert.equal(await js("!!document.querySelector('#chat-session-rail [data-rail-section=\"chats\"]')"), false, 'no Chats section when there is no family');
 
     // The sidebar's Today list: each child under its parent, a step in per level, and a fold on the top chat.
     await waitFor("!!document.querySelector('#sidebar .rd-chat-family [data-for=\"f1\"]')");
@@ -214,8 +214,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, family, roo
     assert.deepEqual(top.map(r => r.split(':')[0]), ['f1', 'f2', 'f4', 'f3'], 'on the top chat the rail lists its whole family: ' + top);
     const pad = Object.fromEntries(top.map(r => [r.split(':')[0], parseFloat(r.split(':')[2])]));
     assert.ok(pad.f4 > pad.f2 && pad.f2 === pad.f3, 'a grandchild sits a step further in: ' + top);
-    assert.deepEqual(await js("[...document.querySelectorAll('#chat-session-rail .csr-label > :first-child')].map(n => n.textContent)"), ['Environment', 'Chats in this session', 'Connectors'],
-      'the rail has the same sections in every chat');
+    assert.deepEqual(await js("[...document.querySelectorAll('#chat-session-rail .csr-label > :first-child')].map(n => n.textContent)"), ['Environment', 'Connectors', 'Chats in this session'],
+      'the rail has its sections in one order in every chat');
     assert.equal(await js("document.querySelector('#chat-session-rail [data-rail-section=\"chats\"] .csr-label small').textContent"), 'Level 1 of 3');
     await click('#chat-side-panel .sp-close');
     await waitFor("document.getElementById('chat-session-rail')?.hidden !== false");

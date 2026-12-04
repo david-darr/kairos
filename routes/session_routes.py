@@ -445,7 +445,12 @@ async def session_rail(session_id: str, user: str = Depends(require_user)) -> di
     from services.chat_live import require_session
     from services import chat_workspace
     session = require_session(session_id, user)
-    return {**await chat_rail.rail(session), "workspace": chat_workspace.reason(session)}
+    # The Context section: the chat's own reading, as GET /context gives it (None until a turn has reported one).
+    endpoint = model_endpoints.get_endpoint(session.get("model_endpoint_id") or "") or {}
+    state = _display_context(session, endpoint) or {}
+    context = ({"used_tokens": state.get("used_tokens"), "capacity_tokens": state.get("capacity_tokens"), "percent": state.get("percent")}
+               if isinstance(state.get("used_tokens"), (int, float)) else None)
+    return {**await chat_rail.rail(session), "workspace": chat_workspace.reason(session), "context": context}
 
 
 @router.delete("/{session_id}")

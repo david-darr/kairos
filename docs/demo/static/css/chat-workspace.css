@@ -182,10 +182,10 @@
 .cw-devices[hidden] { display: none; }
 .cw-viewport { display: grid; place-items: center; flex: 1 1 0; min-height: 0; overflow: auto; padding: 14px; background: var(--rd-ground); }
 .cw-viewport > .cw-message { align-self: start; justify-self: start; padding: 10px 4px; }
-.cw-site-frame { width: 100%; height: 100%; min-height: 300px; border-radius: 8px; overflow: hidden; background: #fff; transition: width var(--rd-dur-menu, .28s) var(--rd-ease, ease), border-radius var(--rd-dur-menu, .28s) var(--rd-ease, ease); }
+.cw-site-frame { width: 100%; height: 100%; min-height: 300px; border-radius: 8px; overflow: hidden; transition: width var(--rd-dur-menu, .28s) var(--rd-ease, ease), border-radius var(--rd-dur-menu, .28s) var(--rd-ease, ease); background: #fff; }
 .cw-site { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
 .cw-viewport[data-dev="tablet"] .cw-site-frame { width: min(768px, 100%); }
-.cw-viewport[data-dev="phone"] .cw-site-frame { width: 390px; max-width: calc(100% - 20px); height: min(760px, calc(100% - 20px)); border-radius: 30px; box-shadow: 0 0 0 9px #111, 0 0 0 10px #444; }
+.cw-viewport[data-dev="phone"] .cw-site-frame { width: 390px; max-width: calc(100% - 20px); height: min(760px, calc(100% - 20px)); border-radius: 30px; box-shadow: 0 0 0 9px color-mix(in srgb, black 93%, white), 0 0 0 10px color-mix(in srgb, black 73%, white); }   /* a phone's own dark edge, in every look */
 @media (prefers-reduced-motion: reduce) { .cw-site-frame { transition: none; } }
 
 /* -- a phone: the tree is a list the Files button opens over the viewer; 44 px targets ----------------------------- */

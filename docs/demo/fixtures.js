@@ -1629,7 +1629,7 @@
     const hasWorkspace = id => ({ show: id === "s1", why: id === "s1" ? ["folder", "files"] : [], made: id === "s1" ? 3 : 0 });
     // A chat's family (chatSessionRail.js reads it for every chat that opens): no family in the demo; it says whether the chat has a workspace.
     if (route.startsWith("/api/sessions/") && route.endsWith("/family")) return { parent: null, self: null, workspace: hasWorkspace(route.split("/")[3]) };
-    if (route.startsWith("/api/sessions/") && route.endsWith("/rail")) return { id: route.split("/")[3], family: null, workspace: hasWorkspace(route.split("/")[3]), where: "This computer",
+    if (route.startsWith("/api/sessions/") && route.endsWith("/rail")) return { id: route.split("/")[3], family: null, workspace: hasWorkspace(route.split("/")[3]), where: "This computer", context: { used_tokens: 48200, capacity_tokens: 258400, percent: 18.7 },
       folder: { kind: "pinned", name: "capstone", path: "C:\\Users\\demo\\Projects\\capstone" }, branch: "feature/enrollments", project: { id: "p1", name: "Capstone" }, ...(route.split("/")[3] === "s2" ? { folder: { kind: "vault", name: "Vault", path: "" }, branch: null, project: null } : {}),
       model: { name: "Synthetic model", model: "" }, permission: "Base",
       connectors: { on: 2, reconnect: 1, items: [{ key: "atlassian", product: "Atlassian", mark: "atlassian", color: "#0052CC", accounts: 1, state: "working" },

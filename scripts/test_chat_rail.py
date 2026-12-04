@@ -117,6 +117,11 @@ class RailTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(family["workspace"]["show"], show)
             self.assertEqual(family["self"]["id"], sid, "the family answer is otherwise as it was")
 
+    async def test_the_rail_carries_the_chats_own_context_reading(self):
+        self.assertIsNone((await self.read(self.chat()))["context"], "no reading before a turn reports one")
+        full = self.chat(context_state=dict(used_tokens=48200, capacity_tokens=258400, percent=18.7, model="x"))
+        self.assertEqual((await self.read(full))["context"], dict(used_tokens=48200, capacity_tokens=258400, percent=18.7))
+
     async def test_a_missing_pinned_folder_is_not_an_error(self):
         data = await self.read(self.chat(workspace_dir=str(self.folder / "gone")))
         self.assertIsNone(data["branch"])
