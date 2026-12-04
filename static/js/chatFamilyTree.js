@@ -25,7 +25,8 @@ export function onFoldChange(callback) {
 
 // Each chat once, children right after their parent (oldest child first), in the list's own order otherwise.
 // A chat whose parent is not in this list stands at the top level. Returns
-// [{ session, level (1-3), childCount, hidden (an ancestor is folded), descendants (all below it in the list) }].
+// [{ session, level (1-3), childCount, hidden (an ancestor is folded), descendants (all below it in the list),
+// hasNextSibling (another chat started by the same parent follows it, so its elbow line carries on down) }].
 export function familyOrder(sessions, folded = foldedIds()) {
   const byId = new Map(sessions.map(session => [session.id, session]));
   const children = new Map();
@@ -38,14 +39,14 @@ export function familyOrder(sessions, folded = foldedIds()) {
   }
   for (const list of children.values()) list.sort((a, b) => (Number(a.created_at) || 0) - (Number(b.created_at) || 0));
   const out = [], seen = new Set();
-  const walk = (session, level, hidden) => {
+  const walk = (session, level, hidden, hasNextSibling = false) => {
     if (seen.has(session.id)) return null;
     seen.add(session.id);
     const kids = children.get(session.id) || [];
-    const entry = { session, level, childCount: kids.length, hidden, descendants: 0 };
+    const entry = { session, level, childCount: kids.length, hidden, descendants: 0, hasNextSibling };
     out.push(entry);
     const before = out.length;
-    for (const kid of kids) walk(kid, level + 1, hidden || folded.has(session.id));
+    kids.forEach((kid, index) => walk(kid, level + 1, hidden || folded.has(session.id), index < kids.length - 1));
     entry.descendants = out.length - before;
     return entry;
   };
@@ -66,9 +67,11 @@ export function familyBlocks(sessions, folded = foldedIds()) {
   return blocks;
 }
 
-// Indent a row by its level and hide it when an ancestor is folded.
+// Indent a row by its level and hide it when an ancestor is folded. `has-next-sibling` lets the CSS finish the elbow
+// line that joins a child to its parent (a last child's line stops at its own row).
 export function placeRow(row, entry) {
   row.classList.toggle('is-nested-chat', entry.level > 1);
+  row.classList.toggle('has-next-sibling', entry.level > 1 && !!entry.hasNextSibling);
   row.style.setProperty('--family-level', String(entry.level - 1));
   if (entry.level > 1) row.dataset.parentId = entry.session.parent_id; else delete row.dataset.parentId;
   if (entry.hidden) row.hidden = true;
