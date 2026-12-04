@@ -429,9 +429,10 @@ async def append_message(session_id: str, body: AppendMessageRequest, user: str 
 async def session_family(session_id: str, user: str = Depends(require_user)) -> dict:
     """The Session Rail (services/chat_family.py): this chat's parent, itself and the chats below it, with status."""
     _require_owned(session_id, user)
-    from services import chat_family
+    from services import chat_family, chat_workspace
     try:
-        return chat_family.family(session_id)
+        # `workspace` says whether this chat has a reason to offer its workspace (no extra request for the page).
+        return {**chat_family.family(session_id), "workspace": chat_workspace.reason(session_manager.get_session(session_id))}
     except KeyError:
         raise HTTPException(status_code=404, detail="session not found")
 
@@ -442,7 +443,9 @@ async def session_rail(session_id: str, user: str = Depends(require_user)) -> di
     project, model and permission, and the connectors it can use. Owner only."""
     from services import chat_rail
     from services.chat_live import require_session
-    return await chat_rail.rail(require_session(session_id, user))
+    from services import chat_workspace
+    session = require_session(session_id, user)
+    return {**await chat_rail.rail(session), "workspace": chat_workspace.reason(session)}
 
 
 @router.delete("/{session_id}")

@@ -1,9 +1,9 @@
 // The Session Rail's sections (chat workspace R1, 2026-12-04), in the order Claude Code's rail has them, in Kairos's words:
-// Environment, Chats in this session, Connectors, Background tasks. chatSessionRail.js is the shell (the button, the
-// column or sheet, the data); each section here is a function of one `ctx` and returns a node, or null to leave itself
-// out. Later units add theirs (Context, Changes) with registerRailSection and an `order`, without touching the shell.
+// Environment, Chats in this session, Connectors, Changes, Background tasks. chatSessionRail.js owns the button and the
+// data, chatSidePanel.js the panel they are shown in; each section here is a function of one `ctx` and returns a node, or
+// null to leave itself out. A later unit adds its own (Context) with registerRailSection and an `order`.
 //
-// ctx: { data, family, tasks, here, jump(id), stop(id), openConnectors(), openSettings(), openTask(id), phone }
+// ctx: { data, family, tasks, workspace, changes, jump(id), stop(id), openConnectors(), openSettings(), openWorkspace(view), openTask(id), phone }
 // `data` is GET /api/sessions/{id}/rail (services/chat_rail.py), `family` its family, `tasks` the background list
 // (backgroundTasks.js). Everything is drawn with textContent: names come from other people's connectors and chats.
 import { el } from './api.js';
@@ -18,6 +18,7 @@ const GLYPH = {
   project: SVG('<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>'),
   model: SVG('<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>'),
   task: SVG('<rect x="3.5" y="4" width="17" height="16" rx="2.5"/><path d="M7.5 10l3 2.5-3 2.5M12.5 15h4"/>'),
+  changes: SVG('<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v5M9.5 10.5h5M9.5 16h5"/>'),
 };
 
 export const registry = [];
@@ -133,7 +134,29 @@ function background(ctx) {
   return railSection('background', 'Background tasks', rows, { note: live.length ? `${live.length} running` : '' });
 }
 
+// Changes: only in a chat that has a reason for a workspace (it made or changed files, or works in a folder). The numbers
+// are what the workspace has read in this window; before that the line says so in words. The button opens the workspace.
+function changes(ctx) {
+  if (!ctx.workspace?.show) return null;
+  const known = ctx.changes;
+  const row = el('div', { class: 'csr-env-row csr-changes' }, [icon(GLYPH.changes, 'csr-env-icon')]);
+  if (known?.files) {
+    const files = `${known.files} ${known.files === 1 ? 'file' : 'files'}`;
+    row.append(el('span', { class: 'csr-env-text' }, [
+      known.added != null ? el('span', { class: 'csr-plus', text: `+${known.added}` }) : null,
+      known.removed != null ? el('span', { class: 'csr-minus', text: `−${known.removed}` }) : null,
+      el('span', { text: files })].filter(Boolean)));
+  } else {
+    const made = ctx.workspace.made || 0;
+    row.append(el('span', { class: 'csr-env-text', text: made ? `${made} ${made === 1 ? 'file' : 'files'} made in this chat`
+      : ctx.workspace.why?.includes('files') ? 'This chat has changed files' : 'Nothing changed yet' }));
+  }
+  row.append(el('button', { type: 'button', class: 'csr-pill', text: 'View changes', 'aria-label': 'View the changes in the workspace', onclick: () => ctx.openWorkspace('changes') }));
+  return railSection('changes', 'Changes', [row]);
+}
+
 registerRailSection({ id: 'environment', order: 10, draw: environment });
+registerRailSection({ id: 'changes', order: 50, draw: changes });
 registerRailSection({ id: 'chats', order: 20, draw: chats });
 registerRailSection({ id: 'connectors', order: 40, draw: connectors });
 registerRailSection({ id: 'background', order: 60, draw: background });

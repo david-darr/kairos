@@ -3,7 +3,8 @@ import { paneIsOpen, closePaneKind } from './chatPaneStack.js';
 import { showArtifactPane } from './chatContent.js';
 import { ICONS } from './icons.js';
 import { openBrowser, closeBrowser, isBrowserOpen } from './browserPane.js';
-import { openChatWorkspace, closeChatWorkspace, isChatWorkspaceOpen, workspaceChangedCount, refreshWorkspace } from './chatWorkspacePane.js';
+import { openChatWorkspace, isChatWorkspaceOpen, workspaceChangedCount, refreshWorkspace, hasWorkspace, maybeAutoOpenWorkspace, openWorkspaceFile } from './chatWorkspacePane.js';
+import { chatSidePanel } from './chatSidePanel.js';
 
 const ICON_CODE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5 10.5 19"/></svg>';
 const ICON_GLOBE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
@@ -18,7 +19,7 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
   const isOpen = kind => kind === 'browser' ? isBrowserOpen() : kind === 'workspace' ? isChatWorkspaceOpen() : kindsOf(kind).some(k => paneIsOpen(host, k));
   const toggle = (kind, open) => {
     if (kind === 'browser') { if (isBrowserOpen()) closeBrowser(); else open(); }
-    else if (kind === 'workspace') { if (isChatWorkspaceOpen()) closeChatWorkspace(); else open(); }
+    else if (kind === 'workspace') { if (isChatWorkspaceOpen()) chatSidePanel()?.dismiss('workspace'); else open(); }
     else if (isOpen(kind)) kindsOf(kind).forEach(k => closePaneKind(host, k)); else open();
     paint();
   };
@@ -29,7 +30,7 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
     ['browser', 'Browser', ICON_GLOBE, () => openBrowser('')],
     ['computer', 'Computer', ICONS.computer, openComputer],
   ]) {
-    const button = buttons[kind] = el('button', { type: 'button', class: 'chat-pane-icon', title: label, 'aria-label': label, 'aria-pressed': 'false',
+    const button = buttons[kind] = el('button', { type: 'button', class: 'chat-pane-icon', 'data-pane-button': kind, title: label, 'aria-label': label, 'aria-pressed': 'false',
       onclick: () => kind === 'background' ? backgroundTasks.toggle() : toggle(kind, open) });
     button.innerHTML = icon || '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>';
     toolbar.append(button);
@@ -51,6 +52,8 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
     buttons.makes.title = open ? `Makes (${open} open)` : made ? `Makes (${made} in this chat)` : 'Makes';
     // The Workspace button says this chat has changed files.
     // Known from the pane's own reads and from file-write packets: opening or switching to a chat costs no extra request.
+    // It is offered only in a chat with a reason for one (a folder, or files it made or changed): the family read says so.
+    buttons.workspace.hidden = !hasWorkspace(getSessionId());
     const changedFiles = workspaceChangedCount(getSessionId());
     buttons.workspace.classList.toggle('has-changes', changedFiles > 0);
     buttons.workspace.title = changedFiles ? `Workspace (${changedFiles} changed)` : 'Workspace';
@@ -84,10 +87,22 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
   document.addEventListener('kairos:make-changed', changedDesign);
   document.addEventListener('kairos:chat-session', changedDesign);
   document.addEventListener('kairos:live-snapshot', changedDesign);  // a dropped design packet is made up for by the next snapshot
-  for (const event of ['kairos:chat-panes', 'kairos:background-ui', 'kairos:makes-changed', 'kairos:workspace-count']) document.addEventListener(event, paint);
+  const REPAINT = ['kairos:chat-panes', 'kairos:background-ui', 'kairos:makes-changed', 'kairos:workspace-count', 'kairos:workspace-reason', 'kairos:chat-side-panel'];
+  for (const event of REPAINT) document.addEventListener(event, paint);
   const wrote = event => {
-    if (event.detail?.sessionId === getSessionId()) refreshWorkspace(event.detail.sessionId);
+    if (event.detail?.sessionId !== getSessionId()) return;
+    refreshWorkspace(event.detail.sessionId);
+    // The first file a chat writes brings its workspace up beside the chat, without taking focus (never on a phone,
+    // never over another side pane, never again after the person closed it).
+    maybeAutoOpenWorkspace(event.detail.sessionId);
+    paint();
   };
+  // A file card under a reply: in a chat with a workspace it opens there, at that file. Otherwise the default runs (Chat files).
+  const openCard = event => {
+    const { sessionId, path } = event.detail || {};
+    if (sessionId && sessionId === getSessionId() && path && openWorkspaceFile(sessionId, path)) event.preventDefault();
+  };
+  document.addEventListener('kairos:open-workspace-file', openCard);
   document.addEventListener('kairos:workspace-changed', wrote);
   refresh();
   return () => { disposed = true; revision++; toolbar.remove(); newWindow.remove(); menuItem.remove();
@@ -95,7 +110,8 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
     document.removeEventListener('kairos:make-changed', changedDesign);
     document.removeEventListener('kairos:chat-session', changedDesign);
     document.removeEventListener('kairos:live-snapshot', changedDesign);
-    for (const event of ['kairos:chat-panes', 'kairos:background-ui', 'kairos:makes-changed', 'kairos:workspace-count']) document.removeEventListener(event, paint);
+    for (const event of REPAINT) document.removeEventListener(event, paint);
+    document.removeEventListener('kairos:open-workspace-file', openCard);
     document.removeEventListener('kairos:workspace-changed', wrote);
   };
 }

@@ -678,6 +678,7 @@
 .side-chat-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .side-chat-actions .btn { font-size: 11.5px; padding: 4px 9px; }
 .side-chat-close { font-size: 18px; line-height: 1; }
+.side-messages-wrap { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .side-messages { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 18px 16px; display: flex; flex-direction: column; gap: 18px; }
 .side-messages > .msg { width: 100%; font-size: 14px; }
 .side-chat-composer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin: 0 12px 12px; padding: 10px; border-radius: 14px; flex-shrink: 0; }

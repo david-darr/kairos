@@ -513,6 +513,14 @@ class SessionManager:
         files.append(entry)
         store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
 
+    def mark_workspace_touched(self, session_id: str) -> None:
+        """This chat changed a file in a turn: its workspace has something to show. Written once."""
+        session = self._require(session_id)
+        if session.get("workspace_touched"):
+            return
+        session["workspace_touched"] = True
+        store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
+
     def set_open_mic(self, session_id: str, active: bool) -> dict:
         """Marks a session as an Open Mic conversation (David's ask
         2026-09-15).

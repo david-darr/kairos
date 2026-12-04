@@ -2,6 +2,7 @@ import { keepReadingPosition } from '../chatScrollAnchor.js';
 import { mountBackgroundTasks } from '../backgroundTasks.js';
 import { mountChatPaneToolbar } from '../chatPaneToolbar.js';
 import { mountSessionRail } from '../chatSessionRail.js';
+import { mountChatSidePanel } from '../chatSidePanel.js';
 import { familyOrder, placeRow, foldButton, onFoldChange, familyCaption } from '../chatFamilyTree.js';
 import { deleteFamilyChoice } from '../chatFamilyDelete.js';
 import { showConversationMenu, closeConversationMenu } from '../redesignConversations.js';
@@ -22,7 +23,7 @@ import { renderMessageBody, copyText, hideArtifact, mountArtifactPane, setArtifa
 import { openBrowser, closeBrowser } from "../browserPane.js";
 import { openChatFiles, closeChatFiles, refreshChatFiles } from "../chatFilesPane.js";
 import { openChatComputer, closeChatComputer, updateChatComputer } from "../chatComputerPane.js";
-import { openChatWorkspace, closeChatWorkspace } from "../chatWorkspacePane.js";
+import { openChatWorkspace, closeChatWorkspace, hasWorkspace, workspaceTotals } from "../chatWorkspacePane.js";
 import { mountComputerHistory, computerDetail } from '../runTimeline.js';
 import { createRecorder, transcribeBlob, getSpeechStatus, isRecordingSupported } from "../voiceInput.js";
 import { createOpenMic } from "../openMic.js";
@@ -1169,11 +1170,13 @@ export async function render(container, tabId, options = {}) {
   const phoneModel = menuItem(ICONS.settings, 'Model and reasoning', () => {
     closeMenu(phoneToolsMenu); openModelMenu(true);
   });
+  // Only a chat with a reason for a workspace offers it (it works in a folder, or it made or changed files).
+  const phoneWorkspace = menuItem(ICON_DOC, 'Workspace', () => { closeMenu(phoneToolsMenu); phoneToolsBtn.focus(); if (activeSessionId) openChatWorkspace(activeSessionId); });
   phoneToolsMenu.append(
     menuItem(ICON_PLUS, 'New chat', () => { closeMenu(phoneToolsMenu); startNewChat(); }),
     phoneModel,
     menuItem(ICON_DOC, 'Files in this chat', () => { closeMenu(phoneToolsMenu); filesBtn.click(); }),
-    menuItem(ICON_DOC, 'Workspace', () => { closeMenu(phoneToolsMenu); phoneToolsBtn.focus(); if (activeSessionId) openChatWorkspace(activeSessionId); }),
+    phoneWorkspace,
     menuItem(ICON_DOC, 'Generated documents', () => { closeMenu(phoneToolsMenu); showArtifactPane(phoneToolsBtn); }),
     phoneSummary,
   );
@@ -1182,6 +1185,7 @@ export async function render(container, tabId, options = {}) {
     event.stopPropagation();
     phoneModel.disabled = modelBtn.disabled;
     phoneSummary.hidden = !main.querySelector('.chat-summary-trigger:not([hidden])');
+    phoneWorkspace.hidden = !hasWorkspace(activeSessionId);
     toggleMenu(phoneToolsMenu);
     phoneToolsBtn.setAttribute('aria-expanded', String(!phoneToolsMenu.classList.contains('hidden')));
   });
@@ -1369,13 +1373,16 @@ export async function render(container, tabId, options = {}) {
     busy: () => sendBtn.dataset.mode === 'stop', recording: () => micBtn.classList.contains('recording') || isOpenMicActive() });
   const bgHost = el('div', { class: 'bg-tasks', hidden: true });
   const backgroundTasks = activeBackgroundTasks = mountBackgroundTasks({ host: bgHost, messages, getSessionId: () => activeSessionId, onOpenComputer: () => { syncComputer().then(showComputer); } });
+  // The chat's ONE right-side panel (chatSidePanel.js): the Session view and the workspace are both shown in it.
+  const sidePanel = mountChatSidePanel({ host: container, main });
   const disposePaneToolbar = mountChatPaneToolbar({ header: mobileHeader, host: container, getSessionId: () => activeSessionId,
     backgroundTasks, getComputer: () => computerInfo, openComputer: showComputer, menu: phoneToolsMenu });
   // Nested chats (2026-12-02): this chat's parent and children in a rail beside it (chatSessionRail.js).
-  const sessionRail = mountSessionRail({ header: mobileHeader, host: container, main, getSessionId: () => activeSessionId,
+  const sessionRail = mountSessionRail({ header: mobileHeader, side: sidePanel, getSessionId: () => activeSessionId,
     open: id => openSession(id, sessionsList, messages), tasks: backgroundTasks,
     openConnectors: () => openConnectorsPopup({ anchor: overflowBtn, sessionId: () => activeSessionId, onManage: openConnectorSettings }),
-    openSettings: openConnectorSettings });
+    openSettings: openConnectorSettings, workspaceInfo: workspaceTotals,
+    openWorkspace: view => { if (activeSessionId) openChatWorkspace(activeSessionId, { view }); } });
   const offFold = onFoldChange(() => { if (sessionsList.isConnected) refreshSessions(sessionsList, messages, true); });
   const backgroundFollowup = event => { if (event.detail.sessionId === activeSessionId) { const msg = event.detail.message; messages.appendChild(messageCard('assistant', msg.content, msg.ts, 'complete', [], msg)); } };
   document.addEventListener('kairos:bg-followup', backgroundFollowup);
@@ -1647,7 +1654,7 @@ export async function render(container, tabId, options = {}) {
     if (disposed) return;
     disposed = true;
     disposePaneToolbar(); usageRing.dispose();
-    sessionRail.dispose(); offFold();
+    sessionRail.dispose(); closeChatWorkspace(); sidePanel.dispose(); offFold();
     backgroundTasks.dispose(); if (activeBackgroundTasks === backgroundTasks) activeBackgroundTasks = null; document.removeEventListener('kairos:bg-followup', backgroundFollowup);
     disposeVoiceRow(); disposeMic(); disposeMobileChat(); disposeMobileComposer(); mobileModelSheet.dispose();
     document.removeEventListener('kairos:models-changed', onModelsChanged);

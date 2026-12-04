@@ -1245,13 +1245,30 @@
       'db/schema.sql': '-- capstone schema\nCREATE TABLE courses (\n  id SERIAL PRIMARY KEY,\n  title TEXT NOT NULL\n);\nCREATE TABLE enrollments (\n  student_id INT REFERENCES students(id),\n  course_id INT REFERENCES courses(id),\n  PRIMARY KEY (student_id, course_id)\n);\n',
       'db/seed.sql': "INSERT INTO courses (title) VALUES ('SQL basics'), ('Data modeling');\n",
       'docs/notes.md': '# Notes\n\n- Week 1: schema\n- Week 2: enrollments\n',
+      'docs/SQL-02 write-up.md': '# SQL-02: Relational modeling\n\nThe capstone database tracks students, courses and who is enrolled in what.\n\n## New relationships\n\nEnrollments joins students to courses with a composite key, so a student cannot enroll in the same course twice.\n\n| Table | Key | Purpose |\n| --- | --- | --- |\n| courses | id | One row per course |\n| enrollments | student_id, course_id | Who takes what |\n',
+      'site/index.html': '<!doctype html>\n<html lang="en">\n<head>\n  <meta charset="utf-8">\n  <title>Capstone</title>\n  <link rel="stylesheet" href="style.css">\n  <script>document.title = "script ran";</script>\n</head>\n<body>\n  <header><span>Capstone</span><span>Courses</span></header>\n  <main>\n    <h1>Intro to Databases</h1>\n    <p>Mondays and Wednesdays · 24 seats left</p>\n    <a class="cta" href="https://example.com/enroll">Enroll</a>\n    <div class="cards"><i></i><i></i><i></i></div>\n  </main>\n</body>\n</html>\n',
+      'site/style.css': 'body { margin: 0; font-family: system-ui, sans-serif; color: #1c2330; }\nheader { display: flex; justify-content: space-between; padding: 12px 18px; border-bottom: 1px solid #e7e9ee; font-weight: 600; }\nmain { padding: 26px 18px; }\nh1 { font-size: 24px; margin: 0 0 6px; }\np { color: #5a6475; margin: 0 0 14px; }\n.cta { display: inline-block; background: #2f6fed; color: #fff; border-radius: 8px; padding: 8px 14px; font-weight: 600; }\n.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin-top: 18px; }\n.cards i { display: block; height: 64px; border-radius: 10px; background: #eef2fb; }\n',
     };
     const changed = { 'src/CoursePage.jsx': { status: 'modified', added: [5, 6, 7, 8, 9], removed: [{ at: 14, text: '      <p>Enrollment opens soon.</p>' }] },
-      'db/schema.sql': { status: 'modified', added: [6, 7, 8, 9, 10], removed: [] }, 'db/seed.sql': { status: 'added', added: [1], removed: [] } };
-    const language = path => ({ jsx: 'jsx', js: 'javascript', sql: 'sql', md: 'markdown', json: 'json' })[path.split('.').pop()] || 'text';
+      'db/schema.sql': { status: 'modified', added: [6, 7, 8, 9, 10], removed: [] }, 'db/seed.sql': { status: 'added', added: [1], removed: [] },
+      'docs/SQL-02 write-up.md': { status: 'modified', added: [5, 7, 12], removed: [{ at: 5, text: '## Relationships' }] },
+      'site/index.html': { status: 'added', added: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], removed: [] },
+      'site/style.css': { status: 'added', added: [1, 2, 3, 4, 5, 6, 7, 8], removed: [] } };
+    // The diff of one changed file, as the server's unified patch: its added lines as "+", the removed ones as "-".
+    const patchOf = path => {
+      const lines = files[path].split('\n').slice(0, -1), mark = changed[path], out = [];
+      lines.forEach((line, index) => {
+        for (const gone of mark.removed) if (gone.at === index + 1) out.push('-' + gone.text);
+        out.push((mark.added.includes(index + 1) ? '+' : ' ') + line);
+      });
+      return `--- a/${path}\n+++ b/${path}\n@@ -1,${lines.length - mark.added.length + mark.removed.length} +1,${lines.length} @@\n${out.join('\n')}\n`;
+    };
+    const row = path => ({ path, status: changed[path].status, added: changed[path].added.length, removed: changed[path].removed.length, binary: false, too_large: false });
+    const firstTurn = ['db/schema.sql', 'db/seed.sql', 'docs/SQL-02 write-up.md', 'site/index.html', 'site/style.css'];
+    const language = path => ({ jsx: 'jsx', js: 'javascript', sql: 'sql', md: 'markdown', json: 'json', html: 'html', css: 'css' })[path.split('.').pop()] || 'text';
     const folders = () => { const set = new Set(['']); for (const name of Object.keys(files)) { const parts = name.split('/'); for (let i = 1; i < parts.length; i++) set.add(parts.slice(0, i).join('/')); } return set; };
     return {
-      roots: () => ({ roots: [{ id: 'folder', kind: 'folder', label: 'capstone', path: 'C:/Users/you/capstone', start: '' }], changed: state.workspaceEmpty ? 0 : Object.keys(changed).length, can_pin: false }),
+      roots: () => ({ roots: [{ id: 'folder', kind: 'folder', label: 'capstone', path: 'C:/Users/you/capstone', start: '', branch: 'feature/enrollments' }], changed: state.workspaceEmpty ? 0 : Object.keys(changed).length, can_pin: false }),
       tree(path) {
         if (!folders().has(path)) return null;
         const prefix = path ? path + '/' : '', seen = new Map();
@@ -1269,10 +1286,15 @@
         return { root: 'folder', path, name: path.split('/').pop(), size: files[path].length, mtime: '1', language: language(path), content: files[path], binary: false, too_large: false,
           lines: files[path].split('\n').length - 1, ...(mark ? { changed: mark.status, added_lines: mark.added, removed_lines: mark.removed } : {}) };
       },
-      changes: () => ({ root: { id: 'folder', kind: 'folder', label: 'capstone', path: 'C:/Users/you/capstone' }, turns: [], outside: [], running: false, truncated: false,
+      changes: () => ({ root: { id: 'folder', kind: 'folder', label: 'capstone', path: 'C:/Users/you/capstone' }, outside: [], running: false, truncated: false,
+        turns: state.workspaceEmpty ? [] : [
+          { id: 't2', created: now - 120, finished: now - 60, running: false, files: [{ ...row('src/CoursePage.jsx'), patch: patchOf('src/CoursePage.jsx'), hunks: [] }] },
+          { id: 't1', created: now - 1900, finished: now - 1800, running: false, files: firstTurn.map(path => ({ ...row(path), patch: patchOf(path), hunks: [] })) }],
         files: state.workspaceEmpty ? [] : Object.entries(changed).map(([path, mark], index) => ({ path, status: mark.status, added: mark.added.length, removed: mark.removed.length,
           binary: false, too_large: false, turns: 1, last_changed: now - index * 300, live: false })),
-        totals: { files: state.workspaceEmpty ? 0 : Object.keys(changed).length, added: 11, removed: 1 } }),
+        totals: { files: state.workspaceEmpty ? 0 : Object.keys(changed).length,
+          added: state.workspaceEmpty ? 0 : Object.values(changed).reduce((sum, mark) => sum + mark.added.length, 0),
+          removed: state.workspaceEmpty ? 0 : Object.values(changed).reduce((sum, mark) => sum + mark.removed.length, 0) } }),
     };
   })();
   function fixture(url) {
@@ -1604,8 +1626,11 @@
     }
     if (route.endsWith("/context")) return { available: true, used_tokens: 48200, capacity_tokens: 258400, percent: 18.7, updated_at: now, estimated_capacity: false, capacity_source: "cli_cache", model: "synthetic-model" };
     // The Session Rail (chatRailSections.js): where this chat runs, its connectors. Made-up names.
-    if (route.startsWith("/api/sessions/") && route.endsWith("/rail")) return { id: route.split("/")[3], family: null, where: "This computer",
-      folder: { kind: "pinned", name: "capstone", path: "C:\\Users\\demo\\Projects\\capstone" }, branch: "feature/enrollments", project: { id: "p1", name: "Capstone" },
+    const hasWorkspace = id => ({ show: id === "s1", why: id === "s1" ? ["folder", "files"] : [], made: id === "s1" ? 3 : 0 });
+    // A chat's family (chatSessionRail.js reads it for every chat that opens): no family in the demo; it says whether the chat has a workspace.
+    if (route.startsWith("/api/sessions/") && route.endsWith("/family")) return { parent: null, self: null, workspace: hasWorkspace(route.split("/")[3]) };
+    if (route.startsWith("/api/sessions/") && route.endsWith("/rail")) return { id: route.split("/")[3], family: null, workspace: hasWorkspace(route.split("/")[3]), where: "This computer",
+      folder: { kind: "pinned", name: "capstone", path: "C:\\Users\\demo\\Projects\\capstone" }, branch: "feature/enrollments", project: { id: "p1", name: "Capstone" }, ...(route.split("/")[3] === "s2" ? { folder: { kind: "vault", name: "Vault", path: "" }, branch: null, project: null } : {}),
       model: { name: "Synthetic model", model: "" }, permission: "Base",
       connectors: { on: 2, reconnect: 1, items: [{ key: "atlassian", product: "Atlassian", mark: "atlassian", color: "#0052CC", accounts: 1, state: "working" },
         { key: "google", product: "Google Drive", mark: "google_drive", color: "#4285F4", accounts: 1, state: "signed_out" }] } };

@@ -865,7 +865,7 @@ app.whenReady().then(async () => {
       await require('./chat-workspace-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
       assert.deepEqual(errors, [], 'No chat workspace renderer errors');
       fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['chat workspace'], errors }, null, 2));
-      console.log('PASS: chat workspace pane (tree, tabs, read-only viewer with green and red lines, keyboard, Escape; Night and Parchment, 1440 and 1100 px).');
+      console.log('PASS: chat workspace (only with a reason; one side panel shared with Session; Code, Changes, Document and Website views; top blur; file cards; Windows app; phone sheet; Night and Parchment, 1440 and 1100 px).');
       console.log('Screenshots: ' + output);
       return;
     }
@@ -2517,6 +2517,7 @@ app.whenReady().then(async () => {
     await waitFor("document.querySelectorAll('.side-chat .side-messages .msg').length === 2");
     assert.ok(await js("document.querySelector('.chat-layout').classList.contains('has-side-chat')"));
     assert.equal(await js("document.querySelectorAll('#chat-messages .msg').length"), 2, "the main chat is untouched");
+    assert.ok(await js("!!document.querySelector('.side-chat .side-messages-wrap .top-blur-layer')"), "the side chat has the shared top blur too");
     assert.ok(await js("(() => { const a = document.querySelector('#chat-main').getBoundingClientRect(), b = document.querySelector('.side-chat').getBoundingClientRect(); return a.width >= 380 && b.width >= 380 && a.right <= b.left + 1; })()"), "two readable columns side by side");
     assert.deepEqual(await overflow(), [], "side by side overflow");
     await capture("desktop-side-by-side");

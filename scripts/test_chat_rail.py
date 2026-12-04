@@ -106,6 +106,17 @@ class RailTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["family"]["self"]["id"], parent)
         self.assertEqual([c["id"] for c in data["family"]["self"]["children"]], [child["id"]])
 
+    async def test_the_rail_and_the_family_say_whether_the_chat_has_a_workspace(self):
+        plain, pinned = self.chat(), self.chat(workspace_dir=str(self.folder))
+        made = self.chat(chat_files=[dict(id="b", origin="created")])
+        self.assertEqual((await self.read(plain))["workspace"], dict(show=False, why=[], made=0))
+        self.assertEqual((await self.read(pinned))["workspace"], dict(show=True, why=["folder"], made=0))
+        self.assertEqual((await self.read(made))["workspace"], dict(show=True, why=["files"], made=1))
+        for sid, show in ((plain, False), (pinned, True), (made, True)):
+            family = (await self.client.get(f"/api/sessions/{sid}/family")).json()
+            self.assertEqual(family["workspace"]["show"], show)
+            self.assertEqual(family["self"]["id"], sid, "the family answer is otherwise as it was")
+
     async def test_a_missing_pinned_folder_is_not_an_error(self):
         data = await self.read(self.chat(workspace_dir=str(self.folder / "gone")))
         self.assertIsNone(data["branch"])

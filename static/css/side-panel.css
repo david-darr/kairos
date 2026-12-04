@@ -8,7 +8,7 @@
   border: 1px solid var(--rd-line); border-radius: var(--rd-radius-card, 22px); background: var(--rd-surface-solid, var(--rd-surface)); color: var(--rd-ink);
   font: 14px/1.4 var(--rd-font-ui); overflow: hidden;
 }
-.side-panel[hidden], .side-panel [hidden] { display: none; }
+.side-panel[hidden], .side-panel [hidden], .side-panel .sp-icon[hidden] { display: none; }
 .side-panel .sp-head { display: flex; align-items: center; gap: 4px; flex: none; height: 56px; padding: 0 10px 0 var(--sp-pad); border-bottom: 1px solid var(--rd-line); box-sizing: border-box; }
 .side-panel .sp-back { margin: 0 4px 0 -8px; }
 .side-panel .sp-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 16px/1.2 var(--rd-font-ui); color: var(--rd-ink); }
