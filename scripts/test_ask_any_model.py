@@ -238,9 +238,12 @@ class AskAnyTests(unittest.IsolatedAsyncioTestCase):
             prompt_file = Path(environment.name) / f'prompt-{number}.txt'
             events = [
                 {'type': 'thread.started', 'thread_id': 'same-thread'},
+                {'type': 'item.started', 'item': {'id': 'question', 'type': 'command_execution', 'command': 'ask_user'}},
                 {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'Waiting.' if number == 1 else 'Resumed reply.'}},
                 {'type': 'turn.completed', 'usage': {'input_tokens': 10, 'output_tokens': 2}},
             ]
+            if number != 1:
+                events.pop(1)
             if action == 'failure' and number == 1:
                 events[-1] = {'type': 'turn.failed', 'error': {'message': 'fixture failure'}}
             code = ('import sys, pathlib\n'
@@ -272,7 +275,7 @@ class AskAnyTests(unittest.IsolatedAsyncioTestCase):
         async def consume():
             async for item in brain.events('Build a dashboard'):
                 output.append(item)
-                if item.kind == runs.EventKind.TEXT and item.data['text'] == 'Waiting.':
+                if item.kind == runs.EventKind.TOOL_STARTED and item.data['id'] == 'question':
                     result = await registry.call('ask_user', {'questions': QUESTIONS},
                                                  registry.ToolContext(session_id=sid), registry.CODEX)
                     self.assertIn('on screen', result)
@@ -320,7 +323,8 @@ class AskAnyTests(unittest.IsolatedAsyncioTestCase):
                         self.assertIn('The person answered your ask_user question:', prompt)
                         self.assertIn('Calendar, Tasks', prompt)
                         self.assertIn('Tabs', prompt)
-                    self.assertIn('Resumed reply.', ''.join(e.data['text'] for e in output if e.kind == runs.EventKind.TEXT))
+                    self.assertEqual([e for e in output if e.kind in (runs.EventKind.TEXT, runs.EventKind.INTERIM)],
+                                     [runs.text('Waiting.'), runs.interim(), runs.text('Resumed reply.')])
                     self.assertNotEqual(*first_tokens)
                     self.assertEqual(sum(e.kind == runs.EventKind.RESULT for e in output), 1)
                     self.assertEqual(sum(e.kind == runs.EventKind.USAGE for e in output), 2)

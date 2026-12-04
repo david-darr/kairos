@@ -41,7 +41,8 @@ class ScriptedClient:
             started.task_id = 'agent-one'
             started.description = 'Survey'
             started.data = {'is_backgrounded': True, 'task_type': 'local_agent', 'tool_use_id': 'agent-tool'}
-            messages = [AssistantMessage([ToolUseBlock('agent-tool', 'Agent', {'description': 'Survey', 'prompt': 'Inspect', 'run_in_background': True})], 'fake'),
+            messages = [AssistantMessage([TextBlock('Starting the survey now.')], 'fake'),
+                        AssistantMessage([ToolUseBlock('agent-tool', 'Agent', {'description': 'Survey', 'prompt': 'Inspect', 'run_in_background': True})], 'fake'),
                         started, AssistantMessage([TextBlock('started')], 'fake'), result()]
             self.jobs.append(asyncio.create_task(self.finish()))
         for message in messages:
@@ -188,7 +189,9 @@ class BackgroundStreamTests(unittest.IsolatedAsyncioTestCase):
                  patch.object(chat_service, '_reply_hook'), \
                  patch.object(chat_service, '_record_turn_telemetry'):
                 async with chat_service.session_operation(sid):
-                    self.assertEqual(''.join([s async for s in chat_service._stream_message(sid, 'start') if isinstance(s, str)]), 'started')
+                    items = [s async for s in chat_service._stream_message(sid, 'start')]
+                    self.assertEqual(items, ['Starting the survey now.', {'type': 'interim'}, 'started'])
+                    self.assertEqual(session_manager.get_session(sid)['messages'][-1]['content'], 'started')
                 async with chat_service.session_operation(sid):
                     await asyncio.sleep(.08)
                     self.assertEqual(''.join([s async for s in chat_service._stream_message(sid, 'next') if isinstance(s, str)]), 'real reply')

@@ -1129,6 +1129,31 @@ class Push(Base):
             bot_chat_service._launch("ana", "s1", {"id": "bot1"}, {**payload, "from_phone": False}, 0, "g2", "")
         self.assertEqual(started, [True, False])
 
+    def test_paired_phone_turn_uses_the_accounts_reply_setting(self):
+        from core import system_prompt
+        from services import chat_live, chat_service
+
+        browser = BROWSERS["ana"]
+        session = self.ana.post("/api/sessions", json={}).json()
+        original = browser.get("/api/settings").json()["chat_reply_style"]
+        self.addCleanup(browser.post, "/api/settings/reply-style", json={"style": original})
+        endpoint = {"id": "phone-claude", "kind": "claude_cli", "model": "fixture"}
+        prompts = []
+
+        def start(session_id, *_args, **_kwargs):
+            brain = chat_service._build_brain(endpoint, session_id)
+            prompts.append(brain._options().system_prompt["append"])
+            return {"turn_id": "phone-turn"}
+
+        with patch.object(chat_live, "start", side_effect=start):
+            for style in ("direct", "detailed"):
+                self.assertEqual(browser.post("/api/settings/reply-style", json={"style": style}).status_code, 200)
+                self.assertEqual(self.ana.post("/api/chat/live", json={
+                    "session_id": session["id"], "message": "Hello",
+                }).status_code, 200)
+        self.assertIn(system_prompt.REPLY_STYLE, prompts[0])
+        self.assertIn(system_prompt.DETAILED_REPLY_STYLE, prompts[1])
+
     def test_a_turn_sent_at_the_desktop_is_marked_by_hand_and_a_drained_one_is_not(self):
         from services import bot_chat_service
         payload = bot_chat_service._clean_payload({"send_id": "x" * 8, "text": "hi", "mode": None, "by_hand": True})

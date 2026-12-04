@@ -197,7 +197,8 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
     async def test_multiline_stdin_stream_resume_usage_and_factory(self):
         brain = self.brain(model='gemini-4-argon', effort='high')
         events = [e async for e in brain.events('First line\nsecond "quoted" line\nthird line')]
-        self.assertEqual(''.join(e.data['text'] for e in events if e.kind == runs.EventKind.TEXT), 'Hello Gemini\n')
+        self.assertEqual(events[:2], [runs.text('Writing the file.'), runs.interim()])
+        self.assertEqual([e.data['text'] for e in events[2:] if e.kind == runs.EventKind.TEXT], ['Hello ', 'Gemini\n'])
         self.assertEqual(len([e for e in events if e.kind == runs.EventKind.TOOL_STARTED]), 1)
         self.assertEqual(len([e for e in events if e.kind == runs.EventKind.TOOL_FINISHED]), 1)
         self.assertEqual(brain.last_usage['total_tokens'], 13)
@@ -261,7 +262,8 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
         b = self.brain()
         with patch.dict(os.environ, {'FAKE_AGY_WARNINGS': '1', 'FAKE_AGY_UNKNOWN_STEP': '1'}), self.assertLogs(adapter.logger, level='WARNING') as logs:
             events = [e async for e in b.events('answer')]
-        self.assertEqual(''.join(e.data['text'] for e in events if e.kind == runs.EventKind.TEXT), 'Hello Gemini\n')
+        self.assertEqual([e.data['text'] for e in events if e.kind == runs.EventKind.TEXT],
+                         ['Writing the file.', 'Hello ', 'Gemini\n'])
         self.assertTrue(any('future_step' in message for message in logs.output))
         self.assertEqual(events[-1].kind, runs.EventKind.RESULT)
 

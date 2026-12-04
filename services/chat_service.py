@@ -27,7 +27,7 @@ from claude_agent_sdk import CLIJSONDecodeError
 
 from core import attachments, chat_files, cli_env, file_checkpoints, helpers, logs as log_files, mcp_oauth, model_catalog, model_endpoints, model_marks, permissions, runs, token_usage
 from core import brain as brain_module
-from core import connector_products, goal_block, voice_style, work_steps
+from core import connector_products, goal_block, system_prompt, voice_style, work_steps
 from core.brain import Brain
 from core.codex_brain import CodexBrain
 from core.antigravity_brain import AntigravityBrain
@@ -154,18 +154,6 @@ def _resolve_endpoint(session_id: str) -> Optional[dict]:
     return model_endpoints.get_endpoint(endpoint_id)
 
 
-def wants_reply_style(session: Optional[dict], agent_id: Optional[str] = None) -> bool:
-    """Whether this chat's brain is told how to write a reply (core/system_prompt.py REPLY_STYLE, chat workspace unit A1).
-    Ordinary chats only: not a bot's, a helper's (no session), an Open Mic chat, a Forge Plan chat or a turn nobody
-    watches. The account's Settings > Replies choice "Detailed" turns it off."""
-    if not session or agent_id or session.get('agent_id') or session.get('open_mic') or UNATTENDED_TURN.get():
-        return False
-    if (session.get('forge') or {}).get('mode') == 'plan':
-        return False
-    from core import settings as settings_store
-    return settings_store.get_setting('chat_reply_style') != 'detailed'
-
-
 async def _get_brain(session_id: str, endpoint: dict, is_admin: bool = False) -> tuple[AnyBrain, bool]:
     """Returns (brain, just_created) — just_created tells the caller this is a
     fresh connection with no live conversation state yet, so it's the one
@@ -182,7 +170,7 @@ async def _get_brain(session_id: str, endpoint: dict, is_admin: bool = False) ->
     cached_reply_style = getattr(brain, 'reply_style', None)
     if brain is not None and (principal_changed or brain.is_admin != is_admin or (getattr(brain, 'read_only', False) is True) != plan
                               or bool(getattr(brain, 'unattended_turn', False)) != unattended
-                              or (cached_reply_style is not None and cached_reply_style != wants_reply_style(session))):
+                              or (cached_reply_style is not None and cached_reply_style != system_prompt.direct_replies())):
         await close_session_brain(session_id)
         brain = None
     # 2026-10-14: a profile save can change a bot's inherited model while
@@ -241,7 +229,8 @@ async def _get_brain(session_id: str, endpoint: dict, is_admin: bool = False) ->
 
 
 def _build_brain(endpoint: dict, session_id: Optional[str], is_admin: bool = False,
-                 agent_id: Optional[str] = None, recovery_selection: Optional[dict] = None) -> AnyBrain:
+                 agent_id: Optional[str] = None, recovery_selection: Optional[dict] = None,
+                 *, task: bool = False) -> AnyBrain:
     """Construct (but do not connect) a brain for an endpoint.
 
     session_id=None builds one detached from any conversation: no cross-session
@@ -262,7 +251,7 @@ def _build_brain(endpoint: dict, session_id: Optional[str], is_admin: bool = Fal
     mode_note = ('\nForge mode: Plan (read-only).' if plan else '\nForge mode: Build.') if forge else ''
     agent_prompt = ((session or {}).get('agent_prompt') or '') + mode_note
     forge_options = {'read_only': plan} if forge else {}
-    reply_style = wants_reply_style(session, agent_id)
+    reply_style = system_prompt.direct_replies() if session or agent_id or task else None
     if forge:
         from services.forge_sessions import forge_sessions
         forge_sessions.workspace(session_id)  # Re-vet before any provider gets its cwd.
@@ -1023,6 +1012,10 @@ async def _stream_message(session_id: str, text: str, attachment_ids: list[str] 
                             item = shown.feed(item)
                             if not item:
                                 continue
+                    elif isinstance(item, dict) and item.get("type") == "interim":
+                        reply_parts.clear()
+                        if shown is not None:
+                            shown.reset()
                     yield item
                 tail = shown.flush() if shown is not None else ""
                 if tail:
@@ -1152,6 +1145,8 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
                                                 checkpoint_id=checkpoint_id)
                 if item.kind is runs.EventKind.TEXT:
                     yield item.data["text"]
+                elif item.kind is runs.EventKind.INTERIM:
+                    yield {"type": "interim"}
                 elif live_drafts and item.kind is runs.EventKind.PROVIDER_WAIT:
                     yield {"waiting_on_openai": item.data["waiting"]}
                 elif steps and len(tally.timeline) > before and item.kind in (runs.EventKind.TOOL_STARTED, runs.EventKind.TOOL_FINISHED):

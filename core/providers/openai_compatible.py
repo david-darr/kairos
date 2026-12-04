@@ -359,8 +359,8 @@ def _streams_tools(base_url: str, num_ctx: Optional[int]) -> bool:
 
 
 def _stream_round(client: httpx.AsyncClient, base_url: str, api_key: Optional[str], body: dict, out: dict,
-                  round_num: int) -> AsyncIterator[tuple]:
-    """The streamed form of _post_chat for a tool round: yields (call id, tool name, argument piece) and puts what
+                  round_num: int) -> AsyncIterator[str | tuple]:
+    """The streamed form of _post_chat for a tool round: yields text and (call id, tool name, argument piece) and puts what
     _post_chat would have returned in out["data"]. The same transport choice and the same num_ctx handling."""
     num_ctx = body.pop("num_ctx", None)
     if native_api.mode(base_url):
@@ -387,21 +387,17 @@ async def run_turn(base_url: str, model: str, api_key: Optional[str], messages: 
 
     num_ctx: see module docstring — applied by _post_chat().
     rounds: see module docstring."""
-    parts: list[str] = []
-    async with contextlib.aclosing(turn_events(base_url, model, api_key, messages, tools=tools,
-                                               tool_executor=tool_executor, on_usage=on_usage, num_ctx=num_ctx,
-                                               rounds=rounds, stream=False, supports_images=supports_images)) as items:
-        async for item in items:
-            if item.kind is runs.EventKind.TEXT:
-                parts.append(item.data["text"])
-    return "".join(parts)
+    return "".join([chunk async for chunk in runs.text_only(turn_events(
+        base_url, model, api_key, messages, tools=tools, tool_executor=tool_executor,
+        on_usage=on_usage, num_ctx=num_ctx, rounds=rounds, stream=False, supports_images=supports_images,
+    ))])
 
 
 def run_turn_stream(base_url: str, model: str, api_key: Optional[str], messages: list[dict],
                     tools: Optional[list[dict]] = None, tool_executor: Optional[Callable[[str, dict], Awaitable[str]]] = None,
                     on_usage: Optional[Callable[[dict], None]] = None, num_ctx: Optional[int] = None,
                     rounds: Optional[list[dict]] = None, supports_images: bool = False) -> AsyncIterator[str]:
-    """Streaming variant: the text of turn_events()."""
+    """Yield the final text from the streamed turn."""
     return runs.text_only(turn_events(base_url, model, api_key, messages, tools=tools, tool_executor=tool_executor,
                                       on_usage=on_usage, num_ctx=num_ctx, rounds=rounds,
                                       supports_images=supports_images))
@@ -472,11 +468,9 @@ async def turn_events(base_url: str, model: str, api_key: Optional[str], message
     """One turn as typed events (core/runs.py): text, each tool call started
     and finished, one usage event per provider call that reported usage
     (2026-10-05: a turn used to keep only its last call's, so tool turns
-    under-counted), then RESULT. With tools, every round is one whole reply
-    whose text shows only once the round called no tool; with tool_stream,
-    those rounds are streamed requests and a drafted call's argument pieces
-    (runs.tool_input) go out on the way. Without tools, the reply streams
-    token-by-token.
+    under-counted), then RESULT. With tool_stream, text deltas and drafted
+    arguments go out as they arrive. An interim boundary marks any visible
+    prose from a round that proceeds to a tool call or has to be retried.
 
     on_usage, rounds: see run_turn's docstring.
     stream: False for a caller that wants the whole reply (run_turn, a task,
@@ -557,6 +551,7 @@ async def turn_events(base_url: str, model: str, api_key: Optional[str], message
             if num_ctx:
                 body["num_ctx"] = num_ctx
             data = None
+            streamed_text = pending_text = False
             if tool_stream is not None and tool_stream.get("ok", True) and _streams_tools(base_url, num_ctx):
                 # Streamed: the pieces of a call core/make_drafts.py drafts go out as the model writes them.
                 out: dict = {}
@@ -564,12 +559,20 @@ async def turn_events(base_url: str, model: str, api_key: Optional[str], message
                 try:
                     async with contextlib.aclosing(_stream_round(client, base_url, api_key, dict(body), out,
                                                                  round_num)) as pieces:
-                        async for call_id, name, piece in pieces:
+                        async for piece in pieces:
+                            if isinstance(piece, str):
+                                streamed_text = pending_text = True
+                                yield runs.text(piece)
+                                continue
+                            call_id, name, fragment = piece
+                            if pending_text:
+                                yield runs.interim()
+                                pending_text = False
                             if call_id not in opened:
                                 if not make_drafts.wanted(name):
                                     continue
                                 opened[call_id] = name
-                            yield runs.tool_input(call_id, name, piece)
+                            yield runs.tool_input(call_id, name, fragment)
                     data = out["data"]
                 except Exception as exc:
                     if not streamed_rounds.falls_back(exc):
@@ -577,6 +580,9 @@ async def turn_events(base_url: str, model: str, api_key: Optional[str], message
                     # This server cannot stream a tool round: today's plain request instead, and no more streams
                     # for this model in this session.
                     tool_stream["ok"] = False
+                    if pending_text:
+                        yield runs.interim()
+                    streamed_text = pending_text = False
                     logger.info("Tool round not streamed for %s (%s); asking again without streaming", model,
                                 type(exc).__name__)
                     for call_id, name in opened.items():
@@ -611,11 +617,16 @@ async def turn_events(base_url: str, model: str, api_key: Optional[str], message
                     message = {"role": "assistant", "content": prose, "tool_calls": tool_calls}
             if not tool_calls or not tool_executor:
                 content = message.get("content") or ""
-                if content:
+                if content and not streamed_text:
                     yield runs.text(content)
                 yield finished()
                 return
 
+            if stream and not streamed_text and message.get("content"):
+                yield runs.text(message["content"])
+                pending_text = True
+            if pending_text:
+                yield runs.interim()
             _record(working_messages, rounds, message)
             answered, running = 0, False
             try:

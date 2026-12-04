@@ -245,7 +245,7 @@ _BLOCK_DELTAS = {"text_delta": ("text", "text"), "thinking_delta": ("thinking", 
 
 
 async def anthropic_stream(client: httpx.AsyncClient, model: str, key: str, messages: list[dict],
-                           tools: list[dict] | None, out: dict, max_tokens: int | None = None) -> AsyncIterator[tuple]:
+                           tools: list[dict] | None, out: dict, max_tokens: int | None = None) -> AsyncIterator[str | tuple]:
     """A Messages request with stream: its content blocks rebuilt from content_block_start, the deltas
     (input_json_delta for a tool's arguments) and content_block_stop, its usage from message_start and message_delta.
     An error event, an unknown delta or a stream that ends before message_stop fails it."""
@@ -264,6 +264,8 @@ async def anthropic_stream(client: httpx.AsyncClient, model: str, key: str, mess
                 elif kind == "content_block_start":
                     index, block = event["index"], dict(event["content_block"])
                     blocks[index] = block
+                    if block.get("type") == "text" and block.get("text"):
+                        yield block["text"]
                     if block.get("type") in ("tool_use", "server_tool_use"):
                         pending[index] = ""
                         if block.get("type") == "tool_use":
@@ -279,6 +281,8 @@ async def anthropic_stream(client: httpx.AsyncClient, model: str, key: str, mess
                     elif delta.get("type") in _BLOCK_DELTAS:
                         field, source = _BLOCK_DELTAS[delta["type"]]
                         block[field] = (block.get(field) or "") + (delta.get(source) or "")
+                        if field == "text" and delta.get(source):
+                            yield delta[source]
                     elif delta.get("type") == "citations_delta":
                         block["citations"] = list(block.get("citations") or []) + [delta.get("citation")]
                     else:
@@ -301,7 +305,7 @@ async def anthropic_stream(client: httpx.AsyncClient, model: str, key: str, mess
 
 
 async def openai_stream(client: httpx.AsyncClient, model: str, key: str, messages: list[dict],
-                        tools: list[dict] | None, out: dict, max_tokens: int | None = None) -> AsyncIterator[tuple]:
+                        tools: list[dict] | None, out: dict, max_tokens: int | None = None) -> AsyncIterator[str | tuple]:
     """A Responses request with stream. The final event (response.completed, or response.incomplete as a plain
     request would return it too) carries the whole response, which is what post() reads; the function_call items
     and their argument deltas name the pieces on the way. response.failed or an error event fails it."""
@@ -323,6 +327,8 @@ async def openai_stream(client: httpx.AsyncClient, model: str, key: str, message
                     call = calls.get(event.get("item_id")) or calls.get(("at", event.get("output_index")))
                     if call and event.get("delta"):
                         yield call[0], call[1], event["delta"]
+                elif kind == "response.output_text.delta" and event.get("delta"):
+                    yield event["delta"]
                 elif kind in ("response.completed", "response.incomplete"):
                     out["data"] = _openai_shape(event["response"])
                 elif kind in ("response.failed", "error"):
@@ -334,7 +340,7 @@ async def openai_stream(client: httpx.AsyncClient, model: str, key: str, message
 
 
 def stream(client: httpx.AsyncClient, base_url: str, model: str, key: str | None, messages: list[dict],
-           tools: list[dict] | None, out: dict, *, max_tokens: int | None = None) -> AsyncIterator[tuple]:
+           tools: list[dict] | None, out: dict, *, max_tokens: int | None = None) -> AsyncIterator[str | tuple]:
     """The streamed form of post(), for a tool round."""
     if not key:
         raise ValueError("This API connection needs a saved API key")

@@ -84,6 +84,9 @@ class Headless:
                         self.out.write(piece)
                         self.out.flush()
                     self.emit("text", text=piece)
+                elif event.kind == "interim":
+                    text_parts.clear()
+                    self.emit("interim")
                 elif event.kind in ("tool_step", "tool_event"):
                     value = event.value or {}
                     steps.append(value)

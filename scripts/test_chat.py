@@ -36,7 +36,7 @@ from core import brain as brain_module
 from core import codex_brain as codex_brain_module
 from core.codex_brain import CodexBrain
 from core.brain import Brain
-from claude_agent_sdk import AssistantMessage, TextBlock, ResultMessage
+from claude_agent_sdk import AssistantMessage, TextBlock, ResultMessage, ToolResultBlock, ToolUseBlock, UserMessage
 from claude_agent_sdk.types import StreamEvent
 from routes import chat_routes, session_routes
 from services import chat_service
@@ -210,6 +210,41 @@ class ChatTests(unittest.TestCase):
             chunks = [chunk async for chunk in brain.run_turn_stream('test')]
             self.assertEqual(chunks, ['Hello ', 'world', '\n\n', 'Fallback block'])
         asyncio.run(run())
+
+    def test_claude_chat_saves_only_the_final_artifact_reply(self):
+        result_text = "[Design: Kairos website](/designs/4b40e2b0fee0)\n\nA desktop and mobile home page design."
+
+        class FakeSDK:
+            query = AsyncMock()
+
+            async def receive_response(self):
+                yield AssistantMessage([TextBlock("Home page is built; now fixing the contrast.")], "fixture")
+                yield AssistantMessage([ToolUseBlock("edit", "mcp__hive_mind__design_edit", {})], "fixture")
+                yield UserMessage([ToolResultBlock("edit", "Updated the design")])
+                yield StreamEvent(uuid="answer", session_id="sdk", event={"type": "content_block_delta",
+                                  "index": 0, "delta": {"type": "text_delta", "text": result_text}})
+                yield AssistantMessage([TextBlock(result_text)], "fixture")
+                yield ResultMessage("success", 1, 1, False, 2, "sdk")
+
+        self.assertEqual(self.select().status_code, 200)
+        brain = Brain(session_id=self.sid, vault_dir=str(self.root))
+        brain._client = FakeSDK()
+
+        @contextlib.asynccontextmanager
+        async def no_checkpoint(*args, **kwargs):
+            yield
+
+        with patch.object(chat_service, "_get_brain", return_value=(brain, True)), \
+                patch.object(chat_service.file_checkpoints, "around_turn", no_checkpoint):
+            response = client.post("/api/chat/stream", json={"session_id": self.sid, "message": "Make a website design."})
+        self.assertEqual(response.status_code, 200)
+        packets = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+        self.assertEqual(packets[:3], [
+            {"chunk": "Home page is built; now fixing the contrast."},
+            {"type": "interim"},
+            {"chunk": result_text},
+        ])
+        self.assertEqual(session_manager.get_session(self.sid)["messages"][-1]["content"], result_text)
 
     def test_every_codex_launch_disables_computer_and_browser_use(self):
         from core.codex_features import DISABLED_CODEX_FEATURES
@@ -2723,10 +2758,10 @@ class TaskModelTests(unittest.TestCase):
         self.assertIsInstance(task_scheduler._task_brain({"endpoint_id": None}), Brain)
         built = []
         with patch("core.model_endpoints.get_endpoint", side_effect=lambda eid: ENDPOINTS.get(eid)), \
-             patch.object(cs, "_build_brain", side_effect=lambda endpoint, session_id, is_admin, agent_id=None: built.append(
-                 (endpoint["id"], session_id, is_admin, agent_id)) or "brain"):
+             patch.object(cs, "_build_brain", side_effect=lambda endpoint, session_id, is_admin, agent_id=None, *, task=False: built.append(
+                 (endpoint["id"], session_id, is_admin, agent_id, task)) or "brain"):
             self.assertEqual(task_scheduler._task_brain({"endpoint_id": "local"}), "brain")
-            self.assertEqual(built, [("local", None, False, None)], "detached from any chat, never admin, no agent")
+            self.assertEqual(built, [("local", None, False, None, True)], "a detached, non-admin task")
             with self.assertRaises(ValueError):
                 task_scheduler._task_brain({"endpoint_id": "deleted-endpoint"})
 

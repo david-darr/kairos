@@ -470,6 +470,15 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                     _broadcast({"type": "chunk", "sessionId": session_id,
                                 "turnId": run["turnId"], "revision": run["revision"], "chunk": visible})
                 elif isinstance(item, dict):
+                    if item.get("type") == "interim":
+                        run["text"] = ""
+                        if run.get("_filter"):
+                            run["_filter"].reset()
+                        run["revision"] += 1
+                        run["interimRevision"] = run["revision"]
+                        _broadcast({"type": "interim", "sessionId": session_id,
+                                    "turnId": run["turnId"], "revision": run["revision"]})
+                        continue
                     if item.get("run_id") and run["runId"] != item["run_id"]:
                         _update(session_id, run, runId=item["run_id"])
                     for key, value in item.items():

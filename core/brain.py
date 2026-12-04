@@ -33,7 +33,7 @@ from claude_agent_sdk import (
     ResultMessage,
     TextBlock,
 )
-from claude_agent_sdk.types import StreamEvent
+from claude_agent_sdk.types import StreamEvent, UserMessage
 
 from core import accounts, chat_tasks, claude_cli, cli_env, custom_tabs, hive_mind_server, image_gen, integrations, mcp_oauth, permissions, projects, runs, settings as settings_store, system_prompt, tool_registry
 from core.constants import DATA_DIR, REPO_CODE_DIRS
@@ -158,7 +158,7 @@ class Brain:
                  model: str | None = None, is_admin: bool = False, project_id: str | None = None,
                  effort: str | None = None, resume_session_id: str | None = None,
                  agent_id: str | None = None, agent_prompt: str = "", read_only: bool = False,
-                 reply_style: bool = False):
+                 reply_style: bool | None = None):
         self.vault_dir = vault_dir or resolve_vault_dir()
         # A chat with an agent: its frozen identity and notes, appended to the
         # system prompt (core/session_manager.py set_agent).
@@ -514,7 +514,11 @@ class Brain:
             # conventions aren't lost) rather than relying purely on tool
             # *descriptions* to imply a model should proactively check
             # memory.
-            system_prompt={"type": "preset", "preset": "claude_code", "append": system_prompt.for_claude(self.is_admin, computer_available=bool(self.session_id or self.agent_id), reply_style=self.reply_style) + projects.project_addendum(self.project_id) + _agent_addendum(self.agent_prompt) + connector_accounts.prompt_note(self.integration_ids)},
+            system_prompt={"type": "preset", "preset": "claude_code", "append": (
+                system_prompt.for_claude(self.is_admin, computer_available=bool(self.session_id or self.agent_id))
+                + projects.project_addendum(self.project_id) + _agent_addendum(self.agent_prompt)
+                + connector_accounts.prompt_note(self.integration_ids) + system_prompt.reply_guidance(self.reply_style)
+            )},
             # Lifecycle hooks (services/hook_service.py). Through the SDK's
             # own tool hooks, not can_use_tool: pre-approved tools never
             # reach can_use_tool, and a hook must see every call.
@@ -802,8 +806,7 @@ class Brain:
         return "".join(parts).strip()
 
     def run_turn_stream(self, user_text: str):
-        """Stream visible text deltas, never reasoning or tool-input events:
-        the text of events()."""
+        """Yield the answer text from events(), excluding intermediate tool rounds."""
         return runs.text_only(self.events(user_text))
 
     async def cancel(self) -> runs.StopResult:
@@ -816,8 +819,7 @@ class Brain:
         return runs.StopResult(False, "Claude Code's connection was closed; it does not confirm the turn stopped")
 
     async def events(self, user_text: str, stream: bool = True):
-        """The turn as typed events (core/runs.py): visible text deltas
-        (completed blocks remain a fallback for CLI versions without deltas),
+        """The turn as typed events (core/runs.py): live text and interim boundaries,
         each tool call started and finished, the turn's usage, an account
         quota reading when the CLI sends one, then RESULT. One transport
         either way, so `stream` changes nothing here."""
@@ -968,8 +970,17 @@ class Brain:
 
         last_main_request = None
         streamed_blocks = {}
-        drafting = {}   # stream block index -> (call id, tool name) for the calls drafted live (Makes unit C)
+        streamed_tool_edges = set()
         has_text = False
+
+        def end_segment():
+            nonlocal has_text
+            had_text, has_text = has_text, False
+            return had_text
+
+        drafting = {}   # stream block index -> (call id, tool name) for the calls drafted live (Makes unit C)
+        tool_round = False
+        used_tools = False
         answered_by = None   # the model the CLI says answered (AssistantMessage.model), for pricing
         untrusted_tool_ids: dict[str, str] = {}
         open_tools: set[str] = set()
@@ -992,6 +1003,16 @@ class Brain:
                     raise RuntimeError("Claude Code timed out waiting for a response")
 
                 self._observe(message)
+                if (tool_round and type(message).__name__ == "TaskStartedMessage"
+                        and (getattr(message, "data", None) or {}).get("is_backgrounded")):
+                    # A background launch can hand back control before a tool-result
+                    # message arrives. Drop the launch preamble but allow the reply
+                    # that confirms the job is now running.
+                    if end_segment():
+                        yield runs.interim()
+                    streamed_blocks.clear()
+                    streamed_tool_edges.clear()
+                    tool_round = False
                 if getattr(message, "subtype", None) == "compact_boundary" and not getattr(message, "parent_tool_use_id", None):
                     if self.pending_compaction and self.pending_compaction[1]["tokens_after"] is None:
                         self.pending_compaction = None  # a newer compaction happened before any measurement
@@ -999,6 +1020,8 @@ class Brain:
                     self.cli_compactions.append(post_compaction)
                     turn_compactions.append(post_compaction)
                     last_main_request = None
+                    if end_segment():
+                        yield runs.interim()
                 if isinstance(message, StreamEvent):
                     if message.parent_tool_use_id:
                         continue
@@ -1012,13 +1035,33 @@ class Brain:
                                 requests[last_main_request] = {**requests.get(last_main_request, {}), **start["usage"]}
                                 measure_after(requests[last_main_request])
                         streamed_blocks = {}
+                        streamed_tool_edges.clear()
                         drafting = {}
-                    elif event.get("type") == "message_delta" and last_main_request in requests:
-                        requests[last_main_request].update(event.get("usage") or {})
+                        if tool_round and end_segment():
+                            yield runs.interim()
+                        tool_round = False
+                    elif event.get("type") == "message_delta":
+                        if last_main_request in requests:
+                            requests[last_main_request].update(event.get("usage") or {})
+                        if (event.get("delta") or {}).get("stop_reason") == "tool_use":
+                            tool_round = used_tools = True
+                            if end_segment():
+                                yield runs.interim()
                     elif event.get("type") == "content_block_start":
                         # A make or a board the model is about to write (Makes unit C): its arguments are passed on
                         # piece by piece so the Makes pane fills while it writes (core/make_drafts.py). Other tools' are not.
                         block = event.get("content_block") or {}
+                        block_type = block.get("type") or ""
+                        if block_type in ("tool_use", "server_tool_use"):
+                            streamed_tool_edges.add(("start", block.get("id")))
+                            tool_round = used_tools = True
+                            if end_segment():
+                                yield runs.interim()
+                        elif block_type.endswith("_tool_result") and block.get("tool_use_id"):
+                            streamed_tool_edges.add(("finish", block["tool_use_id"]))
+                            if tool_round and end_segment():
+                                yield runs.interim()
+                            tool_round = False
                         if block.get("type") == "tool_use" and block.get("id") and make_drafts.wanted(block.get("name")):
                             drafting[event.get("index", 0)] = (block["id"], block["name"])
                             yield runs.tool_input(block["id"], block["name"], "")
@@ -1039,11 +1082,22 @@ class Brain:
                 # MCP servers do not all pass through JARVIS's own tool registry.
                 # Pair tool requests with their results so only returned content
                 # taints the rest of this turn.
+                main_message = not getattr(message, "parent_tool_use_id", None)
                 for block in getattr(message, "content", ()) or ():
                     block_type = type(block).__name__
-                    if block_type == "ToolUseBlock":
-                        name = getattr(block, "name", "") or ""
+                    if isinstance(block, TextBlock) and isinstance(message, AssistantMessage) and main_message:
+                        if block.text and block.text not in streamed_blocks.values():
+                            if has_text:
+                                yield runs.text("\n\n")
+                            has_text = True
+                            yield runs.text(block.text)
+                    elif block_type in ("ToolUseBlock", "ServerToolUseBlock"):
                         block_id = getattr(block, "id", None)
+                        if main_message and ("start", block_id) not in streamed_tool_edges:
+                            tool_round = used_tools = True
+                            if end_segment():
+                                yield runs.interim()
+                        name = getattr(block, "name", "") or ""
                         tool_input = getattr(block, "input", {}) or {}
                         if block_id and block_id not in open_tools:
                             open_tools.add(block_id)
@@ -1057,8 +1111,15 @@ class Brain:
                             if isinstance(path, str) and _untrusted_claude_read_path(
                                     path, self.cwd_override or self.vault_dir):
                                 untrusted_tool_ids[block_id] = "file content"
-                    elif block_type == "ToolResultBlock":
+                    elif block_type in ("ToolResultBlock", "ServerToolResultBlock"):
                         tool_use_id = getattr(block, "tool_use_id", None)
+                        if main_message and tool_round and ("finish", tool_use_id) not in streamed_tool_edges:
+                            if end_segment():
+                                yield runs.interim()
+                            tool_round = False
+                            if isinstance(message, UserMessage):
+                                streamed_blocks.clear()
+                                streamed_tool_edges.clear()
                         source = untrusted_tool_ids.pop(tool_use_id, None)
                         if source and not getattr(block, "is_error", False):
                             self.turn_taint.mark(source)
@@ -1080,15 +1141,10 @@ class Brain:
                         last_main_request = ident
                         self.context_model = message.model
                         measure_after(requests.get(ident))
-                if isinstance(message, AssistantMessage) and not getattr(message, 'parent_tool_use_id', None):
-                    for block in message.content:
-                        if isinstance(block, TextBlock):
-                            if block.text in streamed_blocks.values():
-                                continue
-                            if has_text:
-                                yield runs.text("\n\n")
-                            has_text = True
-                            yield runs.text(block.text)
+                if isinstance(message, AssistantMessage) and main_message and message.stop_reason == "tool_use":
+                    tool_round = used_tools = True
+                    if end_segment():
+                        yield runs.interim()
                 if type(message).__name__ == "RateLimitEvent":
                     quota = runs.claude_quota(message)
                     if quota:
@@ -1117,6 +1173,10 @@ class Brain:
                     self.cli_session_id = message.session_id or self.cli_session_id
                     if message.is_error:
                         raise RuntimeError("Claude Code reported an unsuccessful turn")
+                    if tool_round and end_segment():
+                        yield runs.interim()
+                    elif not has_text and not used_tools and message.result:
+                        yield runs.text(message.result)
                     usage = runs.usage_event(self.last_turn_usage, answered_by)
                     if usage:
                         yield usage
