@@ -1,5 +1,6 @@
 """Reply style (chat workspace unit A1): the short block ordinary chats are told, and the account setting that turns it off.
 No model is called: prompts are built directly and brains are only constructed."""
+import asyncio
 import os
 from pathlib import Path
 import sys
@@ -96,19 +97,32 @@ class ReplyStyleTests(unittest.TestCase):
         self.assertNotIn(MARK, Brain(session_id='x')._options().system_prompt['append'])
 
     def test_an_open_connection_is_rebuilt_when_the_choice_changes(self):
-        session = session_manager.create_session()
-        brain = self.build(session)
-        chat_service._brains[session['id']] = brain
-        try:
-            self.assertEqual(bool(brain.reply_style), chat_service.wants_reply_style(session_manager.get_session(session['id'])))
-            settings_store.update_settings(chat_reply_style='detailed')
-            self.assertNotEqual(bool(brain.reply_style), chat_service.wants_reply_style(session_manager.get_session(session['id'])),
-                                'the staleness check in _get_brain sees the difference')
-        finally:
-            chat_service._brains.pop(session['id'], None)
+        sid = session_manager.create_session()['id']
+        endpoint = {'id': 'scripted', 'kind': 'local', 'model': 'scripted-local'}
+
+        async def check_cache():
+            previous = None
+            try:
+                for style in ('direct', 'detailed', 'direct'):
+                    settings_store.update_settings(chat_reply_style=style)
+                    brain, created = await chat_service._get_brain(sid, endpoint)
+                    self.assertTrue(created)
+                    self.assertIsNot(brain, previous)
+                    self.assertEqual(brain.reply_style, style == 'direct')
+                    self.assertEqual(MARK in brain._messages[0]['content'], brain.reply_style)
+                    again, created = await chat_service._get_brain(sid, endpoint)
+                    self.assertFalse(created)
+                    self.assertIs(again, brain)
+                    previous = brain
+            finally:
+                await chat_service.close_session_brain(sid)
+
+        with patch.object(chat_service.model_endpoints, 'resolve_runtime',
+                          return_value=('http://fixture/v1', 'scripted-local', None, 8192)), \
+                patch.object(ExternalBrain, 'connect'):
+            asyncio.run(check_cache())
 
     def test_settings_route_saves_only_the_two_choices(self):
-        import asyncio
         from fastapi import HTTPException
         from routes import settings_routes
         saved = asyncio.run(settings_routes.set_reply_style(settings_routes.SetReplyStyleRequest(style='detailed'), user='u'))

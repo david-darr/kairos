@@ -176,9 +176,11 @@ async def _get_brain(session_id: str, endpoint: dict, is_admin: bool = False) ->
     session = session_manager.get_session(session_id) or {}
     plan = (session.get('forge') or {}).get('mode') == 'plan'
     unattended = UNATTENDED_TURN.get()
+    # Only compare reply style when the connection records which prompt it uses.
+    cached_reply_style = getattr(brain, 'reply_style', None)
     if brain is not None and (principal_changed or brain.is_admin != is_admin or (getattr(brain, 'read_only', False) is True) != plan
                               or bool(getattr(brain, 'unattended_turn', False)) != unattended
-                              or bool(getattr(brain, 'reply_style', False)) != wants_reply_style(session)):
+                              or (cached_reply_style is not None and cached_reply_style != wants_reply_style(session))):
         await close_session_brain(session_id)
         brain = None
     # 2026-10-14: a profile save can change a bot's inherited model while
