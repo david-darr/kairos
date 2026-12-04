@@ -40,7 +40,10 @@ function backend({ state, liveRuns, liveBroadcast }) {
   };
   return {
     start() { state.chatWork = true; },
-    stop() { delete state.chatWork; delete liveRuns.w2; },
+    stop() {
+      delete state.chatWork;
+      if (liveRuns.w2) { delete liveRuns.w2; liveBroadcast({ type: 'snapshot', runs: structuredClone(liveRuns) }); }   // the window forgets the finished turn
+    },
     begin() {
       liveRuns.w2 = { turnId: 'turn-w2', sessionTitle: 'Live work', prompt: 'Add an Enroll button.', text: '', startedAt: Date.now() / 1000 - 14, status: 'processing', stopping: false,
         permission: null, toolEvents: [], toolSteps: [], handoffs: null, runId: null, error: null, revision: 1 };

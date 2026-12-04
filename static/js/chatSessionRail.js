@@ -122,8 +122,11 @@ export function mountSessionRail({ header, host, main, getSessionId, open, tasks
   // pane's edge instead (is-over) rather than squeezing the pane.
   const tight = () => !phone() && window.innerWidth < ROOM_FROM && host.classList.contains('has-pane');
   const crowded = () => tight() && !forced;
+  // A chat with no session yet (Home, a new chat before its first message) has nothing to show: no button, no rail.
+  const here = () => !!getSessionId();
   function apply({ focus = false } = {}) {
-    const next = isOpen && !crowded();
+    toggle.hidden = !here();
+    const next = isOpen && !crowded() && here();
     const was = shown;
     shown = next;
     if (shown || was) place();
@@ -171,12 +174,13 @@ export function mountSessionRail({ header, host, main, getSessionId, open, tasks
     }
   };
 
+  toggle.hidden = true;
   toggle.addEventListener('click', () => (shown ? hide(true) : show()));
   close.addEventListener('click', () => hide(true));
   backdrop.addEventListener('click', () => hide(true));
   document.addEventListener('keydown', onKey, true);
   // Another chat opened: read its rail (it stays open and follows the chat).
-  const onSession = () => soon(0);
+  const onSession = () => { apply(); soon(0); };
   document.addEventListener('kairos:chat-session', onSession);
   // Window width and side panes decide whether there is room; background tasks and the clock redraw their section.
   const layout = () => { if (!host.classList.contains('has-pane')) forced = false; apply(); };
