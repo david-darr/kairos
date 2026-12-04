@@ -646,6 +646,10 @@ async def _supervise(info: dict, seat: str, text: str, attended: bool, bot_id: s
                                                                   "revision": shown["revision"], "chunk": _redact(visible)}, owner)
                     elif isinstance(item, dict):
                         info["last_activity"] = time.monotonic()
+                        if item.get("type") == "interim":
+                            parts.clear()
+                            if flt:
+                                flt.reset()
                         if item.get("run_id"):
                             info["run_id"] = item["run_id"]
                         if "permission" in item:

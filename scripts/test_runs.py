@@ -3,7 +3,7 @@ Phase 1 (Build Spec)"). What these prove, on the same fakes the chat suite
 uses (Claude SDK messages, a Codex process's JSON lines, a scripted
 OpenAI-compatible endpoint) and real processes where stopping is the point:
 
-- each brain's old text stream is exactly the text of its events, and its
+- each brain's text stream keeps the final segment of its events, and its
   events are well formed: tool calls started then finished, usage, RESULT last;
 - usage reads the same from every provider shape as before, and a turn's
   calls are summed: a local tool turn and a task's run both reach Home;
@@ -26,7 +26,7 @@ environment = TestDataDirectory("jarvis-runs-")
 os.environ["JARVIS_DATA_DIR"] = environment.name
 
 from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock  # noqa: E402
-from claude_agent_sdk.types import StreamEvent, ToolResultBlock, ToolUseBlock, UserMessage  # noqa: E402
+from claude_agent_sdk.types import ServerToolResultBlock, ServerToolUseBlock, StreamEvent, ToolResultBlock, ToolUseBlock, UserMessage  # noqa: E402
 
 from core import runs, task_scheduler, token_usage  # noqa: E402
 from core.brain import Brain  # noqa: E402
@@ -50,7 +50,10 @@ def kinds(items):
 
 
 def joined(items):
-    return "".join(item.data["text"] for item in items if item.kind is K.TEXT)
+    tally = runs.Tally()
+    for item in items:
+        tally.add(item)
+    return "".join(tally.parts)
 
 
 def assert_well_formed(test, items):
@@ -176,9 +179,13 @@ class ClaudeTests(unittest.IsolatedAsyncioTestCase):
         return brain
 
     async def test_text_is_the_text_of_the_events(self):
-        items = await collect(self.brain().events("x"))
+        async with contextlib.aclosing(self.brain().events("x")) as stream:
+            first = await anext(stream)
+            self.assertEqual(first, runs.text("Looking "))
+            items = [first, *await collect(stream)]
+        self.assertEqual(kinds(items)[:4], [K.TEXT, K.TEXT, K.INTERIM, K.TOOL_STARTED])
         text = await collect(self.brain().run_turn_stream("x"))
-        self.assertEqual(text, ["Looking ", "now.", "\n\n", "One file."])
+        self.assertEqual(text, ["One file."], "text from a tool round is not part of the answer")
         self.assertEqual("".join(text), joined(items))
         assert_well_formed(self, items)
         tools = [i for i in items if i.kind in (K.TOOL_STARTED, K.TOOL_FINISHED)]
@@ -193,6 +200,30 @@ class ClaudeTests(unittest.IsolatedAsyncioTestCase):
     async def test_its_stop_is_never_called_confirmed(self):
         stop = await self.brain().cancel()
         self.assertFalse(stop.confirmed)
+
+    async def test_server_tool_blocks_keep_answer_deltas_in_the_same_message(self):
+        def block_start(block):
+            return stream_event({"type": "content_block_start", "content_block": block})
+
+        def text_delta(index, text):
+            return stream_event({"type": "content_block_delta", "index": index,
+                                 "delta": {"type": "text_delta", "text": text}})
+
+        brain = self.brain()
+        brain._client = FakeSDK([
+            stream_event({"type": "message_start"}),
+            text_delta(0, "Checking."),
+            block_start({"type": "server_tool_use", "id": "server1"}),
+            block_start({"type": "web_search_tool_result", "tool_use_id": "server1"}),
+            text_delta(3, "Ready."),
+            AssistantMessage([TextBlock("Checking."), ServerToolUseBlock("server1", "web_search", {}),
+                              ServerToolResultBlock("server1", {}), TextBlock("Ready.")], "fixture"),
+            CLAUDE_TURN[-1],
+        ])
+        items = await collect(brain.events("x"))
+        self.assertEqual(items[:3], [runs.text("Checking."), runs.interim(), runs.text("Ready.")])
+        self.assertEqual(joined(items), "Ready.")
+        assert_well_formed(self, items)
 
 
 class FakeProc:
@@ -239,6 +270,19 @@ class CodexTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_failed_turn_still_raises(self):
         with self.assertRaises(RuntimeError):
             await self.turn([{"type": "turn.failed", "error": {"message": "bad model"}}])
+
+    async def test_reply_excludes_progress_with_or_without_a_phase(self):
+        def message(text, **fields):
+            return {"type": "item.completed", "item": {"type": "agent_message", "text": text, **fields}}
+
+        _, items = await self.turn([
+            CODEX_TURN[0], message("Checking the files."),
+            *CODEX_TURN[1:3], message("I found the file.", phase="final_answer"),
+            message("Closing the tool view.", phase="commentary"), CODEX_TURN[-1],
+        ])
+        self.assertEqual(items[0], runs.text("Checking the files."))
+        self.assertEqual(kinds(items)[1:3], [K.INTERIM, K.TOOL_STARTED])
+        self.assertEqual(joined(items), "I found the file.")
 
     async def test_a_stop_is_confirmed_only_when_the_tree_is_killed(self):
         sleeper = await asyncio.create_subprocess_exec(sys.executable, "-c", "import time; time.sleep(30)")
@@ -303,11 +347,15 @@ class ExternalTests(unittest.IsolatedAsyncioTestCase):
         self.brain_ = self.brain()
 
     async def test_every_call_is_counted_and_the_text_is_the_events(self):
-        endpoint = Scripted(reply(tool_call(), CALL_1), reply({"role": "assistant", "content": "Found it."}, CALL_2))
+        endpoint = Scripted(reply({**tool_call(), "content": "Checking the vault."}, CALL_1),
+                            reply({"role": "assistant", "content": "Found it."}, CALL_2))
         with patch.object(openai_compatible, "_post_chat", new=endpoint):
             items = await collect(self.brain_.events("find falcons"))
         assert_well_formed(self, items)
         self.assertEqual(joined(items), "Found it.")
+        boundary = kinds(items).index(K.INTERIM)
+        self.assertEqual(items[boundary - 1], runs.text("Checking the vault."))
+        self.assertIs(items[boundary + 1].kind, K.TOOL_STARTED)
         self.assertEqual(self.ran, ["search_vault"])
         self.assertEqual([i.data["usage"].total_tokens for i in items if i.kind is K.USAGE], [420, 510])
         self.assertTrue(items[-1].data["usage_complete"])
@@ -403,6 +451,8 @@ class FakeAdapter:
         self.text = text
 
     async def events(self, prompt, stream=True):
+        yield runs.text("Preparing the brief.")
+        yield runs.interim()
         yield runs.text(self.text)
         for usage in self.usages:
             yield runs.usage_event(usage)

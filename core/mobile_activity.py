@@ -117,6 +117,8 @@ def publish(run_id, payload, state=None):
     with database() as db:
         row = db.execute("SELECT * FROM activity WHERE id=?", (run_id,)).fetchone()
         snap = json.loads(row["snapshot"])
+        if payload.get("type") == "interim":
+            snap["text"] = ""
         if "chunk" in payload:
             snap["text"] += payload["chunk"]
         if "permission" in payload:
@@ -160,6 +162,8 @@ def project_live(packet):
         return
     if packet["type"] == "chunk":
         publish(run_id, {"chunk": packet["chunk"]})
+    elif packet["type"] == "interim":
+        publish(run_id, {"type": "interim"})
     elif packet["type"] in ("tool_event", "tool_step"):
         publish(run_id, {packet["type"]: packet["value"]})
     elif packet["type"] == "update":

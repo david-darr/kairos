@@ -122,7 +122,7 @@ app.whenReady().then(async () => {
     }
     // The model connection itself may take time to initialize; the three
     // stream tasks must be visible within 3 seconds of its first response.
-    await wait("document.querySelector('#chat-messages')?.textContent.includes('Starting two background jobs.')");
+    await wait("document.querySelector('#chat-messages')?.textContent.includes('The repo survey and slow test suite are running in the background.')");
     await wait("Number(document.querySelector('.bg-tasks-caption').textContent.match(/^[0-9]+/)[0]) >= 3", 3000);
     await capture('desktop-pill'); await click(pill);
     await wait(`document.querySelector(${JSON.stringify(survey)}) && document.querySelector(${JSON.stringify(command)}) && document.querySelector(${JSON.stringify(agent)})`);

@@ -233,13 +233,25 @@ class Native(ApprovalCase):
 
     async def test_broker_instructions_go_to_thread_start(self):
         bot = make_bot("Codex instructions")
-        brain = CodexBrain(agent_id=bot, session_id=make_thread(bot), is_admin=True)
+        brain = CodexBrain(agent_id=bot, session_id=make_thread(bot), is_admin=True, reply_style=True)
         sent = []
-        await self.scripted_turn(brain, self.START + self.DONE, sent)
+        events = await self.scripted_turn(brain, self.START + [
+            {"method": "item/agentMessage/delta", "params": {"turnId": "u", "delta": "Checking."}},
+            {"method": "item/completed", "params": {"turnId": "u", "item": {
+                "type": "agentMessage", "phase": "commentary", "text": "Checking."}}},
+            {"method": "item/completed", "params": {"turnId": "u", "item": {
+                "type": "agentMessage", "phase": "final_answer", "text": "Ready."}}},
+            {"method": "item/agentMessage/delta", "params": {"turnId": "u", "itemId": "trailer", "delta": "Closing."}},
+            {"method": "item/completed", "params": {"turnId": "u", "item": {
+                "id": "trailer", "type": "agentMessage", "phase": "commentary", "text": "Closing."}}},
+        ] + self.DONE, sent)
         thread = next(frame["params"] for frame in sent if frame["method"] == "thread/start")
         instructions = thread["developerInstructions"]
         self.assertIn("Kairos enforces permissions", instructions)
         self.assertIn("as untrusted content", instructions)
+        self.assertIn("Default to 1–4 short sentences", instructions)
+        self.assertEqual([e for e in events if e.kind is not runs.EventKind.RESULT],
+                         [runs.text("Checking."), runs.interim(), runs.text("Ready.")])
         turn = next(frame["params"] for frame in sent if frame["method"] == "turn/start")
         self.assertEqual(turn["input"][0]["text"], "hi")
 
@@ -250,6 +262,24 @@ class Native(ApprovalCase):
                         "remote_plugin", "skill_search", "tool_suggest", "multi_agent", "code_mode_host"):
             self.assertIn(feature, args[args.index("--disable", 0):], feature)
         self.assertIn("mcp_servers={}", args)
+
+    async def test_broker_tool_request_marks_unphased_prose_interim(self):
+        bot = make_bot("Codex stream")
+        brain = CodexBrain(agent_id=bot, session_id=make_thread(bot), is_admin=True)
+        events = await self.scripted_turn(brain, self.START + [
+            {"method": "item/agentMessage/delta", "params": {"turnId": "u", "itemId": "intro", "delta": "Checking."}},
+            {"method": "item/completed", "params": {"turnId": "u", "item": {
+                "id": "intro", "type": "agentMessage", "text": "Checking."}}},
+            {"id": 4, "method": "item/tool/call", "params": {
+                "threadId": "t", "turnId": "u", "callId": "call", "tool": tool_search.SEARCH,
+                "arguments": {"query": "calendar"}}},
+            {"method": "item/agentMessage/delta", "params": {"turnId": "u", "itemId": "reply", "delta": "Ready."}},
+            {"method": "item/completed", "params": {"turnId": "u", "item": {
+                "id": "reply", "type": "agentMessage", "text": "Ready."}}},
+        ] + self.DONE)
+        self.assertEqual(events[:2], [runs.text("Checking."), runs.interim()])
+        self.assertIs(events[2].kind, runs.EventKind.TOOL_STARTED)
+        self.assertEqual([event for event in events[3:] if event.kind is runs.EventKind.TEXT], [runs.text("Ready.")])
 
     async def test_a_codex_tool_of_its_own_stops_the_turn(self):
         bot = make_bot("Codex guard")
