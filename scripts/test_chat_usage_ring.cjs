@@ -1,0 +1,69 @@
+// The usage ring under the prompt, without Electron: node scripts/test_chat_usage_ring.cjs
+//   - which model group a chat's endpoint belongs to (a subscription's endpoints share one group; any other model is its own)
+//   - the label beside the ring: "5h 34% · Week 61%", one window alone, the recorded-tokens line for a model with no quota,
+//     the sign-in note, and never a percent that was not measured
+//   - the popover lists every group (Home's card stops at five), the chat's own flagged
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+const passed = [];
+const check = (name, fn) => { fn(); passed.push(name); };
+
+(async () => {
+  global.localStorage = { getItem: () => null, setItem() {} };
+  global.document = new EventTarget();
+  global.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  const R = await import(pathToFileURL(path.join(__dirname, '..', 'static', 'js', 'chatUsageRing.js')).href);
+
+  const NOW = Date.UTC(2026, 11, 3, 12, 0, 0);
+  const quota = (hour, week) => ({ status: 'ok', windows: [
+    ...(hour === null ? [] : [{ name: '5-hour', used_percent: hour, resets_at: NOW / 1000 + 3600 }]),
+    ...(week === null ? [] : [{ name: 'Weekly', used_percent: week, resets_at: NOW / 1000 + 86400 * 3 }])], updated_at: NOW / 1000 });
+  const models = [
+    { id: 'c1', name: 'Claude Code', provider: 'claude', kind: 'claude_cli', status: 'ok', quota: quota(34, 61), recorded: { today_tokens: 10, week_tokens: 20, total_tokens: 30 } },
+    { id: 'c2', name: 'Claude Code (second)', provider: 'claude', kind: 'claude_cli', status: 'ok', quota: quota(34, 61), recorded: { today_tokens: 1, week_tokens: 2, total_tokens: 3 } },
+    { id: 'x1', name: 'Codex', provider: 'codex', kind: 'codex_cli', status: 'ok', quota: quota(8, null), recorded: {} },
+    { id: 'l1', name: 'Local Llama', kind: 'local', model: 'llama3', status: 'ok', quota: null, recorded: { today_tokens: 4000, week_tokens: 12000, total_tokens: 90000 } },
+    { id: 'a1', name: 'Some API', kind: 'api', model: 'gpt', status: 'ok', quota: null, recorded: { today_tokens: 0, week_tokens: 0, total_tokens: 0 } },
+    { id: 'g1', name: 'Antigravity', provider: 'antigravity', status: 'needs_sign_in', quota: null, recorded: {} },
+    { id: 'a2', name: 'Another API', kind: 'api', model: 'x', status: 'ok', quota: null, recorded: {} },
+  ];
+
+  check('endpoints on one subscription share its group; other models are their own', () => {
+    assert.equal(R.groupIdFor(models, 'c1'), 'claude');
+    assert.equal(R.groupIdFor(models, 'c2'), 'claude');
+    assert.equal(R.groupIdFor(models, 'l1'), 'model:l1');
+    assert.equal(R.groupIdFor(models, 'nope'), null);
+    assert.equal(R.groupIdFor(models, null), null);
+  });
+  check('the label gives both windows, or the one it has', () => {
+    assert.equal(R.ringLabel(R.rowsFor(models, 'c1', NOW).here), '5h 34% \u00b7 Week 61%');
+    assert.equal(R.ringLabel(R.rowsFor(models, 'x1', NOW).here), '5h 8%');
+    assert.equal(R.ringLabel(null), '');
+  });
+  check('a model with no quota shows its recorded tokens, never a percent', () => {
+    const local = R.rowsFor(models, 'l1', NOW).here;
+    assert.equal(R.hasQuota(local), false);
+    assert.match(R.ringLabel(local), /12K tokens this week/);
+    assert.ok(!/%/.test(R.ringLabel(local)));
+    const empty = R.rowsFor(models, 'a1', NOW).here;
+    assert.equal(R.ringLabel(empty), 'No usage yet');
+    assert.equal(R.hasQuota(empty), false);
+  });
+  check('a model that needs sign-in says so', () => {
+    assert.match(R.ringLabel(R.rowsFor(models, 'g1', NOW).here), /Sign in to Antigravity/);
+  });
+  check('the popover lists every group, past Home\'s five, and flags the chat\'s own', () => {
+    const { rows, here } = R.rowsFor(models, 'a2', NOW);
+    assert.equal(rows.length, 6);
+    assert.deepEqual(rows.map(r => r.id), ['claude', 'codex', 'model:l1', 'model:a1', 'antigravity', 'model:a2']);
+    assert.equal(here.id, 'model:a2');
+    assert.equal(rows.filter(r => r === here).length, 1);
+  });
+  check('a chat whose model is not listed has no row', () => {
+    assert.equal(R.rowsFor(models, 'ghost', NOW).here, null);
+    assert.equal(R.rowsFor([], 'c1', NOW).rows.length, 0);
+  });
+  console.log(`PASS: ${passed.length} checks\n - ${passed.join('\n - ')}`);
+})().catch(error => { console.error(error); process.exit(1); });
