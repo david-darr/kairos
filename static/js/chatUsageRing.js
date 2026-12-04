@@ -5,18 +5,18 @@
 // Pure helpers first (tested by scripts/test_chat_usage_ring.cjs), then the control. It reads /api/models/quotas once
 // when it mounts, when the chat's model changes and when a reply ends; it never polls.
 import { el, api } from './api.js';
-import { modelGroups, PROVIDERS, pctText } from './quotaReadings.js';
+import { groupKey, pctText } from './quotaReadings.js';
 import { usageRows, ringDash } from './homeCardsModel.js';
 
 export const MODEL_EVENT = 'kairos:chat-model';        // detail: { endpointId } (the chat's model, or null)
 export const REPLY_EVENT = 'kairos:chat-reply-ended';  // a reply finished: the readings moved
 
-// The model group a chat's endpoint belongs to: Claude, Codex and Antigravity endpoints share their provider's quota,
-// every other model is its own group (quotaReadings.modelGroups).
+// The model group a chat's endpoint belongs to: Claude, Codex and Antigravity endpoints on one account share its quota
+// (a second sign-in is its own group, 'claude:<sign_in>'), every other model is its own group (quotaReadings.groupKey).
 export function groupIdFor(models = [], endpointId) {
   const endpoint = models.find(model => model.id === endpointId);
   if (!endpoint) return null;
-  return PROVIDERS.some(provider => provider.id === endpoint.provider) ? endpoint.provider : 'model:' + endpoint.id;
+  return groupKey(endpoint);
 }
 
 // Every group's row (Home's card caps its list at five; the popover lists them all) and the chat's own row, or null.

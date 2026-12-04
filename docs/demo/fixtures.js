@@ -362,7 +362,7 @@
         { id: "first", kind: "codex", name: "First sign-in", first: true, endpoint_ids: ["m2"], signed_in: true, email: "alex@example.com", plan: "Plus", organization: null },
       ];
       state.signInDefaults = { claude: "first", codex: "first" };
-      if (state.modelAccounts) addSignIn("claude", "Work", { signed_in: true, email: "alex@work.example", plan: "Team", organization: "Example Co" });
+      if (state.modelAccounts) addSignIn("claude", state.modelAccountName || "Work", { signed_in: true, email: "alex@work.example", plan: "Team", organization: "Example Co" });
     }
     const rows = state.signIns.map((row) => ({ ...row, default: state.signInDefaults[row.kind] === row.id }));
     return ["claude", "codex"].flatMap((kind) => rows.filter((r) => r.kind === kind).sort((a, b) => b.default - a.default));
@@ -1806,18 +1806,22 @@
       m3: { endpoint_id: "m3", kind: "local", runs: 3, enough_data: false, finished: 3, failed: 0, stopped: 0, failures_by_class: {},
         ttft_median_s: null, ttft_p90_s: null, tokens_per_second_median: null, recent_outcomes: ["finished", "finished", "finished"],
         cost: { total_usd: null, statuses: { included: 3 }, sources: [] }, not_reported: [] } } };
-    // state.quotas lets ui-smoke try a signed-out or stale reading.
+    // state.quotas lets ui-smoke try a signed-out or stale reading. By default every signed-in sign-in has its own
+    // reading, labelled with its account (core/quota_usage.py): the demo has two Claude accounts, Personal and FedStack.
     if (route === "/api/models/quotas") {
-      const reading = state.quotas || { providers: [
-      { provider: "claude", status: "ok", updated_at: now - 120, note: "", windows: [
-        { name: "5-hour", used_percent: 34, resets_at: now + 2 * 3600 + 600 }, { name: "Weekly", used_percent: 61, resets_at: now + 4 * 86400 }] },
-      { provider: "codex", status: "ok", updated_at: now - 300, note: "", windows: [
-        { name: "5-hour", used_percent: 12, resets_at: now + 3 * 3600 }, { name: "Weekly", used_percent: 83, resets_at: now + 2 * 86400 }] },
-      ] };
+      const shown = { claude: [[34, 61], [72, 90]], codex: [[12, 83]] };
+      const defaults = () => signIns().filter((row) => row.signed_in && shown[row.kind]).map((row, i, all) => {
+        const rank = all.filter((r) => r.kind === row.kind).indexOf(row), [hour, week] = shown[row.kind][rank] || shown[row.kind][0];
+        return { provider: row.kind, status: "ok", updated_at: now - 120 - rank * 60, note: "", windows: [
+          { name: "5-hour", used_percent: hour, resets_at: now + 2 * 3600 + 600 }, { name: "Weekly", used_percent: week, resets_at: now + (row.kind === "claude" ? 4 : 2) * 86400 }],
+          account: { sign_in: row.id, name: row.name, email: row.email, default: row.default } };
+      });
+      const reading = state.quotas || { providers: defaults() };
       return { ...reading, models: reading.models || allModels().map(endpoint => {
         const provider = { claude_cli: 'claude', codex_cli: 'codex' }[endpoint.kind];
-        const quota = reading.providers?.find(item => item.provider === provider) || null;
-        return { ...endpoint, provider: quota?.provider || null,
+        const row = signIns().find((r) => r.endpoint_ids.includes(endpoint.id));
+        const quota = reading.providers?.find(item => item.provider === provider && (!item.account || !row || item.account.sign_in === row.id)) || null;
+        return { ...endpoint, provider: quota?.provider || null, account: quota?.account || null,
           status: quota && !['ok', 'stale', 'rate_limited', 'no_quota'].includes(quota.status) ? quota.status : 'connected', quota,
           recorded: { today_tokens: 0, week_tokens: 0, total_tokens: endpoint.id === 'm1' ? 1200000 : endpoint.id === 'm3' ? 842000 : 0 } };
       }) };

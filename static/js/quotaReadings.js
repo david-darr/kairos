@@ -40,14 +40,26 @@ export function toSnap(p) {
 // `snap` is the provider's reading (null for local/API), and `recorded` the
 // fresh tokens Kairos itself counted: today, this week (from Monday), all time.
 const KIND_WORD = { local: 'Local', api: 'API' };
+// Two sign-ins of one provider (David's Personal and FedStack Claude) are two groups. The default account keeps the
+// provider's own id ('claude'); another account is 'claude:<sign_in>'. A model with no `account` (old backends, local
+// and API models) behaves as before.
+export function groupKey(m) {
+  const provider = PROVIDERS.find(p => p.id === m.provider);
+  if (!provider) return 'model:' + m.id;
+  return m.account && m.account.default === false && m.account.sign_in ? `${provider.id}:${m.account.sign_in}` : provider.id;
+}
+// "Claude · Personal" when the provider has several accounts, just "Claude" when it has one.
+export const accountLabel = (providerName, account, several) => several && account?.name ? `${providerName} · ${account.name}` : providerName;
 export function modelGroups(models = []) {
-  const groups = [];
+  const groups = [], signIns = {};
+  for (const m of models) if (m.account?.sign_in) (signIns[m.provider] ||= new Set()).add(m.account.sign_in);
   for (const m of models) {
     const provider = PROVIDERS.find(p => p.id === m.provider);
-    const id = provider ? provider.id : 'model:' + m.id;
+    const id = groupKey(m);
     let group = groups.find(g => g.id === id);
     if (!group) {
-      group = { id, provider: provider?.id || null, name: provider?.name || m.name, mark: provider?.mark || m.mark,
+      group = { id, provider: provider?.id || null, name: provider ? accountLabel(provider.name, m.account, signIns[m.provider]?.size > 1) : m.name,
+        account: provider ? m.account || null : null, mark: provider?.mark || m.mark,
         kind: m.kind, detail: KIND_WORD[m.kind] ? [KIND_WORD[m.kind], m.model].filter(Boolean).join(' · ') : '',
         status: m.status, snap: m.quota ? toSnap(m.quota) : null, recorded: { today: 0, week: 0, total: 0 }, stats: null };
       groups.push(group);
@@ -59,7 +71,11 @@ export function modelGroups(models = []) {
     group.recorded.week += m.recorded?.week_tokens || 0;
     group.recorded.total += m.recorded?.total_tokens || 0;
   }
-  return groups;
+  // The default account leads its provider's accounts.
+  const first = {};
+  groups.forEach((g, i) => { if (g.provider && first[g.provider] === undefined) first[g.provider] = i; });
+  const at = (g, i) => (g.provider ? first[g.provider] : i) + (g.account && g.account.default === false ? 0.5 : 0) + i / 1e6;
+  return groups.map((g, i) => ({ g, k: at(g, i) })).sort((a, b) => a.k - b.k).map(x => x.g);
 }
 export function compactTokens(n) {
   for (const [size, unit] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']]) if (n >= size) return (n / size).toFixed(1).replace(/\.0$/, '') + unit;
