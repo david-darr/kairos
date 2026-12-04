@@ -22,7 +22,7 @@ export function disposeChatPanes(host) { for (const e of [...(stacks.get(host)?.
 const move = (parent, node) => parent.moveBefore && node.isConnected ? parent.moveBefore(node, null) : parent.append(node);
 
 // Panes of the popup family (.rd-panel, redesign-parts.css) and the width each one asks for in an overlay: sm 360, md 440, lg 560.
-const PANE_SIZE = { documents: 'lg', design: 'lg', browser: 'lg', computer: 'md', files: 'md', background: 'md' };
+const PANE_SIZE = { documents: 'lg', design: 'lg', browser: 'lg', computer: 'md', files: 'md', background: 'md', workspace: 'lg' };
 
 export function mountStackedPane(host, panel, close, options, mount) {
   // What had focus when this pane opened: closing the pane gives focus back to it (a header button, the + menu's row, a document card).

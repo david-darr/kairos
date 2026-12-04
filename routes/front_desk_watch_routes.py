@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.middleware import require_user
-from services import front_desk_watch as watch, front_desk_brief as brief, front_desk_drafts as drafts
+from services import front_desk_watch as watch, front_desk_brief as brief, front_desk_drafts as drafts, front_desk_panel as panel
 
 router = APIRouter(prefix="/api/front-desk", tags=["front-desk-watch"])
 
@@ -51,6 +51,12 @@ async def run_now(user: str = Depends(owner)):
 @router.patch("/watch/settings")
 def settings(body: Settings, user: str = Depends(owner)):
     return watch.settings(**body.model_dump(exclude_none=True))
+
+
+@router.get("/panel")
+async def get_panel(user: str = Depends(owner)):
+    """What Kip's Details panel shows: its accounts, quiet hours, devices and recent activity. This person's own, read only."""
+    return await asyncio.to_thread(panel.view, user)
 
 
 @router.get("/brief")

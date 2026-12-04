@@ -614,7 +614,7 @@ app.whenReady().then(async () => {
     // The Bots redesign (2026-10-28): --bots-<name>-only runs scripts/bots-<name>-checks.cjs; the full run does them all.
     const runBotsCheck = (file) => require('./' + file)({ js, waitFor, delay, navigate, win, capture, writes, reads, demoState, base, overflow,
       agents: calendarFixtures.agentsFixture, fixtures: calendarFixtures, liveChunk, liveEvent, liveFinish, liveChange, liveBroadcast, liveRuns, openPopup, closePopup });
-    const botsFlag = process.argv.map(arg => arg.match(/^--bots-([a-z0-9-]+)-only$/)?.[1]).find(Boolean);
+    const botsFlag = process.argv.map(arg => arg.match(/^--bots-([a-z0-9-]+)-only$/)?.[1]).find(Boolean) || (process.argv.includes('--kip-only') ? 'kip' : undefined);  // --kip-only: Kip's row, page and panel
     if (botsFlag) {
       const file = `bots-${botsFlag}-checks.cjs`;
       assert.ok(botsChecks.includes(file), 'No such Bots check: scripts/' + file);
@@ -861,6 +861,14 @@ app.whenReady().then(async () => {
       console.log('Screenshots: ' + output);
       return;
     }
+    if (process.argv.includes('--chat-workspace-only')) {  // The chat workspace pane: tree, tabs, read-only code viewer (chat-workspace-checks.cjs).
+      await require('./chat-workspace-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
+      assert.deepEqual(errors, [], 'No chat workspace renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['chat workspace'], errors }, null, 2));
+      console.log('PASS: chat workspace pane (tree, tabs, read-only viewer with green and red lines, keyboard, Escape; Night and Parchment, 1440 and 1100 px).');
+      console.log('Screenshots: ' + output);
+      return;
+    }
     if (process.argv.includes('--chat-popups-only')) {  // Every popup, menu and side panel in a chat (chat-popups-checks.cjs).
       const problems = await require('./chat-popups-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
       if (process.env.POPUPS_SOFT === '1') console.log('Renderer errors: ' + JSON.stringify(errors));
@@ -922,6 +930,7 @@ app.whenReady().then(async () => {
       await chatFamily({ js, win, waitFor, delay, navigate, writes, family: chatFamilyBackend, root });
       await chatRail({ js, win, waitFor, delay, navigate, reads, rail: chatRailBackend, root });   // the same run as --chat-rail-only
       await chatWork({ js, win, waitFor, delay, navigate, work: chatWorkBackend, root });   // and --chat-work-only
+      await require('./chat-workspace-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });  // the chat workspace pane
     }
     if (process.argv.includes('--desktop-layout-only')) {  // Desktop Notes, Vault home and Tasks layouts alone.
       await require('./desktop-layout-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState });

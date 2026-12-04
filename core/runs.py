@@ -112,6 +112,16 @@ def tool_started(call_id: str, name: str, arguments, quality: Optional[str] = No
     """quality (unit 3): how well-formed the model's call was, for local and API models whose calls Kairos
     parses itself: clean, repaired, invalid_json, unknown_tool or missing_arguments. None when not judged."""
     data = {"id": call_id, "name": name, "input": clip(arguments)}
+    tool = name.casefold().removeprefix("mcp__hive_mind__")
+    if isinstance(arguments, dict) and tool in {
+        "write", "edit", "multiedit", "notebookedit", "apply_patch", "str_replace_editor",
+        "create_file", "write_file", "edit_file", "replace_in_file",
+    }:
+        changes = arguments.get("changes")
+        targets = ([change.get("path") for change in changes[:200] if isinstance(change, dict)]
+                   if tool == "apply_patch" and isinstance(changes, list) else
+                   [arguments.get("file_path") or arguments.get("notebook_path") or arguments.get("path")])
+        data["write_paths"] = [path for path in targets if isinstance(path, str) and 0 < len(path) <= 1024]
     if quality:
         data["quality"] = quality
     return RunEvent(EventKind.TOOL_STARTED, data)
@@ -137,6 +147,22 @@ DRAFTS_WATCHED: contextvars.ContextVar[bool] = contextvars.ContextVar("drafts_wa
 
 def tool_finished(call_id: str, ok: bool, output) -> RunEvent:
     return RunEvent(EventKind.TOOL_FINISHED, {"id": call_id, "ok": bool(ok), "output": clip(output or "")})
+
+
+class SuccessfulWrites:
+    """Match structured file targets with the provider's successful completion event."""
+    def __init__(self):
+        self.pending = {}
+
+    def targets(self, item: RunEvent):
+        if item.kind is EventKind.TOOL_STARTED and item.data.get("write_paths"):
+            if len(self.pending) < 200:
+                self.pending[item.data["id"]] = item.data["write_paths"]
+        elif item.kind is EventKind.TOOL_FINISHED:
+            targets = self.pending.pop(item.data["id"], None)
+            if item.data.get("ok"):
+                return targets
+        return None
 
 
 def result(usage_complete: bool, **provider_meta) -> RunEvent:
@@ -580,7 +606,8 @@ def _observe(context: RunContext, tally: Tally) -> None:
         logger.exception("could not observe run %s", context.run_id)
 
 
-async def complete(adapter: RunAdapter, prompt, context: RunContext, tally: Optional[Tally] = None) -> RunOutcome:
+async def complete(adapter: RunAdapter, prompt, context: RunContext, tally: Optional[Tally] = None,
+                   *, on_event=None) -> RunOutcome:
     """Run to the end: the reply as the old run_turn returned it (joined and
     stripped), its usage summed over every provider call, and how many tools
     it used; the run is recorded either way. Recording its usage on Home is
@@ -594,6 +621,8 @@ async def complete(adapter: RunAdapter, prompt, context: RunContext, tally: Opti
         async with contextlib.aclosing(adapter.events(prompt, stream=False)) as items:
             async for item in items:
                 tally.add(item)
+                if on_event:
+                    await on_event(item)
         if tally.finished is None:
             raise RuntimeError("the run ended without finishing")
     except (asyncio.CancelledError, GeneratorExit):

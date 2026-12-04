@@ -42,7 +42,10 @@ export function mountFrontDesk(host, options = {}) {
     onclick: () => import('./mobileSidebar.js').then(m => m.openDrawer(menu)) }, [glyph('menu')]);
   const account = h('button', { type: 'button', class: 'fd-float fd-account', 'aria-label': 'Account and settings', 'aria-haspopup': 'dialog',
     onclick: () => import('./mobileTabSheet.js').then(m => m.openMoreSheet(account)) }, [icon('user', { size: 20 })]);
-  const today = h('aside', { class: 'fd-today', 'aria-label': 'Today', hidden: true });
+  // Kip's companion page (2026-12-04) keeps Today behind its More menu: it hands over the node to draw into (options.todayHost) and asks for
+  // the read only while that node is on screen (handle.setTodayOpen). On the older page the aside shows itself beside the chat when it fits.
+  const today = options.todayHost || h('aside', { class: 'fd-today', 'aria-label': 'Today', hidden: true });
+  let todayOpen = !options.todayHost;
   const step = h('div', { class: 'fd-step', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
   const tabs = h('div', { class: 'fd-tabs', role: 'tablist', 'aria-label': 'Kip' });
   const panels = new Map(), buttons = new Map();
@@ -58,7 +61,7 @@ export function mountFrontDesk(host, options = {}) {
     h('button', { type: 'button', class: 'bots-btn fd-back', text: 'All bots', onclick: () => navigate({ tab: 'botsHome' }) }), menu,
     h('div', { class: 'fd-header-main' }, [settings, watchHead, step]), account]);
   const root = embedded
-    ? h('div', { class: 'bots-frontdesk fd-embedded', 'data-agent-id': agent.id, 'data-bot-name': agent.name }, [h('div', { class: 'fd-body' }, [pages, today])])
+    ? h('div', { class: 'bots-frontdesk fd-embedded', 'data-agent-id': agent.id, 'data-bot-name': agent.name }, [h('div', { class: 'fd-body' }, [pages, options.todayHost ? null : today])])
     : h('div', { class: 'bots-shell bots-frontdesk', 'data-agent-id': agent.id, 'data-bot-name': agent.name }, [header, tabs, h('div', { class: 'fd-body' }, [pages, today])]);
   if (embedded && options.slots?.status) options.slots.status.append(step, watchHead);
   withBotColor(root, agent.color); host.replaceChildren(root);
@@ -171,7 +174,7 @@ export function mountFrontDesk(host, options = {}) {
     }
   }
   async function loadToday() {
-    if (disposed || !wide.matches) { today.hidden = true; return; }
+    if (disposed || !todayOpen || (!options.todayHost && !wide.matches)) { if (!options.todayHost) today.hidden = true; return; }
     let brief;
     try { brief = await call('/api/front-desk/today'); } catch { return; }  // A failed read keeps what is drawn.
     if (disposed) return;
@@ -184,7 +187,7 @@ export function mountFrontDesk(host, options = {}) {
     today.replaceChildren(...[h('h2', { class: 'fd-today-title', text: 'Today' }), view.date ? h('p', { class: 'fd-caption', text: view.date }) : null,
       ...view.sections.map(block), ...view.tabs.map(block),
       h('button', { type: 'button', class: 'bots-btn fd-today-add', text: 'Add a tab for Kip to watch', onclick: () => navigate({ tab: 'tool-store' }) })].filter(Boolean));
-    today.hidden = false;
+    if (!options.todayHost) today.hidden = false;
   }
   const onWide = () => { loadToday(); };
   wide.addEventListener('change', onWide); offs.push(() => wide.removeEventListener('change', onWide));
@@ -204,6 +207,6 @@ export function mountFrontDesk(host, options = {}) {
     const current = stream.getInFlight(sessionId); if (current) setLive(current);
   }).catch(() => {});
   selectTab(selected);
-  return { selectTab, refresh, setLive, setBadge, finish, openCall: () => handles.get('chat')?.openCall?.(), canCall: () => typeof handles.get('chat')?.openCall === 'function' && !!handles.get('chat')?.canCall?.(), repaint() { kipPose = ''; paint(); }, returningToCall: () => !!handles.get('chat')?.returningToCall?.(),
+  return { selectTab, refresh, setLive, chat: () => handles.get('chat') || null, setTodayOpen(open) { todayOpen = !!open; if (todayOpen) loadToday(); }, setBadge, finish, openCall: () => handles.get('chat')?.openCall?.(), canCall: () => typeof handles.get('chat')?.openCall === 'function' && !!handles.get('chat')?.canCall?.(), repaint() { kipPose = ''; paint(); }, returningToCall: () => !!handles.get('chat')?.returningToCall?.(),
     dispose() { if (disposed) return; disposed = true; for (const off of offs) off(); for (const timer of timers) clearTimeout(timer); for (const handle of handles.values()) dispose(handle); clearTimeout(kip._beatTimer); if (embedded) { step.remove(); watchHead.remove(); } else closeBotSettings({ restoreFocus: false }); root.remove(); } };
 }

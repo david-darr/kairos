@@ -96,6 +96,10 @@ export async function mountBotsChat(host, options) {
   const pointChips = mountPointChips(pointHost);
   offs.push(() => pointChips.destroy());
   toolbar.prepend(limitHost);
+  // Kip's companion page (options.companion, 2026-12-04): no tool row over the conversation. The limit notice and the context pill are
+  // one quiet line just above the prompt bar; Find, Compact and Export are in the page's More menu (the handle below).
+  const notices = h('div', { class: 'bots-chat-notices' });
+  if (options.companion) { toolbar.hidden = true; notices.append(limitHost, contextPill); root.insertBefore(notices, composerHost); root.classList.add('is-companion-chat'); }
   const control = new AbortController();
   offs.push(() => control.abort());
   // Each piece is named by a literal import, so the website demo's bundle can include it (2026-11-25: a path held in a
@@ -146,8 +150,9 @@ export async function mountBotsChat(host, options) {
   const lastAssistantId = () => [...(transcript.loadedIds())].reverse().find(id => transcript.get(id)?.role === 'assistant' && !transcript.get(id)?.kind) || null;
   const isBusy = () => chatStream.getInFlight(sid)?.status === 'processing' || !!placeholderTurn;
   const transcript = mountTranscript(transcriptHost, {
-    rowRenderers: botRowRenderers({ agentId: agent.id, sessionId: sid, botName: agent.name, refresh: () => refreshLatest({ keepPosition: true }) }), openTarget: target => document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: target })),
-    agent, sessionId: sid, replyStyle, simple: () => !isAdvanced(),
+    rowRenderers: botRowRenderers({ agentId: agent.id, sessionId: sid, botName: agent.name, refresh: () => refreshLatest({ keepPosition: true }),
+      frontDesk: options.companion ? { companion: true, agent, openActivity: options.onOpenActivity } : undefined }), openTarget: target => document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: target })),
+    agent, sessionId: sid, replyStyle, simple: () => !isAdvanced(), topBlur: options.topBlur,
     renderBody: (node, text, live) => renderMessageBody(node, text, sid, true, { live }),
     kip: (bot, size, st) => botKip(bot, { size, state: st }),
     getContext: () => ({ busy: isBusy(), lastAssistantId: lastAssistantId(), pinnedId: state.pinnedId, canSpeak: state.caps.speech && isSpeechOutputSupported() }),
@@ -195,7 +200,7 @@ export async function mountBotsChat(host, options) {
   const dictation = { recorder: null, working: false };
   const call_ = { adapter: null };
   const composer = mountBotsComposer(composerHost, {
-    draft, name: agent.name, selfId: agent.id, uploader, sendPreference: sendKeyPreference(),
+    draft, name: agent.name, selfId: agent.id, uploader, sendPreference: sendKeyPreference(), bar: !!options.companion,
     form: () => (phone.matches ? 'phone' : isAdvanced() ? 'advanced' : 'simple'),
     submit: async () => {
       try { return await sendController.send(); }
@@ -465,7 +470,7 @@ export async function mountBotsChat(host, options) {
       dictation.recorder = recorder; setActive(true, false);
     } finally { dictation.working = false; }
   }
-  const mic = composerHost.querySelector('.bots-composer-mic'); if (mic && !isRecordingSupported()) mic.hidden = true;
+  if (composer.mic && !isRecordingSupported()) composer.mic.hidden = true;
 
   // The support shortcut: a redacted note the person reads and sends themselves. Nothing is sent from here.
   function openSupportDraft() {
@@ -498,7 +503,10 @@ export async function mountBotsChat(host, options) {
       const latest = transcript.loadedIds().at(-1);
       if (!latest || latest === lastRead || document.hidden || !document.hasFocus() || hasAfter) return;
       lastRead = latest;
-      try { await call(`/api/bot-chat/${enc(sid)}/read`, { method: 'POST', body: { message_id: latest } }); } catch { lastRead = null; }
+      try {
+        await call(`/api/bot-chat/${enc(sid)}/read`, { method: 'POST', body: { message_id: latest } });
+        document.dispatchEvent(new CustomEvent('kairos:bot-read', { detail: { sessionId: sid } }));  // Kip's sidebar dot clears at once (kipCompanion.js)
+      } catch { lastRead = null; }
     }, 300);
   }
   const presence = () => {

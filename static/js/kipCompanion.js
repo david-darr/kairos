@@ -1,0 +1,62 @@
+// Kip as the rest of the app sees it (Kip K2, 2026-12-04): one shared read of GET /api/front-desk/companion, so the
+// sidebar row, the phone drawer and the chat header agree and the server is asked once, not once per piece.
+// The read is repeated on a timer, when a bot changes (jarvis:agents-changed) and when someone says Kip changed
+// (kairos:kip-changed); every watcher is told only when the answer really differs.
+import { api } from './api.js';
+
+const POLL_MS = 30000;
+let value = null, loaded = false, timer = 0, inflight = null, started = false;
+const watchers = new Set();
+
+export const companion = () => value;
+export const kipBotId = () => value?.bot_id || '';
+export const kipLoaded = () => loaded;
+const kipRecordThread = () => value?.main_thread_id || '';
+
+function publish(next) {
+  const before = JSON.stringify(value), after = JSON.stringify(next);
+  loaded = true;
+  if (before === after) return;
+  value = next;
+  for (const fn of [...watchers]) { try { fn(value); } catch (error) { console.error('Kip watcher failed', error); } }
+  document.dispatchEvent(new CustomEvent('kairos:kip-updated', { detail: { companion: value } }));
+}
+
+// Ask the server now. A second ask while one is running shares it. No Kip (a 404, or not this account's) or a failed read gives
+// the last known answer (null the first time), never an error toast.
+export function refreshCompanion() {
+  if (inflight) return inflight;
+  inflight = api('/api/front-desk/companion', { toast: false, cache: 'no-store' })
+    .then(next => { publish(next && next.bot_id ? next : null); return value; })
+    .catch(error => { const none = /^(403|404|503)/.test(String(error?.message || '')); if (none || !loaded) publish(none ? null : value); return value; })
+    .finally(() => { inflight = null; });
+  return inflight;
+}
+
+// Call `fn` with the companion now (if known) and after every change; returns the stop function.
+export function onCompanion(fn) {
+  watchers.add(fn);
+  start();
+  if (loaded) fn(value);
+  return () => watchers.delete(fn);
+}
+
+function start() {
+  if (started) return;
+  started = true;
+  const again = () => { clearTimeout(timer); timer = setTimeout(again, POLL_MS); if (!document.hidden) refreshCompanion(); };
+  const soon = () => { refreshCompanion(); };
+  document.addEventListener('jarvis:agents-changed', soon);
+  document.addEventListener('kairos:kip-changed', soon);
+  document.addEventListener('kairos:frontdesk-finished', soon);
+  document.addEventListener('kairos:bot-read', event => { if (!kipRecordThread() || event.detail?.sessionId === kipRecordThread()) soon(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) soon(); });
+  refreshCompanion();
+  timer = setTimeout(again, POLL_MS);
+}
+
+// Tests only: forget everything.
+export function resetCompanionForTest() { value = null; loaded = false; inflight = null; watchers.clear(); }
+
+// A save from the picker or the panel hands over the new record at once, so no one waits for the next read.
+export function setCompanion(next) { if (next && next.bot_id) publish(next); }

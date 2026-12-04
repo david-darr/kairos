@@ -9,6 +9,7 @@ import { icon } from './botsIcons.js';
 import { openMenu } from './botsUi.js';
 import { isComposingKey } from './composerKeyboard.js';
 import { stagedStrip } from './botsChatAttachments.js';
+import { createComposerBar, paintSend } from './chatComposerBar.js';
 
 export const STEER_WINDOW_MS = 1500;
 export const SEND_KEYS = ['enter', 'shift-enter', 'mod-enter'];
@@ -130,6 +131,10 @@ export function createSendController({ draft, flushSettings, request, getLeaf, o
 // options: draft, name, form() -> 'simple'|'advanced'|'phone', submit(), stop(), openCall (or null), steer(), uploader,
 //   queue { edit, remove, steer, resume }, mentions(), skills(), onSupport(), onNotice(text), onEditLast(), onEscape(),
 //   onDictate(), capabilities() -> {steer}, modelLabel(), sendPreference, now, onChange(draft)
+//   bar: true draws the Chats prompt bar instead of the Bots row (Kip, 2026-12-04; David: "the exact Chats prompt bar"): the same piece
+//   Chats builds its own from (chatComposerBar.js), so the + button, Dictate, Call and the round gold Send are the same elements under
+//   the same rules. Everything this composer does (the draft, queue, uploads, slash and mention menus, keys) is unchanged; the chips of
+//   the Bots row (Work until done, Full access, the model) are not drawn, and Work until done stays in the + menu.
 export function mountBotsComposer(host, o) {
   const { draft, name } = o;
   const now = o.now || (() => Date.now());
@@ -138,27 +143,36 @@ export function mountBotsComposer(host, o) {
   const phoneMedia = typeof matchMedia === 'function' ? matchMedia('(max-width: 768px)') : { matches: false, addEventListener() {}, removeEventListener() {} };
   const form = () => o.form?.() || (phoneMedia.matches ? 'phone' : 'simple');
 
-  const input = h('textarea', { class: 'bots-composer-input', rows: '1', dir: 'auto', 'aria-label': `Message ${name}`, 'aria-autocomplete': 'list' });
+  const bar = o.bar ? createComposerBar({ label: `Message ${name}` }) : null;
+  const input = bar ? bar.input : h('textarea', { class: 'bots-composer-input', rows: '1', dir: 'auto', 'aria-label': `Message ${name}`, 'aria-autocomplete': 'list' });
+  if (bar) { input.setAttribute('dir', 'auto'); input.setAttribute('aria-autocomplete', 'list'); }
   const error = h('div', { class: 'bots-send-error', role: 'alert', hidden: true });
   const outbox = h('div', { class: 'bots-outbox', hidden: true });
   const context = h('div', { class: 'bots-composer-context' });
   const queueStrip = h('div', { class: 'bots-queue', role: 'group', 'aria-label': 'Queued messages', 'aria-live': 'polite', hidden: true });
   const staged = h('div', { class: 'bots-staged-row', 'aria-label': 'Attached files', hidden: true });
   const hint = h('div', { class: 'bots-composer-hint', hidden: true });
-  const plus = h('button', { type: 'button', class: 'bots-icon-btn bots-composer-plus', 'aria-label': 'Add', 'aria-haspopup': 'menu', title: 'Add' }, [icon('plus', { size: 18 })]);
+  const plus = bar ? bar.plus : h('button', { type: 'button', class: 'bots-icon-btn bots-composer-plus', 'aria-label': 'Add', 'aria-haspopup': 'menu', title: 'Add' }, [icon('plus', { size: 18 })]);
+  if (bar) { plus.setAttribute('aria-haspopup', 'menu'); plus.setAttribute('aria-label', 'Add'); plus.title = 'Add'; }
   const clip = h('button', { type: 'button', class: 'bots-icon-btn bots-composer-clip', 'aria-label': 'Attach files', title: 'Attach files', onclick: () => picker.click() }, [icon('paperclip', { size: 18 })]);
   const picker = h('input', { type: 'file', multiple: true, hidden: true, 'aria-label': 'Choose files' });
   const goalChip = h('button', { type: 'button', class: 'bots-goal-chip', 'aria-pressed': 'false', text: 'Work until done', onclick: () => toggleGoal() });
   const access = h('span', { class: 'bots-pill bots-composer-access', text: 'Full access', title: 'Bots run with full access for now' });
   const modelLabel = h('span', { class: 'bots-pill bots-composer-model', hidden: true });
-  const mic = h('button', { type: 'button', class: 'bots-icon-btn bots-composer-mic', 'aria-label': 'Dictate a message', title: 'Dictate', hidden: !o.onDictate, onclick: () => Promise.resolve(o.onDictate?.((state, busy = false) => { dictating = !!state; transcribing = !!busy; paintMic(); })).catch(showError) }, [icon('mic', { size: 18 })]);
+  const dictate = () => Promise.resolve(o.onDictate?.((state, busy = false) => { dictating = !!state; transcribing = !!busy; paintMic(); })).catch(showError);
+  const mic = bar ? bar.mic : h('button', { type: 'button', class: 'bots-icon-btn bots-composer-mic', 'aria-label': 'Dictate a message', title: 'Dictate', hidden: !o.onDictate }, [icon('mic', { size: 18 })]);
+  mic.hidden = !o.onDictate; mic.addEventListener('click', dictate);
   const callSlot = h('span', { class: 'bots-composer-call' });
   const stopButton = h('button', { type: 'button', class: 'bots-btn bots-composer-stop', text: 'Stop', hidden: true, onclick: () => stop() }, []);
-  const primary = h('button', { type: 'button', class: 'bots-composer-primary' });
+  const primary = bar ? bar.send : h('button', { type: 'button', class: 'bots-composer-primary' });
   const listbox = h('div', { class: 'bots-composer-menu', role: 'listbox', 'aria-label': 'Suggestions', hidden: true });
-  const row = h('div', { class: 'bots-composer-row' }, [plus, clip, input, mic, callSlot, stopButton, primary]);
+  const row = bar ? null : h('div', { class: 'bots-composer-row' }, [plus, clip, input, mic, callSlot, stopButton, primary]);
   const tools = h('div', { class: 'bots-composer-tools' }, [goalChip, access, modelLabel]);
-  const root = h('div', { class: 'bots-composer', 'data-form': form() }, [outbox, context, queueStrip, staged, error, hint, listbox, tools, row, picker]);
+  // Bar mode: the strips sit above the bar inside the same dock Chats uses; the Call button joins Dictate and Send at the right.
+  if (bar) { staged.classList.add('attach-strip'); bar.right.insertBefore(callSlot, bar.send); }
+  const root = bar
+    ? h('div', { class: 'bots-composer is-bar chat-composer-dock', 'data-form': form() }, [outbox, context, queueStrip, error, listbox, staged, bar.bar, picker])
+    : h('div', { class: 'bots-composer', 'data-form': form() }, [outbox, context, queueStrip, staged, error, hint, listbox, tools, row, picker]);
   host.append(root);
 
   // 2026-11-30: Dictate shows when it is recording (a red round button, pressed) and says what a press does next.
@@ -207,6 +221,8 @@ export function mountBotsComposer(host, o) {
   }
   plus.addEventListener('click', () => openMenu(plus, [
     ...(o.attachments === false ? [] : [{ label: 'Attach files', iconName: 'paperclip', onSelect: () => picker.click() }]),
+    // On a phone the bar has no Dictate button (as in Chats): it is here.
+    ...(bar && phoneMedia.matches && o.onDictate && !mic.hidden ? [{ label: dictating ? 'Stop dictation' : 'Dictate a message', iconName: 'mic', onSelect: dictate }] : []),
     { label: draft.read().mode === 'goal' ? 'Stop working until done' : 'Work until done', iconName: 'zap', onSelect: toggleGoal },
     ...(o.room ? [] : [{ label: 'Teach a task', iconName: 'sparkles', onSelect: () => { draft.update({ text: '/learn ' }); paint(); input.focus(); } }]),
   ]));
@@ -237,9 +253,17 @@ export function mountBotsComposer(host, o) {
     if (disposed) return;
     const d = draft.read(), content = hasContent();
     root.dataset.form = form();
-    const slot = primarySlot({ content, busy, uploading: uploading(), locked, canCall: !!o.openCall, callBeside: form() !== 'phone' && !!o.openCall });
-    primary.dataset.kind = slot.kind; primary.disabled = slot.disabled; primary.setAttribute('aria-label', slot.label); primary.title = slot.label;
-    primary.replaceChildren(...(form() === 'advanced' ? [h('span', { text: slot.label })] : [slot.kind === 'stop' ? icon('square', { size: 14 }) : slot.kind === 'call' ? icon('mic', { size: 16 }) : icon(slot.kind === 'queue' ? 'clock' : 'send', { size: 16 })]));
+    // The bar always has its Call button beside Send, so its round button never doubles as Call (and an empty one is a resting Send, as in Chats).
+    const slot = primarySlot({ content, busy, uploading: uploading(), locked, canCall: !!o.openCall, callBeside: bar ? true : form() !== 'phone' && !!o.openCall });
+    primary.dataset.kind = slot.kind;
+    if (bar) {
+      paintSend(primary, slot.kind === 'stop');
+      primary.disabled = content && slot.disabled;
+      if (slot.kind === 'queue') { primary.setAttribute('aria-label', 'Queue'); primary.title = 'Queue'; }
+    } else {
+      primary.disabled = slot.disabled; primary.setAttribute('aria-label', slot.label); primary.title = slot.label;
+      primary.replaceChildren(...(form() === 'advanced' ? [h('span', { text: slot.label })] : [slot.kind === 'stop' ? icon('square', { size: 14 }) : slot.kind === 'call' ? icon('mic', { size: 16 }) : icon(slot.kind === 'queue' ? 'clock' : 'send', { size: 16 })]));
+    }
     stopButton.hidden = !(busy && form() === 'advanced') ; stopButton.disabled = false;
     input.disabled = locked; // An upload leaves the editor alone: a disabled field would drop focus.
     input.placeholder = placeholderFor({ name, locked, lockedReason, uploading: uploading(), replying: !!d.reply_to_id, goal: d.mode === 'goal', busy });
@@ -254,7 +278,7 @@ export function mountBotsComposer(host, o) {
     staged.hidden = !items.length; staged.replaceChildren(...stagedStrip(items, { remove: key => { o.uploader.remove(key); sync(); }, disabled: locked }));
     paintQueue(); paintOutbox();
     // CSS grows the box (field-sizing, bots-composer.css); measuring it laid out the chat on every change (Chat Speed 2.3.0).
-    if (!globalThis.CSS?.supports?.('field-sizing', 'content')) { input.style.height = 'auto'; input.style.height = `${Math.min(144, Math.max(36, input.scrollHeight || 36))}px`; }
+    if (!bar && !globalThis.CSS?.supports?.('field-sizing', 'content')) { input.style.height = 'auto'; input.style.height = `${Math.min(144, Math.max(36, input.scrollHeight || 36))}px`; }
     o.onChange?.(d);
   }
   // The draft keeps only server IDs; the uploader owns the live state.
@@ -325,7 +349,7 @@ export function mountBotsComposer(host, o) {
   if (o.room) access.hidden = true;
 
   return {
-    input, root, paint, showError, closeMenu, send, stageFiles,
+    input, root, mic, paint, showError, closeMenu, send, stageFiles,
     callSlot: node => { callSlot.replaceChildren(node); },
     setState(state) { ({ busy = false, locked = false, lockedReason = '' } = state); paint(); },
     setQueue(next) { queue = { items: next?.items || [], paused: !!next?.paused }; paint(); },

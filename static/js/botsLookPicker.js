@@ -12,7 +12,7 @@
 import { el } from './api.js';
 import { AJAR_COLORS, AJAR_COLOR_NAMES, KIP_COLORS, KIP_COLOR_NAMES, AJAR_SHAPES, AJAR_SHAPE_NAMES, AJAR_ACCESSORIES, AJAR_ACCESSORY_NAMES,
   toAjarSpec, mascotUrl, createMascot } from './mascot.js';
-import { compactLook, legacyAccessory } from './kipParts.js';
+import { bodyColorToken, compactLook, legacyAccessory } from './kipParts.js';
 import { NEW_SHAPES } from './kip.js';
 
 const choose = values => values[Math.floor(Math.random() * values.length)];
@@ -60,7 +60,7 @@ export function lookPicker(initial, onChange = () => {}, { size = 210, caption =
   const swatch = (value, text) => {
     const key = value === 'ink' ? 'ink' : value.slice(1).toLowerCase();
     const button = el('button', { class: 'blp-swatch rd-press rd-press-round', 'aria-label': text, title: text, 'data-color': key });
-    button.style.setProperty('--swatch', value === 'ink' ? 'var(--m-ink-body)' : `var(--m-body-${key})`);
+    button.style.setProperty('--swatch', `var(${bodyColorToken(key)})`);
     return button;
   };
   const tile = (value, text) => el('button', { class: 'blp-tile rd-press', 'aria-label': text }, [

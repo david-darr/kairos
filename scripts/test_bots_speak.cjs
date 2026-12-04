@@ -91,7 +91,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   const snapshots = [], selections = []; let cancelled = 0, destroyed = 0;
   global.__speechModule = { createReadAloud(options) { selections.push(options.voiceId); return { update: async (text, final) => snapshots.push([text, final]), cancel() { cancelled++; }, destroy() { destroyed++; } }; } };
   const transcriptSource = fs.readFileSync('static/js/botsTranscript.js', 'utf8').replace(/^import .*;\r?\n/gm, '').replace("import('./botsSpeak.js')", 'Promise.resolve(globalThis.__speechModule)');
-  const transcript = await import('data:text/javascript;base64,' + Buffer.from('const h=globalThis.__speechH;\n' + transcriptSource).toString('base64'));
+  const transcript = await import('data:text/javascript;base64,' + Buffer.from('const h=globalThis.__speechH, mountTopBlur=()=>({sync(){},dispose(){}});\n' + transcriptSource).toString('base64'));
   const mounted = transcript.mountTranscript(new Node(), { agent: { id: 'owned', name: 'Voice', speak_replies: true }, renderBody() {} });
   mounted.setLive({ turnId: 'one', text: 'Hello.', status: 'processing', startedAt: Date.now() / 1000 }); await tick();
   mounted.setLive({ turnId: 'one', text: 'Hello. Final.', status: 'done', startedAt: Date.now() / 1000 }); await tick();

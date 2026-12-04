@@ -1,0 +1,35 @@
+/* The top blur of every chat (static/js/topBlur.js, 2026-12-04). One treatment for Chats, a bot's conversation and Kip's: messages run
+   to the top of their pane and dissolve there. Two layers for a whole transcript, never one per message:
+     .top-blur-scroll   the scroller. Its mask fades the text out from a little below the header up to the top edge.
+     .top-blur-layer    one blur layer behind the header. It is nothing at its lower edge (40 px below the header) and full at the top,
+                        so the material fades up from 0 at the header's lower edge.
+   Both use alpha only, so they hold over every look and backdrop, and both grow with `--top-blur` (0 to 1, the first 64 px scrolled):
+   a chat read from its top shows its first message whole. The owner sets, on the host:
+     --top-blur-h       the height of the header that floats over the transcript (0 when there is none)
+     --top-blur-right   how far the layer stops short of the right edge (12 px: the scroll bar stays sharp)
+   Nothing animates. Under reduced transparency the blur goes and the fade stays. */
+.top-blur-layer {
+  position: absolute; left: 0; right: var(--top-blur-right, 12px); top: 0; height: calc(100% + 40px); z-index: -1; pointer-events: none;
+  opacity: var(--top-blur, 0); visibility: hidden;
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  -webkit-mask-image: linear-gradient(to bottom, black 45%, transparent); mask-image: linear-gradient(to bottom, black 45%, transparent);
+}
+/* No floating header: the layer is a 44 px band on the top edge of the pane, over the text. */
+.top-blur-layer.is-edge { height: 44px; z-index: 2; }
+.has-top-blur .top-blur-layer { visibility: visible; }
+.has-top-blur .top-blur-scroll {
+  --top-blur-fade: linear-gradient(to bottom,
+    color-mix(in srgb, black calc(100% - var(--top-blur, 0) * 100%), transparent) 0,
+    color-mix(in srgb, black calc(100% - var(--top-blur, 0) * 92%), transparent) calc(var(--top-blur-h, 0px) * .5),
+    color-mix(in srgb, black calc(100% - var(--top-blur, 0) * 50%), transparent) var(--top-blur-h, 0px),
+    black calc(var(--top-blur-h, 0px) + 40px));
+  /* The 12 px scroll bar is left out of the mask, so the thumb never fades. */
+  -webkit-mask-image: var(--top-blur-fade), linear-gradient(black, black);
+  mask-image: var(--top-blur-fade), linear-gradient(black, black);
+  -webkit-mask-size: calc(100% - 12px) 100%, 12px 100%; mask-size: calc(100% - 12px) 100%, 12px 100%;
+  -webkit-mask-position: 0 0, 100% 0; mask-position: 0 0, 100% 0;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .top-blur-layer { display: none; }
+}

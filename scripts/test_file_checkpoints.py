@@ -4,22 +4,24 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import unittest
+import zlib
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core import file_checkpoints as cp
+from services import confined_files
+from test_data_support import TestDataDirectory, make_test_directory_link, remove_test_directory_link
 
 
 class FileCheckpointTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         fixture_dir = Path(__file__).resolve().parents[1] / "data"
         fixture_dir.mkdir(exist_ok=True)
-        self.temp = tempfile.TemporaryDirectory(dir=fixture_dir)
+        self.temp = TestDataDirectory("checkpoint-tests-")
         self.addCleanup(self.temp.cleanup)
         base = Path(self.temp.name)
         self.vault = base / "vault"
@@ -200,7 +202,8 @@ class FileCheckpointTests(unittest.IsolatedAsyncioTestCase):
         started = asyncio.get_event_loop().time()
         with patch.object(cp, "GIT_TIMEOUT", 1), patch.object(cp.subprocess, "Popen", side_effect=launcher):
             self.assertIsNone(cp._git_paths(self.repo))
-            files = list(cp._files(self.repo))
+            with confined_files.anchor(self.repo) as opened:
+                files = list(cp._files(self.repo, opened, None))
         self.assertLess(asyncio.get_event_loop().time() - started, 20)
         self.assertIn("kept.md", files)
 
@@ -211,7 +214,7 @@ class SnapshotCacheTests(unittest.TestCase):
     def setUp(self):
         fixture_dir = Path(__file__).resolve().parents[1] / "data"
         fixture_dir.mkdir(exist_ok=True)
-        self.temp = tempfile.TemporaryDirectory(dir=fixture_dir)
+        self.temp = TestDataDirectory("snapshot-tests-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve() / "work"
         self.root.mkdir()
@@ -276,11 +279,11 @@ class SnapshotCacheTests(unittest.TestCase):
         edited = self.root / "f0.txt"
         warming, release = threading.Event(), threading.Event()
         real_files = cp._files
-        def slow_files(root):
+        def slow_files(root, opened, policy):
             if threading.current_thread().name == "warmup":
                 warming.set()
                 release.wait(5)
-            return real_files(root)
+            return real_files(root, opened, policy)
         calls, hook = self.blob_writes()
         with patch.object(cp, "BASE_DIR", str(self.root)), patch.object(cp, "_files", slow_files), \
                 patch.object(cp, "resolve_vault_dir", return_value=str(self.root)), hook:
@@ -377,6 +380,56 @@ class SnapshotCacheTests(unittest.TestCase):
             self.skipTest("symlinks not permitted here")
         for _ in range(2):
             self.assertEqual(list(cp._snapshot(self.root)[1]), ["ok.txt"])
+
+    def test_snapshot_validates_the_file_after_a_directory_swap(self):
+        outside = self.root.parent / "outside"
+        outside.mkdir()
+        (outside / "readme.txt").write_text("outside")
+        inside = self.root / "nested"
+        inside.mkdir()
+        (inside / "readme.txt").write_text("inside")
+        moved = self.root / "saved"
+        probe = self.root / "probe"
+        can_link = make_test_directory_link(probe, outside)
+        if can_link:
+            remove_test_directory_link(probe)
+
+        def names(*_):
+            if can_link:
+                inside.rename(moved)
+                self.assertTrue(make_test_directory_link(inside, outside))
+            yield "nested/readme.txt"
+
+        try:
+            with patch.object(cp, "_files", side_effect=names):
+                if can_link:
+                    self.assertEqual(cp._snapshot(self.root)[1], {})
+                    self.assertTrue(moved.exists())
+                else:
+                    real_open = confined_files._open_child
+
+                    def blocked(stack, parent, name, directory, *args):
+                        if name == "nested":
+                            raise ValueError("Linked directory")
+                        return real_open(stack, parent, name, directory, *args)
+
+                    with patch.object(confined_files, "_open_child", side_effect=blocked):
+                        self.assertEqual(cp._snapshot(self.root)[1], {})
+        finally:
+            if moved.exists():
+                remove_test_directory_link(inside)
+
+    def test_blob_lookup_is_read_only_and_rejects_inflation_past_the_cap(self):
+        with self.assertRaises(FileNotFoundError):
+            cp.read_blob(self.root, "a" * 40, cap=1024)
+        self.assertFalse(cp.store().exists())
+        oid = "a" * 40
+        repo = cp._repo(self.root)
+        blob = repo / "objects" / oid[:2] / oid[2:]
+        blob.parent.mkdir(parents=True)
+        blob.write_bytes(zlib.compress(b"blob 2000000\0" + b"x" * 2_000_000))
+        with self.assertRaises(cp.ObjectTooLarge):
+            cp.read_blob(self.root, oid, cap=1024)
 
     def test_warm_snapshot_of_many_files_reads_nothing_and_is_fast(self):
         for n in range(600):

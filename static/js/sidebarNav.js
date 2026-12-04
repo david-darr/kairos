@@ -4,6 +4,7 @@
 // be dragged to reorder), then the running and today's chats. The footer holds Search with the collapse button
 // beside it, then All tabs, which lists every shown tab by its Settings > Layout group and, last, the apps
 // (Forge and Browse, with their marks). Collapsed, the same items are a 64 px icon rail (redesign-sidebar.css).
+// Kip has its own row between Chats and Bots (2026-12-04): its face, its name, a dot for a note and a count for what needs the person.
 // Bots has its own row in that group (2026-11-17). New chat left the group and Chat history became Chats, above Bots (David,
 // 2026-11-17): Home is the New chat screen now, so it starts a fresh chat itself. Any other tab can join that group
 // under Bots (layout.js `top`): right-click a tab, or drag a pin up in Edit. Phones keep their own drawer; Forge, Bots and Browse keep their own nav and get only the Search row. Every tab
@@ -15,6 +16,7 @@ import { familyOrder, foldButton, placeRow, onFoldChange } from './chatFamilyTre
 import { getLayout, setPinned, setTop, FIXED_TOP, MAX_TOP } from './layout.js';
 import { appMark, APPS } from './appMarks.js';
 import { showConversationMenu } from './redesignConversations.js';
+import { kipRow } from './kipRow.js';
 
 let cleanup = () => {};
 let focusEditNext = false;   // after a minus unpins a tile, the rebuild puts focus on Done
@@ -122,7 +124,10 @@ export function renderDesktopNav({ nav, items, groups, pinned, top = [], apps = 
     const row = tabButton(items.get(id), event => { if (editingPins) { event.preventDefault(); return; } switchTab(id); }, 'rd-top-row');
     return el('div', { class: 'rd-top-cell', 'data-top': id }, [row]);
   });
-  const primary = el('div', { id: 'rd-primary', class: 'rd-primary', role: 'group', 'aria-label': 'Main actions' }, [cap, tabButton(home, go('home')), history, ...(bots ? [botsButton(tabButton(bots, openBots || go('botsHome'), 'rd-bots-row'), !!openBots)] : []), ...topCells]);
+  // Kip's row is fixed: not removable, and not part of the layout. It joins the sidebar once the server says this account has a Kip (kipRow.js).
+  const kipSlot = document.createComment('kip');
+  const primary = el('div', { id: 'rd-primary', class: 'rd-primary', role: 'group', 'aria-label': 'Main actions' }, [cap, tabButton(home, go('home')), history, kipSlot, ...(bots ? [botsButton(tabButton(bots, openBots || go('botsHome'), 'rd-bots-row'), !!openBots)] : []), ...topCells]);
+  const kip = kipRow(() => { if (!editingPins) switchTab('kip'); }, kipSlot);
   // Right-click any tab (a top row, a pin, an All tabs tile) to move it to the top or back, or pin or unpin it. It is the
   // app's own context menu (the conversation menu, redesignConversations.js): a small popup at the pointer, kept on screen,
   // closed by Escape, a pick or a click outside, with focus back on the tab. (It was Bots' menu, which is styled only in
@@ -168,7 +173,7 @@ export function renderDesktopNav({ nav, items, groups, pinned, top = [], apps = 
     placeCap();
   };
   const watchPrimary = new MutationObserver(placeCap);
-  watchPrimary.observe(primary, { attributes: true, attributeFilter: ['class'], subtree: true });
+  watchPrimary.observe(primary, { attributes: true, attributeFilter: ['class', 'data-key'], childList: true, subtree: true });  // Kip's row appearing or gaining a second line moves the rows under it
   const watchPage = new MutationObserver(syncFresh);
   watchPage.observe(document.documentElement, { attributes: true, attributeFilter: ['data-view'] });
   const content = document.getElementById('content');
@@ -388,7 +393,7 @@ export function renderDesktopNav({ nav, items, groups, pinned, top = [], apps = 
   document.body.append(allPanel);
 
   cleanup = () => {
-    disposed = true; clearTimeout(timer); clearTimeout(hideTimer); unsubscribe();
+    disposed = true; clearTimeout(timer); clearTimeout(hideTimer); unsubscribe(); kip.dispose();
     watchPrimary.disconnect(); watchPage.disconnect(); watchRail.disconnect();
     document.removeEventListener('kairos:chat-session', onChats); document.removeEventListener('kairos:chat-session', syncFresh); offFold();
     document.removeEventListener('kairos:chat-history', onHistory);

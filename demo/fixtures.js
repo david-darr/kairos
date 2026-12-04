@@ -1234,6 +1234,47 @@
         accounts: [{ id: "g1", label: "alex@example.com" }] }] : [] };
   }
 
+  // A chat's workspace (static/js/chatWorkspacePane.js): a small made-up project. state.workspaceEmpty shows a chat that has changed nothing.
+  const workspaceDemo = (() => {
+    const files = {
+      'README.md': '# Capstone\n\nA course enrollment site.\n',
+      'package.json': '{\n  "name": "capstone",\n  "private": true\n}\n',
+      'src/App.jsx': "import CoursePage from './CoursePage.jsx';\n\nexport default function App() {\n  return <CoursePage course={{ id: 1, title: 'SQL basics' }} />;\n}\n",
+      'src/CoursePage.jsx': "import { useState } from 'react';\nimport { enroll } from './api.js';\n\nexport default function CoursePage({ course }) {\n  const [state, setState] = useState('idle');\n  async function onEnroll() {\n    setState('saving');\n    await enroll(course.id);\n    setState('done');\n  }\n  return (\n    <section>\n      <h1>{course.title}</h1>\n      <button onClick={onEnroll}>{state === 'done' ? 'Enrolled' : 'Enroll'}</button>\n    </section>\n  );\n}\n",
+      'src/api.js': "export async function enroll(courseId) {\n  const reply = await fetch('/api/enroll', { method: 'POST', body: JSON.stringify({ courseId }) });\n  return reply.json();\n}\n",
+      'db/schema.sql': '-- capstone schema\nCREATE TABLE courses (\n  id SERIAL PRIMARY KEY,\n  title TEXT NOT NULL\n);\nCREATE TABLE enrollments (\n  student_id INT REFERENCES students(id),\n  course_id INT REFERENCES courses(id),\n  PRIMARY KEY (student_id, course_id)\n);\n',
+      'db/seed.sql': "INSERT INTO courses (title) VALUES ('SQL basics'), ('Data modeling');\n",
+      'docs/notes.md': '# Notes\n\n- Week 1: schema\n- Week 2: enrollments\n',
+    };
+    const changed = { 'src/CoursePage.jsx': { status: 'modified', added: [5, 6, 7, 8, 9], removed: [{ at: 14, text: '      <p>Enrollment opens soon.</p>' }] },
+      'db/schema.sql': { status: 'modified', added: [6, 7, 8, 9, 10], removed: [] }, 'db/seed.sql': { status: 'added', added: [1], removed: [] } };
+    const language = path => ({ jsx: 'jsx', js: 'javascript', sql: 'sql', md: 'markdown', json: 'json' })[path.split('.').pop()] || 'text';
+    const folders = () => { const set = new Set(['']); for (const name of Object.keys(files)) { const parts = name.split('/'); for (let i = 1; i < parts.length; i++) set.add(parts.slice(0, i).join('/')); } return set; };
+    return {
+      roots: () => ({ roots: [{ id: 'folder', kind: 'folder', label: 'capstone', path: 'C:/Users/you/capstone', start: '' }], changed: state.workspaceEmpty ? 0 : Object.keys(changed).length, can_pin: false }),
+      tree(path) {
+        if (!folders().has(path)) return null;
+        const prefix = path ? path + '/' : '', seen = new Map();
+        for (const name of Object.keys(files)) {
+          if (!name.startsWith(prefix)) continue;
+          const rest = name.slice(prefix.length), head = rest.split('/')[0], full = prefix + head, directory = rest.includes('/');
+          if (!seen.has(full)) seen.set(full, { name: head, path: full, directory, size: directory ? null : files[name].length,
+            changed: state.workspaceEmpty ? null : directory ? (Object.keys(changed).some(c => c.startsWith(full + '/')) ? 'modified' : null) : changed[name]?.status || null });
+        }
+        return { root: 'folder', path, entries: [...seen.values()].sort((a, b) => (b.directory - a.directory) || a.name.localeCompare(b.name)), truncated: false };
+      },
+      file(path) {
+        if (!(path in files)) return null;
+        const mark = state.workspaceEmpty ? null : changed[path];
+        return { root: 'folder', path, name: path.split('/').pop(), size: files[path].length, mtime: '1', language: language(path), content: files[path], binary: false, too_large: false,
+          lines: files[path].split('\n').length - 1, ...(mark ? { changed: mark.status, added_lines: mark.added, removed_lines: mark.removed } : {}) };
+      },
+      changes: () => ({ root: { id: 'folder', kind: 'folder', label: 'capstone', path: 'C:/Users/you/capstone' }, turns: [], outside: [], running: false, truncated: false,
+        files: state.workspaceEmpty ? [] : Object.entries(changed).map(([path, mark], index) => ({ path, status: mark.status, added: mark.added.length, removed: mark.removed.length,
+          binary: false, too_large: false, turns: 1, last_changed: now - index * 300, live: false })),
+        totals: { files: state.workspaceEmpty ? 0 : Object.keys(changed).length, added: 11, removed: 1 } }),
+    };
+  })();
   function fixture(url) {
     if (url.pathname === '/api/chat/live/snapshot') return { type: 'snapshot', runs: {} };
     if (/^\/api\/chat\/background\/[^/]+$/.test(url.pathname)) return { items: [], notes: [] };
@@ -1554,6 +1595,13 @@
     }
     // Must precede the generic /api/sessions/ match below, which would
     // otherwise swallow this and return a whole session object.
+    if (route.startsWith("/api/sessions/") && route.includes("/workspace/")) {
+      const what = route.split("/")[5];
+      const found = what === "roots" ? workspaceDemo.roots() : what === "changes" ? workspaceDemo.changes()
+        : what === "tree" ? workspaceDemo.tree(url.searchParams.get("path") || "") : what === "file" ? workspaceDemo.file(url.searchParams.get("path") || "") : null;
+      if (!found) throw new Error("Missing workspace fixture");
+      return found;
+    }
     if (route.endsWith("/context")) return { available: true, used_tokens: 48200, capacity_tokens: 258400, percent: 18.7, updated_at: now, estimated_capacity: false, capacity_source: "cli_cache", model: "synthetic-model" };
     // The Session Rail (chatRailSections.js): where this chat runs, its connectors. Made-up names.
     if (route.startsWith("/api/sessions/") && route.endsWith("/rail")) return { id: route.split("/")[3], family: null, where: "This computer",
@@ -1895,6 +1943,8 @@
     if (route === "/api/integrations/contacts") return [];
     const connectorTool = route.match(/^\/api\/mcp-connectors\/([^/]+)\/tools$/);
     if (connectorTool) return connectorTools(connectorTool[1]);
+    // Kip's sidebar row reads this (kipCompanion.js); the demo has no front desk, so it answers "none" and the row stays hidden.
+    if (route === "/api/front-desk/companion") return { _status: 404, detail: "Front desk not found" };
     if (route === "/api/bot-attention/needs-you") return { rows: [] };  // the Bots sidebar's Inbox count
     if (route === "/api/bot-pulse") return {};  // the sidebar's one poll: no versions, so the rail reads each list whole
     if (route === "/api/sandbox/changes") return [
