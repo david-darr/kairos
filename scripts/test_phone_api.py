@@ -741,9 +741,16 @@ class HomeAndRings(Base):
     def test_home_counts_usage_running_work_and_what_needs_you(self):
         from services import chat_live, phone_home
         session_id = self.ana.post("/api/sessions", json={"title": "Working chat"}).json()["id"]
-        overlay = {"providers": [{"provider": "claude", "windows": [{"name": "5h", "used_percent": 12.4, "resets_at": 1900000000},
-                                                                    {"name": "week", "used_percent": 63.6, "resets_at": 1900003600}]},
-                                 {"provider": "codex", "windows": []}], "models": []}
+        overlay = {"providers": [
+            {"provider": "claude", "account": {"name": "Personal"}, "windows": [
+                {"name": "5h", "used_percent": 12.4, "resets_at": 1900000000},
+                {"name": "week", "used_percent": 63.6, "resets_at": 1900003600}]},
+            {"provider": "claude", "account": {"name": "FedStack"}, "windows": [
+                {"name": "5h", "used_percent": 41, "resets_at": None}]},
+            {"provider": "codex", "account": {"name": "Personal"}, "windows": [
+                {"name": "5h", "used_percent": 18, "resets_at": None}]},
+            {"provider": "antigravity", "windows": []},
+        ], "models": []}
 
         async def fake_overlay(*a, **k):
             return overlay
@@ -753,8 +760,11 @@ class HomeAndRings(Base):
                 patch("services.bot_attention.inbox", return_value={"count": 2}):
             mine = self.ana.get("/api/phone/home").json()
             theirs = self.ben.get("/api/phone/home").json()
-        self.assertEqual(mine["usage"], [{"provider": "Claude", "percent": 64, "resets_at": "2030-03-17T18:46:40Z"}],
-                         "the fullest window of each plan, and a plan with no reading is left out")
+        self.assertEqual(mine["usage"], [
+            {"provider": "Claude", "account_name": "Personal", "percent": 64, "resets_at": "2030-03-17T18:46:40Z"},
+            {"provider": "Claude", "account_name": "FedStack", "percent": 41, "resets_at": None},
+            {"provider": "Codex", "account_name": None, "percent": 18, "resets_at": None},
+        ])
         self.assertEqual((mine["running"], mine["needs_you"]), (1, 3), "two in the bots inbox and one chat stopped on a permission")
         self.assertEqual((theirs["running"], theirs["needs_you"]), (0, 2), "ana's running chat is not ben's")
         self.assertEqual(phone_home.iso(0), "1970-01-01T00:00:00Z")
