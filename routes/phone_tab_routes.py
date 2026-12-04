@@ -31,6 +31,7 @@ router = APIRouter(prefix="/api/phone/tabs", tags=["phone-tabs"])
 
 _SLUG = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 _STYLESHEET = re.compile(r'<link\s+rel="stylesheet"\s+href="(/static/css/[A-Za-z0-9_.-]+\.css)"')
+_PHONE_THEME = "/static/phone/phoneTabTheme.css"
 _NOT_HERE = "This tab is not available in this account."
 _OFF = "This tab is off."
 _APPROVAL = "This tab needs your approval on the desktop."
@@ -107,12 +108,13 @@ async def phone_tab_page(slug: str, request: Request, look: str = Query("night",
 def _page(manifest: dict, look: str) -> str:
     slug = html.escape(manifest["id"], quote=True)
     sheets = _app_stylesheets() + ([manifest["style_url"]] if manifest["style_url"] else [])
+    sheets.append(_PHONE_THEME)
     links = "\n".join(f'<link rel="stylesheet" href="{html.escape(href, quote=True)}">' for href in sheets)
     own = f' data-tab-style="{html.escape(manifest["style"], quote=True)}"' if manifest["style"] == "own" else ""
     # Night is the app's "night" look; Light is its Parchment, which the app calls "default".
     appearance = "night" if look == "night" else "default"
     return f"""<!DOCTYPE html>
-<html lang="en" class="kairos-redesign" data-appearance="{appearance}" data-phone-tab="true" data-view="{slug}" data-tab-slug="{slug}" data-view-url="{html.escape(manifest["view_url"], quote=True)}">
+<html lang="en" class="kairos-redesign" data-appearance="{appearance}" data-phone-tab="true" data-phone-look="{look}" data-view="{slug}" data-tab-slug="{slug}" data-view-url="{html.escape(manifest["view_url"], quote=True)}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">

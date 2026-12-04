@@ -246,18 +246,20 @@ class TabList(unittest.TestCase):
         self.assertEqual(ben.get("/api/phone/tabs/pending/page").json(), unknown.json())
         self.assertEqual(ana.get("/api/phone/tabs/pending/page").status_code, 409)
 
-    def test_an_unapproved_tab_is_left_out_and_a_tab_changed_since_approval_needs_approving_again(self):
-        folder_tab("delta")
-        self.assertNotIn("delta", slugs(phone(TOKENS["ana"]).get("/api/phone/tabs")))
-        refused = phone(TOKENS["ana"]).get("/api/phone/tabs/delta/page")
+    def test_new_tab_is_available_after_approval_and_mount_until_its_source_changes(self):
+        folder = folder_tab("epsilon")
+        phone_client = phone(TOKENS["ana"])
+        self.assertNotIn("epsilon", slugs(phone_client.get("/api/phone/tabs")))
+        refused = phone_client.get("/api/phone/tabs/epsilon/page")
         self.assertEqual((refused.status_code, refused.json()), (409, {"detail": "This tab needs your approval on the desktop."}))
-        folder_tab("epsilon")
         approve_and_mount("epsilon")
-        self.assertEqual(phone(TOKENS["ana"]).get("/api/phone/tabs/epsilon/page").status_code, 200)
-        (Path(custom_tabs.USER_TABS_DIR) / "epsilon" / "view.js").write_text("export function render() { /* edited */ }\n", encoding="utf-8")
+        tab = next(t for t in phone_client.get("/api/phone/tabs").json() if t["slug"] == "epsilon")
+        self.assertTrue(tab["has_view"])
+        self.assertEqual(phone_client.get("/api/phone/tabs/epsilon/page").status_code, 200)
+        (folder / "view.js").write_text("export function render() { /* edited */ }\n", encoding="utf-8")
         tab_folders.invalidate_scans()
-        self.assertNotIn("epsilon", slugs(phone(TOKENS["ana"]).get("/api/phone/tabs")))
-        changed = phone(TOKENS["ana"]).get("/api/phone/tabs/epsilon/page")
+        self.assertNotIn("epsilon", slugs(phone_client.get("/api/phone/tabs")))
+        changed = phone_client.get("/api/phone/tabs/epsilon/page")
         self.assertEqual((changed.status_code, changed.json()), (409, {"detail": "This tab needs your approval on the desktop."}))
 
     def test_a_tab_without_a_screen_is_listed_but_has_no_page(self):
@@ -292,16 +294,16 @@ class TabPage(unittest.TestCase):
         suffix = f"?look={look}" if look else ""
         return phone(TOKENS[token]).get(f"/api/phone/tabs/{slug}/page{suffix}")
 
-    def test_the_page_loads_the_apps_own_styles_then_the_tabs_and_imports_the_view_without_inline_script(self):
+    def test_the_page_loads_app_tab_and_phone_styles_in_order_and_imports_the_view(self):
         r = self.get()
         self.assertEqual(r.status_code, 200, r.text)
         self.assertTrue(r.headers["content-type"].startswith("text/html"))
         self.assertEqual(r.headers["cache-control"], "no-store")
         sheets = re.findall(r'<link rel="stylesheet" href="([^"]+)"', r.text)
         index = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertEqual(sheets[:-1], re.findall(r'<link rel="stylesheet" href="(/static/css/[^"]+)"', index))
+        self.assertEqual(sheets[:-2], re.findall(r'<link rel="stylesheet" href="(/static/css/[^"]+)"', index))
         self.assertGreater(len(sheets), 20)
-        self.assertEqual(sheets[-1], "/tab-files/alpha/view.css")
+        self.assertEqual(sheets[-2:], ["/tab-files/alpha/view.css", "/static/phone/phoneTabTheme.css"])
         self.assertIn('data-view-url="/tab-files/alpha/view.js"', r.text)
         self.assertIn('data-tab-slug="alpha"', r.text)
         self.assertIn('id="view-content" data-view="alpha" data-custom-tab="true"', r.text)
@@ -313,9 +315,12 @@ class TabPage(unittest.TestCase):
         self.assertNotIn("kph_", r.text)
 
     def test_the_look_is_night_by_default_and_light_is_the_apps_parchment(self):
-        self.assertIn('data-appearance="night"', self.get().text)
-        self.assertIn('data-appearance="night"', self.get(look="night").text)
-        self.assertIn('data-appearance="default"', self.get(look="light").text)
+        for look, appearance in ((None, "night"), ("night", "night"), ("light", "default")):
+            with self.subTest(look=look):
+                page = self.get(look=look).text
+                self.assertIn(f'data-appearance="{appearance}"', page)
+                self.assertIn(f'data-phone-look="{look or "night"}"', page)
+                self.assertIn("viewport-fit=cover", page)
         self.assertEqual(self.get(look="sepia").status_code, 422)
 
     def test_phone_page_csp_blocks_frames_forms_and_base_urls(self):
@@ -331,7 +336,9 @@ class TabPage(unittest.TestCase):
     def test_an_own_style_tab_says_so_on_its_root(self):
         folder_tab("eta", own_style=True)
         approve_and_mount("eta")
-        self.assertIn('data-custom-tab="true" data-tab-style="own"', self.get("eta").text)
+        page = self.get("eta").text
+        self.assertIn('data-custom-tab="true" data-tab-style="own"', page)
+        self.assertIn("/static/phone/phoneTabTheme.css", page)
         self.assertNotIn("data-tab-style", self.get().text)
 
     def test_unknown_and_oddly_shaped_slugs_are_the_same_plain_404(self):
@@ -454,7 +461,7 @@ class WhatAPhoneTokenOpens(unittest.TestCase):
 
     def test_static_files_answer_a_phone_token_and_need_no_sign_in_at_all(self):
         for path in ("/static/js/api.js", "/static/js/sessionChat.js", "/static/phone/phoneTabHost.js",
-                     "/static/css/kairos-theme.css", "/static/fonts/Jost-Variable.woff2"):
+                     "/static/phone/phoneTabTheme.css", "/static/css/kairos-theme.css", "/static/fonts/Jost-Variable.woff2"):
             with_token = phone(TOKENS["ana"]).get(path)
             self.assertEqual(with_token.status_code, 200, path)
             self.assertEqual(Client(kairos.app).get(path).status_code, 200, path)  # public, as for a browser
