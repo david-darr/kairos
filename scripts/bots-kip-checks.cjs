@@ -410,9 +410,11 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await js("window.__kipLimit = true");
     await navigate('home'); await delay(200);
     await js("document.querySelector('.rd-kip-row').click()");
-    await waitFor("!!document.querySelector('.is-companion .bots-chat-notices .bots-limit-pill')", 10000);
+    // The limit reading redraws its pill when it arrives, and the page it replaced leaves a moment later: wait for one settled page.
+    await waitFor("document.querySelectorAll('.bots-shell.is-companion').length === 1 && !!document.querySelector('.is-companion .bots-chat-notices .bots-limit-pill') && !!document.querySelector('.is-companion #chat-input')", 10000);
+    await delay(400);
     assert.equal(await js("document.querySelector('.is-companion .bots-limit-pill').textContent"), 'Codex: limit reached');
-    assert.deepEqual(await js(`(() => { const line = document.querySelector('.is-companion .bots-chat-notices'), bar = document.querySelector('.chat-input-bar').getBoundingClientRect(), box = line.getBoundingClientRect(), pill = getComputedStyle(line.querySelector('.bots-limit-pill'));
+    assert.deepEqual(await js(`(() => { const line = document.querySelector('.is-companion .bots-limit-pill').closest('.bots-chat-notices'), bar = document.querySelector('.chat-input-bar').getBoundingClientRect(), box = line.getBoundingClientRect(), pill = getComputedStyle(line.querySelector('.bots-limit-pill'));
       return [box.height <= 28, box.bottom <= bar.top + 1, bar.top - box.bottom < 12, Math.round(box.left) === Math.round(bar.left), pill.backgroundColor, pill.borderTopWidth]; })()`), [true, true, true, true, 'rgba(0, 0, 0, 0)', '0px'], 'one plain line, on the left edge of the prompt bar, directly above it');
     assert.equal(await js("document.querySelectorAll('.is-companion .bots-chat-toolbar:not([hidden]), .is-companion .kc-head .bots-limit').length"), 0, 'and nowhere else');
     await capture('desktop-kip-limit');
