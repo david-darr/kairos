@@ -730,10 +730,17 @@ async def _send_message(session_id: str, text: str, attachment_ids: list[str] | 
     session = session_manager.get_session(session_id) or {}
     usage = None
     tally = runs.Tally()
+    writes = runs.SuccessfulWrites()
     try:
         async with file_checkpoints.around_turn(f"chat:{session_id}", session.get("workspace_dir"),
-                                                 bot=bool(session.get("agent_id"))):
-            outcome = await runs.complete(brain, full_text, context, tally)
+                                                 bot=bool(session.get("agent_id"))) as checkpoint:
+            async def note_write(item):
+                if checkpoint and (targets := writes.targets(item)):
+                    from services import chat_workspace
+                    await asyncio.to_thread(chat_workspace.note_write, session_id, checkpoint["id"], targets,
+                                            checkpoint_id=checkpoint["id"])
+
+            outcome = await runs.complete(brain, full_text, context, tally, on_event=note_write)
         reply, usage = outcome.text, outcome.usage
         if not _goal_turn(text):
             reply = goal_block.strip(reply)      # Discord, Telegram and other channel replies (core/goal_block.py)
@@ -968,10 +975,11 @@ async def _stream_message(session_id: str, text: str, attachment_ids: list[str] 
         full_text = _vision_input(endpoint, bot_turn_context.apply(prepared, primed), image_ids)
         session = session_manager.get_session(session_id) or {}
         async with file_checkpoints.around_turn(f"chat:{session_id}", session.get("workspace_dir"),
-                                                 bot=bool(session.get("agent_id"))):
+                                                 bot=bool(session.get("agent_id"))) as checkpoint:
             # Closed here, not left to garbage collection, so a stopped turn
             # has finished stopping before the code below judges the stop.
-            async with contextlib.aclosing(_stream_with_permission_prompts(session_id, brain, full_text, tally)) as stream:
+            async with contextlib.aclosing(_stream_with_permission_prompts(
+                    session_id, brain, full_text, tally, checkpoint['id'] if checkpoint else None)) as stream:
                 async for item in stream:
                     if isinstance(item, str):
                         reply_parts.append(item)
@@ -1043,7 +1051,8 @@ async def _stream_message(session_id: str, text: str, attachment_ids: list[str] 
         prepare_compaction_ahead(session_id)
 
 
-async def _stream_with_permission_prompts(session_id: str, brain, full_text: str, tally: runs.Tally):
+async def _stream_with_permission_prompts(session_id: str, brain, full_text: str, tally: runs.Tally,
+                                          checkpoint_id=None):
     """Reply text, plus any permission request raised while producing it.
 
     A model waiting on approval produces nothing, so simply iterating the
@@ -1074,6 +1083,7 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
     live_drafts = LIVE_STEPS.get()
     drafted: set = set()
     tool_summaries = {}
+    writes = runs.SuccessfulWrites()
     tool_chips = {}
     chip_owner = _chip_owner(session_id)
     try:
@@ -1095,6 +1105,13 @@ async def _stream_with_permission_prompts(session_id: str, brain, full_text: str
                     return
                 before = len(tally.timeline)
                 tally.add(item)
+                if targets := writes.targets(item):
+                    if live_drafts:
+                        yield {"workspace_write": (checkpoint_id, targets)}
+                    elif checkpoint_id:
+                        from services import chat_workspace
+                        await asyncio.to_thread(chat_workspace.note_write, session_id, checkpoint_id, targets,
+                                                checkpoint_id=checkpoint_id)
                 if item.kind is runs.EventKind.TEXT:
                     yield item.data["text"]
                 elif live_drafts and item.kind is runs.EventKind.PROVIDER_WAIT:

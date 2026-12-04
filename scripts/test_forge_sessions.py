@@ -151,7 +151,14 @@ class ForgeSessionTests(unittest.TestCase):
         self.assertTrue(self.service.file(session['id'], 'binary.bin')['binary'])
         (folder / 'large.txt').write_bytes(b'x' * (sessions_module.TEXT_CAP + 1))
         with self.assertRaisesRegex(ValueError, 'size'): self.service.file(session['id'], 'large.txt')
-        with patch.object(sessions_module.confined_files, 'linked', side_effect=lambda p: p.name == 'nested'):
+        open_child = sessions_module.confined_files._open_child
+
+        def reject_link(stack, parent, name, *args):
+            if name == 'nested':
+                raise ValueError('Links cannot be opened.')
+            return open_child(stack, parent, name, *args)
+
+        with patch.object(sessions_module.confined_files, '_open_child', side_effect=reject_link):
             with self.assertRaisesRegex(ValueError, 'Links'): self.service.file(session['id'], 'nested/new file.txt')
             with self.assertRaisesRegex(ValueError, 'Links'): self.service.revert_file(session['id'], 'nested/new file.txt', True)
 

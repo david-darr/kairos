@@ -20,7 +20,12 @@ export function noteWorkspaceCount(sessionId, count) {
 let counting = null;
 export function refreshWorkspaceCount(sessionId) {
   clearTimeout(counting);
-  counting = setTimeout(() => api(`/api/sessions/${encodeURIComponent(sessionId)}/workspace/roots`).then(roots => noteWorkspaceCount(sessionId, Number(roots?.changed) || 0)).catch(() => {}), 400);
+  counting = setTimeout(() => api(`/api/sessions/${encodeURIComponent(sessionId)}/workspace/roots`, { cache: 'no-store' })
+    .then(roots => noteWorkspaceCount(sessionId, Number(roots?.changed) || 0)).catch(() => {}), 400);
+}
+export function refreshWorkspace(sessionId) {
+  if (pane?.sessionId === sessionId) pane.refresh();
+  else refreshWorkspaceCount(sessionId);
 }
 export const isChatWorkspaceOpen = () => !!pane;
 export const chatWorkspaceSession = () => pane?.sessionId || null;
@@ -115,8 +120,9 @@ export async function openChatWorkspace(sessionId, { path = '' } = {}) {
   const host = document.querySelector('.chat-layout');
   if (!host) return;
   const base = `/api/sessions/${encodeURIComponent(sessionId)}/workspace`;
+  const read = path => api(base + path, { cache: 'no-store' });
   const tree = createTree({
-    load: folder => api(`${base}/tree?${new URLSearchParams({ path: folder })}`),
+    load: folder => read(`/tree?${new URLSearchParams({ path: folder })}`),
     onOpen: file => openFile(file),
   });
   const head = panelHead({ title: 'Workspace', sub: '', onClose: closeChatWorkspace, closeLabel: 'Close workspace' });
@@ -133,7 +139,7 @@ export async function openChatWorkspace(sessionId, { path = '' } = {}) {
   const panel = el('aside', { class: 'artifact-panel chat-workspace-pane', role: 'region', 'aria-label': 'Workspace for this chat' }, [head.head, body]);
 
   const state = { tabs: [], active: null, files: new Map(), changes: null };
-  let view = null, disposed = false;
+  let view = null, disposed = false, initializing = true, timer, refreshId = 0;
 
   const onKey = event => {
     if (event.defaultPrevented) return;
@@ -146,7 +152,14 @@ export async function openChatWorkspace(sessionId, { path = '' } = {}) {
     }
   };
   const layout = mountChatPane(host, panel, closeChatWorkspace, { kind: 'workspace' });
-  const current = pane = { panel, layout, sessionId, tree, onKey, get view() { return view; }, openFile, state, dispose: () => { disposed = true; } };
+  const current = pane = { panel, layout, sessionId, tree, onKey, get view() { return view; }, openFile, state,
+    refresh() {
+      clearTimeout(timer);
+      const revision = ++refreshId;
+      timer = setTimeout(() => refresh(revision), 200);
+    },
+    dispose() { disposed = true; clearTimeout(timer); },
+  };
   document.addEventListener('keydown', onKey);
   filesToggle.onclick = () => {
     const open = !body.classList.contains('show-tree');
@@ -179,9 +192,7 @@ export async function openChatWorkspace(sessionId, { path = '' } = {}) {
   function openFile(file) {
     const tab = { key: tabKey(state.rootId, file), root: state.rootId, path: file, name: baseName(file) };
     const next = openTab(state.tabs, tab);
-    const fresh = next.tabs.length !== state.tabs.length;
     state.tabs = next.tabs;
-    if (fresh) loadFile(tab);
     activate(tab.key);
     tree.reveal(file);
   }
@@ -203,14 +214,19 @@ export async function openChatWorkspace(sessionId, { path = '' } = {}) {
   }
 
   async function loadFile(tab) {
-    state.files.set(tab.key, { loading: true });
+    const previous = state.files.get(tab.key);
+    const request = previous?.data ? { ...previous } : { loading: true };
+    state.files.set(tab.key, request);
     try {
-      const [cmod, data] = await Promise.all([forgeVendor(), api(`${base}/file?${new URLSearchParams({ path: tab.path, root: tab.root })}`)]);
-      if (disposed || !state.tabs.includes(tab)) return;
+      const [cmod, data] = await Promise.all([forgeVendor(), read(`/file?${new URLSearchParams({ path: tab.path, root: tab.root })}`)]);
+      if (disposed || state.files.get(tab.key) !== request) return;
+      if (state.active === tab.key) stash();
+      tab.cm = null;
       state.files.set(tab.key, { data, cmod });
       if (state.active === tab.key) show(tab);
     } catch (error) {
-      if (disposed || !state.tabs.includes(tab)) return;
+      if (disposed || state.files.get(tab.key) !== request) return;
+      tab.cm = null;
       state.files.set(tab.key, { error: String(error.message || 'Could not open this file').replace(/^\d+: /, '') });
       if (state.active === tab.key) show(tab);
     }
@@ -221,8 +237,26 @@ export async function openChatWorkspace(sessionId, { path = '' } = {}) {
     state.active = key;
     paintTabs();
     const tab = state.tabs.find(item => item.key === key);
+    if (tab && !state.files.has(key)) loadFile(tab);
     tree.select(tab ? tab.path : null);
     if (tab) show(tab); else show(null);
+  }
+
+  async function refresh(revision) {
+    if (initializing) return;  // the initial load replays pending refreshes when ready
+    try {
+      const [roots, changes] = await Promise.all([read('/roots'), read('/changes')]);
+      if (disposed || revision !== refreshId) return;
+      state.changes = changes;
+      noteWorkspaceCount(sessionId, Number(roots.changed) || 0);
+      tree.setChanges(changes.files, changes.outside);
+      tree.refresh();
+      for (const tab of state.tabs) {
+        if (tab.key === state.active) loadFile(tab);
+        else { tab.cm = null; state.files.delete(tab.key); }
+      }
+      if (!state.active) show(null);
+    } catch { /* the next write or completed turn retries */ }
   }
 
   function showMessage(text) {
@@ -266,7 +300,7 @@ export async function openChatWorkspace(sessionId, { path = '' } = {}) {
   // -- first paint --------------------------------------------------------------------------------------------
   showMessage('Loading…');
   try {
-    const [roots, changes] = await Promise.all([api(`${base}/roots`), api(`${base}/changes`).catch(() => null)]);
+    const [roots, changes] = await Promise.all([read('/roots'), read('/changes').catch(() => null)]);
     if (disposed || pane !== current) return;
     const root = roots.roots[0];
     state.rootId = root.id; state.changes = changes;
@@ -281,5 +315,8 @@ export async function openChatWorkspace(sessionId, { path = '' } = {}) {
   } catch (error) {
     if (disposed || pane !== current) return;
     showMessage(String(error.message || 'Could not open the workspace').replace(/^\d+: /, ''));
+  } finally {
+    initializing = false;
+    if (!disposed && state.rootId && refreshId) current.refresh();
   }
 }

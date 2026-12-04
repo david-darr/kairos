@@ -50,6 +50,16 @@ def visible_packet(packet: dict, user: str, app_window: bool = False) -> dict | 
             return False
     if packet['type'] == 'heartbeat':
         return packet
+    if packet['type'] == 'workspace_changed':
+        from core import accounts
+        from services import chat_workspace
+        try:
+            session = chat_workspace.owned(packet['sessionId'], user)
+        except KeyError:
+            return None
+        if (session.get('workspace_dir') or session.get('forge')) and not accounts.has_machine_access():
+            return None
+        return packet
     if packet['type'] in ('bg_tasks', 'bg_followup'):
         from services.background_tasks import owner_allowed
         return packet if owner_allowed(packet.get('sessionId'), user) else None
@@ -205,6 +215,8 @@ def _finish(session_id: str, run: dict, status: str, error: str | None = None) -
     run["endedAt"] = time.time()
     from services import chat_workspace
     chat_workspace.forget(session_id)
+    broadcast_owner({"type": "workspace_changed", "sessionId": session_id, "turnId": run["turnId"],
+                     "paths": [], "outside": [], "finished": True})
 
 
 def _responded(run: dict) -> None:
@@ -476,8 +488,11 @@ async def _run_stream(session_id: str, run: dict, attachment_ids: list[str], is_
                             run["revision"] += 1
                             _broadcast({"type": "tool_step", "sessionId": session_id,
                                         "turnId": run["turnId"], "revision": run["revision"], "value": value})
-                            from services import chat_workspace   # a finished file write: paths only, owner's windows
-                            changed = chat_workspace.note_step(session_id, run["turnId"], value)
+                        elif key == "workspace_write":
+                            from services import chat_workspace
+                            checkpoint_id, targets = value
+                            changed = await asyncio.to_thread(chat_workspace.note_write, session_id, run["turnId"],
+                                                              targets, checkpoint_id=checkpoint_id)
                             if changed:
                                 broadcast_owner(changed)
                         elif key == "tool_input":

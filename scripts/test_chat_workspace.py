@@ -10,7 +10,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -25,12 +24,14 @@ os.environ["JARVIS_DATA_DIR"] = str(fixture_path)
 os.environ.pop("AUTH_ENABLED", None)
 
 from fastapi import FastAPI  # noqa: E402
-from core import file_checkpoints as cp  # noqa: E402
+from core import accounts, file_checkpoints as cp, runs  # noqa: E402
 from core import session_manager_store as store  # noqa: E402
 from core.middleware import require_user  # noqa: E402
 from core.session_manager import session_manager  # noqa: E402
 from routes import chat_workspace_routes  # noqa: E402
 from services import chat_live, chat_workspace as ws, confined_files  # noqa: E402
+from test_data_support import (TestDataDirectory, make_test_directory_link, remove_test_directory_link,
+                               short_test_name)
 
 app = FastAPI()
 app.include_router(chat_workspace_routes.router)
@@ -43,7 +44,7 @@ def tearDownModule():
 
 class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir=ROOT / "data")
+        self.temp = TestDataDirectory("workspace-read-")
         self.addCleanup(self.temp.cleanup)
         base = Path(self.temp.name)
         self.vault, self.folder, self.source = base / "vault", base / "project", base / "source"
@@ -52,11 +53,12 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         (self.source / ".git").write_text("marker")
         self.patches = [patch.object(cp, "STORE", base / "archive"), patch.object(cp, "BASE_DIR", str(self.source)),
                         patch.object(cp, "resolve_vault_dir", return_value=str(self.vault)),
-                        patch.object(ws, "resolve_vault_dir", return_value=str(self.vault))]
+                        patch.object(ws, "chosen_vault_dir", return_value=str(self.vault))]
         for item in self.patches:
             item.start()
             self.addCleanup(item.stop)
-        ws._meta.clear(), ws._diffs.clear(), ws._touched.clear(), ws._outside.clear()
+        ws._meta.clear()
+        ws._touched.clear()
         self.addCleanup(store.delete_all_sessions)
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
         self.addAsyncCleanup(self.client.aclose)
@@ -74,11 +76,13 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
     def home(self):
         return self.folder if self.pinned else self.vault
 
-    def turn(self, session_id, workspace, edits):
+    def turn(self, session_id, workspace, edits, *targets):
         """One finished reply: snapshot, make the edits, finish (what around_turn does around a model turn)."""
         event = cp._start(f"chat:{session_id}", workspace)
         edits()
+        ws.note_write(session_id, event['id'], list(targets), checkpoint_id=event['id'])
         cp._finish(event)
+        ws.forget(session_id)
         return event
 
     async def get(self, session_id, what, **params):
@@ -116,14 +120,8 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn((await self.get(sid, "file", path=bad)).status_code, (400, 404), bad)
         self.assertEqual((await self.get(sid, "tree", path="../vault")).status_code, 400)
         link = self.folder / "link"
-        made = False
-        try:
-            os.symlink(self.vault, link, target_is_directory=True)
-            made = True
-        except OSError:
-            made = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(self.vault)],
-                                  capture_output=True).returncode == 0
-        if made:
+        if make_test_directory_link(link, self.vault):
+            self.addCleanup(remove_test_directory_link, link)
             self.assertEqual((await self.get(sid, "file", path="link/outside.txt")).status_code, 400)
             self.assertEqual((await self.get(sid, "tree", path="link")).status_code, 400)
             listed = (await self.get(sid, "tree")).json()["entries"]
@@ -156,7 +154,7 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         def edits():
             (self.vault / "12 - Fedstack" / "Week 1" / "lesson.md").write_text("# Lesson\n")
             (self.vault / "12 - Fedstack" / "Capstone" / "plan.md").write_text("# Plan\n")
-        self.turn(sid, None, edits)
+        self.turn(sid, None, edits, "12 - Fedstack/Week 1/lesson.md", "12 - Fedstack/Capstone/plan.md")
         after = (await self.get(sid, "roots")).json()
         self.assertEqual((after["roots"][0]["start"], after["changed"]), ("12 - Fedstack", 2))
         listed = (await self.get(sid, "tree", path="12 - Fedstack")).json()["entries"]
@@ -173,10 +171,11 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         sid = self.chat(pinned=True)
         pin = str(self.folder)
         self.turn(sid, pin, lambda: ((self.folder / "a.py").write_text("one\ntwo\nthree\n"),
-                                     (self.folder / "gone.txt").write_text("temporary, edited\n")))
+                                     (self.folder / "gone.txt").write_text("temporary, edited\n")), "a.py", "gone.txt")
         self.turn(sid, pin, lambda: ((self.folder / "a.py").write_text("one\nTWO\nthree\nfour\n"),
-                                     (self.folder / "b.md").write_text("# B\n"), (self.folder / "gone.txt").unlink()))
-        self.turn(sid, pin, lambda: (self.folder / "b.md").write_text("# B\nmore\n"))
+                                     (self.folder / "b.md").write_text("# B\n"), (self.folder / "gone.txt").unlink()),
+                  "a.py", "b.md", "gone.txt")
+        self.turn(sid, pin, lambda: (self.folder / "b.md").write_text("# B\nmore\n"), "b.md")
         self.turn(sid, pin, lambda: None)  # a reply that changed nothing is not listed
         body = (await self.get(sid, "changes")).json()
         self.assertEqual(len(body["turns"]), 3)
@@ -204,8 +203,10 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         (self.folder / "same.txt").write_text("original\n")
         sid = self.chat(pinned=True)
         pin = str(self.folder)
-        self.turn(sid, pin, lambda: ((self.folder / "same.txt").write_text("changed\n"), (self.folder / "tmp.txt").write_text("t")))
-        self.turn(sid, pin, lambda: ((self.folder / "same.txt").write_text("original\n"), (self.folder / "tmp.txt").unlink()))
+        self.turn(sid, pin, lambda: ((self.folder / "same.txt").write_text("changed\n"), (self.folder / "tmp.txt").write_text("t")),
+                  "same.txt", "tmp.txt")
+        self.turn(sid, pin, lambda: ((self.folder / "same.txt").write_text("original\n"), (self.folder / "tmp.txt").unlink()),
+                  "same.txt", "tmp.txt")
         body = (await self.get(sid, "changes")).json()
         self.assertEqual(body["files"], [])
         self.assertEqual(len(body["turns"]), 2, "each reply still shows what it did")
@@ -213,7 +214,7 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
     async def test_the_viewer_gets_green_and_red_lines(self):
         (self.folder / "f.txt").write_text("a\nb\nc\n")
         sid = self.chat(pinned=True)
-        self.turn(sid, str(self.folder), lambda: (self.folder / "f.txt").write_text("a\nB\nc\nd\n"))
+        self.turn(sid, str(self.folder), lambda: (self.folder / "f.txt").write_text("a\nB\nc\nd\n"), "f.txt")
         opened = (await self.get(sid, "file", path="f.txt")).json()
         self.assertEqual(opened["changed"], "modified")
         self.assertEqual(opened["added_lines"], [2, 4])
@@ -226,12 +227,16 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         sid = self.chat(pinned=True)
         pin = str(self.folder)
         self.turn(sid, pin, lambda: ((self.vault / "elsewhere.md").write_text("secret vault note"),
-                                     (self.folder / "in.txt").write_text("in")))
+                                     (self.vault / "unrelated.md").write_text("unrelated"),
+                                     (self.folder / "unrelated.md").write_text("unrelated"),
+                                     (self.folder / "in.txt").write_text("in")),
+                  "in.txt", str(self.vault / "elsewhere.md"))
         body = (await self.get(sid, "changes")).json()
         self.assertEqual([f["path"] for f in body["files"]], ["in.txt"])
         self.assertEqual(len(body["outside"]), 1)
         self.assertEqual(body["outside"][0]["outside"], True)
-        self.assertTrue(body["outside"][0]["name"].endswith("elsewhere.md"))
+        self.assertEqual(body["outside"][0]["name"], "elsewhere.md")
+        self.assertNotIn("unrelated.md", str(body))
         self.assertEqual(set(body["outside"][0]), {"name", "outside"}, "a name, never contents")
         self.assertNotIn("secret vault note", (await self.get(sid, "changes")).text)
         self.assertEqual((await self.get(sid, "file", path="elsewhere.md")).status_code, 404)
@@ -239,22 +244,22 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
     # -- the live feed ------------------------------------------------------------------------------------------
     def test_a_finished_write_step_makes_a_paths_only_packet(self):
         sid = self.chat(pinned=True)
-        step = lambda name, summary, **kw: {"phase": "finished", "id": "t1", "name": name, "summary": summary,
-                                            "ok": True, "output": "SECRET OUTPUT", **kw}
-        packet = ws.note_step(sid, "turn1", step("Write", str(self.folder / "src" / "new.py")))
+        def note(tool, arguments):
+            event = runs.tool_started("t1", tool, arguments)
+            return ws.note_write(sid, "turn1", event.data.get("write_paths", []))
+
+        packet = note("Write", {"file_path": str(self.folder / "src" / "new.py"), "content": "SECRET OUTPUT"})
         self.assertEqual(packet, {"type": "workspace_changed", "sessionId": sid, "turnId": "turn1",
                                   "paths": [{"root": "folder", "path": "src/new.py"}], "outside": []})
-        relative = ws.note_step(sid, "turn1", step("Edit", "notes.md"))
+        relative = note("Edit", {"file_path": "notes.md"})
         self.assertEqual(relative["paths"], [{"root": "folder", "path": "notes.md"}])
-        many = ws.note_step(sid, "turn1", step("apply_patch", "a.py, b.py"))
+        many = note("apply_patch", {"changes": [{"path": "a.py"}, {"path": "b.py"}]})
         self.assertEqual([p["path"] for p in many["paths"]], ["a.py", "b.py"])
-        far = ws.note_step(sid, "turn1", step("Write", str(self.vault / "far.md")))
-        self.assertEqual((far["paths"], far["outside"]), ([], [str((self.vault / "far.md").resolve())]))
-        for ignored in (step("Bash", "ls"), step("Read", "notes.md"), step("Write", "x.py", ok=False),
-                        {**step("Write", "x.py"), "phase": "started"}, step("Write", ".env"), step("Write", "../up.txt")):
-            self.assertIsNone(ws.note_step(sid, "turn1", ignored), ignored)
+        far = note("Write", {"path": str(self.vault / "far.md")})
+        self.assertEqual((far["paths"], far["outside"]), ([], ["far.md"]))
+        for tool, target in (("Bash", "ls"), ("Read", "notes.md"), ("Write", ".env"), ("Write", "../up.txt")):
+            self.assertIsNone(note(tool, {"path": target}))
         self.assertNotIn("SECRET OUTPUT", str(packet))
-        self.assertEqual(sorted(name for _, name in ws._touched[sid]["paths"]), ["a.py", "b.py", "notes.md", "src/new.py"])
 
     async def test_during_a_turn_a_written_file_is_diffed_against_the_turns_start(self):
         (self.folder / "f.txt").write_text("one\ntwo\n")
@@ -264,8 +269,7 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(ws, "_processing", return_value=True):
             (self.folder / "f.txt").write_text("one\nTWO\nthree\n")
             (self.folder / "new.txt").write_text("fresh\n")
-            ws.note_step(sid, "t", {"phase": "finished", "name": "Edit", "summary": str(self.folder / "f.txt"), "ok": True})
-            ws.note_step(sid, "t", {"phase": "finished", "name": "Write", "summary": "new.txt", "ok": True})
+            ws.note_write(sid, "t", ["f.txt", "new.txt"], checkpoint_id=event["id"])
             body = (await self.get(sid, "changes")).json()
             self.assertTrue(body["running"])
             live = body["turns"][0]
@@ -288,7 +292,7 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         sid = self.chat(pinned=True)
         with patch.object(ws, "_processing", return_value=True):
             (self.folder / "f.txt").write_text("two\n")
-            ws.note_step(sid, "t", {"phase": "finished", "name": "Write", "summary": "f.txt", "ok": True})
+            ws.note_write(sid, "t", ["f.txt"])
             row = (await self.get(sid, "changes")).json()["turns"][0]["files"][0]
         self.assertEqual((row["path"], row["base"], row["added"], row["hunks"]), ("f.txt", "none", None, []))
 
@@ -320,7 +324,7 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
     async def test_nothing_here_writes(self):
         (self.folder / "a.txt").write_text("keep\n")
         sid = self.chat(pinned=True)
-        self.turn(sid, str(self.folder), lambda: (self.folder / "b.txt").write_text("b\n"))
+        self.turn(sid, str(self.folder), lambda: (self.folder / "b.txt").write_text("b\n"), "b.txt")
         def listing():
             return sorted((p.relative_to(self.folder).as_posix(), p.stat().st_mtime_ns, p.stat().st_size)
                           for p in self.folder.rglob("*") if p.is_file())
@@ -333,8 +337,211 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 reply = await getattr(self.client, method)(f"/api/sessions/{sid}/workspace/{what}")
                 self.assertEqual(reply.status_code, 405, f"{method} {what}")
 
+    async def test_pin_requires_current_machine_grant_and_excludes_private_storage(self):
+        sid = self.chat(pinned=True)
+        (self.folder / "x.txt").write_text("mine")
+        routes = [("roots", {}), ("tree", {}), ("file", {"path": "x.txt"}), ("changes", {})]
+        with patch.object(accounts, "has_machine_access", return_value=False):
+            for route, params in routes:
+                self.assertEqual((await self.get(sid, route, **params)).status_code, 400)
+            self.assertIsNone(ws.note_write(sid, "t", ["x.txt"]))
+        private = self.folder / "accounts" / "another"
+        private.mkdir(parents=True)
+        (private / "x.txt").write_text("another account")
+        private_sid = self.chat(workspace_dir=str(private))
+        with patch.object(accounts, "ACCOUNTS_DIR", str(private.parent)), \
+             patch.object(accounts, "effective_account", return_value="local"):
+            for route, params in routes:
+                self.assertEqual((await self.get(private_sid, route, **params)).status_code, 400)
+            self.assertNotIn("accounts", [r["name"] for r in (await self.get(sid, "tree")).json()["entries"]])
+            self.assertEqual((await self.get(sid, "file", path="accounts/another/x.txt")).status_code, 400)
+
+    async def test_forge_pin_is_revalidated_at_each_entry_point(self):
+        from services.forge_sessions import forge_sessions
+        sid = self.chat(pinned=True, forge={"worktree": str(self.folder)})
+        with patch.object(type(forge_sessions), "workspace", return_value=self.folder) as verified:
+            self.assertEqual((await self.get(sid, "roots")).status_code, 200)
+            self.assertEqual((await self.get(sid, "tree")).status_code, 200)
+            self.assertEqual(verified.call_count, 2)
+            verified.side_effect = ValueError("Forge worktree no longer registered")
+            self.assertEqual((await self.get(sid, "changes")).status_code, 400)
+
+    async def test_link_swapped_in_after_root_validation_cannot_be_opened_or_listed(self):
+        sid = self.chat(pinned=True)
+        sub = self.folder / "inside"
+        sub.mkdir()
+        (self.vault / "marker.txt").write_text("outside root")
+        real = confined_files._open_child
+        trial = self.folder / "trial-link"
+        if not make_test_directory_link(trial, self.vault):
+            if os.name == "nt":
+                with patch.object(confined_files.win, "attributes", return_value=0x410):
+                    self.assertEqual((await self.get(sid, "tree", path="inside")).status_code, 400)
+            else:
+                with patch.object(os, "open", side_effect=OSError(40, "no follow")):
+                    self.assertEqual((await self.get(sid, "tree", path="inside")).status_code, 400)
+            return
+        remove_test_directory_link(trial)
+        for route, name in (("file", "inside/marker.txt"), ("tree", "inside")):
+            moved = self.folder / "saved"
+
+            def swap(stack, parent, part, *args):
+                if part == sub.name and not moved.exists():
+                    sub.rename(moved)
+                    self.assertTrue(make_test_directory_link(sub, self.vault))
+                return real(stack, parent, part, *args)
+
+            try:
+                with patch.object(confined_files, "_open_child", side_effect=swap):
+                    response = await self.get(sid, route, path=name)
+                self.assertTrue(moved.exists(), "swap ran after opening the root")
+                self.assertIn(response.status_code, (400, 404))
+                self.assertNotIn("outside root", response.text)
+            finally:
+                if moved.exists():
+                    remove_test_directory_link(sub)
+                    moved.rename(sub)
+
+    async def test_credentials_use_one_policy_for_tree_file_and_history(self):
+        sid = self.chat(pinned=True)
+        git = self.folder / ".git"
+        store_path = self.folder / "credentials.json"
+        env = self.folder / ".env.production"
+        git.mkdir()
+        (git / "config").write_text("git-private")
+        self.turn(sid, str(self.folder), lambda: (env.write_text("env-private"), store_path.write_text("key-private")),
+                  env.name, store_path.name)
+        self.assertFalse((await self.get(sid, "tree")).json()["entries"])
+        self.assertFalse((await self.get(sid, "changes")).json()["turns"])
+        for path in (git, store_path, env):
+            alias = short_test_name(path)
+            requested = (alias or path.name) + ("/config" if path == git else "")
+            self.assertEqual((await self.get(sid, "file", path=requested)).status_code, 400)
+            if os.name == "nt" and not alias:
+                disguise = self.folder / ("safe" if path == git else "safe.txt")
+                if path == git:
+                    disguise.mkdir()
+                else:
+                    disguise.write_text("canonical policy blocks this")
+                canonical = confined_files.win.canonical
+
+                def canonical_name(handle):
+                    opened = Path(canonical(handle))
+                    return str(path if opened == disguise else opened)
+
+                with patch.object(confined_files.win, "canonical", side_effect=canonical_name):
+                    self.assertEqual((await self.get(sid, "file", path=disguise.name)).status_code, 400)
+                disguise.rmdir() if disguise.is_dir() else disguise.unlink()
+
+    async def test_same_spelling_replacement_and_case_distinct_roots_cannot_inherit_history(self):
+        sid = self.chat(pinned=True)
+        pin = str(self.folder)
+        event = self.turn(sid, pin, lambda: (self.folder / "f.txt").write_text("historical"), "f.txt")
+        self.assertIn("historical", (await self.get(sid, "changes")).text)
+        old_id = next(r["identity"] for r in event["roots"] if r["path"] == pin)
+        self.folder.rename(self.folder.with_name("old-project"))
+        self.folder.mkdir()
+        (self.folder / "f.txt").write_text("new root")
+        with confined_files.anchor(self.folder) as replacement:
+            self.assertNotEqual(replacement.identity, old_id)
+        self.assertEqual((await self.get(sid, "changes")).json()["turns"], [])
+        self.assertEqual((await self.get(sid, "file", path="f.txt")).json()["content"], "new root")
+
+        parent = self.folder / "case"
+        parent.mkdir()
+        if os.name == "nt":
+            if subprocess.run(["fsutil", "file", "setCaseSensitiveInfo", str(parent), "enable"],
+                              capture_output=True).returncode:
+                return  # verified distinct identity at the same spelling above
+        lower, upper = parent / "project", parent / "PROJECT"
+        lower.mkdir()
+        upper.mkdir()
+        self.assertNotEqual(cp._repo(lower, create=False), cp._repo(upper, create=False))
+        session_manager.set_workspace(sid, str(lower))
+        self.turn(sid, str(lower), lambda: (lower / "visible.txt").write_text("lower-root bytes"), "visible.txt")
+        self.assertIn("lower-root bytes", (await self.get(sid, "changes")).text)
+        session_manager.set_workspace(sid, str(upper))
+        (upper / "visible.txt").write_text("upper-root bytes")
+        self.assertEqual((await self.get(sid, "changes")).json()["turns"], [])
+        self.assertEqual((await self.get(sid, "file", path="visible.txt")).json()["content"], "upper-root bytes")
+
+    async def test_metadata_cache_is_source_independent_in_both_directions(self):
+        one, two = self.chat(pinned=True), self.chat(pinned=True)
+        self.turn(one, str(self.folder), lambda: (self.folder / "one").write_text("first"), "one")
+        self.turn(two, str(self.folder), lambda: (self.folder / "two").write_text("second"), "two")
+        for sid, expected in ((one, "one"), (two, "two"), (one, "one")):
+            self.assertEqual([row["path"] for row in (await self.get(sid, "changes")).json()["files"]], [expected])
+
+    async def test_concurrent_change_to_a_written_file_is_not_attributed_after_the_step(self):
+        sid = self.chat(pinned=True)
+        event = cp._start(f"chat:{sid}", str(self.folder))
+        written = self.folder / "same.txt"
+        written.write_text("tool output")
+        ws.note_write(sid, "t", ["same.txt"], checkpoint_id=event["id"])
+        written.write_text("concurrent content")
+        with patch.object(ws, "_processing", return_value=True):
+            live = await self.get(sid, "changes")
+            self.assertNotIn("concurrent content", live.text)
+        cp._finish(event)
+        self.assertEqual((await self.get(sid, "changes")).json()["turns"], [])
+
+    async def test_requests_bound_scan_diff_blob_and_response_sizes(self):
+        sid = self.chat(pinned=True)
+        for i in range(12):
+            (self.folder / f"{i}.txt").write_text("before\n")
+        with patch.object(ws, "MAX_SCAN", 4):
+            listed = (await self.get(sid, "tree")).json()
+            self.assertTrue(listed["truncated"])
+            self.assertLessEqual(len(listed["entries"]), 4)
+        paths = [f"{i}.txt" for i in range(12)]
+
+        def edits():
+            for name in paths:
+                (self.folder / name).write_text("after\n" * 500 + "x" * 80_000)
+            (self.folder / "lines").write_text("\n" * (ws.MAX_DIFF_LINES + 1))
+            (self.folder / "large").write_bytes(b"x" * (confined_files.TEXT_CAP + 1))
+
+        self.turn(sid, str(self.folder), edits, *paths, "lines", "large")
+        with patch.object(ws, "MAX_RESPONSE_BYTES", 600_000):
+            reply = await self.get(sid, "changes")
+        self.assertLessEqual(len(reply.content), 600_000)
+        self.assertTrue(reply.json()["truncated"])
+        files = {row["path"]: row for row in reply.json()["files"]}
+        self.assertTrue(files["lines"]["too_large"])
+        self.assertTrue(files["large"]["too_large"])
+        with patch.object(ws, "MAX_EVENT_BYTES", 10):
+            self.assertTrue((await self.get(sid, "changes")).json()["truncated"])
+
+    async def test_cold_gets_do_not_seed_vault_or_create_checkpoint_repo_and_are_no_store(self):
+        self.vault.rmdir()
+        sid = self.chat()
+        for what, params in (("roots", {}), ("tree", {}), ("file", {"path": "not-created"}), ("changes", {})):
+            response = await self.get(sid, what, **params)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual((await self.get(sid, "file")).headers["Cache-Control"], "no-store")
+        self.assertFalse(self.vault.exists())
+        self.assertFalse(cp.store().exists())
+        (self.vault).mkdir()
+        with self.assertRaises(FileNotFoundError):
+            cp.read_blob(self.vault, "0" * 40)
+        self.assertFalse(cp.store().exists())
+
 
 class LivePacketVisibilityTests(unittest.TestCase):
+    def test_turn_completion_sends_a_workspace_refresh_to_the_owner(self):
+        sid = session_manager.create_session("Mine", owner_user="amy")["id"]
+        try:
+            run = {"status": "processing", "revision": 0, "turnId": "finished-turn"}
+            with patch.object(chat_live, "_broadcast"), patch.object(chat_live, "broadcast_owner") as emit:
+                chat_live._finish(sid, run, "done")
+            packet, = emit.call_args.args
+            self.assertTrue(packet["finished"])
+            self.assertEqual(chat_live.visible_packet(packet, "amy"), packet)
+            with patch("core.auth.auth_manager.is_admin", return_value=True):
+                self.assertIsNone(chat_live.visible_packet(packet, "bea"))
+        finally:
+            store.delete_all_sessions()
+
     def test_the_packet_reaches_only_its_chats_owner(self):
         sid = None
         try:
@@ -343,8 +550,22 @@ class LivePacketVisibilityTests(unittest.TestCase):
             packet = {"type": "workspace_changed", "sessionId": sid, "turnId": "t", "paths": [], "outside": []}
             self.assertEqual(chat_live.visible_packet(packet, "amy"), packet)
             self.assertIsNone(chat_live.visible_packet(packet, "bea"))
+            with patch("core.auth.auth_manager.is_admin", return_value=True):
+                self.assertIsNone(chat_live.visible_packet(packet, "bea"))
         finally:
             if sid:
+                store.delete_all_sessions()
+
+    def test_legacy_ownerless_chat_uses_the_database_account(self):
+        with accounts.as_account("legacy"), patch("core.auth.auth_manager.username_for_account", return_value="amy"):
+            session = session_manager.create_session("Legacy")
+            try:
+                sid = session["id"]
+                packet = {"type": "workspace_changed", "sessionId": sid}
+                self.assertEqual(chat_live.visible_packet(packet, "amy"), packet)
+                with patch("core.auth.auth_manager.is_admin", return_value=True):
+                    self.assertIsNone(chat_live.visible_packet(packet, "bea"))
+            finally:
                 store.delete_all_sessions()
 
 

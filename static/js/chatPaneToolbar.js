@@ -3,7 +3,7 @@ import { paneIsOpen, closePaneKind } from './chatPaneStack.js';
 import { showArtifactPane } from './chatContent.js';
 import { ICONS } from './icons.js';
 import { openBrowser, closeBrowser, isBrowserOpen } from './browserPane.js';
-import { openChatWorkspace, closeChatWorkspace, isChatWorkspaceOpen, workspaceChangedCount, refreshWorkspaceCount } from './chatWorkspacePane.js';
+import { openChatWorkspace, closeChatWorkspace, isChatWorkspaceOpen, workspaceChangedCount, refreshWorkspace } from './chatWorkspacePane.js';
 
 const ICON_CODE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5 10.5 19"/></svg>';
 const ICON_GLOBE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
@@ -85,8 +85,9 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
   document.addEventListener('kairos:chat-session', changedDesign);
   document.addEventListener('kairos:live-snapshot', changedDesign);  // a dropped design packet is made up for by the next snapshot
   for (const event of ['kairos:chat-panes', 'kairos:background-ui', 'kairos:makes-changed', 'kairos:workspace-count']) document.addEventListener(event, paint);
-  // A file write in this chat (chatStream.js): read how many files changed, unless the pane is open and reads for itself.
-  const wrote = event => { if (event.detail?.sessionId === getSessionId() && !isChatWorkspaceOpen()) refreshWorkspaceCount(event.detail.sessionId); };
+  const wrote = event => {
+    if (event.detail?.sessionId === getSessionId()) refreshWorkspace(event.detail.sessionId);
+  };
   document.addEventListener('kairos:workspace-changed', wrote);
   refresh();
   return () => { disposed = true; revision++; toolbar.remove(); newWindow.remove(); menuItem.remove();

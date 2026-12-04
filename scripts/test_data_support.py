@@ -5,10 +5,46 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
 from unittest.mock import patch
+
+
+def make_test_directory_link(link, target):
+    """Use a junction on Windows, where unprivileged symbolic links can be disabled."""
+    if os.name == 'nt':
+        result = subprocess.run(['cmd.exe', '/d', '/c', 'mklink', '/J', str(link), str(target)],
+                                capture_output=True)
+        return result.returncode == 0
+    try:
+        link.symlink_to(target, target_is_directory=True)
+        return True
+    except OSError:
+        return False
+
+
+def remove_test_directory_link(link):
+    if os.name == 'nt':
+        link.rmdir()
+    else:
+        link.unlink()
+
+
+def short_test_name(path):
+    """Return a real short alias if this volume generates one."""
+    if os.name != 'nt':
+        return None
+    import ctypes
+    from ctypes import wintypes
+    short = ctypes.WinDLL('kernel32').GetShortPathNameW
+    short.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD)
+    short.restype = wintypes.DWORD
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = short(str(path), buffer, len(buffer))
+    alias = Path(buffer.value).name if 0 < length < len(buffer) else None
+    return alias if alias and alias.casefold() != path.name.casefold() else None
 
 
 class TestDataDirectory:

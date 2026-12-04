@@ -83,4 +83,76 @@ assert.equal(nextIndex(5, -1, 'ArrowDown'), 0, 'nothing focused: the first row')
 assert.equal(nextIndex(0, -1, 'ArrowDown'), -1, 'no rows');
 assert.equal(nextIndex(5, 2, 'Tab'), 2, 'another key moves nothing');
 
-console.log('PASS: chat workspace tree rules');
+async function workspaceRefresh() {
+  const modules = ['chatWorkspacePane', 'chatPaneToolbar'].map(name =>
+    fs.readFileSync(path.join(__dirname, `../static/js/${name}.js`), 'utf8')
+      .replace(/^import .*;\r?\n/gm, '').replace(/export /g, ''));
+  const listeners = new Map(), timers = new Map(), requests = [];
+  let timer = 0, treeRefreshes = 0, changed = 0;
+  const el = () => ({
+    classList: { add() {}, toggle() {}, contains: () => false },
+    append() {}, replaceChildren() {}, remove() {}, setAttribute() {}, insertBefore() {},
+    querySelector: () => null,
+  });
+  const document = {
+    querySelector(selector) { return selector === '.chat-layout' ? el() : null; },
+    addEventListener(type, callback) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(callback);
+    },
+    removeEventListener(type, callback) { listeners.get(type)?.delete(callback); },
+    dispatchEvent(event) { for (const callback of listeners.get(event.type) || []) callback(event); },
+  };
+  class CustomEvent {
+    constructor(type, { detail }) { Object.assign(this, { type, detail }); }
+  }
+  const sandbox = vm.createContext({
+    document, CustomEvent, el, URLSearchParams, baseName, closeTab, openTab, tabKey,
+    setTimeout(callback) { timers.set(++timer, callback); return timer; },
+    clearTimeout(id) { timers.delete(id); },
+    window: {}, matchMedia: () => ({ matches: false }), ICONS: {},
+    paneIsOpen: () => false, isBrowserOpen: () => false,
+    mountChatPane: () => ({ dispose() {} }),
+    panelHead: () => ({ head: el(), setSub() {} }),
+    createTree: () => ({ element: el(), select() {}, reveal() {}, focus() {}, setRoot() {},
+      dispose() {}, refresh() { treeRefreshes++; }, setChanges() {} }),
+    forgeVendor: async () => null,
+    api: async (url, options) => {
+      if (!url.includes('/workspace/')) return [];
+      requests.push([url, options.cache]);
+      if (url.endsWith('/roots')) return { roots: [{ id: 'folder', kind: 'folder' }], changed };
+      if (url.endsWith('/changes')) return { files: [], outside: [] };
+      return { name: 'Test', binary: true, size: 1 };
+    },
+  });
+  vm.runInContext(modules.join('\n') + '\nthis.getPane = () => pane; this.getCount = workspaceChangedCount;', sandbox);
+  const dispose = sandbox.mountChatPaneToolbar({
+    header: el(), host: el(), getSessionId: () => 'mine', getComputer: () => null, menu: el(),
+    backgroundTasks: { getState: () => ({ available: false }) },
+  });
+  await sandbox.openChatWorkspace('mine', { path: 'first.txt' });
+  sandbox.getPane().openFile('selected.txt');
+  await Promise.resolve();
+  for (const finished of [false, true]) {
+    requests.length = 0;
+    changed++;
+    document.dispatchEvent(new CustomEvent('kairos:workspace-changed', { detail: { sessionId: 'other', finished } }));
+    assert.equal(timers.size, 0, 'other chats do not refresh this pane');
+    document.dispatchEvent(new CustomEvent('kairos:workspace-changed', { detail: { sessionId: 'mine', finished } }));
+    const pending = [...timers.values()];
+    timers.clear();
+    await Promise.all(pending.map(callback => callback()));
+    assert.equal(sandbox.getPane().state.active, 'folder:selected.txt');
+    assert.deepEqual(sandbox.getPane().state.tabs.map(tab => tab.path), ['first.txt', 'selected.txt']);
+    assert.ok(requests.some(([url]) => url.endsWith('/changes')));
+    assert.ok(requests.some(([url]) => url.includes('/file?path=selected.txt')));
+    assert.ok(requests.every(([, cache]) => cache === 'no-store'));
+    assert.equal(sandbox.getCount('mine'), changed);
+  }
+  assert.equal(treeRefreshes, 2);
+  sandbox.closeChatWorkspace();
+  dispose();
+}
+
+workspaceRefresh().then(() => console.log('PASS: chat workspace tree and refresh rules'))
+  .catch(error => { console.error(error); process.exitCode = 1; });

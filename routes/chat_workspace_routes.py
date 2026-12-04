@@ -3,11 +3,32 @@ Read only. Every route is the chat owner's alone; a path is confined to the chat
 import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 
 from core.middleware import require_user
 from services import chat_workspace
 
-router = APIRouter(prefix="/api/sessions", tags=["chat workspace"])
+class PrivateWorkspaceRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def private(request):
+            try:
+                response = await handler(request)
+            except HTTPException as error:
+                error.headers = {**(error.headers or {}), "Cache-Control": "no-store"}
+                raise
+            except RequestValidationError as error:
+                response = await request_validation_exception_handler(request, error)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
+        return private
+
+
+router = APIRouter(prefix="/api/sessions", tags=["chat workspace"], route_class=PrivateWorkspaceRoute)
 
 
 async def _call(session_id: str, user: str, fn, *args):
@@ -19,8 +40,10 @@ async def _call(session_id: str, user: str, fn, *args):
         raise HTTPException(status_code=404, detail=str(error).strip("'\"")) from error
     except FileNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
-    except (ValueError, OSError) as error:
+    except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+    except OSError as error:
+        raise HTTPException(status_code=400, detail="This workspace path could not be opened.") from error
 
 
 @router.get("/{session_id}/workspace/roots")

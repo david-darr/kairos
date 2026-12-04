@@ -1,12 +1,4 @@
-"""A chat's workspace: a read-only view of the files that chat works on (2026-12-03).
-
-One service answers for one chat and its owner. Its root is exactly what the chat's file tools reach and what
-file checkpoints already watch: the pinned folder if the chat has one, otherwise the vault. It never writes a
-file. "Changes" come from the chat's checkpoint events (core/file_checkpoints.py), so they need no Git; during a
-running turn the event's saved starting manifest is the diff base for the files a tool just wrote.
-
-Files outside the root (a shell command that wrote elsewhere) are returned as names only, `outside: True`.
-"""
+"""Owner-only, read-only filesystem view of a chat's work."""
 import difflib
 import json
 import logging
@@ -15,25 +7,43 @@ import re
 import threading
 import zlib
 from collections import OrderedDict
+from contextlib import ExitStack, contextmanager
+from itertools import islice
 from pathlib import Path
+from types import SimpleNamespace
 
-from core import file_checkpoints, workspace as workspace_guard
-from core.auth import SINGLE_USER
+from core import accounts, file_checkpoints, workspace as workspace_guard
+from core.auth import SINGLE_USER, auth_manager
 from core.session_manager import session_manager
-from core.vault import resolve_vault_dir
+from core.vault import chosen_vault_dir
 from services import confined_files
-from services.confined_files import TEXT_CAP, confined
+from services.confined_files import TEXT_CAP
 
 logger = logging.getLogger(__name__)
 
-MAX_TURNS = 50          # newest finished replies the Changes list reads
-MAX_ENTRIES = 2000      # one folder's listing
+MAX_TURNS = 50
+MAX_ENTRIES = 2000
+MAX_SCAN = 4000
 MAX_OUTSIDE = 200
+MAX_CHANGES = 200
+MAX_EVENTS_SCANNED = 4096
+MAX_EVENT_BYTES = 2 * 1024 * 1024
+MAX_METADATA_BYTES = 16 * 1024 * 1024
+MAX_RESPONSE_BYTES = 1024 * 1024
+MAX_FILE_RESPONSE_BYTES = 2 * TEXT_CAP
 PATCH_CAP = 100_000
-HIDDEN = set(file_checkpoints.SKIP_DIRS) | {'.obsidian', '.trash'}
-# The tool names whose finished step means "a file was just written" (Claude, Codex, Kairos tools).
-WRITE_TOOLS = {'write', 'edit', 'multiedit', 'notebookedit', 'apply_patch', 'str_replace_editor',
-               'create_file', 'write_file', 'edit_file', 'replace_in_file'}
+MAX_DIFF_LINES = 1200
+MAX_DIFF_PAIR_WORK = 300_000
+HIDDEN = file_checkpoints.SKIP_DIRS | {'.obsidian', '.trash'}
+CREDENTIAL_STORES = {
+    '.aws', '.azure', '.kube', '.docker', '.password-store', '.config', '.git-credentials',
+    '.npmrc', '.pypirc', '.netrc', '_netrc', '.vault-token', '.terraformrc', '.secret_key',
+    '.envrc', '.pgpass', 'pgpass.conf', '.keyring', '.credentials', '.secrets',
+    'credentials', 'credentials.json', 'application_default_credentials.json', 'service-account.json',
+    'secrets.json', 'secrets.yaml', 'secrets.yml', 'login data', 'logins.json', 'key4.db', 'cookies',
+    'auth.json', 'token.json', 'tokens.json', 'hosts.yml', 'htpasswd', '.htpasswd', 'file_checkpoints',
+}
+CREDENTIAL_SUFFIXES = {'.key', '.pem', '.p12', '.pfx', '.kdbx'}
 LANGUAGES = {'.py': 'python', '.js': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript', '.jsx': 'jsx',
              '.ts': 'typescript', '.tsx': 'tsx', '.json': 'json', '.md': 'markdown', '.markdown': 'markdown',
              '.html': 'html', '.htm': 'html', '.css': 'css', '.sql': 'sql', '.yml': 'yaml', '.yaml': 'yaml',
@@ -41,399 +51,486 @@ LANGUAGES = {'.py': 'python', '.js': 'javascript', '.mjs': 'javascript', '.cjs':
              '.c': 'c', '.h': 'c', '.cpp': 'cpp', '.cs': 'csharp', '.rb': 'ruby', '.php': 'php', '.txt': 'text'}
 
 _lock = threading.Lock()
-_meta: dict[str, tuple] = {}          # event file -> ((mtime_ns, size), meta or None)
-_diffs: OrderedDict = OrderedDict()    # diff cache, keyed by what it was computed from
-_touched: dict[str, dict] = {}         # session id -> {"turn": id, "paths": {(root id, path)}}, the running turn only
-_outside: dict[str, dict] = {}         # session id -> names a write tool put outside the root
+_meta = OrderedDict()
+_meta_bytes = 0
+_touched: dict[tuple, dict] = {}
 
-
-# -- who may ask -------------------------------------------------------------------------------------------------
 
 def owned(session_id: str, user: str) -> dict:
-    """The chat, or KeyError (a 404): only its owner, never another account's, never an admin flag alone."""
-    from services.chat_live import require_session
-    from fastapi import HTTPException
-    try:
-        session = require_session(session_id, user)
-    except HTTPException as error:
-        raise KeyError('session not found') from error
+    """Resolve old ownerless records through the account that actually stores the chat."""
+    session = session_manager.get_session(session_id)
+    if not session or (session.get('forge') and not auth_manager.is_admin(user)):
+        raise KeyError('session not found')
     owner = session.get('owner_user')
-    if owner != user and not (owner is None and user == SINGLE_USER):
-        from core.auth import auth_manager
-        if not (owner is None and auth_manager.is_admin(user)):
+    if owner is None:
+        account = accounts.effective_account()
+        real_owner = auth_manager.username_for_account(account)
+        if user != real_owner and not (user == SINGLE_USER and account == accounts.local_account()):
             raise KeyError('session not found')
+    elif owner != user:
+        raise KeyError('session not found')
     return session
 
 
-# -- roots -------------------------------------------------------------------------------------------------------
-
-def roots(session: dict) -> list[dict]:
-    """What this chat's file tools reach: its pinned folder, else the vault."""
-    pinned = session.get('workspace_dir')
-    if pinned and Path(pinned).is_dir():
-        path = Path(pinned).resolve()
-        return [dict(id='folder', kind='folder', label=path.name or str(path), path=path)]
-    path = Path(resolve_vault_dir()).resolve()
-    return [dict(id='vault', kind='vault', label='Vault', path=path)]
-
-
-def _root(session: dict, root_id: str | None) -> dict:
-    found = roots(session)[0]
-    if root_id and root_id != found['id']:
-        raise KeyError('root not found')
-    return found
-
-
-def _readable(root: Path, name: str, directory: bool = False) -> Path:
-    path = confined(root, name, directory)
-    if name and workspace_guard._is_sensitive_path(name.replace('/', os.sep)):
+def _allowed_name(name):
+    folded = name.casefold()
+    if (folded in HIDDEN or folded in CREDENTIAL_STORES or folded.startswith('.env.')
+            or Path(folded).suffix in CREDENTIAL_SUFFIXES or workspace_guard._is_sensitive_path(name)):
         raise ValueError('This file is not shown.')
-    return path
 
 
-# -- checkpoint events -------------------------------------------------------------------------------------------
+@contextmanager
+def _root(session, requested=None):
+    account = accounts.effective_account()
+    privacy = confined_files.private_guard(account)
+    pinned = session.get('workspace_dir')
+    kind = 'folder' if pinned or session.get('forge') else 'vault'
+    if requested and kind != requested:
+        raise KeyError('root not found')
+    if kind == 'folder':
+        accounts.require_machine_access('Workspace')
+        if not pinned:
+            raise ValueError('Forge workspace is unavailable.')
+        path = Path(os.path.abspath(pinned))
+    else:
+        path = Path(os.path.abspath(chosen_vault_dir(account)))
 
-def _event_meta(event: dict, source: str):
-    if event.get('source') != source:
-        return None
-    return dict(id=event['id'], created=event['created'], finished=event.get('finished'), status=event['status'],
-                roots=[dict(path=r['path'], changes=r.get('changes', []),
-                            created_unprotected=r.get('created_unprotected', []),
-                            before_files=r.get('before_files') if event['status'] == 'running' else None)
-                       for r in event['roots']])
+    def check_root(canonical):
+        privacy(canonical)
+        if len(canonical.parts) < 2:
+            raise ValueError('Choose a folder within the filesystem.')
+        for part in canonical.parts[1:]:
+            _allowed_name(part)
+        if not accounts.has_machine_access(account):
+            own = Path(accounts.account_dir(account, create=False)).resolve()
+            if canonical.parts[:len(own.parts)] != own.parts:
+                raise ValueError(accounts.MACHINE_ACCESS_MESSAGE)
 
+    def policy(child):
+        privacy(child)
+        _allowed_name(child.name)
 
-def _events(session_id: str) -> list[dict]:
-    """This chat's checkpoint events, newest first. Each file is parsed once per change of its stamp."""
-    source = f'chat:{session_id}'
-    try:
-        files = list((file_checkpoints.store() / 'events').glob('*.json'))
-    except OSError:
-        return []
-    found = []
-    for file in files:
+    with ExitStack() as stack:
         try:
-            info = file.stat()
-        except OSError:
-            continue
-        stamp, key = (info.st_mtime_ns, info.st_size), str(file)
-        with _lock:
-            hit = _meta.get(key)
-        if hit is None or hit[0] != stamp:
-            try:
-                meta = _event_meta(json.loads(file.read_text(encoding='utf-8')), source)
-            except (OSError, ValueError, KeyError):
-                meta = None
-            with _lock:
-                _meta[key] = (stamp, meta)
+            opened = stack.enter_context(confined_files.anchor(path))
+        except FileNotFoundError:
+            if kind != 'vault':
+                raise
+            # A new vault has no files yet. Check its existing ancestors before exposing its label.
+            parent = path.parent
+            while True:
+                try:
+                    existing = stack.enter_context(confined_files.anchor(parent))
+                    break
+                except FileNotFoundError:
+                    parent = parent.parent
+            check_root(existing.path.joinpath(*path.parts[len(parent.parts):]))
+            opened = None
         else:
-            meta = hit[1]
-        if meta and meta['status'] in ('changed', 'running'):
-            found.append(meta)
-    return sorted(found, key=lambda e: e['created'], reverse=True)
+            path = opened.path
+            check_root(path)
+            if session.get('forge'):
+                from services.forge_sessions import forge_sessions
+                verified = forge_sessions.workspace(session['id'])
+                with confined_files.anchor(verified) as forge_root:
+                    if forge_root.identity != opened.identity:
+                        raise ValueError('Forge workspace changed.')
+        yield SimpleNamespace(id=kind, label='Vault' if kind == 'vault' else path.name or str(path),
+                              path=path, opened=opened, policy=policy,
+                              identity=opened.identity if opened else None)
 
 
-def _same(a: str, b) -> bool:
-    return os.path.normcase(a) == os.path.normcase(str(b))
+def _public(root):
+    return dict(id=root.id, kind=root.id, label=root.label, path=str(root.path))
 
 
-def _processing(session_id: str) -> bool:
-    from services import chat_live
-    return chat_live.is_processing(session_id)
+def _relative(root, path):
+    return '/'.join(path.parts[len(root.path.parts):])
 
 
-def _running(session_id: str, events: list[dict]) -> dict | None:
-    if not _processing(session_id):
-        return None
-    return next((e for e in events if e['status'] == 'running'), None)
-
-
-# -- diffs -------------------------------------------------------------------------------------------------------
-
-def _cache(key, make):
-    with _lock:
-        if key in _diffs:
-            _diffs.move_to_end(key)
-            return _diffs[key]
-    value = make()
-    with _lock:
-        _diffs[key] = value
-        while len(_diffs) > 600:
-            _diffs.popitem(last=False)
-    return value
-
-
-def _decode(body: bytes | None):
-    if body is None:
-        return ''
-    if b'\0' in body:
-        return None
+def _visible(root, name, *, must_match=True):
+    if not root.opened:
+        return False
     try:
-        return body.decode('utf-8')
-    except UnicodeDecodeError:
-        return None
-
-
-def _unified(name: str, old: str, new: str) -> str:
-    out = ''
-    for line in difflib.unified_diff(old.splitlines(True), new.splitlines(True), 'a/' + name, 'b/' + name):
-        out += line if line.endswith('\n') else line + '\n\\ No newline at end of file\n'
-    return out
-
-
-def diff_of(name: str, old: bytes | None, new: bytes | None) -> dict:
-    """One file's change: status, line counts and a unified patch. Binary and oversized files carry no patch."""
-    status = 'added' if old is None else 'deleted' if new is None else 'modified'
-    row = dict(path=name, status=status, added=None, removed=None, binary=False, too_large=False, patch='', hunks=[])
-    if max(len(old or b''), len(new or b'')) > TEXT_CAP:
-        row['too_large'] = True
-        return row
-    before, after = _decode(old), _decode(new)
-    if before is None or after is None:
-        row['binary'] = True
-        return row
-    patch = _unified(name, before, after)
-    header, parsed = confined_files.hunks(name, patch)
-    body = [line for line in patch.splitlines()[2:] if not line.startswith(('@@', '\\'))]
-    row.update(added=sum(line.startswith('+') for line in body), removed=sum(line.startswith('-') for line in body),
-               hunks=[{k: v for k, v in h.items() if k != 'patch'} for h in parsed])
-    row['patch'] = patch[:PATCH_CAP]
-    if len(patch) > PATCH_CAP:
-        row['patch_truncated'] = True
-    return row
-
-
-def _blob(root: Path, oid: str | None) -> bytes | None:
-    return None if oid is None else file_checkpoints.read_blob(root, oid)
-
-
-def _disk(path: Path) -> bytes | None:
-    try:
-        if not path.is_file():
-            return None
-        with path.open('rb') as handle:
-            return handle.read(TEXT_CAP + 2) if path.stat().st_size <= TEXT_CAP else b'\0' * (TEXT_CAP + 1)
-    except OSError:
-        return None
-
-
-def _turn_file(root: dict, event_id: str, change: dict) -> dict:
-    name = change['path']
-
-    def make():
-        try:
-            return diff_of(name, _blob(root['path'], change['before']), _blob(root['path'], change['after']))
-        except (OSError, ValueError, KeyError, zlib.error):
-            return dict(path=name, status='modified', added=None, removed=None, binary=False, too_large=False,
-                        patch='', hunks=[], unavailable='This change could not be read back.')
-    return dict(_cache(('turn', event_id, root['id'], name), make))
-
-
-def _visible(root: Path, name: str) -> bool:
-    try:
-        _readable(root, name)
-        return True
-    except ValueError:
+        with root.opened.open(name, allow_missing=True, policy=root.policy) as (path, _, is_dir):
+            return not is_dir and (not must_match or name == _relative(root, path))
+    except (OSError, ValueError):
         return False
 
 
-def _live_files(session_id: str, root: dict, running: dict | None) -> list[dict]:
-    """Files a tool wrote during the running turn, against that turn's starting snapshot when the store has it."""
-    note = _touched.get(session_id)
-    if not note or not _processing(session_id):
-        return []
-    names = sorted(name for rid, name in note['paths'] if rid == root['id'])
-    info = next((r for r in (running or {}).get('roots', []) if _same(r['path'], root['path'])), None)
-    base = (info or {}).get('before_files')
-    rows = []
-    for name in names:
-        if not _visible(root['path'], name):
-            continue
-        try:
-            current = _disk(root['path'] / name)
-            if base is None:
-                # No stored start for this turn: the file is marked changed, with no line tint until it ends.
-                rows.append(dict(path=name, status='modified' if current is not None else 'deleted', added=None,
-                                 removed=None, binary=False, too_large=False, patch='', hunks=[], base='none'))
-                continue
-            row = diff_of(name, _blob(root['path'], base.get(name)), current)
-            row['base'] = 'turn'
-            rows.append(row)
-        except (OSError, ValueError, KeyError, zlib.error):
-            continue
-    return rows
+def _event_meta(event):
+    running = event['status'] == 'running'
+    roots = [
+        dict(identity=r.get('identity'), changes=r.get('workspace_changes', [])[:MAX_CHANGES],
+             created_unprotected=r.get('workspace_unprotected', [])[:MAX_CHANGES],
+             before_files=r.get('before_files', {}) if running else {})
+        for r in event['roots'][:8]
+    ]
+    outside = event.get('workspace_outside', [])[:MAX_OUTSIDE]
+    if running or outside or any(r['changes'] or r['created_unprotected'] for r in roots):
+        return dict(id=event['id'], source=event['source'], created=event['created'], finished=event.get('finished'),
+                    status='running' if running else 'changed', roots=roots, outside=outside)
 
 
-def changes(session: dict) -> dict:
-    """Every file this chat changed: per reply (newest first, with diffs), and one line per file for the whole chat."""
-    session_id = session['id']
-    root = _root(session, None)
-    events = _events(session_id)
-    running = _running(session_id, events)
-    finished = [e for e in events if e['status'] == 'changed']
-    turns, per_file, outside = [], {}, {}
-    live = _live_files(session_id, root, running)
-    if live:
-        turns.append(dict(id=running['id'] if running else None, created=running['created'] if running else None,
-                          finished=None, running=True, files=live))
-    for event in finished[:MAX_TURNS]:
-        files = []
-        for info in event['roots']:
-            if _same(info['path'], root['path']):
-                for change in info['changes']:
-                    if _visible(root['path'], change['path']):
-                        files.append(_turn_file(root, event['id'], change))
-                for name in info['created_unprotected']:
-                    if _visible(root['path'], name):
-                        files.append(dict(path=name, status='added', added=None, removed=None, binary=False,
-                                          too_large=True, patch='', hunks=[], unavailable='Too large to track.'))
-            else:
-                for change in info['changes']:
-                    outside.setdefault(f"{info['path']}/{change['path']}", True)
-        if files:
-            turns.append(dict(id=event['id'], created=event['created'], finished=event['finished'],
-                              running=False, files=files))
-    # Per file, the whole chat: first stored "before" against what is on disk now.
-    firsts = {}
-    for event in reversed(finished[:MAX_TURNS]):
-        for info in event['roots']:
-            if _same(info['path'], root['path']):
-                for change in info['changes']:
-                    entry = firsts.setdefault(change['path'], dict(before=change['before'], turns=0, last=event['created']))
-                    entry['turns'] += 1
-                    entry['last'] = event['created']
-    for row in live:
-        entry = firsts.setdefault(row['path'], dict(before=None, turns=0, last=0, live_base=True))
-        entry['turns'] += 1
-        entry['last'] = float('inf')
-        entry['live'] = row
-    rows = []
-    for name, entry in firsts.items():
-        if not _visible(root['path'], name):
-            continue
-        row = _cumulative(root, name, entry)
-        if row:
-            rows.append(dict(path=name, status=row['status'], added=row['added'], removed=row['removed'],
-                             binary=row['binary'], too_large=row['too_large'], turns=entry['turns'],
-                             last_changed=None if entry['last'] == float('inf') else entry['last'],
-                             live=bool(entry.get('live'))))
-    rows.sort(key=lambda r: (not r['live'], -(r['last_changed'] or 0), r['path']))
-    for name, mark in list(_outside.get(session_id, {}).items()):
-        outside.setdefault(name, mark)
-    out = [dict(name=name, outside=True) for name in sorted(outside)[:MAX_OUTSIDE]]
-    return dict(root=_public(root), turns=turns, files=rows, outside=out,
-                totals=dict(files=len(rows), added=sum(r['added'] or 0 for r in rows),
-                            removed=sum(r['removed'] or 0 for r in rows)),
-                running=bool(running or live), truncated=len(finished) > MAX_TURNS)
-
-
-def _cumulative(root: dict, name: str, entry: dict) -> dict | None:
-    """The file against where the chat found it. None when it ended where it began."""
-    path = root['path'] / name
-    if entry.get('live_base') and entry.get('live'):
-        return entry['live']
+def _event_file(file, stamp, size):
+    global _meta_bytes
+    key = str(file)
+    with _lock:
+        hit = _meta.get(key)
+        if hit and hit[0] == stamp:
+            _meta.move_to_end(key)
+            return hit[1]
     try:
-        stat = path.stat()
-        stamp = (stat.st_size, stat.st_mtime_ns) if path.is_file() else None
-    except OSError:
-        stamp = None
+        with file.open('rb') as stream:
+            raw = stream.read(MAX_EVENT_BYTES + 1)
+        meta = _event_meta(json.loads(raw)) if len(raw) <= MAX_EVENT_BYTES else None
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        meta = None
+    with _lock:
+        if not _meta:
+            _meta_bytes = 0
+        old = _meta.pop(key, None)
+        if old:
+            _meta_bytes -= old[2]
+        _meta[key] = (stamp, meta, size)
+        _meta_bytes += size
+        while len(_meta) > 512 or _meta_bytes > MAX_METADATA_BYTES:
+            _meta_bytes -= _meta.popitem(last=False)[1][2]
+    return meta
 
-    def make():
+
+def _events(session_id):
+    source = f'chat:{session_id}'
+    found, spent, truncated = [], 0, False
+    archive = file_checkpoints.store() / 'events'
+    try:
+        with os.scandir(archive) as entries:
+            recent = []
+            for index, entry in enumerate(islice(entries, MAX_EVENTS_SCANNED + 1)):
+                if index == MAX_EVENTS_SCANNED:
+                    truncated = True
+                    break
+                if not entry.name.endswith('.json') or not entry.is_file(follow_symlinks=False):
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                recent.append((info.st_mtime_ns, info.st_size, info.st_ino, entry.name))
+        for mtime, size, inode, filename in sorted(recent, reverse=True):
+            if size > MAX_EVENT_BYTES or spent + size > MAX_METADATA_BYTES:
+                truncated = True
+                continue
+            spent += size
+            meta = _event_file(archive / filename, (mtime, size, inode), size)
+            if meta and meta['source'] == source and meta['status'] in ('changed', 'running'):
+                found.append(meta)
+    except FileNotFoundError:
+        pass
+    return sorted(found, key=lambda e: e['created'], reverse=True), truncated
+
+
+def _root_event(event, root):
+    return next((info for info in event['roots'] if root.identity and root.identity == info['identity']), None)
+
+
+def _live(session_id, root):
+    if not _processing(session_id):
+        return {}, (), None
+    with _lock:
+        note = _touched.get((accounts.effective_account(), session_id), {})
+        return (dict(note.get('paths', {}).get(root.identity, {})), tuple(note.get('outside', ())),
+                note.get('checkpoint'))
+
+
+def _decode(body):
+    if body is None:
+        return ''
+    if b'\0' not in body:
         try:
-            old, new = _blob(root['path'], entry['before']), _disk(path)
-            if old is None and new is None:
-                return None
-            return diff_of(name, old, new)
+            return body.decode('utf-8')
+        except UnicodeDecodeError:
+            pass
+    return None
+
+
+class DiffBudget:
+    def __init__(self):
+        self.bytes = 8 * TEXT_CAP
+        self.work = 2_000_000
+
+    def row(self, root, name, before, after, *, live=False):
+        row = dict(path=name, status='added' if before is None else 'deleted' if after is None and not live
+                   else 'modified', added=None, removed=None, binary=False, too_large=False, patch='', hunks=[])
+        if before == 'unprotected' or after == 'unprotected':
+            row['too_large'] = True
+            return row
+        if self.bytes < 2 * TEXT_CAP or self.work <= 0:
+            row['too_large'] = True
+            return row
+        # Charge each operation at its maximum input, including failed reads.
+        self.bytes -= 2 * TEXT_CAP
+        try:
+            old = _blob(root, before)
+            new = _disk(root, name) if live else _blob(root, after)
+        except file_checkpoints.ObjectTooLarge:
+            row['too_large'] = True
+            return row
         except (OSError, ValueError, KeyError, zlib.error):
-            return None
-    row = _cache(('whole', str(root['path']), name, entry['before'], stamp), make)
-    if row and row['status'] == 'modified' and not row['added'] and not row['removed'] \
-            and not row['binary'] and not row['too_large']:
+            row['unavailable'] = 'This change could not be read back.'
+            return row
+        self.bytes += 2 * TEXT_CAP - len(old or b'') - len(new or b'')
+        row['status'] = 'added' if old is None else 'deleted' if new is None else 'modified'
+        if max(len(old or b''), len(new or b'')) > TEXT_CAP:
+            row['too_large'] = True
+            return row
+        if live and after != (file_checkpoints.blob_oid(new) if new is not None else None):
+            row['unavailable'] = 'The file changed after the reported write.'
+            return row
+        return self.diff(row, old, new)
+
+    def diff(self, row, old, new):
+        before, after = _decode(old), _decode(new)
+        if before is None or after is None:
+            row['binary'] = True
+            return row
+        a, b = before.splitlines(True), after.splitlines(True)
+        work = max(1, len(a)) * max(1, len(b))
+        if max(len(a), len(b)) > MAX_DIFF_LINES or work > min(self.work, MAX_DIFF_PAIR_WORK):
+            row['too_large'] = True
+            return row
+        self.work -= work
+        name = row['path']
+        lines, size, added, removed = [], 0, 0, 0
+        for index, line in enumerate(difflib.unified_diff(a, b, 'a/' + name, 'b/' + name)):
+            if index >= 2:
+                added += line.startswith('+')
+                removed += line.startswith('-')
+            if not line.endswith('\n'):
+                line += '\n\\ No newline at end of file\n'
+            size += len(line.encode('utf-8'))
+            if size <= PATCH_CAP:
+                lines.append(line)
+        patch = ''.join(lines)
+        _, hunks = confined_files.hunks(name, patch)
+        row.update(added=added, removed=removed, patch=patch,
+                   hunks=[{k: v for k, v in h.items() if k != 'patch'} for h in hunks])
+        if size > PATCH_CAP:
+            row['patch_truncated'] = True
+        return row
+
+
+def _blob(root, oid):
+    if oid is None:
         return None
-    return row
+    return file_checkpoints.read_blob(root.opened, oid, cap=TEXT_CAP)
 
 
-def _public(root: dict) -> dict:
-    return dict(id=root['id'], kind=root['kind'], label=root['label'], path=str(root['path']))
-
-
-# -- roots, tree, file -------------------------------------------------------------------------------------------
-
-def _changed_names(session: dict) -> dict[str, str]:
-    """Name to status for every file this chat changed, from event metadata alone (no diffs)."""
-    root = _root(session, None)
-    events = _events(session['id'])
-    ends: dict[str, list] = {}   # name -> [first before id, last after id]
-    for event in reversed(events):
-        if event['status'] != 'changed':
-            continue
-        for info in event['roots']:
-            if _same(info['path'], root['path']):
-                for change in info['changes']:
-                    ends.setdefault(change['path'], [change['before'], None])[1] = change['after']
-                for name in info['created_unprotected']:
-                    ends.setdefault(name, [None, 'unprotected'])
-    status = {name: ('added' if before is None else 'deleted' if after is None else 'modified')
-              for name, (before, after) in ends.items() if not (before is None and after is None)}
-    note = _touched.get(session['id'])
-    if note and _processing(session['id']):
-        for rid, name in note['paths']:
-            if rid == root['id']:
-                status.setdefault(name, 'modified')
-    return {name: mark for name, mark in status.items() if _visible(root['path'], name)}
-
-
-def describe(session: dict) -> dict:
-    """The roots, and where each tree opens: a pinned folder at its top, the vault at the common parent of
-    the files this chat changed (never the whole vault)."""
-    root = _root(session, None)
-    changed = _changed_names(session)
-    start = ''
-    if root['kind'] == 'vault' and changed:
-        parents = [os.path.dirname(name) for name in changed]
-        start = os.path.commonpath(parents).replace('\\', '/') if parents and all(parents) else ''
-    return dict(roots=[dict(_public(root), start=start)], changed=len(changed),
-                can_pin=root['kind'] == 'vault')
-
-
-def tree(session: dict, root_id: str | None, name: str = '') -> dict:
-    """One folder, one level. Links, hidden service folders and unsafe names are left out."""
-    root = _root(session, root_id)
-    folder = _readable(root['path'], name, directory=True)
-    if not folder.is_dir():
-        raise FileNotFoundError('Folder not found.')
-    changed = _changed_names(session)
-    prefix = name + '/' if name else ''
-    entries, truncated = [], False
+def _disk(root, name):
     try:
-        scan = list(os.scandir(folder))
-    except OSError as error:
-        raise ValueError('This folder cannot be listed.') from error
-    for item in scan:
-        child = prefix + item.name
-        try:
-            if item.name in HIDDEN or confined_files.linked(Path(item.path)):
+        with root.opened.file(name, policy=root.policy) as (_, stream, _):
+            return stream.read(TEXT_CAP + 1)
+    except FileNotFoundError:
+        return None
+
+
+def _history(events, root):
+    """Only previously attributed files under this exact filesystem root."""
+    for event in islice((event for event in events if event['status'] == 'changed'), MAX_TURNS):
+        info = _root_event(event, root)
+        if info:
+            yield event, info
+
+
+def _changes_for(info):
+    yield from info['changes']
+    for name in info['created_unprotected']:
+        yield dict(path=name, before=None, after='unprotected')
+
+
+def _summary(session_id, root, events):
+    rows = {}
+    for event, info in reversed(list(_history(events, root))):
+        for change in _changes_for(info):
+            name = change['path']
+            if name not in rows and len(rows) == MAX_CHANGES:
                 continue
-            is_dir = item.is_dir(follow_symlinks=False)
-            if not is_dir and not item.is_file(follow_symlinks=False):
-                continue
-            _readable(root['path'], child, directory=is_dir)
-            size = None if is_dir else item.stat(follow_symlinks=False).st_size
-        except (ValueError, OSError):
+            row = rows.setdefault(name, dict(before=change['before'], turns=0))
+            row.update(after=change['after'], last_changed=event['created'], turns=row['turns'] + 1, live=False)
+    live, _, _ = _live(session_id, root)
+    for name, observed in live.items():
+        if name not in rows and len(rows) == MAX_CHANGES:
             continue
-        mark = changed.get(child) if not is_dir else \
-            ('modified' if any(n.startswith(child + '/') for n in changed) else None)
-        entries.append(dict(name=item.name, path=child, directory=is_dir, size=size, changed=mark))
-    entries.sort(key=lambda e: (not e['directory'], e['name'].casefold()))
-    if len(entries) > MAX_ENTRIES:
-        entries, truncated = entries[:MAX_ENTRIES], True
-    return dict(root=root['id'], path=name, entries=entries, truncated=truncated)
+        row = rows.setdefault(name, dict(before=None, after=None, turns=0))
+        row.update(last_changed=None, turns=row['turns'] + 1, live=True, observed=observed)
+    return {name: row for name, row in rows.items()
+            if (row['before'] != row['after'] or row['live']) and _visible(root, name)}
 
 
-def _line_marks(row: dict | None) -> dict:
-    """The viewer's green and red: new-file line numbers added, and removed text with the line it sat before."""
+def _running(events, root, checkpoint):
+    event = next((event for event in events if event['status'] == 'running' and event['id'] == checkpoint), None)
+    return event, _root_event(event, root) if event else None
+
+
+def _live_diff(root, name, running, budget, observed):
+    if running is not None:
+        return dict(budget.row(root, name, running['before_files'].get(name), observed, live=True), base='turn')
+    return dict(path=name, status='deleted' if observed is None else 'modified', added=None, removed=None, binary=False,
+                too_large=False, patch='', hunks=[], base='none')
+
+
+def _size(value):
+    return len(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+
+
+def _outside_name(candidate, account):
+    if '..' in candidate.parts or not accounts.has_machine_access(account):
+        return None
+    try:
+        with confined_files.anchor(candidate.parent) as parent:
+            for part in parent.path.parts[1:]:
+                _allowed_name(part)
+            with parent.open(candidate.name, False, allow_missing=True) as (path, _, _):
+                confined_files.private_guard(account)(path)
+                _allowed_name(path.name)
+                return path.name
+    except (OSError, ValueError):
+        return None
+
+
+def changes(session):
+    sid = session['id']
+    with _root(session) as root:
+        events, truncated = _events(sid)
+        live, live_outside, checkpoint = _live(sid, root)
+        running, base = _running(events, root, checkpoint)
+        budget = DiffBudget()
+        turns, files, outside = [], [], dict.fromkeys(live_outside)
+        remaining, count, inspected = MAX_RESPONSE_BYTES, MAX_CHANGES, 0
+
+        def append_row(target, row):
+            nonlocal remaining, count, truncated
+            size = _size(row) + 1
+            if size > remaining or not count:
+                truncated = True
+                return False
+            remaining -= size
+            count -= 1
+            target.append(row)
+            return True
+
+        for event in events[:MAX_TURNS]:
+            for name in event['outside']:
+                if len(outside) < MAX_OUTSIDE:
+                    outside.setdefault(name, None)
+        outside_rows = [dict(name=name, outside=True) for name in sorted(outside)]
+        remaining -= _size(outside_rows) + 16_384  # envelope and turn metadata
+        whole = _summary(sid, root, events)
+        # Reserve the summary before spending the response budget on patches.
+        for name, entry in whole.items():
+            if entry['live'] and entry['turns'] == 1:
+                row = _live_diff(root, name, base, budget, entry['observed'])
+            else:
+                row = budget.row(root, name, entry['before'],
+                                 entry['observed'] if entry['live'] else entry['after'],
+                                 live=entry['live'])
+            row = {key: row[key] for key in ('path', 'status', 'added', 'removed', 'binary', 'too_large')}
+            row.update({key: entry[key] for key in ('turns', 'last_changed', 'live')})
+            remaining -= _size(row) + 1
+            files.append(row)
+        if live:
+            rows = []
+            for name, observed in live.items():
+                if _visible(root, name) and not append_row(rows, _live_diff(root, name, base, budget, observed)):
+                    break
+            if rows:
+                turns.append(dict(id=running['id'] if running else None, created=running['created'] if running else None,
+                                  finished=None, running=True, files=rows))
+        for event, info in _history(events, root):
+            rows = []
+            for change in _changes_for(info):
+                if not count or remaining < 1024 or inspected >= 2 * MAX_CHANGES:
+                    truncated = True
+                    break
+                inspected += 1
+                name = change['path']
+                if _visible(root, name) and not append_row(rows, budget.row(root, name, change['before'], change['after'])):
+                    break
+            if rows:
+                turns.append(dict(id=event['id'], created=event['created'], finished=event['finished'],
+                                  running=False, files=rows))
+        files.sort(key=lambda row: (not row['live'], -(row['last_changed'] or 0), row['path']))
+        return dict(root=_public(root), turns=turns, files=files,
+                    outside=outside_rows,
+                    totals=dict(files=len(files), added=sum(r['added'] or 0 for r in files),
+                                removed=sum(r['removed'] or 0 for r in files)),
+                    running=_processing(sid),
+                    truncated=truncated or len(events) > MAX_TURNS)
+
+
+def _processing(sid):
+    from services import chat_live
+    return chat_live.is_processing(sid)
+
+
+def _marks(session, root):
+    events, _ = _events(session['id'])
+    rows = _summary(session['id'], root, events)
+    return {name: ('modified' if row['live'] or (row['before'] and row['after'])
+                   else 'deleted' if row['before'] else 'added') for name, row in rows.items()}
+
+
+def describe(session):
+    with _root(session) as root:
+        changed = _marks(session, root)
+        parent = []
+        if root.id == 'vault' and changed:
+            for parts in zip(*(name.split('/')[:-1] for name in changed)):
+                if any(part != parts[0] for part in parts):
+                    break
+                parent.append(parts[0])
+        return dict(roots=[dict(_public(root), start='/'.join(parent))],
+                    changed=len(changed), can_pin=root.id == 'vault')
+
+
+def tree(session, root_id, name=''):
+    with _root(session, root_id) as root:
+        confined_files.components(name, True)
+        if not root.opened:
+            if name:
+                raise FileNotFoundError('Folder not found.')
+            return dict(root=root.id, path=name, entries=[], truncated=False)
+        changed = _marks(session, root)
+        parents = {name[:offset] for name in changed for offset, char in enumerate(name) if char == '/'}
+        entries, truncated, remaining = [], False, MAX_RESPONSE_BYTES
+        with root.opened.scan(name, policy=root.policy) as (folder, listing):
+            prefix = _relative(root, folder)
+            for index, (item, directory, size, blocked) in enumerate(islice(listing, MAX_SCAN + 1)):
+                if index == MAX_SCAN or len(entries) == MAX_ENTRIES:
+                    truncated = True
+                    break
+                if blocked or item in ('.', '..'):
+                    continue
+                try:
+                    confined_files.components(item)
+                    root.policy(folder / item)
+                except ValueError:
+                    continue
+                child = f'{prefix}/{item}' if prefix else item
+                row = dict(name=item, path=child, directory=directory, size=None if directory else size,
+                           changed=('modified' if child in parents else None) if directory else changed.get(child))
+                remaining -= _size(row) + 1
+                if remaining < 1024:
+                    truncated = True
+                    break
+                entries.append(row)
+        entries.sort(key=lambda e: (not e['directory'], e['name'].casefold()))
+        return dict(root=root.id, path=name, entries=entries, truncated=truncated)
+
+
+def _line_marks(row):
     added, removed, new_line = [], [], None
-    for line in ((row or {}).get('patch') or '').splitlines():
+    for line in row['patch'].splitlines():
         if line.startswith('@@ '):
             match = re.match(r'@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@', line)
             new_line = int(match[1]) if match else None
@@ -449,112 +546,138 @@ def _line_marks(row: dict | None) -> dict:
     return dict(added_lines=added, removed_lines=removed)
 
 
-def read_file(session: dict, root_id: str | None, name: str) -> dict:
-    """One file as text. Binary and oversized files are named, never sent."""
-    root = _root(session, root_id)
-    path = _readable(root['path'], name)
-    if not path.is_file():
-        raise FileNotFoundError('File not found.')
-    stat = path.stat()
-    out = dict(root=root['id'], path=name, name=path.name, size=stat.st_size, mtime=str(stat.st_mtime_ns),
-               language=LANGUAGES.get(path.suffix.lower(), 'text'), content='', binary=False, too_large=False)
-    if stat.st_size > TEXT_CAP:
-        out['too_large'] = True
+def read_file(session, root_id, name):
+    with _root(session, root_id) as root:
+        confined_files.components(name)
+        if not root.opened:
+            raise FileNotFoundError('File not found.')
+        with root.opened.file(name, policy=root.policy) as (path, stream, info):
+            body = stream.read(TEXT_CAP + 1) if info.st_size <= TEXT_CAP else None
+        out = dict(root=root.id, path=name, name=path.name, size=info.st_size, mtime=str(info.st_mtime_ns),
+                   language=LANGUAGES.get(path.suffix.lower(), 'text'), content='', binary=False, too_large=False)
+        if body is None or len(body) > TEXT_CAP:
+            return dict(out, too_large=True)
+        text = _decode(body)
+        if text is None:
+            return dict(out, binary=True)
+        out.update(content=text, lines=len(text.splitlines()))
+        events, _ = _events(session['id'])
+        canonical = _relative(root, path)
+        entry = _summary(session['id'], root, events).get(canonical)
+        if entry:
+            _, _, checkpoint = _live(session['id'], root)
+            _, running = _running(events, root, checkpoint)
+            budget = DiffBudget()
+            if entry['live'] and entry['turns'] == 1:
+                row = _live_diff(root, canonical, running, budget, entry['observed'])
+            else:
+                row = budget.row(root, canonical, entry['before'],
+                                 entry['observed'] if entry['live'] else entry['after'],
+                                 live=entry['live'])
+            out['changed'] = row['status']
+            # Stored marks apply only to the content version the viewer actually opened.
+            if (entry.get('observed') if entry['live'] else entry['after']) == file_checkpoints.blob_oid(body):
+                out.update(_line_marks(row))
+        if _size(out) > MAX_FILE_RESPONSE_BYTES:
+            out.pop('added_lines', None)
+            out.pop('removed_lines', None)
+            out.pop('lines', None)
+            return dict(out, content='', too_large=True)
         return out
-    with path.open('rb') as handle:
-        body = handle.read(TEXT_CAP + 1)
-    if len(body) > TEXT_CAP:
-        out['too_large'] = True
-        return out
-    text = _decode(body)
-    if text is None:
-        out['binary'] = True
-        return out
-    out.update(content=text, lines=len(text.splitlines()))
-    mark = _changed_names(session).get(name)
-    if mark:
-        out['changed'] = mark
-        out.update(_line_marks(_file_change(session, root, name)))
-    return out
 
 
-def _file_change(session: dict, root: dict, name: str) -> dict | None:
-    """The whole-chat diff of one file, for the viewer's green and red lines."""
-    events = _events(session['id'])
-    first = None
-    for event in reversed(events):
-        if event['status'] != 'changed':
-            continue
-        for info in event['roots']:
-            if _same(info['path'], root['path']):
-                for change in info['changes']:
-                    if change['path'] == name and first is None:
-                        first = dict(before=change['before'])
-    running = _running(session['id'], events)
-    live = next((r for r in _live_files(session['id'], root, running) if r['path'] == name), None)
-    if first is None:
-        return live
-    return _cumulative(root, name, dict(first, live=live) if live and live.get('base') == 'none' else first)
-
-
-# -- live: what a finished tool step wrote -----------------------------------------------------------------------
-
-def step_paths(session: dict, step: dict) -> list[str]:
-    """The file names a finished, successful write-tool step names, as the step's own target text."""
-    name = str(step.get('name') or '').rsplit('__', 1)[-1].casefold()
-    if step.get('phase') != 'finished' or step.get('ok') is False or name not in WRITE_TOOLS:
-        return []
-    target = str(step.get('summary') or '').strip()
-    return [target] if target else []
-
-
-def note_step(session_id: str, turn_id: str, step: dict) -> dict | None:
-    """Called for each tool step on the live feed. Returns the `workspace_changed` packet (paths only) when the
-    step wrote a file inside the chat's root, else None. Never raises: a live feed must not stop for this."""
+def note_write(session_id, turn_id, targets, *, checkpoint_id=None):
+    """Record explicit successful file-tool targets. Packets carry only relative paths and basenames."""
     try:
         session = session_manager.get_session(session_id)
         if not session:
             return None
-        targets = step_paths(session, step)
-        if not targets:
-            return None
-        root = roots(session)[0]
-        base = root['path']
-        inside, outside = [], []
-        for target in targets:
-            whole = Path(target) if Path(target).is_absolute() else base / target
-            for piece in ([target] if ', ' not in target or whole.exists() else [p.strip() for p in target.split(', ')]):
-                candidate = Path(piece)
-                full = candidate if candidate.is_absolute() else base / candidate
+        with _root(session) as root:
+            if not root.opened:
+                return None
+            inside, outside = {}, {}
+            remaining = 8 * TEXT_CAP
+            for target in targets[:MAX_CHANGES]:
+                candidate = Path(target)
+                if candidate.is_absolute():
+                    parts = candidate.parts
+                    within = parts[:len(root.path.parts)] == root.path.parts
+                    if not within and len(parts) > len(root.path.parts):
+                        try:
+                            with confined_files.anchor(Path(*parts[:len(root.path.parts)])) as prefix:
+                                within = prefix.identity == root.identity
+                        except (OSError, ValueError):
+                            pass
+                    if not within:
+                        name = _outside_name(candidate, accounts.effective_account())
+                        if name:
+                            outside[name] = None
+                        continue
+                    name = _relative(root, candidate)
+                else:
+                    name = target.replace('\\', '/') if os.name == 'nt' else target
                 try:
-                    resolved = full.resolve()
-                except OSError:
+                    with root.opened.open(name, False, allow_missing=True, policy=root.policy) as (path, handle, _):
+                        relative = _relative(root, path)
+                    seen = None if handle is None else 'unprotected'
+                    if handle is not None and remaining > 0:
+                        try:
+                            with root.opened.file(relative, policy=root.policy) as (_, stream, info):
+                                if info.st_size <= min(TEXT_CAP, remaining):
+                                    body = stream.read(min(TEXT_CAP, remaining) + 1)
+                                    if len(body) <= min(TEXT_CAP, remaining):
+                                        seen = file_checkpoints.blob_oid(body)
+                                    remaining -= len(body)
+                        except FileNotFoundError:
+                            seen = None
+                    inside[relative] = seen
+                except (OSError, ValueError):
                     continue
-                if resolved.is_relative_to(base):
-                    name = resolved.relative_to(base).as_posix()
-                    if name and _visible(base, name) and name not in inside:
-                        inside.append(name)
-                elif candidate.is_absolute() and resolved.name:
-                    outside.append(str(resolved))
-        if not inside and not outside:
-            return None
-        with _lock:
-            note = _touched.get(session_id)
-            if not note or note['turn'] != turn_id:
-                note = _touched[session_id] = dict(turn=turn_id, paths=set())
-            for name in inside:
-                note['paths'].add((root['id'], name))
-            mine = _outside.setdefault(session_id, {})
-            for name in outside:
-                if len(mine) < MAX_OUTSIDE:
-                    mine[name] = True
-        return {'type': 'workspace_changed', 'sessionId': session_id, 'turnId': turn_id,
-                'paths': [dict(root=root['id'], path=name) for name in inside], 'outside': outside}
+            if not inside and not outside:
+                return None
+            key = accounts.effective_account(), session_id
+            with _lock:
+                note = _touched.get(key)
+                if not note or note['turn'] != turn_id:
+                    note = _touched[key] = dict(turn=turn_id, checkpoint=checkpoint_id, paths={}, outside={})
+                paths = note['paths'].setdefault(root.identity, {})
+                for name, seen in inside.items():
+                    if name in paths or len(paths) < MAX_CHANGES:
+                        paths[name] = seen
+                for name in outside:
+                    if len(note['outside']) < MAX_OUTSIDE:
+                        note['outside'][name] = None
+            return dict(type='workspace_changed', sessionId=session_id, turnId=turn_id,
+                        paths=[dict(root=root.id, path=name) for name in inside], outside=list(outside))
+    except (OSError, ValueError, KeyError):
+        return None
     except Exception:
         logger.exception('could not note a workspace change for %s', session_id)
         return None
 
 
-def forget(session_id: str) -> None:
+def attribute(event):
+    """Keep restore snapshots intact and project the subset backed by successful file tools."""
+    sid = event['source'].removeprefix('chat:')
     with _lock:
-        _touched.pop(session_id, None)
+        key = accounts.effective_account(), sid
+        note = _touched.get(key)
+        if not note or note['checkpoint'] != event['id']:
+            return
+        _touched.pop(key)
+        event['workspace_outside'] = list(note['outside'])
+        for info in event['roots']:
+            paths = note['paths'].get(info['identity'], {})
+            info['workspace_changes'] = [
+                dict(change, after='unprotected') if paths[change['path']] == 'unprotected' else change
+                for change in info['changes'] if change['path'] in paths
+                and paths[change['path']] in (change['after'], 'unprotected')
+            ]
+            info['workspace_unprotected'] = [
+                name for name in info['created_unprotected'] if paths.get(name) == 'unprotected'
+            ]
+
+
+def forget(session_id):
+    with _lock:
+        _touched.pop((accounts.effective_account(), session_id), None)
