@@ -152,6 +152,18 @@ def _resolve_endpoint(session_id: str) -> Optional[dict]:
     return model_endpoints.get_endpoint(endpoint_id)
 
 
+def wants_reply_style(session: Optional[dict], agent_id: Optional[str] = None) -> bool:
+    """Whether this chat's brain is told how to write a reply (core/system_prompt.py REPLY_STYLE, chat workspace unit A1).
+    Ordinary chats only: not a bot's, a helper's (no session), an Open Mic chat, a Forge Plan chat or a turn nobody
+    watches. The account's Settings > Replies choice "Detailed" turns it off."""
+    if not session or agent_id or session.get('agent_id') or session.get('open_mic') or UNATTENDED_TURN.get():
+        return False
+    if (session.get('forge') or {}).get('mode') == 'plan':
+        return False
+    from core import settings as settings_store
+    return settings_store.get_setting('chat_reply_style') != 'detailed'
+
+
 async def _get_brain(session_id: str, endpoint: dict, is_admin: bool = False) -> tuple[AnyBrain, bool]:
     """Returns (brain, just_created) — just_created tells the caller this is a
     fresh connection with no live conversation state yet, so it's the one
@@ -165,7 +177,8 @@ async def _get_brain(session_id: str, endpoint: dict, is_admin: bool = False) ->
     plan = (session.get('forge') or {}).get('mode') == 'plan'
     unattended = UNATTENDED_TURN.get()
     if brain is not None and (principal_changed or brain.is_admin != is_admin or (getattr(brain, 'read_only', False) is True) != plan
-                              or bool(getattr(brain, 'unattended_turn', False)) != unattended):
+                              or bool(getattr(brain, 'unattended_turn', False)) != unattended
+                              or bool(getattr(brain, 'reply_style', False)) != wants_reply_style(session)):
         await close_session_brain(session_id)
         brain = None
     # 2026-10-14: a profile save can change a bot's inherited model while
@@ -245,6 +258,7 @@ def _build_brain(endpoint: dict, session_id: Optional[str], is_admin: bool = Fal
     mode_note = ('\nForge mode: Plan (read-only).' if plan else '\nForge mode: Build.') if forge else ''
     agent_prompt = ((session or {}).get('agent_prompt') or '') + mode_note
     forge_options = {'read_only': plan} if forge else {}
+    reply_style = wants_reply_style(session, agent_id)
     if forge:
         from services.forge_sessions import forge_sessions
         forge_sessions.workspace(session_id)  # Re-vet before any provider gets its cwd.
@@ -290,7 +304,7 @@ def _build_brain(endpoint: dict, session_id: Optional[str], is_admin: bool = Fal
                       session_id=session_id, model=cli_model or None, is_admin=is_admin,
                       project_id=project_id, effort=effort,
                       resume_session_id=(session or {}).get("claude_session_id"), agent_id=agent_id,
-                      agent_prompt=agent_prompt, **forge_options)
+                      agent_prompt=agent_prompt, reply_style=reply_style, **forge_options)
         brain.cli_account = cli_account
         if session_id:
             brain.compact_handler = lambda notice: _record_claude_idle_compaction(session_id, brain, notice)
@@ -300,7 +314,8 @@ def _build_brain(endpoint: dict, session_id: Optional[str], is_admin: bool = Fal
         brain = brain_class(cwd_override=workspace_dir, session_id=session_id, integration_ids=integration_ids,
                             model=cli_model or None, is_admin=is_admin, project_id=project_id,
                             effort=effort, agent_prompt=agent_prompt,
-                            agent_auto=bool(agent_id and session is None), agent_id=agent_id, **forge_options)
+                            agent_auto=bool(agent_id and session is None), agent_id=agent_id,
+                            reply_style=reply_style, **forge_options)
         brain.cli_account = cli_account
         return brain
     base_url, model, api_key, num_ctx = model_endpoints.resolve_runtime(endpoint["id"])
@@ -322,7 +337,7 @@ def _build_brain(endpoint: dict, session_id: Optional[str], is_admin: bool = Fal
                          endpoint_id=endpoint["id"], integration_ids=integration_ids,
                          allow_user_tab_source=(endpoint.get("kind") == "api" and model_marks.mark_for(endpoint) == "openai"),
                          supports_images=bool(endpoint.get("supports_images")), agent_id=agent_id,
-                         agent_prompt=agent_prompt, window=window, **forge_options)
+                         agent_prompt=agent_prompt, window=window, reply_style=reply_style, **forge_options)
 
 
 def _prime_with_history(session_id: str, just_created: bool, endpoint: dict, full_text: str,

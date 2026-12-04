@@ -72,6 +72,7 @@ async def get_settings(user: str = Depends(require_user)) -> dict:
         "disabled_tools": raw["disabled_tools"],
         "auto_compact": raw["auto_compact"],
         "auto_compact_tokens": raw["auto_compact_tokens"],
+        "chat_reply_style": raw.get("chat_reply_style") or "direct",
         "computer_use": raw["computer_use"],
         "computer_steps_days": raw.get("computer_steps_days", 7),
         "helper_endpoint_id": raw["helper_endpoint_id"],
@@ -154,6 +155,21 @@ async def set_auto_compact(body: SetAutoCompactRequest, user: str = Depends(requ
         changes["auto_compact_tokens"] = body.tokens
     saved = settings_store.update_settings(**changes)
     return {"ok": True, "auto_compact": saved["auto_compact"], "auto_compact_tokens": saved["auto_compact_tokens"]}
+
+
+class SetReplyStyleRequest(BaseModel):
+    style: str
+
+
+@router.post("/reply-style")
+async def set_reply_style(body: SetReplyStyleRequest, user: str = Depends(require_user)) -> dict:
+    """Settings > Models and connections > Replies (chat workspace unit A1): "direct" (the default) tells ordinary chats
+    to lead with the answer and not narrate steps; "detailed" leaves that block out (core/system_prompt.py REPLY_STYLE).
+    Per account; an open chat picks it up at its next message (services/chat_service.py wants_reply_style)."""
+    if body.style not in ("direct", "detailed"):
+        raise HTTPException(422, "style must be direct or detailed")
+    saved = settings_store.update_settings(chat_reply_style=body.style)
+    return {"ok": True, "chat_reply_style": saved["chat_reply_style"]}
 
 
 class SetHelpersRequest(BaseModel):
