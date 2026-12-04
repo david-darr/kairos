@@ -76,20 +76,22 @@ const base = { bot_id: 'k1', name: 'Kip', named: false, display_name: 'Your Kip'
   });
 
   check('the header status line, and "ago"', () => {
-    const NOW = 1_800_000_000_000;
+    const NOW = new Date(2026, 11, 4, 15, 0, 0).getTime();  // 3 pm, this machine's time: "today" is the local day
     const at = seconds => NOW / 1000 - seconds;
     assert.equal(M.statusLine({ ...base, last_check_at: at(720) }, NOW), 'Checked your day 12 minutes ago');
     assert.equal(M.statusLine({ ...base, last_check_at: at(30) }, NOW), 'Checked your day just now');
     assert.equal(M.statusLine({ ...base, last_check_at: at(3 * 3600) }, NOW), 'Checked your day 3 hours ago');
     assert.equal(M.statusLine({ ...base, last_check_at: at(3600) }, NOW), 'Checked your day an hour ago');
-    assert.equal(M.statusLine({ ...base, last_check_at: at(86400 + 600) }, NOW), 'Checked your day yesterday');
-    assert.equal(M.statusLine({ ...base, last_check_at: at(5 * 86400) }, NOW), 'Checked your day 5 days ago');
-    assert.equal(M.statusLine(base, NOW), 'Not checking anything yet');
-    assert.equal(M.statusLine({ ...base, status: 'paused' }, NOW), 'Paused. Not checking anything.');
+    // Never stale: a check from an earlier day is not counted in days, and a Kip that never checked says nothing.
+    assert.equal(M.statusLine({ ...base, last_check_at: at(16 * 3600) }, NOW), 'Not checked today', 'last night is not today');
+    assert.equal(M.statusLine({ ...base, last_check_at: at(86400 + 600) }, NOW), 'Not checked today');
+    assert.equal(M.statusLine({ ...base, last_check_at: at(29 * 86400) }, NOW), 'Not checked today', 'never "29 days ago"');
+    assert.equal(M.statusLine(base, NOW), '');
+    assert.equal(M.statusLine({ ...base, status: 'paused' }, NOW), 'Paused');
     assert.equal(M.statusLine({ ...base, status: 'working' }, NOW), 'Working on something for you');
     assert.equal(M.statusLine({ ...base, status: 'needs', needs_count: 1 }, NOW), 'One thing needs you');
     assert.equal(M.statusLine({ ...base, status: 'needs', needs_count: 3 }, NOW), '3 things need you');
-    assert.equal(M.statusLine(null, NOW), 'Not checking anything yet');
+    assert.equal(M.statusLine(null, NOW), '');
     assert.equal(M.ago(at(-500), NOW), 'just now', 'a time a little in the future is just now');
   });
 

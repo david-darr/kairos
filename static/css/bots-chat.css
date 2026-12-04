@@ -28,6 +28,8 @@
 [data-app-mode="bots"] .bots-waiting-line:focus-visible { outline: 2px solid var(--bots-focus); outline-offset: 2px; }
 [data-app-mode="bots"] .bots-transcript-wrap { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 [data-app-mode="bots"] .bots-transcript { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; outline: none; }
+/* The shared top blur (top-blur.css) sits on the pane's top edge; a pinned message takes that edge instead. */
+[data-app-mode="bots"] .bots-transcript-wrap:has(> .bots-pinned:not([hidden])) > .top-blur-layer { display: none; }
 [data-app-mode="bots"] .bots-log { display: flex; flex-direction: column; gap: 4px; width: 100%; max-width: 760px; margin: 0 auto; padding: 8px 16px 16px; box-sizing: border-box; }
 [data-app-mode="bots"] .bots-announcer { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 

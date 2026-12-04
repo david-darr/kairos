@@ -18,7 +18,8 @@ per tab (`views/chat.js`, `views/settings.js`, `views/tool-store.js` and so on).
 - Kip's look (`mascot.js` draws it, `kipParts.js` is its pure data: look spec v4 `{shape, color, eyes, glasses, extra, texture}`; v3 reads as v4;
   the bite and the gold point are never parts). `scripts/build_kip_assets.cjs` writes the parts to `static/img/mascot/kip/parts.json` for the iPhone app.
 - Kip's page (2026-12-04): `kipCompanion.js` (one shared read of its companion record), `kipRow.js` over `kipRowModel.js` (its sidebar and drawer row), `views/kip.js` (its one
-  conversation as a companion: `views/botsShell.js` with `options.companion`, inside Kairos mode; only `<body>` carries the Bots scope), `kipPanel.js` over `kipPanelModel.js` (Details), `../css/kip-companion.css`.
+  conversation as a companion: `views/botsShell.js` with `options.companion`, inside Kairos mode; only `<body>` carries the Bots scope), `kipPanel.js` over `kipPanelModel.js` (its ONE right panel: Details, Look, Today), `../css/kip-companion.css`.
+- Shared chat parts (2026-12-04), one of each: `chatComposerBar.js` (the prompt bar; `views/chat.js` and `botsComposer.js` in bar mode both build it), `topBlur.js` + `../css/top-blur.css` (the top blur of Chats, bot chats and Kip), `sidePanel.js` + `../css/side-panel.css` (the right-side panel shell and its row kit; Kip uses it, the workspace pane and Session Rail can adopt it).
 - Home is the New chat screen (2026-11-17): `views/home.js` renders the chat view's start screen (and the phone's launch page).
   The cards under the composer are `homeCards.js` (drawing, Customize, the leave animation) over `homeCardsModel.js` (pure: the
   packer, data shaping, a tab's card contract; tested by `scripts/test_home_cards.cjs`) and `static/css/redesign-newchat.css`.

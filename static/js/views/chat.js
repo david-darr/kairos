@@ -41,6 +41,8 @@ import { renderUsage } from '../usageMeter.js';
 import { adviceNote, rankAlternatives, switchCostText, switchSuggestion } from '../modelAdvice.js';
 import { mountRedesignChat } from '../redesignChat.js';
 import { mountMobileComposer } from '../mobileComposer.js';
+import { createComposerBar, paintSend, BAR_ICONS } from '../chatComposerBar.js';
+import { mountTopBlur } from '../topBlur.js';
 import { mountMobileModelSheet, appendEndpointCatalogs } from '../mobileModelSheet.js';
 import { mountMobileChat, clearMobileDraft, isPhoneShell } from '../mobileShell.js';
 import { createMascot } from '../mascot.js';
@@ -69,12 +71,10 @@ const ICON_CAPTURE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none
 const ICON_DOC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>';
 const ICON_WORKSPACE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
 const ICON_PROMPT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 2 4 4"/><path d="m17 7 3-3"/><path d="M19 9 8.7 19.3c-1 1-2.5 1-3.4 0l-.6-.6c-1-1-1-2.5 0-3.4L15 5"/><path d="m9 11 4 4"/></svg>';
-const ICON_PLUS = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
-const ICON_STOP = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
-const ICON_MIC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>';
+const ICON_PLUS = BAR_ICONS.plus;
+const ICON_MIC = BAR_ICONS.mic;
 // 2026-11-30: a waveform, so Open Mic (a live conversation) no longer looks like Dictate (the microphone) beside it in the prompt.
 const ICON_OPENMIC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="10" x2="4" y2="14"/><line x1="8" y1="6" x2="8" y2="18"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="16" y1="7" x2="16" y2="17"/><line x1="20" y1="10" x2="20" y2="14"/></svg>';
-const ICON_SEND = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
 const ICON_X = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>';
 const ICON_CHEVRON = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
 const ICON_COPY = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
@@ -1030,7 +1030,9 @@ export async function render(container, tabId, options = {}) {
   const attachStrip = el("div", { id: "attach-strip", class: "attach-strip" });
 
   // -- composer: top row (textarea + model picker) --------------------
-  const input = el("textarea", { id: "chat-input", rows: "1", placeholder: "Ask, build, or describe a change…", "aria-label": "Message Kairos" });
+  // The bar itself (its elements, ids and classes) is chatComposerBar.js, shared with Kip's conversation; everything it does is wired here.
+  const promptBar = createComposerBar({ placeholder: "Ask, build, or describe a change…", label: "Message Kairos", menuId: 'overflow-menu' });
+  const input = promptBar.input;
   resetDraft();  // a new composer starts with no draft (re-review R-H1)
   // One model control (David, 2026-10-14: "a little off visually and UX"). It
   // used to be two buttons stacked in one pill, connection above and version
@@ -1065,14 +1067,13 @@ export async function render(container, tabId, options = {}) {
   menuKeys(modelMenu, { close: () => closeMenu(modelMenu), opener: () => modelMenu._opener?.isConnected ? modelMenu._opener : modelBtn, typing: '#chat-model-id, textarea',
     rows: menu => [...menu.querySelectorAll('.model-picker-item, .model-effort-btn, #chat-model-search, .rd-model-search, .model-custom-details > summary, #chat-model-id, .model-version-form [type="submit"]')].filter(node => !node.disabled && node.getClientRects().length) });
 
-  const inputTop = el("div", { class: "chat-input-top" }, [input]);
+  const inputTop = promptBar.top;
   chatReferences = mountChatReferences(input, inputTop, () => activeSessionId);
   let slashAdmin = false;
   const slashSuggestions = mountSlashSuggestions(input, inputTop, { isAdmin: () => slashAdmin });
 
   // -- composer: bottom row (overflow "+" menu, workspace pill, send) --
-  const overflowBtn = el("button", { type: "button", class: "input-icon-btn", id: "overflow-plus-btn", title: "More", 'aria-label': 'Composer options', 'aria-controls': 'overflow-menu', 'aria-expanded': 'false' });
-  overflowBtn.insertAdjacentHTML("beforeend", ICON_PLUS);
+  const overflowBtn = promptBar.plus;
   const overflowMenu = el("div", { class: "overflow-menu rd-menu hidden", id: "overflow-menu" });
   overflowBtn.addEventListener("click", (e) => { e.stopPropagation(); toggleMenu(overflowMenu); });
   // Every composer menu: Arrow keys step through its rows, Escape closes it and gives focus back to the button that opened it.
@@ -1129,7 +1130,8 @@ export async function render(container, tabId, options = {}) {
     el('summary', { text: 'More tools' }),
     captureItem, docItem, workspaceItem, browseItem, computerBtn, integrationsItem, designItem, compactBtn,
   ]);
-  const overflowWrap = el("div", { class: "overflow-wrapper" }, [overflowBtn, overflowMenu, fileInput, cameraInput]);
+  const overflowWrap = promptBar.plusWrap;
+  overflowWrap.append(overflowMenu, fileInput, cameraInput);
 
   const workspacePill = el("div", { id: "workspace-pill-slot" });
   const filesBtn = el("button", { type: "button", class: "input-icon-btn chat-files-toggle",
@@ -1291,16 +1293,13 @@ export async function render(container, tabId, options = {}) {
   // Model usage under the prompt (U1): the two-ring meter for this chat's model; its popover opens Chat details.
   const usageRing = mountUsageRing({ onDetails: anchor => toggleUsageMeter(anchor) });
 
-  const sendBtn = el("button", { class: "btn", id: "chat-send", title: "Send" });
-  sendBtn.insertAdjacentHTML("beforeend", ICON_SEND);
+  const sendBtn = promptBar.send;
 
-  const inputLeft = el("div", { class: "chat-input-left" }, [overflowWrap, computerWatch, permissionControl, workspacePill, contextPill]);
+  const inputLeft = promptBar.left;
   // Dictation (David's ask 2026-09-15). Hidden outright when the browser
   // cannot record, rather than offered and then failing on click.
-  const micBtn = el("button", { type: "button", class: "input-icon-btn chat-mic-btn rd-press", id: "chat-mic", title: "Dictate", "aria-label": "Dictate a message" });
-  micBtn.insertAdjacentHTML("beforeend", ICON_MIC);
+  const micBtn = promptBar.mic;
   micBtn.hidden = !isRecordingSupported();
-  micBtn.setAttribute("aria-pressed", "false");
   const disposeMic = wireMic(micBtn, input);
   const openMicBtn = el("button", { type: "button", class: "input-icon-btn chat-openmic-btn rd-press", id: "chat-openmic", title: "Open Mic", "aria-label": "Start an Open Mic conversation" });
   openMicBtn.insertAdjacentHTML("beforeend", ICON_OPENMIC);
@@ -1336,10 +1335,9 @@ export async function render(container, tabId, options = {}) {
   const noteItem = menuItem(ICONS.notes || ICON_DOC, 'Vault note', () => { closeMenu(overflowMenu); chatReferences?.openPicker({ kind: 'note' }); });
   inputLeft.replaceChildren(overflowWrap, workspacePill);
   mobileHeader.insertBefore(contextPill, mobileHeader.querySelector('.chat-phone-tools'));
-  const inputRight = el("div", { class: "chat-input-right" }, [micBtn, sendBtn]);
-  const inputBottom = el("div", { class: "chat-input-bottom" }, [inputLeft, inputRight]);
+  const inputRight = promptBar.right;
 
-  const composer = el("div", { class: "glass chat-input-bar border-beam" }, [inputTop, inputBottom]);
+  const composer = promptBar.bar;
   const menuStateObserver = new MutationObserver(() => {
     for (const [button, menu] of [[modelBtn, modelMenu], [overflowBtn, overflowMenu], [permissionPill, permissionMenu]]) {
       button.setAttribute('aria-expanded', String(!menu.classList.contains('hidden')));
@@ -1445,21 +1443,9 @@ export async function render(container, tabId, options = {}) {
   const jump = el('button', { type: 'button', class: 'chat-jump btn', text: '↓ Latest', hidden: true, onclick: () => messages.scrollTo({ top: messages.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' }) });
   main.append(jump);
   messages.addEventListener('scroll', () => { jump.hidden = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 160; });
-  // Messages run to the top and dissolve under the header (David, 2026-12-01): one blur layer behind the header and one
-  // mask on the transcript, both in CSS (redesign-chat.css). They grow with the first 64 px scrolled, so a chat read from
-  // its top shows its first message whole; --chat-top-fade (0 to 1) is the only thing written, once a frame.
-  const topFade = el('div', { class: 'chat-top-fade', 'aria-hidden': 'true' });
-  mobileHeader.append(topFade);
-  let fadeFrame = 0, fadeShown = -1;
-  const syncTopFade = () => {
-    fadeFrame = 0;
-    const amount = Math.round(Math.min(1, Math.max(0, messages.scrollTop / 64)) * 20) / 20;
-    if (amount === fadeShown) return;
-    fadeShown = amount;
-    main.style.setProperty('--chat-top-fade', String(amount));
-    main.classList.toggle('has-top-fade', amount > 0);
-  };
-  messages.addEventListener('scroll', () => { if (!fadeFrame) fadeFrame = requestAnimationFrame(syncTopFade); }, { passive: true });
+  // Messages run to the top and dissolve under the header (David, 2026-12-01): the shared top blur (topBlur.js, top-blur.css),
+  // one blur layer behind the header and one mask on the transcript. A chat read from its top shows its first message whole.
+  const topBlur = mountTopBlur({ scroller: messages, host: main, layerHost: mobileHeader });
   sendBtn.setAttribute("aria-label", "Send message");
   const syncBeam = () => { composer.dataset.active = String(!document.hidden); };
   document.addEventListener("visibilitychange", syncBeam);
@@ -1686,7 +1672,7 @@ export async function render(container, tabId, options = {}) {
     closeBrowser();
     // A live microphone must never outlive the view that owns it.
     if (openMic) { openMic.stop(); openMic = null; }
-    disposeAnchor();
+    disposeAnchor(); topBlur.dispose();
     mountSubscriptions.forEach((unsub) => unsub());
     turnSubscriptions.forEach((unsub) => unsub());
     if (activeUnsubscribers === turnSubscriptions) activeUnsubscribers = [];
@@ -2472,17 +2458,7 @@ function syncChatBusy(busy) {
   const send = document.getElementById('chat-send');
   if (send) {
     send.disabled = false;
-    const mode = busy ? 'stop' : 'send';
-    const changed = send.dataset.mode !== mode || !send.firstChild;
-    send.dataset.mode = mode;
-    send.title = busy ? 'Stop' : 'Send';
-    send.setAttribute('aria-label', busy ? 'Stop response' : 'Send message');
-    // 2026-11-17: swap the icon only when the mode really changes. This runs on every streamed chunk,
-    // and a new <svg> each time would restart the icon's pop-in animation (redesign-chat.css).
-    if (changed) {
-      send.replaceChildren();
-      send.insertAdjacentHTML('beforeend', busy ? ICON_STOP : ICON_SEND);
-    }
+    paintSend(send, busy);  // chatComposerBar.js: the icon is swapped only when the mode really changes
   }
   if (busy) document.querySelectorAll('.model-picker-menu').forEach(m => m.classList.add('hidden'));
 }

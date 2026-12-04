@@ -126,11 +126,11 @@
 .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .rd-chat-idle { flex: 0 0 auto; margin: auto auto 0; padding: 24px; }
 .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) .rd-chat-idle h2 { font-size: 32px; margin-top: 14px; margin-bottom: 8px; }
 .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]) #chat-main.is-empty .chat-composer-dock { margin-block: 18px auto; }
-.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) .chat-input-bar {
+.kairos-redesign:is(:is([data-view=chat], [data-view=home], [data-view=kip]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) .chat-input-bar {
   border-color: var(--rd-line-strong); border-radius: var(--rd-radius-card); background: var(--rd-surface-solid); box-shadow: var(--rd-shadow);
 }
-.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) #chat-input { background: transparent; border: 0; border-radius: 0; box-shadow: none; color: var(--rd-ink); }
-.kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) #overflow-plus-btn { background: var(--rd-surface-2); color: var(--rd-ink); border-color: var(--rd-line); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home], [data-view=kip]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) #chat-input { background: transparent; border: 0; border-radius: 0; box-shadow: none; color: var(--rd-ink); }
+.kairos-redesign:is(:is([data-view=chat], [data-view=home], [data-view=kip]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) #overflow-plus-btn { background: var(--rd-surface-2); color: var(--rd-ink); border-color: var(--rd-line); }
 .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) .chat-header-model { background: var(--rd-surface-2); border-color: var(--rd-line); border-radius: var(--rd-radius-pill); }
 .kairos-redesign:is(:is([data-view=chat], [data-view=home]), [data-view=mobileLaunch]):not([data-chat-style=terminal]) #chat-messages .msg.user .msg-body {
   background: var(--rd-primary-bg); color: var(--rd-primary-fg); border-color: var(--rd-primary-bg); border-radius: 22px 22px 6px 22px; padding: 13px 16px;
@@ -476,22 +476,24 @@
   .kairos-redesign:is([data-view=chat], [data-view=home])[data-chat-messages=plain]:not([data-chat-style=terminal]) #chat-messages .msg :is(.chat-code-block, .chat-table-wrap, .artifact-card) { text-shadow: none; }
 
   /* The prompt. */
+  /* 2026-12-04: these rules also name [data-view=kip]. Kip's conversation draws this same bar (chatComposerBar.js), so the two
+     prompt bars are one component under one set of rules. */
   /* 2026-11-17: the prompt is a rounded glass panel with a hairline and a faint gold ring (it was a
      14px solid card with a shadow); the ring warms when you are typing in it. */
-  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar {
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):not([data-chat-style=terminal]) .chat-input-bar {
     border-radius: var(--rd-r-panel); border: 1px solid var(--rd-line);
     background: var(--rd-glass-tint-strong); -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur);
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--rd-gold) 10%, transparent);
     transition: box-shadow var(--rd-dur-gentle) var(--rd-gentle), border-color var(--rd-dur-gentle) var(--rd-gentle);
   }
-  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--rd-gold) 22%, transparent); }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):not([data-chat-style=terminal]) .chat-input-bar:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--rd-gold) 22%, transparent); }
   /* Two rows: the text on top, then + / model / permissions on the left and send on the right. */
-  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; padding: 12px 12px 10px 14px; }
-  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-top { grid-column: 1 / -1; grid-row: 1; }
-  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; grid-column: 1; grid-row: 2; }
-  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-left > * { margin: 0; }
-  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-right { grid-column: 2; grid-row: 2; align-self: end; }
-  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #overflow-plus-btn { width: 32px; height: 32px; border: 0; border-radius: var(--rd-radius-pill); background: transparent; }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; padding: 12px 12px 10px 14px; }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-top { grid-column: 1 / -1; grid-row: 1; }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; grid-column: 1; grid-row: 2; }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-left > * { margin: 0; }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):not([data-chat-style=terminal]) .chat-input-bar:not(.forge-composer) .chat-input-right { grid-column: 2; grid-row: 2; align-self: end; }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):not([data-chat-style=terminal]) #overflow-plus-btn { width: 32px; height: 32px; border: 0; border-radius: var(--rd-radius-pill); background: transparent; }
   .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-header-model.model-pill.rd-in-composer { height: 32px; border: 0; border-radius: var(--rd-radius-pill); max-width: 300px; background: transparent; }
   .kairos-redesign:is([data-view=chat], [data-view=home]) .rd-in-composer .model-picker-btn { border-radius: var(--rd-radius-pill); gap: 6px; }
   .kairos-redesign:is([data-view=chat], [data-view=home]) .rd-in-composer .model-label-version { color: var(--rd-ink-dim); }
@@ -499,35 +501,35 @@
      an attachment or a reference to send, or while a reply runs (it becomes Stop), a gold layer grows
      in behind the icon on the snappy spring. The icon itself pops in whenever chat.js swaps send and
      stop. The gold sits on a ::before so the change can animate (a gradient cannot transition). */
-  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-send {
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):not([data-chat-style=terminal]) #chat-send {
     --rd-press: .9; position: relative; isolation: isolate; overflow: hidden;
     width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0; border: 0; border-radius: var(--rd-radius-pill);
     display: grid; place-items: center; background: var(--rd-surface-2); color: var(--rd-ink-dim);
     transition: color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), filter var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
   }
-  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-send::before {
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):not([data-chat-style=terminal]) #chat-send::before {
     content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--rd-gold-fill);
     opacity: 0; transform: scale(.6);
     transition: opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
   }
-  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) :is(
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):not([data-chat-style=terminal]) :is(
     .chat-input-bar:has(#chat-input:not(:placeholder-shown)) #chat-send,
     .chat-composer-dock:has(:is(.attach-strip, .chat-reference-chips):not(:empty)) #chat-send,
     #chat-send[data-mode=stop]) { color: var(--rd-on-gold); }
-  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) :is(
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):not([data-chat-style=terminal]) :is(
     .chat-input-bar:has(#chat-input:not(:placeholder-shown)) #chat-send,
     .chat-composer-dock:has(:is(.attach-strip, .chat-reference-chips):not(:empty)) #chat-send,
     #chat-send[data-mode=stop])::before { opacity: 1; transform: none; }
-  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-send:hover:not(:disabled) { filter: brightness(1.06); }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):not([data-chat-style=terminal]) #chat-send:hover:not(:disabled) { filter: brightness(1.06); }
   /* The terminal chat style is deliberately sharp, so its send button is exactly what it was before
      2026-11-17 (a 34px ink square, ink in Stop too), not the round gold one. */
-  .kairos-redesign:is([data-view=chat], [data-view=home])[data-chat-style=terminal] #chat-send { width: 34px; height: 34px; min-width: 34px; min-height: 34px; padding: 0; border-radius: 10px; display: grid; place-items: center; background: var(--rd-primary-bg); color: var(--rd-primary-fg); border: 0; }
-  .kairos-redesign:is([data-view=chat], [data-view=home])[data-chat-style=terminal] #chat-send:hover { background: var(--rd-primary-hover); }
-  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-send > svg { position: relative; animation: chat-send-swap var(--rd-dur-spring-snappy) var(--rd-spring-snappy) both; }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip])[data-chat-style=terminal] #chat-send { width: 34px; height: 34px; min-width: 34px; min-height: 34px; padding: 0; border-radius: 10px; display: grid; place-items: center; background: var(--rd-primary-bg); color: var(--rd-primary-fg); border: 0; }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip])[data-chat-style=terminal] #chat-send:hover { background: var(--rd-primary-hover); }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):not([data-chat-style=terminal]) #chat-send > svg { position: relative; animation: chat-send-swap var(--rd-dur-spring-snappy) var(--rd-spring-snappy) both; }
   @keyframes chat-send-swap { from { opacity: 0; transform: scale(.5); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) {
-    .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) #chat-send > svg { animation: rd-opacity var(--rd-dur-fade) var(--rd-ease) both; }
-    .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-send::before { transform: none; transition: opacity var(--rd-dur-fade) var(--rd-ease); }
+    .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):not([data-chat-style=terminal]) #chat-send > svg { animation: rd-opacity var(--rd-dur-fade) var(--rd-ease) both; }
+    .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]) #chat-send::before { transform: none; transition: opacity var(--rd-dur-fade) var(--rd-ease); }
   }
   /* 2026-11-30 (David's ask): Dictate and Open Mic are always on the desktop prompt, as round glass buttons the size of
      Send, immediately to its left in that order: Dictate, Open Mic, Send. (Until now Dictate hid in the + menu and showed
@@ -535,7 +537,7 @@
      without it: Dictate turns danger-red while it records (the ring still tracks the live microphone level, chat.css),
      Open Mic turns to ink once it is live and green while it listens. The glass is the same fill and hairline the
      prompt's other quiet controls use. */
-  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) :is(#chat-mic, #chat-openmic):not([hidden]) {
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):not([data-chat-style=terminal]) :is(#chat-mic, #chat-openmic):not([hidden]) {
     --rd-press: .9; position: relative; display: grid; place-items: center; flex: none; box-sizing: border-box;
     width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0; gap: 0; aspect-ratio: auto;
     border: 1px solid var(--rd-line); border-radius: var(--rd-radius-pill);
@@ -544,23 +546,23 @@
     transition: color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), background var(--rd-dur-spring-snappy) var(--rd-spring-snappy),
       border-color var(--rd-dur-spring-snappy) var(--rd-spring-snappy), transform var(--rd-dur-spring-snappy) var(--rd-spring-snappy), opacity var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
   }
-  .kairos-redesign:is([data-view=chat], [data-view=home])[data-chat-style=terminal] :is(#chat-mic, #chat-openmic):not([hidden]) {
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip])[data-chat-style=terminal] :is(#chat-mic, #chat-openmic):not([hidden]) {
     --rd-press: .9; position: relative; display: grid; place-items: center; flex: none; box-sizing: border-box;
     width: 34px; height: 34px; min-width: 34px; min-height: 34px; padding: 0; gap: 0; aspect-ratio: auto;
     border: 1px solid var(--rd-line); border-radius: 10px; background: transparent; color: var(--rd-ink-dim);
   }
-  .kairos-redesign:is([data-view=chat], [data-view=home]) :is(#chat-mic, #chat-openmic) > svg { width: 16px; height: 16px; }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]) :is(#chat-mic, #chat-openmic) > svg { width: 16px; height: 16px; }
   /* Open Mic's name is a row label in the phone's More menu; on the desktop prompt the icon and its tooltip carry it. */
-  .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-input-right > #chat-openmic > span { display: none; }
-  .kairos-redesign:is([data-view=chat], [data-view=home]) :is(#chat-mic, #chat-openmic):hover:not(:disabled) { background: var(--rd-surface-2); color: var(--rd-ink); }
-  .kairos-redesign:is([data-view=chat], [data-view=home]) :is(#chat-mic, #chat-openmic):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]) .chat-input-right > #chat-openmic > span { display: none; }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]) :is(#chat-mic, #chat-openmic):hover:not(:disabled) { background: var(--rd-surface-2); color: var(--rd-ink); }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]) :is(#chat-mic, #chat-openmic):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
   /* The state rules below repeat the base rule's :not([hidden]) and chat-style test so they out-rank it. 2026-11-30: without that they lost
      on specificity and neither Dictate's red nor Open Mic's live look ever showed. */
   /* Dictating: red, with the level ring from chat.css around it. */
-  .kairos-redesign:is([data-view=chat], [data-view=home]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) #chat-mic.recording:not([hidden]) {
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) #chat-mic.recording:not([hidden]) {
     color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); background: color-mix(in srgb, var(--danger) 12%, transparent);
   }
-  .kairos-redesign:is([data-view=chat], [data-view=home]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) #chat-mic.busy:not([hidden]) { color: var(--rd-ink-dim); }
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) #chat-mic.busy:not([hidden]) { color: var(--rd-ink-dim); }
   /* Open Mic live: ink fill; the state colours the icon (listening green, speaking ink, thinking and transcribing dim). The
      pulse ring is chat.css's, reshaped to follow the round button. */
   .kairos-redesign:is([data-view=chat], [data-view=home]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) #chat-openmic.active:not([hidden]) {
@@ -574,9 +576,9 @@
   /* Reduced motion: these repeat the base rules' selectors so they win on specificity (the shorter ones lost, and the press still shrank
      the buttons): no press shrink, and only colour fades. */
   @media (prefers-reduced-motion: reduce) {
-    .kairos-redesign:is([data-view=chat], [data-view=home]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) :is(#chat-mic, #chat-openmic):not([hidden]) { --rd-press: 1; transition: color var(--rd-dur-fade) var(--rd-ease), background var(--rd-dur-fade) var(--rd-ease), border-color var(--rd-dur-fade) var(--rd-ease); }
-    .kairos-redesign:is([data-view=chat], [data-view=home]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) :is(#chat-mic, #chat-openmic):not([hidden]):active { transform: none; }
-    .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-mic.recording::after, .kairos-redesign:is([data-view=chat], [data-view=home]) #chat-openmic::after { animation: none; transition: none; transform: none; }
+    .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) :is(#chat-mic, #chat-openmic):not([hidden]) { --rd-press: 1; transition: color var(--rd-dur-fade) var(--rd-ease), background var(--rd-dur-fade) var(--rd-ease), border-color var(--rd-dur-fade) var(--rd-ease); }
+    .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):is(:not([data-chat-style=terminal]), [data-chat-style=terminal]) :is(#chat-mic, #chat-openmic):not([hidden]):active { transform: none; }
+    .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]) #chat-mic.recording::after, .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]) #chat-openmic::after { animation: none; transition: none; transform: none; }
   }
 
   /* The permission pill and its menu. */
@@ -660,7 +662,7 @@
 /* 2026-11-17: the glass composer and its project tab turn solid when Windows asks for less transparency
    (the same fallback as .rd-glass in redesign-parts.css). */
 @media (min-width: 769px) and (prefers-reduced-transparency: reduce) {
-  .kairos-redesign:is([data-view=chat], [data-view=home]):not([data-chat-style=terminal]) .chat-input-bar,
+  .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=kip]):not([data-chat-style=terminal]) .chat-input-bar,
   .kairos-redesign:is([data-view=chat], [data-view=home]) .chat-prompt-context {
     background: var(--rd-surface-solid); -webkit-backdrop-filter: none; backdrop-filter: none;
   }
@@ -672,8 +674,8 @@
    header-tall space before its first message (--chat-head-h, the header's measured height, views/chat.js), so a chat read from
    its top still shows that message whole and below the header. Two layers for the whole transcript, never one per message: the
    transcript's own mask fades it out from a little below the header up to the top edge, and one blur layer behind the header
-   (.chat-top-fade) blurs what is left, strongest at the top. Both use only alpha, so they hold over every look and backdrop, and
-   they grow over the first 64 px scrolled (--chat-top-fade, 0 to 1). The header has no band, so its title and icons read over
+   (.top-blur-layer) blurs what is left, strongest at the top. Both use only alpha, so they hold over every look and backdrop, and
+   they grow over the first 64 px scrolled (--top-blur, 0 to 1). The header has no band, so its title and icons read over
    the faded, blurred text in every look; the layer takes no pointer and sits under the header's buttons, so each keeps its whole
    target. The scroll bar's track starts below the header and the 12 px bar is left out of the mask, so the thumb never fades or
    hides under a button; the timeline rail (chat.css, from 82 px) stays outside the blur. Nothing animates; under reduced
@@ -688,28 +690,9 @@
   content: ''; display: block; flex: none; height: var(--chat-head-h, 0px); margin-bottom: calc(-1 * var(--chat-message-gap, 24px));
 }
 .kairos-redesign:is([data-view=chat], [data-view=home], [data-view=mobileLaunch]) #chat-main:not(.is-empty) > #chat-messages::-webkit-scrollbar-track { margin-top: var(--chat-head-h, 0px); }
-.kairos-redesign:is([data-view=chat], [data-view=home], [data-view=mobileLaunch]) #chat-main:not(.is-empty) .chat-top-fade {
-  position: absolute; left: 0; right: 12px; top: 0; height: calc(100% + 40px); z-index: -1; pointer-events: none;
-  opacity: var(--chat-top-fade, 0); visibility: hidden;
-  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
-  -webkit-mask-image: linear-gradient(to bottom, var(--rd-ink) 45%, transparent); mask-image: linear-gradient(to bottom, var(--rd-ink) 45%, transparent);
-}
-.kairos-redesign:is([data-view=chat], [data-view=home], [data-view=mobileLaunch]) #chat-main.has-top-fade:not(.is-empty) .chat-top-fade { visibility: visible; }
-/* The timeline rail (chat.css, right: 24px) is a control, not a message: the blur stops short of it so it stays sharp. */
-.kairos-redesign:is([data-view=chat], [data-view=home], [data-view=mobileLaunch]) #chat-main:not(.is-empty):has(> .chat-timeline:not([hidden])) .chat-top-fade { right: 48px; }
-.kairos-redesign:is([data-view=chat], [data-view=home], [data-view=mobileLaunch]) #chat-main.has-top-fade:not(.is-empty) > #chat-messages {
-  --fade-h: var(--chat-head-h, 64px); --fade-a: var(--chat-top-fade, 0);
-  --fade-mask: linear-gradient(to bottom,
-    color-mix(in srgb, var(--rd-ink) calc(100% - var(--fade-a) * 100%), transparent) 0,
-    color-mix(in srgb, var(--rd-ink) calc(100% - var(--fade-a) * 92%), transparent) calc(var(--fade-h) * .5),
-    color-mix(in srgb, var(--rd-ink) calc(100% - var(--fade-a) * 50%), transparent) var(--fade-h),
-    var(--rd-ink) calc(var(--fade-h) + 40px));
-  -webkit-mask-image: var(--fade-mask), linear-gradient(var(--rd-ink), var(--rd-ink));
-  mask-image: var(--fade-mask), linear-gradient(var(--rd-ink), var(--rd-ink));
-  -webkit-mask-size: calc(100% - 12px) 100%, 12px 100%; mask-size: calc(100% - 12px) 100%, 12px 100%;
-  -webkit-mask-position: 0 0, 100% 0; mask-position: 0 0, 100% 0;
-  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
-}
-@media (prefers-reduced-transparency: reduce) {
-  .kairos-redesign .chat-top-fade { display: none; }
-}
+/* The fade and the blur themselves are the shared top blur (top-blur.css, topBlur.js, 2026-12-04); here is only what is Chats' own:
+   the header's height, no effect on an empty chat, and the timeline rail (chat.css, right: 24px), a control the blur stops short of. */
+.kairos-redesign:is([data-view=chat], [data-view=home], [data-view=mobileLaunch]) #chat-main { --top-blur-h: var(--chat-head-h, 64px); }
+.kairos-redesign:is([data-view=chat], [data-view=home], [data-view=mobileLaunch]) #chat-main.is-empty .top-blur-layer { display: none; }
+.kairos-redesign:is([data-view=chat], [data-view=home], [data-view=mobileLaunch]) #chat-main.is-empty > .top-blur-scroll { -webkit-mask-image: none; mask-image: none; }
+.kairos-redesign:is([data-view=chat], [data-view=home], [data-view=mobileLaunch]) #chat-main:has(> .chat-timeline:not([hidden])) { --top-blur-right: 48px; }

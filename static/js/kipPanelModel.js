@@ -3,13 +3,6 @@
 
 const PROVIDERS = { google: { letter: 'G', title: 'Google' }, microsoft: { letter: 'M', title: 'Microsoft 365' } };
 
-// "Active 12 minutes ago" under the name; paused and not-yet-checking say so.
-export function activeLine(companion, panel, now = Date.now(), ago = () => '') {
-  if (companion?.status === 'paused') return 'Paused';
-  const at = Number(panel?.active_at ?? companion?.last_check_at);
-  return Number.isFinite(at) && at > 0 ? `Active ${ago(at, now)}` : 'Not active yet';
-}
-
 // One row per connected account: the provider's name, the address and "read only", and the chips for what Kip may read there.
 export function accountRows(accounts) {
   return (Array.isArray(accounts) ? accounts : []).map(item => {
@@ -24,12 +17,12 @@ export function accountRows(accounts) {
 // "Files and screen: no access" for this computer; "Paired · seen 3 hours ago" for a phone.
 export function deviceLine(device, now = Date.now(), ago = () => '') {
   if (device?.kind === 'phone') return device.last_seen_at ? `Paired · seen ${ago(device.last_seen_at, now)}` : 'Paired';
-  return device?.access ? 'This computer · files and screen: access on' : 'This computer · files and screen: no access';
+  return device?.access ? 'This computer · files and screen on' : 'This computer · no file or screen access';
 }
 
 export function quietLine(quiet) {
-  if (!quiet || !quiet.enabled) return 'Off. Set in Reach me.';
-  return `${quiet.start} to ${quiet.end} (from Reach me)`;
+  if (!quiet || !quiet.enabled) return 'Off';
+  return `${quiet.start} to ${quiet.end}`;
 }
 
 // The switch is on only while the watch is running.
@@ -44,4 +37,32 @@ export function activityLabel(at, now = new Date()) {
   if (gap === 0) return `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
   if (gap === 1) return 'Yesterday';
   return when.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+// Recent activity, de-duplicated (2026-12-04): the same line said many times ("Daily content cycle: Finished", again and again) is one
+// row with a count and the time of the newest. `routines` are the day's routine runs from the brief ({text, note}); they have no time of
+// their own, so they follow the timed rows. Newest first; `limit` rows show until the person asks for all of them.
+export function groupActivity(activity, routines = [], limit = 5) {
+  const groups = new Map();
+  const add = (text, at) => {
+    const key = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!key) return;
+    const found = groups.get(key);
+    const when = Number.isFinite(Number(at)) && Number(at) > 0 ? Number(at) : 0;
+    if (found) { found.count += 1; found.at = Math.max(found.at, when); }
+    else groups.set(key, { text: key, at: when, count: 1 });
+  };
+  for (const item of Array.isArray(activity) ? activity : []) add(item?.text, item?.at);
+  for (const run of Array.isArray(routines) ? routines : []) add([run?.text, run?.note].filter(Boolean).join(': '), 0);
+  const rows = [...groups.values()].sort((a, b) => (b.at || 0) - (a.at || 0));
+  return { rows, shown: rows.slice(0, limit), more: Math.max(0, rows.length - limit) };
+}
+
+// The look in words, for the row that opens the editor: "Round, ink, pill eyes".
+export function lookWords(look, names = {}) {
+  if (!look || typeof look !== 'object') return '';
+  const colour = look.color === 'ink' ? 'ink' : String(names.colors?.[String(look.color || '').replace('#', '').toLowerCase()] || '').toLowerCase();
+  const parts = [names.shapes?.[look.shape] || '', colour, look.eyes ? `${String(names.eyes?.[look.eyes] || look.eyes).toLowerCase()} eyes` : ''].filter(Boolean);
+  const line = parts.join(', ');
+  return line ? line[0].toUpperCase() + line.slice(1) : '';
 }

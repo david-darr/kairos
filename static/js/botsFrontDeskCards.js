@@ -51,14 +51,24 @@ export function renderFrontDeskCard(message, ctx = {}) {
   const changed = () => { ctx.onWorkChanged?.(); document.dispatchEvent(new CustomEvent('kairos:frontdesk-work')); };
 
   if (kind === 'brief') {
-    row.append(text('p', data.date_label, 'fd-caption'), text('h2', data.greeting || 'Your brief'));
-    if (data.morning_line) row.append(text('p', data.morning_line));
+    // Kip's companion page (ctx.companion, 2026-12-04): the brief is something Kip says, not a stack of status cards. One bubble: the
+    // greeting, then only what there is to say (sections with nothing in them are left out), each thing with its reason and its actions.
+    // Routine runs are not chat: they are one quiet line that leads to Details > Recent activity (ctx.openActivity).
+    const talk = !!ctx.companion;
+    if (talk) row.classList.add('fd-talk');
+    else row.append(text('p', data.date_label, 'fd-caption'), text('h2', data.greeting || 'Your brief'));
+    if (talk) row.append(text('p', [data.greeting, data.morning_line].filter(Boolean).join(' ') || 'Here is where things stand.', 'fd-talk-lead'));
+    else if (data.morning_line) row.append(text('p', data.morning_line));
     const empty = { needs: 'Nothing needs you right now.', day: 'No more meetings today.', mail: 'No important emails.', routines: 'No routine updates.', ideas: 'No new ideas.' };
     const order = ['needs', 'day', 'mail', 'routines', 'ideas'];
     const sections = [...(Array.isArray(data.sections) ? data.sections : [])].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    let shown = 0, routineRuns = 0;
+    const nothing = () => { if (talk && !row.querySelector('.fd-brief-row') && !row.querySelector('.fd-talk-none')) row.insertBefore(text('p', 'Nothing needs you right now.', 'fd-caption fd-talk-none'), row.querySelector('.fd-talk-quiet') || error); };
     for (const section of sections) {
-      const group = h('section', { class: 'fd-brief-section', 'data-section': section.id }, [text('h3', section.label || section.id)]);
       const rows = Array.isArray(section.rows) ? section.rows.slice(0, 6) : [];
+      if (talk && section.id === 'routines') { routineRuns = rows.length + Math.max(0, Math.floor(Number(section.more) || 0)); continue; }
+      if (talk && !rows.length) continue;
+      const group = h('section', { class: 'fd-brief-section', 'data-section': section.id }, [text('h3', section.label || section.id)]);
       if (!rows.length) group.append(text('p', empty[section.id] || 'Nothing new.', 'fd-caption'));
       for (const item of rows) {
         const line = h('div', { class: 'fd-brief-row' }, [text('p', item.text), ...(item.note ? [text('p', item.note, 'fd-caption')] : [])]);
@@ -71,19 +81,31 @@ export function renderFrontDeskCard(message, ctx = {}) {
           else if (action.kind === 'dismiss' || action.kind === 'draft') control = button(label, async () => {
             const result = await call(`/api/front-desk/brief/rows/${enc(item.id)}/${action.kind}`, {});
             if (disposed) return;
-            if (action.kind === 'dismiss') { line.remove(); if (!group.querySelector('.fd-brief-row')) group.append(text('p', empty[section.id] || 'Nothing new.', 'fd-caption')); }
+            if (action.kind === 'dismiss') {
+              line.remove();
+              if (talk) { if (!group.querySelector('.fd-brief-row')) group.remove(); nothing(); }
+              else if (!group.querySelector('.fd-brief-row')) group.append(text('p', empty[section.id] || 'Nothing new.', 'fd-caption'));
+            }
             else { controls.replaceChildren(text('span', 'Started', 'fd-answer')); if (result?.thread_id || result?.open_thread_id) openThread(result.thread_id || result.open_thread_id); }
             changed();
-          });
+          }, talk && action.kind === 'draft');
           else if (action.kind === 'start' && action.arg) control = button(label, async () => { await call(`/api/front-desk/suggestions/${enc(action.arg)}/start`, {}); if (!disposed) controls.replaceChildren(text('span', 'Started', 'fd-answer')); changed(); }, true);
           if (control) controls.append(control);
         }
-        line.append(controls); group.append(line);
+        if (controls.childElementCount || !talk) line.append(controls);
+        group.append(line);
       }
       if (Number(section.more) > 0) group.append(text('p', `${Math.floor(section.more)} more`, 'fd-caption'));
-      row.append(group);
+      row.append(group); shown++;
     }
-    if (!sections.length) row.append(text('p', 'Nothing new needs you right now.', 'fd-caption'));
+    if (talk) {
+      if (routineRuns) {
+        const quiet = h('p', { class: 'fd-caption fd-talk-quiet' }, [document.createTextNode(`${routineRuns} routine ${routineRuns === 1 ? 'run' : 'runs'} finished. `),
+          ctx.openActivity ? h('button', { type: 'button', class: 'fd-talk-link', text: 'See recent activity', onclick: () => ctx.openActivity() }) : null]);
+        row.append(quiet);
+      }
+      if (!shown) nothing();
+    } else if (!sections.length) row.append(text('p', 'Nothing new needs you right now.', 'fd-caption'));
   } else if (kind === 'prep' || kind === 'reminder') {
     title(kind === 'prep' ? `Prep: ${data.title || 'Meeting'}` : data.title || 'Meeting soon');
     row.append(text('p', [data.when_label, data.location].filter(Boolean).join(' · '), 'fd-caption'));
