@@ -1,0 +1,64 @@
+/* The chat workspace pane (2026-12-03; static/js/chatWorkspacePane.js, chatWorkspaceTree.js).
+   Colours and motion come from the shared tokens only, so Night and Parchment both follow. */
+
+.chat-workspace-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--rd-surface-solid, var(--bg-panel-solid)); color: var(--rd-ink, var(--text)); }
+.chat-workspace-pane .cw-body { flex: 1 1 auto; display: flex; min-height: 0; min-width: 0; padding: 0; overflow: hidden; }
+.kairos-redesign .chat-workspace-pane.rd-panel > .cw-body.rd-panel-body { padding: 0; overflow: hidden; }
+
+/* -- the tree ---------------------------------------------------------------------------------------------- */
+.cw-tree-wrap { flex: 0 0 188px; width: 188px; min-width: 0; min-height: 0; overflow: auto; border-right: 1px solid var(--rd-line, var(--border)); padding: 6px 4px 12px; overscroll-behavior: contain; }
+.cw-tree { display: flex; flex-direction: column; font-size: 12.5px; }
+.cw-label { margin: 10px 8px 4px; font-size: var(--rd-label-size, 11px); font-weight: 600; letter-spacing: var(--rd-label-tracking, .1em); text-transform: uppercase; color: var(--text-faint, var(--text-dim)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-label:first-child { margin-top: 4px; }
+.cw-row { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 3px 8px 3px calc(8px + var(--cw-depth, 0) * 14px); border: 0; border-radius: 7px; background: transparent; color: var(--text-dim); font: inherit; text-align: left; cursor: pointer; }
+.cw-row:hover { background: color-mix(in srgb, var(--rd-ink, var(--text)) 7%, transparent); color: var(--text); }
+.cw-row.on { background: color-mix(in srgb, var(--rd-ink, var(--text)) 9%, transparent); color: var(--text); }
+.cw-row:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: -2px; }
+.cw-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-caret { display: inline-grid; place-items: center; flex: none; width: 10px; height: 10px; transition: transform var(--rd-dur-tap, 120ms) var(--rd-ease, ease); }
+.cw-row[aria-expanded="true"] .cw-caret { transform: rotate(90deg); }
+.cw-icon { display: inline-grid; place-items: center; flex: none; color: var(--text-faint, var(--text-dim)); }
+.cw-status { flex: none; margin-inline-start: auto; font: 700 10px var(--font-mono, ui-monospace, Consolas, monospace); }
+.cw-status.is-added { color: var(--success); }
+.cw-status.is-modified { color: var(--warn); }
+.cw-status.is-deleted { color: var(--danger); }
+.cw-status.is-live { color: var(--rd-working, var(--accent)); }
+.cw-note, .cw-outside { margin: 2px 8px 2px calc(8px + var(--cw-depth, 0) * 14px); font-size: 12px; color: var(--text-faint, var(--text-dim)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-note { white-space: normal; }
+.cw-outside { color: var(--text-dim); }
+
+/* -- tabs and the viewer ----------------------------------------------------------------------------------- */
+.cw-editor { flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.cw-tabbar { display: flex; align-items: stretch; flex: none; border-bottom: 1px solid var(--rd-line, var(--border)); min-width: 0; }
+.cw-tabs { display: flex; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.cw-tab { display: flex; align-items: center; flex: none; max-width: 220px; border-right: 1px solid var(--rd-line, var(--border)); color: var(--text-dim); }
+.cw-tab.on { color: var(--text); background: var(--rd-ground, var(--bg-base, transparent)); box-shadow: inset 0 -2px 0 var(--rd-focus, var(--accent)); }
+.cw-tab-main { display: flex; align-items: center; min-width: 0; padding: 7px 4px 7px 12px; border: 0; background: transparent; color: inherit; font: 12.5px/1.3 var(--rd-font-ui, inherit); cursor: pointer; }
+.cw-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-tab-x { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; margin: 0 8px 0 2px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--text-faint, var(--text-dim)); cursor: pointer; }
+.cw-tab-x:hover { background: color-mix(in srgb, var(--rd-ink, var(--text)) 10%, transparent); color: var(--text); }
+.cw-tab-main:focus-visible, .cw-tab-x:focus-visible, .cw-files-toggle:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: -2px; }
+.cw-files-toggle { display: none; place-items: center; flex: none; width: 44px; border: 0; border-right: 1px solid var(--rd-line, var(--border)); background: transparent; color: var(--text-dim); cursor: pointer; }
+.cw-view { position: relative; flex: 1 1 0; min-height: 0; min-width: 0; background: var(--rd-ground, transparent); }
+.cw-cm { position: absolute; inset: 0; }
+.cw-cm[hidden], .cw-message[hidden] { display: none; }
+.cw-cm .cm-editor { height: 100%; }
+.cw-cm .cm-editor:not(.cm-focused) .cm-cursor { display: none; } /* read only: no caret until the reader clicks in */
+.cw-message { padding: 24px 18px; color: var(--text-dim); font-size: 13px; overflow-wrap: anywhere; }
+.cw-status-bar { display: flex; flex: none; flex-wrap: wrap; gap: 4px 14px; align-items: center; padding: 5px 12px; border-top: 1px solid var(--rd-line, var(--border)); font-size: 11.5px; color: var(--text-faint, var(--text-dim)); }
+.cw-status-bar:empty { display: none; }
+.cw-status-end { margin-inline-start: auto; }
+
+/* The lines this chat added and removed (set by chatWorkspacePane.js). */
+.cw-cm .cm-line.cw-line-add { background: color-mix(in srgb, var(--success) 16%, transparent); box-shadow: inset 3px 0 0 var(--success); }
+.cw-cm .cw-line-del { padding: 0 6px 0 14px; white-space: pre; background: color-mix(in srgb, var(--danger) 14%, transparent); box-shadow: inset 3px 0 0 var(--danger); color: var(--text-dim); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--danger) 50%, transparent); }
+
+/* -- narrow: the tree is a list the Files button opens over the viewer ----------------------------------------- */
+@media (max-width: 768px) {
+  .cw-files-toggle { display: grid; }
+  .cw-body { position: relative; }
+  .cw-tree-wrap { display: none; position: absolute; inset: 0; z-index: 3; flex: none; width: auto; border-right: 0; background: var(--rd-surface-solid, var(--bg-panel-solid)); }
+  .cw-body.show-tree .cw-tree-wrap { display: block; }
+  .cw-row { min-height: 44px; }
+  .cw-tab-main { min-height: 44px; }
+}

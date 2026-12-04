@@ -836,6 +836,14 @@ app.whenReady().then(async () => {
       console.log('Screenshots: ' + output);
       return;
     }
+    if (process.argv.includes('--chat-workspace-only')) {  // The chat workspace pane: tree, tabs, read-only code viewer (chat-workspace-checks.cjs).
+      await require('./chat-workspace-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
+      assert.deepEqual(errors, [], 'No chat workspace renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['chat workspace'], errors }, null, 2));
+      console.log('PASS: chat workspace pane (tree, tabs, read-only viewer with green and red lines, keyboard, Escape; Night and Parchment, 1440 and 1100 px).');
+      console.log('Screenshots: ' + output);
+      return;
+    }
     if (process.argv.includes('--chat-popups-only')) {  // Every popup, menu and side panel in a chat (chat-popups-checks.cjs).
       const problems = await require('./chat-popups-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
       if (process.env.POPUPS_SOFT === '1') console.log('Renderer errors: ' + JSON.stringify(errors));
@@ -895,6 +903,7 @@ app.whenReady().then(async () => {
       await require('./chat-popups-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
       // Nested chats and the Session Rail (the same run as --chat-family-only); it puts the window and look back.
       await chatFamily({ js, win, waitFor, delay, navigate, writes, family: chatFamilyBackend, root });
+      await require('./chat-workspace-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });  // the chat workspace pane
     }
     if (process.argv.includes('--desktop-layout-only')) {  // Desktop Notes, Vault home and Tasks layouts alone.
       await require('./desktop-layout-checks.cjs')({ js, win, waitFor, capture, delay, navigate, demoState });

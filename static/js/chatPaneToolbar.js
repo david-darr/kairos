@@ -3,24 +3,28 @@ import { paneIsOpen, closePaneKind } from './chatPaneStack.js';
 import { showArtifactPane } from './chatContent.js';
 import { ICONS } from './icons.js';
 import { openBrowser, closeBrowser, isBrowserOpen } from './browserPane.js';
+import { openChatWorkspace, closeChatWorkspace, isChatWorkspaceOpen } from './chatWorkspacePane.js';
 
+const ICON_CODE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5 10.5 19"/></svg>';
 const ICON_GLOBE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
 
 export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTasks, getComputer, openComputer, menu }) {
-  let session = null, designs = 0, makes = 0, disposed = false, revision = 0;
+  let session = null, designs = 0, makes = 0, changedFiles = 0, disposed = false, revision = 0;
   const toolbar = el('div', { class: 'chat-pane-toolbar', role: 'group', 'aria-label': 'Side panes' });
   const buttons = {};
   // The browser pane is the side browser (browserPane.js), tracked there. Makes (designs and files in one pane) is the stack's 'documents' pane.
   // The Makes pane is the stack's 'documents' pane, or its 'design' pane while it holds a design (that one stacks beside Browser and Computer).
   const kindsOf = kind => kind === 'makes' ? ['documents', 'design'] : [kind];
-  const isOpen = kind => kind === 'browser' ? isBrowserOpen() : kindsOf(kind).some(k => paneIsOpen(host, k));
+  const isOpen = kind => kind === 'browser' ? isBrowserOpen() : kind === 'workspace' ? isChatWorkspaceOpen() : kindsOf(kind).some(k => paneIsOpen(host, k));
   const toggle = (kind, open) => {
     if (kind === 'browser') { if (isBrowserOpen()) closeBrowser(); else open(); }
+    else if (kind === 'workspace') { if (isChatWorkspaceOpen()) closeChatWorkspace(); else open(); }
     else if (isOpen(kind)) kindsOf(kind).forEach(k => closePaneKind(host, k)); else open();
     paint();
   };
   for (const [kind, label, icon, open] of [
     ['makes', 'Makes', ICONS.library, () => showArtifactPane(buttons.makes)],
+    ['workspace', 'Workspace', ICON_CODE, () => openChatWorkspace(getSessionId())],
     ['background', 'Background tasks', ICONS.tasks, () => backgroundTasks.toggle()],
     ['browser', 'Browser', ICON_GLOBE, () => openBrowser('')],
     ['computer', 'Computer', ICONS.computer, openComputer],
@@ -45,6 +49,9 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
     buttons.makes.classList.toggle('has-makes', designs > 0 || makes > 0 || open > 0);
     const made = designs + makes;
     buttons.makes.title = open ? `Makes (${open} open)` : made ? `Makes (${made} in this chat)` : 'Makes';
+    // The Workspace button says this chat has changed files.
+    buttons.workspace.classList.toggle('has-changes', changedFiles > 0);
+    buttons.workspace.title = changedFiles ? `Workspace (${changedFiles} changed)` : 'Workspace';
     buttons.background.classList.toggle('has-running', bg.count > 0);
     buttons.background.setAttribute('aria-label', `Background tasks${bg.count ? `, ${bg.count} running` : ''}`);
     newWindow.hidden = menuItem.hidden = !window.jarvis?.openChatWindow || !getSessionId() || matchMedia('(max-width: 768px)').matches;
@@ -55,11 +62,13 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
     const sid = getSessionId();
     if (sid !== session || force) {
       const changed = sid !== session; session = sid; const request = ++revision;
-      if (changed) designs = makes = 0;
+      if (changed) designs = makes = changedFiles = 0;
       if (sid) {
-        const [found, made] = await Promise.all([api(`/api/designs?chat=${encodeURIComponent(sid)}`).catch(() => []),
-          api(`/api/makes?chat=${encodeURIComponent(sid)}`).catch(() => [])]);
+        const [found, made, workspace] = await Promise.all([api(`/api/designs?chat=${encodeURIComponent(sid)}`).catch(() => []),
+          api(`/api/makes?chat=${encodeURIComponent(sid)}`).catch(() => []),
+          api(`/api/sessions/${encodeURIComponent(sid)}/workspace/roots`).catch(() => null)]);
         if (disposed || request !== revision || getSessionId() !== sid) return;
+        changedFiles = Number(workspace?.changed) || 0;
         designs = Array.isArray(found) ? found.length : 0;
         makes = Array.isArray(made) ? made.length : 0;
       }
