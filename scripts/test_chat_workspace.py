@@ -228,7 +228,6 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         pin = str(self.folder)
         self.turn(sid, pin, lambda: ((self.vault / "elsewhere.md").write_text("secret vault note"),
                                      (self.vault / "unrelated.md").write_text("unrelated"),
-                                     (self.folder / "unrelated.md").write_text("unrelated"),
                                      (self.folder / "in.txt").write_text("in")),
                   "in.txt", str(self.vault / "elsewhere.md"))
         body = (await self.get(sid, "changes")).json()
@@ -240,6 +239,82 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(body["outside"][0]), {"name", "outside"}, "a name, never contents")
         self.assertNotIn("secret vault note", (await self.get(sid, "changes")).text)
         self.assertEqual((await self.get(sid, "file", path="elsewhere.md")).status_code, 404)
+
+    async def test_shell_create_modify_delete_on_the_pinned_folder_or_vault(self):
+        for pinned, root in ((True, self.folder), (False, self.vault)):
+            with self.subTest(pinned=pinned):
+                sid = self.chat(pinned=pinned)
+                (root / "modified.txt").write_text("before\n")
+                (root / "deleted.txt").write_text("remove me\n")
+                command = (["powershell.exe", "-NoProfile", "-Command",
+                            "Set-Content added.txt new; Set-Content modified.txt after; Remove-Item deleted.txt"]
+                           if os.name == "nt" else
+                           ["bash", "-c", "printf 'new\\n' > added.txt; printf 'after\\n' > modified.txt; rm deleted.txt"])
+                async with cp.around_turn(f"chat:{sid}", str(root) if pinned else None) as event:
+                    subprocess.run(command, cwd=root, check=True, capture_output=True)
+                    (root / "structured.txt").write_text("tool output\n")
+                    ws.note_write(sid, event['id'], ["structured.txt"], checkpoint_id=event['id'])
+                body = (await self.get(sid, "changes")).json()
+                for rows in (body["files"], body["turns"][0]["files"]):
+                    actual = {row["path"]: (row["status"], row.get("via_shell", False)) for row in rows}
+                    self.assertEqual(actual, {"added.txt": ("added", True), "modified.txt": ("modified", True),
+                                              "deleted.txt": ("deleted", True), "structured.txt": ("added", False)})
+
+    async def test_shell_changes_exclude_private_names_and_other_checkpoint_roots(self):
+        sid = self.chat(pinned=True)
+        for name in (".git", ".aws"):
+            (self.folder / name).mkdir()
+        (self.folder / "credentials.json").write_text("old secret")
+
+        def edits():
+            for name in (".git/config", ".aws/credentials", ".env.production", "safe.txt"):
+                (self.folder / name).write_text("generated")
+            (self.folder / "credentials.json").unlink()
+            (self.vault / "external.txt").write_text("vault content")
+            (self.source / "external.txt").write_text("app checkout content")
+
+        self.turn(sid, str(self.folder), edits)
+        body = (await self.get(sid, "changes")).json()
+        self.assertEqual([row['path'] for row in body['files']], ['safe.txt'])
+        self.assertFalse(body['outside'])
+
+    async def test_shell_changes_are_uncertain_for_both_overlapping_turns(self):
+        one, two, three = self.chat(pinned=True), self.chat(pinned=True), self.chat()
+        pin = str(self.folder)
+        async with cp.around_turn(f"chat:{one}", pin):
+            (self.folder / "first.txt").write_text("first")
+            async with cp.around_turn(f"chat:{two}", pin):
+                (self.folder / "overlap.txt").write_text("overlap")
+                async with cp.around_turn(f"chat:{three}"):
+                    (self.vault / "vault.txt").write_text("separate root")
+        for sid, expected in ((one, {"first.txt", "overlap.txt"}), (two, {"overlap.txt"})):
+            body = (await self.get(sid, "changes")).json()
+            for rows in (body['files'], body['turns'][0]['files']):
+                self.assertEqual({row['path'] for row in rows}, expected)
+                self.assertTrue(all(row.get('uncertain') and not row.get('via_shell') for row in rows))
+        separate = (await self.get(three, "changes")).json()['files']
+        self.assertEqual([row['path'] for row in separate], ['vault.txt'])
+        self.assertTrue(separate[0]['via_shell'])
+
+    async def test_shell_file_must_still_match_the_after_checkpoint(self):
+        sid = self.chat(pinned=True)
+        recreated = self.folder / "recreated.txt"
+        replaced = self.folder / "replaced.txt"
+        recreated.write_text("original")
+        event = cp._start(f"chat:{sid}", str(self.folder))
+        recreated.unlink()
+        replaced.write_text("checkpoint content")
+        snapshot_all = cp._snapshot_all
+
+        def snapshot_then_edit(roots):
+            snapshots = snapshot_all(roots)
+            recreated.write_text("back on disk")
+            replaced.write_text("new content on disk")
+            return snapshots
+
+        with patch.object(cp, "_snapshot_all", side_effect=snapshot_then_edit):
+            cp._finish(event)
+        self.assertEqual((await self.get(sid, "changes")).json()['files'], [])
 
     # -- the live feed ------------------------------------------------------------------------------------------
     def test_a_finished_write_step_makes_a_paths_only_packet(self):

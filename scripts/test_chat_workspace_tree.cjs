@@ -9,8 +9,8 @@ const source = fs.readFileSync(path.join(__dirname, '../static/js/chatWorkspaceT
   .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
 const context = {};
 vm.createContext(context);
-vm.runInContext(source + '\nthis.api = { statusMark, baseName, dirName, joinPath, changedRows, commonParent, ancestors, tabKey, openTab, closeTab, nextIndex };', context);
-const { statusMark, baseName, dirName, joinPath, changedRows, commonParent, ancestors, tabKey, openTab, closeTab, nextIndex } = context.api;
+vm.runInContext(source + '\nthis.api = { statusMark, baseName, dirName, joinPath, changedRows, commonParent, ancestors, tabKey, openTab, closeTab, nextIndex, createTree };', context);
+const { statusMark, baseName, dirName, joinPath, changedRows, commonParent, ancestors, tabKey, openTab, closeTab, nextIndex, createTree } = context.api;
 
 // -- status marks --------------------------------------------------------------------------------------------------
 assert.deepEqual([statusMark('added').mark, statusMark('modified').mark, statusMark('deleted').mark], ['A', 'M', 'D']);
@@ -42,6 +42,33 @@ assert.deepEqual(rows.map(r => r.path), ['src/Live.jsx', 'a.md', 'src/App.jsx', 
 assert.deepEqual([rows[0].name, rows[0].dir, rows[0].live, rows[3].added], ['Live.jsx', 'src', true, 5]);
 assert.deepEqual(changedRows(undefined), []);
 assert.deepEqual(changedRows([]), []);
+
+context.document = { activeElement: null };
+context.el = (tag, attrs = {}) => ({
+  tag, attrs, children: [], dataset: { path: attrs['data-path'], group: attrs['data-group'] },
+  classList: { contains: () => false, toggle() {} },
+  append(...children) { this.children.push(...children); },
+  replaceChildren() { this.children = []; },
+  querySelectorAll(selector) { return this.children.filter(child => child.attrs.class === selector.slice(1)); },
+  setAttribute(name, value) { this.attrs[name] = value; },
+  getAttribute(name) { return this.attrs[name]; },
+  contains: () => false,
+  addEventListener() {},
+});
+const tree = createTree({});
+tree.setChanges([
+  { path: 'shell.txt', via_shell: true },
+  { path: 'overlap.txt', uncertain: true },
+  { path: 'structured.txt' },
+]);
+const renderedLabels = Object.fromEntries(tree.element.querySelectorAll('.cw-row').map(row => [
+  row.dataset.path, row.children.find(child => child.attrs.class === 'cw-attribution')?.attrs.text,
+]));
+assert.deepEqual(renderedLabels, {
+  'shell.txt': 'via shell',
+  'overlap.txt': 'changed during this reply (not certain)',
+  'structured.txt': undefined,
+});
 
 // -- where a vault chat's tree opens ------------------------------------------------------------------------------
 assert.equal(commonParent(['12 - Fedstack/Week 1/lesson.md', '12 - Fedstack/Capstone/plan.md']), '12 - Fedstack');

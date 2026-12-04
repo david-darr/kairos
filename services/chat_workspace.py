@@ -26,6 +26,7 @@ MAX_ENTRIES = 2000
 MAX_SCAN = 4000
 MAX_OUTSIDE = 200
 MAX_CHANGES = 200
+MAX_SHELL_BYTES = 8 * TEXT_CAP
 MAX_EVENTS_SCANNED = 4096
 MAX_EVENT_BYTES = 2 * 1024 * 1024
 MAX_METADATA_BYTES = 16 * 1024 * 1024
@@ -357,6 +358,9 @@ def _summary(session_id, root, events):
                 continue
             row = rows.setdefault(name, dict(before=change['before'], turns=0))
             row.update(after=change['after'], last_changed=event['created'], turns=row['turns'] + 1, live=False)
+            for flag in ('via_shell', 'uncertain'):
+                if change.get(flag):
+                    row[flag] = True
     live, _, _ = _live(session_id, root)
     for name, observed in live.items():
         if name not in rows and len(rows) == MAX_CHANGES:
@@ -436,6 +440,8 @@ def changes(session):
                                  live=entry['live'])
             row = {key: row[key] for key in ('path', 'status', 'added', 'removed', 'binary', 'too_large')}
             row.update({key: entry[key] for key in ('turns', 'last_changed', 'live')})
+            if not entry['live']:
+                row.update({flag: True for flag in ('via_shell', 'uncertain') if entry.get(flag)})
             remaining -= _size(row) + 1
             files.append(row)
         if live:
@@ -454,8 +460,11 @@ def changes(session):
                     break
                 inspected += 1
                 name = change['path']
-                if _visible(root, name) and not append_row(rows, budget.row(root, name, change['before'], change['after'])):
-                    break
+                if _visible(root, name):
+                    row = budget.row(root, name, change['before'], change['after'])
+                    row.update({flag: True for flag in ('via_shell', 'uncertain') if change.get(flag)})
+                    if not append_row(rows, row):
+                        break
             if rows:
                 turns.append(dict(id=event['id'], created=event['created'], finished=event['finished'],
                                   running=False, files=rows))
@@ -656,18 +665,52 @@ def note_write(session_id, turn_id, targets, *, checkpoint_id=None):
         return None
 
 
-def attribute(event):
-    """Keep restore snapshots intact and project the subset backed by successful file tools."""
+def _shell_changes(root, info, paths, *, overlapping, limit):
+    """Confirm the final snapshot against the pinned filesystem and its current path policy."""
+    remaining = MAX_SHELL_BYTES
+    for change in islice(info['changes'], MAX_SCAN):
+        if not limit:
+            break
+        name, after = change['path'], change['after']
+        if name in paths:
+            continue
+        try:
+            if after is None:
+                with root.opened.open(name, allow_missing=True, policy=root.policy) as (path, handle, _):
+                    if handle is not None or name != _relative(root, path):
+                        continue
+            else:
+                if not remaining:
+                    continue
+                with root.opened.file(name, policy=root.policy) as (path, stream, stat):
+                    if name != _relative(root, path) or stat.st_size > remaining:
+                        continue
+                    remaining = max(0, remaining - stat.st_size - 1)
+                    body = stream.read(stat.st_size + 1)
+                if len(body) != stat.st_size or file_checkpoints.blob_oid(body) != after:
+                    continue
+        except (OSError, ValueError):
+            continue
+        label = {'uncertain': True} if overlapping else {'via_shell': True}
+        yield dict(change, **label)
+        limit -= 1
+
+
+def attribute(event, *, overlapping=False):
+    """Keep recovery snapshots intact and project verified changes into workspace history."""
     sid = event['source'].removeprefix('chat:')
     with _lock:
         key = accounts.effective_account(), sid
         note = _touched.get(key)
-        if not note or note['checkpoint'] != event['id']:
-            return
-        _touched.pop(key)
+        if note and note['checkpoint'] == event['id']:
+            _touched.pop(key)
+        else:
+            note = dict(paths={}, outside={})
+    if note['outside']:
         event['workspace_outside'] = list(note['outside'])
-        for info in event['roots']:
-            paths = note['paths'].get(info['identity'], {})
+    for info in event['roots']:
+        paths = note['paths'].get(info['identity'], {})
+        if paths:
             info['workspace_changes'] = [
                 dict(change, after='unprotected') if paths[change['path']] == 'unprotected' else change
                 for change in info['changes'] if change['path'] in paths
@@ -676,6 +719,22 @@ def attribute(event):
             info['workspace_unprotected'] = [
                 name for name in info['created_unprotected'] if paths.get(name) == 'unprotected'
             ]
+    identity = event.get('workspace_identity')
+    if not identity or not any(info['identity'] == identity and info['changes'] for info in event['roots']):
+        return
+    session = session_manager.get_session(sid)
+    if not session:
+        return
+    try:
+        with _root(session) as root:
+            if root.identity != identity:
+                return
+            info = _root_event(event, root)
+            rows = info.setdefault('workspace_changes', [])
+            rows.extend(_shell_changes(root, info, note['paths'].get(identity, {}), overlapping=overlapping,
+                                       limit=MAX_CHANGES - len(rows)))
+    except (OSError, ValueError, KeyError):
+        return
 
 
 def forget(session_id):

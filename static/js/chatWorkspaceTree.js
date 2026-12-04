@@ -23,6 +23,7 @@ export function changedRows(files) {
   return (Array.isArray(files) ? files : []).filter(file => file && typeof file.path === 'string').map(file => ({
     path: file.path, name: baseName(file.path), dir: dirName(file.path), status: file.status || 'modified',
     live: !!file.live, added: file.added ?? null, removed: file.removed ?? null, last: file.last_changed ?? 0,
+    viaShell: !!file.via_shell, uncertain: !!file.uncertain,
   })).sort((a, b) => (b.live - a.live) || (b.last - a.last) || a.path.localeCompare(b.path));
 }
 
@@ -81,7 +82,7 @@ export function createTree({ load, onOpen }) {
   const state = { changed: [], outside: [], rootLabel: 'Folder', start: '', open: new Set(), cache: new Map(), selected: null, errors: new Map() };
   let token = 0;
 
-  const rowButton = ({ path, name, directory, depth, mark, expanded, group, hint }) => {
+  const rowButton = ({ path, name, directory, depth, mark, expanded, group, hint, attribution }) => {
     const button = el('button', { type: 'button', class: `cw-row${directory ? ' is-folder' : ''}`, role: 'treeitem', tabindex: '-1',
       'data-path': path, 'data-group': group, 'aria-level': String(depth + 1), style: `--cw-depth:${depth}`,
       'aria-selected': 'false', title: hint || path });
@@ -92,6 +93,7 @@ export function createTree({ load, onOpen }) {
       button.append(caret, icon);
     }
     button.append(el('span', { class: 'cw-name', text: name }));
+    if (attribution) button.append(el('span', { class: 'cw-attribution', text: attribution }));
     if (mark?.mark) button.append(el('span', { class: `cw-status ${mark.cls}`, text: mark.mark, title: mark.label, 'aria-label': mark.label }));
     return button;
   };
@@ -120,8 +122,11 @@ export function createTree({ load, onOpen }) {
     if (rows.length) {
       element.append(label('Changed in this chat'));
       for (const row of rows) {
+        const attribution = row.uncertain ? 'changed during this reply (not certain)' : row.viaShell ? 'via shell' : '';
+        const mark = { ...statusMark(row.status, row.live) };
+        if (row.uncertain && !row.live) mark.label = mark.label.replace(' in this chat', '');
         element.append(rowButton({ path: row.path, name: row.name, directory: false, depth: 0, group: 'changed', hint: row.path,
-          mark: statusMark(row.status, row.live) }));
+          attribution, mark }));
       }
     }
     if (state.outside.length) {

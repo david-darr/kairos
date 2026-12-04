@@ -15,6 +15,7 @@
 .cw-row.on { background: color-mix(in srgb, var(--rd-ink, var(--text)) 9%, transparent); color: var(--text); }
 .cw-row:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: -2px; }
 .cw-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-attribution { flex: 0 1 auto; max-width: 52%; font-size: 10px; line-height: 1.2; color: var(--text-dim); }
 .cw-caret { display: inline-grid; place-items: center; flex: none; width: 10px; height: 10px; transition: transform var(--rd-dur-tap, 120ms) var(--rd-ease, ease); }
 .cw-row[aria-expanded="true"] .cw-caret { transform: rotate(90deg); }
 .cw-icon { display: inline-grid; place-items: center; flex: none; color: var(--text-faint, var(--text-dim)); }

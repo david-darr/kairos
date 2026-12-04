@@ -54,6 +54,9 @@ _seen_lock = threading.Lock()
 _source_warm_done = threading.Event()
 _source_warm_done.set()
 _source_warming: Path | None = None
+_turn_lock = threading.Lock()
+_active_roots: dict[str, list[int]] = {}  # active count and number of turns started on this root
+_active_turns: dict[str, tuple[str, int, bool]] = {}
 
 
 class Conflict(Exception):
@@ -414,6 +417,27 @@ def warm_source(stop: threading.Event) -> None:
         _source_warm_done.set()
 
 
+def _watch_turn(event_id, identity):
+    with _turn_lock:
+        active = _active_roots.setdefault(identity, [0, 0])
+        active[0] += 1
+        active[1] += 1
+        _active_turns[event_id] = identity, active[1], active[0] > 1
+
+
+def _end_watch(event_id):
+    with _turn_lock:
+        turn = _active_turns.pop(event_id, None)
+        if turn is None:
+            return False
+        identity, generation, overlapped = turn
+        active = _active_roots[identity]
+        active[0] -= 1
+        if not active[0]:
+            del _active_roots[identity]
+        return overlapped or active[1] != generation
+
+
 def _start(source: str, workspace: str | None, bot: bool = False) -> dict | None:
     from core import accounts
     roots = _roots(workspace, bot)
@@ -421,6 +445,8 @@ def _start(source: str, workspace: str | None, bot: bool = False) -> dict | None
         return None  # nothing this bot turn can change is watched (no working folder outside the app's own)
     event = {"id": uuid.uuid4().hex, "created": time.time(), "source": source,
              "status": "running", "roots": []}
+    primary = (Path(os.path.abspath(workspace)) if workspace and accounts.has_machine_access()
+               else Path(resolve_vault_dir()).resolve())
     verified = {}
     privacy = confined_files.private_guard(accounts.effective_account())
     for root in roots:
@@ -428,24 +454,35 @@ def _start(source: str, workspace: str | None, bot: bool = False) -> dict | None
             with confined_files.anchor(root) as opened:
                 privacy(opened.path)
                 verified[opened.identity] = opened.path
+                if str(root) == str(primary):
+                    event["workspace_identity"] = opened.identity
         except (OSError, ValueError):
             continue
     watched = [(path, identity) for identity, path in verified.items()]
-    for (root, identity), snapshot in zip(watched, _snapshot_all(watched)):
-        if snapshot is None:
-            continue
-        tree, manifest, skipped = snapshot
-        repo = _repo(root, identity)
-        event["roots"].append({"path": str(root), "identity": identity,
-                               "before": _commit(repo, tree, event["id"], "before"),
-                               "before_files": manifest, "before_skipped": skipped})
-    _save(event)
+    if identity := event.get("workspace_identity"):
+        _watch_turn(event["id"], identity)
+    try:
+        for (root, identity), snapshot in zip(watched, _snapshot_all(watched)):
+            if snapshot is None:
+                continue
+            tree, manifest, skipped = snapshot
+            repo = _repo(root, identity)
+            event["roots"].append({"path": str(root), "identity": identity,
+                                   "before": _commit(repo, tree, event["id"], "before"),
+                                   "before_files": manifest, "before_skipped": skipped})
+        _save(event)
+    except BaseException:
+        _end_watch(event["id"])
+        raise
     return event
 
 
 def _finish(event: dict) -> None:
     changed = False
-    snapshots = _snapshot_all([(Path(info["path"]), info["identity"]) for info in event["roots"]])
+    try:
+        snapshots = _snapshot_all([(Path(info["path"]), info["identity"]) for info in event["roots"]])
+    finally:
+        overlapping = _end_watch(event["id"])
     for root_info, snapshot in zip(event["roots"], snapshots):
         root = Path(root_info["path"])
         before = root_info.pop("before_files")
@@ -466,7 +503,10 @@ def _finish(event: dict) -> None:
     event["finished"] = time.time()
     if event["source"].startswith("chat:"):
         from services import chat_workspace
-        chat_workspace.attribute(event)
+        try:
+            chat_workspace.attribute(event, overlapping=overlapping)
+        except Exception:
+            logger.exception("could not attribute workspace changes for checkpoint %s", event["id"])
     _save(event)
     if changed and event["source"].startswith("chat:"):
         try:
@@ -482,10 +522,15 @@ async def around_turn(source: str, workspace: str | None = None, *, bot: bool = 
     routine, card or goal), which watches only its working folder (_bot_roots)."""
     event = None
     try:
-        event = await asyncio.to_thread(_start, source, workspace, bot)
-    except Exception:
-        logger.exception("could not start file checkpoint for %s", source)
-    try:
+        try:
+            start = asyncio.create_task(asyncio.to_thread(_start, source, workspace, bot))
+            try:
+                event = await asyncio.shield(start)
+            except asyncio.CancelledError:
+                event = await start
+                raise
+        except Exception:
+            logger.exception("could not start file checkpoint for %s", source)
         yield event
     finally:
         if event is not None:
