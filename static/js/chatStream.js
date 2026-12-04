@@ -36,6 +36,12 @@ function _finish(sessionId, entry, status, error = null) {
   }, FINISHED_RETENTION_MS);
 }
 
+/** Narration as one line: its white space folded, cut at 240 characters. */
+export function interimLine(text) {
+  const line = String(text || '').split(/[ \t\r\n]+/).join(' ').trim();
+  return line.length > 240 ? line.slice(0, 239).trimEnd() + '…' : line;
+}
+
 function _mergeRun(sessionId, run) {
   const old = _inflight.get(sessionId);
   // A fresh browser reads completed replies from saved session history. The
@@ -133,6 +139,15 @@ function _packet(packet) {
   if (packet.revision && packet.revision <= (entry.revision || 0)) return;
   if (packet.revision) entry.revision = packet.revision;
   if (packet.type === 'chunk') entry.text += packet.chunk;
+  else if (packet.type === 'interim') {
+    // The text since the last tool boundary was narration, not the answer (services/chat_live.py clears it too). It
+    // leaves the reply and is kept as one quiet line for the work strip (chatWorkStrip.js). The steps' marks pointed
+    // into that text, so they start again at 0.
+    const line = interimLine(entry.text);
+    if (line) (entry.interim ||= []).push(line);
+    entry.text = '';
+    for (const step of entry.toolSteps || []) step.text_at = 0;
+  }
   else if (packet.type === 'tool_event') { (entry.toolEvents ||= []).push(packet.value); entry.waitingSince = null; }
   else if (packet.type === 'tool_step') {
     // Mirrors chat_live._stepped: a running tool is not a slow model; once it finishes the wait clock restarts.

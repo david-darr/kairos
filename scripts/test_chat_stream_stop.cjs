@@ -56,6 +56,23 @@ const path = require('node:path');
     revision: runs['forge-test'].revision, chunk: 'Working live' });
   assert.equal(second.getInFlight('forge-test').text, 'Working live');
   viewers[1].send({ type: 'snapshot', runs: staleSnapshot });
+  // Interim narration (2026-12-04): an `interim` packet takes the text so far out of the reply and keeps it as one
+  // quiet line for the work strip; the steps' marks start again; the text after it is the reply.
+  {
+    const run = runs['forge-test'], send = (type, more) => { run.revision++; broadcast({ type, sessionId: 'forge-test', turnId: 'turn-1', revision: run.revision, ...more }); };
+    send('tool_step', { value: { phase: 'started', id: 'a', name: 'Read', at: 1, text_at: 12 } });
+    send('interim');
+    const seen = second.getInFlight('forge-test');
+    assert.equal(seen.text, '', 'the narration left the reply');
+    assert.deepEqual(seen.interim, ['Working live'], 'and is kept as one line');
+    assert.equal(seen.toolSteps[0].text_at, 0, 'the step marks start again');
+    send('interim');
+    assert.deepEqual(second.getInFlight('forge-test').interim, ['Working live'], 'an empty stretch adds no line');
+    send('chunk', { chunk: 'Working live' });
+    assert.equal(second.getInFlight('forge-test').text, 'Working live');
+    assert.equal(second.interimLine('  Home page\n is built;\tnow fixing  '), 'Home page is built; now fixing');
+    assert.equal(second.interimLine('x'.repeat(400)).length, 240);
+  }
   assert.equal(second.getInFlight('forge-test').text, 'Working live');
   assert.equal(sent.status, 'processing');
   assert.equal(stopRequests, 0);

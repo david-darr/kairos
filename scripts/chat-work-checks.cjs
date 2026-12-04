@@ -36,6 +36,8 @@ function backend({ state, liveRuns, liveBroadcast }) {
   const live = (id, type, value) => {
     const r = liveRuns[id]; if (!r || r.status !== 'processing') return;
     if (type === 'chunk') { r.text += value; r.revision++; liveBroadcast({ type, sessionId: id, turnId: r.turnId, revision: r.revision, chunk: value }); return; }
+    // As services/chat_live.py: the text so far was narration, so it is cleared and the steps' marks start again.
+    if (type === 'interim') { r.text = ''; for (const step of r.toolSteps) step.text_at = 0; r.revision++; liveBroadcast({ type, sessionId: id, turnId: r.turnId, revision: r.revision }); return; }
     r.toolSteps.push(value); r.revision++; liveBroadcast({ type: 'tool_step', sessionId: id, turnId: r.turnId, revision: r.revision, value });
   };
   return {
@@ -51,6 +53,7 @@ function backend({ state, liveRuns, liveBroadcast }) {
     },
     chunk: text => live('w2', 'chunk', text),
     step: value => live('w2', 'step', value),
+    interim: () => live('w2', 'interim'),
     finish() {
       const r = liveRuns.w2; if (!r) return;
       Object.assign(r, { status: 'done' }); r.revision++;
@@ -139,16 +142,31 @@ module.exports = async ({ js, win, waitFor, delay, navigate, work, root }) => {
     assert.equal(await js("document.querySelector('#chat-messages .msg.assistant:last-of-type .msg-body')?.textContent.includes('Checking') || false"), false, 'the model\'s note left the reply for the strip');
     await shot('live-running');
     work.step({ phase: 'finished', id: 'l2', name: 'Edit', kind: 'edit', ok: true, seconds: 0.4, at: T + 103, output: 'ok', text_at: 25 });
+    // Interim narration (reply-length, 2026-12-04): what the model says between tools shows while it is typed, and
+    // when the server marks it `interim` it leaves the reply for one quiet line in the strip.
+    work.chunk('The page is read;\nnow adding the button.');
+    await waitFor("document.querySelector('#chat-messages .msg.assistant:last-of-type .msg-body')?.textContent.includes('now adding the button')");
+    work.interim();
+    await waitFor("!document.querySelector('#chat-messages .msg.assistant:last-of-type .msg-body')?.textContent.includes('now adding the button')");
+    assert.deepEqual(await js("[...document.querySelectorAll('#chat-messages .work-strip .work-interim')].map(n => n.textContent)"),
+      ['Checking the page first. The page is read; now adding the button.'], 'the narration is one quiet line in the strip');
+    assert.equal(await js(`document.querySelector(${q(live)}).open`), false, 'and the strip stays closed');
+    assert.equal(await js("document.querySelectorAll('#chat-messages .work-notes').length"), 0, 'nothing is left as notes');
+    work.step({ phase: 'started', id: 'l3', name: 'Bash', kind: 'terminal', summary: 'npm test', at: T + 104, text_at: 0 });
+    work.step({ phase: 'finished', id: 'l3', name: 'Bash', kind: 'terminal', ok: true, seconds: 1.2, at: T + 105, output: 'ok', text_at: 0 });
     work.chunk('Done: the Enroll button is on the course page.');
     await waitFor("document.querySelector('#chat-messages .msg.assistant:last-of-type .msg-body')?.textContent.includes('Done: the Enroll')");
     work.finish();
-    await waitFor(`/^Worked \\d+s · 2 steps$/.test(document.querySelector(${q(live + ' .work-sum')})?.textContent || '')`);
+    await waitFor(`/^Worked \\d+s · 3 steps$/.test(document.querySelector(${q(live + ' .work-sum')})?.textContent || '')`);
     assert.ok(!(await js(`!!document.querySelector(${q(live + ' .work-spinner')})`)), 'no spinner once it is over');
     await waitFor("!!document.querySelector('#chat-messages .work-file')");
     assert.deepEqual(await js("[...document.querySelectorAll('#chat-messages .work-file')].map(n => n.title)"), ['src/CoursePage.jsx']);
     await js(`document.querySelector(${q(live)}).open = true`);
-    assert.ok((await text('#chat-messages .work-notes')).includes('Checking the page first.'), 'the live notes are in the strip');
-    assert.ok(!(await text('#chat-messages .msg.assistant:last-of-type .msg-body')).includes('Checking'), 'and not in the answer');
+    assert.ok((await text('#chat-messages .work-interim')).includes('Checking the page first.'), 'the narration is in the strip');
+    const answer = await text('#chat-messages .msg.assistant:last-of-type .msg-body');
+    assert.ok(!answer.includes('Checking') && !answer.includes('now adding') && answer.includes('Done: the Enroll'), 'the reply holds only the answer: ' + answer);
+    const quiet = await js("(() => { const n = document.querySelector('#chat-messages .work-interim'), r = n.getBoundingClientRect(); return { h: Math.round(r.height), lines: getComputedStyle(n).whiteSpace }; })()");
+    assert.ok(quiet.h <= 26 && quiet.lines === 'nowrap', 'one line: ' + JSON.stringify(quiet));
     assert.equal(await js("getComputedStyle(document.querySelector('#chat-messages .msg.assistant:last-of-type .chat-activity')).display"), 'none', 'a finished reply has one status: the strip');
     await shot('live-done');
 
