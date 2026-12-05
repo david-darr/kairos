@@ -547,6 +547,12 @@ class ChatTests(unittest.TestCase):
             self.assertIn("resume", launches[1][0], "the second turn resumes the thread")
             for args, kwargs in launches:
                 self.assertEqual(Path(kwargs["cwd"]).resolve(), self.root.resolve())
+            # A resumed thread ignores the process folder and keeps the one it
+            # last ran in, so the chat's folder must be named before `resume`.
+            resumed = list(launches[1][0])
+            folder = resumed.index("-C")
+            self.assertLess(folder, resumed.index("resume"))
+            self.assertEqual(Path(resumed[folder + 1]).resolve(), self.root.resolve())
 
         asyncio.run(run())
 

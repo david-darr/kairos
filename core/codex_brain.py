@@ -386,7 +386,7 @@ class CodexBrain:
             if self.effort:
                 args += ['-c', f'model_reasoning_effort="{self.effort}"']
             if self.thread_id:
-                args += ['resume', self.thread_id, '--json', '--skip-git-repo-check']
+                args += ['-C', self.cwd, 'resume', self.thread_id, '--json', '--skip-git-repo-check']
             else:
                 args += ['--json', '--skip-git-repo-check', '-s', 'read-only', '-C', self.cwd]
             if self.model:
@@ -401,10 +401,14 @@ class CodexBrain:
         if self.effort:
             config_args += ["-c", f'model_reasoning_effort="{self.effort}"']
         if self.thread_id:
-            # Resume doesn't take -C/-s. The sandbox mode stays the thread's,
-            # but the working folder is the process's own: events() starts
-            # the process in self.cwd for that reason.
-            args = [codex, "exec", *config_args, "resume", self.thread_id, "--json", "--skip-git-repo-check"]
+            # A resumed thread keeps the folder it last ran in unless told
+            # otherwise, and ignores the process's own folder. The CS-571
+            # chat's thread had ended up in the backend's install folder and
+            # stayed there for weeks (2026-12-05), so every resume names the
+            # chat's folder. -C must come before `resume`; the sandbox mode
+            # stays the thread's.
+            args = [codex, "exec", *config_args, "-C", self.cwd, "resume", self.thread_id,
+                    "--json", "--skip-git-repo-check"]
             if auto:
                 args.append("--dangerously-bypass-approvals-and-sandbox")
         else:
@@ -724,10 +728,8 @@ class CodexBrain:
                                                  "JARVIS_API_BASE": local_api_base()})
 
         try:
-            # `codex exec resume` takes no -C and runs in the process's own
-            # folder, so without cwd= every resumed turn ran in the backend's
-            # install folder: attachments and vault notes, which live in the
-            # chat's folder, were out of reach (CS-571 chat, 2026-12-05).
+            # The turn's folder comes from -C (see _build_args); starting the
+            # process there as well keeps anything relative in step with it.
             proc = await asyncio.create_subprocess_exec(
                 *args,
                 stdin=asyncio.subprocess.PIPE,
