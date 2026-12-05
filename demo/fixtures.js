@@ -27,6 +27,13 @@
     { id: 'fp1', name: 'Kairos garden', path: 'C:\\Users\\Alex\\Documents\\Kairos Projects\\garden', added_at: now - 90000, last_opened_at: now - 600 },
     { id: 'fp2', name: 'Field notes', path: 'C:\\Users\\Alex\\Documents\\Kairos Projects\\field-notes', added_at: now - 80000, last_opened_at: now - 8000 },
   ];
+  const kipLook = { version: 4, character: "ajar", shape: "round", color: "#B5C7A5", eyes: "round", glasses: "round", extra: "quill", texture: "flat" };
+  const kipState = () => (state.demoKip ||= { name: "Juniper", look: kipLook });
+  const kip = () => {
+    const k = kipState();
+    return { bot_id: "demo-kip", main_thread_id: "", name: k.name, named: true, display_name: k.name, subtitle: "Your Kip", look: k.look, avatar: k.look, picture: null,
+      status: "idle", needs_count: 0, unread: 0, last_check_at: null, onboarding: { step: "done", done_at: 1, mode: "existing", answered: { name: "named", look: "chosen" }, missing: [] } };
+  };
   const forgeSessions = state.forgeSessions ||= {
     fs1: { id: 'fs1', title: 'Tune the garden composer', created_at: now - 800, updated_at: now - 300, model_endpoint_id: 'm2',
       workspace_dir: 'C:\\Users\\Alex\\Documents\\Kairos Projects\\garden-fp1\\composer-abc123',
@@ -474,6 +481,12 @@
     return undefined;
   }
   function mutate(route, method, body = {}, query = {}) {
+    if (route === "/api/front-desk/companion" && method === "POST") {
+      const k = kipState();
+      if (typeof body?.name === "string" && body.name.trim()) k.name = body.name.trim().slice(0, 40);
+      if (body?.look) k.look = { ...kipLook, ...body.look, version: 4, character: "ajar" };
+      return kip();
+    }
     if (route.startsWith('/api/microsoft/')) { const answer = microsoftMutate(route, method, body); if (answer !== undefined) return answer; }
     if (route.startsWith("/api/model-sign-ins")) { const answer = signInMutate(route, method, body); if (answer !== undefined) return answer; }
     const connectorRoute = route.match(/^\/api\/mcp-connectors\/([^/]+)\/(tools|refresh)$/);
@@ -1995,8 +2008,11 @@
     if (route === "/api/integrations/contacts") return [];
     const connectorTool = route.match(/^\/api\/mcp-connectors\/([^/]+)\/tools$/);
     if (connectorTool) return connectorTools(connectorTool[1]);
-    // Kip's sidebar row reads this (kipCompanion.js); the demo has no front desk, so it answers "none" and the row stays hidden.
-    if (route === "/api/front-desk/companion") return { _status: 404, detail: "Front desk not found" };
+    // Kip (K10): the demo has a named Kip with the Scholar look, so the sidebar row, the panel and the look picker all show real content.
+    // Name and look changes stay in this page's memory, like every other demo write. No chat or model sits behind it.
+    if (route === "/api/front-desk/companion") return kip();
+    if (route === "/api/front-desk/look-options") return { picture: { available: false, limit_reached: false, daily_limit: 0 } };
+    if (route === "/api/front-desk/onboarding") return kip().onboarding;
     if (route === "/api/bot-attention/needs-you") return { rows: [] };  // the Bots sidebar's Inbox count
     if (route === "/api/bot-pulse") return {};  // the sidebar's one poll: no versions, so the rail reads each list whole
     if (route === "/api/sandbox/changes") return [

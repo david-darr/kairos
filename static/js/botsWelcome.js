@@ -19,7 +19,7 @@ registerOnboardingBeat({ id: 'meet', order: 10, async mount(host, ctx) {
   const demo = h('p', { class: 'bots-welcome-composer', 'aria-label': 'Example message', 'aria-hidden': 'true' });
   let timer = null, position = 0;
   host.replaceChildren(botKip({}, { size: 96, state: 'idle' }), h('h1', { text: 'Meet your bots', tabindex: '-1' }),
-    h('p', { text: 'Give each bot a job. Talk, share files, and follow its work here.' }), demo,
+    h('p', { text: 'Give each bot a job. Talk, share files, and follow its work here. Kip is already in the sidebar: name it and pick its look from its panel.' }), demo,
     Button({ label: 'Ready-made bots', onClick: async () => {
       try { const { openReadyGallery } = await import('./botsGallery.js'); await openReadyGallery(); ctx.close(); }
       catch { host.append(h('p', { role: 'status', text: 'Ready-made bots could not load. Try again.' })); }

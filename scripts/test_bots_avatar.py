@@ -253,6 +253,85 @@ class GenerationTests(AvatarTestCase):
         self.assertEqual(response.status_code, 502)
 
 
+class KipFaceTests(AvatarTestCase):
+    """Kip's own face (Kip K5, 2026-12-05): the front desk takes the same pictures as a bot, except GIF, and a generated one is
+    wrapped in the fixed Kairos style line. Fake provider transport only."""
+
+    def setUp(self):
+        super().setUp()
+        agent_service.mutate_bot(self.id, lambda a: a.update(builtin="front_desk"))
+        self.addCleanup(lambda: agent_service.mutate_bot(self.id, lambda a: a.pop("builtin", None)))  # a built-in cannot be deleted
+        from core import image_providers
+        Path(image_providers.usage_file()).unlink(missing_ok=True)  # today's count belongs to this test only
+
+    def png_answer(self, request):
+        return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(image_bytes()).decode()}]})
+
+    def test_the_server_refuses_gif_for_kips_face_as_the_picker_does(self):
+        refused = self.upload(image_bytes("GIF"))
+        self.assertEqual(refused.status_code, 400)
+        self.assertEqual(refused.json()["detail"], "Use a PNG, JPEG or WebP picture.")
+        for fmt in ("PNG", "JPEG", "WEBP"):
+            self.assertEqual(self.upload(image_bytes(fmt)).status_code, 200, fmt)
+        other = agent_service.create("Ordinary bot")
+        self.addCleanup(agent_service.delete, other["id"])
+        self.assertEqual(self.upload(image_bytes("GIF"), f"/api/agents/{other['id']}/avatar-image").status_code, 200,
+                         "every other bot keeps the GIF rule")
+        self.assertEqual(web.post("/api/agents/avatar-drafts", content=image_bytes("GIF")).status_code, 200,
+                         "a bot not made yet stages by the bot rule")
+
+    def test_a_generated_picture_carries_the_style_line_and_is_never_a_gif(self):
+        seen = []
+
+        def handler(request):
+            seen.append(json.loads(request.content)["prompt"])
+            return self.png_answer(request)
+        self.save_provider(handler)
+        self.assertEqual(web.post(f"/api/agents/{self.id}/avatar-image/generate", json={"direction": "a calm owl"}).status_code, 200)
+        self.assertIn("a calm owl", seen[0])
+        self.assertIn(avatars.KIP_STYLE_LINE, seen[0])
+        for phrase in ("flat character", "Kairos palette", "plain ground", "no text", "no logos", "no real people or existing characters"):
+            self.assertIn(phrase, avatars.KIP_STYLE_LINE)
+        other = agent_service.create("Ordinary bot two")
+        self.addCleanup(agent_service.delete, other["id"])
+        web.post(f"/api/agents/{other['id']}/avatar-image/generate", json={"direction": "a calm owl"})
+        self.assertNotIn(avatars.KIP_STYLE_LINE, seen[1], "the style line is Kip's own")
+        gif = base64.b64encode(image_bytes("GIF")).decode()
+        self.save_provider(lambda r: httpx.Response(200, json={"data": [{"b64_json": gif}]}))
+        self.assertEqual(web.post(f"/api/agents/{self.id}/avatar-image/generate", json={"direction": "a calm owl"}).status_code, 502)
+
+    def test_the_daily_limit_says_so_plainly_and_a_provider_url_is_never_fetched(self):
+        from core import image_providers, settings
+        before = settings.get_setting("image_daily_limit")
+        self.addCleanup(image_providers.set_daily_limit, before)
+        fetched = []
+
+        def handler(request):
+            fetched.append(str(request.url))
+            return self.png_answer(request)
+        self.save_provider(handler)
+        image_providers.set_daily_limit(1)
+        self.assertEqual(web.post(f"/api/agents/{self.id}/avatar-image/generate", json={"direction": "a calm owl"}).status_code, 200)
+        limited = web.post(f"/api/agents/{self.id}/avatar-image/generate", json={"direction": "a calm owl"})
+        self.assertEqual(limited.status_code, 502)
+        self.assertIn("daily image limit (1) is reached", limited.json()["detail"])
+        self.assertEqual(len(fetched), 1, "nothing is asked of the provider once the limit is used")
+        self.assertEqual(fetched, ["https://api.openai.com/v1/images/generations"])
+
+    def test_the_picker_can_ask_whether_a_picture_is_possible_without_seeing_the_connection(self):
+        from services import front_desk
+        from core import image_providers, settings
+        before = settings.get_setting("image_daily_limit")
+        self.addCleanup(image_providers.set_daily_limit, before)
+        self.assertEqual(front_desk.look_options()["picture"], {"available": False, "limit_reached": False, "daily_limit": 0})
+        self.save_provider(self.png_answer)
+        image_providers.set_daily_limit(1)
+        self.assertEqual(front_desk.look_options()["picture"], {"available": True, "limit_reached": False, "daily_limit": 1})
+        web.post(f"/api/agents/{self.id}/avatar-image/generate", json={"direction": "a calm owl"})
+        self.assertTrue(front_desk.look_options()["picture"]["limit_reached"])
+        self.assertNotIn("sk-test", json.dumps(front_desk.look_options()))
+
+
 class DraftTests(AvatarTestCase):
     def test_a_new_bots_picture_is_owner_bound_and_adopted_at_creation(self):
         staged = self.upload(image_bytes(), "/api/agents/avatar-drafts").json()

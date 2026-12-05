@@ -186,6 +186,28 @@
 .side-panel .kp-pic-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 6px; }
 .side-panel .kp-pic-actions .sp-btn-wide { flex: 1 1 100%; }
 
+/* The look picker and Custom (kipLooks.js): a big preview with a pencil, the name, eight ready-made looks and a "+" tile. */
+.side-panel .kl-preview { position: relative; height: 164px; }
+.side-panel .kl-edit { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: var(--rd-surface-2); color: var(--rd-ink-dim); cursor: pointer; }
+.side-panel .kl-edit:hover { color: var(--rd-ink); }
+.side-panel .kl-edit:focus-visible, .side-panel .kl-plus:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+.side-panel .kl-name-row { display: flex; align-items: center; gap: 10px; flex: none; }
+.side-panel .kl-name-label { flex: none; font: 600 13px/1 var(--rd-font-ui); color: var(--rd-ink-dim); }
+.side-panel .kp-field.kl-name { flex: 1; width: auto; min-width: 0; }
+.side-panel .kl-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; flex: none; }
+.side-panel .kl-radios { display: contents; }
+.side-panel .kl-tile img { width: 64px; height: 64px; }
+.side-panel .kl-tile { min-height: 92px; justify-content: center; }
+.side-panel .kl-plus { border: 2px dashed var(--rd-line-strong, var(--rd-line)); background: transparent; }
+.side-panel .kl-plus-mark { display: grid; place-items: center; width: 64px; height: 64px; font: 300 34px/1 var(--rd-font-ui); color: var(--rd-ink-dim); }
+.side-panel .kl-hint, .side-panel .kl-why, .side-panel .kl-count { margin: 0; }
+.side-panel .kl-count { text-align: right; }
+.side-panel .kl-describe { min-height: 110px; }
+.side-panel .kl-result { display: flex; flex-direction: column; gap: 12px; }
+.side-panel .kl-picture { position: relative; width: 148px; height: 148px; margin: 4px auto; }
+.side-panel .kl-picture-img { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; background: var(--rd-surface-2); }
+.side-panel .kl-point { position: absolute; top: 6px; right: 8px; width: 20px; height: 20px; border-radius: 50%; background: var(--rd-gold); box-shadow: 0 0 0 3px var(--rd-surface-solid, var(--rd-surface)); }
+
 /* -- A phone ------------------------------------------------------------------------------------------------------------------ */
 @media (max-width: 768px) {
   /* Kip's header is the top of the screen on a phone: the view keeps no room for the app's own top bar. */
@@ -223,6 +245,15 @@
   .side-panel .kp-pic-slider { min-height: 44px; }
   .side-panel .kp-text { min-height: 220px; }
   .side-panel .kp-swatch { width: 36px; height: 36px; }
+  .side-panel .kl-edit { width: 44px; height: 44px; }
+  .side-panel .kp-field.kl-name { height: 44px; border-radius: 22px; }
+  .side-panel .kl-tile { min-height: 100px; }
+  #kc-panel .sp-btn, #kc-panel .sp-back, #kc-panel .sp-close { min-height: 44px; min-width: 44px; }
+  /* A 44 px switch: the button is the target, the pill and the knob are drawn inside it. */
+  #kc-panel .sp-switch { width: 52px; height: 44px; border: 0; border-radius: 0; background: transparent; }
+  #kc-panel .sp-switch::before { content: ""; position: absolute; top: 8px; left: 2px; right: 2px; height: 28px; box-sizing: border-box; border-radius: 14px; border: 1px solid var(--rd-line-strong, var(--rd-line)); background: var(--rd-surface-2); }
+  #kc-panel .sp-switch[aria-checked="true"]::before { background: var(--rd-gold-fill); border-color: transparent; }
+  #kc-panel .sp-switch::after { top: 11px; left: 5px; }
   .side-panel .kp-face { width: 72px; height: 72px; }
 }
 

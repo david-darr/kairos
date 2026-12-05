@@ -200,7 +200,7 @@ export async function mountBotsChat(host, options) {
   const dictation = { recorder: null, working: false };
   const call_ = { adapter: null };
   const composer = mountBotsComposer(composerHost, {
-    draft, name: agent.name, selfId: agent.id, uploader, sendPreference: sendKeyPreference(), bar: !!options.companion,
+    draft, name: () => options.displayName?.() || agent.name, selfId: agent.id, uploader, sendPreference: sendKeyPreference(), bar: !!options.companion,
     form: () => (phone.matches ? 'phone' : isAdvanced() ? 'advanced' : 'simple'),
     submit: async () => {
       try { return await sendController.send(); }
@@ -209,7 +209,7 @@ export async function mountBotsChat(host, options) {
     stop: () => stopTurn(), steer: () => steerQueue(), openCall: () => call_.adapter?.button.click(), modelLabel: () => (isAdvanced() ? state.model : ''),
     queue: { edit: item => editQueued(item), remove: item => deleteQueued(item), steer: item => steerQueue(item), resume: () => resumeQueue() },
     mentions: () => options.mentions?.() || [], skills: () => options.skills?.() || skillCommands, onSupport: () => openSupportDraft(),
-    onNotice: text => composer.notice(text), pasteAsFile: shouldChipPaste, replyLabel: id => (transcript.get(id)?.role === 'user' ? 'you' : agent.name),
+    onNotice: text => composer.notice(text), pasteAsFile: shouldChipPaste, replyLabel: id => (transcript.get(id)?.role === 'user' ? 'you' : (options.displayName?.() || agent.name)),
     onEditLast: () => { const last = transcript.lastUserMessage(); if (last && !isBusy()) { transcript.scrollToMessage(last.id, { flash: false }); transcript.startEdit(last.id); } },
     onEscape: () => { if (dictation.recorder) { dictation.recorder.cancel(); dictation.recorder = null; return true; } return false; },
     onDictate: toggleDictation,
@@ -535,7 +535,7 @@ export async function mountBotsChat(host, options) {
 
   return {
     sessionId: () => sid,
-    jumpToMessage, insert: text => composer.insert(text), focus: () => composer.focus(), refresh: async () => { await refreshLatest({ keepPosition: true }); await refreshState(); },
+    jumpToMessage, insert: text => composer.insert(text), focus: () => composer.focus(), repaint: () => composer.paint(), refresh: async () => { await refreshLatest({ keepPosition: true }); await refreshState(); },
     // While a call is live the adapter's button is a slot holding "Return to call"; when it ends the slot is refilled with the real call button.
     // So the click goes to the button inside it now, never to the empty slot.
     openCall: () => { const slot = call_.adapter?.button; (slot?.querySelector?.('button') || slot)?.click(); },

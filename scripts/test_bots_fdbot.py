@@ -61,7 +61,7 @@ class FrontDeskCase(unittest.TestCase):
         sid = front_desk.main_thread_id()
         session = session_manager.get_session(sid)
         self.assertEqual(session["owner_user"], "david")
-        self.assertEqual([m["fd_kind"] for m in session["messages"]], ["welcome", "reach"])
+        self.assertEqual([m["fd_kind"] for m in session["messages"]], ["welcome", "reach", "onboarding"])
         self.assertEqual(len(session["messages"][0]["fd_data"]["examples"]), 3, "the welcome offers things to try")
         self.assertEqual(len(front_desk.read_state()["morning"]), 3)
         self.assertTrue(front_desk.read_state()["welcome_posted"])
@@ -113,7 +113,7 @@ class FrontDeskCase(unittest.TestCase):
         self.state_file.unlink()
         self.assertEqual(front_desk.ensure()["id"], bot["id"])
         self.assertEqual(len(agent_service.list_agents()), 1)
-        self.assertEqual(len(session_manager.get_session(front_desk.main_thread_id())["messages"]), 2)
+        self.assertEqual(len(session_manager.get_session(front_desk.main_thread_id())["messages"]), 3)
 
     def test_an_earlier_kip_becomes_the_team_lead_once(self):
         # 2026-11-02: Kip asks before anything leaves Kairos, hands work to teammates without asking, and greets
@@ -281,7 +281,7 @@ class FrontDeskCase(unittest.TestCase):
         bot = front_desk.ensure()
         state = front_desk.read_state()
         self.assertFalse(state["named"])
-        self.assertEqual(state["onboarding"], {"step": "start", "done_at": None})
+        self.assertEqual((state["onboarding"]["step"], state["onboarding"]["done_at"], state["onboarding"]["mode"]), ("start", None, "new"))
         self.assertEqual(bot["avatar"], svc.validate_avatar(front_desk.DEFAULT_LOOK, kip=True))
         self.assertEqual((bot["avatar"]["color"], bot["avatar"]["shape"]), ("ink", "round"))
         companion = front_desk.companion("david")

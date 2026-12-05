@@ -263,6 +263,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await js("(() => { const i = document.querySelector('#kp-name'); i.focus(); i.value = 'Sage'; i.dispatchEvent(new Event('change', { bubbles: true })); })()");
     await waitFor("document.querySelector('.kc-name').textContent === 'Sage' && document.querySelector('.rd-kip-row .rd-kip-name').textContent === 'Sage' && document.querySelector('#kc-panel .kp-name').textContent === 'Sage'", 6000);
     assert.equal((await call('/api/front-desk/companion')).body.name, 'Sage', 'the name was saved');
+    await waitFor("document.querySelector('#chat-input').placeholder === 'Message Sage'", 6000);
 
     // So is the model it thinks with: one of this account's connections, saved when it is picked.
     const picked = await js("(() => { const select = document.querySelector('#kp-model'), option = [...select.options].find(o => o.value && o.value !== select.value); if (!option) return ''; select.value = option.value; select.dispatchEvent(new Event('change', { bubbles: true })); return option.value; })()");
@@ -272,9 +273,11 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
 
     // The look is changed here too: the same panel, a second view, Kip's own parts. Save writes the look.
     await js("[...document.querySelectorAll('#kc-panel .sp-row')].find(n => n.querySelector('.sp-row-title').textContent === 'Look').querySelector('button').click()");
+    await waitFor("document.querySelector('#kc-panel[data-view=picker]') && document.querySelectorAll('#kc-panel .kl-radios .kl-tile').length === 8", 8000);
+    await js("document.querySelector('#kc-panel .kl-edit').click()");
     await waitFor("document.querySelector('#kc-panel[data-view=look]') && document.querySelectorAll('#kp-look-tiles .kp-tile').length > 3", 8000);
     await onePanel('Look');
-    assert.equal(await js("document.querySelector('#kc-panel .sp-title').textContent"), 'Look');
+    assert.equal(await js("document.querySelector('#kc-panel .sp-title').textContent"), 'Edit look');
     assert.equal(await visible('#kc-panel .sp-back'), 1, 'a way back to Details');
     assert.deepEqual(await js("[...document.querySelectorAll('#kc-panel .kp-tab')].map(n => n.textContent)"), ['Shape', 'Eyes', 'Glasses', 'Extras', 'Textures']);
     assert.equal(await js("document.querySelectorAll('#kc-panel .kp-swatch').length"), 10, 'ink and the nine muted colours');
@@ -297,9 +300,14 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await waitFor(`document.querySelector('.rd-kip-row .agent-avatar').dataset.avatarSpec.includes(${JSON.stringify(`"eyes":"${chosen.eyes}"`)})`, 6000);
     // Back from the editor without saving changes nothing; Escape in the editor goes back one level, not out.
     await js("document.querySelector('#kc-panel .kp-face').click()");
+    await waitFor("document.querySelector('#kc-panel[data-view=picker]') && document.querySelectorAll('#kc-panel .kl-radios .kl-tile').length === 8");
+    await js("document.querySelector('#kc-panel .kl-edit').click()");
     await waitFor("document.querySelector('#kc-panel[data-view=look]') && document.querySelectorAll('#kp-look-tiles .kp-tile').length > 3");
     await js("document.querySelector('#kc-panel .sp-back').focus()");
     win.webContents.focus();
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }); win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    await waitFor("document.querySelector('#kc-panel[data-view=picker]') && !document.querySelector('#kc-panel').hidden", 6000);  // back one level: the picker it came from
+    await js("document.querySelector('#kc-panel .sp-back').focus()");
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }); win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
     await waitFor("!!document.querySelector('#kc-panel[data-view=details] .kp-ident') && !document.querySelector('#kc-panel').hidden");
 
@@ -323,6 +331,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await waitFor("document.querySelector('#kc-panel').hidden");
     await js("document.querySelector('.kc-details').click()");
     await waitFor("!!document.querySelector('#kc-panel .kp-time') && document.querySelector('#kc-panel .kp-time').value === '07:30'");
+    await waitFor(`${switchOf('Morning note')}.getAttribute('aria-checked') === 'false'`, 6000).catch(() => {});
     assert.equal(await js(`${switchOf('Morning note')}.getAttribute('aria-checked')`), 'false', 'the switch survived');
     // Escape closes it and focus returns to the button that opened it.
     await js("document.querySelector('#kc-panel .sp-close').focus()");
@@ -517,9 +526,15 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
       await delay(300);
       await capture(`kip-desktop-${name}-details`);
       await js("document.querySelector('#kc-panel .kp-face').click()");
+      await waitFor("document.querySelector('#kc-panel[data-view=picker]') && document.querySelectorAll('#kc-panel .kl-radios .kl-tile').length === 8", 8000);
+      await delay(400);
+      await capture(`kip-desktop-${name}-picker`);
+      await js("document.querySelector('#kc-panel .kl-edit').click()");
       await waitFor("document.querySelector('#kc-panel[data-view=look]') && document.querySelectorAll('#kp-look-tiles .kp-tile img').length > 3", 8000);
       await delay(400);
       await capture(`kip-desktop-${name}-look`);
+      await js("document.querySelector('#kc-panel .sp-back').click()");
+      await waitFor("!!document.querySelector('#kc-panel[data-view=picker]')");
       await js("document.querySelector('#kc-panel .sp-back').click()");
       await waitFor("!!document.querySelector('#kc-panel[data-view=details] .kp-ident')");
       await js("document.querySelector('#kc-panel .sp-close').click()");
@@ -588,9 +603,15 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
       await delay(300);
       await capture(`kip-phone-${name}-details`);
       await js("document.querySelector('#kc-panel .kp-face').click()");
+      await waitFor("document.querySelector('#kc-panel[data-view=picker]') && document.querySelectorAll('#kc-panel .kl-radios .kl-tile').length === 8", 8000);
+      await delay(400);
+      await capture(`kip-phone-${name}-picker`);
+      await js("document.querySelector('#kc-panel .kl-edit').click()");
       await waitFor("document.querySelector('#kc-panel[data-view=look]') && document.querySelectorAll('#kp-look-tiles .kp-tile img').length > 3", 8000);
       await delay(400);
       await capture(`kip-phone-${name}-look`);
+      await js("document.querySelector('#kc-panel .sp-back').click()");
+      await waitFor("!!document.querySelector('#kc-panel[data-view=picker]')");
       await js("document.querySelector('#kc-panel .sp-back').click()");
       await waitFor("!!document.querySelector('#kc-panel[data-view=details] .kp-ident')");
       await js("document.querySelector('#kc-panel .sp-close').click()");
@@ -627,6 +648,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.equal(await js("document.querySelectorAll('.is-companion .bots-chat-toolbar:not([hidden]), .is-companion .kc-head .bots-limit').length"), 0, 'and nowhere else');
     await capture('desktop-kip-limit');
     await js("window.__kipLimit = false");
+    await require('./kip-looks-flow.cjs')({ js, waitFor, delay, win, capture, demoState, call, visible, look, reread });
     // Last, because a turn then runs: typing wakes Send, and sending adds a bubble.
     await js("(() => { const i = document.querySelector('#chat-input'); i.focus(); i.value = 'Move the sync to 4'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
     await waitFor("!document.querySelector('#chat-send').disabled");

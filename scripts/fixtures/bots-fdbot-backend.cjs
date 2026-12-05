@@ -22,6 +22,7 @@ const CARD_DATA_SCHEMA = {
   welcome: obj({ title: str, text: str, lines: arr(str, 3) }, ['title']),
   reach: obj({ title: str, connected: obj({ mail: { type: 'boolean' }, calendar: { type: 'boolean' }, forge_projects: { type: 'number' } }) }),
   watching: obj({ routine_id: str, title: str, lines: arr(str, 4) }, ['routine_id']),
+  onboarding: obj({ step: { enum: ['greeting', 'name', 'look', 'closing'] }, title: str, text: str, current_name: str, answer: str, outcome: str, skipped: { type: 'boolean' } }, ['step']),
 };
 
 // Python's store tests consume this exact JSON too. Keep it valid JSON.
@@ -38,7 +39,8 @@ const CARD_SAMPLES = JSON.parse(String.raw`{
   "checkin": {"at":1,"summary":"One idea"},
   "welcome": {"title":"Hi","lines":["Ask","Plan","Make"]},
   "reach": {"title":"What I can reach","connected":{"mail":false,"calendar":true,"forge_projects":2}},
-  "watching": {"routine_id":"w1","title":"I'm keeping an eye on your day","lines":["Every 15 minutes I check your mail and calendar."]}
+  "watching": {"routine_id":"w1","title":"I'm keeping an eye on your day","lines":["Every 15 minutes I check your mail and calendar."]},
+  "onboarding": {"step":"name","title":"Want to give me a name?","text":"Type a name, or keep Kip.","current_name":"Kip"}
 }`);
 
 module.exports = context => {
@@ -57,8 +59,16 @@ module.exports = context => {
     const named = lane().named === true;
     return { bot_id: a.id, main_thread_id: main(), name: a.name, named, display_name: named ? a.name : 'Your Kip', subtitle: named ? 'Your Kip' : '',
       look: clone(a.avatar), avatar: clone(a.avatar), picture: a.avatar_image ? { ...clone(a.avatar_image), url: `/api/agents/${a.id}/avatar-image/${a.avatar_image.asset_id}` } : null, status: lane().status || 'idle', needs_count: lane().needs || 0, unread: lane().unread || 0,
-      last_check_at: lane().last_check_at ?? null, onboarding: { step: 'start', done_at: null } };
+      last_check_at: lane().last_check_at ?? null, onboarding: obView() };
   };
+  // Kip's scripted first run (K6, services/front_desk_onboarding.py), the same machine in small: start, name, look, done (the access step is a hook that is off).
+  const ob = () => (lane().ob ||= { step: lane().named === true ? 'name' : 'start', done_at: null, mode: lane().named === true ? 'existing' : 'new', answered: {} });
+  const obMissing = () => ['name', 'look'].filter(k => !['named', 'chosen', 'kept'].includes(ob().answered[k]));
+  const obView = () => ({ ...clone(ob()), missing: obMissing() });
+  const obNext = step => ({ start: 'name', name: 'look', look: 'done' })[step];
+  const obAdvance = to => { const o = ob(); while (['name', 'look'].includes(to) && ['named', 'chosen', 'kept'].includes(o.answered[to])) to = obNext(to); o.step = to; o.done_at = to === 'done' ? clock() : null; };
+  const obAnswer = (step, outcome) => { const o = ob(); o.answered[step] = outcome; if (o.step === step) obAdvance(obNext(step)); };
+  const obCleanName = value => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').split(/\s+/).filter(Boolean).join(' ');
   // What Kip's Details panel reads (Kip K4, routes/front_desk_watch_routes.py /panel): the account's own accounts, quiet hours, devices, activity.
   const panel = () => ({ active_at: lane().last_check_at ?? null, accounts: [], setup: { google: false, microsoft: false },
     quiet: { enabled: false, start: '22:00', end: '07:00' }, devices: [{ id: 'this-computer', kind: 'computer', name: 'This computer', current: true, access: false }],
@@ -68,6 +78,11 @@ module.exports = context => {
       if (!state.botsLive) return undefined;
       if (route === '/api/front-desk/state') return clone(view());
       if (route === '/api/front-desk/companion') return bot() ? clone(companion()) : { _status: 404, detail: 'Front desk not found' };
+      if (route === '/api/front-desk/onboarding') return bot() ? obView() : { _status: 404, detail: 'Front desk not found' };
+      if (route === '/api/front-desk/look-options') {
+        const p = state.botsIdentity?.provider, limit = p?.daily_limit ?? 50;
+        return { picture: { available: !!p, limit_reached: !!p && !!limit && (p.used_today || 0) >= limit, daily_limit: p ? limit : 0 } };
+      }
       if (route === '/api/front-desk/panel') return bot() ? clone(panel()) : { _status: 404, detail: 'Front desk not found' };
       if (route === '/api/front-desk/roster') return core.store().agents.filter(a => !a.hidden).map(a => ({
         id: a.id, name: a.name, role: a.role || '', blurb: a.blurb || '', status: a.status || 'idle' }));
@@ -82,9 +97,33 @@ module.exports = context => {
           const name = String(body.name).replace(/[\u0000-\u001f\u007f]/g, ' ').split(/\s+/).filter(Boolean).join(' ');
           if (!name || name.length > 40) return { _status: 400, detail: name ? 'Names are limited to 40 characters' : 'Enter a name' };
           bot().name = name; lane().named = true;
+          if (ob().answered.name !== 'named') obAnswer('name', 'named');
         }
-        if (body.look !== undefined) bot().avatar = { ...INK, ...clone(body.look), version: 4, character: 'ajar' };
+        if (body.look !== undefined) { bot().avatar = { ...INK, ...clone(body.look), version: 4, character: 'ajar' }; if (ob().answered.look !== 'chosen') obAnswer('look', 'chosen'); }
+        (lane().writes ||= []).push({ route, method, body: clone(body) });
         return clone(companion());
+      }
+      if (state.botsLive && route === '/api/front-desk/onboarding' && method === 'POST') {
+        if (!bot()) return { _status: 404, detail: 'Front desk not found' };
+        const o = ob(), action = body.action;
+        (lane().writes ||= []).push({ route, method, body: clone(body) });
+        if (!['begin', 'name', 'keep', 'skip', 'skip_all', 'resume'].includes(action) || Object.keys(body).some(k => !['action', 'name'].includes(k))) return { _status: 422, detail: 'Use the declared fields' };
+        if (action === 'begin') { if (o.step === 'start') obAdvance('name'); }
+        else if (action === 'name') {
+          if (o.step !== 'name') return { _status: 400, detail: 'The name question is not open' };
+          const name = obCleanName(body.name);
+          if (!name || name.length > 40) return { _status: 400, detail: name ? 'Names are limited to 40 characters' : 'Enter a name' };
+          bot().name = name; lane().named = true; obAnswer('name', 'named');
+        } else if (action === 'keep') {
+          if (!['name', 'look'].includes(o.step)) return { _status: 400, detail: 'There is nothing to keep here' };
+          if (o.step === 'name') lane().named = true;
+          obAnswer(o.step, 'kept');
+        } else if (action === 'skip') {
+          if (!['name', 'look'].includes(o.step)) return { _status: 400, detail: 'There is nothing to skip here' };
+          obAnswer(o.step, 'skipped');
+        } else if (action === 'skip_all') { for (const k of ['name', 'look']) o.answered[k] ||= 'skipped'; obAdvance('done'); }
+        else if (action === 'resume') { const first = obMissing()[0]; if (first) { delete o.answered[first]; o.step = first; o.done_at = null; } }
+        return obView();
       }
       // The panel's morning-note switch and time (PATCH /api/front-desk/watch/settings); every write is logged for the checks.
       if (state.botsLive && route === '/api/front-desk/watch/settings' && method === 'PATCH') {

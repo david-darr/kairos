@@ -67,7 +67,7 @@ export const STOPS = [
     { anchor: '.forge-icon-button', title: 'Your projects', text: 'Add a project folder so agents can work on it.' },
   ] },
   { id: 'bots', label: 'Bots', tab: 'botsHome', admin: true, steps: [
-    { anchor: '.bots-rail-desk', title: 'Kip', text: 'Kip is your assistant. It keeps an eye on your day and hands work to your other bots.' },
+    { anchor: '.bots-rail-desk', title: 'Kip', text: 'Kip is your assistant. Name it and choose its look in its panel, up to 40 characters. It keeps an eye on your day and hands work to your other bots.' },
     { anchor: byText('button', 'New bot'), title: 'Make a bot', text: 'Make a bot for ongoing work, or start from a ready-made one.' },
   ] },
 ];

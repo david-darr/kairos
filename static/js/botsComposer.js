@@ -136,7 +136,10 @@ export function createSendController({ draft, flushSettings, request, getLeaf, o
 //   the same rules. Everything this composer does (the draft, queue, uploads, slash and mention menus, keys) is unchanged; the chips of
 //   the Bots row (Work until done, Full access, the model) are not drawn, and Work until done stays in the + menu.
 export function mountBotsComposer(host, o) {
-  const { draft, name } = o;
+  const { draft } = o;
+  // The name may be a function: Kip can be renamed while its page is open, and the field must follow.
+  const nameNow = () => (typeof o.name === 'function' ? o.name() : o.name);
+  const name = nameNow();
   const now = o.now || (() => Date.now());
   let busy = false, locked = false, lockedReason = '', disposed = false, lastEnter = 0, dictating = false, transcribing = false, queue = { items: [], paused: false };
   let menu = null, menuItems = [], menuAt = 0, sending = false;
@@ -266,7 +269,8 @@ export function mountBotsComposer(host, o) {
     }
     stopButton.hidden = !(busy && form() === 'advanced') ; stopButton.disabled = false;
     input.disabled = locked; // An upload leaves the editor alone: a disabled field would drop focus.
-    input.placeholder = placeholderFor({ name, locked, lockedReason, uploading: uploading(), replying: !!d.reply_to_id, goal: d.mode === 'goal', busy });
+    const current = nameNow(); input.setAttribute('aria-label', `Message ${current}`);
+    input.placeholder = placeholderFor({ name: current, locked, lockedReason, uploading: uploading(), replying: !!d.reply_to_id, goal: d.mode === 'goal', busy });
     goalChip.setAttribute('aria-pressed', String(d.mode === 'goal'));
     goalChip.hidden = form() !== 'advanced' && d.mode !== 'goal';
     modelLabel.textContent = o.modelLabel?.() || ''; modelLabel.hidden = !modelLabel.textContent;

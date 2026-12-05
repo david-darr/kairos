@@ -447,7 +447,7 @@ export async function render(container, tabId, options = {}) {
         todayHost: companionPage ? todayHost : undefined,
         // The companion page: the Chats prompt bar, the brief as conversation, the top blur under the page's floating header, and the
         // quiet "see recent activity" line opening Details.
-        ...(companionPage ? { companion: true, topBlur: { host: page, layerHost: kcHead }, onOpenActivity: () => openPanel('details', { section: 'activity' }) } : {}),
+        ...(companionPage ? { companion: true, displayName: shownName, topBlur: { host: page, layerHost: kcHead }, onOpenActivity: () => openPanel('details', { section: 'activity' }) } : {}),
         kip: { setState: value => kip?.setState?.(value), beat: name => kip?.beat?.(name) }, onTasksBadge: n => { tasksCount = n; sectionSwitch.setBadge('tasks', n); }, onChatReady: () => setCall(),
         onThreadChanged: () => { readThreads(); } })
       : await mountBotsChat(chatHost, { agent, sessionId: id, initialMessage: landOn, onRetry: () => openThread(id),
@@ -499,7 +499,7 @@ export async function render(container, tabId, options = {}) {
   const paintPanelMode = mode => {
     panelMode = mode; shell.dataset.kipPanel = mode;
     chat?.setTodayOpen?.(mode === 'today');
-    const inSettings = SETTINGS_VIEWS.has(mode), inDetails = mode === 'details' || (mode === 'look' && panelFrom !== 'settings');
+    const inSettings = SETTINGS_VIEWS.has(mode), inDetails = mode === 'details' || mode === 'picker' || mode === 'custom' || (mode === 'look' && panelFrom !== 'settings');
     detailsButton.setAttribute('aria-pressed', String(inDetails));
     detailsButton.setAttribute('aria-label', inDetails ? 'Hide details' : 'Details');
     settingsButton.setAttribute('aria-pressed', String(inSettings || (mode === 'look' && panelFrom === 'settings')));
@@ -528,13 +528,17 @@ export async function render(container, tabId, options = {}) {
     panelHandle.show(mode, { focus, section });
   }
   // The gear and Details are two doors into one panel: each closes it when its own side is showing, and switches the panel when the other is.
-  const sideOf = mode => (SETTINGS_VIEWS.has(mode) || (mode === 'look' && panelFrom === 'settings') ? 'settings' : mode === 'details' || mode === 'look' ? 'details' : mode);
+  const sideOf = mode => (SETTINGS_VIEWS.has(mode) || (mode === 'look' && panelFrom === 'settings') ? 'settings' : mode === 'details' || mode === 'look' || mode === 'picker' || mode === 'custom' ? 'details' : mode);
   const togglePanel = (mode, opener) => (sideOf(panelMode) === sideOf(mode) ? closePanel() : openPanel(mode, { opener }));
   if (companionPage) {
     detailsButton.addEventListener('click', () => togglePanel('details', detailsButton));
     settingsButton.addEventListener('click', () => togglePanel('settings', settingsButton));
     offs.push(() => { closePanel({ restore: false }); sidePanel.dispose(); });
-    offs.push(onCompanion(() => { paintMeta(); paintKipStatus(); }));
+    // A setup card in the conversation asks for the look picker (kipLooks.js); the same panel, the same Save.
+    const openLook = () => openPanel('picker', { opener: detailsButton });
+    document.addEventListener('kairos:kip-open-look', openLook);
+    offs.push(() => document.removeEventListener('kairos:kip-open-look', openLook));
+    offs.push(onCompanion(() => { paintMeta(); paintKipStatus(); chat?.chat?.()?.repaint?.(); }));
     const tick = setInterval(paintKipStatus, 60000);
     offs.push(() => clearInterval(tick));
     let remembered = ''; try { remembered = localStorage.getItem(PANEL_KEY) || ''; } catch { /* Device storage is optional. */ }
@@ -613,7 +617,7 @@ export async function render(container, tabId, options = {}) {
 
   // A link that asks for Kip's panel opens Kip's own (Details, or Today); any other section name still opens the deep settings.
   if (options.panel && companionPage && (options.panel === true || ['details', 'look', 'today', 'identity'].includes(options.panel))) {
-    openPanel(options.panel === 'today' ? 'today' : options.panel === 'look' || options.panel === 'identity' ? 'look' : 'details');
+    openPanel(options.panel === 'today' ? 'today' : options.panel === 'look' || options.panel === 'identity' ? 'picker' : 'details');
   } else if (options.panel) {
     openBotSettings(agent.id, { section: typeof options.panel === 'string' ? options.panel : '', page: options.panelPage || '', card: options.panelCard || '', opener: moreButton });
   }

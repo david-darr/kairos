@@ -110,7 +110,7 @@ def read_state():
     # An account that already has its Kip keeps the name it has (named); the name question is asked once, by the
     # setup steps (onboarding), not by renaming it.
     return {**stored, "named": bool(stored.get("named", bool(stored.get("seeded_at")))),
-            "onboarding": {"step": "start", "done_at": None, **(stored.get("onboarding") or {})},
+            "onboarding": {"step": "start", "done_at": None, "mode": None, "answered": {}, **(stored.get("onboarding") or {})},
             "morning": {"on": True, "time": "08:00", "zone": "UTC", **(stored.get("morning") or {})},
             "notify": {"brief": True, **(stored.get("notify") or {})}}
 
@@ -170,7 +170,7 @@ def ensure(*, restore=False):
             # Stamp before welcome/thread work. A later startup resumes those steps, never creates a second bot.
             state = update_state({"seeded_at": state.get("seeded_at") or time.time(), "bot_id": agent["id"],
                                   "main_thread_id": None, "welcome_posted": False, "intro_posted": False, "lead_v1": True,
-                                  "named": False, "look_v1": True, "onboarding": {"step": "start", "done_at": None}})
+                                  "named": False, "look_v1": True, "onboarding": {"step": "start", "done_at": None, "mode": "new", "answered": {}}})
         elif state.get("bot_id") != agent["id"] or not state.get("seeded_at"):
             state = update_state({"seeded_at": state.get("seeded_at") or time.time(), "bot_id": agent["id"]})
         if not state.get("lead_v1"):
@@ -197,6 +197,13 @@ def ensure(*, restore=False):
             # An earlier Kip greeted as a front desk; say once what it is now, with things to try.
             post_card(sid, "welcome", {**WELCOME, "title": f"{agent['name']} can do more now."}, key="front-desk:welcome-v2")
             update_state({"welcome_v2": True})
+        # The scripted setup (K6): each step's card posts once, so a restart resumes at the same step; a failure never stops startup.
+        try:
+            from services import front_desk_onboarding
+            front_desk_onboarding.resume(sid)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("Kip's setup cards could not be posted")
         return agent
 
 
@@ -367,7 +374,24 @@ def companion(user=None):
             "display_name": agent["name"] if named else UNNAMED, "subtitle": "Your Kip" if named else "",
             "look": agents.avatar_as_v4(agent.get("avatar")), "avatar": agent.get("avatar"),
             "picture": _picture(agent), "status": _status(agent, user, needs), "needs_count": needs,
-            "unread": _unread(sid), "last_check_at": _last_check_at(), "onboarding": state_["onboarding"]}
+            "unread": _unread(sid), "last_check_at": _last_check_at(), "onboarding": _onboarding_view(state_["onboarding"])}
+
+
+def _onboarding_view(stored):
+    from services import front_desk_onboarding
+    return {"step": stored["step"], "done_at": stored.get("done_at"), "mode": stored.get("mode"),
+            "answered": dict(stored.get("answered") or {}), "missing": front_desk_onboarding.missing(stored)}
+
+
+def look_options():
+    """What the look picker needs to know before it offers a painted picture: whether an image connection is saved and whether
+    today's limit is used up. Booleans and the limit only; the connection itself (and its key) never leaves the server."""
+    from core import image_providers
+    state_ = image_providers.provider_state()
+    configured = bool(state_.get("configured"))
+    limit = int(state_.get("daily_limit") or 0)
+    return {"picture": {"available": configured, "limit_reached": bool(configured and limit and state_.get("used_today", 0) >= limit),
+                        "daily_limit": limit if configured else 0}}
 
 
 def save_companion(*, name=None, look=None, user=None):
@@ -395,4 +419,7 @@ def save_companion(*, name=None, look=None, user=None):
         agent_service.update(ident, **fields)
         if name is not None:
             update_state({"named": True, "soul_name": fields["name"] if "soul" in fields else state_.get("soul_name")})
+    # A name or a look saved anywhere answers the setup question about it (K6).
+    from services import front_desk_onboarding
+    front_desk_onboarding.note_saved(name=name is not None, look=look is not None)
     return companion(user)

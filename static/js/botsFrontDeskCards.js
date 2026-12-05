@@ -1,10 +1,11 @@
 import { h, loadBotsCss } from './botsUi.js';
 import { safeHttps, swipeMove, entranceDelay } from './botsFrontDeskModel.js';
+import { cleanName, NAME_MAX } from './kipLooksModel.js';
 
 const enc = encodeURIComponent;
 const sharedApi = async (...args) => (await import('./api.js')).api(...args);
 const text = (tag, value, className = '') => h(tag, { text: String(value ?? ''), class: className });
-const KINDS = new Set(['brief', 'prep', 'reminder', 'task_link', 'suggestion', 'route', 'forge', 'make', 'chips', 'checkin', 'welcome', 'reach', 'watching']);
+const KINDS = new Set(['brief', 'prep', 'reminder', 'task_link', 'suggestion', 'route', 'forge', 'make', 'chips', 'checkin', 'welcome', 'reach', 'watching', 'onboarding']);
 const STATUS = { working: 'Working', needs_input: 'Needs input', ready_for_review: 'Ready for review', failed: 'Failed', resolved: 'Resolved' };
 
 // Returns a DOM row or null. The transcript owns row.dispose() and row.release().
@@ -214,6 +215,35 @@ export function renderFrontDeskCard(message, ctx = {}) {
         await call(`/api/bot-chat/${enc(ctx.sessionId)}/send`, { text: words, send_id: crypto.randomUUID(), expected_leaf_id: state.active_leaf_id ?? null });
       }
     })));
+  } else if (kind === 'onboarding') {
+    // Kip's scripted first run (K6): a greeting, the name, the look, a closing line. No model call: each button asks the server to move the
+    // setup on (POST /api/front-desk/onboarding), and the server answers the card itself, so it shows its answer after a reload too.
+    const step = data.step, answered = ['done', 'dismissed'].includes(message.fd_status);
+    row.dataset.step = step; row.dataset.status = message.fd_status || 'open';
+    title(data.title || 'Setting up'); row.append(text('p', data.text));
+    const act = body => call('/api/front-desk/onboarding', body).catch(problem => { throw new Error(String(problem?.message || '').replace(/^\d+:\s*/, '') || 'Could not finish. Try again.'); });
+    const settle = line => { row.dataset.answered = 'true'; controls?.replaceChildren(text('span', line, 'fd-answer')); changed(); };
+    let controls = null;
+    if (answered) { row.dataset.answered = 'true'; if (data.answer) row.append(text('p', data.answer, 'fd-answer')); }
+    else if (step === 'greeting') controls = actions([button("Let's go", async () => { await act({ action: 'begin' }); if (!disposed) settle("Let's go"); }, true),
+      button('Skip setup', async () => { await act({ action: 'skip_all' }); if (!disposed) settle('Skipped'); })]);
+    else if (step === 'name') {
+      const field = h('input', { type: 'text', class: 'fd-input', maxlength: String(NAME_MAX), autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Name', placeholder: data.current_name || 'Kip' });
+      const give = async () => {
+        const cleaned = cleanName(field.value);
+        if (cleaned.error) throw new Error(cleaned.error);
+        await act({ action: 'name', name: cleaned.name }); if (!disposed) settle(`Named: ${cleaned.name}`);
+      };
+      field.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); perform(give); } });
+      row.append(field);
+      controls = actions([button('Save name', give, true),
+        button(`Keep ${data.current_name || 'Kip'}`, async () => { await act({ action: 'keep' }); if (!disposed) settle(`Kept: ${data.current_name || 'Kip'}`); }),
+        button('Skip', async () => { await act({ action: 'skip' }); if (!disposed) settle('Skipped'); })]);
+    } else if (step === 'look') controls = actions([
+      // Choose opens the picker in Kip's panel; the card is answered by what is saved there, not by this button.
+      button('Choose a look', async () => { document.dispatchEvent(new CustomEvent('kairos:kip-open-look')); }, true),
+      button('Keep this look', async () => { await act({ action: 'keep' }); if (!disposed) settle('Kept this look'); }),
+      button('Skip', async () => { await act({ action: 'skip' }); if (!disposed) settle('Skipped'); })]);
   } else if (kind === 'reach') {
     title('What I can reach');
     const connected = data.connected || data;

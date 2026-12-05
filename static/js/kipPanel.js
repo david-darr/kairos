@@ -4,7 +4,9 @@
 //   details   Kip's face, name and status; Call and Reach me; its name, its look and the model it thinks with; What I can see (each connected account and what it
 //             may read there); Daily help (the watch, the morning note and its time, quiet hours); Devices; Recent activity
 //             (de-duplicated, with counts, collapsed); one line on safety.
-//   look      the look editor, inside the same panel (Back returns to where it was opened from): a live preview, tabs for Shape, Eyes,
+//   picker    the look picker (K5, kipLooks.js): a big preview with a pencil, the name, Kairos's eight ready-made looks and a "+" tile; Save is the
+//             only write. custom: a description and Create (a painted picture with an image connection, else the keyword matcher).
+//   look      the look editor (the pencil's page), inside the same panel (Back returns to where it was opened from): a live preview, tabs for Shape, Eyes,
 //             Glasses, Extras and Textures, the ink body and the nine muted colours, Shuffle and Save, and Kip's own picture (upload, crop,
 //             save, reset; kipPicture.js). The parts are kipParts.js; the bite and the gold point are not parts and cannot be turned off.
 //   today     the day's brief (drawn by botsFrontDesk.js into the node the page hands over).
@@ -23,11 +25,13 @@ import { setCompanion } from './kipCompanion.js';
 import { createKipSettings } from './kipSettings.js';
 import { pictureWords } from './kipSettingsModel.js';
 import { mountKipPicture } from './kipPicture.js';
+import { createKipLooks } from './kipLooks.js';
 
 const POLL_MS = 60000;
-const TITLES = { details: 'Details', look: 'Look', today: 'Today', settings: 'Settings', instructions: 'Standing instructions', memory: 'Memory' };
+const TITLES = { details: 'Details', picker: 'Look', custom: 'Your own look', look: 'Edit look', today: 'Today', settings: 'Settings', instructions: 'Standing instructions', memory: 'Memory' };
 // Where Back goes from a view.
-const PARENT = { settings: 'details', instructions: 'settings', memory: 'settings' };
+const PARENT = { settings: 'details', instructions: 'settings', memory: 'settings', picker: 'details', custom: 'picker' };
+const LOOK_VIEWS = new Set(['picker', 'custom', 'look']);
 const TABS = [['shape', 'Shape'], ['eyes', 'Eyes'], ['glasses', 'Glasses'], ['extra', 'Extras'], ['texture', 'Textures']];
 
 function make(tag, attrs = {}, children = []) {
@@ -46,6 +50,7 @@ const choose = values => values[Math.floor(Math.random() * values.length)];
 // shell: a createSidePanel() handle. todayHost: the node the front desk draws Today into.
 export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, navigate, todayHost, onView } = {}) {
   let disposed = false, generation = 0, panel = null, watch = null, routines = [], models = null, modelPick, busy = false, poll = 0, note = '', view = '', allActivity = false, lookEditor = null, lookFrom = 'details';
+  const draft = { name: null, look: null };  // the picker's unsaved name and look; it survives a trip to the editor and back, and ends with Save or leaving
   const request = async (path, options = {}) => (await import('./api.js')).api(path, { toast: false, ...options });
   const write = (path, method, body) => request(path, { method, body: JSON.stringify(body) });
   const settings = section => () => navigate?.('settings', { section });
@@ -109,7 +114,7 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
   // -- Details ---------------------------------------------------------------------------------------------------------------
   function details() {
     const record_ = kip(), view_ = agent?.() || {}, name = shownName();
-    const face = make('button', { type: 'button', class: 'kp-face rd-press', 'aria-label': `Change how ${name} looks`, title: 'Change look', onclick: () => show('look') }, [
+    const face = make('button', { type: 'button', class: 'kp-face rd-press', 'aria-label': `Change how ${name} looks`, title: 'Change look', onclick: () => show('picker') }, [
       agentAvatar({ id: record_.bot_id || view_.id, builtin: 'front_desk', avatar: record_.avatar || view_.avatar, avatar_image: record_.picture || view_.avatar_image }, 64, record_.status === 'paused' ? 'sleeping' : 'idle')]);
     const status = statusLine(record_);
     const head = make('div', { class: 'kp-ident' }, [face, make('div', { class: 'kp-ident-text' }, [make('h3', { class: 'kp-name', text: name }), status ? make('p', { class: 'kp-status', text: status }) : null])]);
@@ -121,8 +126,18 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     const words = lookWords(lookNames.spec?.(record_.avatar || record_.look), lookNames);
     const identity = panelSection('Your Kip', [
       nameRow(),
-      panelRow({ title: 'Look', detail: record_.picture ? pictureWords(record_.picture) : words, tail: panelButton('Change', { onClick: () => show('look') }) }),
+      panelRow({ title: 'Look', detail: record_.picture ? pictureWords(record_.picture) : words, tail: panelButton('Change', { onClick: () => show('picker') }) }),
       modelRow()]);
+
+    // Finish setting up (K6): the first-run questions that were skipped or not yet answered. Each can be answered here, in place; Continue
+    // brings the next one back as a card in the chat.
+    const todo = kip().onboarding?.missing || [];
+    const setup = todo.length ? panelSection('Finish setting up', [
+      ...todo.map(step => step === 'name'
+        ? panelRow({ title: 'Name your Kip', detail: 'Say what to call me', tail: panelButton('Name', { onClick: () => shell.body.querySelector('#kp-name')?.focus() }) })
+        : panelRow({ title: 'Choose a look', detail: 'Pick one of mine or make your own', tail: panelButton('Choose', { onClick: () => show('picker') }) })),
+      panelButton('Continue in the chat', { kind: 'ghost', onClick: () => act(async () => { await write('/api/front-desk/onboarding', 'POST', { action: 'resume' }); shell.closeButton.click(); }) })]) : null;
+    setup?.setAttribute('id', 'kp-setup');
 
     // What I can see
     const accounts = accountRows(panel?.accounts || []);
@@ -152,7 +167,7 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
       make('button', { type: 'button', class: 'kp-link', text: 'Safety settings', onclick: settings('safety') }), document.createTextNode(' has the kill switch that stops me at once.')]);
     const devicesSection = panelSection('Devices', devices.length ? devices : [panelNote('No devices yet.')]);
     devicesSection.id = 'kp-devices';
-    shell.body.replaceChildren(head, two, identity, panelSection('What I can see', [...seen, add]), daily, devicesSection, activity, safety);
+    shell.body.replaceChildren(...[head, two, setup, identity, panelSection('What I can see', [...seen, add]), daily, devicesSection, activity, safety].filter(Boolean));
   }
 
   // -- The look editor -------------------------------------------------------------------------------------------------------
@@ -172,7 +187,7 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     const colours = ['ink', ...parts.KIP_COLORS];
     const colourName = value => (value === 'ink' ? 'Ink' : parts.KIP_COLOR_NAMES[value.slice(1).toLowerCase()] || value);
     const saved = JSON.stringify(mascot.toAjarSpec(kip().avatar || kip().look || mascot.KAIROS_SPEC));
-    let spec = JSON.parse(saved), tab = 'eyes', saving = false, problem = '';
+    let spec = draft.look ? mascot.toAjarSpec(draft.look) : JSON.parse(saved), tab = 'eyes', saving = false, problem = '';
     const live = mascot.createMascot({ spec, size: 128, state: 'idle', label: `${shownName()}, preview` , decorative: false });
     const preview = make('div', { class: 'kp-look-preview' }, [live]);
     const tabs = make('div', { class: 'kp-tabs', role: 'tablist', 'aria-label': 'Parts' });
@@ -229,9 +244,11 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
       if (saving) return;
       saving = true; problem = ''; draw();
       try {
-        setCompanion(await write('/api/front-desk/companion', 'POST', { look: parts.compactLook(spec) }));
+        const typed = draft.name !== null && draft.name.trim() && draft.name.trim() !== (kip().named ? kip().name : '') ? { name: draft.name } : {};
+        setCompanion(await write('/api/front-desk/companion', 'POST', { look: parts.compactLook(spec), ...typed }));
         document.dispatchEvent(new CustomEvent('jarvis:agents-changed', { detail: { source: 'kip' } }));
-        saving = false; show(lookFrom);
+        draft.name = null; draft.look = null;
+        saving = false; show(lookFrom === 'picker' || lookFrom === 'custom' ? 'details' : lookFrom);
       } catch (failure) { saving = false; problem = cleanError(failure); draw(); }
     }
     draw();
@@ -269,13 +286,24 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     lookEditor?.dispose(); lookEditor = null;
     if (before === 'memory') kipSettings.leave();
     view = TITLES[next] ? next : 'details';
-    if (view === 'look' && before !== 'look') lookFrom = DRAWN.has(before) ? before : 'details';
+    if (view === 'look' && before !== 'look') lookFrom = DRAWN.has(before) || before === 'picker' || before === 'custom' ? before : 'details';
+    if (!LOOK_VIEWS.has(view)) { draft.name = null; draft.look = null; }  // leaving the look pages unsaved drops what was staged
     shell.root.dataset.view = view;
-    const labels = { details: `About ${shownName()}`, look: `How ${shownName()} looks`, today: 'Today', settings: `${shownName()}'s settings`, instructions: 'Standing instructions', memory: `What ${shownName()} remembers` };
+    const labels = { details: `About ${shownName()}`, picker: `How ${shownName()} looks`, custom: 'Describe a look', look: `How ${shownName()} looks`, today: 'Today', settings: `${shownName()}'s settings`, instructions: 'Standing instructions', memory: `What ${shownName()} remembers` };
     shell.setTitle(TITLES[view]); shell.setLabel(labels[view]);
     shell.setActions([]); shell.setBack(view === 'look' ? () => show(lookFrom) : PARENT[view] ? () => show(PARENT[view]) : null);
     if (view === 'today') shell.body.replaceChildren(todayHost);
-    else if (view === 'look') {
+    else if (view === 'picker' || view === 'custom') {
+      shell.body.replaceChildren(panelNote('Loading'));
+      loadArt().then(() => {
+        if (disposed || view !== next) return;
+        const looks = createKipLooks({ shell, make, art, draft, request, write, kip, shownName, go: target => show(target), edit: () => show('look'),
+          pencilIcon: () => icon('pencil', { size: 16 }), saved: pictured => lookSaved(pictured) });
+        const drawn = view === 'picker' ? looks.picker() : looks.custom();
+        lookEditor = { dispose() { drawn.dispose(); looks.dispose(); } };
+        if (focus) shell.backButton.focus();
+      }).catch(() => { if (!disposed && view === next) shell.body.replaceChildren(panelNote('The look picker could not load. Try again.', { error: true })); });
+    } else if (view === 'look') {
       shell.body.replaceChildren(panelNote('Loading'));
       loadArt().then(() => { if (!disposed && view === 'look') { lookEditor = editor(); if (focus) shell.backButton.focus(); } }).catch(() => { if (!disposed && view === 'look') shell.body.replaceChildren(panelNote('The look editor could not load. Try again.', { error: true })); });
     } else if (view === 'settings') { kipSettings.clearProblem(); kipSettings.draw(); kipSettings.load(); }
@@ -290,6 +318,15 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     if (!section) shell.body.scrollTop = 0;
     if (focus && view !== 'look') (before === 'look' && view === 'details' ? shell.body.querySelector('.kp-face') || shell.closeButton : !shell.backButton.hidden ? shell.backButton : shell.closeButton).focus();
     onView?.(view);
+  }
+
+  // After the picker saved (a name, a look, or a painted picture): read Kip back, drop the draft, and show Details.
+  async function lookSaved() {
+    draft.name = null; draft.look = null;
+    document.dispatchEvent(new CustomEvent('jarvis:agents-changed', { detail: { source: 'kip' } }));
+    await refresh?.();
+    await load();
+    if (!disposed) show('details');
   }
 
   async function load() {

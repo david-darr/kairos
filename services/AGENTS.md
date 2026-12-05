@@ -56,6 +56,6 @@ Bots Phases 4-6 (teams, front desk, workbench, data, usage, lifecycle, voice, on
 - `bot_rooms.py`, `bot_scout.py`, `bot_setup.py`, `bot_spend.py`, `bot_sweeps.py`.
 - `bot_team_changes.py`, `bot_team_memory.py`, `bot_trace.py`, `bot_usage.py`, `bot_usage_alerts.py`.
 - `bot_voice.py`, `bot_widgets.py`, `bot_workbench.py`, `front_desk.py`, `front_desk_brief.py`.
-- `front_desk_cards.py`, `front_desk_drafts.py`, `front_desk_ledger.py`, `front_desk_make.py`, `front_desk_routing.py`.
+- `front_desk_cards.py`, `front_desk_onboarding.py` (Kip's scripted first run, no model call), `front_desk_drafts.py`, `front_desk_ledger.py`, `front_desk_make.py`, `front_desk_routing.py`.
 - `front_desk_panel.py` (what Kip's Details panel reads: accounts, quiet hours, devices, activity; read only, /api/front-desk/panel), `front_desk_suggestions.py`, `front_desk_tasks.py`, `front_desk_watch.py`, `front_desk_work.py`.
 - Kip's identity lives in `front_desk.py` (`companion()` and `save_companion()`, served by /api/front-desk/companion): the display name ("Your Kip" until named), the look (the bot's own avatar, ink round by default; only Kip may use the ink body and the muted colours: `validate_avatar(..., kip=True)`) and the setup state (`onboarding`) in the account's front_desk/state.json.
