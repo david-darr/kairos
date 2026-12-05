@@ -902,7 +902,7 @@ class FormatTests(unittest.TestCase):
 
     def test_a_website_is_a_desktop_and_mobile_pair_that_grows(self):
         sid = new_chat()
-        made = text(call("design_create", {"title": "Kairos site", "look": "kairos", "boards": [
+        made = text(call("design_create", {"title": "Studio site", "look": "kairos", "boards": [
             {"title": "Home", "format": "website", "orientation": "landscape", "html": "<main><h1>Kairos</h1></main>",
              "mobile_html": "<main><h1>Kairos</h1><p>Phone</p></main>"}]}, ctx(sid)))
         design_id = re.search(r"Created design ([a-f0-9]{12})", made).group(1)

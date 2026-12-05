@@ -9,7 +9,7 @@ description: |
   or send as pages. Replaces hand-written ReportLab scripts.
 license: MIT
 metadata:
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
 # PDF document: real pages, designed, on the Design canvas
@@ -25,7 +25,8 @@ stays selectable.
 
 Follow the Pictures section in `design-canvas` for photos, generation,
 licensed search and credits, treatments, patterns and placement. A type-led
-layout is fine; never draw people, objects or scenes with SVG or CSS.
+layout is fine; never draw people, places or products as clip art in SVG or
+CSS (diagrams, icons and marks are drawn as inline SVG, with care).
 
 ## Steps
 
@@ -42,9 +43,11 @@ layout is fine; never draw people, objects or scenes with SVG or CSS.
 4. **Read the notes** each call returns (type under 13px, mostly blank
    pages, chart tables that don't parse, contrast) and fix them with
    `design_edit`. With the desktop app, the notes come from the printed pages
-   of that very version.
+   of that very version. Every call also returns the document as pictures,
+   screen by screen: look at each, fix what is weak (a thin cover, a wall of
+   text, a heading stranded at a page's foot, a table too wide) and look again.
 5. **Hand it over.** `design_export` `pdf`, and `docx` too when the person
-   wants to edit it in Word. Put both links in your reply.
+   wants to edit it in Word. Your reply is the links and one line.
 
 ## Page rules
 

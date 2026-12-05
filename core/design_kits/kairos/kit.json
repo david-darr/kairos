@@ -1,0 +1,50 @@
+{
+  "id": "kairos",
+  "name": "Kairos",
+  "updated": "2026-12-04",
+  "summary": "Kairos as it looks today: a warm Night theme and a Parchment theme, a soft halftone dot ground, the Kip mascot, gold pill buttons and rounded cards.",
+  "images": [
+    {"file": "app-desktop-night.webp", "name": "Desktop app, Night theme",
+     "alt": "The Kairos desktop app in its Night theme: a sidebar and a chat with Kip"},
+    {"file": "app-desktop-parchment.webp", "name": "Desktop app, Parchment theme",
+     "alt": "The Kairos desktop app in its Parchment theme"},
+    {"file": "app-phone-night.webp", "name": "Phone app, Night theme",
+     "alt": "The Kairos phone app in its Night theme: a chat with Kip"},
+    {"file": "app-phone-parchment.webp", "name": "Phone app, Parchment theme",
+     "alt": "The Kairos phone app in its Parchment theme"},
+    {"file": "website-current.webp", "name": "The current website (top of the home page)",
+     "alt": "The current Kairos website home page"},
+    {"file": "kip-night.png", "name": "Kip, the mascot, for dark grounds (transparent)",
+     "alt": "Kip, the Kairos mascot: a round cream face with two pill eyes and a gold point"},
+    {"file": "kip-parchment.png", "name": "Kip for light grounds (transparent)",
+     "alt": "Kip, the Kairos mascot: a round ink face with two pill eyes and a gold point"},
+    {"file": "app-icon-night.png", "name": "App icon, Night", "alt": "The Kairos app icon: Kip on a dark tile"},
+    {"file": "app-icon-parchment.png", "name": "App icon, Parchment", "alt": "The Kairos app icon: Kip on a light tile"},
+    {"file": "logo.png", "name": "The Kairos ring mark", "alt": "The Kairos mark: an open ring with a gold point"},
+    {"file": "figure-halftone.webp", "name": "The halftone Kairos figure (website hero art)",
+     "alt": "A halftone painting of Kairos, the winged figure of the right moment"}
+  ],
+  "sheets": [["app-desktop-night.webp"], ["website-current.webp", "app-phone-night.webp"],
+             ["app-desktop-parchment.webp", "kip-night.png"]],
+  "crop": {"website-current.webp": [1440, 1100]},
+  "themes": {
+    "night": {"--ds-bg": "#1B1612", "--ds-surface": "#2A221C", "--ds-surface-2": "#3A3029", "--ds-text": "#F2E8D8",
+              "--ds-text-dim": "#C9BBA8", "--ds-text-faint": "#A8998A", "--ds-accent": "#E2B154",
+              "--ds-accent-hi": "#EDC274", "--ds-accent-text": "#EDC274", "--ds-on-accent": "#2A1F14",
+              "--ds-hairline": "rgba(226, 177, 84, .38)", "--ds-hairline-soft": "rgba(242, 232, 216, .12)",
+              "--ds-shadow-1": "0 1px 2px rgba(0, 0, 0, .3), 0 2px 8px rgba(0, 0, 0, .24)",
+              "--ds-shadow-2": "0 12px 36px rgba(0, 0, 0, .45)"},
+    "parchment": {}
+  },
+  "notes": [
+    "Night is what people see first: ground #1B1612 with a warm glow (#4A3524) behind the content and a fine dot grid over it (the halftone ground: radial-gradient dots about 1px on a 6px grid at low opacity). Parchment is the light theme: #F3EADB ground, #FBF6EE cards, ink #3A2A20.",
+    "Type: Jost for everything, medium weight for titles; the wordmark is KAIROS in Jost, wide tracking (about .3em). Cormorant Garamond italic only for one display line (the website's headlines).",
+    "Shapes: cards have a 20px radius, a 1px hairline and no heavy shadow; the sidebar is a floating rounded panel (24px radius) inset from the window edge; the composer is a large rounded box with a soft gold edge; buttons and chips are pills.",
+    "Gold: the primary button is a gold pill (gradient #EDC274 to #C9933A) with dark ink text; the person's own chat bubble is a warm sand pill (#E9C4A0) with dark text; count badges are small gold circles. Gold is never body text.",
+    "Kip: the mascot and front desk. A round face with two pill eyes, a bite out of the top right and the gold point resting in it. Cream on dark, ink on light. Kip appears as the app icon, beside its messages and as each bot's face in its own colour. Use the kip images here; never redraw Kip from memory.",
+    "The sidebar (desktop): the Kip tile and KAIROS wordmark, then Home, Chats, Kip (shown under the name the person gave it), Bots with a gold count, a Pinned row of small icons, Today's chats, a 'need you' card, Search, All tabs, and the person at the bottom.",
+    "The phone app: large bold screen titles (Home), round icon buttons, list rows separated by hairlines, a floating gold + button, the same Night ground.",
+    "Voice: plain, calm, short. Tagline: 'Not more time. The right time.' Kairos is a private AI workspace on your own computer: chat with the models you choose, keep a memory you own, and let bots work while you get on with your day. Free and open source, Windows and macOS.",
+    "The current website is Parchment with a halftone painting in the hero and Cormorant italic headlines; it does not yet show Kip or the Night theme. Read it at docs/index.html in the Kairos source, or with browse, before redesigning it, and keep its real copy and sections."
+  ]
+}

@@ -87,12 +87,19 @@ KAIROS_FONT_FACES = (
     ("Cormorant Garamond", "CormorantGaramond-Italic-Variable.woff2", "300 700", "italic"),
 )
 KAIROS_GUIDE = """# Kairos design system
-Warm, calm and precise: parchment grounds, bistre ink, a gold point.
-- Grounds: var(--ds-bg) for the page, var(--ds-surface) for cards and inputs.
+Kairos as it looks today (2026-12): warm, calm and precise. Two themes: Night (a warm near-black ground, cream ink,
+bright gold) and Parchment (parchment grounds, bistre ink, a gold point). The tokens here are Parchment; for Night call
+design_reference kit="kairos" theme="night". Anything about Kairos itself starts from that kit: real screenshots of the
+app, the logo and Kip, the mascot. Never draw the app or Kip from memory.
+- Grounds: var(--ds-bg) for the page with a fine dot grid over it (the halftone ground), var(--ds-surface) for cards.
 - Text: var(--ds-text); secondary var(--ds-text-dim). Links and focus: var(--ds-accent-text).
-- Gold (var(--ds-accent)) is for hairlines, icons and the one point of emphasis. Never text.
-- Hairlines: 1px solid var(--ds-hairline). Radius var(--ds-radius-m) for cards, pill for buttons.
-- Type: var(--ds-font-sans) (Jost) for everything; var(--ds-font-serif) (Cormorant italic) only for a display line.
+- Gold (var(--ds-accent)) is for the primary button (a gold pill with var(--ds-on-accent) text), count badges,
+  hairlines, icons and the one point of emphasis. Never text.
+- Shapes: cards 20px radius with a 1px var(--ds-hairline-soft) edge; floating rounded panels; pill buttons and chips.
+- Type: var(--ds-font-sans) (Jost) for everything, medium for titles; the wordmark is KAIROS, wide tracking.
+  var(--ds-font-serif) (Cormorant italic) only for one display line.
+- Kip, the mascot (a round face, two pill eyes, the gold point in a bite at the top right), is the brand's face:
+  use the kit's kip images.
 - Spacing comes from var(--ds-space-1..8). Buttons are at least 44px tall.
 """
 COMPONENTS = """<button data-kd-component="button.primary" style="min-height: 44px; padding: 0 var(--ds-space-5); border: 0; border-radius: var(--ds-radius-pill); background: var(--ds-text); color: var(--ds-bg); font: 500 var(--ds-size-3) var(--ds-font-sans)">Continue</button>
@@ -186,7 +193,7 @@ def font_path(system_id: str, file: str) -> Optional[Path]:
 
 def builtin() -> dict:
     return {"id": BUILTIN_ID, "name": "Kairos", "builtin": True, "tokens": kairos_tokens(),
-            "look": {"imagery": "Kairos's own screens, halftone and dither treatments",
+            "look": {"imagery": "Kairos's own screens, the Kip mascot, halftone and dither treatments",
                      "image_treatment": "halftone", "pattern": "dots"},
             "guide": KAIROS_GUIDE, "components": COMPONENTS, "fonts": [
                 {"family": f, "file": file, "weight": w, "style": s} for f, file, w, s in KAIROS_FONT_FACES]}

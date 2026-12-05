@@ -22,14 +22,15 @@ import json
 from pathlib import Path
 from typing import Optional
 
-from core import creative_direction, design_checks, design_formats, design_html, design_store, design_systems
+from core import (creative_direction, design_checks, design_formats, design_grounding, design_html, design_look,
+                  design_store, design_systems)
 from core.tool_registry import (ALL, CLAUDE, CODEX, OPENAI, READ, WRITE, ToolContext, ToolResult, _object, _str,
                                 register)
 from core.untrusted import wrap_untrusted
 
 BRAND_OVERRIDES = 3  # More token overrides than this in one call get a note.
 LINKED_TOOLS = frozenset({"design_outline", "design_read", "design_add_board", "design_edit", "design_boards",
-                          "design_tokens", "design_snapshot", "design_comments", "design_export"})
+                          "design_tokens", "design_snapshot", "design_comments", "design_export", "design_reference"})
 MAX_READ = 40 * 1024
 SKILL_HINT = "Read the design-canvas skill first (read_skill design-canvas)."
 FRAMES = list(design_store.FRAMES)
@@ -159,7 +160,74 @@ def _guard(handler):
 
 NEXT_STEPS = ("Next: design_outline (see ids), design_edit (change elements by id), design_add_board, "
               "design_boards (rename, duplicate, delete, reorder, move boards), design_tokens (colours and type), "
-              "design_snapshot (see a board), design_export (zip, png, pdf or pptx).")
+              "design_reference (the person's attached files, or a brand kit, as real assets), "
+              "design_snapshot (see a board again, or one element close up), design_export (zip, png, pdf or pptx).")
+REPLY_RULE = ("When the design is ready, your reply is the design link and one line on what you made. No walkthrough of "
+              "the sections, no list of what you checked or fixed.")
+
+
+async def _seen(data: dict, slugs: list[str], *, again: bool = False, part: int = 1) -> tuple[str, list[bytes]]:
+    """The boards just written, as pictures the model looks at, with what the measured layout shows is wrong
+    (core/design_look.py). At most design_look.MAX_IMAGES pictures a call; later boards say how to see them."""
+    lines, images = [], []
+    for n, slug in enumerate(slugs):
+        info = data["boards"].get(slug) or {}
+        room = design_look.MAX_IMAGES - len(images)
+        if room <= 0:
+            lines.append(f"{slug}: NOT SHOWN (a result carries {design_look.MAX_IMAGES} pictures): call design_snapshot "
+                         f"board=\"{slug}\" now and check it the same way.")
+            continue
+        shots, what, notes = await design_look.see(data["id"], slug, info)
+        if not shots:
+            lines.append(f"{slug}: {what}")
+            continue
+        start = (max(1, part) - 1) * design_look.MAX_IMAGES if len(slugs) == 1 else 0
+        if start >= len(shots):
+            start = 0
+        take = room if len(slugs) == 1 else max(1, room // (len(slugs) - n))  # Boards share a result's pictures.
+        shown = shots[start:start + take]
+        first = len(images) + 1
+        images += shown
+        which = f"picture {first}" if len(shown) == 1 else f"pictures {first} to {first + len(shown) - 1}"
+        rest = ""
+        if len(shown) < len(shots):
+            more = -(-len(shots) // design_look.MAX_IMAGES)
+            rest = (f" Showing {start + 1} to {start + len(shown)} of {len(shots)} pictures: call design_snapshot "
+                    f"board=\"{slug}\" " + (f"part=2 (then up to part={more}) " if start == 0 and more > 1 else "")
+                    + "to see the rest, and check them the same way.")
+        lines.append(f"{slug}: {which} ({what}).{rest}"
+                     + ("".join(f"\n  - Measured: {note}" for note in notes) if notes else ""))
+    if not lines or (again and not images):
+        return "", []  # An edit says nothing when there is no picture; the board's first result already did.
+    text = "\nWhat you made, rendered:\n" + "\n".join(lines)
+    if images:
+        text += "\n" + (design_look.AGAIN if again else design_look.CHECK)
+    return text, images
+
+
+def _result(text: str, images: list[bytes]):
+    return ToolResult(text, images, image_fallback="") if images else text
+
+
+def _apply_theme(data: dict, kit_id: str, theme: Optional[str], ctx: ToolContext) -> str:
+    """A kit's theme as the design's colour tokens (the Kairos kit's Night), set in one version."""
+    kit = design_grounding.kit(kit_id) or {}
+    themes = kit.get("themes") or {}
+    if not theme:
+        return (f"Themes: {', '.join(themes)}. The boards use the look's own colours now; for another theme call "
+                f"design_reference kit=\"{kit_id}\" theme=\"<name>\" (it sets every colour token).") if themes else ""
+    if theme not in themes:
+        raise LookupError(f"No theme `{theme}` in the {kit_id} kit. Themes: {', '.join(themes) or 'none'}.")
+    values = themes[theme]
+
+    def edit(draft, files):
+        system = design_systems.get(draft.get("design_system")) or design_systems.builtin()
+        known = design_systems.variables(system["tokens"])
+        draft["token_overrides"] = {k: v for k, v in values.items() if k in known}
+        return None, f"Set the {kit.get('name', kit_id)} {theme} theme"
+    design_store.change(data["id"], edit, by=_by(ctx), tool="design_reference", session_id=ctx.session_id)
+    return (f"Theme {theme}: every colour token now carries it, so var(--ds-bg), var(--ds-surface), var(--ds-text) and "
+            "var(--ds-accent) are that theme's colours on every board.")
 
 
 @register("creative_direction",
@@ -185,7 +253,9 @@ async def _creative_direction(args, ctx):
           "document, its pages flow), a banner or an email on Kairos's Design canvas: create a design (HTML boards in a "
           "look) linked to this chat. " + SKILL_HINT + " "
           "Pick the look first with creative_direction and pass it as look; without one nothing is created and you get "
-          "three directions to choose from. "
+          "three directions to choose from. Each board you write comes back as a picture: look at it and fix what is "
+          "weak before you reply. A design of a real product or brand starts from real references: pass kit (e.g. "
+          "kit=\"kairos\" for anything about Kairos itself) with no boards, look at what it returns, then add boards. "
           "Pass the first board or two as boards: [{title, format, orientation, size?, html, mobile_html?}], then add "
           "the rest one at a time with design_add_board so the person watches the design build. " + FORMAT_HELP + " "
           "Each html is a fragment (no <html>/<head>) styled with var(--ds-...) tokens; no scripts. "
@@ -194,6 +264,9 @@ async def _creative_direction(args, ctx):
                    "look": _str("The look from creative_direction (e.g. editorial, sport, retro-pixel; kairos only "
                                 "when the person asked for Kairos's own look)"),
                    "brief": _str("The person's request, used to suggest looks when none is given"),
+                   "kit": _str("A brand kit to ground the design in (kairos): its real screenshots, logo and mascot "
+                               "go into the design's assets and are shown to you. Boards passed with it are not made."),
+                   "theme": _str("With kit: the kit's theme for the colour tokens (kairos: night or parchment)"),
                     "design_system": _str("A saved design system id, instead of a look"),
                     "boards": {"type": "array", "description": "Starter boards, in order (at most 12; a website page counts as its desktop and mobile pair)",
                                "items": {"type": "object", "properties": {
@@ -230,18 +303,45 @@ async def _design_create(args, ctx):
     if not design_systems.visible(design_systems.get(system_id), owner, ctx.is_admin):
         looks = ", ".join(s["id"] for s in design_systems.list_systems(owner, ctx.is_admin))
         return f"Not run: no look or design system `{system_id}`. Looks and systems: {looks}."
+    kit_id = args.get("kit") or design_grounding.kit_for(f"{args.get('title') or ''} {args.get('brief') or ''}")
+    if kit_id and not design_grounding.kit(str(kit_id)):
+        return f"Not run: no brand kit `{kit_id}`. Kits: {', '.join(design_grounding.kit_ids()) or 'none'}."
+    held = bool(kit_id and args.get("boards"))
     data, notes = design_store.create(args.get("title") or "", owner=owner, chat_key_=key, by=_by(ctx),
-                                      design_system=system_id, boards=args.get("boards"),
+                                      design_system=system_id,
+                                      boards=[design_grounding.REFERENCES] if kit_id else args.get("boards"),
                                       session_id=ctx.session_id)
+    if kit_id:
+        # Grounded first (2026-12-04): the real app and site are looked at before a single board is written.
+        text, images = design_grounding.add_kit(data["id"], str(kit_id))
+
+        def references(draft, files):
+            slug = next(iter(draft["boards"]))
+            files[slug] = design_grounding.references_board(data["id"], str(kit_id))
+            draft["boards"][slug]["placeholder"] = True
+            return None, "Showed the references"
+        design_store.change(data["id"], references, by=_by(ctx), tool="design_create", session_id=ctx.session_id)
+        theme = _apply_theme(data, str(kit_id), args.get("theme"), ctx)
+        _taint(ctx)
+        return _result(
+            f"Created design {data['id']} \"{data['title']}\" (design system {data['design_system']}), with only a References board "
+            "(it shows the person what you are working from, and goes away when you add the first real board)"
+            + (": the boards you passed were not made, because they were written before you had seen the references. "
+               "Rewrite them from what the pictures show" if held else "")
+            + f".\n{text}\n{theme}\nNow add each board with design_add_board.\n"
+            f"Include this exact markdown link in your reply so the design opens as a card: {_link(data)}\n"
+            f"{REPLY_RULE}\n{NEXT_STEPS}", images)
     lint = []
     for slug, _ in design_store.ordered_boards(data):
         await _print_pages(data, slug)
         lint += [f"{slug}: {n}" for n in _lint(data, slug)]
     boards = "\n".join(f"- {slug}: \"{info['title']}\" ({_size_text(info)})"
                        for slug, info in design_store.ordered_boards(data))
-    return (f"Created design {data['id']} \"{data['title']}\" (version {data['version']}, design system "
-            f"{data['design_system']}).\nBoards:\n{boards}{_notes(notes + lint)}\n"
-            f"Include this exact markdown link in your reply so the design opens as a card: {_link(data)}\n{NEXT_STEPS}")
+    seen, images = await _seen(data, [slug for slug, _ in design_store.ordered_boards(data)])
+    return _result(f"Created design {data['id']} \"{data['title']}\" (version {data['version']}, design system "
+                   f"{data['design_system']}).\nBoards:\n{boards}{_notes(notes + lint)}{seen}\n"
+                   f"Include this exact markdown link in your reply so the design opens as a card: {_link(data)}\n"
+                   f"{REPLY_RULE}\n{NEXT_STEPS}", images)
 
 
 @register("design_outline",
@@ -317,6 +417,13 @@ async def _design_add_board(args, ctx):
     def edit(draft, files):
         made = design_store.add_boards(draft, files, args.get("title"), specs, args.get("html"), after=after,
                                        mobile_html=args.get("mobile_html"))
+        new = {slug for slug, _ in made}
+        for slug in [s for s, b in draft["boards"].items() if b.get("placeholder") and s not in new]:
+            # The References board a kit starts a design with has done its job once a real board exists.
+            del draft["boards"][slug]
+            files[slug] = None
+        design_store._renumber(draft)
+        design_store.reflow(draft)
         return made, "Added board " + ", ".join(draft["boards"][slug]["title"] for slug, _ in made)
     result = design_store.change(data["id"], edit, by=_by(ctx), tool="design_add_board", session_id=ctx.session_id)
     lines, notes = [], []
@@ -325,7 +432,8 @@ async def _design_add_board(args, ctx):
         lines.append(f"{slug} \"{info['title']}\" ({_size_text(info)})")
         await _print_pages(result["manifest"], slug)
         notes += [f"{slug}: {n}" for n in more + _lint(result["manifest"], slug)]
-    return f"Added board {' and '.join(lines)} as version {result['version']}.{_notes(notes)}"
+    seen, images = await _seen(result["manifest"], [slug for slug, _ in result["result"]] if args.get("html") else [])
+    return _result(f"Added board {' and '.join(lines)} as version {result['version']}.{_notes(notes)}{seen}", images)
 
 
 @register("design_edit",
@@ -340,7 +448,10 @@ async def _design_add_board(args, ctx):
                                "style": {"type": "object"}, "html": {"type": "string"},
                                "position": {"type": "string", "enum": list(design_html.POSITIONS)},
                                "find": {"type": "string"}, "replace": {"type": "string"}},
-                               "required": ["op"]}}}, ("board", "ops")),
+                               "required": ["op"]}},
+                   "see": {"type": "boolean", "description": "false: no picture of the result (only for the middle "
+                           "of a run of edits to one board; the last edit must show it). Default true."}},
+                  ("board", "ops")),
           surfaces=ALL, effect=WRITE)
 @_guard
 async def _design_edit(args, ctx):
@@ -369,8 +480,9 @@ async def _design_edit(args, ctx):
     changed = result["changed"].get(slug, [])
     await _print_pages(result["manifest"], slug)
     lint = _lint(result["manifest"], slug, holder["text"])
-    return (f"Version {result['version']}: changed {', '.join(changed) or 'the board'} on {slug}."
-            f"{_notes(holder['notes'] + lint)}")
+    seen, images = ("", []) if args.get("see") is False else await _seen(result["manifest"], [slug], again=True)
+    return _result(f"Version {result['version']}: changed {', '.join(changed) or 'the board'} on {slug}."
+                   f"{_notes(holder['notes'] + lint)}{seen}", images)
 
 
 @register("design_boards",
@@ -677,8 +789,13 @@ def tokens_change(data: dict, args: dict, *, by: str, session_id: Optional[str],
 
 
 @register("design_snapshot",
-          "See one board: a PNG for models that read images, plus the board's outline as text for those that do not.",
-          _object({"design_id": _ID, "board": _BOARD}, ("board",)), surfaces=ALL, effect=READ)
+          "See one board as the person sees it: its picture (a tall page comes as its screens, top to bottom), what "
+          "the measured layout shows is wrong, and the outline as text for models that do not read images. Pass id "
+          "(a data-kd id) to see one element close up at twice the size.",
+          _object({"design_id": _ID, "board": _BOARD, "id": _str("Optional element id to look at close up"),
+                   "part": {"type": "integer", "description": "A long page comes three pictures at a time: 2 for "
+                            "the next three, and so on (default 1)"}},
+                  ("board",)), surfaces=ALL, effect=READ)
 @_guard
 async def _design_snapshot(args, ctx):
     from core import design_render_bridge
@@ -687,13 +804,52 @@ async def _design_snapshot(args, ctx):
     _taint(ctx)
     outline = design_html.outline(design_html.parse(design_store.board_html(data["id"], slug)))
     text = wrap_untrusted("design content", f"Board {slug} outline:\n{outline}")
+    if args.get("id"):
+        try:
+            close = await design_look.zoom(data["id"], slug, str(args["id"]))
+        except design_render_bridge.Unavailable as error:
+            return f"{text}\n\nNo image: {error}"
+        except Exception as error:
+            return f"{text}\n\nNo image: the board could not be rendered ({error})."
+        if close is None:
+            return f"Not run: no element `{args['id']}` on {slug} (design_outline lists the ids)."
+        return ToolResult(f"Design snapshot of {args['id']} on {slug}, at twice its size (image attached).", [close],
+                          image_fallback="")
     try:
-        png = await design_render_bridge.render(data["id"], slug, "png")
-    except design_render_bridge.Unavailable as error:
-        return f"{text}\n\nNo image: {error}"
-    except Exception as error:
-        return f"{text}\n\nNo image: the board could not be rendered ({error})."
-    return ToolResult(f"Design snapshot of {slug} (image attached).\n{text}", [png], image_fallback="")
+        part = max(1, int(args.get("part") or 1))
+    except (TypeError, ValueError):
+        part = 1
+    seen, images = await _seen(data, [slug], part=part)
+    if not images:
+        return f"{text}\n{seen}"
+    return ToolResult(f"Design snapshot of {slug} (image attached).{seen}\n{text}", images, image_fallback="")
+
+
+@register("design_reference",
+          "Ground a design in real things before you write its boards: put real pictures into the design's assets and "
+          "look at them. kit=\"kairos\" adds Kairos's own current app screenshots, logo, Kip mascot and website with "
+          "notes on how it looks today (use it for anything about Kairos itself; theme night or parchment sets the "
+          "colour tokens). files adds images the person attached to this chat (their logo, screenshots, photos), by "
+          "file name; no files and no kit adds every attached image. Returns each asset path to use in <img>.",
+          _object({"design_id": _ID, "kit": _str("A brand kit id (kairos)"),
+                   "theme": _str("With kit: a theme of the kit for the colour tokens (kairos: night or parchment)"),
+                   "files": {"type": "array", "items": {"type": "string"},
+                             "description": "File names of images attached to this chat"}}),
+          surfaces=ALL, effect=WRITE)
+@_guard
+async def _design_reference(args, ctx):
+    data = _design(args, ctx)
+    _taint(ctx)
+    if args.get("kit"):
+        text, images = design_grounding.add_kit(data["id"], str(args["kit"]))
+        theme = _apply_theme(data, str(args["kit"]), args.get("theme"), ctx)
+        return _result(f"{text}\n{theme}", images)
+    found, notes = _chat_references(ctx.session_id, args.get("files") or [])
+    if not found:
+        return ("Not run: " + (" ".join(notes) or "no image is attached to this chat.")
+                + f" Brand kits: {', '.join(design_grounding.kit_ids()) or 'none'} (pass kit).")
+    text, images = design_grounding.add_files(data["id"], found)
+    return _result(wrap_untrusted("design content", text) + _notes(notes), images)
 
 
 @register("design_comments",

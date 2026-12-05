@@ -53,10 +53,18 @@ UI_DESIGN_DISCIPLINE = (
 )
 # Every chat model (not helpers, which cannot write): a design request goes to
 # the Design canvas (core/design_tools.py), not a hand-built HTML file.
+# 2026-12-04 (David: a Kairos website design never looked at the app and was never looked at): real references first,
+# every board looked at and fixed before the reply, and the reply is the link and a line.
 DESIGN_CANVAS_LINE = ("\n\nTo design screens, pages, posters, slides, or a document or PDF, pick a look with "
                       "creative_direction, then use the Design canvas: design_create with that look, then design_edit by id. "
-                      "Pictures come from image_generate, image_search (openly licensed photos, credit on the board), "
-                      "image_treat or image_pattern; never draw pictures or clip art in code. "
+                      "Also for a logo, icon or diagram (format graphic). Read the design-canvas skill first. "
+                      "Start from real references, never memory: the person's files (design_reference), the real "
+                      "product or site, and for anything about Kairos itself design_create kit=\"kairos\". "
+                      "Each board you write comes back as a picture: look at it and fix what is weak with design_edit "
+                      "before you reply, then reply with the design link and one line. "
+                      "Photos of people, places and things come from image_generate, image_search (openly licensed "
+                      "photos, credit on the board), image_treat or image_pattern, never clip art drawn in code; "
+                      "logos, icons, diagrams and flat illustration are drawn as inline SVG, with care. "
                       "To make a video, pick a look with creative_direction, then video_create with a beat sheet, video_preview, and video_render.")
 # 2026-10-28: the index of how-to skills for extending Kairos (skill_templates/kairos-developer).
 DEVELOPER_LINE = ("\n\nTo build or automate something with Kairos itself (a tab, skill, integration, routine, agent "
