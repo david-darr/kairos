@@ -26,7 +26,7 @@ os.environ.pop("AUTH_ENABLED", None)
 from fastapi import FastAPI  # noqa: E402
 from core import accounts, file_checkpoints as cp, runs  # noqa: E402
 from core import session_manager_store as store  # noqa: E402
-from core.middleware import require_user  # noqa: E402
+from core.middleware import SecurityHeadersMiddleware, require_user  # noqa: E402
 from core.session_manager import session_manager  # noqa: E402
 from routes import chat_workspace_routes  # noqa: E402
 from services import chat_live, chat_service, chat_workspace as ws, confined_files  # noqa: E402
@@ -34,6 +34,7 @@ from test_data_support import (TestDataDirectory, make_test_directory_link, remo
                                short_test_name)
 
 app = FastAPI()
+app.add_middleware(SecurityHeadersMiddleware)
 app.include_router(chat_workspace_routes.router)
 
 
@@ -139,6 +140,33 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         pic = (await self.get(sid, "file", path="pic.bin")).json()
         self.assertEqual((pic["binary"], pic["content"], pic["name"]), (True, "", "pic.bin"))
         self.assertTrue((await self.get(sid, "file", path="latin.txt")).json()["binary"])
+
+    async def test_preview_serves_local_images_with_a_restrictive_policy(self):
+        assets = self.folder / "site" / "assets"
+        assets.mkdir(parents=True)
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>'
+        (assets / "logo.svg").write_bytes(svg)
+        (assets / "script.html").write_text("<script>alert(1)</script>")
+        sid = self.chat(pinned=True)
+        image = await self.get(sid, "preview-image", root="folder", path="site/assets/logo.svg")
+        self.assertEqual((image.status_code, image.content, image.headers["Content-Type"]), (200, svg, "image/svg+xml"))
+        self.assertEqual(image.headers["Content-Security-Policy"], "sandbox; default-src 'none'")
+        self.assertEqual(image.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(image.headers["Cache-Control"], "no-store")
+        for path in ("https://example.test/logo.svg", "//example.test/logo.svg", "../vault/logo.svg",
+                     "site/assets/script.html", ".env/logo.svg"):
+            self.assertEqual((await self.get(sid, "preview-image", path=path)).status_code, 400, path)
+        self.assertEqual((await self.get(sid, "preview-image", path="site/assets/missing.svg")).status_code, 404)
+        self.assertEqual((await self.get(sid, "preview-image", root="p000000000000", path="site/assets/logo.svg")).status_code, 404)
+        with patch.object(ws, "MAX_PREVIEW_IMAGE_BYTES", 4):
+            self.assertEqual((await self.get(sid, "preview-image", path="site/assets/logo.svg")).status_code, 400)
+        (self.vault / "logo.svg").write_bytes(svg)
+        link = self.folder / "link"
+        if make_test_directory_link(link, self.vault):
+            self.addCleanup(remove_test_directory_link, link)
+            self.assertEqual((await self.get(sid, "preview-image", path="link/logo.svg")).status_code, 400)
+        app.dependency_overrides[require_user] = lambda: "other-owner"
+        self.assertEqual((await self.get(sid, "preview-image", path="site/assets/logo.svg")).status_code, 404)
 
     # -- the vault chat (no pinned folder) ----------------------------------------------------------------------
     async def test_vault_chat_opens_at_the_common_parent_of_its_changes(self):
@@ -263,6 +291,50 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
                          dict(root=roots[0]["id"], path="Deliverable - Fix the Checkout That Oversold the Sale.md"))
         self.assertEqual(ws.reason(session_manager.get_session(self.chat(messages=[dict(role="assistant", content="x", work=dict(steps=[
             dict(name="Read", kind="read", target=str(repo / "a.md"), ok=True)]))])))["show"], False, "reading is no reason")
+
+    async def test_an_edit_only_reply_resolves_relative_paths_in_the_vault(self):
+        note = self.vault / "Course" / "note.md"
+        note.parent.mkdir()
+        note.write_text("updated")
+        sid = self.chat(messages=[dict(role="assistant", content="Updated", work=dict(steps=[
+            dict(name="Edit", kind="edit", target="Course/note.md", ok=True)]))])
+        self.assertEqual(ws.reason(session_manager.get_session(sid)), dict(show=True, why=["files"], made=0))
+        roots = (await self.get(sid, "roots")).json()["roots"]
+        self.assertEqual([(r["id"], r["start"], r["changed"]) for r in roots], [("vault", "Course", 1)])
+
+    async def test_a_download_only_reply_opens_its_generated_files_root(self):
+        from core import image_gen
+        generated = Path(self.temp.name) / "generated_files"
+        generated.mkdir()
+        (generated / "my notes.txt").write_text("done")
+        with patch.object(image_gen, "GENERATED_FILES_DIR", str(generated)):
+            url = "/generated-files/my%20notes.txt"
+            for fields in (dict(messages=[dict(role="assistant", content=f"[Download]({url})")]),
+                           dict(messages=[dict(role="assistant", content=url)]),
+                           dict(artifact_urls=[url])):
+                sid = self.chat(**fields)
+                self.assertEqual(ws.reason(session_manager.get_session(sid)), dict(show=True, why=["files"], made=0))
+                roots = (await self.get(sid, "roots")).json()["roots"]
+                self.assertEqual([(r["label"], r["changed"]) for r in roots], [("Generated files", 1)])
+                self.assertEqual((await self.get(sid, "file", root=roots[0]["id"], path="my notes.txt")).json()["content"],
+                                 "done")
+            for role, target in (("user", url), ("assistant", "/generated-files/..%2Foutside.txt"),
+                                 ("assistant", "https://elsewhere.test" + url)):
+                sid = self.chat(messages=[dict(role=role, content=f"[Download]({target})")])
+                self.assertFalse(ws.reason(session_manager.get_session(sid))["show"])
+
+    async def test_a_non_machine_account_can_open_its_own_generated_download(self):
+        from core import image_gen
+        generated = Path(accounts.account_dir()) / "generated_files"
+        generated.mkdir(exist_ok=True)
+        (generated / "notes.txt").write_text("done")
+        with patch.object(image_gen, "GENERATED_FILES_DIR", str(generated)), \
+             patch.object(accounts, "has_machine_access", return_value=False):
+            sid = self.chat(artifact_urls=["/generated-files/notes.txt"])
+            roots = (await self.get(sid, "roots")).json()["roots"]
+            self.assertEqual([r["label"] for r in roots], ["Generated files"])
+            self.assertEqual((await self.get(sid, "file", root=roots[0]["id"], path="notes.txt")).json()["content"],
+                             "done")
 
     async def test_a_generated_file_opens_in_the_workspace_and_can_be_published(self):
         """CS-477 (2026-12-04): Codex built two .kt files in the generated files folder; the publisher refused that

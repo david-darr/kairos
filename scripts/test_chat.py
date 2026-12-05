@@ -246,7 +246,7 @@ class ChatTests(unittest.TestCase):
         ])
         self.assertEqual(session_manager.get_session(self.sid)["messages"][-1]["content"], result_text)
 
-    def test_every_codex_launch_disables_computer_and_browser_use(self):
+    def test_every_codex_launch_disables_apps_and_computer_and_browser_use(self):
         from core.codex_features import DISABLED_CODEX_FEATURES
         from core.swarm.adapters.codex_worker import CodexWorker
         from core.swarm import architect
@@ -292,6 +292,7 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(len(launches), 8)
         for name, args in launches.items():
             overrides = [args[i + 1] for i, arg in enumerate(args[:-1]) if arg == "-c"]
+            self.assertIn("features.apps=false", overrides, name)
             for feature in DISABLED_CODEX_FEATURES:
                 with self.subTest(launch=name, feature=feature):
                     self.assertEqual(overrides.count(f"{feature}=false"), 1)

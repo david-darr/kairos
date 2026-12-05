@@ -25,6 +25,7 @@ JSON-backed, same atomic-write convention as model_endpoints.py.
 """
 import time
 import uuid
+from pathlib import Path
 from typing import Optional
 
 from core import accounts
@@ -53,6 +54,31 @@ def list_projects() -> list[dict]:
 
 def get_project(project_id: str) -> Optional[dict]:
     return _load().get(project_id)
+
+
+def vet_folder(path: str) -> str:
+    from core.workspace import vet_workspace
+    from services.confined_files import anchor, private_guard
+
+    try:
+        resolved = vet_workspace(path)
+        if resolved:
+            with anchor(Path(resolved)) as opened:
+                private_guard(accounts.effective_account())(opened.path)
+                return str(opened.path)
+    except (OSError, ValueError):
+        pass
+    raise ValueError("not a usable workspace folder")
+
+
+def set_folder(project_id: str, path: str | None) -> str | None:
+    data = _load()
+    project = data[project_id]
+    folder = vet_folder(path) if path is not None else None
+    project["workspace_dir"] = folder
+    project["updated_at"] = time.time()
+    _save(data)
+    return folder
 
 
 def create_project(name: str, instructions: str = "") -> dict:

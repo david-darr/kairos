@@ -258,7 +258,8 @@ class Native(ApprovalCase):
     async def test_codex_bot_turns_switch_off_codexs_own_tools(self):
         # Security review, 2026-11-17: view_image read any image on disk; apps could add ChatGPT's own connectors.
         args = codex_app_turn.app_server_args("codex")
-        for feature in ("shell_tool", "view_image", "image_generation", "apps", "in_app_browser", "plugins",
+        self.assertIn("features.apps=false", args)
+        for feature in ("shell_tool", "view_image", "image_generation", "in_app_browser", "plugins",
                         "remote_plugin", "skill_search", "tool_suggest", "multi_agent", "code_mode_host"):
             self.assertIn(feature, args[args.index("--disable", 0):], feature)
         self.assertIn("mcp_servers={}", args)

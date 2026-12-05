@@ -3,7 +3,7 @@ Read only. Every route is the chat owner's alone; a path is confined to one of t
 folder and the folders of files its own tools wrote)."""
 import asyncio
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
@@ -62,6 +62,14 @@ async def workspace_tree(session_id: str, path: str = Query("", max_length=1024)
 async def workspace_file(session_id: str, path: str = Query(..., min_length=1, max_length=1024),
                          root: str | None = Query(None, max_length=16), user: str = Depends(require_user)) -> dict:
     return await _call(session_id, user, chat_workspace.read_file, root, path)
+
+
+@router.get("/{session_id}/workspace/preview-image")
+async def workspace_preview_image(session_id: str, path: str = Query(..., min_length=1, max_length=1024),
+                                  root: str | None = Query(None, max_length=16),
+                                  user: str = Depends(require_user)) -> Response:
+    body, media_type = await _call(session_id, user, chat_workspace.preview_image, root, path)
+    return Response(body, media_type=media_type, headers={"Cross-Origin-Resource-Policy": "same-origin"})
 
 
 @router.get("/{session_id}/workspace/changes")

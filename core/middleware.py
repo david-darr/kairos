@@ -142,6 +142,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             response.headers["X-Frame-Options"] = "SAMEORIGIN"
             response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'self'; sandbox"
             response.headers["Cache-Control"] = "no-store"
+        elif re.fullmatch(r"/api/sessions/[^/]+/workspace/preview-image", path):
+            # SVG is safe as an image. Keep it sandboxed if opened directly as a document.
+            response.headers["Content-Security-Policy"] = "sandbox; default-src 'none'"
         elif re.fullmatch(r"/api/google/drive/files/[A-Za-z0-9_-]+/(preview|thumbnail|download)", path):
             # Google content must keep its sandbox even after the app headers.
             response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
