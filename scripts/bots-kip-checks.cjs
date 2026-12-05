@@ -263,6 +263,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await js("(() => { const i = document.querySelector('#kp-name'); i.focus(); i.value = 'Sage'; i.dispatchEvent(new Event('change', { bubbles: true })); })()");
     await waitFor("document.querySelector('.kc-name').textContent === 'Sage' && document.querySelector('.rd-kip-row .rd-kip-name').textContent === 'Sage' && document.querySelector('#kc-panel .kp-name').textContent === 'Sage'", 6000);
     assert.equal((await call('/api/front-desk/companion')).body.name, 'Sage', 'the name was saved');
+    await waitFor("document.querySelector('#chat-input').placeholder === 'Message Sage'", 6000);
 
     // So is the model it thinks with: one of this account's connections, saved when it is picked.
     const picked = await js("(() => { const select = document.querySelector('#kp-model'), option = [...select.options].find(o => o.value && o.value !== select.value); if (!option) return ''; select.value = option.value; select.dispatchEvent(new Event('change', { bubbles: true })); return option.value; })()");

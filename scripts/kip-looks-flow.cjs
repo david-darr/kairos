@@ -66,6 +66,10 @@ module.exports = async ({ js, waitFor, delay, win, capture, demoState, call, vis
   assert.equal(saved.name, 'Pip', 'the name is cleaned');
   assert.equal(saved.look.shape, 'round', 'the Scholar look (round, sage, quill) was saved');
   assert.equal(writes().length, writesBefore + 1, 'one Save, one write');
+  // A rename shows everywhere at once, with no reload: the header, the sidebar row and the prompt bar's placeholder.
+  await waitFor("document.querySelector('.kc-name').textContent === 'Pip' && document.querySelector('.rd-kip-row .rd-kip-name').textContent === 'Pip'", 6000);
+  await waitFor("document.querySelector('#chat-input').placeholder === 'Message Pip'", 6000).catch(async () => { throw new Error(`the prompt bar still says "${await js("document.querySelector('#chat-input').placeholder")}" after a rename`); });
+  assert.equal(await js("document.querySelector('#chat-input').getAttribute('aria-label')"), 'Message Pip');
 
   // -- Custom without an image connection: the matcher, and it says why ----------------------------------------------------------------
   demoState.botsIdentity = { ...(demoState.botsIdentity || {}), provider: null };

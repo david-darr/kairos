@@ -447,7 +447,7 @@ export async function render(container, tabId, options = {}) {
         todayHost: companionPage ? todayHost : undefined,
         // The companion page: the Chats prompt bar, the brief as conversation, the top blur under the page's floating header, and the
         // quiet "see recent activity" line opening Details.
-        ...(companionPage ? { companion: true, topBlur: { host: page, layerHost: kcHead }, onOpenActivity: () => openPanel('details', { section: 'activity' }) } : {}),
+        ...(companionPage ? { companion: true, displayName: shownName, topBlur: { host: page, layerHost: kcHead }, onOpenActivity: () => openPanel('details', { section: 'activity' }) } : {}),
         kip: { setState: value => kip?.setState?.(value), beat: name => kip?.beat?.(name) }, onTasksBadge: n => { tasksCount = n; sectionSwitch.setBadge('tasks', n); }, onChatReady: () => setCall(),
         onThreadChanged: () => { readThreads(); } })
       : await mountBotsChat(chatHost, { agent, sessionId: id, initialMessage: landOn, onRetry: () => openThread(id),
@@ -538,7 +538,7 @@ export async function render(container, tabId, options = {}) {
     const openLook = () => openPanel('picker', { opener: detailsButton });
     document.addEventListener('kairos:kip-open-look', openLook);
     offs.push(() => document.removeEventListener('kairos:kip-open-look', openLook));
-    offs.push(onCompanion(() => { paintMeta(); paintKipStatus(); }));
+    offs.push(onCompanion(() => { paintMeta(); paintKipStatus(); chat?.chat?.()?.repaint?.(); }));
     const tick = setInterval(paintKipStatus, 60000);
     offs.push(() => clearInterval(tick));
     let remembered = ''; try { remembered = localStorage.getItem(PANEL_KEY) || ''; } catch { /* Device storage is optional. */ }
