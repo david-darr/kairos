@@ -401,8 +401,9 @@ class CodexBrain:
         if self.effort:
             config_args += ["-c", f'model_reasoning_effort="{self.effort}"']
         if self.thread_id:
-            # Resume doesn't take -C/-s — the original invocation already
-            # fixed the working directory and sandbox mode for this thread.
+            # Resume doesn't take -C/-s. The sandbox mode stays the thread's,
+            # but the working folder is the process's own: events() starts
+            # the process in self.cwd for that reason.
             args = [codex, "exec", *config_args, "resume", self.thread_id, "--json", "--skip-git-repo-check"]
             if auto:
                 args.append("--dangerously-bypass-approvals-and-sandbox")
@@ -723,12 +724,17 @@ class CodexBrain:
                                                  "JARVIS_API_BASE": local_api_base()})
 
         try:
+            # `codex exec resume` takes no -C and runs in the process's own
+            # folder, so without cwd= every resumed turn ran in the backend's
+            # install folder: attachments and vault notes, which live in the
+            # chat's folder, were out of reach (CS-571 chat, 2026-12-05).
             proc = await asyncio.create_subprocess_exec(
                 *args,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
+                cwd=self.cwd if os.path.isdir(self.cwd) else None,
                 limit=CODEX_JSON_LINE_LIMIT_BYTES,
             )
         except BaseException:

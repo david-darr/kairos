@@ -516,6 +516,40 @@ class ChatTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_a_resumed_codex_turn_runs_in_the_chat_folder_where_its_attachments_are(self):
+        # 2026-12-05, CS-571 chat: `codex exec resume` takes no -C, so a
+        # resumed turn ran in the backend's install folder and could not see
+        # .attachments/<chat>/ or the vault notes beside it.
+        async def run():
+            launches = []
+
+            async def launch(*args, **kwargs):
+                launches.append((args, kwargs))
+                stdout = asyncio.StreamReader()
+                for event in ({"type": "thread.started", "thread_id": "thread-1"},
+                              {"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}}):
+                    stdout.feed_data((json.dumps(event) + "\n").encode())
+                stdout.feed_eof()
+                return SimpleNamespace(stdin=SimpleNamespace(write=lambda data: None, write_eof=lambda: None),
+                                       stdout=stdout, stderr=SimpleNamespace(read=AsyncMock(return_value=b"")),
+                                       wait=AsyncMock(return_value=0), returncode=0)
+
+            with patch.object(CodexBrain, "_codex_path", return_value="codex"), \
+                 patch("core.codex_brain.asyncio.create_subprocess_exec", side_effect=launch), \
+                 patch("core.codex_brain._kill_process_tree", new_callable=AsyncMock, return_value=True):
+                for message in ("First", "Second"):
+                    session_manager.append_message(self.sid, "user", message)
+                    brain = chat_service._build_brain(ENDPOINTS["codex"], self.sid)
+                    _ = [item async for item in brain.events(message)]
+
+            self.assertEqual(len(launches), 2)
+            self.assertNotIn("resume", launches[0][0])
+            self.assertIn("resume", launches[1][0], "the second turn resumes the thread")
+            for args, kwargs in launches:
+                self.assertEqual(Path(kwargs["cwd"]).resolve(), self.root.resolve())
+
+        asyncio.run(run())
+
     def test_codex_developer_instructions_follow_the_thread_and_access_mode(self):
         async def run():
             launches = []
