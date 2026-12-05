@@ -168,6 +168,32 @@ async function renderMake(origin, job) {
   }
 }
 
+// The whole page of an offscreen window as a picture, w by h in shape. Two things went wrong on a long, heavy website
+// board (2026-12-04, its pictures and its export both went missing): the capture ran before the page had taken the
+// window's new height, and capturePage failed outright (UnknownVizError). So: wait for the page to have the height,
+// try the capture three times, and last take the frame the offscreen window paints. A picture of another shape is
+// never passed on, because the caller would stretch it.
+async function wholePage(win, w, h) {
+  const shaped = image => { const size = image.getSize(); return size.width > 0 && Math.abs(size.height / size.width - h / w) < 0.02 * (h / w); };
+  await win.webContents.executeJavaScript(`new Promise(done => { let n = 0; const check = () => (Math.abs(innerHeight - ${h}) <= 2 || ++n > 120) ? requestAnimationFrame(() => requestAnimationFrame(() => done(1))) : setTimeout(check, 25); check(); })`, true).catch(() => 1);
+  let failure = new Error('the board could not be captured');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { const image = await win.webContents.capturePage(); if (shaped(image)) return image; failure = new Error('the capture came back the wrong shape'); }
+    catch (error) { failure = error; }
+    await new Promise(resolve => setTimeout(resolve, 400 * (attempt + 1)));
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { win.webContents.off('paint', onPaint); reject(failure); }, 8000);
+    const onPaint = (_event, _dirty, image) => {
+      if (!shaped(image)) return;
+      clearTimeout(timer); win.webContents.off('paint', onPaint);
+      resolve(image);
+    };
+    win.webContents.on('paint', onPaint);
+    win.webContents.invalidate();
+  });
+}
+
 async function renderJob(origin, job, backendUrl, token) {
   if (job.make === true) return renderMake(origin, job);
   const video = job.kind === 'video';
@@ -199,6 +225,11 @@ async function renderJob(origin, job, backendUrl, token) {
   });
   activeWindow = win; activeJob = job.id;
   try {
+    // Windows makes a new window no taller than the screen's work area, so a 1200x1800 poster opened 1392 tall on a
+    // 1440 screen and its capture was stretched back to 1800: cut off at the bottom and drawn too tall (found
+    // 2026-12-04). Setting the size after creation is not limited that way.
+    const [madeW, madeH] = win.getContentSize();
+    if (madeW !== w || madeH !== h) win.setContentSize(w, h);
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', event => event.preventDefault());
     win.webContents.setAudioMuted(true);
@@ -244,7 +275,7 @@ async function renderJob(origin, job, backendUrl, token) {
       // A rectangle capture fails (UnknownVizError) on an offscreen window: take
       // the whole page, which is the board, and size it to 1x or 2x exactly.
       const scale = job.scale === 2 ? 2 : 1;
-      const image = (await win.webContents.capturePage()).resize({ width: w * scale, height: h * scale, quality: 'best' });
+      const image = (await wholePage(win, w, h)).resize({ width: w * scale, height: h * scale, quality: 'best' });
       return { type: 'image/png', body: image.toPNG() };
     }
     // A document prints on the pages its CSS names (Letter or A4, flowing); any other board as one page its size.

@@ -1,7 +1,7 @@
 // Design benchmark: the same prompts through the real backend, the real render worker and a real model turn.
 //
 //   node scripts/run-design-bench.cjs --label before --out <folder> [--model claude-sonnet-5-5] [--effort high]
-//                                     [--prompts <file.json>] [--only website,poster] [--design-mode]
+//                                     [--prompts <file.json>] [--only website,poster] [--design-mode] [--reexport]
 //
 // It starts this checkout's backend on its own port with an empty data folder (data/design-bench/<label>), connects
 // electron/designRender.js to it as the desktop app does, adds a Claude Code connection (the machine's own sign-in),
@@ -75,6 +75,34 @@ async function waitForBackend() {
   throw new Error('the backend did not start');
 }
 
+// --reexport: no model turn; save again every board a finished run made (after a fix to the render worker, say).
+async function reexport(name) {
+  const folder = path.join(out, name);
+  const result = JSON.parse(fs.readFileSync(path.join(folder, 'result.json'), 'utf8'));
+  for (const file of fs.readdirSync(folder)) if (file.endsWith('.png')) fs.rmSync(path.join(folder, file));
+  result.boards = await exportBoards(result.session, folder);
+  fs.writeFileSync(path.join(folder, 'result.json'), JSON.stringify(result, null, 2));
+  log(name, `exported again, ${result.boards.filter(board => board.file).length} of ${result.boards.length} board(s)`);
+  return result;
+}
+
+async function exportBoards(sessionId, folder) {
+  const boards = [];
+  for (const design of await api('GET', `/api/designs?chat=${sessionId}`)) {
+    const full = await api('GET', `/api/designs/${design.id}`);
+    const ordered = Object.entries(full.boards || {}).sort((a, b) => (a[1].order || 0) - (b[1].order || 0));
+    for (const [slug, info] of ordered) {
+      try {
+        const made = await api('POST', `/api/designs/${design.id}/export`, { format: 'png', boards: [slug] }, 120000);
+        const file = `${String(boards.length + 1).padStart(2, '0')}-${slug}.png`;
+        fs.writeFileSync(path.join(folder, file), await api('GET', made.url, null, 120000));
+        boards.push({ design: design.id, slug, title: info.title, format: info.format, w: info.w, h: info.h, file });
+      } catch (failure) { boards.push({ design: design.id, slug, error: String(failure.message || failure) }); }
+    }
+  }
+  return boards;
+}
+
 async function runPrompt(name, endpointId) {
   const folder = path.join(out, name);
   fs.mkdirSync(folder, { recursive: true });
@@ -89,19 +117,7 @@ async function runPrompt(name, endpointId) {
   catch (failure) { error = String(failure.message || failure); }
   const seconds = Math.round((Date.now() - started) / 1000);
   fs.writeFileSync(path.join(folder, 'reply.md'), reply || `[no reply: ${error}]`);
-  const boards = [];
-  for (const design of await api('GET', `/api/designs?chat=${session.id}`)) {
-    const full = await api('GET', `/api/designs/${design.id}`);
-    const ordered = Object.entries(full.boards || {}).sort((a, b) => (a[1].order || 0) - (b[1].order || 0));
-    for (const [slug, info] of ordered) {
-      try {
-        const made = await api('POST', `/api/designs/${design.id}/export`, { format: 'png', boards: [slug] }, 120000);
-        const file = `${String(boards.length + 1).padStart(2, '0')}-${slug}.png`;
-        fs.writeFileSync(path.join(folder, file), await api('GET', made.url, null, 120000));
-        boards.push({ design: design.id, slug, title: info.title, format: info.format, w: info.w, h: info.h, file });
-      } catch (failure) { boards.push({ design: design.id, slug, error: String(failure.message || failure) }); }
-    }
-  }
+  const boards = await exportBoards(session.id, folder);
   const result = { name, prompt: prompts[name], session: session.id, seconds, error, boards, reply_chars: reply.length };
   fs.writeFileSync(path.join(folder, 'result.json'), JSON.stringify(result, null, 2));
   log(name, error ? 'FAILED ' + error : `done in ${seconds}s, ${boards.length} board(s)`);
@@ -125,11 +141,13 @@ async function main() {
   if (!endpoint) endpoint = await api('POST', '/api/models', { name: 'Claude', kind: 'claude_cli', supports_images: true });
   for (let i = 0; i < 40 && !(await api('GET', '/api/designs/render-status')).available; i++) await new Promise(r => setTimeout(r, 500));
   log('backend up; render worker', (await api('GET', '/api/designs/render-status')).available ? 'connected' : 'NOT connected');
+  if (flag('reexport')) { for (const name of names) await reexport(name).catch(error => log(name, 'FAILED ' + (error.message || error))); return; }
   const results = await Promise.all(names.map(name => runPrompt(name, endpoint.id).catch(error => ({ name, error: String(error.message || error) }))));
   fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify({ label, model: arg('model'), effort: arg('effort'), results }, null, 2));
 }
 
-app.disableHardwareAcceleration();
+// The graphics card stays on, as in the desktop app. With it off (as the smoke tests run) a long website board lost
+// its large serif headings in the capture and capturePage failed mid-turn, which is not what a person's app does.
 // The render worker opens a window for each job and closes it; with no other window Electron would quit there,
 // in the middle of the turns (it did, 25 seconds into the first real run).
 app.on('window-all-closed', () => {});
