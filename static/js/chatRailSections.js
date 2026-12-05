@@ -4,7 +4,7 @@
 // to say leaves itself out. Connectors is one row until it is opened. chatSessionRail.js owns the button and the data,
 // chatSidePanel.js the panel they are shown in; each section here is a function of one `ctx` and returns a node or null.
 //
-// ctx: { data, family, tasks, workspace, changes, jump(id), stop(id), openConnectors(), openSettings(), openWorkspace(view), openTask(id), redraw(), phone }
+// ctx: { data, family, tasks, workspace, changes, jump(id), stop(id), stopTask(task), compact(button), openConnectors(), openSettings(), openWorkspace(view), openTask(id), redraw(), phone }
 // `data` is GET /api/sessions/{id}/rail (services/chat_rail.py), `family` its family, `tasks` the background list
 // (backgroundTasks.js). Everything is drawn with textContent: names come from other people's connectors and chats.
 import { el } from './api.js';
@@ -79,27 +79,6 @@ export function shortTokens(count) {
   return String(Math.round(n));
 }
 
-// Context: how full this chat's context is, from the chat's own reading (the /rail answer carries it). Left out
-// until the chat has a reading. The bar turns amber from 70% and red from 90%, as the context chip under the prompt does.
-function context(ctx) {
-  const reading = ctx.data?.context;
-  if (!reading || !Number.isFinite(reading.used_tokens)) return null;
-  const used = reading.used_tokens, capacity = Number.isFinite(reading.capacity_tokens) && reading.capacity_tokens > 0 ? reading.capacity_tokens : null;
-  const percent = capacity ? Math.min(100, Math.max(0, Number.isFinite(reading.percent) ? reading.percent : used / capacity * 100)) : null;
-  const shown = percent == null ? '' : `${percent >= 10 ? Math.round(percent) : +percent.toFixed(1)}%`;
-  const head = el('div', { class: 'csr-ctx-head' }, [
-    el('span', { class: 'csr-ctx-used', text: percent == null ? `${shortTokens(used)} used` : `${shown} used` }),
-    capacity ? el('span', { class: 'csr-ctx-of', text: `${shortTokens(used)} / ${shortTokens(capacity)}` }) : null].filter(Boolean));
-  const content = [head];
-  if (percent != null) {
-    const fill = el('i');
-    fill.style.width = `${percent}%`;
-    content.push(el('div', { class: `csr-ctx-bar${percent >= 90 ? ' is-full' : percent >= 70 ? ' is-high' : ''}`, role: 'img', 'aria-label': `Context ${shown} used` }, [fill]));
-    content.push(el('div', { class: 'csr-ctx-free', text: `${shortTokens(Math.max(0, capacity - used))} free` }));
-  }
-  return railSection('context', 'Context', content);
-}
-
 function row(node, ctx, { current = false, depth = 0 } = {}) {
   const status = node.status || 'idle';
   const text = node.line || '';
@@ -169,22 +148,51 @@ const age = task => {
   return minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${Math.floor(minutes / 1440)}d`;
 };
 const SHOWN = 4;
+const STOP_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>';
+
+/** The existing route that stops one background task by itself, or null when the task has none (a Claude Code subagent or
+ *  command runs inside the chat's turn: the chat's own Stop ends it). Computer: its owner's stop; a card or a running
+ *  scheduled task: Tasks' stop; the chat's app server: its app stop. Pure (scripts/test_chat_rail_context.cjs). */
+export function stopRouteFor(task, sessionId) {
+  if (!task || !sessionId || !active(task)) return null;
+  const id = String(task.id || ''), cut = id.indexOf(':'), prefix = id.slice(0, cut), rest = id.slice(cut + 1);
+  if (task.kind === 'computer') return `/api/computer/${encodeURIComponent(`chat:${sessionId}`)}/stop`;
+  if (prefix === 'card' && (task.kind === 'agent' || task.kind === 'task') && ['running', 'waiting'].includes(task.status) && rest) return `/api/tasks/${encodeURIComponent(rest)}/stop`;
+  if (prefix === 'task' && task.kind === 'scheduled' && task.status === 'running' && rest) return `/api/tasks/${encodeURIComponent(rest)}/stop`;
+  if (task.kind === 'app_server' && task.status === 'running') return `/api/forge/sessions/${encodeURIComponent(sessionId)}/app/stop`;
+  return null;
+}
 
 function background(ctx) {
   const tasks = ctx.tasks || [];
   if (!tasks.length) return null;
+  const stops = ctx.stops || new Map();   // id -> 'stopping' | 'stopped' | 'failed' (asked from this rail, this window)
   const live = tasks.filter(active), done = tasks.filter(task => !active(task));
+  // A task stopped from here stays in the list, marked Stopped, rather than dropping into the finished count unseen.
+  const stoppedHere = done.filter(task => stops.get(task.id) === 'stopped' || (stops.has(task.id) && task.status === 'stopped'));
   const expanded = ctx.expandTasks;
   const shown = expanded ? live : live.slice(0, SHOWN);
-  const rows = shown.map(task => el('button', { type: 'button', class: 'csr-task', 'data-task-id': task.id, title: task.label,
-    'aria-label': `${task.label}, ${task.status === 'waiting' ? 'waiting on you' : 'running'}. Open`, onclick: () => ctx.openTask(task.id) }, [
-    icon(GLYPH.task, 'csr-task-icon'), el('span', { class: 'csr-env-text', text: task.label }),
-    el('em', { class: 'csr-task-age', text: age(task) })]));
+  const line = task => {
+    const state = stops.get(task.id), stopped = state === 'stopped' || (!active(task) && stoppedHere.includes(task));
+    const row = el('button', { type: 'button', class: `csr-task${stopped ? ' is-stopped' : ''}`, 'data-task-id': task.id, title: task.label,
+      'aria-label': `${task.label}, ${stopped ? 'stopped' : state === 'stopping' ? 'stopping' : task.status === 'waiting' ? 'waiting on you' : 'running'}. Open`, onclick: () => ctx.openTask(task.id) }, [
+      icon(GLYPH.task, 'csr-task-icon'), el('span', { class: 'csr-env-text', text: task.label }),
+      el('em', { class: 'csr-task-age', text: stopped ? 'Stopped' : state === 'stopping' ? 'Stopping…' : state === 'failed' ? 'Could not stop' : age(task) })]);
+    const route = !stopped && ctx.stopTask ? stopRouteFor(task, ctx.sessionId) : null;
+    if (!route) return stopped ? el('div', { class: 'csr-task-line is-stopped', 'data-task-id': task.id }, [row]) : row;
+    const stop = el('button', { type: 'button', class: 'csr-task-stop', 'data-task-id': task.id, disabled: state === 'stopping',
+      title: state === 'failed' ? 'Could not stop this task. Try again' : `Stop ${task.label}`, 'aria-label': state === 'stopping' ? `Stopping ${task.label}` : `Stop ${task.label}`,
+      onclick: () => ctx.stopTask(task, route) });
+    stop.innerHTML = STOP_ICON;
+    return el('div', { class: `csr-task-line${state ? ` is-${state}` : ''}`, 'data-task-id': task.id }, [row, stop]);
+  };
+  const rows = [...shown, ...stoppedHere].map(line);
   if (live.length > shown.length) rows.push(el('button', { type: 'button', class: 'csr-more', text: 'Show more', onclick: () => ctx.showMoreTasks() }));
-  if (done.length) rows.push(el('button', { type: 'button', class: 'csr-task is-finished', title: 'Open the list of background tasks',
-    'aria-label': `${done.length} finished. Open the list`, onclick: () => ctx.openTask(null) }, [
+  const others = done.length - stoppedHere.length;
+  if (others > 0) rows.push(el('button', { type: 'button', class: 'csr-task is-finished', title: 'Open the list of background tasks',
+    'aria-label': `${others} finished. Open the list`, onclick: () => ctx.openTask(null) }, [
     icon(SVG('<path d="M12 3l9 9-9 9-9-9z"/><path d="M9 12l2 2 4-4"/>'), 'csr-task-icon'),
-    el('span', { class: 'csr-env-text', text: `${done.length} finished` })]));
+    el('span', { class: 'csr-env-text', text: `${others} finished` })]));
   return railSection('background', 'Background tasks', rows, { note: live.length ? `${live.length} running` : '' });
 }
 
@@ -210,7 +218,7 @@ function changes(ctx) {
 }
 
 registerRailSection({ id: 'environment', order: 10, draw: environment });
-registerRailSection({ id: 'context', order: 20, draw: context });
+// Context (order 20) is chatRailContext.js.
 registerRailSection({ id: 'connectors', order: 30, draw: connectors });
 registerRailSection({ id: 'changes', order: 40, draw: changes });
 registerRailSection({ id: 'chats', order: 50, draw: chats });

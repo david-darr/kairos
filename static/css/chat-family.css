@@ -82,18 +82,49 @@
 .csr-pill { flex: none; min-height: 28px; padding: 3px 12px; border: 1px solid var(--rd-line, var(--border)); border-radius: 8px; background: color-mix(in srgb, var(--rd-ink, var(--text)) 7%, transparent);
   color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
 .csr-pill:hover { background: color-mix(in srgb, var(--rd-ink, var(--text)) 12%, transparent); }
-/* Context: how full, in a line, a thin bar and what is left. */
+/* Context (R2, chatRailContext.js): how full, one bar by part with the room kept for compaction at its end, a row per part,
+   what is free, and when it compacts itself with Compact beside it. Part colours are the Chat details card's (chat.css). */
 .csr-ctx-head { display: flex; align-items: baseline; gap: 10px; min-height: 28px; font-size: 14px; color: var(--text); }
 .csr-ctx-of { margin-left: auto; font-size: 13px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
-.csr-ctx-bar { height: 4px; margin: 4px 0 8px; border-radius: 2px; background: color-mix(in srgb, var(--rd-ink, var(--text)) 12%, transparent); overflow: hidden; }
-.csr-ctx-bar i { display: block; height: 100%; border-radius: 2px; background: var(--rd-working, var(--accent)); }
-.csr-ctx-bar.is-high i { background: var(--warn); }
-.csr-ctx-bar.is-full i { background: var(--danger); }
-.csr-ctx-free { min-height: 22px; font-size: 13px; color: var(--text-faint); }
+.csr-ctx-bar { display: flex; gap: 2px; height: 6px; margin: 4px 0 8px; border-radius: 3px; background: color-mix(in srgb, var(--rd-ink, var(--text)) 12%, transparent); overflow: hidden; }
+.csr-ctx-seg { display: block; flex: none; min-width: 3px; height: 100%; background: var(--rd-working, var(--accent)); }
+.csr-ctx-seg.is-reserved { margin-left: auto; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--rd-ink, var(--text)) 28%, transparent) 0 3px, transparent 3px 6px); }
+:is(.csr-ctx-seg, .csr-ctx-dot)[data-index='0'] { background: var(--rd-ink-faint, var(--text-faint)); }
+:is(.csr-ctx-seg, .csr-ctx-dot)[data-index='1'] { background: var(--chart-5); }
+:is(.csr-ctx-seg, .csr-ctx-dot)[data-index='2'] { background: var(--chart-8); }
+:is(.csr-ctx-seg, .csr-ctx-dot)[data-index='3'] { background: var(--chart-4); }
+:is(.csr-ctx-seg, .csr-ctx-dot):is([data-part='whole'], [data-part='whole'][data-index]) { background: var(--rd-working, var(--accent)); }
+.csr-ctx-bar.is-high .csr-ctx-seg:not(.is-reserved) { background: var(--warn); }
+.csr-ctx-bar.is-full .csr-ctx-seg:not(.is-reserved) { background: var(--danger); }
+.csr-ctx-parts { display: flex; flex-direction: column; }
+.csr-ctx-part { display: flex; align-items: center; gap: 10px; min-height: 26px; font-size: 13px; color: var(--text-dim); }
+.csr-ctx-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.csr-ctx-dot[data-part='reserved'] { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--rd-ink, var(--text)) 45%, transparent) 0 2px, transparent 2px 4px); box-shadow: inset 0 0 0 1px var(--rd-line, var(--border)); }
+.csr-ctx-dot[data-part='free'] { box-shadow: inset 0 0 0 1px var(--rd-line-strong, var(--border)); }
+.csr-ctx-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.csr-ctx-value { flex: none; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.csr-ctx-free { color: var(--text-faint); }
+.csr-ctx-note { margin: 6px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--text-faint); }
+.csr-ctx-compact { margin-top: 6px; }
+.csr-ctx-until { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.csr-compact:disabled { opacity: .6; cursor: default; }
 /* Background tasks and the chats of this session: the same row. */
 .csr-task { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; min-height: 32px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-dim); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
 .csr-task:hover { color: var(--text); }
 .csr-task.is-finished { color: var(--text-faint); }
+/* A task the rail can stop by itself: its row, then a small stop square (2026-12-05). Stopped from here, it stays, marked. */
+.csr-task-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.csr-task-line > .csr-task { flex: 1 1 auto; }
+.csr-task-stop { display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border: 1px solid var(--rd-line, var(--border)); border-radius: 7px;
+  background: transparent; color: var(--danger); cursor: pointer; }
+.csr-task-stop:hover { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.csr-task-stop:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
+.csr-task-stop:disabled { opacity: .55; cursor: progress; }
+.csr-task-line.is-stopping .csr-task-age { color: var(--warn); }
+.csr-task-line.is-failed .csr-task-age { color: var(--danger); }
+.csr-task.is-stopped { color: var(--text-faint); }
+.csr-task.is-stopped .csr-env-text { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text-faint) 60%, transparent); }
+.csr-task.is-stopped .csr-task-age { color: var(--text-dim); }
 .csr-task-age { flex: none; font-style: normal; font-size: 13px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
 .csr-more { display: block; min-height: 28px; padding: 0; border: 0; background: transparent; color: var(--text-faint); font: inherit; font-size: 13px; cursor: pointer; border-radius: 6px; text-align: left; }
 .csr-more:hover { color: var(--text); }
@@ -128,5 +159,6 @@ button.csr-open:hover { color: var(--text); }
   .csr-open, .csr-row { min-height: 44px; }
   .csr-stop { min-height: 44px; min-width: 64px; }
   .csr-body :is(.csr-pill, .csr-task, .csr-more, .csr-link) { min-height: 44px; }
+  .csr-task-stop { width: 44px; height: 44px; }
   .csr-pill { min-width: 64px; }
 }

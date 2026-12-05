@@ -259,7 +259,14 @@ async def get_session_context(session_id: str, user: str = Depends(require_user)
     state = _display_context(session, endpoint)
     if not state:
         return {"available": False}
-    return {"available": True, **state}
+    return {"available": True, **state, **_compaction(endpoint, state)}
+
+
+def _compaction(endpoint, state):
+    """When this chat compacts itself (core/session_usage.py compaction_point), and which kind of model it runs on."""
+    from core import session_usage, settings
+    return {"kind": endpoint.get("kind"),
+            **session_usage.compaction_point(endpoint.get("kind"), state, auto_compact=bool(settings.get_setting("auto_compact")))}
 
 
 @router.get("/{session_id}/usage")
@@ -448,7 +455,9 @@ async def session_rail(session_id: str, user: str = Depends(require_user)) -> di
     # The Context section: the chat's own reading, as GET /context gives it (None until a turn has reported one).
     endpoint = model_endpoints.get_endpoint(session.get("model_endpoint_id") or "") or {}
     state = _display_context(session, endpoint) or {}
-    context = ({"used_tokens": state.get("used_tokens"), "capacity_tokens": state.get("capacity_tokens"), "percent": state.get("percent")}
+    # With its parts (local and API chats only), the room kept for compaction and what is left until it (R2).
+    context = ({**{key: state.get(key) for key in ("used_tokens", "capacity_tokens", "percent", "parts", "measurement", "estimated_occupancy", "estimated_capacity")},
+                **_compaction(endpoint, state)}
                if isinstance(state.get("used_tokens"), (int, float)) else None)
     return {**await chat_rail.rail(session), "workspace": chat_workspace.reason(session), "context": context}
 

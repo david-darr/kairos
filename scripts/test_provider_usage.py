@@ -474,7 +474,10 @@ class ProviderUsageTests(unittest.IsolatedAsyncioTestCase):
             reading = await get_session_context(sid, "local")
             self.assertEqual((reading["capacity_tokens"], reading["percent"]), (100_000, 85.0))
             details = await get_session_usage(sid, "local")
-            self.assertEqual(details["context"], {key: value for key, value in reading.items() if key != "available"})
+            # /context also says when the chat compacts itself (R2, 2026-12-05): at Codex's limit, 15k from here.
+            when = ("kind", "compact_at_tokens", "reserved_tokens", "until_compact_tokens")
+            self.assertEqual([reading[key] for key in when], ["codex_cli", 100_000, 0, 15_000])
+            self.assertEqual(details["context"], {key: value for key, value in reading.items() if key != "available" and key not in when})
             self.assertEqual(details["model"]["context_window"], 100_000)
             chat_service.prepare_native_compaction(sid)
             await chat_service._native_jobs[sid]

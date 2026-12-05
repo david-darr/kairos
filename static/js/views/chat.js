@@ -155,8 +155,8 @@ function messageCard(role, text, ts, status = 'complete', imageSources = [], fai
 }
 
 // A file card under a reply opens that file in the workspace pane; with no workspace listening it opens Chat files.
-function openWorkFile(sessionId, path) {
-  if (document.dispatchEvent(new CustomEvent('kairos:open-workspace-file', { detail: { sessionId, path }, cancelable: true }))) openChatFiles(sessionId);
+function openWorkFile(sessionId, path, view = null) {
+  if (document.dispatchEvent(new CustomEvent('kairos:open-workspace-file', { detail: { sessionId, path, view }, cancelable: true }))) openChatFiles(sessionId);
 }
 
 // Your attachments in the bubble (the media viewer, 2026-11-07): pictures in
@@ -199,7 +199,7 @@ function addRewindActions(messages, session) {
       mountComputerHistory(cards[index], session.id, msg.run_id);
     }
     const strip = msg.role === 'assistant' && msg.work?.steps?.length && !cards[index].querySelector('.work-strip')
-      && savedWorkStrip(msg.work, { runId: msg.run_id, notes: splitSaved(msg.content, msg.work).notes, onOpenFile: path => openWorkFile(session.id, path) });
+      && savedWorkStrip(msg.work, { runId: msg.run_id, notes: splitSaved(msg.content, msg.work).notes, onOpenFile: (path, view) => openWorkFile(session.id, path, view) });
     if (strip) {
       const body = cards[index].querySelector('.msg-body');
       cards[index].querySelector('.msg-connectors')?.remove();
@@ -716,7 +716,7 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
   const activity = createChatActivity();
   replyCard.insertBefore(activity.node, replyBody);
   // The turn's steps in one collapsed strip, with the model's notes folded in and a card for each file it wrote (chatWorkStrip.js).
-  const workStrip = liveWorkStrip({ onOpenFile: path => openWorkFile(sessionId, path) });
+  const workStrip = liveWorkStrip({ onOpenFile: (path, view) => openWorkFile(sessionId, path, view) });
   replyCard.insertBefore(workStrip.node, replyBody); replyBody.after(workStrip.files);
   // Deliberately not touching sendBtn.disabled here: syncChatBusy() below
   // owns that control now and flips it into stop mode, so disabling it would
@@ -1315,7 +1315,8 @@ export async function render(container, tabId, options = {}) {
   // Context meter (David's ask 2026-09-15): how full THIS chat's context is. Since 2026-12-04 it has no pill of its own: the
   // reading is one line in the Model usage popover (chatUsageRing.js), and Chat details has the full breakdown.
   // Model usage under the prompt (U1): the two-ring meter for this chat's model; its popover opens Chat details.
-  const usageRing = mountUsageRing({ onDetails: anchor => toggleUsageMeter(anchor) });
+  // From 70% a small Context chip beside it says the chat is getting full, and opens the Session rail at Context (R2).
+  const usageRing = mountUsageRing({ onDetails: anchor => toggleUsageMeter(anchor), onContext: () => sessionRail.showContext() });
 
   const sendBtn = promptBar.send;
 
@@ -1382,7 +1383,7 @@ export async function render(container, tabId, options = {}) {
   const sessionRail = mountSessionRail({ header: mobileHeader, side: sidePanel, getSessionId: () => activeSessionId,
     open: id => openSession(id, sessionsList, messages), tasks: backgroundTasks,
     openConnectors: () => openConnectorsPopup({ anchor: overflowBtn, sessionId: () => activeSessionId, onManage: openConnectorSettings }),
-    openSettings: openConnectorSettings, workspaceInfo: workspaceTotals,
+    openSettings: openConnectorSettings, workspaceInfo: workspaceTotals, compact: button => runCompact(button),
     openWorkspace: view => { if (activeSessionId) openChatWorkspace(activeSessionId, { view }); } });
   const offFold = onFoldChange(() => { if (sessionsList.isConnected) refreshSessions(sessionsList, messages, true); });
   const backgroundFollowup = event => { if (event.detail.sessionId === activeSessionId) { const msg = event.detail.message; messages.appendChild(messageCard('assistant', msg.content, msg.ts, 'complete', [], msg)); } };

@@ -31,7 +31,9 @@ module.exports = async ({ js, win, waitFor, delay, navigate, root }) => {
     await navigate('chat', { sessionId: id });
     await waitFor(`document.querySelector('#chat-messages')?.dataset.sessionId === ${q(id)} && document.querySelectorAll('#chat-messages .msg').length > 0`);
   };
-  const clear = async label => assert.deepEqual(await underWindowButtons(js), [], label + ': nothing under the window buttons');
+  // A panel slides in (chat-side-enter, 20 px for .28s): read the corner once what is moving has landed.
+  const settled = () => js("Promise.all(document.getAnimations().filter(a => a.effect?.getTiming?.().iterations !== Infinity).map(a => a.finished.catch(() => {}))).then(() => true)");
+  const clear = async label => { await settled(); assert.deepEqual(await underWindowButtons(js), [], label + ': nothing under the window buttons'); };
 
   await js("localStorage.removeItem('kairos:chat-rail'); localStorage.removeItem('kairos:chat-pane-width'); document.documentElement.classList.add('electron-shell'), true");
   try {

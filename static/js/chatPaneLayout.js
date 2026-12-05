@@ -4,6 +4,7 @@ import { holdReadingPositions } from './chatScrollAnchor.js';
 import { maximumChatWidth } from './chatPaneState.js';
 import { motionMs, motionCurve } from './motionTokens.js';
 import { openerNow, restoreFocus } from './popupKit.js';
+import { chatSidePanel } from './chatSidePanel.js';
 
 // The chat keeps most of the room and a document opens beside it at about
 // 40% (David, 2026-10-09: "the default width to be a lot smaller"). These
@@ -135,7 +136,13 @@ export function mountChatPane(host, panel, close, { onDrag, sharedRoot = false, 
   if (split) host.classList.add('pane-opening');
   host.classList.add('has-pane');
   host.append(handle);
-  if (host.moveBefore && panel.isConnected) host.moveBefore(panel, null);
+  // In a chat the pane is shown inside the chat's ONE side panel (chatSidePanel.js), at every desktop width; a phone keeps
+  // the pane's own full screen.
+  const side = chatSidePanel();
+  const hosting = side && side.host === host && window.innerWidth > 768
+    ? side.hostPane(panel, { close, divider: handle, size: panel.dataset.size || '' }) : null;
+  if (hosting) { /* the panel holds it */ }
+  else if (host.moveBefore && panel.isConnected) host.moveBefore(panel, null);
   else host.append(panel);
   sync();
   const targetWidth = main?.getBoundingClientRect().width;
@@ -175,6 +182,7 @@ export function mountChatPane(host, panel, close, { onDrag, sharedRoot = false, 
       observer.disconnect(); window.removeEventListener('resize', onWindowResize);
       motion.removeEventListener('change', onMotionChange);
       handle.remove();
+      hosting?.release();
       host.classList.remove('has-pane', 'pane-dragging');
       host.style.removeProperty('--chat-pane-width');
       if (current === registration) current = null;

@@ -1647,12 +1647,14 @@
       if (!found) throw new Error("Missing workspace fixture");
       return found;
     }
-    if (route.endsWith("/context")) return { available: true, used_tokens: 48200, capacity_tokens: 258400, percent: 18.7, updated_at: now, estimated_capacity: false, capacity_source: "cli_cache", model: "synthetic-model" };
+    // When the chat compacts itself (R2): Claude Code keeps 33K of its window free for that.
+    const compactPoint = { kind: "claude_cli", compact_at_tokens: 225400, reserved_tokens: 33000, until_compact_tokens: 177200 };
+    if (route.endsWith("/context")) return { available: true, used_tokens: 48200, capacity_tokens: 258400, percent: 18.7, updated_at: now, estimated_capacity: false, capacity_source: "cli_cache", model: "synthetic-model", ...compactPoint };
     // The Session Rail (chatRailSections.js): where this chat runs, its connectors. Made-up names.
     const hasWorkspace = id => ({ show: id === "s1", why: id === "s1" ? ["folder", "files"] : [], made: id === "s1" ? 3 : 0 });
     // A chat's family (chatSessionRail.js reads it for every chat that opens): no family in the demo; it says whether the chat has a workspace.
     if (route.startsWith("/api/sessions/") && route.endsWith("/family")) return { parent: null, self: null, workspace: hasWorkspace(route.split("/")[3]) };
-    if (route.startsWith("/api/sessions/") && route.endsWith("/rail")) return { id: route.split("/")[3], family: null, workspace: hasWorkspace(route.split("/")[3]), where: "This computer", context: { used_tokens: 48200, capacity_tokens: 258400, percent: 18.7 },
+    if (route.startsWith("/api/sessions/") && route.endsWith("/rail")) return { id: route.split("/")[3], family: null, workspace: hasWorkspace(route.split("/")[3]), where: "This computer", context: { used_tokens: 48200, capacity_tokens: 258400, percent: 18.7, parts: null, measurement: "request", ...compactPoint },
       folder: { kind: "pinned", name: "capstone", path: "C:\\Users\\demo\\Projects\\capstone" }, branch: "feature/enrollments", project: { id: "p1", name: "Capstone" }, ...(route.split("/")[3] === "s2" ? { folder: { kind: "vault", name: "Vault", path: "" }, branch: null, project: null } : {}),
       model: { name: "Synthetic model", model: "" }, permission: "Base",
       connectors: { on: 2, reconnect: 1, items: [{ key: "atlassian", product: "Atlassian", mark: "atlassian", color: "#0052CC", accounts: 1, state: "working" },

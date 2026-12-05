@@ -68,9 +68,9 @@ export function closeChatWorkspace() {
 
 /** A file this chat wrote was clicked (a card under a reply, a file in the work strip): the workspace opens at it, in
  * whichever root it is in. True when the workspace took it; Chat files is only for attachments and uploads. */
-export function openWorkspaceFile(sessionId, path) {
+export function openWorkspaceFile(sessionId, path, view = '') {
   if (!sessionId || !path || !chatSidePanel()) return false;
-  openChatWorkspace(sessionId, { card: path });
+  openChatWorkspace(sessionId, { card: path, view });
   return true;
 }
 
@@ -168,6 +168,11 @@ const DEVICES = [['desktop', 'Desktop'], ['tablet', 'Tablet'], ['phone', 'Phone'
 // before it gets here; this policy and the frame's empty sandbox are the second and third locks.
 const PAGE_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'";
 const MAX_STYLESHEETS = 6;
+// The Website view shows a page on a phone only when the phone is the computer running Kairos (chat P1, 2026-12-05): the
+// desktop app, or a page served from this machine. A phone reaching Kairos from elsewhere is told to open it there.
+// `window.__kairosOnHost` lets the UI checks play the far phone.
+const onHost = () => window.__kairosOnHost ?? (Boolean(window.jarvis) || ['127.0.0.1', 'localhost', '::1'].includes(location.hostname));
+export const FAR_PHONE_NOTE = 'Open on your computer to see this page. The Website view runs on the computer Kairos is on.';
 
 const segment = (items, label, cls, onPick) => {
   const group = el('div', { class: cls, role: 'group', 'aria-label': label });
@@ -351,7 +356,8 @@ export async function openChatWorkspace(sessionId, { path = '', card = '', view:
       read(`/locate?${new URLSearchParams({ path: named })}`).then(async found => {
         if (disposed || ticket !== locateTicket) return;
         if (found.root !== state.rootId) await switchRoot(found.root, { quiet: true });
-        if (!disposed && ticket === locateTicket) goto({ path: found.path, view: wanted });
+        // "3 files changed · View" (a phone) wants the Changes view of that file's folder, not the file.
+        if (!disposed && ticket === locateTicket) { if (wanted === 'changes') setMode('changes'); else goto({ path: found.path, view: wanted }); }
       }, error => {
         if (disposed || ticket !== locateTicket) return;
         setMode('code'); state.active = null; paintTabs(); showMessage(cleanError(error, 'This file could not be found.'));
@@ -652,6 +658,10 @@ export async function openChatWorkspace(sessionId, { path = '', card = '', view:
     const ticket = ++webTicket;
     if (!state.web || kindOf(state.web) !== 'web') state.web = pickFile(state.changes?.files, 'web') || state.tabs.filter(tab => tab.root === state.rootId).map(tab => tab.path).find(file => kindOf(file) === 'web') || null;
     const file = state.web;
+    if (matchMedia('(max-width: 768px)').matches && !onHost()) {
+      address.textContent = file || ''; reload.disabled = true; devices.hidden = true; viewport.dataset.path = '';
+      emptyPage(viewport, webStatus, FAR_PHONE_NOTE); return;
+    }
     if (file) showsTab(file, 'website');
     address.textContent = file || 'No page yet'; address.title = file || '';
     reload.disabled = !file; devices.hidden = !file;

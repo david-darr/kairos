@@ -36,15 +36,21 @@
 .work-step-detail .run-step-detail { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The files a reply wrote: small cards under the answer. */
 .work-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 2px; }
-.work-file { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 32px; box-sizing: border-box; padding: 4px 12px 4px 6px; border: 1px solid var(--rd-line, var(--hairline-soft)); border-radius: 12px;
+.work-file, .work-files-summary { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 32px; box-sizing: border-box; padding: 4px 12px 4px 6px; border: 1px solid var(--rd-line, var(--hairline-soft)); border-radius: 12px;
   background: var(--rd-surface, var(--bg-panel)); color: var(--rd-ink, var(--text)); font: inherit; font-size: 12.5px; cursor: pointer; }
-.work-file:hover { border-color: var(--rd-line-strong, var(--hairline)); }
+.work-file:hover, .work-files-summary:hover { border-color: var(--rd-line-strong, var(--hairline)); }
 .work-file-name { font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work-files-host:empty { display: none; }
+/* On a phone one card stands for the files ("3 files changed · View", chat P1); elsewhere each file has its own. */
+.work-files-summary { display: none; }
+.work-files-summary .work-file-name { font-family: inherit; font-size: 13px; }
+.work-files-view { color: var(--rd-accent, var(--accent)); font-weight: 600; }
+.work-files-summary:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
 /* Once the strip holds the progress, the finished card needs no second status line. */
 .msg.has-work-strip[data-done] > .chat-activity { display: none; }
 @media (max-width: 768px) {
   .work-strip > summary { min-height: 44px; }
   .work-step > summary { min-height: 44px; align-items: center; }
-  .work-file { min-height: 44px; }
+  .work-files > .work-file { display: none; }
+  .work-files > .work-files-summary { display: inline-flex; min-height: 44px; }
 }
