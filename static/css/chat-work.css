@@ -1,46 +1,39 @@
-/* The work strip and file cards under a reply (chat workspace A2, 2026-12-04; static/js/chatWorkStrip.js). One collapsed
-   row per reply: the running step or "Worked 48s · 9 steps", a chip per kind of work, a chevron. Colours come from the
-   shared tokens, so Night and Parchment both follow. */
-.work-strip { margin: 2px 0 10px; border: 1px solid var(--rd-line, var(--hairline-soft)); border-radius: 14px;
-  background: color-mix(in srgb, var(--rd-surface, var(--bg-panel)) 60%, transparent); font-size: 12.5px; color: var(--rd-ink-dim, var(--text-dim)); }
+/* The work strip and file cards under a reply (chat workspace A2, 2026-12-04; static/js/chatWorkStrip.js). Redrawn the
+   same day after David's note: one quiet line of plain words, no card, no pills, no icons ("Read 3 files, edited
+   App.jsx  ›"); open, a plain indented list of the steps. Colours come from the shared tokens, so Night and Parchment
+   both follow. */
+.work-strip { margin: 0 0 8px; font-size: 13px; line-height: 1.5; color: var(--rd-ink-faint, var(--text-faint)); }
 .work-strip[hidden] { display: none; }
-.work-strip > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-height: 36px; padding: 6px 12px 6px 10px; cursor: pointer; list-style: none; border-radius: 14px; }
-.work-strip > summary::-webkit-details-marker, .work-step > summary::-webkit-details-marker, .work-group > summary::-webkit-details-marker { display: none; }
-.work-strip > summary:focus-visible, .work-step > summary:focus-visible, .work-group > summary:focus-visible, .work-file:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
-.work-lead { display: inline-grid; place-items: center; flex: none; width: 14px; height: 14px; font-size: 11px; font-weight: 700; }
-.work-lead.is-done { color: var(--success); }
-.work-lead.is-failed { color: var(--danger); }
-.work-spinner { display: inline-block; flex: none; width: 12px; height: 12px; box-sizing: border-box; border: 2px solid var(--rd-line, var(--hairline-soft)); border-top-color: var(--rd-working, var(--accent)); border-radius: 50%; animation: work-spin 1s linear infinite; }
-@keyframes work-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .work-spinner { animation: none; border-top-color: var(--rd-working, var(--accent)); border-right-color: var(--rd-working, var(--accent)); } }
-.work-head { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; white-space: nowrap; }
-.work-sum { color: var(--rd-ink, var(--text)); }
-.work-sum-target, .work-step-target { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; color: var(--rd-ink-dim, var(--text-dim)); overflow: hidden; text-overflow: ellipsis; max-width: 22em; }
-.work-sum-target[hidden] { display: none; }
-.work-sum-tail { color: var(--rd-ink-faint, var(--text-faint)); font-variant-numeric: tabular-nums; }
-.work-strip.is-failed { border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
-.work-chips { display: inline-flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-.work-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; box-sizing: border-box; min-height: 24px; padding: 2px 9px 2px 3px; border: 1px solid var(--rd-line, var(--hairline-soft));
-  border-radius: 999px; background: var(--rd-surface, var(--bg-panel)); font-size: 12px; color: var(--rd-ink-dim, var(--text-dim)); }
-.work-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.work-chip-more { padding: 2px 9px; }
-.work-chip.is-error { border-color: color-mix(in srgb, var(--danger) 45%, transparent); color: var(--danger); }
-.work-chip.is-running .connector-mark { animation: connector-chip-pulse 1.2s ease-in-out infinite; }
-.work-chev { margin-left: auto; color: var(--rd-ink-faint, var(--text-faint)); transition: transform var(--rd-dur-menu, 160ms) var(--rd-ease, ease); }
-.work-strip[open] > summary .work-chev { transform: rotate(180deg); }
-.work-body { border-top: 1px solid var(--rd-line, var(--hairline-soft)); padding: 6px; }
+.work-strip > summary { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 26px; padding: 2px 0; cursor: pointer; list-style: none; border-radius: 6px; }
+.work-strip > summary::-webkit-details-marker, .work-step > summary::-webkit-details-marker { display: none; }
+.work-strip > summary:hover { color: var(--rd-ink-dim, var(--text-dim)); }
+.work-strip > summary:focus-visible, .work-step > summary:focus-visible, .work-file:focus-visible, .work-step-file:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
+.work-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-sum-tail { flex: none; font-variant-numeric: tabular-nums; }
+.work-sum-tail:empty { display: none; }
+.work-strip.is-failed .work-sum-tail { color: color-mix(in srgb, var(--danger) 70%, var(--rd-ink-faint, var(--text-faint))); }
+.work-chev { flex: none; display: inline-block; font-size: 15px; line-height: 1; transition: transform var(--rd-dur-menu, 160ms) var(--rd-ease, ease); }
+.work-strip[open] > summary .work-chev { transform: rotate(90deg); }
+/* The live dot: the strip (or a step) is running now. */
+.work-live { flex: none; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--rd-working, var(--accent)); animation: work-pulse 1.4s ease-in-out infinite; }
+.work-live[hidden] { display: none; }
+@keyframes work-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .work-live { animation: none; } }
+.work-body { margin: 4px 0 4px 2px; padding: 2px 0 2px 14px; border-left: 1px solid var(--rd-line, var(--hairline-soft)); }
 /* Narration the model gave between tools (an `interim` packet): one quiet line each, never part of the answer. */
-.work-interim { margin: 2px 6px; padding: 2px 10px; color: var(--rd-ink-faint, var(--text-faint)); font-size: 12.5px; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.work-notes { margin: 4px 6px 8px; padding: 6px 10px; border-left: 2px solid var(--rd-line, var(--hairline)); color: var(--rd-ink-faint, var(--text-faint)); white-space: pre-wrap; overflow-wrap: anywhere; }
-.work-step > summary, .work-group > summary { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 6px; border-radius: 9px; cursor: pointer; list-style: none; }
-.work-step > summary:hover, .work-group > summary:hover { background: color-mix(in srgb, var(--rd-ink, var(--text)) 6%, transparent); }
-.work-step-verb { flex: none; color: var(--rd-ink, var(--text)); }
-.work-step-failed { flex: none; color: var(--danger); font-size: 11.5px; }
-.work-step-dur { margin-left: auto; flex: none; color: var(--rd-ink-faint, var(--text-faint)); font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.work-step-target { min-width: 0; white-space: nowrap; }
-.work-step-detail { margin: 2px 6px 8px 30px; padding: 6px 10px; border-radius: 9px; background: color-mix(in srgb, var(--rd-ink, var(--text)) 5%, transparent); max-height: 220px; overflow: auto; }
+.work-interim { padding: 2px 0; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.work-notes { padding: 2px 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.work-step > summary { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 2px 0; cursor: pointer; list-style: none; }
+.work-step > summary:hover .work-step-verb { color: var(--rd-ink, var(--text)); }
+.work-step-verb { flex: none; color: var(--rd-ink-dim, var(--text-dim)); }
+.work-step-target { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
+.work-step-file { padding: 0; border: 0; background: none; color: var(--rd-ink-dim, var(--text-dim)); font: inherit; text-decoration: underline; text-decoration-color: var(--rd-line, var(--hairline)); text-underline-offset: 3px; cursor: pointer; }
+.work-step-file:hover { color: var(--rd-ink, var(--text)); text-decoration-color: currentColor; }
+.work-step > summary .work-live { align-self: center; }
+.work-step-failed { flex: none; color: var(--danger); font-size: 12px; }
+.work-step-dur { margin-left: auto; flex: none; padding-left: 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.work-step-detail { margin: 2px 0 8px; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--rd-ink, var(--text)) 5%, transparent); max-height: 220px; overflow: auto; color: var(--rd-ink-dim, var(--text-dim)); }
 .work-step-detail .run-step-detail { white-space: pre-wrap; overflow-wrap: anywhere; }
-.work-group-steps { margin-left: 18px; }
 /* The files a reply wrote: small cards under the answer. */
 .work-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 2px; }
 .work-file { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 32px; box-sizing: border-box; padding: 4px 12px 4px 6px; border: 1px solid var(--rd-line, var(--hairline-soft)); border-radius: 12px;
@@ -52,7 +45,6 @@
 .msg.has-work-strip[data-done] > .chat-activity { display: none; }
 @media (max-width: 768px) {
   .work-strip > summary { min-height: 44px; }
-  .work-step > summary, .work-group > summary { min-height: 44px; }
+  .work-step > summary { min-height: 44px; align-items: center; }
   .work-file { min-height: 44px; }
-  .work-chip { min-height: 32px; }
 }

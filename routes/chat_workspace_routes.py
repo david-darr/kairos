@@ -1,5 +1,6 @@
 """A chat's workspace (services/chat_workspace.py): roots, one folder of the tree, one file, and the changes.
-Read only. Every route is the chat owner's alone; a path is confined to the chat's root."""
+Read only. Every route is the chat owner's alone; a path is confined to one of the chat's roots (roots_of: its own
+folder and the folders of files its own tools wrote)."""
 import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -64,5 +65,13 @@ async def workspace_file(session_id: str, path: str = Query(..., min_length=1, m
 
 
 @router.get("/{session_id}/workspace/changes")
-async def workspace_changes(session_id: str, user: str = Depends(require_user)) -> dict:
-    return await _call(session_id, user, chat_workspace.changes)
+async def workspace_changes(session_id: str, root: str | None = Query(None, max_length=16),
+                            user: str = Depends(require_user)) -> dict:
+    return await _call(session_id, user, chat_workspace.changes, root)
+
+
+@router.get("/{session_id}/workspace/locate")
+async def workspace_locate(session_id: str, path: str = Query(..., min_length=1, max_length=1024),
+                           user: str = Depends(require_user)) -> dict:
+    """A file as a reply names it, to the root and path it opens at (only inside this chat's own roots)."""
+    return await _call(session_id, user, chat_workspace.locate, path)

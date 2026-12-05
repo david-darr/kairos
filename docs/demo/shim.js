@@ -115,7 +115,7 @@
       if (sessionMatch && state.handoffSessions?.[sessionMatch[1]]) return json(fixture(url));
       if (sessionMatch && store.sessions[sessionMatch[1]]) return json(store.sessions[sessionMatch[1]]);
       if (path.match(/^\/api\/sessions\/([^/]+)\/context$/) && store.sessions[path.split("/")[3]]) return json({ available: false });
-      try { return json(fixture(url)); } catch (_) { return json({ detail: "Not available in the demo" }, 404); }
+      try { const answer = fixture(url); return answer?._status ? json(answer, answer._status) : json(answer); } catch (_) { return json({ detail: "Not available in the demo" }, 404); }
     }
     let body = {};
     try { if (typeof rawBody === "string") body = JSON.parse(rawBody); } catch (_) { /* not JSON */ }

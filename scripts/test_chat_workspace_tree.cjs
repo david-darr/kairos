@@ -9,7 +9,7 @@ const source = fs.readFileSync(path.join(__dirname, '../static/js/chatWorkspaceT
   .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
 const context = {};
 vm.createContext(context);
-vm.runInContext(source + '\nthis.api = { statusMark, baseName, dirName, joinPath, changedRows, commonParent, ancestors, tabKey, openTab, closeTab, nextIndex, createTree };\nthis.views = { kindOf, viewFor, pickFile, diffRows, cardPath, shouldAutoOpen, blockIsNew };', context);
+vm.runInContext(source + '\nthis.api = { statusMark, baseName, dirName, joinPath, changedRows, commonParent, ancestors, tabKey, openTab, closeTab, nextIndex, createTree };\nthis.views = { kindOf, viewFor, pickFile, diffRows, blockIsNew };', context);
 const { statusMark, baseName, dirName, joinPath, changedRows, commonParent, ancestors, tabKey, openTab, closeTab, nextIndex, createTree } = context.api;
 
 // -- status marks --------------------------------------------------------------------------------------------------
@@ -111,7 +111,7 @@ assert.equal(nextIndex(0, -1, 'ArrowDown'), -1, 'no rows');
 assert.equal(nextIndex(5, 2, 'Tab'), 2, 'another key moves nothing');
 
 // -- the views (2026-12-04) ----------------------------------------------------------------------------------------
-const { kindOf, viewFor, pickFile, diffRows, cardPath, shouldAutoOpen, blockIsNew } = context.views;
+const { kindOf, viewFor, pickFile, diffRows, blockIsNew } = context.views;
 assert.deepEqual(['docs/a.MD', 'site/index.html', 'src/a.jsx', 'Makefile', 'x.htm'].map(kindOf), ['doc', 'web', 'code', 'code', 'web']);
 assert.deepEqual(['a.md', 'a.html', 'a.py'].map(viewFor), ['document', 'website', 'code']);
 assert.equal(pickFile([{ path: 'a.html', last_changed: 5 }, { path: 'site/index.html', last_changed: 1 }, { path: 'b.md', last_changed: 9 }], 'web'), 'site/index.html', 'an index page first');
@@ -122,17 +122,6 @@ assert.deepEqual(diffRows('--- a/x\n+++ b/x\n@@ -4,2 +4,3 @@ head\n keep\n-old\n
   { type: 'hunk', text: '@@ -4,2 +4,3 @@ head' }, { type: 'same', text: 'keep', line: 4 }, { type: 'del', text: 'old', line: 5 },
   { type: 'add', text: 'new', line: 5 }, { type: 'add', text: 'more', line: 6 }]);
 assert.deepEqual(diffRows(''), []);
-assert.equal(cardPath('db/schema.sql'), 'db/schema.sql');
-assert.equal(cardPath('./db/schema.sql', 'C:/Users/you/capstone'), 'db/schema.sql');
-assert.equal(cardPath('C:\\Users\\You\\capstone\\db\\schema.sql', 'C:/Users/you/capstone'), 'db/schema.sql', 'a whole path inside the folder');
-assert.equal(cardPath('C:\\Users\\You\\other\\a.txt', 'C:/Users/you/capstone'), null, 'outside the folder');
-assert.equal(cardPath('/etc/passwd'), null);
-assert.equal(cardPath('../secret.txt', 'C:/x'), null);
-const auto = { width: 1400, phone: false, opened: false, dismissed: false, paneOpen: false, showing: false };
-assert.equal(shouldAutoOpen(auto), true);
-for (const change of [{ width: 1000 }, { phone: true }, { opened: true }, { dismissed: true }, { paneOpen: true }, { showing: true }]) {
-  assert.equal(shouldAutoOpen({ ...auto, ...change }), false, `no automatic open: ${JSON.stringify(change)}`);
-}
 assert.equal(blockIsNew(3, 5, [5, 9]), true);
 assert.equal(blockIsNew(3, 5, [6]), false);
 assert.equal(blockIsNew(3, 5, null), false);
@@ -176,11 +165,12 @@ async function workspaceRefresh() {
     dispatchEvent(event) { for (const callback of listeners.get(event.type) || []) callback(event); },
   };
   class CustomEvent {
-    constructor(type, { detail }) { Object.assign(this, { type, detail }); }
+    constructor(type, { detail }) { Object.assign(this, { type, detail, defaultPrevented: false }); }
+    preventDefault() { this.defaultPrevented = true; }
   }
   const sandbox = vm.createContext({
     document, CustomEvent, el, URLSearchParams, baseName, closeTab, openTab, tabKey, chatSidePanel: () => side,
-    blockIsNew, cardPath, diffRows, dirName, kindOf, pickFile, shouldAutoOpen, viewFor,
+    blockIsNew, diffRows, dirName, kindOf, pickFile, viewFor,
     setTimeout(callback) { timers.set(++timer, callback); return timer; },
     clearTimeout(id) { timers.delete(id); },
     window: {}, matchMedia: () => ({ matches: false }), ICONS: {},
@@ -193,8 +183,9 @@ async function workspaceRefresh() {
     api: async (url, options) => {
       if (!url.includes('/workspace/')) return [];
       requests.push([url, options.cache]);
-      if (url.endsWith('/roots')) return { roots: [{ id: 'folder', kind: 'folder' }], changed };
-      if (url.endsWith('/changes')) return { files: [], outside: [] };
+      if (url.endsWith('/roots')) return { roots: [{ id: 'folder', kind: 'folder', path: 'C:/work' }, { id: 'p0123456789ab', kind: 'folder', label: 'deliverables', path: 'C:/repo' }], changed };
+      if (url.includes('/changes?')) return { files: [], outside: [] };
+      if (url.includes('/locate?')) return { root: 'p0123456789ab', path: 'notes/plan.md' };
       return { name: 'Test', binary: true, size: 1 };
     },
   });
@@ -203,6 +194,12 @@ async function workspaceRefresh() {
     header: el(), host: el(), getSessionId: () => 'mine', getComputer: () => null, menu: el(),
     backgroundTasks: { getState: () => ({ available: false }) },
   });
+  // A file written in this chat never opens the workspace by itself (2026-12-04): it only refreshes the count.
+  document.dispatchEvent(new CustomEvent('kairos:workspace-changed', { detail: { sessionId: 'mine', finished: false } }));
+  for (const callback of [...timers.values()]) await callback();
+  timers.clear();
+  assert.equal(sandbox.getPane(), null, 'no automatic open');
+  assert.equal(shown.size, 0);
   await sandbox.openChatWorkspace('mine', { path: 'first.txt' });
   sandbox.getPane().openFile('selected.txt');
   await Promise.resolve();
@@ -217,12 +214,29 @@ async function workspaceRefresh() {
     await Promise.all(pending.map(callback => callback()));
     assert.equal(sandbox.getPane().state.active, 'folder:selected.txt');
     assert.deepEqual(sandbox.getPane().state.tabs.map(tab => tab.path), ['first.txt', 'selected.txt']);
-    assert.ok(requests.some(([url]) => url.endsWith('/changes')));
+    assert.ok(requests.some(([url]) => url.includes('/changes?root=folder')));
     assert.ok(requests.some(([url]) => url.includes('/file?path=selected.txt')));
     assert.ok(requests.every(([, cache]) => cache === 'no-store'));
     assert.equal(sandbox.getCount('mine'), changed);
   }
   assert.equal(treeRefreshes, 2);
+  // A file card: the workspace takes it (never Chat files), finds its root on the server and opens it there.
+  const card = new CustomEvent('kairos:open-workspace-file', { detail: { sessionId: 'mine', path: 'C:\\repo\\notes\\plan.md' }, cancelable: true });
+  document.dispatchEvent(card);
+  assert.equal(card.defaultPrevented, true, 'the workspace takes a file card');
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  assert.ok(requests.some(([url]) => url.includes('/locate?path=C%3A%5Crepo%5Cnotes%5Cplan.md')));
+  assert.equal(sandbox.getPane().state.rootId, 'p0123456789ab', 'switched to the root the file is in');
+  assert.equal(sandbox.getPane().state.doc, 'notes/plan.md', 'a Markdown file opens as a page');
+  assert.ok(requests.some(([url]) => url.includes('/changes?root=p0123456789ab')));
+  // Browser-style tabs: every open file is a tab in one strip, each knowing its folder; they come back with the workspace.
+  const open = () => sandbox.getPane().state.tabs.map(tab => [tab.root, tab.path, tab.view]);
+  assert.deepEqual(open(), [['folder', 'first.txt', 'code'], ['folder', 'selected.txt', 'code'], ['p0123456789ab', 'notes/plan.md', 'document']]);
+  sandbox.closeChatWorkspace();
+  await sandbox.openChatWorkspace('mine');
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  assert.deepEqual(open(), [['folder', 'first.txt', 'code'], ['folder', 'selected.txt', 'code'], ['p0123456789ab', 'notes/plan.md', 'document']], 'tabs kept per chat');
+  assert.equal(sandbox.getPane().state.active, 'p0123456789ab:notes/plan.md');
   sandbox.closeChatWorkspace();
   dispose();
 }

@@ -21,7 +21,7 @@
 //   cards     a reply's file card (kairos:open-workspace-file) opens the workspace at that file in a chat that has one,
 //             and is left alone in a chat that has none.
 //   top blur  the shared top blur is on the chat with the workspace open.
-//   live      a file written in a chat brings its workspace up once, without taking focus, and never again after it was closed.
+//   live      a file written in a chat never opens the workspace by itself: it only offers the Workspace button.
 //   phone     the workspace is a full sheet with its views in a bar under the header.
 // Pictures go to CHAT_WORKSPACE_SHOTS (default data/ui-review/chat-workspace).
 const assert = require('node:assert/strict');
@@ -64,7 +64,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
     await js(`${menuRow}.click()`);
   };
   const pickMode = id => js(`(() => { const b = [...document.querySelectorAll('${panel} .cw-modes [data-id=${q(id)}]')].find(n => n.getClientRects().length); if (!b) throw Error('No view button ' + ${q(id)}); b.focus(); b.click(); return true; })()`);
-  const tabs = () => js(`[...document.querySelectorAll('${pane} .cw-body .cw-tab')].map(t => t.querySelector('.cw-tab-name').textContent + (t.classList.contains('on') ? '*' : ''))`);
+  const tabs = () => js(`[...document.querySelectorAll('${pane} .cw-filebar .cw-tab')].map(t => t.querySelector('.cw-tab-name').textContent + (t.classList.contains('on') ? '*' : ''))`);
   const rows = group => js(`[...document.querySelectorAll('${pane} .cw-row[data-group=${q(group)}]')].map(r => r.dataset.path)`);
   const rect = selector => js(`(() => { const n = document.querySelector(${q(selector)}); if (!n) return null; const r = n.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right), bottom: Math.round(r.bottom) }; })()`);
   // How many right-side surfaces the chat shows at this moment: the side panel and any stacked pane.
@@ -74,7 +74,9 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
     for (const n of document.querySelectorAll('${panel}, ${panel} *')) { if (n.closest('.cm-scroller, .cw-tabs, .cw-tree-wrap, .cw-diff, .cw-viewport, .artifact-document') || !n.getClientRects().length) continue;
       if (n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).overflowX === 'visible') out.push((n.className || n.tagName) + ' ' + n.scrollWidth + ' > ' + n.clientWidth); }
     return out.slice(0, 5); })()`);
-  const gone = () => waitFor(`!document.querySelector(${q(pane)})`);
+  // Closing the pane keeps its tabs for the window's life; each check here starts the workspace fresh.
+  const forget = () => js("import('/static/js/chatWorkspacePane.js').then(m => (m.forgetWorkspaceTabs(), true))");
+  const gone = async () => { await waitFor(`!document.querySelector(${q(pane)})`); await forget(); };
   const closePane = async () => { await key('Escape', 'Escape', 27); await gone(); };
   const CHANGED = ['src/CoursePage.jsx', 'db/schema.sql', 'db/seed.sql', 'docs/SQL-02 write-up.md', 'site/index.html', 'site/style.css'];
 
@@ -137,23 +139,23 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
         await click(`${pane} .cw-row[data-group="folder"][data-path="src"]`);
         await waitFor(`!!document.querySelector('${pane} .cw-row[data-group="folder"][data-path="src/App.jsx"]')`);
         await click(`${pane} .cw-row[data-group="folder"][data-path="src/App.jsx"]`);
-        await waitFor(`document.querySelectorAll('${pane} .cw-body .cw-tab').length === 2`);
+        await waitFor(`document.querySelectorAll('${pane} .cw-filebar .cw-tab').length === 2`);
         assert.deepEqual(await tabs(), ['CoursePage.jsx', 'App.jsx*'], `${label}: a second tab, selected: ${await tabs()}`);
         await waitFor(`!document.querySelector('${pane} .cw-cm').hidden && document.querySelector('${pane} .cm-content')?.textContent.includes('function App()')`);
         assert.equal(await js(`document.querySelectorAll('${pane} .cm-line.cw-line-add').length`), 0, `${label}: a file the chat did not change has no green`);
         assert.ok(await js(`document.querySelector('${pane} .cw-row[data-path="src/App.jsx"][data-group="folder"]').getAttribute('aria-selected') === 'true'`), `${label}: the tree marks the open file`);
         // Back to the first tab: its green lines are still there. A changed file opened from the changed list is the same tab.
-        await click(`${pane} .cw-body .cw-tab:first-child .cw-tab-main`);
+        await click(`${pane} .cw-filebar .cw-tab:first-child .cw-tab-main`);
         await waitFor(`document.querySelectorAll('${pane} .cm-line.cw-line-add').length === 5`);
         await click(`${pane} .cw-row[data-group="changed"][data-path="src/CoursePage.jsx"]`);
         assert.equal((await tabs()).length, 2, `${label}: opening a file that is open does not add a tab`);
         // Ctrl+W closes the selected tab; the other one is selected.
         await key('w', 'KeyW', 87, 2);
-        await waitFor(`document.querySelectorAll('${pane} .cw-body .cw-tab').length === 1`);
+        await waitFor(`document.querySelectorAll('${pane} .cw-filebar .cw-tab').length === 1`);
         assert.deepEqual(await tabs(), ['App.jsx*'], `${label}: Ctrl+W closed the tab: ${await tabs()}`);
         // The close button closes the last one; the viewer says what to do and focus lands on the tree.
         await click(`${pane} .cw-tab-x`);
-        await waitFor(`document.querySelectorAll('${pane} .cw-body .cw-tab').length === 0`);
+        await waitFor(`document.querySelectorAll('${pane} .cw-filebar .cw-tab').length === 0`);
         assert.ok(/Choose a file/.test(await js(`document.querySelector('${pane} .cw-view .cw-message').textContent`)), `${label}: nothing open says so`);
         assert.ok(await js("document.activeElement?.classList.contains('cw-row')"), `${label}: focus goes to the tree: ${await active()}`);
         // Arrow keys move in the tree; Right opens a folder, Enter opens a file.
@@ -168,7 +170,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
         await key('ArrowRight', 'ArrowRight', 39);
         assert.equal(await js("document.activeElement?.dataset.path"), 'docs/notes.md', `${label}: Right again enters the folder: ${await active()}`);
         await key('Enter', 'Enter', 13);
-        await waitFor(`document.querySelectorAll('${pane} .cw-body .cw-tab').length === 1`);
+        await waitFor(`document.querySelectorAll('${pane} .cw-filebar .cw-tab').length === 1`);
         assert.deepEqual(await tabs(), ['notes.md*'], `${label}: Enter opens the file: ${await tabs()}`);
         await waitFor(`document.querySelector('${pane} .cm-content')?.textContent.includes('Week 1')`);
         assert.ok(/Markdown/.test(await js(`document.querySelector('${pane} .cw-body .cw-status-bar').textContent`)), `${label}: the language is named`);
@@ -255,7 +257,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
       await pickMode('document');
       await waitFor(`!!document.querySelector('${pane} .cw-doc-page h1')`);
       const page = await js(`(() => { const p = document.querySelector('${pane} .cw-doc-page'); return { h1: p.querySelector('h1').textContent, table: p.querySelectorAll('table tr').length, tinted: [...p.querySelectorAll('.cw-doc-new')].map(n => n.textContent.trim().slice(0, 24)),
-        tabs: [...document.querySelectorAll('${pane} .cw-doc-tabs .cw-tab')].map(t => t.textContent + (t.classList.contains('on') ? '*' : '')), status: document.querySelector('${pane} .cw-doc .cw-status-bar').textContent,
+        tabs: [...document.querySelectorAll('${pane} .cw-filebar .cw-tab.on')].map(t => t.textContent + '*'), status: document.querySelector('${pane} .cw-doc .cw-status-bar').textContent,
         toggle: [...document.querySelectorAll('${pane} .cw-doc .cw-switch button')].map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')) }; })()`);
       assert.equal(page.h1, 'SQL-02: Relational modeling', `${look}: the Markdown file is shown as a page`);
       assert.equal(page.table, 3, `${look}: its table is a table`);
@@ -357,10 +359,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
       await shot(`chat-files-${look}`);
       await click('.chat-stacked-pane:not([hidden]) .rd-panel-close');
       await waitFor("![...document.querySelectorAll('.chat-stacked-pane')].some(p => !p.hidden && p.getClientRects().length)");
-      // A file card in a plain chat is left to Chat files; in a chat with a workspace it opens there, at that file.
+      // A file card always opens the workspace at that file (2026-12-04): Chat files is for attachments and uploads.
       const fire = (id, file) => js(`document.dispatchEvent(new CustomEvent('kairos:open-workspace-file', { detail: { sessionId: ${q(id)}, path: ${q(file)} }, cancelable: true }))`);
-      assert.equal(await fire('s2', 'db/schema.sql'), true, `${look}: a plain chat does not take a file card`);
-      assert.ok(await js(`!document.querySelector(${q(pane)})`));
       await openChat('s1');
       await offered();
       assert.equal(await fire('s1', 'db/schema.sql'), false, `${look}: a chat with a workspace takes the file card`);
@@ -368,7 +368,35 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
       assert.deepEqual((await tabs()).filter(t => t.endsWith('*')), ['schema.sql*'], `${look}: opened at that file`);
       assert.equal(await fire('s1', 'C:\\Users\\you\\capstone\\docs\\SQL-02 write-up.md'), false);
       await waitFor(`document.querySelector(${q(pane)})?.dataset.mode === 'document' && !!document.querySelector('${pane} .cw-doc-page h1')`);
-      assert.equal(await fire('s1', 'C:\\Users\\you\\elsewhere\\notes.txt'), true, `${look}: a file outside the folder is left to Chat files`);
+      assert.equal(await fire('s1', 'C:\\Users\\you\\elsewhere\\notes.txt'), false, `${look}: a file the server cannot place still opens the workspace, never Chat files`);
+      await waitFor(`/could not|not in this chat|Missing/i.test(document.querySelector('${pane} .cw-message')?.textContent || '')`);
+      assert.ok(await js("![...document.querySelectorAll('.chat-stacked-pane')].some(p => !p.hidden && p.getClientRects().length)"), `${look}: no Chat files pane`);
+      // Roots follow the files: the chat also wrote a vault note. Its card opens the vault at the note, as a page; the
+      // header switches between the two folders; the tab strip keeps both files, with + for a quick picker.
+      demoState.workspaceTwoRoots = true;
+      await click(`${panel} .sp-close`);
+      await gone();
+      assert.equal(await fire('s1', 'C:\\Users\\you\\Vault\\12 - School\\Week 1\\W1 SQL-02 Deliverable - Model the Enrollments.md'), false);
+      await waitFor(`document.querySelector(${q(pane)})?.dataset.mode === 'document' && document.querySelector('${pane} .cw-doc-page h1')?.textContent === 'W1 SQL-02 Deliverable'`);
+      assert.equal(await js(`document.querySelector('${panel} .cw-root-name')?.textContent`), 'Vault', `${look}: the root switcher names the vault`);
+      assert.ok(await js(`!document.querySelector('${panel} .cw-root-pick').hidden`));
+      await shot(`outside-card-${look}`);
+      await click(`${panel} .cw-root-btn`);
+      await waitFor(`document.querySelectorAll('${panel} .cw-root-item').length === 2`);
+      await shot(`roots-${look}`);
+      await click(`${panel} .cw-root-item[aria-checked="false"]`);
+      await waitFor(`document.querySelector('${panel} .cw-root-name')?.textContent === 'capstone'`);
+      await click(`${pane} .cw-tab-plus`);
+      await waitFor(`document.querySelectorAll('${pane} .cw-pick-item').length >= 2`);
+      await shot(`tabs-picker-${look}`);
+      await click(`${pane} .cw-pick-item`);
+      await waitFor(`document.querySelectorAll('${pane} .cw-filebar .cw-tab').length >= 2`);
+      await shot(`tabs-${look}`);
+      // Middle-click closes a tab, as in a browser.
+      const before = (await tabs()).length;
+      await js(`document.querySelector('${pane} .cw-filebar .cw-tab .cw-tab-main').dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true }))`);
+      await waitFor(`document.querySelectorAll('${pane} .cw-filebar .cw-tab').length === ${before - 1}`);
+      demoState.workspaceTwoRoots = false;
       await click(`${panel} .sp-close`);
       await gone();
     }
@@ -399,24 +427,20 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
       await waitFor(`document.querySelector(${q(panel)})?.dataset.view === 'session'`);
       await click(`${panel} .sp-close`);
       await waitFor(`document.querySelector(${q(panel)})?.hidden === true`);
+      await forget();
     } finally { await js("document.documentElement.classList.remove('electron-shell'), true"); }
 
-    // -- a file written in a chat brings its workspace up once, without taking focus -----------------------------------------
+    // -- a file written in a chat never opens its workspace (2026-12-04, David): it only offers the button --------------
     await openChat('s3');
     await delay(500);
     assert.ok(await js(`document.querySelector(${q(button)}).hidden`), 'a chat that has written nothing offers no workspace');
     await js("document.querySelector('#chat-input, .chat-composer textarea, textarea')?.focus(), true");
     const wrote = () => js("document.dispatchEvent(new CustomEvent('kairos:workspace-changed', { detail: { type: 'workspace_changed', sessionId: 's3', paths: ['db/schema.sql'] } })), true");
     await wrote();
-    await waitFor(`!!document.querySelector('${pane} .cm-editor .cm-line')`);
-    assert.equal(await view(), 'workspace', 'the first file a chat writes opens its workspace');
-    assert.ok(await js(`!document.querySelector(${q(panel)}).contains(document.activeElement)`), 'without taking focus: ' + await active());
-    assert.ok(await js(`!document.querySelector(${q(button)}).hidden`), 'and the chat now offers its Workspace button');
-    await click(`${panel} .sp-close`);
-    await gone();
-    await wrote();
+    await waitFor(`!document.querySelector(${q(button)}).hidden`);
     await delay(900);
-    assert.ok(await js(`!document.querySelector(${q(pane)})`), 'after the person closed it, a later write does not open it again');
+    assert.ok(await js(`!document.querySelector(${q(pane)})`), 'a write does not open the workspace by itself');
+    assert.ok(await js(`!document.querySelector(${q(panel)})?.contains(document.activeElement)`), 'nor take focus: ' + await active());
 
     // -- a chat that has changed nothing: no dot, and the views say so ---------------------------------------------------
     demoState.workspaceEmpty = true;

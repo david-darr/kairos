@@ -1,8 +1,8 @@
 // The work strip's rules, without Electron: node scripts/test_chat_work_strip.cjs (static/js/chatWorkModel.js)
 //   - live packets become one step per call; a saved reply's work becomes the same shape
-//   - chips fold by kind ("Terminal ×3", "Edited 3 files"), a connector keeps its own chip, more than five fold into "+N"
-//   - runs of reads fold into one row ("Read 4 files"); a single read stays a row
-//   - the header: the running step, or "Worked 48s · 9 steps", a failed step marks it
+//   - one plain line: each kind of work once, in order ("Read 3 files, edited App.jsx"); a clipped name keeps its head
+//   - running: the same line with the step running now and the time; a failed step marks it
+//   - a step names the files it wrote (links in the open strip)
 //   - the split: working notes before the answer; a reply that ended on a tool call answers with its last text;
 //     a saved reply splits by answer_from and shows whole when the cut leaves nothing
 //   - file cards: edited files once each, none for a failed edit or a command
@@ -36,41 +36,33 @@ const check = (name, fn) => { fn(); passed.push(name); };
     started('c4', 'Edit', 'edit', 'db/schema.sql'), finished('c4', 'Edit'), started('c5', 'Edit', 'edit', 'docs/a.md'), finished('c5', 'Edit'), started('c6', 'Write', 'edit', 'db/schema.sql'), finished('c6', 'Write'),
     started('c7', 'x', 'connector', '', { connector: { name: 'Atlassian', product: 'atlassian', account: 'FedStack', action: 'Read page' } }), finished('c7', 'x')]);
 
-  check('chips fold by kind with a count, files counted once, a connector keeps its own chip', () => {
-    const { shown, more } = M.chipsOf(mixed());
-    assert.deepEqual(shown.map(c => c.label), ['Terminal ×3', 'Edited 2 files', 'Atlassian · FedStack · Read page']);
-    assert.equal(more, 0);
-    assert.equal(M.chipsOf(M.stepsFromLive([started('c1', 'Read', 'read', 'a'), finished('c1', 'Read')])).shown[0].label, 'Read 1 file');
+  check('one plain line: each kind of work once, in the order it was done, files counted once', () => {
+    const line = M.summaryLine(mixed());
+    assert.equal(line.text, 'Ran 3 commands, edited 2 files, used Atlassian');
+    assert.deepEqual([line.state, line.tail, line.failed], ['done', '', 0]);
+    const reads = M.stepsFromWork({ steps: [{ name: 'Grep', kind: 'read', target: 'JAVA-02' }, { name: 'Grep', kind: 'read', target: '12 - Fedstack' },
+      { name: 'Read', kind: 'read', target: 'C:\\vault\\note' }, { name: 'Edit', kind: 'edit', target: 'C:\\vault\\Deliverables\\W1 JAVA-02 Deliverable - Fix the Checkout That Ov … rin' }] });
+    assert.equal(M.summaryLine(reads).text, 'Read 3 files, edited W1 JAVA-02 Deliverable - Fix the Checkout That Ov…', 'a clipped name keeps its head');
+    assert.equal(M.summaryLine(M.stepsFromLive([started('c1', 'Write', 'edit', 'a/new.md'), finished('c1', 'Write')])).text, 'Wrote new.md');
+    assert.equal(M.summaryLine(M.stepsFromLive([started('c1', 'WebSearch', 'search', 'q'), finished('c1', 'WebSearch')])).text, 'Searched the web');
   });
 
-  check('more than five chips fold into +N', () => {
-    const kinds = ['terminal', 'edit', 'read', 'search', 'web', 'browser', 'computer'];
-    const steps = M.stepsFromLive(kinds.flatMap((k, i) => [started(`c${i}`, k, k, `t${i}`), finished(`c${i}`, k)]));
-    const { shown, more } = M.chipsOf(steps);
-    assert.equal(shown.length, 5); assert.equal(more, 2);
-  });
-
-  check('a failed or running step marks its chip', () => {
-    const steps = M.stepsFromLive([started('c1', 'Bash', 'terminal', 'a'), finished('c1', 'Bash', false), started('c2', 'Read', 'read', 'b')]);
-    const chips = M.chipsOf(steps).shown;
-    assert.deepEqual(chips.map(c => [c.kind, c.failed, c.running]), [['terminal', true, false], ['read', false, true]]);
-  });
-
-  check('a run of reads is one row, a lone read is a row, the rest stay rows', () => {
-    const steps = M.stepsFromLive([started('c1', 'Read', 'read', 'a'), started('c2', 'Read', 'read', 'b'), started('c3', 'Grep', 'read', 'c'), started('c4', 'Bash', 'terminal', 'x'), started('c5', 'Read', 'read', 'd')]);
-    const rows = M.groupSteps(steps);
-    assert.deepEqual(rows.map(r => [r.group, r.steps.length]), [[true, 3], [false, 1], [false, 1]]);
-    assert.equal(M.groupLabel(rows[0]), 'Read 3 files');
-  });
-
-  check('the header names the running step, then the result', () => {
+  check('running: the same line with the step running now, and the time', () => {
     const steps = M.stepsFromLive([started('c1', 'Read', 'read', 'src/CoursePage.jsx'), finished('c1', 'Read'), started('c2', 'Edit', 'edit', 'C:\\app\\src\\CoursePage.jsx')]);
-    assert.deepEqual(M.headerText(steps, { running: true, elapsed: 14 }), { lead: 'running', text: 'Editing ', target: 'CoursePage.jsx', tail: '· 14s' });
-    assert.equal(M.headerText(mixed(), { running: false, elapsed: 48 }).text, 'Worked 48s · 7 steps');
-    assert.equal(M.headerText(mixed(), { running: false, seconds: 125 }).text, 'Worked 2m 5s · 7 steps');
+    assert.deepEqual(M.summaryLine(steps, { running: true, elapsed: 14 }), { state: 'running', text: 'Read 1 file, editing CoursePage.jsx', tail: '14s', failed: 0 });
+    assert.equal(M.summaryLine([], { running: true }).text, 'Working');
+  });
+
+  check('a failed step marks the line', () => {
     const failed = M.stepsFromLive([started('c1', 'Bash', 'terminal', 'a'), finished('c1', 'Bash', false)]);
-    const h = M.headerText(failed, { running: false, elapsed: 3 });
-    assert.deepEqual([h.lead, h.text], ['failed', 'Worked 3s · 1 step · 1 failed']);
+    assert.deepEqual(M.summaryLine(failed), { state: 'failed', text: 'Ran a command', tail: '', failed: 1 });
+  });
+
+  check('a step names the files it wrote, for links in the open strip', () => {
+    const [edit, bash, bad] = M.stepsFromLive([started('c1', 'apply_patch', 'edit', 'a/b.js, a/c.js'), finished('c1', 'apply_patch'), started('c2', 'Bash', 'terminal', 'x.txt'), finished('c2', 'Bash'),
+      started('c3', 'Edit', 'edit', 'd.md'), finished('c3', 'Edit', false)]);
+    assert.deepEqual(M.stepFiles(edit), ['a/b.js', 'a/c.js']);
+    assert.deepEqual(M.stepFiles(bash), []); assert.deepEqual(M.stepFiles(bad), []);
   });
 
   check('the split: notes before the answer, the answer after the last tool call', () => {

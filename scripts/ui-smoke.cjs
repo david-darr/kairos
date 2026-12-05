@@ -294,7 +294,9 @@ const server = http.createServer(async (req, res) => {
         : botsRead === undefined && url.pathname === '/api/bot-automation-changes' ? { changes: [] }
         // Bots home asks whether the front desk exists (Phase 5); outside the Bots lanes it does, so no notice shows.
         : botsRead === undefined && url.pathname === '/api/front-desk/state' ? { bot_id: 'front-desk', main_thread_id: '', connected: {}, needs_input_count: 0 } : undefined;
-      res.end(JSON.stringify(botsRead !== undefined ? botsRead : attentionIdle !== undefined ? attentionIdle : g4Read !== undefined ? g4Read : fixture(url)));
+      const answer = botsRead !== undefined ? botsRead : attentionIdle !== undefined ? attentionIdle : g4Read !== undefined ? g4Read : fixture(url);
+      if (answer?._status) res.statusCode = answer._status;  // a fixture can answer a refusal, as the server would
+      res.end(JSON.stringify(answer));
     }
     catch (error) { errors.push(error.message); res.writeHead(404); res.end('{"detail":"Missing fixture"}'); }
     return;

@@ -1237,6 +1237,8 @@
   }
 
   // A chat's workspace (static/js/chatWorkspacePane.js): a small made-up project. state.workspaceEmpty shows a chat that has changed nothing.
+  const VAULT_START = '12 - School/Week 1', VAULT_NOTE = '12 - School/Week 1/W1 SQL-02 Deliverable - Model the Enrollments.md';
+  const VAULT_TEXT = ['# W1 SQL-02 Deliverable', '', 'Model the enrollments.', '', '- Week: 1', '- Status: active', ''].join('\n');
   const workspaceDemo = (() => {
     const files = {
       'README.md': '# Capstone\n\nA course enrollment site.\n',
@@ -1270,7 +1272,24 @@
     const language = path => ({ jsx: 'jsx', js: 'javascript', sql: 'sql', md: 'markdown', json: 'json', html: 'html', css: 'css' })[path.split('.').pop()] || 'text';
     const folders = () => { const set = new Set(['']); for (const name of Object.keys(files)) { const parts = name.split('/'); for (let i = 1; i < parts.length; i++) set.add(parts.slice(0, i).join('/')); } return set; };
     return {
-      roots: () => ({ roots: [{ id: 'folder', kind: 'folder', label: 'capstone', path: 'C:/Users/you/capstone', start: '', branch: 'feature/enrollments' }], changed: state.workspaceEmpty ? 0 : Object.keys(changed).length, can_pin: false }),
+      // state.workspaceTwoRoots: the chat also wrote a vault note (roots follow the files, 2026-12-04).
+      roots: () => ({ roots: [...(state.workspaceTwoRoots ? [{ id: 'vault', kind: 'vault', label: 'Vault', path: 'C:/Users/you/Vault', start: VAULT_START, branch: null, changed: 1 }] : []),
+        { id: 'folder', kind: 'folder', label: 'capstone', path: 'C:/Users/you/capstone', start: '', branch: 'feature/enrollments', changed: Object.keys(changed).length }],
+        changed: state.workspaceEmpty ? 0 : Object.keys(changed).length + (state.workspaceTwoRoots ? 1 : 0), can_pin: false }),
+      // A file as a card names it: the vault note, or a capstone file by its path's end.
+      locate(path) {
+        const clean = String(path).split('\\').join('/');
+        if (state.workspaceTwoRoots && clean.endsWith(VAULT_NOTE.split('/').pop())) return { root: 'vault', path: VAULT_NOTE };
+        const hit = Object.keys(files).find(name => clean === name || clean.endsWith('/' + name));
+        // As the server does: a file this chat's tools never touched is a 404, not a missing fixture.
+        return hit ? { root: 'folder', path: hit } : { _status: 404, detail: "That file is not in this chat's workspace." };
+      },
+      vaultTree: path => (path === '' ? { root: 'vault', path, entries: [{ name: '12 - School', path: '12 - School', directory: true, size: null, changed: 'modified' }], truncated: false }
+        : VAULT_NOTE.startsWith(path + '/') ? (() => { const rest = VAULT_NOTE.slice(path.length + 1), head = rest.split('/')[0], dir = rest.includes('/');
+          return { root: 'vault', path, entries: [{ name: head, path: `${path}/${head}`, directory: dir, size: dir ? null : VAULT_TEXT.length, changed: 'modified' }], truncated: false }; })() : null),
+      vaultFile: path => (path === VAULT_NOTE ? { root: 'vault', path, name: path.split('/').pop(), size: VAULT_TEXT.length, mtime: '1', language: 'markdown', content: VAULT_TEXT, binary: false, too_large: false, lines: VAULT_TEXT.split('\n').length - 1, changed: 'modified', added_lines: [3, 4, 5], removed_lines: [] } : null),
+      vaultChanges: () => ({ root: { id: 'vault', kind: 'vault', label: 'Vault', path: 'C:/Users/you/Vault' }, outside: [], running: false, truncated: false, turns: [],
+        files: [{ path: VAULT_NOTE, status: 'modified', added: null, removed: null, binary: false, too_large: false, turns: 0, last_changed: null, live: false }], totals: { files: 1, added: 0, removed: 0 } }),
       tree(path) {
         if (!folders().has(path)) return null;
         const prefix = path ? path + '/' : '', seen = new Map();
@@ -1621,8 +1640,10 @@
     // otherwise swallow this and return a whole session object.
     if (route.startsWith("/api/sessions/") && route.includes("/workspace/")) {
       const what = route.split("/")[5];
-      const found = what === "roots" ? workspaceDemo.roots() : what === "changes" ? workspaceDemo.changes()
-        : what === "tree" ? workspaceDemo.tree(url.searchParams.get("path") || "") : what === "file" ? workspaceDemo.file(url.searchParams.get("path") || "") : null;
+      const vault = url.searchParams.get("root") === "vault", path = url.searchParams.get("path") || "";
+      const found = what === "roots" ? workspaceDemo.roots() : what === "locate" ? workspaceDemo.locate(path)
+        : what === "changes" ? (vault ? workspaceDemo.vaultChanges() : workspaceDemo.changes())
+        : what === "tree" ? (vault ? workspaceDemo.vaultTree(path) : workspaceDemo.tree(path)) : what === "file" ? (vault ? workspaceDemo.vaultFile(path) : workspaceDemo.file(path)) : null;
       if (!found) throw new Error("Missing workspace fixture");
       return found;
     }
