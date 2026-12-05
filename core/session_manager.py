@@ -521,6 +521,19 @@ class SessionManager:
         session["workspace_touched"] = True
         store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
 
+    def add_workspace_files(self, session_id: str, paths: list[str], cap: int = 200) -> None:
+        """Whole paths of files this chat's own tools wrote, newest last (services/chat_workspace.py derives the
+        workspace's roots from them). Written only when something new is added."""
+        session = self._require(session_id)
+        files = list(session.get("workspace_files") or [])
+        fresh = [path for path in dict.fromkeys(paths) if path and path not in files[-cap:]]
+        if not fresh and session.get("workspace_touched"):
+            return
+        files = [path for path in files if path not in fresh] + fresh
+        session["workspace_files"] = files[-cap:]
+        session["workspace_touched"] = True
+        store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
+
     def set_open_mic(self, session_id: str, active: bool) -> dict:
         """Marks a session as an Open Mic conversation (David's ask
         2026-09-15).

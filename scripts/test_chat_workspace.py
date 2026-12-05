@@ -198,6 +198,93 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone((await self.get(self.chat(), "roots")).json()["roots"][0]["branch"], "the vault shows no branch")
             self.assertEqual(branch.call_count, 1)
 
+    # -- roots follow the files (2026-12-04) ---------------------------------------------------------------------
+    async def test_roots_follow_the_files_a_chat_wrote_outside_its_folder(self):
+        base = Path(self.temp.name)
+        repo, loose = base / "deliverables", base / "loose"
+        (repo / ".git").mkdir(parents=True)
+        (repo / "docs").mkdir()
+        (repo / "secret.txt").write_text("in the repo, never written")
+        loose.mkdir()
+        week = self.vault / "12 - Fedstack" / "Week 1"
+        week.mkdir(parents=True)
+        sid = self.chat(pinned=True)
+        self.assertFalse(ws.reason(session_manager.get_session(sid))["why"] == ["folder", "files"])
+        self.turn(sid, str(self.folder), lambda: ((repo / "docs" / "plan.md").write_text("# Plan"),
+                                                 (loose / "a.txt").write_text("a"),
+                                                 (week / "W1 Deliverable - Fix the Checkout.md").write_text("week 1")),
+                  str(repo / "docs" / "plan.md"), str(loose / "a.txt"), str(week / "W1 Deliverable - Fix the Checkout.md"))
+        self.assertEqual(ws.reason(session_manager.get_session(sid))["why"], ["folder", "files"], "outside edits count")
+        roots = (await self.get(sid, "roots")).json()["roots"]
+        by_label = {r["label"]: r for r in roots}
+        self.assertEqual(roots[0]["id"], "vault", "the root of the newest file first")
+        self.assertEqual(set(by_label), {"Vault", "loose", "deliverables", "project"}, "a git repo, a plain folder, the vault, its own folder")
+        self.assertEqual(by_label["Vault"]["start"], "12 - Fedstack/Week 1", "the vault opens where the chat worked")
+        self.assertEqual(by_label["deliverables"]["changed"], 1)
+        rid = by_label["deliverables"]["id"]
+        self.assertRegex(rid, r"^p[0-9a-f]{12}$")
+        self.assertEqual([e["name"] for e in (await self.get(sid, "tree", root=rid)).json()["entries"]], ["docs", "secret.txt"],
+                         "the whole repo, read only")
+        self.assertEqual((await self.get(sid, "file", root=rid, path="docs/plan.md")).json()["content"], "# Plan")
+        self.assertEqual([f["path"] for f in (await self.get(sid, "changes", root=rid)).json()["files"]], ["docs/plan.md"])
+        # A file card names a file whole, relative or clipped for display: it opens in its own root.
+        found = (await self.get(sid, "locate", path=str(repo / "docs" / "plan.md"))).json()
+        self.assertEqual(found, dict(root=rid, path="docs/plan.md"))
+        clipped = str(week / "W1 Deliverable - Fix the Ch") + " … " + "xyz"
+        self.assertEqual((await self.get(sid, "locate", path=clipped)).json(),
+                         dict(root="vault", path="12 - Fedstack/Week 1/W1 Deliverable - Fix the Checkout.md"))
+        # Nothing the chat never touched becomes browsable: no root outside these, no way out of one.
+        self.assertEqual((await self.get(sid, "locate", path=str(base / "elsewhere" / "x.txt"))).status_code, 404)
+        self.assertEqual((await self.get(sid, "tree", root="p000000000000")).status_code, 404, "a made-up root")
+        self.assertEqual((await self.get(sid, "file", root=rid, path="../loose/a.txt")).status_code, 400)
+        self.assertEqual((await self.get(sid, "file", root=rid, path="docs/../../loose/a.txt")).status_code, 400)
+        self.assertEqual((await self.get(sid, "tree", root=rid, path="..")).status_code, 400)
+        link = repo / "out"
+        if make_test_directory_link(link, base):
+            self.addCleanup(remove_test_directory_link, link)
+            self.assertEqual((await self.get(sid, "file", root=rid, path="out/loose/a.txt")).status_code, 400)
+        other = self.chat()
+        self.assertEqual((await self.get(other, "tree", root=rid)).status_code, 404, "another chat does not get this root")
+
+    async def test_an_older_chat_finds_its_roots_in_its_replies_edit_steps(self):
+        base = Path(self.temp.name)
+        repo = base / "fedstack"
+        (repo / ".git").mkdir(parents=True)
+        (repo / "Deliverable - Fix the Checkout That Oversold the Sale.md").write_text("old")
+        target = str(repo / "Deliverable - Fix the Checkout That Ov") + " … rin"   # clipped for display, as kept
+        sid = self.chat(messages=[dict(role="user", content="go"), dict(role="assistant", content="done", work=dict(steps=[
+            dict(name="Read", kind="read", target=str(repo / "README.md"), ok=True),
+            dict(name="Edit", kind="edit", target=target, ok=True),
+            dict(name="Edit", kind="edit", target=str(base / "failed.md"), ok=False)]))])
+        self.assertEqual(ws.reason(session_manager.get_session(sid)), dict(show=True, why=["files"], made=0))
+        roots = (await self.get(sid, "roots")).json()["roots"]
+        self.assertEqual([(r["label"], r["changed"]) for r in roots], [("fedstack", 1)], "no vault: the chat never worked there")
+        self.assertEqual((await self.get(sid, "locate", path=target)).json(),
+                         dict(root=roots[0]["id"], path="Deliverable - Fix the Checkout That Oversold the Sale.md"))
+        self.assertEqual(ws.reason(session_manager.get_session(self.chat(messages=[dict(role="assistant", content="x", work=dict(steps=[
+            dict(name="Read", kind="read", target=str(repo / "a.md"), ok=True)]))])))["show"], False, "reading is no reason")
+
+    async def test_a_generated_file_opens_in_the_workspace_and_can_be_published(self):
+        """CS-477 (2026-12-04): Codex built two .kt files in the generated files folder; the publisher refused that
+        folder, the reply linked them by local path, and their cards opened an empty Chat files."""
+        from core import chat_artifacts, image_gen
+        gen = Path(self.temp.name) / "generated_files"
+        gen.mkdir()
+        (gen / "MainActivity.kt").write_text("class MainActivity")
+        with patch.object(image_gen, "GENERATED_FILES_DIR", str(gen)):
+            sid = self.chat(messages=[dict(role="assistant", content="done", work=dict(steps=[
+                dict(name="apply_patch", kind="edit", target=str(gen / "MainActivity.kt"), ok=True)]))])
+            roots = (await self.get(sid, "roots")).json()["roots"]
+            self.assertEqual([(r["label"], r["changed"]) for r in roots], [("Generated files", 1)])
+            found = (await self.get(sid, "locate", path=str(gen / "MainActivity.kt"))).json()
+            self.assertEqual(found["path"], "MainActivity.kt")
+            self.assertEqual((await self.get(sid, "file", root=found["root"], path="MainActivity.kt")).json()["content"],
+                             "class MainActivity")
+            published = chat_artifacts.publish(sid, str(gen / "MainActivity.kt"))
+            self.assertTrue(published["url"].startswith("/generated-files/"))
+            with self.assertRaises(Exception):
+                chat_artifacts.publish(sid, str(Path(self.temp.name) / "elsewhere.kt"))
+
     # -- changes ------------------------------------------------------------------------------------------------
     async def test_changes_across_three_turns(self):
         (self.folder / "keep.txt").write_text("untouched\n")

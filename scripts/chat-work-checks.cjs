@@ -3,9 +3,9 @@
 // the notes/answer split) are scripts/test_chat_work_strip.cjs.
 //
 // A saved chat ("w1") stands in for the server while demoState.chatWork is set, with a reply that kept `work`; a live turn
-// ("w2") is driven step by step. Checked: a saved reply draws one closed strip ("Worked 48s · 3 steps" with a chip per
-// kind) and only its answer, its notes sit inside the strip and a step opens to what it did; file cards open Chat files
-// (no workspace yet); an old reply with no `work` draws as before; a live reply shows the running step with a spinner,
+// ("w2") is driven step by step. Checked: a saved reply draws one quiet closed line ("Read 2 files, ran a command, edited
+// 2 files": no border, no pills, no icons) and only its answer, its notes sit inside the strip, steps are a plain list
+// with edited files as links, and a step opens to what it did; file cards open the workspace (never Chat files); an old reply with no `work` draws as before; a live reply shows the running step with a spinner,
 // folds the model's notes, ends with "Worked Ns", the answer and a file card; Night and Parchment; a phone gets 44 px
 // targets and no sideways scroll. Pictures go to CHAT_WORK_SHOTS (default data/ui-review/chat-work).
 const assert = require('node:assert/strict');
@@ -97,8 +97,13 @@ module.exports = async ({ js, win, waitFor, delay, navigate, work, root }) => {
       await waitFor("document.querySelectorAll('#chat-messages .work-strip').length === 1");
       const strip = '#chat-messages .work-strip';
       assert.equal(await js(`document.querySelector(${q(strip)}).open`), false, `${look}: closed by default`);
-      assert.equal(await text(`${strip} .work-sum`), 'Worked 48s · 5 steps');
-      assert.deepEqual(await js(`[...document.querySelectorAll(${q(strip + ' .work-chip-text')})].map(n => n.textContent)`), ['Read 2 files', 'Terminal', 'Edited 2 files'], `${look}: a chip per kind`);
+      assert.equal(await text(`${strip} .work-sum`), 'Read 2 files, ran a command, edited 2 files');
+      // One quiet line (2026-12-04, David): no card border, no pills, no icons.
+      const calm = await js(`(() => { const n = document.querySelector(${q(strip)}), cs = getComputedStyle(n); return { border: cs.borderTopWidth, bg: cs.backgroundColor, pills: n.querySelectorAll('.work-chip, svg, .connector-mark').length,
+        h: Math.round(n.querySelector('summary').getBoundingClientRect().height) }; })()`);
+      assert.deepEqual([calm.border, calm.bg, calm.pills], ['0px', 'rgba(0, 0, 0, 0)', 0], `${look}: plain text: ${JSON.stringify(calm)}`);
+      assert.ok(calm.h <= 28, `${look}: one line: ${calm.h}`);
+      await shot(`strip-collapsed-${look}`);
       const msgs = await js("[...document.querySelectorAll('#chat-messages .msg.assistant .msg-body')].map(n => n.textContent.trim())");
       assert.equal(msgs[0], ANSWER.trim(), `${look}: the reply shows only its answer: ${msgs[0]}`);
       assert.ok(!msgs[0].includes('composite key'), 'the notes are not in the reply');
@@ -109,17 +114,22 @@ module.exports = async ({ js, win, waitFor, delay, navigate, work, root }) => {
       await js(`document.querySelector(${q(strip)}).open = true`);
       await waitFor("!!document.querySelector('#chat-messages .work-notes')");
       assert.ok((await text('#chat-messages .work-notes')).includes('composite key'), `${look}: the notes sit inside the strip`);
-      assert.deepEqual(await js("[...document.querySelectorAll('#chat-messages .work-body > :not(.work-notes) > summary .work-step-verb')].map(n => n.textContent)"),
-        ['Read 2 files', 'Ran', 'Edited', 'Edited'], `${look}: reads fold into one row: steps listed`);
+      assert.deepEqual(await js("[...document.querySelectorAll('#chat-messages .work-body > .work-step > summary .work-step-verb')].map(n => n.textContent)"),
+        ['Read', 'Read', 'Ran', 'Edited', 'Edited'], `${look}: a plain list of steps`);
+      assert.deepEqual(await js("[...document.querySelectorAll('#chat-messages .work-body .work-step-file')].map(n => n.textContent)"), ['db/schema.sql', 'docs/SQL-02 write-up.md'],
+        `${look}: an edited file is a link`);
+      await shot(`strip-expanded-${look}`);
       await js("document.querySelectorAll('#chat-messages .work-step')[2].open = true");   // the Ran step
       await waitFor("!!document.querySelector('#chat-messages .work-step[open] .run-step-detail')");
       assert.ok((await text('#chat-messages .work-step[open] .work-step-detail')).includes('psql'), `${look}: a step opens to what it did`);
       await shot(`saved-${look}`);
       await js(`document.querySelector(${q(strip)}).open = false`);
-      // A file card opens Chat files while there is no workspace to open it in.
+      // A file card, and a file link in the strip, open the workspace at that file: never Chat files.
       await click('#chat-messages .work-file');
-      await waitFor("!!document.querySelector('.chat-files-panel, [data-pane-kind=\"files\"]')");
-      await js("document.querySelector('.chat-files-panel [aria-label*=\"Close\"], [data-pane-kind=\"files\"] [aria-label*=\"Close\"]')?.click()");
+      await waitFor("!!document.querySelector('.chat-workspace-pane')");
+      assert.ok(!(await js("!!document.querySelector('.chat-files-panel, [data-pane-kind=\"files\"]')")), `${look}: not Chat files`);
+      await js("document.querySelector('.chat-side-panel .sp-close')?.click()");
+      await waitFor("!document.querySelector('.chat-workspace-pane')");
       assert.ok(!(await js("document.documentElement.scrollWidth > innerWidth + 1")), `${look}: no sideways scroll`);
     }
 
@@ -136,9 +146,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, work, root }) => {
     work.step({ phase: 'started', id: 'l2', name: 'Edit', kind: 'edit', summary: 'src/CoursePage.jsx', at: T + 102, text_at: 25 });
     const live = '#chat-messages .work-strip';
     await waitFor(`!!document.querySelector(${q(live + ':not([hidden])')})`);
-    assert.ok(await js(`!!document.querySelector(${q(live + ' .work-spinner')})`), 'a spinner while it runs');
-    assert.ok((await text(live + ' > summary .work-head')).startsWith('Editing'), 'the running step: ' + await text(live + ' > summary .work-head'));
-    assert.ok((await text(live + ' .work-sum-target')).includes('CoursePage.jsx'));
+    assert.ok(await js(`!document.querySelector(${q(live + ' > summary .work-live')}).hidden`), 'a live dot while it runs');
+    assert.equal(await text(live + ' .work-sum'), 'Read 1 file, editing CoursePage.jsx', 'the same line with the running step');
     assert.equal(await js("document.querySelector('#chat-messages .msg.assistant:last-of-type .msg-body')?.textContent.includes('Checking') || false"), false, 'the model\'s note left the reply for the strip');
     await shot('live-running');
     work.step({ phase: 'finished', id: 'l2', name: 'Edit', kind: 'edit', ok: true, seconds: 0.4, at: T + 103, output: 'ok', text_at: 25 });
@@ -157,8 +166,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, work, root }) => {
     work.chunk('Done: the Enroll button is on the course page.');
     await waitFor("document.querySelector('#chat-messages .msg.assistant:last-of-type .msg-body')?.textContent.includes('Done: the Enroll')");
     work.finish();
-    await waitFor(`/^Worked \\d+s · 3 steps$/.test(document.querySelector(${q(live + ' .work-sum')})?.textContent || '')`);
-    assert.ok(!(await js(`!!document.querySelector(${q(live + ' .work-spinner')})`)), 'no spinner once it is over');
+    await waitFor(`document.querySelector(${q(live + ' .work-sum')})?.textContent === 'Read 1 file, edited CoursePage.jsx, ran a command'`);
+    assert.ok(await js(`document.querySelector(${q(live + ' > summary .work-live')}).hidden`), 'no live dot once it is over');
     await waitFor("!!document.querySelector('#chat-messages .work-file')");
     assert.deepEqual(await js("[...document.querySelectorAll('#chat-messages .work-file')].map(n => n.title)"), ['src/CoursePage.jsx']);
     await js(`document.querySelector(${q(live)}).open = true`);
@@ -184,7 +193,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, work, root }) => {
     await js("localStorage.setItem('kairos:chat-rail', 'closed')");   // as ui-smoke starts it
     await setTheme(startTheme);
   }
-  console.log('PASS: the work strip (a saved reply closed with its chips and only its answer, notes and steps inside, a step opens to what it did, file cards, an old reply unchanged; a live reply with the running step, folded notes and a finished strip; Night and Parchment; a phone).');
+  console.log('PASS: the work strip (a saved reply as one quiet line and only its answer, notes and a plain step list inside with file links, a step opens to what it did, file cards open the workspace, an old reply unchanged; a live reply with the running step, folded notes and a finished strip; Night and Parchment; a phone).');
 };
 
 module.exports.backend = backend;

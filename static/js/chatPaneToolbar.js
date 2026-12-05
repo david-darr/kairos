@@ -3,7 +3,7 @@ import { paneIsOpen, closePaneKind } from './chatPaneStack.js';
 import { showArtifactPane } from './chatContent.js';
 import { ICONS } from './icons.js';
 import { openBrowser, closeBrowser, isBrowserOpen } from './browserPane.js';
-import { openChatWorkspace, isChatWorkspaceOpen, workspaceChangedCount, refreshWorkspace, hasWorkspace, maybeAutoOpenWorkspace, openWorkspaceFile } from './chatWorkspacePane.js';
+import { openChatWorkspace, isChatWorkspaceOpen, workspaceChangedCount, refreshWorkspace, hasWorkspace, openWorkspaceFile } from './chatWorkspacePane.js';
 import { chatSidePanel } from './chatSidePanel.js';
 
 const ICON_CODE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5 10.5 19"/></svg>';
@@ -91,13 +91,11 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
   for (const event of REPAINT) document.addEventListener(event, paint);
   const wrote = event => {
     if (event.detail?.sessionId !== getSessionId()) return;
+    // The workspace never opens by itself (2026-12-04, David): a write refreshes it and its button, nothing more.
     refreshWorkspace(event.detail.sessionId);
-    // The first file a chat writes brings its workspace up beside the chat, without taking focus (never on a phone,
-    // never over another side pane, never again after the person closed it).
-    maybeAutoOpenWorkspace(event.detail.sessionId);
     paint();
   };
-  // A file card under a reply: in a chat with a workspace it opens there, at that file. Otherwise the default runs (Chat files).
+  // A file card under a reply or a file in the work strip: the workspace opens at that file, in whichever root it is in.
   const openCard = event => {
     const { sessionId, path } = event.detail || {};
     if (sessionId && sessionId === getSessionId() && path && openWorkspaceFile(sessionId, path)) event.preventDefault();

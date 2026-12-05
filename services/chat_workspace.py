@@ -1,5 +1,6 @@
 """Owner-only, read-only filesystem view of a chat's work."""
 import difflib
+import hashlib
 import json
 import logging
 import os
@@ -13,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from core import accounts, file_checkpoints, workspace as workspace_guard
+from core.constants import DATA_DIR
 from core.auth import SINGLE_USER, auth_manager
 from core.session_manager import session_manager
 from core.vault import chosen_vault_dir
@@ -35,6 +37,10 @@ MAX_FILE_RESPONSE_BYTES = 2 * TEXT_CAP
 PATCH_CAP = 100_000
 MAX_DIFF_LINES = 1200
 MAX_DIFF_PAIR_WORK = 300_000
+MAX_TOUCHED = 200
+MAX_ROOTS = 6
+MAX_SKIPPED = 20_000
+CLIP = ' … '
 HIDDEN = file_checkpoints.SKIP_DIRS | {'.obsidian', '.trash'}
 CREDENTIAL_STORES = {
     '.aws', '.azure', '.kube', '.docker', '.password-store', '.config', '.git-credentials',
@@ -49,7 +55,7 @@ LANGUAGES = {'.py': 'python', '.js': 'javascript', '.mjs': 'javascript', '.cjs':
              '.ts': 'typescript', '.tsx': 'tsx', '.json': 'json', '.md': 'markdown', '.markdown': 'markdown',
              '.html': 'html', '.htm': 'html', '.css': 'css', '.sql': 'sql', '.yml': 'yaml', '.yaml': 'yaml',
              '.toml': 'toml', '.sh': 'shell', '.ps1': 'powershell', '.rs': 'rust', '.go': 'go', '.java': 'java',
-             '.c': 'c', '.h': 'c', '.cpp': 'cpp', '.cs': 'csharp', '.rb': 'ruby', '.php': 'php', '.txt': 'text'}
+             '.kt': 'kotlin', '.kts': 'kotlin', '.c': 'c', '.h': 'c', '.cpp': 'cpp', '.cs': 'csharp', '.rb': 'ruby', '.php': 'php', '.txt': 'text'}
 
 _lock = threading.Lock()
 _meta = OrderedDict()
@@ -80,21 +86,149 @@ def _allowed_name(name):
         raise ValueError('This file is not shown.')
 
 
+def _same(a, b):
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def _under(path, folder):
+    """Whether `path` is `folder` or inside it, by name (case-folded on Windows). Nothing is opened."""
+    child, parent = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(folder))
+    return child == parent or child.startswith(parent.rstrip(os.sep) + os.sep)
+
+
+def _unclip(text):
+    """A file as a step's target names it: whole, or clipped for display as `head … tail` (core/runs.clip_ends). A
+    clipped one is the single file in its folder whose name starts with the head (the tail can be cut JSON)."""
+    if CLIP not in text:
+        return Path(text)
+    head = text.partition(CLIP)[0].replace('\\', '/')
+    folder, _, start = head.rpartition('/')
+    if not folder or not start or not os.path.isabs(folder + '/'):
+        return None
+    try:
+        with os.scandir(folder) as entries:
+            names = [entry.name for entry in islice(entries, MAX_SCAN) if entry.name.startswith(start)]
+    except OSError:
+        return None
+    return Path(folder, names[0]) if len(names) == 1 else None
+
+
+def _edit_targets(session):
+    """Files the chat's own replies say they edited or wrote (each reply's `work`, core/work_steps.py), oldest first."""
+    for message in session.get('messages') or []:
+        for step in (message.get('work') or {}).get('steps') or []:
+            if step.get('kind') == 'edit' and step.get('ok') is not False and step.get('target'):
+                yield from (part for part in re.split(r',\s*', str(step['target'])) if part)
+
+
+def touched_files(session):
+    """Whole paths of the files this chat's own tools made or changed, newest last: files it made (chat_files),
+    writes recorded as they happened (`workspace_files`, note_write) and the edit steps its replies kept. The workspace's
+    roots are derived from these alone, so no folder the chat never worked in becomes browsable."""
+    seen = OrderedDict()
+
+    def add(path):
+        if path is None or not path.is_absolute() or '..' in path.parts:
+            return
+        key = os.path.normcase(str(path))
+        seen.pop(key, None)
+        seen[key] = path
+
+    for entry in session.get('chat_files') or []:
+        if entry.get('origin') == 'created' and entry.get('root') and entry.get('path'):
+            add(Path(entry['root'], entry['path']))
+    for name in session.get('workspace_files') or []:
+        add(Path(name))
+    for target in islice(_edit_targets(session), MAX_TOUCHED * 2):
+        add(_unclip(target))
+    return list(seen.values())[-MAX_TOUCHED:]
+
+
+def _home_like(folder):
+    """A folder too wide to be a workspace: a drive or filesystem root, the home folder or anything holding it."""
+    home = Path.home()
+    return len(folder.parts) < 3 or _under(home, folder)
+
+
+def generated_roots(machine):
+    """The folders a model is told to build downloadable files in: this account's generated files, and (on the machine
+    owner's account) the shared one older chats were told about before accounts had their own (core/image_gen.py)."""
+    from core import image_gen
+    folders = [Path(os.path.abspath(image_gen.generated_files_dir()))]
+    legacy = Path(os.path.abspath(os.path.join(DATA_DIR, 'generated_files')))
+    return folders + [legacy] if machine and not _same(legacy, folders[0]) else folders
+
+
+def _root_of(file, pinned, vault, machine=True):
+    """The folder a touched file is shown in: the chat's own folder, the vault, a generated files folder, the git repo
+    it is in, or its own folder. Never anything else in the app's data folder."""
+    if pinned and _under(file, pinned):
+        return pinned
+    if _under(file, vault):
+        return vault
+    for folder in generated_roots(machine):
+        if _under(file, folder):
+            return folder
+    if _under(file, DATA_DIR):
+        return None
+    for parent in islice(file.parents, 24):
+        if _home_like(parent):
+            break
+        if (parent / '.git').exists():
+            return parent
+    return None if _home_like(file.parent) else file.parent
+
+
+def roots_of(session):
+    """This chat's roots as (id, path), the one its newest touched file is in first. The pinned folder is always one;
+    the vault is one when the chat has no folder and no other root (the old default) or when it worked there."""
+    account = accounts.effective_account()
+    machine = accounts.has_machine_access(account)
+    pinned = session.get('workspace_dir') if machine else None
+    pinned = Path(os.path.abspath(pinned)) if pinned else None
+    vault = Path(os.path.abspath(chosen_vault_dir(account)))
+    found = OrderedDict()
+    for file in reversed(touched_files(session)):
+        folder = _root_of(file, pinned, vault, machine)
+        if folder is None or (not machine and folder != vault):
+            continue
+        rid = ('folder' if pinned and _same(folder, pinned) else 'vault' if _same(folder, vault)
+               else 'p' + hashlib.sha1(os.path.normcase(str(folder)).encode()).hexdigest()[:12])
+        found.setdefault(rid, folder)
+        if len(found) == MAX_ROOTS:
+            break
+    if pinned or session.get('forge'):
+        found.setdefault('folder', pinned)
+    elif not found:
+        found['vault'] = vault
+    return list(found.items())
+
+
 @contextmanager
 def _root(session, requested=None):
+    """One root of this chat, opened. None is its own folder (or the vault): the root checkpoints are attributed to.
+    Any other id must be one roots_of() derives from this chat's own record, so a tampered id finds nothing."""
     account = accounts.effective_account()
     privacy = confined_files.private_guard(account)
     pinned = session.get('workspace_dir')
     kind = 'folder' if pinned or session.get('forge') else 'vault'
-    if requested and kind != requested:
-        raise KeyError('root not found')
-    if kind == 'folder':
+    derived = None
+    if requested and requested != kind:
+        derived = dict(roots_of(session)).get(requested)
+        if derived is None:
+            raise KeyError('root not found')
+    if derived is not None:
+        if requested != 'vault':
+            accounts.require_machine_access('Workspace')
+        kind, path = ('vault' if requested == 'vault' else 'folder'), derived
+    elif kind == 'folder':
         accounts.require_machine_access('Workspace')
         if not pinned:
             raise ValueError('Forge workspace is unavailable.')
         path = Path(os.path.abspath(pinned))
     else:
         path = Path(os.path.abspath(chosen_vault_dir(account)))
+    rid = requested or kind
 
     def check_root(canonical):
         privacy(canonical)
@@ -130,19 +264,21 @@ def _root(session, requested=None):
         else:
             path = opened.path
             check_root(path)
-            if session.get('forge'):
+            if session.get('forge') and derived is None:
                 from services.forge_sessions import forge_sessions
                 verified = forge_sessions.workspace(session['id'])
                 with confined_files.anchor(verified) as forge_root:
                     if forge_root.identity != opened.identity:
                         raise ValueError('Forge workspace changed.')
-        yield SimpleNamespace(id=kind, label='Vault' if kind == 'vault' else path.name or str(path),
+        generated = derived is not None and any(_same(path, folder) for folder in generated_roots(True))
+        yield SimpleNamespace(id=rid, kind=kind, label='Vault' if kind == 'vault' else 'Generated files' if generated
+                              else path.name or str(path),
                               path=path, opened=opened, policy=policy,
                               identity=opened.identity if opened else None)
 
 
 def _public(root):
-    return dict(id=root.id, kind=root.id, label=root.label, path=str(root.path))
+    return dict(id=root.id, kind=root.kind, label=root.label, path=str(root.path))
 
 
 def _relative(root, path):
@@ -164,13 +300,16 @@ def _event_meta(event):
     roots = [
         dict(identity=r.get('identity'), changes=r.get('workspace_changes', [])[:MAX_CHANGES],
              created_unprotected=r.get('workspace_unprotected', [])[:MAX_CHANGES],
-             before_files=r.get('before_files', {}) if running else {})
+             before_files=r.get('before_files', {}) if running else {},
+             # What this turn's snapshot could not see (too large, too many): a file there is the chat's word alone.
+             skipped=frozenset(islice(set(r.get('before_skipped') or ()) | set(r.get('after_skipped') or ()), MAX_SKIPPED)))
         for r in event['roots'][:8]
     ]
     outside = event.get('workspace_outside', [])[:MAX_OUTSIDE]
-    if running or outside or any(r['changes'] or r['created_unprotected'] for r in roots):
-        return dict(id=event['id'], source=event['source'], created=event['created'], finished=event.get('finished'),
-                    status='running' if running else 'changed', roots=roots, outside=outside)
+    changed = outside or any(r['changes'] or r['created_unprotected'] for r in roots)
+    return dict(id=event['id'], source=event['source'], created=event['created'], finished=event.get('finished'),
+                status='running' if running else 'changed' if changed else 'unchanged', roots=roots, outside=outside,
+                primary=event.get('workspace_identity'))
 
 
 def _event_file(file, stamp, size):
@@ -200,7 +339,7 @@ def _event_file(file, stamp, size):
     return meta
 
 
-def _events(session_id):
+def _events(session_id, statuses=('changed', 'running')):
     source = f'chat:{session_id}'
     found, spent, truncated = [], 0, False
     archive = file_checkpoints.store() / 'events'
@@ -224,7 +363,7 @@ def _events(session_id):
                 continue
             spent += size
             meta = _event_file(archive / filename, (mtime, size, inode), size)
-            if meta and meta['source'] == source and meta['status'] in ('changed', 'running'):
+            if meta and meta['source'] == source and meta['status'] in statuses:
                 found.append(meta)
     except FileNotFoundError:
         pass
@@ -402,9 +541,9 @@ def _outside_name(candidate, account):
         return None
 
 
-def changes(session):
+def changes(session, root_id=None):
     sid = session['id']
-    with _root(session) as root:
+    with _root(session, root_id) as root:
         events, truncated = _events(sid)
         live, live_outside, checkpoint = _live(sid, root)
         running, base = _running(events, root, checkpoint)
@@ -444,6 +583,13 @@ def changes(session):
                 row.update({flag: True for flag in ('via_shell', 'uncertain') if entry.get(flag)})
             remaining -= _size(row) + 1
             files.append(row)
+        # Files this chat wrote here that no checkpoint holds (a folder outside the ones a turn snapshots): named, no lines.
+        for name, status in _touched_in(session, root).items():
+            if name not in whole and len(files) < MAX_CHANGES:
+                row = dict(path=name, status=status, added=None, removed=None, binary=False, too_large=False,
+                           turns=0, last_changed=None, live=False)
+                remaining -= _size(row) + 1
+                files.append(row)
         if live:
             rows = []
             for name, observed in live.items():
@@ -482,17 +628,54 @@ def _processing(sid):
     return chat_live.is_processing(sid)
 
 
+def _unseen(session, root):
+    """None when no turn of this chat attributed changes in this root (only a turn's own folder is attributed,
+    attribute()); else the names its snapshots could not see. Where a snapshot did look, the checkpoint decides what
+    changed; elsewhere the chat's own record of its writes does."""
+    events, _ = _events(session['id'], ('changed', 'running', 'unchanged'))
+    infos = [info for info in (_root_event(event, root) for event in events if event.get('primary') == root.identity) if info]
+    return frozenset().union(*(info['skipped'] for info in infos)) if infos else None
+
+
+def _touched_in(session, root):
+    """The files this chat touched (touched_files) that are in this root, as {relative path: 'added' or 'modified'}:
+    those no checkpoint could see. A file no longer there is left out."""
+    out = {}
+    if not root.opened:
+        return out
+    unseen = _unseen(session, root)
+    made = {os.path.normcase(str(Path(entry['root'], entry['path']))) for entry in session.get('chat_files') or []
+            if entry.get('origin') == 'created' and entry.get('root') and entry.get('path')}
+    top = len(root.path.parts)
+    for file in touched_files(session):
+        if not _under(file, root.path) or len(file.parts) <= top:
+            continue
+        try:
+            name = '/'.join(file.parts[top:])
+            confined_files.components(name)
+            with root.opened.open(name, allow_missing=True, policy=root.policy) as (path, handle, is_dir):
+                if handle is None or is_dir or (unseen is not None and _relative(root, path) not in unseen):
+                    continue
+                out[_relative(root, path)] = 'added' if os.path.normcase(str(file)) in made else 'modified'
+        except (OSError, ValueError):
+            continue
+    return out
+
+
 def _marks(session, root):
     events, _ = _events(session['id'])
     rows = _summary(session['id'], root, events)
-    return {name: ('modified' if row['live'] or (row['before'] and row['after'])
-                   else 'deleted' if row['before'] else 'added') for name, row in rows.items()}
+    marks = _touched_in(session, root)
+    marks.update({name: ('modified' if row['live'] or (row['before'] and row['after'])
+                         else 'deleted' if row['before'] else 'added') for name, row in rows.items()})
+    return marks
 
 
 def reason(session):
-    """Why this chat has a workspace to show, or that it has none: a pinned folder, files it made or changed, or a file
-    being written now. Read from the chat's own record (no folder is listed, no checkpoint is read), so the family and
-    rail routes can carry it for every chat that opens. A plain question-and-answer chat has no reason."""
+    """Why this chat has a workspace to show, or that it has none: a pinned folder, files it made or changed (in its
+    own folder or anywhere else), or a file being written now. Read from the chat's own record (no folder is listed, no
+    checkpoint is read), so the family and rail routes can carry it for every chat that opens. A plain question-and-answer
+    chat has no reason."""
     why = []
     if session.get('workspace_dir'):
         why.append('folder')
@@ -500,27 +683,83 @@ def reason(session):
     with _lock:
         note = _touched.get((accounts.effective_account(), session['id']), {})
         live = bool(note.get('paths') or note.get('outside'))
-    if made or session.get('workspace_touched') or live:
+    if (made or session.get('workspace_touched') or session.get('workspace_files') or live
+            or next(_edit_targets(session), None)):
         why.append('files')
     return dict(show=bool(why), why=why, made=made)
 
 
 def describe(session):
-    with _root(session) as root:
-        changed = _marks(session, root)
-        parent = []
-        if root.id == 'vault' and changed:
-            for parts in zip(*(name.split('/')[:-1] for name in changed)):
-                if any(part != parts[0] for part in parts):
-                    break
-                parent.append(parts[0])
-        # The checked-out branch of a chat's own folder, for the workspace header (the vault is not shown as a repo).
-        branch = None
-        if root.id != 'vault':
-            from services import chat_rail
-            branch = chat_rail._branch(str(root.path))
-        return dict(roots=[dict(_public(root), start='/'.join(parent), branch=branch)],
-                    changed=len(changed), can_pin=root.id == 'vault')
+    """Every root of this chat (roots_of), the one it worked in last first: its name, where its tree starts, its branch
+    and how many files this chat changed there."""
+    out, total, failed = [], 0, None
+    for rid, _ in roots_of(session):
+        try:
+            with _root(session, rid) as root:
+                changed = _marks(session, root)
+                parent = []
+                if root.kind == 'vault' and changed:
+                    for parts in zip(*(name.split('/')[:-1] for name in changed)):
+                        if any(part != parts[0] for part in parts):
+                            break
+                        parent.append(parts[0])
+                # The checked-out branch of a folder, for the workspace header (the vault is not shown as a repo).
+                branch = None
+                if root.kind != 'vault':
+                    from services import chat_rail
+                    branch = chat_rail._branch(str(root.path))
+                out.append(dict(_public(root), start='/'.join(parent), branch=branch, changed=len(changed)))
+                total += len(changed)
+        except (KeyError, OSError, ValueError) as error:
+            failed = failed or error
+    if not out:
+        raise failed or KeyError('root not found')
+    return dict(roots=out, changed=total, can_pin=not session.get('workspace_dir') and not session.get('forge'))
+
+
+def locate(session, wanted):
+    """A file as a reply's card or work strip names it (whole, relative, or clipped `head … tail`) to {root, path}.
+    Only a file inside one of this chat's roots is found; a clipped name matches only files this chat touched."""
+    text = str(wanted or '').strip()
+    if not text or len(text) > 1024 or '\0' in text:
+        raise ValueError('Name a file.')
+    files = touched_files(session)
+    target = None
+    if CLIP in text:
+        head, _, tail = text.partition(CLIP)
+        hits = [file for file in files if os.path.normcase(str(file)).startswith(os.path.normcase(head))]
+        best = [file for file in hits if str(file).endswith(tail)] or hits
+        target = best[-1] if best else None
+    elif os.path.isabs(text):
+        target = Path(os.path.abspath(text))
+    else:
+        relative = re.sub(r'^(\./)+', '', text.replace('\\', '/'))
+        tail = os.path.normcase(os.sep + relative.replace('/', os.sep))
+        hits = [file for file in files if os.path.normcase(str(file)).endswith(tail)]
+        if hits:
+            target = hits[-1]
+        else:
+            with _root(session) as root:
+                confined_files.components(relative)
+                if _visible(root, relative, must_match=False):
+                    return dict(root=root.id, path=relative)
+    if target is not None:
+        for rid, folder in roots_of(session):
+            top = len(Path(os.path.abspath(folder)).parts)
+            if not _under(target, folder) or len(target.parts) <= top:
+                continue
+            name = '/'.join(target.parts[top:])
+            confined_files.components(name)
+            with _root(session, rid) as root:
+                if not root.opened:
+                    continue
+                try:
+                    with root.opened.open(name, allow_missing=True, policy=root.policy) as (path, handle, is_dir):
+                        if handle is not None and not is_dir:
+                            return dict(root=root.id, path=_relative(root, path))
+                except (OSError, ValueError):
+                    continue
+    raise FileNotFoundError('This file is not in this chat’s workspace.')
 
 
 def tree(session, root_id, name=''):
@@ -625,7 +864,7 @@ def note_write(session_id, turn_id, targets, *, checkpoint_id=None, checkpoint=N
         with _root(session) as root:
             if not root.opened:
                 return None
-            inside, outside = {}, {}
+            inside, outside, whole = {}, {}, []
             remaining = 8 * TEXT_CAP
             for target in targets[:MAX_CHANGES]:
                 candidate = Path(target)
@@ -642,6 +881,7 @@ def note_write(session_id, turn_id, targets, *, checkpoint_id=None, checkpoint=N
                         name = _outside_name(candidate, accounts.effective_account())
                         if name:
                             outside[name] = None
+                            whole.append(os.path.abspath(candidate))
                         continue
                     name = _relative(root, candidate)
                 else:
@@ -678,6 +918,7 @@ def note_write(session_id, turn_id, targets, *, checkpoint_id=None, checkpoint=N
                                   if name in shown or name in skipped or seen != before.get(name)}
                 if not inside and not outside:
                     return None
+                whole.extend(str(root.path.joinpath(*name.split('/'))) for name in inside)
                 if not note or note['turn'] != turn_id:
                     note = _touched[key] = dict(turn=turn_id, checkpoint=checkpoint_id, paths={}, outside={})
                 paths = note['paths'].setdefault(root.identity, {})
@@ -687,6 +928,8 @@ def note_write(session_id, turn_id, targets, *, checkpoint_id=None, checkpoint=N
                 for name in outside:
                     if len(note['outside']) < MAX_OUTSIDE:
                         note['outside'][name] = None
+            # Kept on the chat: the workspace's roots follow the files it wrote, wherever they are (roots_of).
+            session_manager.add_workspace_files(session_id, whole)
             return dict(type='workspace_changed', sessionId=session_id, turnId=turn_id,
                         paths=[dict(root=root.id, path=name) for name in inside], outside=list(outside))
     except (OSError, ValueError, KeyError):

@@ -106,27 +106,6 @@ export function diffRows(patch) {
   return rows;
 }
 
-// A path as a reply's file card names it, as a path inside the workspace folder: the card may give the whole path on
-// this computer or one from the folder. Null when it lies outside the folder.
-export function cardPath(path, rootPath = '') {
-  const clean = value => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '');
-  let file = clean(path).replace(/^\.\//, '');
-  const root = clean(rootPath);
-  const absolute = /^([A-Za-z]:)?\//.test(file);
-  if (absolute) {
-    if (!root || !file.toLowerCase().startsWith(root.toLowerCase() + '/')) return null;
-    file = file.slice(root.length + 1);
-  }
-  if (!file || file.split('/').some(part => part === '..' || part === '')) return null;
-  return file;
-}
-
-// Whether the workspace opens by itself when this chat writes a file: once per chat, on a desktop window with room,
-// never over another side pane, never after the person closed it, and never while it is already there.
-export function shouldAutoOpen({ width, phone, opened, dismissed, paneOpen, showing }) {
-  return !phone && width >= 1101 && !opened && !dismissed && !paneOpen && !showing;
-}
-
 // The Markdown blocks (each `start-end` lines) that hold a line this chat added.
 export const blockIsNew = (start, end, added) => (added || []).some(line => line >= start && line <= end);
 
@@ -261,9 +240,9 @@ export function createTree({ load, onOpen }) {
   return {
     element,
     // The roots answer: its label and where the tree opens.
-    async setRoot({ label: text, start }) {
+    async setRoot({ label: text, start, reset = false }) {
       state.rootLabel = text || 'Folder';
-      if (state.start !== (start || '')) { state.start = start || ''; state.open.clear(); state.cache.clear(); state.errors.clear(); token++; }
+      if (reset || state.start !== (start || '')) { state.start = start || ''; state.open.clear(); state.cache.clear(); state.errors.clear(); token++; }
       await read(state.start);
     },
     setChanges(files, outside) { state.changed = files || []; state.outside = outside || []; paint(); },
