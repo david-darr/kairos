@@ -32,7 +32,7 @@ from scripts.test_data_support import TestDataDirectory  # noqa: E402
 _fixture = TestDataDirectory(prefix="jarvis-drafts-test-")
 os.environ["JARVIS_DATA_DIR"] = str(Path(_fixture.name))
 
-from claude_agent_sdk import AssistantMessage, ResultMessage, ToolResultBlock, ToolUseBlock, UserMessage  # noqa: E402
+from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, ToolResultBlock, ToolUseBlock, UserMessage  # noqa: E402
 from claude_agent_sdk.types import StreamEvent  # noqa: E402
 
 from core import chat_makes, make_drafts, runs  # noqa: E402
@@ -302,6 +302,7 @@ class BrainTests(unittest.IsolatedAsyncioTestCase):
                     stream_event({"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": '{"file_path": "x", "content": "secret"}'}}),
                     AssistantMessage([ToolUseBlock("tu1", "mcp__hive_mind__make_create", json.loads(raw))], "fake"),
                     UserMessage(content=[ToolResultBlock(tool_use_id="tu1", content="[Make: Tip](/makes/0123456789ab)")]),
+                    AssistantMessage([TextBlock("[Make: Tip](/makes/0123456789ab)")], "fake"),
                     result()]
         events = await self._events(messages)
         inputs = [e for e in events if e.kind is runs.EventKind.TOOL_INPUT]
@@ -314,7 +315,7 @@ class BrainTests(unittest.IsolatedAsyncioTestCase):
         tally = runs.Tally()
         for e in events:
             tally.add(e)
-        self.assertEqual("".join(tally.parts), "Making it.", "the reply's text is unchanged")
+        self.assertEqual("".join(tally.parts), "[Make: Tip](/makes/0123456789ab)")
         self.assertEqual(tally.tool_calls, 1)
 
     async def test_no_argument_deltas_is_the_old_per_call_path(self):

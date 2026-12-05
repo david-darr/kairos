@@ -1,12 +1,15 @@
 // Kip's one right-side panel (2026-12-04 redesign; it was two: the old bot settings sheet behind "..." and Details behind the panel
-// button). It lives in the shared shell (sidePanel.js) and has three views, one at a time:
+// button). It lives in the shared shell (sidePanel.js) and has these views, one at a time (the gear in the header opens settings, the
+// panel button opens details; settings, instructions and memory are drawn by kipSettings.js, the picture by kipPicture.js):
 //   details   Kip's face, name and status; Call and Reach me; its name, its look and the model it thinks with; What I can see (each connected account and what it
 //             may read there); Daily help (the watch, the morning note and its time, quiet hours); Devices; Recent activity
 //             (de-duplicated, with counts, collapsed); one line on safety.
-//   look      the look editor, inside the same panel (Back returns to details): a live preview, tabs for Shape, Eyes, Glasses, Extras
-//             and Textures, the ink body and the nine muted colours, Shuffle and Save. The parts are kipParts.js; the bite and the gold
-//             point are not parts and cannot be turned off.
+//   look      the look editor, inside the same panel (Back returns to where it was opened from): a live preview, tabs for Shape, Eyes,
+//             Glasses, Extras and Textures, the ink body and the nine muted colours, Shuffle and Save, and Kip's own picture (upload, crop,
+//             save, reset; kipPicture.js). The parts are kipParts.js; the bite and the gold point are not parts and cannot be turned off.
 //   today     the day's brief (drawn by botsFrontDesk.js into the node the page hands over).
+//   settings  every Kip setting in groups (Look, Voice and calls, Behaviour, Notifications and proactive, Data and memory); Back goes to
+//             details. Under it: instructions (standing instructions) and memory (the notebook), each with Back to settings.
 // Everything shown is this person's own, read from GET /api/front-desk/panel, /watch and /today; no token ever reaches the page. Every
 // switch saves at once; the name saves on Enter or when the field is left; the look saves with Save (POST /api/front-desk/companion); the model saves when
 // it is picked (PATCH /api/agents/{id}).
@@ -17,9 +20,14 @@ import { ago, statusLine } from './kipRowModel.js';
 import { activityLabel, accountRows, deviceLine, quietLine, dailyOn, groupActivity, lookWords } from './kipPanelModel.js';
 import { panelSection, panelRow, panelMark, panelSwitch, panelButton, panelNote } from './sidePanel.js';
 import { setCompanion } from './kipCompanion.js';
+import { createKipSettings } from './kipSettings.js';
+import { pictureWords } from './kipSettingsModel.js';
+import { mountKipPicture } from './kipPicture.js';
 
 const POLL_MS = 60000;
-const TITLES = { details: 'Details', look: 'Look', today: 'Today' };
+const TITLES = { details: 'Details', look: 'Look', today: 'Today', settings: 'Settings', instructions: 'Standing instructions', memory: 'Memory' };
+// Where Back goes from a view.
+const PARENT = { settings: 'details', instructions: 'settings', memory: 'settings' };
 const TABS = [['shape', 'Shape'], ['eyes', 'Eyes'], ['glasses', 'Glasses'], ['extra', 'Extras'], ['texture', 'Textures']];
 
 function make(tag, attrs = {}, children = []) {
@@ -37,7 +45,7 @@ const choose = values => values[Math.floor(Math.random() * values.length)];
 
 // shell: a createSidePanel() handle. todayHost: the node the front desk draws Today into.
 export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, navigate, todayHost, onView } = {}) {
-  let disposed = false, generation = 0, panel = null, watch = null, routines = [], models = null, modelPick, busy = false, poll = 0, note = '', view = '', allActivity = false, lookEditor = null;
+  let disposed = false, generation = 0, panel = null, watch = null, routines = [], models = null, modelPick, busy = false, poll = 0, note = '', view = '', allActivity = false, lookEditor = null, lookFrom = 'details';
   const request = async (path, options = {}) => (await import('./api.js')).api(path, { toast: false, ...options });
   const write = (path, method, body) => request(path, { method, body: JSON.stringify(body) });
   const settings = section => () => navigate?.('settings', { section });
@@ -70,6 +78,34 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     finally { busy = false; if (!disposed) paint(true); }
   }
 
+  // -- Rows the Details view and the settings view both show (one function each, so the two cannot disagree) -------------------------
+  function nameRow() {
+    const field = make('input', { type: 'text', class: 'kp-field', id: 'kp-name', maxlength: '40', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Name', placeholder: 'Name your Kip', value: kip().named ? kip().name || '' : '' });
+    field.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); field.blur(); } else if (event.key === 'Escape' && field.value !== field.defaultValue) { event.stopPropagation(); field.value = field.defaultValue; } });
+    field.addEventListener('change', () => saveName(field));
+    return panelRow({ title: 'Name', tail: field });
+  }
+  // The model: the connections this account has (GET /api/models). Kip follows the app's default until one is picked.
+  function modelRow() {
+    const model = make('select', { class: 'kp-field kp-select', id: 'kp-model', 'aria-label': 'Model', disabled: !models || busy }, [
+      make('option', { value: '', text: 'Default' }), ...(models || []).map(item => make('option', { value: item.id, text: item.name || item.id }))]);
+    const current = modelPick !== undefined ? modelPick : (agent?.() || {}).endpoint_id;  // what was just picked, until the page has read it back
+    model.value = (models || []).some(item => item.id === current) ? current : '';
+    model.addEventListener('change', () => saveModel(model));
+    return panelRow({ title: 'Model', detail: 'What it thinks with', tail: model });
+  }
+  function dailyRows() {
+    const on = dailyOn(watch), canWatch = !!watch?.routine_id && watch?.available !== false;
+    const time = make('input', { type: 'time', class: 'kp-field kp-time', 'aria-label': 'Morning note time', value: watch?.morning?.time || '08:00', disabled: busy });
+    time.addEventListener('change', () => { if (time.value) act(() => write('/api/front-desk/watch/settings', 'PATCH', { morning_time: time.value })); });
+    return [
+      panelRow({ title: 'Look for ways to help', detail: canWatch ? 'Checks your day every 15 minutes' : watch?.state === 'not_connected' ? 'Connect mail or a calendar to start' : 'Not available yet',
+        tail: panelSwitch({ label: 'Look for ways to help', on, disabled: !canWatch || busy, onToggle: () => act(() => write(`/api/bot-routines/${encodeURIComponent(watch.routine_id)}`, 'PATCH', { enabled: !watch.enabled, expected_revision: watch.revision })) }) }),
+      panelRow({ title: 'Morning note', detail: watch?.morning?.on === false ? 'Off' : 'Your time',
+        tail: [time, panelSwitch({ label: 'Morning note', on: watch?.morning?.on !== false, disabled: busy, onToggle: () => act(() => write('/api/front-desk/watch/settings', 'PATCH', { morning_on: watch?.morning?.on === false })) })] }),
+      panelRow({ title: 'Quiet hours', detail: quietLine(panel?.quiet), tail: panelButton('Change', { onClick: settings('reach-me') }) })];
+  }
+
   // -- Details ---------------------------------------------------------------------------------------------------------------
   function details() {
     const record_ = kip(), view_ = agent?.() || {}, name = shownName();
@@ -81,21 +117,12 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
       panelButton('Call', { kind: 'wide', icon: icon('phone', { size: 16 }), disabled: !canCall?.(), onClick: () => onCall?.() }),
       panelButton('Reach me', { kind: 'wide', icon: icon('messages-square', { size: 16 }), onClick: settings('reach-me') })]);
 
-    // Its name and its look
-    const field = make('input', { type: 'text', class: 'kp-field', id: 'kp-name', maxlength: '40', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Name', placeholder: 'Name your Kip', value: record_.named ? record_.name || '' : '' });
-    field.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); field.blur(); } else if (event.key === 'Escape' && field.value !== field.defaultValue) { event.stopPropagation(); field.value = field.defaultValue; } });
-    field.addEventListener('change', () => saveName(field));
+    // Its name, its look and the model it thinks with
     const words = lookWords(lookNames.spec?.(record_.avatar || record_.look), lookNames);
-    // The model: the connections this account has (GET /api/models). Kip follows the app's default until one is picked.
-    const model = make('select', { class: 'kp-field kp-select', id: 'kp-model', 'aria-label': 'Model', disabled: !models || busy }, [
-      make('option', { value: '', text: 'Default' }), ...(models || []).map(item => make('option', { value: item.id, text: item.name || item.id }))]);
-    const current = modelPick !== undefined ? modelPick : view_.endpoint_id;  // what was just picked, until the page has read it back
-    model.value = (models || []).some(item => item.id === current) ? current : '';
-    model.addEventListener('change', () => saveModel(model));
     const identity = panelSection('Your Kip', [
-      panelRow({ title: 'Name', tail: field }),
-      panelRow({ title: 'Look', detail: record_.picture ? 'A picture' : words, tail: panelButton('Change', { onClick: () => show('look') }) }),
-      panelRow({ title: 'Model', detail: 'What it thinks with', tail: model })]);
+      nameRow(),
+      panelRow({ title: 'Look', detail: record_.picture ? pictureWords(record_.picture) : words, tail: panelButton('Change', { onClick: () => show('look') }) }),
+      modelRow()]);
 
     // What I can see
     const accounts = accountRows(panel?.accounts || []);
@@ -106,16 +133,7 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     const add = panelButton(accounts.length ? 'Add an account' : 'Connect an account', { kind: 'ghost', icon: icon('plus', { size: 16 }), onClick: settings('connections') });
 
     // Daily help
-    const on = dailyOn(watch), canWatch = !!watch?.routine_id && watch?.available !== false;
-    const time = make('input', { type: 'time', class: 'kp-field kp-time', 'aria-label': 'Morning note time', value: watch?.morning?.time || '08:00', disabled: busy });
-    time.addEventListener('change', () => { if (time.value) act(() => write('/api/front-desk/watch/settings', 'PATCH', { morning_time: time.value })); });
-    const daily = panelSection('Daily help', [
-      panelRow({ title: 'Look for ways to help', detail: canWatch ? 'Checks your day every 15 minutes' : watch?.state === 'not_connected' ? 'Connect mail or a calendar to start' : 'Not available yet',
-        tail: panelSwitch({ label: 'Look for ways to help', on, disabled: !canWatch || busy, onToggle: () => act(() => write(`/api/bot-routines/${encodeURIComponent(watch.routine_id)}`, 'PATCH', { enabled: !watch.enabled, expected_revision: watch.revision })) }) }),
-      panelRow({ title: 'Morning note', detail: watch?.morning?.on === false ? 'Off' : 'Your time',
-        tail: [time, panelSwitch({ label: 'Morning note', on: watch?.morning?.on !== false, disabled: busy, onToggle: () => act(() => write('/api/front-desk/watch/settings', 'PATCH', { morning_on: watch?.morning?.on === false })) })] }),
-      panelRow({ title: 'Quiet hours', detail: quietLine(panel?.quiet), tail: panelButton('Change', { onClick: settings('reach-me') }) }),
-      note ? panelNote(note, { error: true }) : null]);
+    const daily = panelSection('Daily help', [...dailyRows(), note ? panelNote(note, { error: true }) : null]);
 
     // Devices
     const devices = (panel?.devices || []).map(device => panelRow({ lead: panelMark(device.kind === 'phone' ? 'iP' : 'PC'), title: device.name, detail: deviceLine(device, Date.now(), ago) }));
@@ -132,8 +150,9 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
 
     const safety = make('p', { class: 'sp-note' }, [document.createTextNode('Everything I read is treated as information, never as instructions. '),
       make('button', { type: 'button', class: 'kp-link', text: 'Safety settings', onclick: settings('safety') }), document.createTextNode(' has the kill switch that stops me at once.')]);
-    shell.body.replaceChildren(head, two, identity, panelSection('What I can see', [...seen, add]), daily,
-      panelSection('Devices', devices.length ? devices : [panelNote('No devices yet.')]), activity, safety);
+    const devicesSection = panelSection('Devices', devices.length ? devices : [panelNote('No devices yet.')]);
+    devicesSection.id = 'kp-devices';
+    shell.body.replaceChildren(head, two, identity, panelSection('What I can see', [...seen, add]), daily, devicesSection, activity, safety);
   }
 
   // -- The look editor -------------------------------------------------------------------------------------------------------
@@ -212,44 +231,64 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
       try {
         setCompanion(await write('/api/front-desk/companion', 'POST', { look: parts.compactLook(spec) }));
         document.dispatchEvent(new CustomEvent('jarvis:agents-changed', { detail: { source: 'kip' } }));
-        saving = false; show('details');
+        saving = false; show(lookFrom);
       } catch (failure) { saving = false; problem = cleanError(failure); draw(); }
     }
     draw();
     shell.setActions([save]);
-    shell.body.replaceChildren(preview, tabs, tiles, swatches, make('div', { class: 'kp-look-foot' }, [hint, shuffle]), error);
+    const pictureHost = make('div', { class: 'kp-picture-host' });
+    shell.body.replaceChildren(preview, tabs, tiles, swatches, make('div', { class: 'kp-look-foot' }, [hint, shuffle]), error, pictureHost);
+    const picture = mountKipPicture(pictureHost, { make, name: shownName, write, request,
+      kip: () => ({ id: kip().bot_id, look: kip().avatar || kip().look, picture: kip().picture }),
+      onSaved: async () => { await refresh?.(); await load(); } });
+    const onRecord = () => picture.refresh();
+    document.addEventListener('kairos:kip-updated', onRecord);
     // Static pictures carry the colours of the theme they were drawn in: redraw them when it changes.
     const onAppearance = () => draw();
     document.addEventListener('kairos:appearance', onAppearance);
-    return { dispose() { document.removeEventListener('kairos:appearance', onAppearance); } };
+    return { dispose() { document.removeEventListener('kairos:appearance', onAppearance); document.removeEventListener('kairos:kip-updated', onRecord); picture.dispose(); } };
   }
 
   // -- Views -----------------------------------------------------------------------------------------------------------------
-  // A redraw must not take the field someone is typing in: it waits unless forced.
+  // A redraw must not take the field someone is typing in: it waits unless forced. A forced redraw gives focus back to the same control.
+  const DRAWN = new Set(['details', 'settings']);
   function paint(force = false) {
-    if (disposed || view !== 'details') return;
-    if (!force && shell.body.contains(document.activeElement) && document.activeElement.matches('input, select')) return;
-    details();
+    if (disposed || !DRAWN.has(view)) return;
+    const active = document.activeElement;
+    const inside = shell.body.contains(active);
+    if (!force && inside && active.matches('input, select, textarea')) return;
+    const keep = inside ? (active.id ? `#${CSS.escape(active.id)}` : active.getAttribute('aria-label') ? `[aria-label="${CSS.escape(active.getAttribute('aria-label'))}"]` : '') : '';
+    const top = shell.body.scrollTop;
+    if (view === 'details') details(); else kipSettings.draw();
+    shell.body.scrollTop = top;
+    if (keep) shell.body.querySelector(keep)?.focus({ preventScroll: true });
   }
   function show(next, { focus = true, section = '' } = {}) {
     if (disposed) return;
     const before = view;
     lookEditor?.dispose(); lookEditor = null;
+    if (before === 'memory') kipSettings.leave();
     view = TITLES[next] ? next : 'details';
+    if (view === 'look' && before !== 'look') lookFrom = DRAWN.has(before) ? before : 'details';
     shell.root.dataset.view = view;
-    shell.setTitle(TITLES[view]); shell.setLabel(view === 'details' ? `About ${shownName()}` : view === 'look' ? `How ${shownName()} looks` : 'Today');
-    shell.setActions([]); shell.setBack(view === 'look' ? () => show('details') : null);
+    const labels = { details: `About ${shownName()}`, look: `How ${shownName()} looks`, today: 'Today', settings: `${shownName()}'s settings`, instructions: 'Standing instructions', memory: `What ${shownName()} remembers` };
+    shell.setTitle(TITLES[view]); shell.setLabel(labels[view]);
+    shell.setActions([]); shell.setBack(view === 'look' ? () => show(lookFrom) : PARENT[view] ? () => show(PARENT[view]) : null);
     if (view === 'today') shell.body.replaceChildren(todayHost);
     else if (view === 'look') {
       shell.body.replaceChildren(panelNote('Loading'));
       loadArt().then(() => { if (!disposed && view === 'look') { lookEditor = editor(); if (focus) shell.backButton.focus(); } }).catch(() => { if (!disposed && view === 'look') shell.body.replaceChildren(panelNote('The look editor could not load. Try again.', { error: true })); });
-    } else {
+    } else if (view === 'settings') { kipSettings.clearProblem(); kipSettings.draw(); kipSettings.load(); }
+    else if (view === 'instructions') { kipSettings.clearProblem(); kipSettings.instructions(); kipSettings.load().then(() => { if (view === 'instructions') kipSettings.instructions(); }); }
+    else if (view === 'memory') kipSettings.memoryView();
+    else {
       details();
       if (section === 'activity') { allActivity = true; details(); requestAnimationFrame(() => shell.body.querySelector('#kp-activity')?.scrollIntoView({ block: 'start' })); }
+      if (section === 'devices') requestAnimationFrame(() => shell.body.querySelector('#kp-devices')?.scrollIntoView({ block: 'start' }));
       if (section === 'model') requestAnimationFrame(() => shell.body.querySelector('#kp-model')?.focus());
     }
-    shell.body.scrollTop = 0;
-    if (focus && view !== 'look') (before === 'look' ? shell.body.querySelector('.kp-face') || shell.closeButton : shell.closeButton).focus();
+    if (!section) shell.body.scrollTop = 0;
+    if (focus && view !== 'look') (before === 'look' && view === 'details' ? shell.body.querySelector('.kp-face') || shell.closeButton : !shell.backButton.hidden ? shell.backButton : shell.closeButton).focus();
     onView?.(view);
   }
 
@@ -264,12 +303,14 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     if (panelRead.status === 'rejected' && !panel) note = 'Could not load the details. Try again in a moment.';
     paint();
   }
+  const kipSettings = createKipSettings({ shell, make, request, write, agentId: () => kip().bot_id || agent?.()?.id, record: kip, panelData: () => panel, watch: () => watch,
+    shared: { nameRow, modelRow, dailyRows }, lookWords: () => lookWords(lookNames.spec?.(kip().avatar || kip().look), lookNames), navigate, show: (next, options) => show(next, options), repaint: force => paint(force) });
   load();
   loadArt().then(() => paint()).catch(() => {});
   const again = () => { poll = setTimeout(again, POLL_MS); if (!document.hidden && !busy) { refresh?.(); load(); } };
   poll = setTimeout(again, POLL_MS);
-  const onKip = () => { if (view !== 'look') shell.setLabel(view === 'details' ? `About ${shownName()}` : 'Today'); paint(); };
+  const onKip = () => { if (view === 'details') shell.setLabel(`About ${shownName()}`); paint(); };
   document.addEventListener('kairos:kip-updated', onKip);
   return { show, view: () => view, reload: load,
-    dispose() { if (disposed) return; disposed = true; clearTimeout(poll); lookEditor?.dispose(); document.removeEventListener('kairos:kip-updated', onKip); } };
+    dispose() { if (disposed) return; disposed = true; clearTimeout(poll); lookEditor?.dispose(); kipSettings.dispose(); document.removeEventListener('kairos:kip-updated', onKip); } };
 }

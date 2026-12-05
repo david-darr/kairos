@@ -8,6 +8,7 @@
 // transcript (window, older pages, anchor, streaming without pulling the reader), drafts and returning to a stream.
 const assert = require('node:assert/strict');
 const { isolateBotsCheck } = require('./bots-check-support.cjs');
+const { underWindowButtons } = require('./window-controls-support.cjs');
 const chatBackend = require('./fixtures/bots-chat-backend.cjs');
 
 module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, writes, liveChunk, liveChange, liveRuns, liveBroadcast, liveFinish }) => {
@@ -58,6 +59,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, demoState, base, wr
     const open = (id = sid, options = {}) => navigate('botsShell', { agentId: botId, sessionId: id, ...options });
     await open();
     await waitFor("document.querySelectorAll('.bots-log .bots-msg').length >= 2");
+    // The Windows app: a bot chat's top bar keeps clear of the window's own buttons (window-controls-support.cjs).
+    assert.deepEqual(await underWindowButtons(js, { delay }), [], 'a bot chat: nothing under the Windows window buttons');
 
     // -- The transcript and its composer forms ---------------------------------------------------
     assert.equal(await js("document.querySelector('.bots-log').getAttribute('role')"), 'log');

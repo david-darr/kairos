@@ -5,18 +5,51 @@
 // Pure helpers first (tested by scripts/test_chat_usage_ring.cjs), then the control. It reads /api/models/quotas once
 // when it mounts, when the chat's model changes and when a reply ends; it never polls.
 import { el, api } from './api.js';
-import { modelGroups, PROVIDERS, pctText } from './quotaReadings.js';
+import { groupKey, pctText } from './quotaReadings.js';
 import { usageRows, ringDash } from './homeCardsModel.js';
 
 export const MODEL_EVENT = 'kairos:chat-model';        // detail: { endpointId } (the chat's model, or null)
 export const REPLY_EVENT = 'kairos:chat-reply-ended';  // a reply finished: the readings moved
+export const CONTEXT_EVENT = 'kairos:chat-context';    // detail: { reading } (contextReading's answer for this chat, or null)
 
-// The model group a chat's endpoint belongs to: Claude, Codex and Antigravity endpoints share their provider's quota,
-// every other model is its own group (quotaReadings.modelGroups).
+// How full this chat's context is, as one line of the popover (the old Context pill's job, 2026-12-04). `state` is
+// /api/sessions/<id>/context; `hasRuns` says the chat has recorded usage even when no context reading exists. A number is
+// only shown when the server measured one, and a percent only when the window is known. Null shows nothing.
+export function tokensText(n) {
+  if (!Number.isFinite(n)) return '';
+  if (n >= 1000000) return `${(n / 1000000).toFixed(n >= 10000000 ? 0 : 1)}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(n >= 100000 ? 0 : 1)}k`;
+  return String(n);
+}
+export function contextReading(state, hasRuns = false) {
+  if (!state || !state.available || !Number.isFinite(state.used_tokens)) {
+    return hasRuns ? { value: 'n/a', detail: 'Not reported for this chat', percent: null, level: null,
+      title: 'Context unavailable. Open Chat details for recorded usage.' } : null;
+  }
+  const used = state.used_tokens;
+  const capacity = Number.isFinite(state.capacity_tokens) ? state.capacity_tokens : null;
+  const percent = Number.isFinite(state.percent) ? state.percent : null;
+  let reading;
+  if (percent !== null && capacity) {
+    const basis = state.estimated_capacity ? 'estimated capacity' : 'reported by the provider';
+    reading = { value: `${percent}%`, detail: `${used.toLocaleString()} of ${capacity.toLocaleString()} tokens`, percent: Math.min(percent, 100),
+      level: percent >= 90 ? 'high' : percent >= 70 ? 'warn' : 'ok', title: `Context: ${used.toLocaleString()} of ${capacity.toLocaleString()} tokens (${basis}).` };
+    if (state.estimated_occupancy) reading.title += ' Context use estimated by the provider after compaction.';
+  } else {
+    reading = { value: tokensText(used), detail: 'tokens, window not published', percent: null, level: null,
+      title: `Context: ${used.toLocaleString()} tokens. No context capacity is published for this model.` };
+  }
+  if (Number.isFinite(state.updated_at)) reading.title += `
+Measured ${new Date(state.updated_at * 1000).toLocaleString()}.`;
+  return reading;
+}
+
+// The model group a chat's endpoint belongs to: Claude, Codex and Antigravity endpoints on one account share its quota
+// (a second sign-in is its own group, 'claude:<sign_in>'), every other model is its own group (quotaReadings.groupKey).
 export function groupIdFor(models = [], endpointId) {
   const endpoint = models.find(model => model.id === endpointId);
   if (!endpoint) return null;
-  return PROVIDERS.some(provider => provider.id === endpoint.provider) ? endpoint.provider : 'model:' + endpoint.id;
+  return groupKey(endpoint);
 }
 
 // Every group's row (Home's card caps its list at five; the popover lists them all) and the chat's own row, or null.
@@ -53,10 +86,10 @@ export function ringSvg(row, size) {
 // mountUsageRing({ onDetails }) -> { button, popover, refresh(), setEndpoint(id), dispose() }
 // `button` goes under the prompt (and in the phone's header); the popover lives beside it, inside `host`.
 export function mountUsageRing({ onDetails, placement = 'foot' } = {}) {
-  let models = [], endpointId = null, loaded = false, failed = false, disposed = false, generation = 0;
+  let models = [], endpointId = null, context = null, loaded = false, failed = false, disposed = false, generation = 0;
   const label = el('span', { class: 'usage-ring-label' });
   const ringHost = el('span', { class: 'usage-ring-glyph', 'aria-hidden': 'true' });
-  const button = el('button', { type: 'button', class: `usage-ring usage-ring-${placement}`, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', hidden: true }, [ringHost, label]);
+  const button = el('button', { type: 'button', class: `usage-ring usage-ring-at-${placement}`, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', hidden: true }, [ringHost, label]);
   const popover = el('div', { class: `usage-ring-pop usage-ring-pop-${placement}`, role: 'dialog', 'aria-label': 'Model usage', hidden: true });
   const root = el('span', { class: 'usage-ring-root' }, [button, popover]);
 
@@ -79,7 +112,13 @@ export function mountUsageRing({ onDetails, placement = 'foot' } = {}) {
         ...row.lines.map(line => el('span', { class: `usage-ring-line usage-ring-line-${line.kind}` }, [
           line.kind === 'hour' || line.kind === 'week' ? el('i', { class: `usage-ring-key usage-ring-key-${line.kind}`, 'aria-hidden': 'true' }) : null, line.text]))])]));
     const details = el('button', { type: 'button', class: 'usage-ring-details', text: 'Chat details', onclick: () => { close(false); onDetails?.(button); } });
-    popover.replaceChildren(el('div', { class: 'usage-ring-title', text: 'Model usage' }), ...list, el('div', { class: 'usage-ring-foot' }, [details]));
+    // One line for how full this chat's context is (it used to be its own pill beside this button).
+    const fill = el('i'); if (context?.percent !== null && context) fill.style.width = `${context.percent}%`;
+    const ctx = context ? el('div', { class: 'usage-ring-context', 'data-level': context.level || '', title: context.title }, [
+      el('span', { class: 'usage-ring-ctx-label', text: 'Context' }), el('b', { class: 'usage-ring-ctx-value', text: context.value }),
+      el('span', { class: 'usage-ring-ctx-detail', text: context.detail }),
+      context.percent !== null ? el('span', { class: 'usage-ring-ctx-bar', 'aria-hidden': 'true' }, [fill]) : null]) : null;
+    popover.replaceChildren(el('div', { class: 'usage-ring-title', text: 'Model usage' }), ...list, ctx, el('div', { class: 'usage-ring-actions' }, [details]));
   };
   const onDocument = event => { if (!root.contains(event.target)) close(false); };
   const onKey = event => { if (event.key === 'Escape') { event.stopPropagation(); close(true); } };
@@ -106,10 +145,12 @@ export function mountUsageRing({ onDetails, placement = 'foot' } = {}) {
   const setEndpoint = id => { const changed = id !== endpointId; endpointId = id || null; draw(); if (changed && endpointId) refresh(); };
   const onModel = event => setEndpoint(event.detail?.endpointId);
   const onReply = () => { if (endpointId) refresh(); };
+  const onContext = event => { context = event.detail?.reading || null; if (!popover.hidden) drawPopover(); };
+  document.addEventListener(CONTEXT_EVENT, onContext);
   document.addEventListener(MODEL_EVENT, onModel);
   document.addEventListener(REPLY_EVENT, onReply);
   const dispose = () => {
-    disposed = true; document.removeEventListener(MODEL_EVENT, onModel); document.removeEventListener(REPLY_EVENT, onReply);
+    disposed = true; document.removeEventListener(CONTEXT_EVENT, onContext); document.removeEventListener(MODEL_EVENT, onModel); document.removeEventListener(REPLY_EVENT, onReply);
     document.removeEventListener('pointerdown', onDocument, true); root.remove();
   };
   return { button: root, popover, refresh, setEndpoint, dispose };

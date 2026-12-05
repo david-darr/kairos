@@ -269,8 +269,8 @@ class CodexBrain:
                  session_id: str | None = None, model: str | None = None, is_admin: bool = False,
                  project_id: str | None = None, effort: str | None = None, agent_prompt: str = "",
                  agent_auto: bool = False, agent_id: str | None = None, read_only: bool = False,
-                 integration_ids: list[str] | None = None, reply_style: bool = False):
-        self.reply_style = reply_style  # system_prompt.REPLY_STYLE; fixed for this connection's life
+                 integration_ids: list[str] | None = None, reply_style: bool | None = None):
+        self.reply_style = reply_style
         self.cwd = cwd_override or vault_dir or resolve_vault_dir()
         # A chat with an agent (services/agent_service.py): its frozen
         # identity and notes. Codex reaches Kairos through its CLI, which has
@@ -536,8 +536,8 @@ class CodexBrain:
             prompt = user_text
             self.carried_turn_taint = False
             self.last_turn_taint_sources = None
-            so_far = []   # this turn's visible reply so far: a brokered round is a fresh process with no memory of it
             while not self._cancelled:
+                reply = []
                 brokered = self._uses_tool_broker()
                 turn = self._run_brokered_process if brokered else self._run_process
                 async with contextlib.aclosing(turn(prompt)) as process_events:
@@ -546,7 +546,9 @@ class CodexBrain:
                             result = item
                         else:
                             if item.kind == runs.EventKind.TEXT:
-                                so_far.append(item.data.get("text", ""))
+                                reply.append(item.data["text"])
+                            elif item.kind == runs.EventKind.INTERIM:
+                                reply.clear()
                             yield item
                 if self._cancelled:
                     return
@@ -555,6 +557,8 @@ class CodexBrain:
                     if result:
                         yield result
                     return
+                if reply:
+                    yield runs.interim()
                 codex_questions.next_round(self.session_id)
                 messages = []
                 for task in tasks:
@@ -570,9 +574,8 @@ class CodexBrain:
                 prompt = "\n\n".join(messages)
                 if brokered:
                     # The earlier history leaves out the current message, so a later round restates it.
-                    prompt = (f"{user_text}\n\n[Your reply so far this turn:]\n{''.join(so_far).strip()}"
+                    prompt = (f"{user_text}\n\n[Your previous round:]\n{''.join(reply).strip()}"
                               f"\n\n[Answers to your questions:]\n{prompt}")
-                yield runs.text("\n\n")
         except asyncio.CancelledError:
             if not self._cancelled:
                 raise
@@ -619,6 +622,13 @@ class CodexBrain:
 
     def _computer_guidance(self) -> str:
         return system_prompt._computer_addendum(self.is_admin, bool(self.session_id or self.agent_id))
+
+    def _resumed_reply_guidance(self) -> str:
+        # A resumed CLI thread can retain its first developer message, including
+        # an older version of the default. Apply the account's current choice as
+        # the person's requested style for this turn.
+        guidance = system_prompt.reply_guidance(self.reply_style).strip()
+        return f"\n\n[Kairos account preference for this reply: {guidance}]" if guidance else ""
 
     def _computer_change_note(self) -> str:
         """Codex 0.173 keeps a thread's first developer message on resume and
@@ -695,8 +705,10 @@ class CodexBrain:
                 context += f"\n\n[Earlier conversation, for context:]\n{transcript}\n[End of earlier conversation]"
             if context:
                 prompt = f"{context.lstrip()}\n\n[User message:]\n{user_text}"
-        elif note := self._computer_change_note():
-            prompt = f"{user_text}\n\n[Kairos settings changed: {note}]"
+        else:
+            if note := self._computer_change_note():
+                prompt += f"\n\n[Kairos settings changed: {note}]"
+            prompt += self._resumed_reply_guidance()
 
         # This turn's own tool token (core/tool_access.py): Kairos's tools
         # are reached by mcp_servers/hive_mind_cli.py posting to this backend,
@@ -839,7 +851,7 @@ class CodexBrain:
             chat_tasks.end_source(self.session_id, 'codex', 'Ended with the Codex turn')
 
     async def _consume_process_events(self, proc, stderr_task, is_fresh_thread, user_text):
-        has_text = False
+        has_text = final_answer = False
         completed = False
         failure = None
         snapshot = None
@@ -871,14 +883,23 @@ class CodexBrain:
                 elif etype == "turn.started":
                     turn_started = True
                 elif etype == "item.completed" and event.get("item", {}).get("type") == "agent_message":
-                    if has_text:
-                        yield runs.text("\n\n")
-                    has_text = True
-                    yield runs.text(event["item"]["text"])
+                    item = event["item"]
+                    commentary = item.get("phase") == "commentary"
+                    if item.get("text") and not (commentary and final_answer):
+                        if has_text:
+                            yield runs.text("\n\n")
+                        yield runs.text(item["text"])
+                        has_text = not commentary
+                        final_answer = item.get("phase") == "final_answer"
+                        if commentary:
+                            yield runs.interim()
                 elif etype in ("item.started", "item.completed") and _codex_tool(event.get("item") or {}):
                     item = event["item"]
                     item_id = str(item.get("id") or "")
                     if item_id not in open_tools:
+                        if has_text:
+                            yield runs.interim()
+                        has_text = final_answer = False
                         open_tools.add(item_id)
                         yield runs.tool_started(item_id, *_codex_tool(item))
                     if etype == "item.completed":

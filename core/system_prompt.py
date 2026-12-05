@@ -71,16 +71,35 @@ DEVELOPER_LINE = ("\n\nTo build or automate something with Kairos itself (a tab,
                   "or code project), read_skill kairos-developer first.")
 
 
-# Reply style (chat workspace unit A1, 2026-12-03): what an ordinary chat is told about how to write a reply. The app
-# shows every tool call and the files a reply wrote, so the words only need the answer. Settings > Models and
-# connections > Replies: "Detailed" leaves this block out. Not sent to bots (they keep their own voice), helpers,
-# Open Mic or Forge Plan chats.
-REPLY_STYLE = (
-    "Reply style: lead with the answer or the result. The app already shows every tool call, so do not narrate your steps, "
-    "restate the request, or end with a recap. When you write a file, name it; do not paste it back. Use a list only for "
-    "list-shaped content. A few lines is the default; go longer only when asked or when the task needs it. Ask one question at a time."
+# This governs the reply to the person. The work itself keeps its requested format and detail.
+_REPLY_START = "Reply style: lead with the answer or the result. "
+_REPLY_RULES = (
+    "Keep interim progress, step-by-step recaps, and how-I-did-it or what-I-left-out sections out of the final reply. "
+    "Mention a constraint only when it affects the result or requires the person's decision. "
+    "Ask at most one follow-up question, only when needed. Honor explicitly requested formats. "
+    "Apply this to the reply, not to the deliverable itself."
 )
-REPLY_STYLE_LINE = "\n\n" + REPLY_STYLE
+REPLY_STYLE = (
+    _REPLY_START + "Default to 1–4 short sentences. Use a short list only when the answer is a list. "
+    "Go longer only when asked for depth or when the task itself is explanatory. "
+    "For a design, document, make, or file, give its link and one line describing it. Add detail only if asked. "
+    + _REPLY_RULES
+)
+DETAILED_REPLY_STYLE = (
+    _REPLY_START + "The person's Replies setting is Detailed. Include useful context and explanation without a "
+    "sentence limit. For a design, document, make, or file, include its link and describe the result. " + _REPLY_RULES
+)
+
+
+def reply_guidance(direct: bool | None) -> str:
+    if direct is None:
+        return ""
+    return "\n\n" + (REPLY_STYLE if direct else DETAILED_REPLY_STYLE)
+
+
+def direct_replies() -> bool:
+    from core import settings
+    return settings.get_setting("chat_reply_style") != "detailed"
 
 
 def computer_allowed(is_admin: bool) -> bool:
@@ -167,9 +186,9 @@ _EXTERNAL_SHELL_ADDENDUM = """
 You also have a run_shell tool — admin-only (David's ask 2026-09-02), no restriction beyond that. Use it to actually run/verify code you wrote (a compile check, a test), not just read it."""
 
 
-def for_claude(is_admin: bool = False, computer_available: bool = True, reply_style: bool = False) -> str:
+def for_claude(is_admin: bool = False, computer_available: bool = True, reply_style: bool | None = None) -> str:
     return (_SHARED_CORE + _claude_addendum() + DEVELOPER_LINE + (_SHELL_ADDENDUM if is_admin else "") + _computer_addendum(is_admin, computer_available)
-            + (REPLY_STYLE_LINE if reply_style else ""))
+            + reply_guidance(reply_style))
 
 
 # A helper's whole system prompt (core/helpers.py, roadmap phase 5,
@@ -196,10 +215,10 @@ ASK_USER_GUIDANCE = "When you need the person to choose or clarify before contin
 
 
 def for_external(is_admin: bool = False, allow_user_tab_source: bool = False, computer_available: bool = True,
-                 reply_style: bool = False) -> str:
+                 reply_style: bool | None = None) -> str:
     tab_access = _EXTERNAL_CUSTOM_TABS_ADDENDUM if allow_user_tab_source else ""
     return (_SHARED_CORE + _EXTERNAL_ADDENDUM + DEVELOPER_LINE + "\n\n" + ASK_USER_GUIDANCE + tab_access + (_EXTERNAL_SHELL_ADDENDUM if is_admin else "")
-            + _computer_addendum(is_admin, computer_available) + (REPLY_STYLE_LINE if reply_style else ""))
+            + _computer_addendum(is_admin, computer_available) + reply_guidance(reply_style))
 
 
 # Codex CLI, Phase 1 (added 2026-09-11): full hive-mind tool parity via a
@@ -233,7 +252,7 @@ Export designed PDFs, reports, guides, Word documents, decks and posters with de
 
 
 def codex_file_access(*, is_admin: bool, full_access: bool, agent: bool,
-                      read_only: bool = False, agent_roots: list[str] | None = None, reply_style: bool = False) -> str:
+                      read_only: bool = False, agent_roots: list[str] | None = None) -> str:
     if read_only:
         return "Kairos file access: Forge Plan mode is read-only."
     if full_access:
@@ -260,7 +279,7 @@ _CODEX_GOOGLE_ADDENDUM = (
 
 def for_codex(python_exe: str, cli_script: str, is_admin: bool = False, full_access: bool = False,
               agent: bool = False, computer_available: bool = True, integration_ids=None,
-              read_only: bool = False, agent_roots: list[str] | None = None, reply_style: bool = False) -> str:
+              read_only: bool = False, agent_roots: list[str] | None = None, reply_style: bool | None = None) -> str:
     # 2026-10-15: None retains the legacy scope of all ordinary integrations.
     from core import integrations
     enabled = bool(integration_ids) if integration_ids is not None else bool(integrations.list_mcp_servers_runtime(None))
@@ -276,4 +295,4 @@ def for_codex(python_exe: str, cli_script: str, is_admin: bool = False, full_acc
     return (_codex_core(python_exe, cli_script)
             + UI_DESIGN_DISCIPLINE + DESIGN_CANVAS_LINE + DEVELOPER_LINE
             + _CODEX_GOOGLE_ADDENDUM + _computer_addendum(is_admin, computer_available) + bridge + "\n\n" + access
-            + (REPLY_STYLE_LINE if reply_style else ""))
+            + reply_guidance(reply_style))

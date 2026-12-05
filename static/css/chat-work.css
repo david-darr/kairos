@@ -29,6 +29,8 @@
 .work-chev { margin-left: auto; color: var(--rd-ink-faint, var(--text-faint)); transition: transform var(--rd-dur-menu, 160ms) var(--rd-ease, ease); }
 .work-strip[open] > summary .work-chev { transform: rotate(180deg); }
 .work-body { border-top: 1px solid var(--rd-line, var(--hairline-soft)); padding: 6px; }
+/* Narration the model gave between tools (an `interim` packet): one quiet line each, never part of the answer. */
+.work-interim { margin: 2px 6px; padding: 2px 10px; color: var(--rd-ink-faint, var(--text-faint)); font-size: 12.5px; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .work-notes { margin: 4px 6px 8px; padding: 6px 10px; border-left: 2px solid var(--rd-line, var(--hairline)); color: var(--rd-ink-faint, var(--text-faint)); white-space: pre-wrap; overflow-wrap: anywhere; }
 .work-step > summary, .work-group > summary { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 6px; border-radius: 9px; cursor: pointer; list-style: none; }
 .work-step > summary:hover, .work-group > summary:hover { background: color-mix(in srgb, var(--rd-ink, var(--text)) 6%, transparent); }

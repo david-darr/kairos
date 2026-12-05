@@ -26,7 +26,7 @@
 [data-app-mode="bots"] .is-companion .kc-head .bots-glass-btn:hover:not(:disabled) { background: var(--rd-surface-2); color: var(--rd-ink); }
 [data-app-mode="bots"] .is-companion .kc-head .bots-glass-btn:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
 [data-app-mode="bots"] .is-companion .kc-menu { display: none; }
-[data-app-mode="bots"] .is-companion .kc-details[aria-pressed="true"] { background: var(--rd-surface-2); color: var(--rd-ink); }
+[data-app-mode="bots"] .is-companion :is(.kc-details, .kc-settings)[aria-pressed="true"] { background: var(--rd-surface-2); color: var(--rd-ink); }
 [data-app-mode="bots"] .is-companion .kc-who {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 10px; max-width: calc(100% - 240px);
   margin: 0; padding: 5px 16px 5px 8px; border: 0; border-radius: 28px; background: transparent; color: var(--rd-ink); font: inherit; text-align: left; cursor: pointer;
@@ -161,6 +161,31 @@
 .side-panel .kp-look-foot { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--sp-gap); align-items: center; }
 .side-panel .kp-look-hint { margin: 0; }
 
+/* Settings (kipSettings.js): the same rows, in groups. A select and a text area take the field look. */
+.side-panel[data-view="settings"] .sp-body, .side-panel[data-view="instructions"] .sp-body { gap: 18px; }
+.side-panel .kp-set-intro { margin: 0; font-size: 13px; line-height: 1.45; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+.side-panel select.kp-field { width: 150px; }
+.side-panel .kp-text { box-sizing: border-box; width: 100%; min-height: 260px; padding: 12px 14px; border: 1px solid var(--rd-line-strong, var(--rd-line)); border-radius: 16px; background: var(--rd-ground, transparent); color: var(--rd-ink); font: 13.5px/1.5 var(--rd-font-ui); resize: vertical; }
+.side-panel .kp-text:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+.side-panel .kp-text:disabled { opacity: .6; }
+.side-panel .kp-memory { min-width: 0; }
+
+/* Kip's own picture (kipPicture.js), at the bottom of the look editor. */
+.side-panel .kp-picture-host { flex: none; }
+.side-panel .kp-pic-stage { display: grid; place-items: center; width: 148px; height: 148px; margin: 4px auto 10px; border-radius: 20px; background: var(--rd-ground, var(--rd-surface-2)); touch-action: none; cursor: grab; }
+.side-panel .kp-pic-stage:active { cursor: grabbing; }
+.side-panel .kp-pic-stage:focus-visible, .side-panel .kp-pic-slider input:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+.side-panel .kp-pic-stage .agent-avatar { pointer-events: none; }
+.side-panel .kp-pic-sizes { display: flex; align-items: flex-end; justify-content: center; gap: 18px; margin-bottom: 12px; }
+.side-panel .kp-pic-size { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.side-panel .kp-pic-size small { font-size: 11px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+.side-panel .kp-pic-shapes { justify-content: center; margin-bottom: 6px; }
+.side-panel .kp-pic-shapes .kp-tab[aria-checked="true"] { background: var(--rd-surface-2); color: var(--rd-ink); }
+.side-panel .kp-pic-slider { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: var(--sp-gap); min-height: 32px; font-size: 13px; color: var(--rd-ink-dim); }
+.side-panel .kp-pic-slider input { width: 100%; accent-color: var(--rd-gold); }
+.side-panel .kp-pic-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 6px; }
+.side-panel .kp-pic-actions .sp-btn-wide { flex: 1 1 100%; }
+
 /* -- A phone ------------------------------------------------------------------------------------------------------------------ */
 @media (max-width: 768px) {
   /* Kip's header is the top of the screen on a phone: the view keeps no room for the app's own top bar. */
@@ -195,6 +220,8 @@
   .side-panel .kp-field { height: 40px; border-radius: 20px; }
   .side-panel .kp-field.kp-time { width: 144px; }
   .side-panel .kp-tab { height: 40px; }
+  .side-panel .kp-pic-slider { min-height: 44px; }
+  .side-panel .kp-text { min-height: 220px; }
   .side-panel .kp-swatch { width: 36px; height: 36px; }
   .side-panel .kp-face { width: 72px; height: 72px; }
 }

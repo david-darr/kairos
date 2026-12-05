@@ -1,15 +1,12 @@
 """Streamed tool rounds for API and local models (2026-12-02, David: "go ahead with all of those").
 
-The tool loop (core/providers/openai_compatible.py) used to make every tool-calling round as one plain request, so a
-make the model wrote only appeared once its tool had run. For a turn whose drafts someone is watching (runs.DRAFTS_WATCHED,
-set by services/chat_live.py), the loop now makes that round as a streamed request and hands each tool call's argument
-pieces on as they arrive; core/make_drafts.py turns the pieces of a make into the Makes pane's live draft, exactly as
-for Claude Code.
+On the live chat feed (runs.DRAFTS_WATCHED, set by services/chat_live.py), the tool loop makes each round as a
+streamed request and hands text and tool arguments on as they arrive. core/make_drafts.py turns the pieces of a make
+into the Makes pane's live draft.
 
 What the round gives back is the same reply the plain request gives: each streamer below rebuilds the very dict
 _post_chat would have returned (same message, same calls in the same order, same usage), and the loop then runs it
-exactly as before. Text in a tool round is not shown early either: the loop still shows a round's text only once
-it knows the round called no tool, as before.
+exactly as before. Text deltas travel alongside argument pieces.
 
 A server that cannot stream a tool round (it refuses the request, or the stream breaks or is not what it should be)
 raises StreamFailed or an HTTP error here; the loop then makes today's plain request instead, once and quietly, and
@@ -222,8 +219,8 @@ class CompatCalls:
 
 
 async def compat_stream(client: httpx.AsyncClient, url: str, headers: dict, body: dict, out: dict,
-                        round_num: int = 0) -> AsyncIterator[tuple[str, str, str]]:
-    """One streamed chat completions round. Yields (call id, tool name, piece); puts the whole reply in out["data"]."""
+                        round_num: int = 0) -> AsyncIterator[str | tuple[str, str, str]]:
+    """Yield text deltas and (call id, tool name, piece), and put the whole reply in out["data"]."""
     calls = CompatCalls(round_num)
     state: dict = {}
     stream_body = {**body, "stream": True, "stream_options": {"include_usage": True}}
@@ -231,7 +228,12 @@ async def compat_stream(client: httpx.AsyncClient, url: str, headers: dict, body
         response.raise_for_status()
         try:
             async for chunk in sse_data(response, state):
-                for piece in calls.feed(chunk):
+                before = len(calls.content)
+                pieces = calls.feed(chunk)
+                for delta in calls.content[before:]:
+                    if delta:
+                        yield delta
+                for piece in pieces:
                     yield piece
         except (KeyError, TypeError, AttributeError, IndexError) as exc:
             raise StreamFailed(f"an unreadable stream chunk: {exc!r}") from exc

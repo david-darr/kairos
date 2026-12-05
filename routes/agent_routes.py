@@ -671,6 +671,7 @@ async def apply_avatar_image(agent_id: str, body: AvatarImageBody, user: str = D
             updated = agent_service.update(agent_id, avatar_image=bot_avatar_service.framing(body.model_dump()))
     except ValueError as error:
         raise _refused(error)
+    bot_avatar_service.prune(agent_id, body.asset_id)  # the replaced picture, and any staged one never used, is not kept
     return _summary(updated)
 
 

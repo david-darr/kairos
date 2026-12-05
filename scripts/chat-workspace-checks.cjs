@@ -1,14 +1,29 @@
-// The chat workspace pane (2026-12-03; static/js/chatWorkspacePane.js, chatWorkspaceTree.js, static/css/chat-workspace.css).
+// The chat workspace and the chat's ONE right-side panel (2026-12-03; one panel and four views, 2026-12-04).
+// Files: static/js/chatSidePanel.js, chatWorkspacePane.js, chatWorkspaceTree.js, chatSessionRail.js, static/css/chat-workspace.css.
 // Run with `ui-smoke.cjs --chat-workspace-only`; the full run includes it.
 //
 // The demo backend (demo/fixtures.js, workspaceDemo) stands in for a chat's workspace: a small project called "capstone"
-// with three files changed in the chat (CoursePage.jsx, schema.sql, seed.sql).
-// Checked, in Night and Parchment at the desktop width and at 1100 px: the Workspace button opens the
-// pane beside the chat (and says the chat has changes once read; at 1100 px a row in the Chat tools menu); the tree lists "Changed in this chat" first, then the folder, one level at a time; the newest changed file
-// opens in a tab with line numbers and syntax colours, green lines it added and a red line it removed; the viewer is read only;
-// files open in tabs that close (button and Ctrl+W) and the next tab is chosen; arrow keys move in the tree; Escape closes the pane and focus
-// goes back to the button; opening Makes replaces the pane and the reverse; no sideways scroll. Pictures go to
-// CHAT_WORKSPACE_SHOTS (default data/ui-review/chat-workspace).
+// with six files changed in the chat (a JSX page, two SQL files, a Markdown write-up, an HTML page and its style sheet).
+// Chat s1 has a workspace (its family and rail answers say so); chat s2 is a plain chat and has none.
+// Checked, in Night and Parchment at the desktop width and at 1100 px:
+//   Code      the Workspace button opens it in the side panel beside the chat; the tree lists "Changed in this chat" first,
+//             then the folder, one level at a time; the newest changed file opens in a tab with line numbers and syntax
+//             colours, green lines it added and a red line it removed; read only; tabs close (button and Ctrl+W); arrow
+//             keys move in the tree; Escape closes it and focus goes back to the button; no sideways scroll.
+// And once, at the desktop width:
+//   one panel the Session view and the workspace are the same box: same element, same top, right and bottom edge, same
+//             56 px header, the close button in the same place; a trigger switches what is inside; never two at once; the
+//             chat's other side panes (Makes) take the same place with the same header; the header lines up with the chat's.
+//   reason    a plain chat offers no workspace (no button, no Changes section); a chat with one shows Changes in its
+//             Session view, and "View changes" opens the Changes view.
+//   views     Changes (each file, its diff), Document (a Markdown file as a page, new blocks tinted, Source goes to the
+//             code), Website (an HTML file in a locked frame: no script, no link, its style sheet put in; three widths).
+//   cards     a reply's file card (kairos:open-workspace-file) opens the workspace at that file in a chat that has one,
+//             and is left alone in a chat that has none.
+//   top blur  the shared top blur is on the chat with the workspace open.
+//   live      a file written in a chat brings its workspace up once, without taking focus, and never again after it was closed.
+//   phone     the workspace is a full sheet with its views in a bar under the header.
+// Pictures go to CHAT_WORKSPACE_SHOTS (default data/ui-review/chat-workspace).
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -34,158 +49,419 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
   // Above 1100 px the header has a Workspace button; at 1100 and below it is a row in the Chat tools menu.
   const button = '.chat-pane-icon[aria-label="Workspace"]';
   const tools = '.chat-phone-tools > button[aria-label="Chat tools"]';
+  const railButton = '.chat-family-toggle';
+  const pane = '.chat-workspace-pane';
+  const panel = '#chat-side-panel';
+  const view = () => js(`(() => { const p = document.querySelector(${q(panel)}); return p && !p.hidden ? p.dataset.view : null; })()`);
+  const mode = () => js(`document.querySelector(${q(pane)})?.dataset.mode || null`);
+  const offered = () => waitFor(`(() => { const b = document.querySelector(${q(button)}); return !!b && !b.hidden; })()`);
+  const menuRow = "[...document.querySelectorAll('.chat-phone-tools .overflow-menu button')].find(b => b.textContent.trim() === 'Workspace')";
   const openPane = async narrow => {
-    if (!narrow) { await click(button); return; }
+    if (!narrow) { await offered(); await click(button); return; }
+    await delay(400);   // the family answer says whether the chat has a workspace
     await click(tools);
-    await waitFor("[...document.querySelectorAll('.chat-phone-tools .overflow-menu button')].some(b => b.textContent.trim() === 'Workspace' && b.getClientRects().length)");
-    await js("[...document.querySelectorAll('.chat-phone-tools .overflow-menu button')].find(b => b.textContent.trim() === 'Workspace').click()");
+    await waitFor(`(() => { const b = ${menuRow}; return !!b && b.getClientRects().length > 0; })()`);
+    await js(`${menuRow}.click()`);
   };
-  const tabs = () => js("[...document.querySelectorAll('.chat-workspace-pane .cw-tab')].map(t => t.querySelector('.cw-tab-name').textContent + (t.classList.contains('on') ? '*' : ''))");
-  const rows = group => js(`[...document.querySelectorAll('.chat-workspace-pane .cw-row[data-group=${q(group)}]')].map(r => r.dataset.path)`);
-  // Nothing in the pane sticks out sideways: the page does not scroll across, and no box wider than its own width is left showing.
+  const pickMode = id => js(`(() => { const b = [...document.querySelectorAll('${panel} .cw-modes [data-id=${q(id)}]')].find(n => n.getClientRects().length); if (!b) throw Error('No view button ' + ${q(id)}); b.focus(); b.click(); return true; })()`);
+  const tabs = () => js(`[...document.querySelectorAll('${pane} .cw-body .cw-tab')].map(t => t.querySelector('.cw-tab-name').textContent + (t.classList.contains('on') ? '*' : ''))`);
+  const rows = group => js(`[...document.querySelectorAll('${pane} .cw-row[data-group=${q(group)}]')].map(r => r.dataset.path)`);
+  const rect = selector => js(`(() => { const n = document.querySelector(${q(selector)}); if (!n) return null; const r = n.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right), bottom: Math.round(r.bottom) }; })()`);
+  // How many right-side surfaces the chat shows at this moment: the side panel and any stacked pane.
+  const surfaces = () => js("[...document.querySelectorAll('.chat-layout > .side-panel, .chat-layout .chat-stacked-pane')].filter(n => !n.hidden && n.getClientRects().length).length");
+  // Nothing in the workspace sticks out sideways: the page does not scroll across, and no box wider than its own width is left showing.
   const sideways = () => js(`(() => { const out = []; if (document.documentElement.scrollWidth > innerWidth + 1) out.push('page ' + document.documentElement.scrollWidth + ' > ' + innerWidth);
-    for (const n of document.querySelectorAll('.chat-workspace-pane, .chat-workspace-pane *')) { if (n.closest('.cm-scroller, .cw-tabs, .cw-tree-wrap')) continue;
+    for (const n of document.querySelectorAll('${panel}, ${panel} *')) { if (n.closest('.cm-scroller, .cw-tabs, .cw-tree-wrap, .cw-diff, .cw-viewport, .artifact-document') || !n.getClientRects().length) continue;
       if (n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).overflowX === 'visible') out.push((n.className || n.tagName) + ' ' + n.scrollWidth + ' > ' + n.clientWidth); }
     return out.slice(0, 5); })()`);
-  const closePane = async () => {
-    await key('Escape', 'Escape', 27);
-    await waitFor("!document.querySelector('.chat-workspace-pane')");
-  };
+  const gone = () => waitFor(`!document.querySelector(${q(pane)})`);
+  const closePane = async () => { await key('Escape', 'Escape', 27); await gone(); };
+  const CHANGED = ['src/CoursePage.jsx', 'db/schema.sql', 'db/seed.sql', 'docs/SQL-02 write-up.md', 'site/index.html', 'site/style.css'];
 
   try {
+    await js("localStorage.setItem('kairos:chat-rail', 'closed'); localStorage.removeItem('kairos:chat-pane-width')");
     for (const width of [1440, 1100]) {
       win.setContentSize(width, 900); await delay(400);
-      for (const [mode, look] of [['default', 'parchment'], ['night', 'night']]) {
+      for (const [theme, look] of [['default', 'parchment'], ['night', 'night']]) {
         const label = `${look} ${width}px`;
-        await setTheme(mode);
+        await setTheme(theme);
         await openChat('s1');
         const narrow = width <= 1100, opener = narrow ? tools : button;
         await waitFor(`!!document.querySelector(${q(opener)})`);
-        if (!narrow) assert.equal(await js(`document.querySelector(${q(button)}).getAttribute('aria-pressed')`), 'false');
+        if (!narrow) { await offered(); assert.equal(await js(`document.querySelector(${q(button)}).getAttribute('aria-pressed')`), 'false'); }
         await openPane(narrow);
-        await waitFor("!!document.querySelector('.chat-workspace-pane .cm-editor .cm-line')");
-        if (!narrow) assert.equal(await js(`document.querySelector(${q(button)}).getAttribute('aria-pressed')`), 'true', `${label}: the button shows the pane open`);
+        await waitFor(`!!document.querySelector('${pane} .cm-editor .cm-line')`);
+        assert.equal(await view(), 'workspace', `${label}: the workspace is a view of the chat's side panel`);
+        assert.equal(await js(`document.querySelector('${panel} .sp-title').textContent`), 'capstone', `${label}: the panel is titled with the folder`);
+        if (!narrow) assert.equal(await js(`document.querySelector(${q(button)}).getAttribute('aria-pressed')`), 'true', `${label}: the button shows the workspace open`);
         // The tree: the changed files first (newest first), then the folder, read one level at a time.
-        assert.deepEqual(await rows('changed'), ['src/CoursePage.jsx', 'db/schema.sql', 'db/seed.sql'], `${label}: Changed in this chat, newest first: ${await rows('changed')}`);
-        assert.deepEqual(await rows('folder'), ['db', 'docs', 'src', 'src/api.js', 'src/App.jsx', 'src/CoursePage.jsx', 'package.json', 'README.md'],
+        assert.deepEqual(await rows('changed'), CHANGED, `${label}: Changed in this chat, newest first: ${await rows('changed')}`);
+        assert.deepEqual(await rows('folder'), ['db', 'docs', 'site', 'src', 'src/api.js', 'src/App.jsx', 'src/CoursePage.jsx', 'package.json', 'README.md'],
           `${label}: the folder lists one level at a time, folders first, and shows the open file inside its folder: ${await rows('folder')}`);
-        assert.equal(await js("document.querySelector('.chat-workspace-pane .cw-row[data-path=\"db\"]').getAttribute('aria-expanded')"), 'false', `${label}: other folders stay shut, unread`);
-        const labels = await js("[...document.querySelectorAll('.chat-workspace-pane .cw-label')].map(n => n.textContent)");
+        assert.equal(await js(`document.querySelector('${pane} .cw-row[data-path="db"]').getAttribute('aria-expanded')`), 'false', `${label}: other folders stay shut, unread`);
+        const labels = await js(`[...document.querySelectorAll('${pane} .cw-tree .cw-label')].map(n => n.textContent)`);
         assert.deepEqual(labels, ['Changed in this chat', 'capstone'], `${label}: group labels: ${labels}`);
-        const marks = await js("[...document.querySelectorAll('.chat-workspace-pane .cw-row[data-group=\"changed\"] .cw-status')].map(n => n.textContent)");
-        assert.deepEqual(marks, ['M', 'M', 'A'], `${label}: status marks: ${marks}`);
+        const marks = await js(`[...document.querySelectorAll('${pane} .cw-row[data-group="changed"] .cw-status')].map(n => n.textContent)`);
+        assert.deepEqual(marks, ['M', 'M', 'A', 'M', 'A', 'A'], `${label}: status marks: ${marks}`);
         // The newest changed file is open in a tab.
         assert.deepEqual(await tabs(), ['CoursePage.jsx*'], `${label}: the newest changed file opens: ${await tabs()}`);
-        const viewer = await js(`(() => { const pane = document.querySelector('.chat-workspace-pane');
+        const viewer = await js(`(() => { const pane = document.querySelector(${q(pane)});
           return { numbers: pane.querySelectorAll('.cm-lineNumbers .cm-gutterElement').length > 1, added: pane.querySelectorAll('.cm-line.cw-line-add').length,
             removed: [...pane.querySelectorAll('.cw-line-del')].map(n => n.textContent), colours: new Set([...pane.querySelectorAll('.cm-line span')].map(n => getComputedStyle(n).color)).size > 2,
-            status: pane.querySelector('.cw-status-bar')?.textContent || '' }; })()`);
+            status: pane.querySelector('.cw-body .cw-status-bar')?.textContent || '' }; })()`);
         assert.ok(viewer.numbers, `${label}: line numbers`);
         assert.equal(viewer.added, 5, `${label}: the five lines the chat added are green`);
         assert.deepEqual(viewer.removed, ['      <p>Enrollment opens soon.</p>'], `${label}: the removed line is shown in red`);
         assert.ok(viewer.colours, `${label}: syntax colours`);
         assert.ok(/Read only/.test(viewer.status) && /JSX/.test(viewer.status) && /Green: added/.test(viewer.status), `${label}: status bar: ${viewer.status}`);
         // Read only: the editor refuses typing.
-        const readOnly = await js(`import('/static/js/vendor/forge-vendor.js').then(cm => { const view = cm.EditorView.findFromDOM(document.querySelector('.chat-workspace-pane .cm-editor')); const before = view.state.doc.toString();
+        const readOnly = await js(`import('/static/js/vendor/forge-vendor.js').then(cm => { const view = cm.EditorView.findFromDOM(document.querySelector('${pane} .cm-editor')); const before = view.state.doc.toString();
           view.contentDOM.focus(); view.dispatch({ changes: { from: 0, insert: 'x' }, filter: true }); return [view.state.readOnly, view.state.doc.toString() === before]; })`);
         assert.ok(readOnly[0], `${label}: the viewer is read only`);
-        const typed = await js("document.querySelector('.chat-workspace-pane .cm-content').getAttribute('aria-readonly')");
-        assert.equal(typed, 'true', `${label}: and says so to a screen reader`);
+        assert.equal(await js(`document.querySelector('${pane} .cm-content').getAttribute('aria-readonly')`), 'true', `${label}: and says so to a screen reader`);
         assert.deepEqual(await sideways(), [], `${label}: no sideways scroll`);
+        // The header: the branch, and the four views with Code chosen and the lines added on Changes.
+        const head = await js(`(() => { const p = document.querySelector(${q(panel)}), shown = n => !!n && n.getClientRects().length > 0;
+          const modes = [...p.querySelectorAll('.cw-modes')].find(shown);
+          return { branch: shown(p.querySelector('.cw-branch')) ? p.querySelector('.cw-branch').textContent : '', live: shown(p.querySelector('.sp-actions .cw-live')),
+            modes: [...modes.children].map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')), inHead: !!modes.closest('.sp-head') }; })()`);
+        assert.deepEqual(head.modes, ['Code*', 'Changes+40', 'Document', 'Website'], `${label}: the four views: ${head.modes}`);
+        assert.ok(!head.live, `${label}: nothing is being written, so no Live mark`);
+        if (!narrow) { assert.ok(head.inHead, `${label}: the views sit in the header`); assert.equal(head.branch, 'feature/enrollments', `${label}: the branch is named`); }
         await shot(`code-${look}-${width}`);
 
         // Folder rows fold with a click; open a file from the folder in a second tab.
-        await click('.chat-workspace-pane .cw-row[data-group="folder"][data-path="src"]');
-        await waitFor("!document.querySelector('.chat-workspace-pane .cw-row[data-group=\"folder\"][data-path=\"src/App.jsx\"]')");
-        assert.equal(await js("document.querySelector('.chat-workspace-pane .cw-row[data-path=\"src\"]').getAttribute('aria-expanded')"), 'false');
-        await click('.chat-workspace-pane .cw-row[data-group="folder"][data-path="src"]');
-        await waitFor("!!document.querySelector('.chat-workspace-pane .cw-row[data-group=\"folder\"][data-path=\"src/App.jsx\"]')");
-        await click('.chat-workspace-pane .cw-row[data-group="folder"][data-path="src/App.jsx"]');
-        await waitFor("document.querySelectorAll('.chat-workspace-pane .cw-tab').length === 2");
+        await click(`${pane} .cw-row[data-group="folder"][data-path="src"]`);
+        await waitFor(`!document.querySelector('${pane} .cw-row[data-group="folder"][data-path="src/App.jsx"]')`);
+        assert.equal(await js(`document.querySelector('${pane} .cw-row[data-path="src"]').getAttribute('aria-expanded')`), 'false');
+        await click(`${pane} .cw-row[data-group="folder"][data-path="src"]`);
+        await waitFor(`!!document.querySelector('${pane} .cw-row[data-group="folder"][data-path="src/App.jsx"]')`);
+        await click(`${pane} .cw-row[data-group="folder"][data-path="src/App.jsx"]`);
+        await waitFor(`document.querySelectorAll('${pane} .cw-body .cw-tab').length === 2`);
         assert.deepEqual(await tabs(), ['CoursePage.jsx', 'App.jsx*'], `${label}: a second tab, selected: ${await tabs()}`);
-        await waitFor("document.querySelector('.chat-workspace-pane .cm-content')?.textContent.includes('CoursePage')");
-        assert.equal(await js("document.querySelectorAll('.chat-workspace-pane .cm-line.cw-line-add').length"), 0, `${label}: a file the chat did not change has no green`);
-        assert.ok(await js("document.querySelector('.chat-workspace-pane .cw-row[data-path=\"src/App.jsx\"][data-group=\"folder\"]').getAttribute('aria-selected') === 'true'"), `${label}: the tree marks the open file`);
+        await waitFor(`!document.querySelector('${pane} .cw-cm').hidden && document.querySelector('${pane} .cm-content')?.textContent.includes('function App()')`);
+        assert.equal(await js(`document.querySelectorAll('${pane} .cm-line.cw-line-add').length`), 0, `${label}: a file the chat did not change has no green`);
+        assert.ok(await js(`document.querySelector('${pane} .cw-row[data-path="src/App.jsx"][data-group="folder"]').getAttribute('aria-selected') === 'true'`), `${label}: the tree marks the open file`);
         // Back to the first tab: its green lines are still there. A changed file opened from the changed list is the same tab.
-        await click('.chat-workspace-pane .cw-tab:first-child .cw-tab-main');
-        await waitFor("document.querySelectorAll('.chat-workspace-pane .cm-line.cw-line-add').length === 5");
-        await click('.chat-workspace-pane .cw-row[data-group="changed"][data-path="src/CoursePage.jsx"]');
+        await click(`${pane} .cw-body .cw-tab:first-child .cw-tab-main`);
+        await waitFor(`document.querySelectorAll('${pane} .cm-line.cw-line-add').length === 5`);
+        await click(`${pane} .cw-row[data-group="changed"][data-path="src/CoursePage.jsx"]`);
         assert.equal((await tabs()).length, 2, `${label}: opening a file that is open does not add a tab`);
         // Ctrl+W closes the selected tab; the other one is selected.
         await key('w', 'KeyW', 87, 2);
-        await waitFor("document.querySelectorAll('.chat-workspace-pane .cw-tab').length === 1");
+        await waitFor(`document.querySelectorAll('${pane} .cw-body .cw-tab').length === 1`);
         assert.deepEqual(await tabs(), ['App.jsx*'], `${label}: Ctrl+W closed the tab: ${await tabs()}`);
-        // The close button closes the last one; the pane says what to do and focus lands on the tree.
-        await click('.chat-workspace-pane .cw-tab-x');
-        await waitFor("document.querySelectorAll('.chat-workspace-pane .cw-tab').length === 0");
-        assert.ok(/Choose a file/.test(await js("document.querySelector('.chat-workspace-pane .cw-message').textContent")), `${label}: nothing open says so`);
+        // The close button closes the last one; the viewer says what to do and focus lands on the tree.
+        await click(`${pane} .cw-tab-x`);
+        await waitFor(`document.querySelectorAll('${pane} .cw-body .cw-tab').length === 0`);
+        assert.ok(/Choose a file/.test(await js(`document.querySelector('${pane} .cw-view .cw-message').textContent`)), `${label}: nothing open says so`);
         assert.ok(await js("document.activeElement?.classList.contains('cw-row')"), `${label}: focus goes to the tree: ${await active()}`);
         // Arrow keys move in the tree; Right opens a folder, Enter opens a file.
-        await js("document.querySelector('.chat-workspace-pane .cw-row[data-group=\"changed\"]').focus()");
+        await js(`document.querySelector('${pane} .cw-row[data-group="changed"]').focus()`);
         await key('ArrowDown', 'ArrowDown', 40);
         assert.equal(await js("document.activeElement?.dataset.path"), 'db/schema.sql', `${label}: ArrowDown moves to the next row: ${await active()}`);
         await key('End', 'End', 35);
         assert.equal(await js("document.activeElement?.dataset.path"), 'README.md', `${label}: End moves to the last row: ${await active()}`);
-        await js("document.querySelector('.chat-workspace-pane .cw-row[data-group=\"folder\"][data-path=\"docs\"]').focus()");
+        await js(`document.querySelector('${pane} .cw-row[data-group="folder"][data-path="docs"]').focus()`);
         await key('ArrowRight', 'ArrowRight', 39);
-        await waitFor("!!document.querySelector('.chat-workspace-pane .cw-row[data-path=\"docs/notes.md\"]')");
+        await waitFor(`!!document.querySelector('${pane} .cw-row[data-path="docs/notes.md"]')`);
         await key('ArrowRight', 'ArrowRight', 39);
         assert.equal(await js("document.activeElement?.dataset.path"), 'docs/notes.md', `${label}: Right again enters the folder: ${await active()}`);
         await key('Enter', 'Enter', 13);
-        await waitFor("document.querySelectorAll('.chat-workspace-pane .cw-tab').length === 1");
+        await waitFor(`document.querySelectorAll('${pane} .cw-body .cw-tab').length === 1`);
         assert.deepEqual(await tabs(), ['notes.md*'], `${label}: Enter opens the file: ${await tabs()}`);
-        await waitFor("document.querySelector('.chat-workspace-pane .cm-content')?.textContent.includes('Week 1')");
-        assert.ok(/Markdown/.test(await js("document.querySelector('.chat-workspace-pane .cw-status-bar').textContent")), `${label}: the language is named`);
+        await waitFor(`document.querySelector('${pane} .cm-content')?.textContent.includes('Week 1')`);
+        assert.ok(/Markdown/.test(await js(`document.querySelector('${pane} .cw-body .cw-status-bar').textContent`)), `${label}: the language is named`);
         assert.deepEqual(await sideways(), [], `${label}: no sideways scroll after opening files`);
 
-        // Escape closes the pane and gives focus back to the button.
+        // Escape closes the workspace and gives focus back to what opened it.
         await closePane();
-        assert.ok(await js(`document.activeElement === document.querySelector(${q(opener)})`), `${label}: Escape closes the pane and focus goes back to what opened it: ${await active()}`);
+        assert.ok(await js(`document.activeElement === document.querySelector(${q(opener)})`), `${label}: Escape closes the workspace and focus goes back to what opened it: ${await active()}`);
         if (!narrow) {
           assert.equal(await js(`document.querySelector(${q(button)}).getAttribute('aria-pressed')`), 'false');
-          // Once the pane has read the chat, the button says it has changed files (opening or switching to a chat reads nothing extra).
+          // Once the workspace has read the chat, the button says it has changed files (opening or switching to a chat reads nothing extra).
           assert.ok(await js(`document.querySelector(${q(button)}).classList.contains('has-changes')`), `${label}: the Workspace button says this chat has changed files`);
-          assert.ok(/3 changed/.test(await js(`document.querySelector(${q(button)}).title`)), `${label}: and how many`);
+          assert.ok(/6 changed/.test(await js(`document.querySelector(${q(button)}).title`)), `${label}: and how many`);
         }
       }
     }
 
-    // Makes and the workspace replace each other (one exclusive pane). The stack names each pane's kind.
     win.setContentSize(1440, 900); await delay(400);
-    await openChat('s1');
-    const kinds = () => js("[...document.querySelectorAll('.chat-stacked-pane')].filter(p => !p.hidden).map(p => p.dataset.paneKind)");
-    await click(button);
-    await waitFor("!!document.querySelector('.chat-workspace-pane')");
-    assert.deepEqual(await kinds(), ['workspace']);
-    await click('.chat-pane-icon[aria-label="Makes"]');
-    await waitFor("!document.querySelector('.chat-workspace-pane')");
-    assert.ok(!(await kinds()).includes('workspace'), 'Makes replaces the workspace: ' + await kinds());
-    await click(button);
-    await waitFor("!!document.querySelector('.chat-workspace-pane')");
-    assert.deepEqual(await kinds(), ['workspace'], 'the workspace replaces Makes: ' + await kinds());
-    // The button closes it too; switching chats closes it.
-    await click(button);
-    await waitFor("!document.querySelector('.chat-workspace-pane')");
-    await click(button);
-    await waitFor("!!document.querySelector('.chat-workspace-pane .cm-editor')");
-    await openChat('s2');
-    assert.ok(await js("!document.querySelector('.chat-workspace-pane')"), 'another chat does not keep the pane');
+    for (const [theme, look] of [['default', 'parchment'], ['night', 'night']]) {
+      await setTheme(theme);
+      // -- one panel: the Session view and the workspace are the same box --------------------------------------------
+      await openChat('s1');
+      await offered();
+      await click(railButton);
+      await waitFor(`!!document.querySelector('${panel}:not([hidden]) [data-rail-section="changes"]')`);
+      assert.equal(await view(), 'session');
+      await delay(500);   // the panel has slid in
+      assert.equal(await surfaces(), 1, `${look}: one right-side surface`);
+      const session = { box: await rect(panel), head: await rect(`${panel} .sp-head`), close: await rect(`${panel} .sp-close`), title: await js(`document.querySelector('${panel} .sp-title').textContent`) };
+      assert.equal(session.title, 'Session');
+      assert.equal(session.box.w, 360, `${look}: the Session view is the shell's width`);
+      assert.equal(session.head.h, 56, `${look}: the shell's 56 px header`);
+      // The header of the panel and the header of the chat sit on one line.
+      const chatHead = await rect('#chat-main .chat-mobile-header');
+      const offBy = Math.abs((chatHead.y + chatHead.h / 2) - (session.head.y + session.head.h / 2));
+      assert.ok(offBy <= 2, `${look}: the panel's header lines up with the chat's (centres ${offBy}px apart; chat ${JSON.stringify(chatHead)}, panel ${JSON.stringify(session.head)})`);
+      assert.equal(session.box.bottom, (await rect('.chat-layout')).bottom - 12, `${look}: the panel keeps 12 px from the bottom`);
+      assert.equal(session.box.right, (await rect('.chat-layout')).right - 12, `${look}: and 12 px from the right`);
+      // The Session view on the shell's grid: every section starts 18 px from the panel's edge.
+      const lefts = await js(`[...document.querySelectorAll('${panel} .csr-label, ${panel} .csr-env-row')].map(n => Math.round(n.getBoundingClientRect().left - document.querySelector(${q(panel)}).getBoundingClientRect().left))`);
+      assert.ok(lefts.length > 4 && lefts.every(x => x === 19), `${look}: the Session view's rows share one left edge (18 px inside the border): ${lefts}`);
+      assert.deepEqual(await js(`[...document.querySelectorAll('${panel} .csr-label > :first-child')].map(n => n.textContent)`), ['Environment', 'Context', 'Connectors', 'Changes'],
+        `${look}: the sections of a chat with a workspace`);
+      await shot(`session-${look}`);
+      // The Workspace button switches what is inside: the same box, wider to the left, nothing else moves.
+      await click(button);
+      await waitFor(`!!document.querySelector('${pane} .cm-editor .cm-line')`);
+      assert.equal(await view(), 'workspace');
+      assert.equal(await surfaces(), 1, `${look}: still one right-side surface`);
+      assert.equal(await js("document.querySelectorAll('.side-panel').length"), 1, `${look}: one panel element`);
+      const work = { box: await rect(panel), head: await rect(`${panel} .sp-head`), close: await rect(`${panel} .sp-close`) };
+      assert.deepEqual([work.box.y, work.box.right, work.box.bottom], [session.box.y, session.box.right, session.box.bottom], `${look}: the same top, right and bottom edge`);
+      assert.deepEqual([work.head.y, work.head.h], [session.head.y, session.head.h], `${look}: the same header`);
+      assert.deepEqual(work.close, session.close, `${look}: the close button is in the same place`);
+      assert.ok(work.box.w > 600, `${look}: the workspace is the wide view: ${work.box.w}`);
+      const main = await rect('#chat-main');
+      assert.ok(main.w >= 380 && main.right <= work.box.x, `${look}: the chat keeps its own column beside it: ${JSON.stringify(main)}`);
+      assert.equal(await js(`document.querySelector(${q(railButton)}).getAttribute('aria-expanded')`), 'false', `${look}: the Session button is no longer pressed`);
+      assert.equal(Math.round((await rect(`${pane} .cw-tree-wrap`)).w), 172, `${look}: the tree is the concept's 172 px`);
+      // The shared top blur is on the chat with the workspace open.
+      assert.equal(await js("document.querySelectorAll('#chat-main .chat-mobile-header > .top-blur-layer').length"), 1, `${look}: the chat has the shared top blur with the workspace open`);
+      assert.ok(await js("document.getElementById('chat-messages').classList.contains('top-blur-scroll')"), `${look}: and its messages carry the fade`);
+      await shot(`workspace-${look}`);
 
-    // A chat that has changed nothing: no dot, and the pane says so.
+      // -- Changes ------------------------------------------------------------------------------------------------
+      await pickMode('changes');
+      await waitFor(`document.querySelectorAll('${pane} .cw-chg').length === 6`);
+      assert.equal(await mode(), 'changes');
+      assert.equal(await js(`document.querySelector('${pane} .cw-chg-head').textContent`), 'Since this chat started+40−26 files');
+      assert.deepEqual(await js(`[...document.querySelectorAll('${pane} .cw-chg-path')].map(n => n.textContent)`), CHANGED);
+      const first = await js(`(() => { const d = document.querySelector('${pane} .cw-chg'); return { open: d.open, add: d.querySelectorAll('.cw-diff-line.is-add').length, del: [...d.querySelectorAll('.cw-diff-line.is-del .cw-diff-text')].map(n => n.textContent),
+        hunk: d.querySelector('.cw-diff-hunk')?.textContent || '', when: d.querySelector('.cw-chg-when')?.textContent || '', others: [...document.querySelectorAll('${pane} .cw-chg')].slice(1).filter(n => n.open).length }; })()`);
+      assert.ok(first.open && first.others === 0, `${look}: the newest change is open, the rest are folded`);
+      assert.equal(first.add, 5); assert.deepEqual(first.del, ['      <p>Enrollment opens soon.</p>']);
+      assert.ok(first.hunk.startsWith('@@ ') && /^reply at /.test(first.when), `${look}: the diff has its hunk line and says when: ${first.hunk} / ${first.when}`);
+      assert.deepEqual(await js(`[...document.querySelectorAll('${pane} .cw-chg-pill')].map(n => n.textContent)`), ['new', 'new', 'new'], `${look}: new files say so`);
+      assert.deepEqual(await sideways(), [], `${look}: Changes: no sideways scroll`);
+      await shot(`changes-${look}`);
+      // "Open the file" goes to the code.
+      await click(`${pane} .cw-chg[open] .cw-chg-foot .cw-link`);
+      await waitFor(`document.querySelector(${q(pane)}).dataset.mode === 'code' && document.querySelectorAll('${pane} .cm-line.cw-line-add').length === 5`);
+
+      // -- Document ------------------------------------------------------------------------------------------------
+      await pickMode('document');
+      await waitFor(`!!document.querySelector('${pane} .cw-doc-page h1')`);
+      const page = await js(`(() => { const p = document.querySelector('${pane} .cw-doc-page'); return { h1: p.querySelector('h1').textContent, table: p.querySelectorAll('table tr').length, tinted: [...p.querySelectorAll('.cw-doc-new')].map(n => n.textContent.trim().slice(0, 24)),
+        tabs: [...document.querySelectorAll('${pane} .cw-doc-tabs .cw-tab')].map(t => t.textContent + (t.classList.contains('on') ? '*' : '')), status: document.querySelector('${pane} .cw-doc .cw-status-bar').textContent,
+        toggle: [...document.querySelectorAll('${pane} .cw-doc .cw-switch button')].map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')) }; })()`);
+      assert.equal(page.h1, 'SQL-02: Relational modeling', `${look}: the Markdown file is shown as a page`);
+      assert.equal(page.table, 3, `${look}: its table is a table`);
+      assert.ok(page.tinted.length === 3 && page.tinted[0] === 'New relationships', `${look}: the blocks this chat added are tinted: ${page.tinted}`);
+      assert.deepEqual(page.tabs, ['SQL-02 write-up.md*'], `${look}: the document's tab`);
+      assert.deepEqual(page.toggle, ['Preview*', 'Source']);
+      assert.ok(/Read only/.test(page.status) && /Tinted: added in this chat/.test(page.status), `${look}: the page's status bar: ${page.status}`);
+      await shot(`document-${look}`);
+      await click(`${pane} .cw-doc .cw-switch [data-id="source"]`);
+      await waitFor(`document.querySelector(${q(pane)}).dataset.mode === 'code'`);
+      assert.deepEqual((await tabs()).filter(t => t.endsWith('*')), ['SQL-02 write-up.md*'], `${look}: Source opens the same file as code`);
+      assert.ok(/Show as a page/.test(await js(`document.querySelector('${pane} .cw-body .cw-status-bar').textContent`)), `${look}: and the code offers the way back`);
+
+      // -- Website -------------------------------------------------------------------------------------------------
+      await pickMode('website');
+      await waitFor(`!!document.querySelector('${pane} iframe.cw-site')`);
+      const site = await js(`(() => { const f = document.querySelector('${pane} iframe.cw-site'), doc = f.srcdoc; return { sandbox: f.getAttribute('sandbox'), address: document.querySelector('${pane} .cw-addr').textContent,
+        text: doc.includes('Intro to Databases'), script: /<script/i.test(doc) || doc.includes('script ran'), link: doc.includes('example.com') || /<a[ >]/i.test(doc), sheet: doc.includes('grid-template-columns'),
+        policy: doc.includes("default-src 'none'"), reach: (() => { try { return !!f.contentDocument; } catch { return false; } })(),
+        status: document.querySelector('${pane} .cw-web .cw-status-bar').textContent, devices: [...document.querySelectorAll('${pane} .cw-devices button')].map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')) }; })()`);
+      assert.equal(site.address, 'site/index.html', `${look}: the page this chat wrote is shown`);
+      assert.ok(site.text, `${look}: with its content`);
+      assert.equal(site.sandbox, '', `${look}: in a frame with nothing allowed`);
+      assert.ok(!site.script && !site.link && site.policy && !site.reach, `${look}: no script, no link, a locked policy, and the frame is out of the app's reach: ${JSON.stringify(site)}`);
+      assert.ok(site.sheet, `${look}: its own style sheet is put in`);
+      assert.deepEqual(site.devices, ['Desktop*', 'Tablet', 'Phone']);
+      assert.ok(/still preview/.test(site.status), `${look}: it says it is a still preview: ${site.status}`);
+      await shot(`website-${look}`);
+      await click(`${pane} .cw-devices [data-id="phone"]`);
+      await delay(450);
+      assert.equal((await rect(`${pane} .cw-site-frame`)).w, 390, `${look}: Phone is 390 px wide`);
+      await shot(`website-phone-${look}`);
+      await click(`${pane} .cw-devices [data-id="desktop"]`);
+
+      // -- the Session button switches back: one panel, the Session inside; closing it leaves none -----------------------
+      await click(railButton);
+      await waitFor(`document.querySelector(${q(panel)})?.dataset.view === 'session'`);
+      await gone();
+      assert.equal(await surfaces(), 1);
+      assert.deepEqual(await rect(`${panel} .sp-close`), session.close, `${look}: back in the Session view the close button has not moved`);
+      // "View changes" in the Session view opens the workspace at its Changes view.
+      await click(`${panel} [data-rail-section="changes"] .csr-pill`);
+      await waitFor(`document.querySelector(${q(pane)})?.dataset.mode === 'changes' && document.querySelectorAll('${pane} .cw-chg').length === 6`);
+      assert.equal(await view(), 'workspace');
+      // Closing the workspace brings the Session back (it is still wanted); closing that leaves the chat alone.
+      await click(`${panel} .sp-close`);
+      await waitFor(`document.querySelector(${q(panel)})?.dataset.view === 'session'`);
+      assert.match(await js(`document.querySelector('${panel} [data-rail-section="changes"]').textContent`), /\+40.*−2.*6 files/, `${look}: the Session view shows what the workspace read`);
+      await click(`${panel} .sp-close`);
+      await waitFor(`document.querySelector(${q(panel)})?.hidden === true`);
+      assert.equal(await surfaces(), 0);
+
+      // -- the chat's other side panes take the same place with the same header ------------------------------------------
+      await click(button);
+      await waitFor(`!!document.querySelector('${pane} .cm-editor .cm-line')`);
+      await click('.chat-pane-icon[aria-label="Makes"]');
+      await waitFor("[...document.querySelectorAll('.chat-stacked-pane')].some(p => !p.hidden && p.getClientRects().length)");
+      await waitFor(`document.querySelector(${q(panel)}).hidden === true`);
+      await delay(500);
+      assert.equal(await surfaces(), 1, `${look}: Makes takes the workspace's place, never beside it`);
+      const stack = { box: await rect('.chat-stacked-pane:not([hidden])'), close: await rect('.chat-stacked-pane:not([hidden]) :is(.rd-panel-close, .makes-close)') };
+      assert.deepEqual([stack.box.y, stack.box.right, stack.box.bottom], [work.box.y, work.box.right, work.box.bottom], `${look}: Makes has the panel's top, right and bottom edge`);
+      assert.deepEqual(stack.close, work.close, `${look}: and its close button is the panel's, in the same place: ${JSON.stringify(stack.close)} / ${JSON.stringify(work.close)}`);
+      await shot(`makes-${look}`);
+      // The Workspace button takes the place back; the button closes it; another chat does not keep it.
+      await click(button);
+      await waitFor(`document.querySelector(${q(panel)})?.dataset.view === 'workspace' && !document.querySelector(${q(panel)}).hidden`);
+      assert.equal(await surfaces(), 1, `${look}: the workspace takes Makes' place`);
+      await click(button);
+      await gone();
+      await click(button);
+      await waitFor(`!!document.querySelector('${pane} .cm-editor')`);
+      await openChat('s2');
+      assert.ok(await js(`!document.querySelector(${q(pane)})`), 'another chat does not keep the workspace');
+
+      // -- a plain chat has no workspace ------------------------------------------------------------------------------
+      await delay(500);
+      assert.ok(await js(`document.querySelector(${q(button)}).hidden`), `${look}: a plain chat has no Workspace button`);
+      await click(tools);
+      await waitFor("!document.querySelector('.chat-phone-tools .overflow-menu').classList.contains('hidden')");
+      assert.ok(await js(`${menuRow}.hidden`), `${look}: and no Workspace row in its tools menu`);
+      await key('Escape', 'Escape', 27);
+      await click(railButton);
+      await waitFor(`!!document.querySelector('${panel}:not([hidden]) [data-rail-section="connectors"]')`);
+      assert.ok(await js(`!document.querySelector('${panel} [data-rail-section="changes"]')`), `${look}: its Session view has no Changes section`);
+      await shot(`plain-chat-session-${look}`);
+      await click(`${panel} .sp-close`);
+      await waitFor(`document.querySelector(${q(panel)})?.hidden === true`);
+      await shot(`plain-chat-${look}`);
+      // Chat files (one of the chat's other side panes) opens in the same place, with the same header and close button.
+      await js("import('/static/js/chatFilesPane.js').then(m => m.openChatFiles('s2')).then(() => true)");
+      await waitFor("!!document.querySelector('.chat-stacked-pane:not([hidden]) > .rd-panel-head')");
+      await delay(500);
+      const files = { box: await rect('.chat-stacked-pane:not([hidden])'), head: await rect('.chat-stacked-pane:not([hidden]) > .rd-panel-head'), close: await rect('.chat-stacked-pane:not([hidden]) .rd-panel-close'),
+        title: await js("parseFloat(getComputedStyle(document.querySelector('.chat-stacked-pane:not([hidden]) .rd-panel-title')).fontSize)") };
+      assert.deepEqual([files.box.y, files.box.right, files.box.bottom], [work.box.y, work.box.right, work.box.bottom], `${look}: Chat files has the panel's top, right and bottom edge`);
+      assert.deepEqual([files.head.y, files.head.h, files.title], [work.head.y, 56, 16], `${look}: the panel's header: ${JSON.stringify(files.head)}`);
+      assert.deepEqual(files.close, work.close, `${look}: and its close button in the same place: ${JSON.stringify(files.close)} / ${JSON.stringify(work.close)}`);
+      await shot(`chat-files-${look}`);
+      await click('.chat-stacked-pane:not([hidden]) .rd-panel-close');
+      await waitFor("![...document.querySelectorAll('.chat-stacked-pane')].some(p => !p.hidden && p.getClientRects().length)");
+      // A file card in a plain chat is left to Chat files; in a chat with a workspace it opens there, at that file.
+      const fire = (id, file) => js(`document.dispatchEvent(new CustomEvent('kairos:open-workspace-file', { detail: { sessionId: ${q(id)}, path: ${q(file)} }, cancelable: true }))`);
+      assert.equal(await fire('s2', 'db/schema.sql'), true, `${look}: a plain chat does not take a file card`);
+      assert.ok(await js(`!document.querySelector(${q(pane)})`));
+      await openChat('s1');
+      await offered();
+      assert.equal(await fire('s1', 'db/schema.sql'), false, `${look}: a chat with a workspace takes the file card`);
+      await waitFor(`document.querySelector(${q(pane)})?.dataset.mode === 'code' && document.querySelector('${pane} .cm-content')?.textContent.includes('capstone schema')`);
+      assert.deepEqual((await tabs()).filter(t => t.endsWith('*')), ['schema.sql*'], `${look}: opened at that file`);
+      assert.equal(await fire('s1', 'C:\\Users\\you\\capstone\\docs\\SQL-02 write-up.md'), false);
+      await waitFor(`document.querySelector(${q(pane)})?.dataset.mode === 'document' && !!document.querySelector('${pane} .cw-doc-page h1')`);
+      assert.equal(await fire('s1', 'C:\\Users\\you\\elsewhere\\notes.txt'), true, `${look}: a file outside the folder is left to Chat files`);
+      await click(`${panel} .sp-close`);
+      await gone();
+    }
+
+    // -- the Windows app: the window's own buttons sit at the top right, so every right-side surface starts below them, at one height ----
+    await js("document.documentElement.classList.add('electron-shell'), true");
+    try {
+      await openChat('s1');
+      await offered();
+      await click(railButton);
+      await waitFor(`document.querySelector(${q(panel)})?.dataset.view === 'session' && !document.querySelector(${q(panel)}).hidden`);
+      await delay(500);
+      const shellSession = await rect(panel);
+      assert.equal(shellSession.y, 40, 'Windows app: the panel starts below the window buttons: ' + JSON.stringify(shellSession));
+      assert.equal(await js("getComputedStyle(document.querySelector('#chat-main .chat-mobile-header')).paddingRight"), '12px', 'Windows app: the chat header keeps its own padding while the panel owns the corner');
+      await shot('windows-app-session-night');
+      await click(button);
+      await waitFor(`!!document.querySelector('${pane} .cm-editor .cm-line')`);
+      assert.equal((await rect(panel)).y, shellSession.y, 'Windows app: the workspace starts at the same height');
+      await shot('windows-app-workspace-night');
+      await click('.chat-pane-icon[aria-label="Makes"]');
+      await waitFor("[...document.querySelectorAll('.chat-stacked-pane')].some(p => !p.hidden && p.getClientRects().length)");
+      await delay(500);
+      assert.equal((await rect('.chat-stacked-pane:not([hidden])')).y, shellSession.y, 'Windows app: and so does Makes');
+      await click('.chat-pane-icon[aria-label="Makes"]');
+      await waitFor(`document.querySelector(${q(panel)})?.dataset.view === 'workspace' && !document.querySelector(${q(panel)}).hidden`);
+      await click(`${panel} .sp-close`);
+      await waitFor(`document.querySelector(${q(panel)})?.dataset.view === 'session'`);
+      await click(`${panel} .sp-close`);
+      await waitFor(`document.querySelector(${q(panel)})?.hidden === true`);
+    } finally { await js("document.documentElement.classList.remove('electron-shell'), true"); }
+
+    // -- a file written in a chat brings its workspace up once, without taking focus -----------------------------------------
+    await openChat('s3');
+    await delay(500);
+    assert.ok(await js(`document.querySelector(${q(button)}).hidden`), 'a chat that has written nothing offers no workspace');
+    await js("document.querySelector('#chat-input, .chat-composer textarea, textarea')?.focus(), true");
+    const wrote = () => js("document.dispatchEvent(new CustomEvent('kairos:workspace-changed', { detail: { type: 'workspace_changed', sessionId: 's3', paths: ['db/schema.sql'] } })), true");
+    await wrote();
+    await waitFor(`!!document.querySelector('${pane} .cm-editor .cm-line')`);
+    assert.equal(await view(), 'workspace', 'the first file a chat writes opens its workspace');
+    assert.ok(await js(`!document.querySelector(${q(panel)}).contains(document.activeElement)`), 'without taking focus: ' + await active());
+    assert.ok(await js(`!document.querySelector(${q(button)}).hidden`), 'and the chat now offers its Workspace button');
+    await click(`${panel} .sp-close`);
+    await gone();
+    await wrote();
+    await delay(900);
+    assert.ok(await js(`!document.querySelector(${q(pane)})`), 'after the person closed it, a later write does not open it again');
+
+    // -- a chat that has changed nothing: no dot, and the views say so ---------------------------------------------------
     demoState.workspaceEmpty = true;
     await openChat('s1');
-    await waitFor(`!!document.querySelector(${q(button)})`);
+    await offered();
     await delay(300);
     await click(button);
-    await waitFor("!!document.querySelector('.chat-workspace-pane .cw-row[data-group=\"folder\"]')");
+    await waitFor(`!!document.querySelector('${pane} .cw-row[data-group="folder"]')`);
     await waitFor(`!document.querySelector(${q(button)}).classList.contains('has-changes')`);
     assert.deepEqual(await rows('changed'), [], 'no changed group');
-    assert.ok(/Nothing has changed/.test(await js("document.querySelector('.chat-workspace-pane .cw-message').textContent")), 'the empty pane says so');
+    assert.ok(/Nothing has changed/.test(await js(`document.querySelector('${pane} .cw-view .cw-message').textContent`)), 'the empty workspace says so');
+    await pickMode('changes');
+    await waitFor(`/Nothing has changed/.test(document.querySelector('${pane} .cw-changes')?.textContent || '')`);
+    await pickMode('document');
+    await waitFor(`/No document in this chat yet/.test(document.querySelector('${pane} .cw-doc-page')?.textContent || '')`);
+    await pickMode('website');
+    await waitFor(`/No web page in this chat yet/.test(document.querySelector('${pane} .cw-viewport')?.textContent || '')`);
+    await pickMode('code');
     await shot('empty-night');
     await closePane();
+    demoState.workspaceEmpty = false;
+
+    // -- a phone: the workspace is a full sheet, its views in a bar under the header -------------------------------------
+    win.setContentSize(390, 844); await delay(500);
+    await openChat('s1');
+    await delay(500);
+    await click(tools);
+    await waitFor(`(() => { const b = ${menuRow}; return !!b && b.getClientRects().length > 0; })()`);
+    await js(`${menuRow}.click()`);
+    await waitFor(`!!document.querySelector('${pane} .cm-editor .cm-line')`);
+    const sheet = await js(`(() => { const p = document.querySelector(${q(panel)}), r = p.getBoundingClientRect(), bar = p.querySelector('.cw-modebar'); return { w: Math.round(r.width), h: Math.round(r.height), x: Math.round(r.x), role: p.getAttribute('role'),
+      bar: bar.getClientRects().length > 0, head: p.querySelector('.sp-actions .cw-modes').getClientRects().length > 0, close: Math.round(p.querySelector('.sp-close').getBoundingClientRect().width), page: document.documentElement.scrollWidth <= innerWidth + 1 }; })()`);
+    assert.deepEqual([sheet.w, sheet.x, sheet.role], [390, 0, 'dialog'], 'on a phone the workspace is a full sheet: ' + JSON.stringify(sheet));
+    assert.ok(sheet.bar && !sheet.head, 'its views sit in a bar under the header');
+    assert.ok(sheet.close >= 44 && sheet.page, 'a 44 px close button, and no sideways scroll');
+    await shot('phone-code-night');
+    await pickMode('changes');
+    await waitFor(`document.querySelectorAll('${pane} .cw-chg').length === 6`);
+    await shot('phone-changes-night');
+    await click(`${panel} .sp-close`);
+    await gone();
   } finally {
     demoState.workspaceEmpty = false;
-    await js("document.querySelector('.chat-workspace-pane')?.remove(), true");
+    await js(`document.documentElement.classList.remove('electron-shell'); document.querySelector('#chat-side-panel .sp-close')?.click(), true`).catch(() => {});
+    await js("localStorage.setItem('kairos:chat-rail', 'closed'); localStorage.removeItem('kairos:chat-pane-width')");
     await setTheme(startTheme);
     win.setContentSize(1440, 900);
   }

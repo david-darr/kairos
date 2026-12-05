@@ -73,6 +73,63 @@ export function nextIndex(count, index, key) {
   return index;
 }
 
+// -- the workspace's views (2026-12-04) ------------------------------------------------------------------------------------
+// What a file opens as: a Markdown file is a document, an HTML file a web page, everything else code.
+export function kindOf(path) {
+  const ext = (/\.([A-Za-z0-9]+)$/.exec(baseName(path)) || [])[1]?.toLowerCase() || '';
+  return ['md', 'markdown', 'mdx'].includes(ext) ? 'doc' : ['html', 'htm'].includes(ext) ? 'web' : 'code';
+}
+export const viewFor = path => ({ doc: 'document', web: 'website', code: 'code' })[kindOf(path)];
+
+// The file a Document or Website view shows when none was picked: the one being written, else the newest change of
+// that kind (an index page first for a website). Null when this chat has changed none.
+export function pickFile(files, kind) {
+  const rows = changedRows(files).filter(row => row.status !== 'deleted' && kindOf(row.path) === kind);
+  if (kind === 'web' && !rows[0]?.live) rows.sort((a, b) => (/^index\.html?$/i.test(b.name) - /^index\.html?$/i.test(a.name)));
+  return rows[0]?.path || null;
+}
+
+// A unified diff as rows for the Changes view: hunk headers, kept, added and removed lines with their line numbers.
+export function diffRows(patch) {
+  const rows = [];
+  let before = 0, after = 0;
+  for (const line of String(patch || '').split('\n')) {
+    if (line.startsWith('--- ') || line.startsWith('+++ ') || line.startsWith('\\') || (!line && !rows.length)) continue;
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (hunk) { before = Number(hunk[1]); after = Number(hunk[2]); rows.push({ type: 'hunk', text: line }); continue; }
+    if (!rows.length) continue;
+    if (line.startsWith('+')) rows.push({ type: 'add', text: line.slice(1), line: after++ });
+    else if (line.startsWith('-')) rows.push({ type: 'del', text: line.slice(1), line: before++ });
+    else { rows.push({ type: 'same', text: line.slice(1), line: after++ }); before++; }
+  }
+  while (rows.length && rows[rows.length - 1].type === 'same' && !rows[rows.length - 1].text) rows.pop();
+  return rows;
+}
+
+// A path as a reply's file card names it, as a path inside the workspace folder: the card may give the whole path on
+// this computer or one from the folder. Null when it lies outside the folder.
+export function cardPath(path, rootPath = '') {
+  const clean = value => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '');
+  let file = clean(path).replace(/^\.\//, '');
+  const root = clean(rootPath);
+  const absolute = /^([A-Za-z]:)?\//.test(file);
+  if (absolute) {
+    if (!root || !file.toLowerCase().startsWith(root.toLowerCase() + '/')) return null;
+    file = file.slice(root.length + 1);
+  }
+  if (!file || file.split('/').some(part => part === '..' || part === '')) return null;
+  return file;
+}
+
+// Whether the workspace opens by itself when this chat writes a file: once per chat, on a desktop window with room,
+// never over another side pane, never after the person closed it, and never while it is already there.
+export function shouldAutoOpen({ width, phone, opened, dismissed, paneOpen, showing }) {
+  return !phone && width >= 1101 && !opened && !dismissed && !paneOpen && !showing;
+}
+
+// The Markdown blocks (each `start-end` lines) that hold a line this chat added.
+export const blockIsNew = (start, end, added) => (added || []).some(line => line >= start && line <= end);
+
 const FOLDER_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
 const CARET = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
 

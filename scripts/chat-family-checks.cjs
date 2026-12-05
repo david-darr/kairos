@@ -120,8 +120,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, family, roo
     await delay(500);
     assert.ok(await js("!!document.querySelector('.chat-family-toggle') && !document.querySelector('.chat-family-toggle').hidden"),
       'a chat with no family still has the Session rail button (R1)');
-    await waitFor("!!document.querySelector('#chat-session-rail:not([hidden]) .csr-empty')");
-    assert.equal(await js("document.querySelector('#chat-session-rail .csr-empty').textContent"), 'No chats started from this one yet.', 'one quiet line when there is no family');
+    await waitFor("!!document.querySelector('#chat-session-rail:not([hidden]) [data-rail-section=\"environment\"]')");
+    assert.equal(await js("!!document.querySelector('#chat-session-rail [data-rail-section=\"chats\"]')"), false, 'no Chats section when there is no family');
 
     // The sidebar's Today list: each child under its parent, a step in per level, and a fold on the top chat.
     await waitFor("!!document.querySelector('#sidebar .rd-chat-family [data-for=\"f1\"]')");
@@ -180,10 +180,11 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, family, roo
         'the brief and the report say which chat sent them: ' + JSON.stringify(caption));
       await click(toggleShown);
       await waitFor("!!document.querySelector('#chat-session-rail:not([hidden]) .csr-row[data-session-id=\"f4\"]')");
-      const rail = await box('#chat-session-rail'), mainBox = await box('#chat-main');
-      assert.ok(rail.l >= mainBox.r - 1 && rail.r <= rail.W + 1 && rail.w >= 240 && rail.w <= 320 && rail.t >= 0 && rail.b <= rail.H + 1,
-        `${look}: the rail is a narrow column beside the chat: ${JSON.stringify([rail, mainBox])}`);
-      assert.equal(await js("document.getElementById('chat-session-rail').getAttribute('role')"), 'complementary');
+      await delay(500);   // the panel has slid in
+      const rail = await box('#chat-side-panel'), mainBox = await box('#chat-main');
+      assert.ok(rail.l >= mainBox.r - 1 && rail.r <= rail.W + 1 && Math.round(rail.w) === 360 && rail.t >= 0 && rail.b <= rail.H + 1,
+        `${look}: the Session view is the shared panel beside the chat: ${JSON.stringify([rail, mainBox])}`);
+      assert.equal(await js("document.getElementById('chat-side-panel').getAttribute('role')"), 'complementary');
       assert.equal(await js("document.querySelector('.chat-family-toggle').getAttribute('aria-expanded')"), 'true');
       const rows = await railRows();
       assert.deepEqual(rows.map(r => r.split(':').slice(0, 2).join(':')), ['f1:done', 'f2:done', 'f4:working'], `${look}: parent, this chat and its child with status: ${rows}`);
@@ -213,10 +214,10 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, family, roo
     assert.deepEqual(top.map(r => r.split(':')[0]), ['f1', 'f2', 'f4', 'f3'], 'on the top chat the rail lists its whole family: ' + top);
     const pad = Object.fromEntries(top.map(r => [r.split(':')[0], parseFloat(r.split(':')[2])]));
     assert.ok(pad.f4 > pad.f2 && pad.f2 === pad.f3, 'a grandchild sits a step further in: ' + top);
-    assert.deepEqual(await js("[...document.querySelectorAll('#chat-session-rail .csr-label > :first-child')].map(n => n.textContent)"), ['Environment', 'Chats in this session', 'Connectors'],
-      'the rail has the same sections in every chat');
+    assert.deepEqual(await js("[...document.querySelectorAll('#chat-session-rail .csr-label > :first-child')].map(n => n.textContent)"), ['Environment', 'Connectors', 'Chats in this session'],
+      'the rail has its sections in one order in every chat');
     assert.equal(await js("document.querySelector('#chat-session-rail [data-rail-section=\"chats\"] .csr-label small').textContent"), 'Level 1 of 3');
-    await click('#chat-session-rail .csr-close');
+    await click('#chat-side-panel .sp-close');
     await waitFor("document.getElementById('chat-session-rail')?.hidden !== false");
 
     // Deleting a parent asks what happens to the chats it started.
@@ -249,17 +250,17 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, family, roo
       const toggle = await box(toggleShown);
       assert.ok(toggle.w >= 44 && toggle.h >= 44, `${look}: the phone's button is a 44 px target: ${JSON.stringify(toggle)}`);
       await click(toggleShown);
-      await waitFor("!!document.querySelector('#chat-session-rail.is-sheet:not([hidden]) .csr-row[data-session-id=\"f4\"]')");
-      const sheet = await box('#chat-session-rail');
+      await waitFor("!!document.querySelector('#chat-side-panel.is-sheet:not([hidden]) .csr-row[data-session-id=\"f4\"]')");
+      const sheet = await box('#chat-side-panel');
       assert.ok(sheet.l >= -1 && sheet.r <= sheet.W + 1 && Math.abs(sheet.b - sheet.H) <= 2 && sheet.t > 0, `${look}: a sheet from the bottom: ${JSON.stringify(sheet)}`);
-      assert.equal(await js("document.getElementById('chat-session-rail').getAttribute('aria-modal')"), 'true');
-      const targets = await js("[...document.querySelectorAll('#chat-session-rail button')].filter(b => b.getClientRects().length).map(b => { const r = b.getBoundingClientRect(); return [b.className, Math.round(r.width), Math.round(r.height)]; })");
+      assert.equal(await js("document.getElementById('chat-side-panel').getAttribute('aria-modal')"), 'true');
+      const targets = await js("[...document.querySelectorAll('#chat-side-panel button')].filter(b => b.getClientRects().length).map(b => { const r = b.getBoundingClientRect(); return [b.className, Math.round(r.width), Math.round(r.height)]; })");
       assert.ok(targets.every(([, w, h]) => w >= 44 && h >= 44), `${look}: every target in the sheet is 44 px: ${JSON.stringify(targets)}`);
       assert.ok(!(await js("document.documentElement.scrollWidth > innerWidth + 1 || document.getElementById('chat-session-rail').scrollWidth > document.getElementById('chat-session-rail').clientWidth + 1")), `${look}: no sideways scroll`);
       // Tab stays inside the sheet.
-      const stops = await js("[...document.querySelectorAll('#chat-session-rail button')].filter(b => b.getClientRects().length).length");
+      const stops = await js("[...document.querySelectorAll('#chat-side-panel button')].filter(b => b.getClientRects().length).length");
       for (let i = 0; i < stops + 1; i++) await key('Tab', 'Tab', 9);
-      assert.ok(await js("document.getElementById('chat-session-rail').contains(document.activeElement)"), `${look}: Tab stays in the sheet: ${await active()}`);
+      assert.ok(await js("document.getElementById('chat-side-panel').contains(document.activeElement)"), `${look}: Tab stays in the sheet: ${await active()}`);
       await shot(`phone-rail-${look}`);
       await key('Escape', 'Escape', 27);
       await waitFor("document.getElementById('chat-session-rail')?.hidden !== false");
@@ -267,10 +268,10 @@ module.exports = async ({ js, win, waitFor, delay, navigate, writes, family, roo
     }
     // A row jumps to its chat and closes the sheet.
     await click(toggleShown);
-    await waitFor("!!document.querySelector('#chat-session-rail.is-sheet:not([hidden]) .csr-row[data-session-id=\"f1\"] .csr-open')");
+    await waitFor("!!document.querySelector('#chat-side-panel.is-sheet:not([hidden]) .csr-row[data-session-id=\"f1\"] .csr-open')");
     await click('.csr-row[data-session-id="f1"] .csr-open');
     await waitFor("document.querySelector('#chat-messages')?.dataset.sessionId === 'f1'");
-    assert.ok(await js("document.getElementById('chat-session-rail')?.hidden !== false && document.querySelector('.chat-session-rail-backdrop')?.hidden !== false"), 'the sheet closes on a jump');
+    assert.ok(await js("document.getElementById('chat-session-rail')?.hidden !== false && document.querySelector('.chat-side-backdrop')?.hidden !== false"), 'the sheet closes on a jump');
     // S1 on a phone: the Chats list nests a child 18 px in, with an elbow and a smaller title.
     await navigate('mobileLaunch', { mobilePage: 1 }); await delay(500);
     await waitFor("!!document.querySelector('.ms-history-row.is-nested-chat')");

@@ -17,9 +17,8 @@ whatever runs it - Claude Code, Codex, a local or API model, or Swarm:
   started and finished, quota readings, checkpoints, and how it ended.
 
 An adapter (each chat brain) has events(prompt) and cancel(). A run that
-fails raises; a run that finished ends with one RESULT event. The adapters'
-old text streams are projections of their events, so the text a person sees
-is the same text the contract carries.
+fails raises; a run that finished ends with one RESULT event. Typed events
+carry live text. Final-text readers keep the segment after the last INTERIM.
 
 The usage buckets follow Hermes Agent's CanonicalUsage
 (agent/usage_pricing.py, MIT License, Copyright (c) 2025 Nous Research).
@@ -58,6 +57,7 @@ TIMELINE_CLIP = 300
 
 class EventKind(StrEnum):
     TEXT = "visible_text"
+    INTERIM = "interim"
     TOOL_STARTED = "action_started"
     TOOL_FINISHED = "action_finished"
     # A piece of a tool call's arguments while the model is still writing them (Makes unit C, 2026-11-30): only
@@ -108,6 +108,11 @@ def text(chunk: str) -> RunEvent:
     return RunEvent(EventKind.TEXT, {"text": chunk})
 
 
+def interim() -> RunEvent:
+    """Mark text since the last boundary as interim work rather than reply content."""
+    return RunEvent(EventKind.INTERIM)
+
+
 def tool_started(call_id: str, name: str, arguments, quality: Optional[str] = None) -> RunEvent:
     """quality (unit 3): how well-formed the model's call was, for local and API models whose calls Kairos
     parses itself: clean, repaired, invalid_json, unknown_tool or missing_arguments. None when not judged."""
@@ -139,9 +144,8 @@ def tool_input_dropped(call_id: str, name: str) -> RunEvent:
     return RunEvent(EventKind.TOOL_INPUT, {"id": call_id, "name": name, "fragment": "", "dropped": True})
 
 
-# True in a turn whose tool_input events someone is watching (services/chat_live.py sets it for the turns it runs):
-# an API or local model then streams its tool rounds, so a make's draft shows while it is written
-# (core/providers/tool_stream.py). Anywhere else the pieces would go unread, so the rounds stay plain requests.
+# True on the live feed (services/chat_live.py): API and local models stream tool rounds so prose
+# and a make's draft arrive while they are written (core/providers/tool_stream.py).
 DRAFTS_WATCHED: contextvars.ContextVar[bool] = contextvars.ContextVar("drafts_watched", default=False)
 
 
@@ -408,13 +412,16 @@ def claude_quota(message) -> Optional[dict]:
 # -- reading a run ---------------------------------------------------------------
 
 async def text_only(stream: AsyncIterator[RunEvent]) -> AsyncIterator[str]:
-    """An adapter's old text stream: the text of its events. Closing this
-    closes the events at once, so a stopped turn's process or connection is
-    cleaned up now rather than whenever the stream is garbage collected."""
+    """Yield only the final text segment. Use typed events for live streaming."""
+    parts = []
     async with contextlib.aclosing(stream) as items:
         async for item in items:
             if item.kind is EventKind.TEXT:
-                yield item.data["text"]
+                parts.append(item.data["text"])
+            elif item.kind is EventKind.INTERIM:
+                parts.clear()
+    for part in parts:
+        yield part
 
 
 # -- running one to the end ----------------------------------------------------
@@ -446,8 +453,7 @@ class Tally:
     last_output_at: Optional[float] = None
     # Tool-call quality counts (unit 3), only from adapters that judge their calls.
     tool_quality: dict = field(default_factory=dict)
-    # How much reply text had streamed when each tool step began or ended, by that step's timeline time: where the model's
-    # working notes end and its answer begins (core/work_steps.py). Not part of the stored timeline.
+    # Offsets within the current reply segment for the work strip (core/work_steps.py).
     chars: int = 0
     chars_at: dict = field(default_factory=dict)
 
@@ -475,6 +481,12 @@ class Tally:
                 if self.first_output_at is None:
                     self.first_output_at = now
                 self.last_output_at = now
+        elif item.kind is EventKind.INTERIM:
+            if self.parts:
+                self.step("interim", detail="".join(self.parts))
+            self.parts.clear()
+            self.chars_at.clear()
+            self.chars = 0
         elif item.kind is EventKind.USAGE:
             self.usages.append(item.data["usage"])
             if item.data.get("model"):

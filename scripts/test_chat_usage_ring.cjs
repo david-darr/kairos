@@ -3,6 +3,7 @@
 //   - the label beside the ring: "5h 34% · Week 61%", one window alone, the recorded-tokens line for a model with no quota,
 //     the sign-in note, and never a percent that was not measured
 //   - the popover lists every group (Home's card stops at five), the chat's own flagged
+//   - two sign-ins of one provider (Personal and FedStack) are two labelled groups, the default first; the ring is the chat's own
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -64,6 +65,46 @@ const check = (name, fn) => { fn(); passed.push(name); };
   check('a chat whose model is not listed has no row', () => {
     assert.equal(R.rowsFor(models, 'ghost', NOW).here, null);
     assert.equal(R.rowsFor([], 'c1', NOW).rows.length, 0);
+  });
+
+  // Two Claude accounts (core/quota_usage.py): every model entry carries `account`; the default one leads.
+  const acct = (sign_in, name, isDefault) => ({ sign_in, name, email: null, default: isDefault });
+  const two = [
+    { id: 'f1', name: 'Claude Code (FedStack)', provider: 'claude', kind: 'claude_cli', status: 'ok', quota: quota(72, 90), account: acct('fed', 'FedStack', false), recorded: {} },
+    { id: 'p1', name: 'Claude Code', provider: 'claude', kind: 'claude_cli', status: 'ok', quota: quota(34, 61), account: acct('first', 'Personal', true), recorded: {} },
+    { id: 'x1', name: 'Codex', provider: 'codex', kind: 'codex_cli', status: 'ok', quota: quota(8, null), account: acct('first', 'First sign-in', true), recorded: {} },
+  ];
+  check('two accounts of one provider are two labelled groups, the default first', () => {
+    const { rows } = R.rowsFor(two, 'p1', NOW);
+    assert.deepEqual(rows.map(r => r.id), ['claude', 'claude:fed', 'codex']);
+    assert.deepEqual(rows.map(r => r.name), ['Claude · Personal', 'Claude · FedStack', 'Codex']);
+  });
+  check('the ring shows the account the chat uses, with its own figures and name', () => {
+    const fed = R.rowsFor(two, 'f1', NOW).here, own = R.rowsFor(two, 'p1', NOW).here;
+    assert.equal(R.groupIdFor(two, 'f1'), 'claude:fed');
+    assert.equal(fed.name, 'Claude · FedStack');
+    assert.equal(R.ringLabel(fed), '5h 72% · Week 90%');
+    assert.equal(R.ringLabel(own), '5h 34% · Week 61%');
+    assert.match(fed.aria, /^Claude · FedStack: weekly 90 percent/);
+  });
+  check('an account whose default has no model entry still labels itself', () => {
+    const { here } = R.rowsFor(two.slice(0, 1), 'f1', NOW);
+    assert.equal(here.name, 'Claude', 'a lone account needs no label');
+  });
+  check('the context line (the old Context pill, now in the popover) states only what was measured', () => {
+    assert.equal(R.contextReading(null, false), null, 'no reading and no runs: nothing');
+    assert.equal(R.contextReading({ available: false }, false), null);
+    assert.equal(R.contextReading({ available: false }, true).value, 'n/a', 'runs but no reading: n/a');
+    const known = R.contextReading({ available: true, used_tokens: 45000, capacity_tokens: 90000, percent: 50 });
+    assert.deepEqual([known.value, known.detail, known.percent, known.level], ['50%', '45,000 of 90,000 tokens', 50, 'ok']);
+    assert.match(known.title, /reported by the provider/);
+    const high = R.contextReading({ available: true, used_tokens: 87000, capacity_tokens: 90000, percent: 96.7, estimated_capacity: true, estimated_occupancy: true });
+    assert.deepEqual([high.value, high.level], ['96.7%', 'high']);
+    assert.match(high.title, /estimated capacity.*estimated by the provider after compaction/);
+    assert.equal(R.contextReading({ available: true, used_tokens: 75, capacity_tokens: 100, percent: 75 }).level, 'warn');
+    const open = R.contextReading({ available: true, used_tokens: 4200, capacity_tokens: null, percent: null });
+    assert.deepEqual([open.value, open.percent, open.level], ['4.2k', null, null], 'no window, no percentage');
+    assert.equal(R.tokensText(2_500_000), '2.5M');
   });
   console.log(`PASS: ${passed.length} checks\n - ${passed.join('\n - ')}`);
 })().catch(error => { console.error(error); process.exit(1); });

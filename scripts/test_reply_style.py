@@ -1,5 +1,4 @@
-"""Reply style (chat workspace unit A1): the short block ordinary chats are told, and the account setting that turns it off.
-No model is called: prompts are built directly and brains are only constructed."""
+"""Reply guidance and account settings across the chat and task factories."""
 import asyncio
 import os
 from pathlib import Path
@@ -13,12 +12,13 @@ from scripts.test_data_support import TestDataDirectory
 with patch('tempfile.tempdir', str(Path(__file__).resolve().parents[1])):
     environment = TestDataDirectory(prefix='.reply-style-')
 os.environ['JARVIS_DATA_DIR'] = environment.name
-from core import settings as settings_store, system_prompt
+from core import settings as settings_store, system_prompt, task_scheduler
 from core.session_manager import session_manager
+from core.antigravity_brain import AntigravityBrain
 from core.external_brain import ExternalBrain
 from core.brain import Brain
 from core.codex_brain import CodexBrain
-from services import chat_service
+from services import chat_service, front_desk
 
 MARK = 'Reply style: lead with the answer'
 
@@ -27,18 +27,19 @@ class ReplyStyleTests(unittest.TestCase):
     def setUp(self):
         settings_store.update_settings(chat_reply_style='direct')
 
-    def test_block_is_short_and_in_every_ordinary_prompt_only_when_asked(self):
-        self.assertLessEqual(len(system_prompt.REPLY_STYLE.split()), 85)
+    def test_prompt_builders_offer_both_styles_and_leave_internal_calls_alone(self):
         for build in (lambda **k: system_prompt.for_claude(**k), lambda **k: system_prompt.for_external(**k),
                       lambda **k: system_prompt.for_codex('python', 'cli', integration_ids=[], **k)):
             self.assertNotIn(MARK, build())
-            self.assertNotIn(MARK, build(reply_style=False))
-            self.assertEqual(build(reply_style=True).count(MARK), 1)
+            self.assertEqual(build(reply_style=False).count(system_prompt.DETAILED_REPLY_STYLE), 1)
+            self.assertEqual(build(reply_style=True).count(system_prompt.REPLY_STYLE), 1)
         self.assertNotIn(MARK, system_prompt.HELPER_PROMPT)
 
     def test_block_says_what_the_plan_promised(self):
         text = system_prompt.REPLY_STYLE
-        for phrase in ('lead with the answer', 'do not narrate your steps', 'recap', 'name it', 'list-shaped', 'A few lines', 'one question at a time'):
+        for phrase in ('lead with the answer', '1–4 short sentences', 'only when the answer is a list',
+                       'interim progress', 'step-by-step recaps', 'how-I-did-it', 'what-I-left-out', 'one follow-up',
+                       'give its link and one line', 'asked for depth', 'explanatory'):
             self.assertIn(phrase, text)
 
     def test_default_is_direct_and_the_setting_is_per_account(self):
@@ -51,50 +52,79 @@ class ReplyStyleTests(unittest.TestCase):
             settings_store.update_settings(chat_reply_style='direct')
             personal.assert_called_once_with('other', chat_reply_style='direct')
 
-    def test_who_is_told(self):
-        wants = chat_service.wants_reply_style
-        self.assertTrue(wants({'id': 's'}))
-        self.assertFalse(wants(None), 'a helper or detached run has no chat')
-        self.assertFalse(wants({'id': 's', 'agent_id': 'bot1'}), 'a bot keeps its own voice')
-        self.assertFalse(wants({'id': 's'}, agent_id='bot1'))
-        self.assertFalse(wants({'id': 's', 'open_mic': True}), 'Open Mic has its own spoken style')
-        self.assertFalse(wants({'id': 's', 'forge': {'mode': 'plan'}}), 'Forge Plan is read-only planning')
-        self.assertTrue(wants({'id': 's', 'forge': {'mode': 'build'}}))
-        token = chat_service.UNATTENDED_TURN.set(True)
-        try:
-            self.assertFalse(wants({'id': 's'}), 'a turn nobody watches')
-        finally:
-            chat_service.UNATTENDED_TURN.reset(token)
-        settings_store.update_settings(chat_reply_style='detailed')
-        self.assertFalse(wants({'id': 's'}), 'Detailed leaves it out')
-
     def build(self, session, kind='local'):
         endpoint = {'id': 'scripted', 'kind': kind, 'model': 'scripted-local'}
         with patch.object(chat_service.model_endpoints, 'resolve_runtime', return_value=('http://fixture/v1', 'scripted-local', None, 8192)), \
-                patch.object(chat_service.model_catalog, 'context_capacity', return_value=None):
+                patch.object(chat_service.model_catalog, 'api_context_capacity', return_value=None):
             return chat_service._build_brain(endpoint, session['id'] if session else None)
 
-    def test_built_brains_carry_the_choice_into_their_prompt(self):
-        session = session_manager.create_session()
-        brain = self.build(session)
-        self.assertIsInstance(brain, ExternalBrain)
-        self.assertTrue(brain.reply_style)
-        self.assertIn(MARK, brain._messages[0]['content'])
-        self.assertFalse(self.build(None).reply_style, 'no chat, no block')
-        settings_store.update_settings(chat_reply_style='detailed')
-        detailed = self.build(session)
-        self.assertFalse(detailed.reply_style)
-        self.assertNotIn(MARK, detailed._messages[0]['content'])
+    def prompt(self, brain):
+        if isinstance(brain, Brain):
+            return brain._options().system_prompt['append']
+        if isinstance(brain, AntigravityBrain):
+            return brain._prompt('Hello')
+        if isinstance(brain, CodexBrain):
+            return brain._developer_args()[1]
+        return brain._messages[0]['content']
 
-    def test_claude_and_codex_connections_keep_the_flag(self):
-        self.assertTrue(Brain(session_id='x', reply_style=True).reply_style)
-        self.assertFalse(Brain().reply_style)
-        self.assertTrue(CodexBrain(session_id='x', reply_style=True).reply_style)
-        self.assertFalse(CodexBrain().reply_style)
-        claude = Brain(session_id='x', reply_style=True)
-        options = claude._options()
-        self.assertIn(MARK, options.system_prompt['append'])
-        self.assertNotIn(MARK, Brain(session_id='x')._options().system_prompt['append'])
+    def test_every_chat_engine_uses_the_reply_setting_including_bots_and_kip(self):
+        chat = session_manager.create_session()
+        bot = session_manager.set_agent(session_manager.create_session()['id'], 'bot', 'You are the research bot.')
+        kip = session_manager.set_agent(session_manager.create_session()['id'], 'kip', front_desk.FRONT_DESK_SOUL)
+        for style, guidance in (('direct', system_prompt.REPLY_STYLE), ('detailed', system_prompt.DETAILED_REPLY_STYLE)):
+            settings_store.update_settings(chat_reply_style=style)
+            for kind in ('claude_cli', 'codex_cli', 'antigravity_cli', 'api', 'local'):
+                for session in (chat, bot, kip):
+                    with self.subTest(style=style, kind=kind, agent=session.get('agent_id')):
+                        self.assertIn(guidance, self.prompt(self.build(session, kind)))
+
+    def test_unattended_and_spoken_chat_still_get_the_default(self):
+        sid = session_manager.create_session()['id']
+        session = session_manager.set_open_mic(sid, True)
+        self.assertIn(MARK, self.prompt(self.build(session)))
+        token = chat_service.UNATTENDED_TURN.set(True)
+        try:
+            self.assertIn(MARK, self.prompt(self.build(session)))
+        finally:
+            chat_service.UNATTENDED_TURN.reset(token)
+
+    def test_a_stored_system_message_still_gets_the_contract(self):
+        brain = ExternalBrain('http://fixture/v1', 'fixture', None, reply_style=True,
+                              history=[{'role': 'system', 'content': 'Use the project vocabulary.'}])
+        self.assertEqual(brain._messages[0]['content'], 'Use the project vocabulary.' + system_prompt.reply_guidance(True))
+
+    def test_forge_plan_and_build_get_the_default(self):
+        sid = session_manager.create_session()['id']
+        with patch('services.forge_sessions.forge_sessions.workspace'):
+            for mode in ('plan', 'build'):
+                session = session_manager.set_forge(sid, {'mode': mode})
+                self.assertIn(MARK, self.prompt(self.build(session)))
+
+    def test_task_and_routine_factories_apply_the_account_choice(self):
+        bot_id = '1234567890'
+        for style, guidance in (('direct', system_prompt.REPLY_STYLE), ('detailed', system_prompt.DETAILED_REPLY_STYLE)):
+            settings_store.update_settings(chat_reply_style=style)
+            self.assertIn(guidance, self.prompt(task_scheduler._task_brain({})))
+            for kind in ('claude_cli', 'codex_cli', 'antigravity_cli', 'api', 'local'):
+                endpoint = {'id': 'fixture', 'kind': kind, 'model': 'm'}
+                with self.subTest(kind=kind), \
+                        patch.object(task_scheduler.agent_service, 'get', return_value={'id': bot_id, 'endpoint_id': 'fixture'}), \
+                        patch('core.model_endpoints.get_endpoint', return_value=endpoint), \
+                        patch('core.model_endpoints.resolve_runtime', return_value=('http://fixture/v1', 'm', None, 8192)), \
+                        patch('core.model_catalog.api_context_capacity', return_value=None):
+                    brain = task_scheduler._task_brain({'agent_id': bot_id})
+                    self.assertIn(guidance, self.prompt(brain))
+        self.assertIsNone(self.build(None).reply_style, 'a detached internal call uses its own output format')
+
+    def test_resumed_cli_threads_get_the_current_choice(self):
+        for kind in ('codex_cli', 'antigravity_cli'):
+            session = session_manager.create_session()
+            for style, guidance in (('direct', system_prompt.REPLY_STYLE), ('detailed', system_prompt.DETAILED_REPLY_STYLE)):
+                settings_store.update_settings(chat_reply_style=style)
+                brain = self.build(session, kind)
+                brain.thread_id = 'old-native-thread'
+                prompt = brain._prompt('Hello') if kind == 'antigravity_cli' else brain._resumed_reply_guidance()
+                self.assertIn(guidance, prompt)
 
     def test_an_open_connection_is_rebuilt_when_the_choice_changes(self):
         sid = session_manager.create_session()['id']
@@ -109,7 +139,8 @@ class ReplyStyleTests(unittest.TestCase):
                     self.assertTrue(created)
                     self.assertIsNot(brain, previous)
                     self.assertEqual(brain.reply_style, style == 'direct')
-                    self.assertEqual(MARK in brain._messages[0]['content'], brain.reply_style)
+                    self.assertIn(system_prompt.REPLY_STYLE if brain.reply_style else system_prompt.DETAILED_REPLY_STYLE,
+                                  brain._messages[0]['content'])
                     again, created = await chat_service._get_brain(sid, endpoint)
                     self.assertFalse(created)
                     self.assertIs(again, brain)

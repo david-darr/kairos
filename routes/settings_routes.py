@@ -164,9 +164,10 @@ class SetReplyStyleRequest(BaseModel):
 
 @router.post("/reply-style")
 async def set_reply_style(body: SetReplyStyleRequest, user: str = Depends(require_user)) -> dict:
-    """Settings > Models and connections > Replies (chat workspace unit A1): "direct" (the default) tells ordinary chats
-    to lead with the answer and not narrate steps; "detailed" leaves that block out (core/system_prompt.py REPLY_STYLE).
-    Per account; an open chat picks it up at its next message (services/chat_service.py wants_reply_style)."""
+    """Set the account's reply length for chats, bots and task reports.
+
+    Open chats pick it up at the next message. Both choices keep interim narration out of the final reply.
+    """
     if body.style not in ("direct", "detailed"):
         raise HTTPException(422, "style must be direct or detailed")
     saved = settings_store.update_settings(chat_reply_style=body.style)

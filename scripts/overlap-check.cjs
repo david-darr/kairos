@@ -12,7 +12,7 @@ const OVERLAP = `(() => {
   const label = n => (n.id ? '#' + n.id : '') + '.' + String(n.className || n.tagName).trim().split(/\\s+/).slice(0, 2).join('.') + ' "' + (n.getAttribute('aria-label') || n.textContent || '').trim().slice(0, 24) + '"';
   const out = { overlaps: [], spills: [] };
   for (const root of roots) {
-    const items = [...root.querySelectorAll('button, input, select, textarea, [role=tab], a, .model-mark, .rd-forge-tag, .context-pill, .chat-prompt-chip, .rd-chat-title, .artifact-tab-label, .chat-pane-heading, .bg-task-row strong, h1, h2, h3, .workspace-pill')]
+    const items = [...root.querySelectorAll('button, input, select, textarea, [role=tab], a, .model-mark, .rd-forge-tag, .usage-ring, .chat-prompt-chip, .rd-chat-title, .artifact-tab-label, .chat-pane-heading, .bg-task-row strong, h1, h2, h3, .workspace-pill')]
       .filter(n => visible(n) && !n.closest('.hidden, [hidden], .overflow-menu, .model-picker-menu, .chat-permission-menu, .msg, .design-board, .design-viewport, iframe, .artifact-preview'));
     const boxes = items.map(n => [n, shown(n)]).filter(([, r]) => r);
     for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {

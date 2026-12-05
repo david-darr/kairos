@@ -55,6 +55,7 @@ else:
     else:
         if os.environ.get('FAKE_AGY_UNKNOWN_STEP'):
             emit('step_update', {'step_index': 99, 'state': 'DONE', 'step_type': 'future_step'})
+        emit('step_update', {'step_index': 0, 'state': 'DONE', 'step_type': 'agent_response', 'text_delta': 'Writing the file.'})
         emit('step_update', {'step_index': 1, 'state': 'ACTIVE', 'step_type': 'tool', 'tool_name': 'write_to_file', 'tool_info': {'parameters': {'TargetFile': 'example.txt'}}})
         outcome = {'error': {'type': 'failed', 'message': 'edit refused'}} if os.environ.get('FAKE_AGY_TOOL_ERROR') else {'output': 'saved'}
         emit('step_update', {'step_index': 1, 'state': 'DONE', 'step_type': 'tool', 'tool_name': 'write_to_file', 'tool_info': outcome})

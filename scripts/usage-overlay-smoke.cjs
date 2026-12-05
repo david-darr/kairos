@@ -14,7 +14,7 @@ const root = path.resolve(__dirname, '..');
 app.setPath('userData', path.join(root, 'data', 'usage-overlay-smoke-profile'));
 const output = path.join(root, 'data', 'usage-overlay-review');
 const now = Date.now() / 1000;
-let claudeStatus = 'ok', codexStatus = 'ok', quotaForbidden = false;
+let claudeStatus = 'ok', codexStatus = 'ok', quotaForbidden = false, twoClaude = false;
 let liveRuns = {}, cliPairs = [];
 // What the notch posted (answers, responses) and asked the main process for.
 const posts = [], focus = [];
@@ -49,6 +49,18 @@ function quota() {
       recorded: { today_tokens: 12000, week_tokens: 30000, total_tokens: 90000 } },
     { id: 'a1', name: 'Grok', kind: 'api', model: 'grok-4', mark: 'grok', provider: null, status: 'connected', quota: null, recorded: none },
   ];
+  if (twoClaude) {
+    // David's real shape: the first Claude sign-in is "Personal" (the default), an added one is "Fedstack" with its own reading.
+    const account = (sign_in, name, isDefault) => ({ sign_in, name, email: null, default: isDefault });
+    claude.account = account('first', 'Personal', true);
+    models[0] = { ...models[0], name: 'Claude Code', account: claude.account };
+    const fed = { provider: 'claude', status: 'ok', stale: false, note: '', updated_at: now, account: account('fe0d57ac01', 'Fedstack', false), windows: [
+      { name: '5-hour', used_percent: 72, resets_at: now + 3600 * 3 },
+      { name: 'Weekly', used_percent: 90, resets_at: now + 86400 * 2 },
+    ] };
+    models.splice(1, 0, { id: 'c2', name: 'Claude Code (Fedstack)', kind: 'claude_cli', model: '', mark: 'claude', provider: 'claude', status: 'connected', quota: fed, account: fed.account, recorded: none });
+    return { providers: [claude, fed, codex], models };
+  }
   return { providers: [claude, codex], models };
 }
 const files = {
@@ -300,6 +312,43 @@ async function run() {
     await collapsedPage();
   }
   win.webContents.setZoomFactor(1);
+
+  // Two Claude accounts (usage pill, 2026-12-04): Personal is the default and Fedstack is added. The collapsed notch has a ring
+  // for each, the expanded one a word for each, and each opens its own card; the other models follow.
+  {
+    twoClaude = true;
+    win.setContentSize(860, 640);
+    await win.loadURL(`http://127.0.0.1:${server.address().port}/usage-overlay`);
+    await waitFor("document.body.dataset.edge === 'top-centre' && document.querySelectorAll('#notch-usage .n-reading').length === 3");
+    await move(-1, -1); await delay(550);
+    assert.deepEqual(await js("[...document.querySelectorAll('#notch-usage .n-reading')].map(n => n.getAttribute('aria-label') || n.title)"),
+      ['Claude · Personal 24% used', 'Claude · Fedstack 72% used', 'Codex 86% used'], 'a ring per account, the default first, each named');
+    assert.equal(await js("document.querySelector('#notch-usage .n-models')?.textContent"), '+3', 'the other models follow the rings');
+    await collapsedPage();
+    await delay(250); fs.writeFileSync(path.join(output, 'notch-accounts-collapsed.png'), (await win.webContents.capturePage()).toPNG());
+    await move(430, 15); await delay(450);
+    await waitFor("document.getElementById('notch-shell').getAnimations().length === 0");
+    assert.deepEqual(await js("[...document.querySelectorAll('#notch-readings .n-word')].slice(0, 3).map(n => n.title + ' ' + n.textContent)"),
+      ['Claude · Personal 5h 24%', 'Claude · Fedstack 5h 72%', 'Codex 5h 86%'], 'a word per account');
+    assert.ok(await js("(s => [...document.querySelectorAll('#notch-readings .n-word')].every(n => { const r = n.getBoundingClientRect(); return r.width > 0 && r.left >= s.left && r.right <= s.right; }))(document.getElementById('notch-shell').getBoundingClientRect())"), 'readings stay inside the notch');
+    const fedAt = await js("(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector('#notch-readings .n-word[data-p^=\"claude:\"]').getBoundingClientRect())");
+    await move(fedAt[0], fedAt[1]);
+    await waitFor("document.getElementById('card').classList.contains('show') && /Claude · Fedstack Usage/.test(document.getElementById('card').innerText)");
+    assert.match(await js("document.getElementById('card').innerText"), /72%/, "Fedstack's card has its own windows");
+    await delay(250); fs.writeFileSync(path.join(output, 'notch-accounts-card-light.png'), (await win.webContents.capturePage()).toPNG());
+    await js("document.body.classList.remove('notch-light')"); await delay(250);
+    fs.writeFileSync(path.join(output, 'notch-accounts-card-dark.png'), (await win.webContents.capturePage()).toPNG());
+    await js("document.body.classList.add('notch-light')");
+    await move(430, 15); await delay(300);
+    fs.writeFileSync(path.join(output, 'notch-accounts-expanded-light.png'), (await win.webContents.capturePage()).toPNG());
+    await js("document.body.classList.remove('notch-light')"); await delay(250);
+    fs.writeFileSync(path.join(output, 'notch-accounts-expanded-dark.png'), (await win.webContents.capturePage()).toPNG());
+    await js("document.body.classList.add('notch-light')");
+    twoClaude = false;
+    await win.loadURL(`http://127.0.0.1:${server.address().port}/usage-overlay`);
+    await waitFor("document.body.dataset.edge === 'top-centre' && document.querySelectorAll('#notch-usage .n-reading').length === 2");
+    await move(-1, -1); await delay(550);
+  }
 
   // Feed the real activity model through the stub snapshot, with no backend work.
   win.setContentSize(860, 640);

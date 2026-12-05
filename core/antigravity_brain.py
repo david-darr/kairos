@@ -104,12 +104,12 @@ class AntigravityBrain(CodexBrain):
                     'Auto mode explicitly permits full access.' if self.is_admin and self.permission_mode == 'auto' and not self.agent_auto else
                     'The terminal sandbox is enabled. Native tools requiring approval are denied in print mode; explain any denial.')
         if self.thread_id:
-            return text + '\n\n[Kairos permissions: ' + guidance + ']'
+            return text + '\n\n[Kairos permissions: ' + guidance + ']' + self._resumed_reply_guidance()
         prompt = system_prompt.for_codex(sys.executable, HIVE_MIND_CLI_PATH, self.is_admin,
             full_access=self.is_admin and self.permission_mode == 'auto' and not self.agent_auto,
             agent=bool(self.agent_id), computer_available=bool(self.session_id or self.agent_id),
-            integration_ids=self.integration_ids, reply_style=self.reply_style).replace('Codex', 'Antigravity')
-        prompt += projects.project_addendum(self.project_id) + '\n' + self.agent_prompt
+            integration_ids=self.integration_ids).replace('Codex', 'Antigravity')
+        prompt += projects.project_addendum(self.project_id) + '\n' + self.agent_prompt + system_prompt.reply_guidance(self.reply_style)
         prior = session_manager.effective_messages(self.session_id, exclude_last=True)
         if prior:
             prompt += '\n[Earlier conversation:]\n' + '\n\n'.join(f'{m["role"]}: {sent_text(m)}' for m in prior)
@@ -159,7 +159,7 @@ class AntigravityBrain(CodexBrain):
 
     async def _consume_agy(self, proc, stderr_task):
         opened, finished, step_usage = set(), set(), {}
-        emitted_text = False
+        has_text = streamed_text = False
         terminal = None
         while True:
             try:
@@ -187,13 +187,16 @@ class AntigravityBrain(CodexBrain):
                 step_type = step.get('step_type')
                 if step_type not in ('user_input', 'agent_response', 'tool'):
                     logger.warning('Unknown Antigravity step_type: %r', step_type)
-                if step.get('step_type') == 'agent_response' and isinstance(step.get('text_delta'), str):
-                    emitted_text = True
+                if step_type == 'agent_response' and isinstance(step.get('text_delta'), str) and step['text_delta']:
+                    has_text = streamed_text = True
                     yield runs.text(step['text_delta'])
                 if step.get('state') == 'DONE' and isinstance(step.get('usage'), dict):
                     step_usage[index] = step['usage']
                 tool = step.get('tool_info') if isinstance(step.get('tool_info'), dict) else {}
                 name = step.get('tool_name') or tool.get('name')
+                if name and index not in opened and has_text:
+                    yield runs.interim()
+                    has_text = False
                 if name == 'ask_permission':
                     raise RuntimeError(APPROVAL_NOTICE)
                 if name and index not in finished:
@@ -210,8 +213,6 @@ class AntigravityBrain(CodexBrain):
                 raise RuntimeError(str(payload.get('message') or event.get('message') or 'Antigravity reported an error'))
             elif kind == 'result':
                 terminal = payload
-                if not emitted_text and isinstance(payload.get('response'), str):
-                    yield runs.text(payload['response'])
         code = await asyncio.wait_for(proc.wait(), timeout=10)
         if self._cancelled:
             return
@@ -239,6 +240,9 @@ class AntigravityBrain(CodexBrain):
         usage = runs.usage_event(self.last_usage)
         if usage:
             yield usage
+        answer = terminal.get('response')
+        if not streamed_text and isinstance(answer, str) and answer:
+            yield runs.text(answer)
         yield runs.result(usage is not None, thread_id=self.thread_id)
 
     async def cancel(self):

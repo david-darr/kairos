@@ -67,21 +67,34 @@ module.exports = async ({ js, win, waitFor, delay, navigate, reads, rail, root }
     await js("localStorage.removeItem('kairos:chat-rail')");
     let from = reads.length;
     await openChat('s1');
-    await waitFor("!!document.querySelector('#chat-session-rail:not([hidden]) [data-rail-section=\"connectors\"] .csr-pill')");
+    await waitFor("!!document.querySelector('#chat-session-rail:not([hidden]) [data-rail-section=\"connectors\"] .csr-link')");
     assert.ok(await js("!!document.querySelector('.chat-family-toggle') && !document.querySelector('.chat-family-toggle').hidden"), 'the button is in a chat with no family');
     assert.equal(await js("document.querySelector('.chat-family-toggle').getAttribute('aria-expanded')"), 'true', 'it says the rail is open');
     assert.ok(!(await js("document.activeElement?.closest?.('#chat-session-rail')")), 'opening by itself takes no focus');
-    assert.deepEqual(await titles(), ['Environment', 'Chats in this session', 'Connectors', 'Background tasks'], 'sections in order: ' + await titles());
+    assert.deepEqual(await titles(), ['Environment', 'Context', 'Connectors', 'Changes', 'Background tasks'], 'sections in the order Claude Code has them (no chats started here, so that section is left out): ' + await titles());
     const env = await text('[data-rail-section="environment"] .csr-env-text');
-    assert.deepEqual(env, ['This computer', 'capstone', 'feature/enrollments', 'Project: Capstone', 'Synthetic model · Base'], 'environment rows: ' + env);
+    assert.deepEqual(env, ['This computer', 'capstone · C:\\Users\\demo\\Projects', 'feature/enrollments', 'Project: Capstone', 'Synthetic model · Base'], 'environment rows: ' + env);
+    // One row is one line: every row of the rail is 32 px tall, its words 14 px, its section title 13 px.
+    const rhythm = await js("(() => { const rows = [...document.querySelectorAll('#chat-session-rail .csr-env-row, #chat-session-rail .csr-task')].map(n => Math.round(n.getBoundingClientRect().height)); const size = sel => getComputedStyle(document.querySelector('#chat-session-rail ' + sel)).fontSize; return { rows: [...new Set(rows)], text: size('.csr-env-row'), title: size('.csr-label') }; })()");
+    assert.deepEqual(rhythm, { rows: [32], text: '14px', title: '13px' }, 'the rail keeps one rhythm: ' + JSON.stringify(rhythm));
+    assert.deepEqual(await text('[data-rail-section="context"] .csr-ctx-used, [data-rail-section="context"] .csr-ctx-of, [data-rail-section="context"] .csr-ctx-free'), ['19% used', '48.2k / 258.4k', '210.2k free'], 'Context says how full the chat is');
     assert.equal(await js("document.querySelectorAll('[data-rail-section=\"environment\"] .csr-env-row')[1].title"), 'C:\\Users\\demo\\Projects\\capstone', 'the folder row names the full path on hover');
     assert.equal(await js("document.querySelector('[data-rail-section=\"connectors\"] .csr-label small').textContent"), '1 to reconnect');
+    // Connectors is one row until it is opened.
+    assert.equal(await js("document.querySelectorAll('[data-rail-section=\"connectors\"] .csr-connector').length"), 0, 'closed, Connectors is one row');
+    assert.equal(await js("document.querySelector('[data-rail-section=\"connectors\"] .csr-link').getAttribute('aria-expanded')"), 'false');
+    await shot('desktop-collapsed-parchment');
+    await js("document.querySelector('#chat-session-rail [data-rail-section=\"connectors\"] .csr-link[aria-expanded=\"false\"]')?.click(), true");
+    await waitFor("document.querySelectorAll('[data-rail-section=\"connectors\"] .csr-connector').length === 2");
+    assert.equal(await js("document.querySelector('[data-rail-section=\"connectors\"] .csr-link').getAttribute('aria-expanded')"), 'true');
     assert.deepEqual(await text('[data-rail-section="connectors"] .csr-env-text'), ['Atlassian', 'Google Drive']);
     assert.deepEqual(await text('[data-rail-section="connectors"] .csr-ok, [data-rail-section="connectors"] .csr-pill'), ['On', 'Sign in']);
-    assert.equal(await js("document.querySelector('[data-rail-section=\"chats\"] .csr-empty').textContent"), 'No chats started from this one yet.');
+    assert.equal(await js("!!document.querySelector('[data-rail-section=\"chats\"]')"), false, 'a chat that started no chats has no Chats section');
     assert.equal(calls(from, /^\/api\/sessions\/s1\/(rail|family)$/).join(','), '/api/sessions/s1/rail', 'an open rail reads /rail alone (it carries the family): ' + calls(from, /sessions\/s1\//));
-    const open = await box('#chat-session-rail'), chat = await box('#chat-main');
-    assert.ok(open.l >= chat.r - 1 && open.r <= open.W + 1 && open.w >= 240 && open.w <= 320, 'a column beside the chat: ' + JSON.stringify([open, chat]));
+    await delay(500);   // the panel has slid in
+    const open = await box('#chat-side-panel'), chat = await box('#chat-main');
+    assert.ok(open.l >= chat.r - 1 && open.r <= open.W + 1 && Math.round(open.w) === 360, 'the shared panel beside the chat, at its one width: ' + JSON.stringify([open, chat]));
+    assert.equal(await js("document.querySelector('#chat-side-panel .sp-title').textContent"), 'Session', 'in the shared shell, titled Session');
     assert.ok(!(await js("document.documentElement.scrollWidth > innerWidth + 1")), 'no sideways scroll');
     await shot('desktop-open-parchment');
     await setTheme('night'); await shot('desktop-open-night'); await setTheme('default');
@@ -120,30 +133,28 @@ module.exports = async ({ js, win, waitFor, delay, navigate, reads, rail, root }
     win.setContentSize(1440, 900); await delay(500);
     await openChat('s1');
     await waitFor("document.getElementById('chat-session-rail')?.hidden === false");
-    // A pane at 1440 (under 1500): the rail steps aside, comes back when the pane closes, and its button still works.
-    await click('.chat-pane-toolbar button[aria-label^="Makes"]');
-    await waitFor("document.querySelector('.chat-layout')?.classList.contains('has-pane')");
-    await waitFor("document.getElementById('chat-session-rail')?.hidden === true");
-    assert.equal(await js("localStorage.getItem('kairos:chat-rail')"), null, 'stepping aside is not a choice: nothing is remembered');
-    await delay(800);   // the pane has finished opening
-    const paneBefore = await box('.chat-pane-stack');
-    await click('.chat-family-toggle');
-    await waitFor("document.getElementById('chat-session-rail')?.hidden === false");
-    await delay(300);
-    const both = await box('#chat-session-rail'), pane = await box('.chat-pane-stack');
-    assert.ok(both && both.r <= both.W + 1 && both.l >= 0, 'asked for, the rail opens over the pane edge, inside the window: ' + JSON.stringify([both, pane]));
-    assert.ok(pane && paneBefore && Math.abs(pane.w - paneBefore.w) <= 2 && Math.abs(pane.l - paneBefore.l) <= 2, 'and the pane keeps its size and place: ' + JSON.stringify([paneBefore, pane]));
-    await click('.chat-pane-toolbar button[aria-label^="Makes"]');
-    await waitFor("!document.querySelector('.chat-layout')?.classList.contains('has-pane')");
-    await waitFor("document.getElementById('chat-session-rail')?.hidden === false && !document.getElementById('chat-session-rail').classList.contains('is-over')");
-    win.setContentSize(1600, 900); await delay(500);
-    await click('.chat-pane-toolbar button[aria-label^="Makes"]');
-    await waitFor("document.querySelector('.chat-layout')?.classList.contains('has-pane')");
-    await delay(300);
-    assert.equal(await railOpen(), true, 'at 1500 px and wider the rail stays beside an open pane');
-    await click('.chat-pane-toolbar button[aria-label^="Makes"]');
-    await waitFor("!document.querySelector('.chat-layout')?.classList.contains('has-pane')");
+    // One right-side surface at a time, at any width: a side pane takes the Session view's place, and the Session comes
+    // back by itself when the pane closes.
+    const surfaces = () => js("[...document.querySelectorAll('.chat-layout > .side-panel, .chat-layout .chat-stacked-pane')].filter(n => !n.hidden && n.getClientRects().length).length");
+    for (const width of [1440, 1600]) {
+      win.setContentSize(width, 900); await delay(500);
+      await click('.chat-pane-toolbar button[aria-label^="Makes"]');
+      await waitFor("document.querySelector('.chat-layout')?.classList.contains('has-pane')");
+      await waitFor("document.getElementById('chat-side-panel')?.hidden === true");
+      assert.equal(await js("localStorage.getItem('kairos:chat-rail')"), null, 'stepping aside is not a choice: nothing is remembered');
+      assert.equal(await surfaces(), 1, `${width}px: the pane alone, never two side by side`);
+      await click('.chat-pane-toolbar button[aria-label^="Makes"]');
+      await waitFor("!document.querySelector('.chat-layout')?.classList.contains('has-pane')");
+      await waitFor("document.getElementById('chat-session-rail')?.hidden === false && document.getElementById('chat-side-panel')?.hidden === false");
+    }
     win.setContentSize(1440, 900); await delay(400);
+    // Asked for while a pane is open: the Session view takes the place and the pane closes.
+    await click('.chat-pane-toolbar button[aria-label^="Makes"]');
+    await waitFor("document.querySelector('.chat-layout')?.classList.contains('has-pane')");
+    await click('.chat-family-toggle');
+    await waitFor("document.getElementById('chat-session-rail')?.hidden === false && !document.querySelector('.chat-layout')?.classList.contains('has-pane')");
+    assert.equal(await surfaces(), 1, 'the Session view replaces the pane');
+    await js("localStorage.removeItem('kairos:chat-rail')");
 
     // -- background tasks ----------------------------------------------------------------------------------------
     await openChat('s1');
@@ -155,6 +166,20 @@ module.exports = async ({ js, win, waitFor, delay, navigate, reads, rail, root }
     assert.equal(await js("document.querySelector('[data-rail-section=\"background\"] .csr-task.is-finished').textContent.trim()"), '2 finished');
     assert.ok(await js("document.querySelector('.chat-family-toggle').classList.contains('has-running')"), 'the button shows work in the background');
     await shot('desktop-background');
+    // The pictures the rail is judged by against Claude Code's (a maximized 1920x1080 window, both looks): the whole
+    // window, and the panel alone.
+    win.setContentSize(1920, 1080); await delay(600);
+    const connectors = open => js(`document.querySelector('#chat-session-rail [data-rail-section="connectors"] .csr-link[aria-expanded="${!open}"]')?.click(), true`);
+    await connectors(false);   // as Claude Code's rail rests: Connectors is one row
+    for (const [mode, look] of [['night', 'night'], ['default', 'light']]) {
+      await setTheme(mode); await delay(300);
+      await shot(`rail-window-${look}-1920`);
+      const at = await js("(() => { const r = document.getElementById('chat-side-panel').getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) }; })()");
+      fs.writeFileSync(path.join(folder, `rail-panel-${look}.png`), (await win.webContents.capturePage(at)).toPNG());
+    }
+    await setTheme('default');
+    await connectors(true);
+    win.setContentSize(1440, 900); await delay(400);
     await click('[data-rail-section="background"] .csr-more');
     await waitFor("document.querySelectorAll('[data-rail-section=\"background\"] .csr-task:not(.is-finished)').length === 5");
     assert.ok(!(await js("!!document.querySelector('[data-rail-section=\"background\"] .csr-more')")), 'Show more is gone once everything shows');
@@ -171,10 +196,12 @@ module.exports = async ({ js, win, waitFor, delay, navigate, reads, rail, root }
       await waitFor("!!document.querySelector('.chat-family-toggle:not([hidden])')");
       assert.equal(await railOpen(), false, `${look}: a phone starts on the chat`);
       await click('.chat-family-toggle');
-      await waitFor("!!document.querySelector('#chat-session-rail.is-sheet:not([hidden]) [data-rail-section=\"connectors\"] .csr-pill')");
-      const sheet = await box('#chat-session-rail');
+      await waitFor("!!document.querySelector('#chat-side-panel.is-sheet:not([hidden]) [data-rail-section=\"connectors\"] .csr-link')");
+      await js("document.querySelector('#chat-session-rail [data-rail-section=\"connectors\"] .csr-link[aria-expanded=\"false\"]')?.click(), true");
+      await waitFor("!!document.querySelector('#chat-side-panel.is-sheet:not([hidden]) [data-rail-section=\"connectors\"] .csr-pill')");
+      const sheet = await box('#chat-side-panel');
       assert.ok(sheet.l >= -1 && sheet.r <= sheet.W + 1 && Math.abs(sheet.b - sheet.H) <= 2, `${look}: a sheet from the bottom: ${JSON.stringify(sheet)}`);
-      const targets = await js("[...document.querySelectorAll('#chat-session-rail button')].filter(b => b.getClientRects().length).map(b => { const r = b.getBoundingClientRect(); return [b.className, Math.round(r.width), Math.round(r.height)]; })");
+      const targets = await js("[...document.querySelectorAll('#chat-side-panel button')].filter(b => b.getClientRects().length).map(b => { const r = b.getBoundingClientRect(); return [b.className, Math.round(r.width), Math.round(r.height)]; })");
       assert.ok(targets.length && targets.every(([, w, h]) => w >= 44 && h >= 44), `${look}: every target is 44 px: ${JSON.stringify(targets)}`);
       assert.ok(!(await js("document.documentElement.scrollWidth > innerWidth + 1 || document.getElementById('chat-session-rail').scrollWidth > document.getElementById('chat-session-rail').clientWidth + 1")), `${look}: no sideways scroll`);
       assert.equal(await js("localStorage.getItem('kairos:chat-rail')"), null, 'a phone sheet is not a remembered choice');
@@ -188,7 +215,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, reads, rail, root }
     await js("localStorage.setItem('kairos:chat-rail', 'closed')");   // as ui-smoke starts it
     await setTheme(startTheme);
   }
-  console.log('PASS: the Session Rail (always there, open by default from 1400 px and remembered, Environment, Connectors with Sign in, Background tasks, one request when open, a side pane taking its place under 1500 px, a phone sheet; Night and Parchment).');
+  console.log('PASS: the Session Rail (always there, in the chat\'s one side panel, open by default from 1400 px and remembered, Environment, Connectors with Sign in, Changes, Background tasks, one request when open, one right-side surface at a time, a phone sheet; Night and Parchment).');
 };
 
 module.exports.backend = backend;

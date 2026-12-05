@@ -1,9 +1,10 @@
-// The Session Rail's sections (chat workspace R1, 2026-12-04), in the order Claude Code's rail has them, in Kairos's words:
-// Environment, Chats in this session, Connectors, Background tasks. chatSessionRail.js is the shell (the button, the
-// column or sheet, the data); each section here is a function of one `ctx` and returns a node, or null to leave itself
-// out. Later units add theirs (Context, Changes) with registerRailSection and an `order`, without touching the shell.
+// The Session Rail's sections (chat workspace R1, redrawn 2026-12-04 to read like Claude Code's rail), in its order and
+// in Kairos's words: Environment, Context, Connectors, Changes, Chats in this session, Background tasks. One row is one
+// line: a 16 px icon, the words, and what belongs at the right end (a count, an age, a button). A section with nothing
+// to say leaves itself out. Connectors is one row until it is opened. chatSessionRail.js owns the button and the data,
+// chatSidePanel.js the panel they are shown in; each section here is a function of one `ctx` and returns a node or null.
 //
-// ctx: { data, family, tasks, here, jump(id), stop(id), openConnectors(), openSettings(), openTask(id), phone }
+// ctx: { data, family, tasks, workspace, changes, jump(id), stop(id), openConnectors(), openSettings(), openWorkspace(view), openTask(id), redraw(), phone }
 // `data` is GET /api/sessions/{id}/rail (services/chat_rail.py), `family` its family, `tasks` the background list
 // (backgroundTasks.js). Everything is drawn with textContent: names come from other people's connectors and chats.
 import { el } from './api.js';
@@ -18,10 +19,11 @@ const GLYPH = {
   project: SVG('<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>'),
   model: SVG('<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>'),
   task: SVG('<rect x="3.5" y="4" width="17" height="16" rx="2.5"/><path d="M7.5 10l3 2.5-3 2.5M12.5 15h4"/>'),
+  changes: SVG('<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v5M9.5 10.5h5M9.5 16h5"/>'),
 };
 
 export const registry = [];
-/** Add (or replace, by id) a section. Lower `order` draws higher: 10 Environment, 20 Chats, 30 Context, 40 Connectors, 50 Changes, 60 Background. */
+/** Add (or replace, by id) a section. Lower `order` draws higher: 10 Environment, 20 Context, 30 Connectors, 40 Changes, 50 Chats, 60 Background. */
 export function registerRailSection(section) {
   const at = registry.findIndex(item => item.id === section.id);
   if (at >= 0) registry.splice(at, 1);
@@ -45,13 +47,57 @@ function environment({ data }) {
   const rows = [line('computer', data?.where || 'This computer')];
   if (data) {
     const folder = data.folder;
-    rows.push(line('folder', folder.kind === 'vault' ? 'Vault' : folder.name, { title: folder.path }));
+    // The folder's name, then where it is, quieter (as "JARVIS · C:/Users/David/Documents").
+    const where = folder.kind === 'vault' ? '' : parentOf(folder.path, folder.name);
+    const row = line('folder', folder.kind === 'vault' ? 'Vault' : folder.name, { title: folder.path });
+    if (where) row.querySelector('.csr-env-text').append(el('span', { class: 'csr-path', text: ` · ${where}` }));
+    rows.push(row);
     if (data.branch) rows.push(line('branch', data.branch));
     if (data.project) rows.push(line('project', `Project: ${data.project.name}`));
     const model = [data.model?.name, data.model?.model && data.model.model !== data.model.name ? data.model.model : '', data.permission].filter(Boolean);
     if (model.length) rows.push(line('model', model.join(' · ')));
   }
   return railSection('environment', 'Environment', rows);
+}
+
+const SLASH = String.fromCharCode(92);
+/** The folder a path sits in, as the person's system writes it. Empty when the path is only a name. */
+function parentOf(path, name) {
+  const text = String(path || '');
+  const cut = Math.max(text.lastIndexOf('/'), text.lastIndexOf(SLASH));
+  if (cut <= 0) return '';
+  const tail = text.slice(cut + 1);
+  return !name || tail === name ? text.slice(0, cut) : text;
+}
+
+/** 676400 as "676.4k", 1000000 as "1M": the short figures the context line uses. */
+export function shortTokens(count) {
+  const n = Number(count);
+  if (!Number.isFinite(n)) return '';
+  if (n >= 1e6) return `${+(n / 1e6).toFixed(n % 1e6 ? 2 : 0)}M`;
+  if (n >= 1000) return `${+(n / 1000).toFixed(1)}k`;
+  return String(Math.round(n));
+}
+
+// Context: how full this chat's context is, from the chat's own reading (the /rail answer carries it). Left out
+// until the chat has a reading. The bar turns amber from 70% and red from 90%, as the context chip under the prompt does.
+function context(ctx) {
+  const reading = ctx.data?.context;
+  if (!reading || !Number.isFinite(reading.used_tokens)) return null;
+  const used = reading.used_tokens, capacity = Number.isFinite(reading.capacity_tokens) && reading.capacity_tokens > 0 ? reading.capacity_tokens : null;
+  const percent = capacity ? Math.min(100, Math.max(0, Number.isFinite(reading.percent) ? reading.percent : used / capacity * 100)) : null;
+  const shown = percent == null ? '' : `${percent >= 10 ? Math.round(percent) : +percent.toFixed(1)}%`;
+  const head = el('div', { class: 'csr-ctx-head' }, [
+    el('span', { class: 'csr-ctx-used', text: percent == null ? `${shortTokens(used)} used` : `${shown} used` }),
+    capacity ? el('span', { class: 'csr-ctx-of', text: `${shortTokens(used)} / ${shortTokens(capacity)}` }) : null].filter(Boolean));
+  const content = [head];
+  if (percent != null) {
+    const fill = el('i');
+    fill.style.width = `${percent}%`;
+    content.push(el('div', { class: `csr-ctx-bar${percent >= 90 ? ' is-full' : percent >= 70 ? ' is-high' : ''}`, role: 'img', 'aria-label': `Context ${shown} used` }, [fill]));
+    content.push(el('div', { class: 'csr-ctx-free', text: `${shortTokens(Math.max(0, capacity - used))} free` }));
+  }
+  return railSection('context', 'Context', content);
 }
 
 function row(node, ctx, { current = false, depth = 0 } = {}) {
@@ -75,7 +121,7 @@ function row(node, ctx, { current = false, depth = 0 } = {}) {
 function chats(ctx) {
   const { family } = ctx;
   const has = !!(family && (family.parent || family.self.children?.length));
-  if (!has) return railSection('chats', 'Chats in this session', [el('p', { class: 'csr-empty', text: 'No chats started from this one yet.' })]);
+  if (!has) return null;   // nothing started from this chat: the section leaves itself out
   const rows = [];
   if (family.parent) rows.push(row(family.parent, ctx));
   const base = family.parent ? 1 : 0;
@@ -89,8 +135,13 @@ function chats(ctx) {
 function connectors(ctx) {
   const data = ctx.data?.connectors;
   if (!data) return null;
-  const open = el('button', { type: 'button', class: 'csr-link', 'aria-label': 'Choose this chat\'s connectors', onclick: () => ctx.openConnectors() }, [el('span', { text: 'Connectors' })]);
-  const note = data.reconnect ? `${data.reconnect} to reconnect` : data.on ? `${data.on} on` : '';
+  // One row until it is opened: "Connectors >" with what needs doing at the right. Opened, it lists them and offers
+  // the place they are chosen. Open or not is kept for this window.
+  const open = el('button', { type: 'button', class: 'csr-link', 'aria-expanded': String(connectorsOpen),
+    'aria-label': `Connectors, ${connectorsOpen ? 'hide' : 'show'} the list`, onclick: () => { connectorsOpen = !connectorsOpen; ctx.redraw?.(); } }, [el('span', { text: 'Connectors' })]);
+  const note = data.reconnect ? `${data.reconnect} to reconnect` : data.on ? `${data.on} on` : 'None on';
+  if (!connectorsOpen) return railSection('connectors', 'Connectors', [], { note, tone: data.reconnect ? 'warn' : '', action: open });
+  const manage = el('button', { type: 'button', class: 'csr-more csr-manage', text: 'Choose connectors', 'aria-label': 'Choose this chat\'s connectors', onclick: () => ctx.openConnectors() });
   const body = data.items.length ? data.items.map(item => {
     const needs = item.state === 'signed_out' || item.state === 'down';
     const label = item.accounts > 1 ? `${item.product} · ${item.accounts} accounts` : item.product;
@@ -100,8 +151,12 @@ function connectors(ctx) {
     return el('div', { class: 'csr-env-row csr-connector', 'data-product': item.key, title: label }, [
       connectorMark({ mark: item.mark, color: item.color, name: item.product }, 18), el('span', { class: 'csr-env-text', text: label }), action]);
   }) : [el('p', { class: 'csr-empty', text: 'No connectors on in this chat.' })];
-  return railSection('connectors', 'Connectors', body, { note, tone: data.reconnect ? 'warn' : '', action: open });
+  return railSection('connectors', 'Connectors', [...body, manage], { note, tone: data.reconnect ? 'warn' : '', action: open });
 }
+
+let connectorsOpen = false;
+/** Whether the Connectors list is open (checks read and set it). */
+export const connectorsListOpen = next => { if (typeof next === 'boolean') connectorsOpen = next; return connectorsOpen; };
 
 const active = task => ['running', 'queued', 'waiting'].includes(task.status);
 const age = task => {
@@ -133,7 +188,30 @@ function background(ctx) {
   return railSection('background', 'Background tasks', rows, { note: live.length ? `${live.length} running` : '' });
 }
 
+// Changes: only in a chat that has a reason for a workspace (it made or changed files, or works in a folder). The numbers
+// are what the workspace has read in this window; before that the line says so in words. The button opens the workspace.
+function changes(ctx) {
+  if (!ctx.workspace?.show) return null;
+  const known = ctx.changes;
+  const row = el('div', { class: 'csr-env-row csr-changes' }, [icon(GLYPH.changes, 'csr-env-icon')]);
+  if (known?.files) {
+    const files = `${known.files} ${known.files === 1 ? 'file' : 'files'}`;
+    row.append(el('span', { class: 'csr-env-text' }, [
+      known.added != null ? el('span', { class: 'csr-plus', text: `+${known.added}` }) : null,
+      known.removed != null ? el('span', { class: 'csr-minus', text: `−${known.removed}` }) : null,
+      el('span', { text: files })].filter(Boolean)));
+  } else {
+    const made = ctx.workspace.made || 0;
+    row.append(el('span', { class: 'csr-env-text', text: made ? `${made} ${made === 1 ? 'file' : 'files'} made in this chat`
+      : ctx.workspace.why?.includes('files') ? 'This chat has changed files' : 'Nothing changed yet' }));
+  }
+  row.append(el('button', { type: 'button', class: 'csr-pill', text: 'View changes', 'aria-label': 'View the changes in the workspace', onclick: () => ctx.openWorkspace('changes') }));
+  return railSection('changes', 'Changes', [row]);
+}
+
 registerRailSection({ id: 'environment', order: 10, draw: environment });
-registerRailSection({ id: 'chats', order: 20, draw: chats });
-registerRailSection({ id: 'connectors', order: 40, draw: connectors });
+registerRailSection({ id: 'context', order: 20, draw: context });
+registerRailSection({ id: 'connectors', order: 30, draw: connectors });
+registerRailSection({ id: 'changes', order: 40, draw: changes });
+registerRailSection({ id: 'chats', order: 50, draw: chats });
 registerRailSection({ id: 'background', order: 60, draw: background });

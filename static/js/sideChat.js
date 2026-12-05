@@ -1,4 +1,5 @@
 import { keepReadingPosition } from './chatScrollAnchor.js';
+import { mountTopBlur } from './topBlur.js';
 // Side-by-side chats (David's ask 2026-09-25, after Hermes Desktop's split
 // panes): a second chat open next to the main one. Drag a chat from the list
 // onto the right half of the chat area, or pick "Open side by side" from its
@@ -107,12 +108,14 @@ function build(session) {
   const modeNotice = el('div', { class: 'chat-permission-notice', hidden: modeSelect.value !== 'auto',
     text: 'Auto approvals on. Codex and Antigravity Auto remove their workspace sandbox.' });
   api('/api/auth/status').then(status => { autoOption.disabled = !status.is_admin; }).catch(() => {});
+  // The shared top blur (topBlur.js), as every chat has it: the messages dissolve at the top edge of their own pane, under this pane's header.
+  const messagesWrap = el('div', { class: 'side-messages-wrap' }, [messages]);
   const divider = el('div', { class: 'side-chat-divider', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Resize side chat', tabindex: '0' });
   pane = el('section', { class: 'side-chat', 'aria-label': `Side chat: ${session.title}`, 'data-session-id': session.id }, [
     divider,
     el('div', { class: 'side-chat-inner' }, [
       el('header', { class: 'side-chat-header' }, [title, el('div', { class: 'side-chat-actions' }, [modeControl, makeMain, close])]),
-      messages,
+      messagesWrap,
       el('div', { class: 'side-chat-composer glass' }, [inputTop, send, modeNotice]),
     ]),
   ]);
@@ -120,7 +123,8 @@ function build(session) {
   const handoffs = watchAgentHandoffs(messages, () => sessionId);
   disposeHandoffs = () => handoffs.dispose();
   layout.append(pane);
-  disposeAnchor = keepReadingPosition(messages);
+  const anchor = keepReadingPosition(messages), blur = mountTopBlur({ scroller: messages, host: messagesWrap, layerHost: messagesWrap, edge: true });
+  disposeAnchor = () => { anchor(); blur.dispose(); };
   layout.classList.add('has-side-chat');
   applyWidth();
   messages.scrollTop = messages.scrollHeight;

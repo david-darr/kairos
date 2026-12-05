@@ -54,6 +54,7 @@ function pictureNode(agent, size, spec, pose) {
   node.style.width = `${size}px`; node.style.height = `${size}px`;
   node.dataset.avatarSpec = JSON.stringify(spec); node.dataset.pose = pose;
   node.dataset.shape = image.shape; node.dataset.avatarImage = image.asset_id;
+  if (agent.builtin === 'front_desk') node.dataset.kipFace = '';  // Kip's own picture shows its state (bots-avatar.css): dimmed asleep, ringed when it needs you
   node.setAttribute('aria-hidden', 'true');
   if (image.shape === 'kip') node.style.setProperty('--avatar-mask', `url("${mascotUrl(spec, pose)}")`);
   const picture = document.createElement('img');

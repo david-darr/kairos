@@ -28,7 +28,7 @@ import contextlib
 import logging
 from typing import AsyncIterator
 
-from core import attachments, integrations, make_drafts, mcp_client, mcp_bridge, permissions, projects, runs, settings as settings_store, system_prompt, tool_registry, tool_search
+from core import attachments, integrations, mcp_client, mcp_bridge, permissions, projects, runs, settings as settings_store, system_prompt, tool_registry, tool_search
 from core.providers import openai_compatible
 from core.session_manager import sent_text
 from core.turn_taint import TurnTaint
@@ -42,8 +42,8 @@ class ExternalBrain:
                  integration_ids: list[str] | None = None, allow_user_tab_source: bool = False,
                  supports_images: bool = False, agent_id: str | None = None, agent_prompt: str = "",
                  window: int | None = None, helper: bool = False, read_only: bool = False,
-                 reply_style: bool = False):
-        self.reply_style = reply_style and not helper  # system_prompt.REPLY_STYLE; fixed for this connection's life
+                 reply_style: bool | None = None):
+        self.reply_style = None if helper else reply_style
         self.base_url = base_url
         self.model = model
         self.api_key = api_key
@@ -104,15 +104,18 @@ class ExternalBrain:
         seeded = self._seed(history or [], endpoint_id, supports_images)
         if helper:
             seeded.insert(0, {"role": "system", "content": system_prompt.HELPER_PROMPT})
-        elif not seeded or seeded[0].get("role") != "system":
+        elif seeded and seeded[0].get("role") == "system":
+            if self.reply_style is not None:
+                seeded[0]["content"] += system_prompt.reply_guidance(self.reply_style)
+        else:
             # Projects (David's ask 2026-09-12) appended the same way as
             # core/brain.py/core/codex_brain.py — see core/projects.py's
             # project_addendum().
-            seeded.insert(0, {"role": "system", "content": system_prompt.for_external(is_admin, allow_user_tab_source, computer_available=bool(session_id or agent_id),
-                                                           reply_style=self.reply_style)
+            seeded.insert(0, {"role": "system", "content": system_prompt.for_external(is_admin, allow_user_tab_source, computer_available=bool(session_id or agent_id))
                              + (system_prompt.DEFERRED_TOOLS_ADDENDUM if self._deferred else "")
                              + projects.project_addendum(project_id)
-                             + (f"\n\n{agent_prompt}" if agent_prompt else "")})
+                             + (f"\n\n{agent_prompt}" if agent_prompt else "")
+                             + system_prompt.reply_guidance(self.reply_style)})
         self._messages: list[dict] = seeded
         self._computer_prompt = system_prompt._computer_addendum(is_admin, bool(session_id or agent_id) and not helper)
         # Set on every completed turn that reported usage (David's ask
@@ -310,7 +313,7 @@ class ExternalBrain:
         return reply
 
     def run_turn_stream(self, user_text: str | list[dict]) -> AsyncIterator[str]:
-        """The reply's text: the text of events()."""
+        """Yield the final text segment from events()."""
         return runs.text_only(self.events(user_text))
 
     async def events(self, user_text: str | list[dict], stream: bool = True) -> AsyncIterator[runs.RunEvent]:
@@ -343,19 +346,16 @@ class ExternalBrain:
             async for item in items:
                 if item.kind is runs.EventKind.TEXT:
                     parts.append(item.data["text"])
+                elif item.kind is runs.EventKind.INTERIM:
+                    parts.clear()
                 elif item.kind is runs.EventKind.RESULT:
                     self._messages.extend(self.last_tool_rounds)
                     self._messages.append({"role": "assistant", "content": "".join(parts)})
                 yield item
 
     def _streamed_rounds(self, stream: bool) -> dict | None:
-        """Stream this turn's tool rounds? Only where a make's draft can show: a streamed turn someone is watching
-        live (runs.DRAFTS_WATCHED) with a tool that drafts (core/make_drafts.py) on offer. Anywhere else the rounds
-        stay the plain requests they always were."""
-        if not stream or not runs.DRAFTS_WATCHED.get():
-            return None
-        offered = (tool.get("function", {}).get("name") for tool in self.tools if tool.get("type") == "function")
-        return self._tool_stream if any(make_drafts.wanted(name) for name in offered) else None
+        """Use streamed tool rounds on the live chat feed, which carries text and drafts."""
+        return self._tool_stream if stream and runs.DRAFTS_WATCHED.get() else None
 
     async def cancel(self) -> runs.StopResult:
         """Nothing of this brain runs on its own once its turn is closed, so

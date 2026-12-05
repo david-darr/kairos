@@ -65,6 +65,20 @@ module.exports = async ({ js, waitFor, win, capture, demoState, base }) => {
     await waitFor("document.getElementById('housekeeping-host').textContent.includes('Applies on the next daily cleanup')");
     assert.deepEqual(usage.housekeeping, { event_retention_days: 14, event_size_cap_mb: 64 });
 
+    // Two Claude accounts (core/quota_usage.py: one provider entry per sign-in, default first): never two bare "Claude" rows.
+    const onePlan = usage.plan;
+    const win5 = used => [{ name: '5-hour', used_percent: used, resets_at: at + 3600 }];
+    usage.plan = { providers: [
+      { provider: 'claude', windows: win5(34), account: { sign_in: 'first', name: 'Personal', email: null, default: true } },
+      { provider: 'claude', windows: win5(72), account: { sign_in: 'fed', name: 'FedStack', email: null, default: false } },
+      { provider: 'codex', windows: win5(12), account: { sign_in: 'first', name: 'First sign-in', email: null, default: true } }] };
+    await js("[...document.querySelectorAll('#usage-host button')].find(b => b.textContent === 'Refresh plan').click()");
+    await waitFor("[...document.querySelectorAll('#usage-host .bots-plan h4')].length === 3");
+    assert.deepEqual(await js("[...document.querySelectorAll('#usage-host .bots-plan h4')].map(n => n.textContent)"), ['Claude · Personal', 'Claude · FedStack', 'Codex'], 'each account is labelled, a single one is not');
+    assert.deepEqual(await js("[...document.querySelectorAll('#usage-host progress.bots-plan-meter')].map(n => n.getAttribute('aria-label') + '=' + n.value)"),
+      ['Claude · Personal 5-hour=34', 'Claude · FedStack 5-hour=72', 'Codex 5-hour=12']);
+    usage.plan = onePlan;
+
     // Phone width: nothing wider than the column, every control at least 44 px tall.
     assert.deepEqual(await js("[...document.querySelectorAll('#bots-usage-scratch *')].filter(n => n.getBoundingClientRect().right > 361).map(n => n.tagName + '.' + n.className)"), [], 'no sideways overflow');
     assert.deepEqual(await js("[...document.querySelectorAll('#bots-usage-scratch button, #bots-usage-scratch input, #bots-usage-scratch select, #bots-usage-scratch summary, #bots-usage-scratch a[href]')].filter(n => n.getClientRects().length && n.getBoundingClientRect().height < 43.5).map(n => (n.getAttribute('aria-label') || n.textContent).slice(0, 30))"), [], '44 px targets');

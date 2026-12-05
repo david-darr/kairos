@@ -2135,6 +2135,7 @@ class BotKeysLoginsPerAccount(unittest.TestCase):
             self.assertEqual([r["username"] for r in bot_logins.list_logins()], ["david"])
             self.assertEqual(bot_onepassword._read_state()["token"], "ops_david")
 
+    @patch("services.skill_curator.tempfile.TemporaryDirectory", TemporaryDirectory)
     def test_aliases_the_skills_library_and_store_installs_are_per_account(self):
         from services import bot_connections, bot_skill_library, store_catalog
         with accounts.as_account(self.first):
@@ -2396,6 +2397,7 @@ class CliHomesPerAccount(unittest.TestCase):
             self.assertEqual(chat_service._build_brain(record, session_id=None).cli_account, self.second)
             # and the spawn: capture what the Claude client and the Codex process are given
             with patch.object(chat_summary, "ClaudeSDKClient", FakeClient), \
+                 patch.object(chat_summary.tempfile, "TemporaryDirectory", TemporaryDirectory), \
                  patch.object(chat_summary.shutil, "which", return_value="codex"), \
                  patch.object(chat_summary.asyncio, "create_subprocess_exec", fake_exec):
                 for kind in ("claude_cli", "codex_cli"):
