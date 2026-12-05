@@ -54,6 +54,10 @@
 [data-app-mode="bots"] .fd-brief-row { padding:12px 0; border-bottom:1px solid var(--bots-hairline); }
 [data-app-mode="bots"] .fd-brief-row:last-child { border-bottom:0; }
 [data-app-mode="bots"] .fd-answer { color:var(--bots-success); font-weight:500; }
+/* Kip's setup cards (onboarding): the name field sits above the buttons. */
+[data-app-mode="bots"] .fd-card-onboarding .fd-input { box-sizing:border-box; width:100%; min-height:44px; margin:0 0 10px; padding:0 14px; border:1px solid var(--bots-hairline); border-radius:var(--bots-radius-pill,22px); background:var(--bots-inset,transparent); color:var(--bots-ink); font:inherit; }
+[data-app-mode="bots"] .fd-card-onboarding .fd-input:focus-visible { outline:2px solid var(--bots-accent,currentColor); outline-offset:2px; }
+[data-app-mode="bots"] .fd-card-onboarding[data-answered="true"] { opacity:.85; }
 [data-app-mode="bots"] .fd-card[data-status="hidden"] .fd-answer { color:var(--bots-ink-tertiary); }
 [data-app-mode="bots"] :is(.fd-card-task_link,.fd-card-route,.fd-card-make) { display:flex; align-items:center; flex-wrap:wrap; gap:8px; background:transparent; border:0; border-left:1px solid var(--bots-hairline); border-radius:0; padding:0 12px; }
 [data-app-mode="bots"] .fd-card-chips { display:flex; gap:8px; flex-wrap:wrap; border:0; padding:0; background:transparent; }

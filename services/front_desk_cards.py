@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 _LOCK = threading.RLock()
 KINDS = {"brief", "prep", "reminder", "task_link", "suggestion", "route", "forge", "make", "chips",
-         "checkin", "welcome", "reach", "watching"}
+         "checkin", "welcome", "reach", "watching", "onboarding"}
 STATUSES = {"open", "started", "hidden", "done", "dismissed", "working", "failed", "sent", "discarded"}
 
 
@@ -29,10 +29,16 @@ def clean_data(kind, data):
     required = {"task_link": ("task_id",), "route": ("bot_id", "bot_name", "card_id"),
                 "forge": ("project_id", "project_name", "task"), "make": ("task_id", "kind"),
                 "suggestion": ("suggestion_id", "title", "detail", "source_label"),
-                "checkin": ("at", "summary"), "watching": ("routine_id",), "brief": ("date_label", "greeting", "sections"),
+                "checkin": ("at", "summary"), "watching": ("routine_id",), "onboarding": ("step",), "brief": ("date_label", "greeting", "sections"),
                 "prep": ("title", "when_label", "lines"), "reminder": ("title", "when_label", "lines")}
     if any(key not in value for key in required.get(kind, ())):
         raise ValueError("The card is missing a field")
+    if kind == "onboarding":
+        if value["step"] not in ("greeting", "name", "look", "closing"):
+            raise ValueError("Unknown setup step")
+        for field in ("title", "text", "answer", "current_name"):  # plain short text, never markup the page would trust
+            if field in value:
+                value[field] = " ".join(str(value[field]).split())[:400]
     if kind == "chips":
         options = value.get("options")
         if not isinstance(options, list) or not 1 <= len(options) <= 4 or any(
@@ -78,6 +84,12 @@ def _session(session_id):
 def _find(session, key):
     return next(((i, m) for i, m in enumerate(session.get("messages", []))
                  if m.get("type") == "fd_card" and m.get("fd_key") == key and m.get("fd_server") is True), None)
+
+
+def card(session_id, key):
+    """The server-owned card with this key in this front-desk conversation, or None."""
+    found = _find(_session(session_id), key)
+    return copy.deepcopy(found[1]) if found else None
 
 
 def post_card(session_id, kind, data, *, key=None, status="open", notify=False):

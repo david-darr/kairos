@@ -49,7 +49,7 @@ class KipPerAccount(unittest.TestCase):
             with accounts.as_account(account_id):
                 state = self.front_desk.read_state()
                 self.assertFalse(state["named"])
-                self.assertEqual(state["onboarding"], {"step": "start", "done_at": None})
+                self.assertEqual((state["onboarding"]["step"], state["onboarding"]["done_at"], state["onboarding"]["mode"]), ("start", None, "new"))
                 companion = self.front_desk.companion("x")
                 self.assertEqual((companion["display_name"], companion["look"]["color"]), ("Your Kip", "ink"))
                 state_file = Path(accounts.account_dir(account_id)) / "front_desk" / "state.json"
@@ -76,6 +76,22 @@ class KipPerAccount(unittest.TestCase):
         with accounts.as_account(self.first):
             again = self.front_desk.companion("david-darr")
             self.assertEqual((again["name"], again["look"]), ("Pip", look))
+
+    def test_each_accounts_setup_cards_and_progress_are_its_own(self):
+        # Kip K6: the scripted first run (services/front_desk_onboarding.py). post_card is stubbed here, so only the state moves.
+        from services import front_desk_onboarding as onboarding
+        with accounts.as_account(self.first):
+            onboarding.act("begin")
+            onboarding.act("name", name="Pip", user="david-darr")
+            self.assertEqual(onboarding.view()["step"], "look")
+        with accounts.as_account(self.second):
+            self.assertEqual(onboarding.view()["step"], "start", "the other account has not moved")
+            self.assertEqual(onboarding.view()["answered"], {})
+            self.assertEqual(self.front_desk.companion("bea")["display_name"], "Your Kip")
+            onboarding.act("skip_all")
+            self.assertEqual(onboarding.view()["missing"], ["name", "look"])
+        with accounts.as_account(self.first):
+            self.assertEqual(onboarding.view()["missing"], ["look"], "skipping in one account is not skipping in the other")
 
     def test_the_companion_of_an_account_without_a_kip_is_none(self):
         with accounts.as_account(self.first):

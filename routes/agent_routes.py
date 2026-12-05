@@ -640,7 +640,8 @@ async def upload_avatar_image(agent_id: str, request: Request, user: str = Depen
     """Stage a picture for this bot. It is not shown until applied with PUT."""
     agent = _require(agent_id)
     try:
-        staged = bot_avatar_service.store(bot_avatar_service.bot_scope(agent_id), await _read_image_body(request))
+        staged = bot_avatar_service.store(bot_avatar_service.bot_scope(agent_id), await _read_image_body(request),
+                                          kip=agent.get("builtin") == "front_desk")
     except ValueError as error:
         raise _avatar_failure(error)
     return {**staged, "snapshot": bot_avatar_service.snapshot_of(agent)}
@@ -651,7 +652,8 @@ async def generate_avatar_image(agent_id: str, body: AvatarGenerateBody, user: s
     agent = _require(agent_id)
     started = bot_avatar_service.snapshot_of(agent)
     try:
-        staged = await bot_avatar_service.generate(bot_avatar_service.bot_scope(agent_id), body.direction)
+        staged = await bot_avatar_service.generate(bot_avatar_service.bot_scope(agent_id), body.direction,
+                                                   kip=agent.get("builtin") == "front_desk")
     except ValueError as error:
         raise _avatar_failure(error)
     return {**staged, "snapshot": body.snapshot or started}

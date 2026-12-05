@@ -38,6 +38,11 @@ DRAFT_TTL_SECONDS = 24 * 3600
 ASSET_ID = re.compile(r"[0-9a-f]{32}")
 FORMATS = {"PNG": ("image/png", "png"), "JPEG": ("image/jpeg", "jpg"), "GIF": ("image/gif", "gif"),
            "WEBP": ("image/webp", "webp")}
+# Kip's own face (Kip K5): the same pictures a bot may have, minus GIF (the picker never offered it, so the server matches), and
+# every generated picture carries this one style line so Kip's faces read as Kairos's.
+KIP_FORMATS = ("PNG", "JPEG", "WEBP")
+KIP_STYLE_LINE = ("One flat character, Kairos palette, plain ground, no text, no logos, "
+                  "no real people or existing characters.")
 PROVIDERS = image_providers.PROVIDERS
 CONFIG_FILE = image_providers.CONFIG_FILE
 
@@ -81,7 +86,7 @@ def draft_scope(user: str) -> str:
     return "draft:" + hashlib.sha256(str(user or "").encode("utf-8")).hexdigest()[:24]
 
 
-def inspect_image(data: bytes, limit: int = MAX_UPLOAD_BYTES) -> dict:
+def inspect_image(data: bytes, limit: int = MAX_UPLOAD_BYTES, kip: bool = False) -> dict:
     """Decode the bytes and say what they are. Raises AvatarError otherwise.
 
     The format comes from decoding, never from a name or header the sender
@@ -95,8 +100,8 @@ def inspect_image(data: bytes, limit: int = MAX_UPLOAD_BYTES) -> dict:
         with Image.open(io.BytesIO(data)) as image:
             fmt = image.format
             width, height = image.size
-            if fmt not in FORMATS:
-                raise AvatarError("Use a PNG, JPEG, GIF or WebP picture.")
+            if fmt not in FORMATS or (kip and fmt not in KIP_FORMATS):
+                raise AvatarError("Use a PNG, JPEG or WebP picture." if kip else "Use a PNG, JPEG, GIF or WebP picture.")
             if width < 1 or height < 1 or width > MAX_SIDE or height > MAX_SIDE or width * height > MAX_PIXELS:
                 raise AvatarError("That picture is too large to use.")
             image.verify()
@@ -121,8 +126,8 @@ def _sweep_drafts(folder: Path) -> None:
         path.unlink(missing_ok=True)
 
 
-def store(scope: str, data: bytes, limit: int = MAX_UPLOAD_BYTES) -> dict:
-    info = inspect_image(data, limit)
+def store(scope: str, data: bytes, limit: int = MAX_UPLOAD_BYTES, kip: bool = False) -> dict:
+    info = inspect_image(data, limit, kip)
     folder = _scope_dir(scope)
     folder.mkdir(parents=True, exist_ok=True)
     if scope.startswith("draft:"):
@@ -245,12 +250,14 @@ def clean_direction(text) -> str:
     return text.strip()
 
 
-async def generate(scope: str, direction: str) -> dict:
-    """Ask the saved connection for one picture and stage it as an owned asset."""
+async def generate(scope: str, direction: str, kip: bool = False) -> dict:
+    """Ask the saved connection for one picture and stage it as an owned asset. Kip's picture is wrapped in the fixed
+    Kairos style line and is never a GIF; the daily limit and the base64-only rule are the connection's own."""
     prompt = clean_direction(direction)
+    text = f"Avatar picture for an assistant: {prompt}" + (f"\nStyle, always: {KIP_STYLE_LINE}" if kip else "")
     try:
-        pictures = await image_providers.generate(f"Avatar picture for an assistant: {prompt}", transport=_transport)
-        return store(scope, pictures[0], MAX_GENERATED_BYTES)
+        pictures = await image_providers.generate(text, transport=_transport)
+        return store(scope, pictures[0], MAX_GENERATED_BYTES, kip)
     except (image_providers.ImageUnavailable, AvatarError) as error:
         raise AvatarUnavailable(str(error)) from error
     except image_providers.ImageError as error:
