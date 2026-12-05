@@ -331,6 +331,168 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await waitFor("document.querySelector('#kc-panel').hidden");
     assert.equal(await js("document.activeElement === document.querySelector('.kc-details')"), true, 'focus is back on Details');
 
+    // -- Settings: the gear in the header, the same panel, every Kip setting in a group -------------------------------------------------------
+    assert.equal(await visible('.kc-settings'), 1, 'the gear is in Kip\'s header');
+    assert.ok(await js("(() => { const g = document.querySelector('.kc-settings').getBoundingClientRect(), d = document.querySelector('.kc-details').getBoundingClientRect(); return g.right <= d.left + 1 && d.left - g.right <= 8 && Math.abs(g.top - d.top) < 1 && g.width === d.width; })()"), 'the gear sits next to Details');
+    assert.equal(await js("document.querySelector('.kc-settings').getAttribute('aria-label')"), 'Kip settings');
+    await js("document.querySelector('.kc-settings').click()");
+    await waitFor("document.querySelector('#kc-panel[data-view=settings]') && !document.querySelector('#kc-panel').hidden && document.querySelectorAll('#kc-panel .sp-sec').length === 5", 8000);
+    await waitFor("document.querySelector('#kp-approval') && !document.querySelector('#kp-approval').disabled", 8000);
+    await onePanel('Settings');
+    assert.equal(await js("document.querySelector('#kc-panel .sp-title').textContent"), 'Settings');
+    assert.equal(await visible('#kc-panel .sp-back'), 1, 'a way back to Details');
+    assert.equal(await js("document.querySelector('.kc-settings').getAttribute('aria-pressed') + document.querySelector('.kc-details').getAttribute('aria-pressed')"), 'truefalse');
+    assert.deepEqual(await underWindowButtons(js, { delay }), [], 'Kip with settings open: nothing under the Windows window buttons');
+    assert.deepEqual(await js("[...document.querySelectorAll('#kc-panel .sp-sec-title')].map(n => n.textContent)"), ['Look', 'Voice and calls', 'Behaviour', 'Notifications and proactive', 'Data and memory']);
+    const rowsOf = group => js(`[...[...document.querySelectorAll('#kc-panel .sp-sec')].find(n => n.querySelector('.sp-sec-title').textContent === ${JSON.stringify(group)}).querySelectorAll('.sp-row-title')].map(n => n.textContent)`);
+    assert.deepEqual(await rowsOf('Look'), ['Face', 'Name', 'Kip style']);
+    assert.deepEqual(await rowsOf('Voice and calls'), ['Speak its replies', 'Voice', 'Call mode', 'Reach me']);
+    assert.deepEqual(await rowsOf('Behaviour'), ['Model', 'Asks before acting', 'Reply style', 'Standing instructions', 'Daily limit']);
+    assert.deepEqual(await rowsOf('Notifications and proactive'), ['Tell me when it needs me', 'Look for ways to help', 'Morning note', 'Quiet hours', 'Reports to', 'App notifications']);
+    assert.deepEqual(await rowsOf('Data and memory'), ['Remember things', 'Memory', 'Accounts it can read', 'Devices', 'Recent activity', 'Safety']);
+    // One grid again: every row on one left edge, nothing wider than the panel, no row shorter than 44 px.
+    const sgrid = await js(`(() => { const body = document.querySelector('#kc-panel .sp-body'), left = Math.round(body.getBoundingClientRect().left) + 18;
+      return { left, rows: [...body.querySelectorAll('.sp-row, .sp-sec-title')].map(n => Math.round(n.getBoundingClientRect().left)), heights: [...body.querySelectorAll('.sp-row')].map(n => Math.round(n.getBoundingClientRect().height)), wide: body.scrollWidth > body.clientWidth,
+        tails: [...body.querySelectorAll('.sp-tail')].every(t => t.getBoundingClientRect().right <= body.getBoundingClientRect().right - 17) }; })()`);
+    assert.ok(sgrid.rows.every(x => x === sgrid.left), `settings rows share one left edge (${[...new Set(sgrid.rows)].join(', ')} vs ${sgrid.left})`);
+    assert.ok(sgrid.heights.every(height => height >= 44), `no settings row is under 44 px (${[...new Set(sgrid.heights)].join(', ')})`);
+    assert.equal(sgrid.wide, false, 'nothing in settings is wider than the panel');
+    assert.ok(sgrid.tails, 'every control stays inside the panel');
+    await capture('desktop-kip-settings');
+    const stored = async () => (await call(`/api/agents/${bot.id}`)).body.agent || (await call(`/api/agents/${bot.id}`)).body;
+    const setSelect = (id, value) => js(`(() => { const s = document.querySelector(${JSON.stringify(id)}); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event('change', { bubbles: true })); return s.value; })()`);
+    const settle = () => waitFor("!!document.querySelector('#kp-approval') && !document.querySelector('#kp-approval').disabled", 6000);
+    // Each setting saves to the bot's own record, the one the old settings sheet wrote.
+    await setSelect('#kp-approval', 'ask'); await settle();
+    assert.equal((await stored()).approval_mode, 'ask', 'asks before acting saved');
+    await setSelect('#kp-reply-style', 'conversational'); await settle();
+    assert.equal((await stored()).reply_style, 'conversational', 'reply style saved');
+    await setSelect('#kp-run-cap', '24'); await settle();
+    assert.equal((await stored()).daily_run_cap, 24, 'daily limit saved');
+    await setSelect('#kp-call-mode', 'local'); await settle();
+    assert.equal((await stored()).call_mode, 'local', 'call mode saved');
+    const sw = label => `document.querySelector('#kc-panel [role=switch][aria-label="${label}"]')`;
+    await js(`${sw('Speak its replies')}.click()`);
+    await waitFor(`${sw('Speak its replies')}.getAttribute('aria-checked') === 'true'`, 6000);
+    assert.equal((await stored()).speak_replies, true, 'speak its replies saved');
+    await js(`${sw('Tell me when it needs me')}.click()`);
+    await waitFor(`${sw('Tell me when it needs me')}.getAttribute('aria-checked') === 'false'`, 6000);
+    assert.equal((await stored()).notifications, false, 'alerts off saved');
+    await js(`${sw('Remember things')}.click()`);
+    await waitFor(`${sw('Remember things')}.getAttribute('aria-checked') === 'false'`, 6000);
+    assert.equal((await stored()).memory_enabled, false, 'memory off saved');
+    // The app-wide Kip style is the Appearance setting itself.
+    await setSelect('#kp-style', 'pixel');
+    assert.equal(await js("import('/static/js/appearance.js').then(m => m.getAppearance().kip)"), 'pixel', 'Kip style is the Appearance setting');
+    await setSelect('#kp-style', 'halftone');
+    // Settings that live in Details too are the same settings: the daily help switch and the name.
+    await js(`${sw('Look for ways to help')}.click()`);
+    await waitFor(`${sw('Look for ways to help')}.getAttribute('aria-checked') === 'false'`, 6000);
+    assert.equal(demoState.botsFdWork.watch.enabled, false, 'the watch paused from settings');
+    await js("document.querySelector('.kc-details').click()");
+    await waitFor("document.querySelector('#kc-panel[data-view=details] .kp-ident') && !!document.querySelector('#kc-panel [role=switch][aria-label=\"Look for ways to help\"]')");
+    assert.equal(await js(`${sw('Look for ways to help')}.getAttribute('aria-checked')`), 'false', 'Details shows the same switch');
+    assert.equal(await js("document.querySelector('.kc-settings').getAttribute('aria-pressed') + document.querySelector('.kc-details').getAttribute('aria-pressed')"), 'falsetrue', 'Details switched the panel over, without a second one');
+    await onePanel('Details after settings');
+    await js(`${sw('Look for ways to help')}.click()`);
+    await waitFor(`${sw('Look for ways to help')}.getAttribute('aria-checked') === 'true'`, 6000);
+    await js("document.querySelector('.kc-settings').click()");
+    await waitFor("document.querySelector('#kc-panel[data-view=settings]') && document.querySelectorAll('#kc-panel .sp-sec').length === 5");
+    assert.equal(await js(`${sw('Look for ways to help')}.getAttribute('aria-checked')`), 'true', 'and settings sees it back on');
+    // Back goes to Details; the gear closes the panel from settings.
+    await js("document.querySelector('#kc-panel .sp-back').click()");
+    await waitFor("!!document.querySelector('#kc-panel[data-view=details] .kp-ident')");
+    await js("document.querySelector('.kc-settings').click()");
+    await waitFor("!!document.querySelector('#kc-panel[data-view=settings]') && document.querySelectorAll('#kc-panel .sp-sec').length === 5");
+    // Standing instructions: a second level, with Back to settings; saved to the bot.
+    await js("[...document.querySelectorAll('#kc-panel .sp-row')].find(n => n.querySelector('.sp-row-title').textContent === 'Standing instructions').querySelector('button').click()");
+    await waitFor("document.querySelector('#kc-panel[data-view=instructions]') && !!document.querySelector('#kp-soul') && !document.querySelector('#kp-soul').disabled", 8000);
+    await onePanel('Standing instructions');
+    assert.equal(await js("document.querySelector('#kc-panel .sp-title').textContent"), 'Standing instructions');
+    await js("(() => { const t = document.querySelector('#kp-soul'); t.value = t.value + ' Keep it short.'; t.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    await waitFor("!document.querySelector('#kc-panel .sp-btn-primary').disabled");
+    assert.match(await panelText(), /\d+ \/ 24,000 bytes/);
+    await js("document.querySelector('#kc-panel .sp-btn-primary').click()");
+    await waitFor("!!document.querySelector('#kc-panel[data-view=settings]')", 8000);
+    assert.match((await stored()).soul || '', /Keep it short\.$/, 'standing instructions saved');
+    // Memory: the notebook is mounted in the same panel.
+    await js("[...document.querySelectorAll('#kc-panel .sp-row')].find(n => n.querySelector('.sp-row-title').textContent === 'Memory').querySelector('button').click()");
+    await waitFor("document.querySelector('#kc-panel[data-view=memory]') && !!document.querySelector('#kc-panel [data-memory-root]')", 8000);
+    await onePanel('Memory');
+    assert.equal(await js("document.querySelector('#kc-panel .sp-title').textContent"), 'Memory');
+    await js("document.querySelector('#kc-panel .sp-back').click()");
+    await waitFor("!!document.querySelector('#kc-panel[data-view=settings]')");
+
+    // -- Kip's own picture, in the look editor ------------------------------------------------------------------------------------------
+    demoState.kipPicture = true;  // the fixture serves a real picture for it
+    await js("[...document.querySelectorAll('#kc-panel .sp-row')].find(n => n.querySelector('.sp-row-title').textContent === 'Face').querySelector('button').click()");
+    await waitFor("document.querySelector('#kc-panel[data-view=look]') && !!document.querySelector('#kc-panel .kp-pic-file, #kc-panel .kp-picture .sp-btn')", 8000);
+    await waitFor("!!document.querySelector('#kc-panel .kp-picture [data-action=upload-picture]')", 8000);
+    await onePanel('Look with a picture section');
+    assert.equal(await js("document.querySelector('#kc-panel .sp-back').getAttribute('aria-label')"), 'Back');
+    const file = (name, type, size) => `new File([new Uint8Array(${size})], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} })`;
+    const choose = made => js(`(() => { const input = document.querySelector('#kc-panel .kp-pic-file'), data = new DataTransfer(); data.items.add(${made}); input.files = data.files; input.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+    assert.equal(await js("document.querySelector('#kc-panel .kp-pic-file').accept"), 'image/png,image/jpeg,image/webp', 'the file picker offers PNG, JPEG and WebP');
+    const uploads = () => js("performance.getEntriesByType('resource').filter(e => /avatar-image$/.test(e.name)).length");
+    const before = await uploads();
+    // Hostile or wrong input is refused on the page with a sentence, and nothing is sent.
+    for (const [name, type, size, words] of [['face.svg', 'image/svg+xml', 200, /PNG, JPEG or WebP/], ['face.gif', 'image/gif', 200, /PNG, JPEG or WebP/], ['face.html', 'text/html', 90, /PNG, JPEG or WebP/],
+      ['huge.png', 'image/png', 11 * 1024 * 1024, /larger than 10 MB/], ['empty.png', 'image/png', 0, /empty/]]) {
+      await choose(file(name, type, size));
+      await waitFor("!!document.querySelector('#kc-panel .kp-picture .sp-note.is-error')");
+      assert.match(await js("document.querySelector('#kc-panel .kp-picture .sp-note.is-error').textContent"), words, `${name} is refused`);
+      assert.equal(await js("document.querySelectorAll('#kc-panel .kp-pic-stage').length"), 0, `${name} stages nothing`);
+    }
+    assert.equal(await uploads(), before, 'a refused file is never sent');
+    // A good one is staged: crop, preview at three sizes, Save.
+    await choose(file('face.png', 'image/png', 90));
+    await waitFor("!!document.querySelector('#kc-panel .kp-pic-stage img') && !!document.querySelector('#kc-panel [data-action=save-picture]')", 8000);
+    assert.equal(await js("document.querySelectorAll('#kc-panel .kp-pic-size .agent-avatar').length"), 3, 'the preview also shows it small');
+    assert.deepEqual(await js("[...document.querySelectorAll('#kc-panel .kp-pic-size .agent-avatar')].map(n => n.getBoundingClientRect().width)"), [64, 44, 22]);
+    assert.equal(await js("document.querySelector('#kc-panel .kp-pic-stage img').naturalWidth > 0"), true, 'the picture loads');
+    await js("document.querySelector('#kc-panel [data-control=zoom]').value = '2'; document.querySelector('#kc-panel [data-control=zoom]').dispatchEvent(new Event('input', { bubbles: true }))");
+    assert.match(await js("document.querySelector('#kc-panel .kp-pic-stage img').style.transform"), /scale\(2\)/, 'zoom crops the preview');
+    await js("[...document.querySelectorAll('#kc-panel .kp-pic-shapes [role=radio]')].find(n => n.dataset.value === 'rounded').click()");
+    await waitFor("document.querySelector('#kc-panel .kp-pic-stage .agent-avatar-picture').dataset.shape === 'rounded'");
+    assert.match(await js("document.querySelector('#kc-panel .kp-pic-stage img').style.transform"), /scale\(2\)/, 'the crop survives a new shape');
+    assert.equal((await call('/api/front-desk/companion')).body.picture, null, 'nothing is Kip\'s face until Save');
+    await capture('desktop-kip-picture-crop');
+    await js("document.querySelector('#kc-panel [data-action=save-picture]').click()");
+    await waitFor("(document.querySelector('#kc-panel .kp-picture [data-action=reset-picture]'))", 8000);
+    const face = (await call('/api/front-desk/companion')).body.picture;
+    assert.ok(face && face.shape === 'rounded' && face.zoom === 2, 'the picture and its crop were saved to this Kip');
+    assert.match(face.url, new RegExp(`^/api/agents/${bot.id}/avatar-image/[0-9a-f]{32}$`), 'it is read back only through Kip\'s own record');
+    // It is Kip's face everywhere the face shows: the header, the sidebar row, the panel (here) and the Bots home card.
+    await waitFor("!!document.querySelector('.rd-kip-row .agent-avatar-picture') && !!document.querySelector('.kc-who .agent-avatar-picture')", 8000);
+    for (const where of ['.rd-kip-row .rd-kip-face', '.kc-who .bots-hero-face']) {
+      assert.equal(await js(`(() => { const n = document.querySelector(${JSON.stringify(where)} + ' .agent-avatar-picture'); return !!n && n.dataset.shape === 'rounded' && n.getBoundingClientRect().width > 0 && n.querySelector('img').naturalWidth > 0; })()`), true, `${where} shows the picture`);
+    }
+    // Where Kip's state shows on a picture: dimmed when paused, ringed when it needs you.
+    lane().status = 'paused'; lane().needs = 0; await reread();
+    await waitFor("document.querySelector('.rd-kip-row .agent-avatar-picture')?.dataset.pose === 'sleeping'", 8000);
+    assert.notEqual(await js("getComputedStyle(document.querySelector('.rd-kip-row .agent-avatar-picture img')).filter"), 'none', 'a paused Kip\'s picture is dimmed');
+    lane().status = 'needs'; lane().needs = 2; await reread();
+    await waitFor("document.querySelector('.rd-kip-row .agent-avatar-picture')?.dataset.pose === 'needs'", 8000);
+    assert.notEqual(await js("getComputedStyle(document.querySelector('.rd-kip-row .agent-avatar-picture')).boxShadow"), 'none', 'a Kip that needs you has a gold ring on its picture');
+    lane().status = 'idle'; lane().needs = 0; await reread();
+    await waitFor("document.querySelector('.rd-kip-row .agent-avatar-picture')?.dataset.pose === 'idle'", 8000);
+    await capture('desktop-kip-picture-saved');
+    // The Look row in settings and Details says it, and Back returns to settings (where the look editor was opened from).
+    await js("document.querySelector('#kc-panel .sp-back').click()");
+    await waitFor("!!document.querySelector('#kc-panel[data-view=settings]')");
+    assert.match(await panelText(), /FaceA picture, rounded/);
+    await js("[...document.querySelectorAll('#kc-panel .sp-row')].find(n => n.querySelector('.sp-row-title').textContent === 'Face').querySelector('button').click()");
+    await waitFor("!!document.querySelector('#kc-panel [data-action=reset-picture]')", 8000);
+    // Reset to the built-in faces: the drawn look is back, the picture is gone.
+    await js("document.querySelector('#kc-panel [data-action=reset-picture]').click()");
+    await waitFor("!document.querySelector('#kc-panel [data-action=reset-picture]') && !document.querySelector('.rd-kip-row .agent-avatar-picture')", 8000);
+    assert.equal((await call('/api/front-desk/companion')).body.picture, null, 'reset removed the picture');
+    assert.ok((await call('/api/front-desk/companion')).body.look, 'and the drawn look is still there');
+    assert.equal(await js("document.querySelector('.rd-kip-row .rd-kip-face img').getAttribute('src').startsWith('data:image/svg+xml')"), true, 'the row is back to the drawn Kip');
+    demoState.kipPicture = false;
+    await js("document.querySelector('#kc-panel .sp-close').click()");
+    await waitFor("document.querySelector('#kc-panel').hidden");
+
     // More > Tasks leaves the chat and offers the way back; a link to the bot page lands on this same page.
     await more(); await pick('Tasks');
     await waitFor("!!document.querySelector('.fd-page-tasks') && !document.querySelector('.fd-page-tasks').hidden && document.querySelector('.fd-page-chat').hidden");
@@ -363,6 +525,49 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
       await js("document.querySelector('#kc-panel .sp-close').click()");
       await waitFor("document.querySelector('#kc-panel').hidden");
     }
+
+    // -- Pictures of settings and of the custom face: Night and Light, at 1440 and 1920 ---------------------------------------------------
+    demoState.kipPicture = true;
+    const givePicture = async () => {
+      const staged = await js(`fetch('/api/agents/${bot.id}/avatar-image', { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: new Uint8Array(90) }).then(r => r.json())`);
+      await call(`/api/agents/${bot.id}/avatar-image`, 'PUT', { asset_id: staged.asset_id, shape: 'circle', zoom: 1.4, focus_x: 0.5, focus_y: 0.4 });
+      await js("document.dispatchEvent(new CustomEvent('jarvis:agents-changed', { detail: { source: 'check' } })), true");
+      await reread();
+    };
+    for (const [width, height] of [[1440, 900], [1920, 1080]]) {
+      await win.setContentSize(width, height); await delay(500);
+      for (const [mode, name] of [['night', 'night'], ['default', 'light']]) {
+        await look(mode);
+        await js("document.querySelector('.kc-settings').click()");
+        await waitFor("document.querySelector('#kc-panel[data-view=settings]') && !document.querySelector('#kc-panel').hidden && document.querySelectorAll('#kc-panel .sp-sec').length === 5", 8000);
+        await waitFor("!!document.querySelector('#kp-approval') && !document.querySelector('#kp-approval').disabled", 8000);
+        await delay(300);
+        await capture(`kip-settings-${width}-${name}-settings`);
+        await givePicture();
+        await waitFor("!!document.querySelector('.rd-kip-row .agent-avatar-picture') && !!document.querySelector('.kc-who .agent-avatar-picture')", 8000);
+        await js("[...document.querySelectorAll('#kc-panel .sp-row')].find(n => n.querySelector('.sp-row-title').textContent === 'Face').querySelector('button').click()");
+        await waitFor("!!document.querySelector('#kc-panel [data-action=reset-picture]') && !!document.querySelector('#kc-panel .kp-pic-stage img')", 8000);
+        await js("document.querySelector('#kc-panel .kp-picture').scrollIntoView({ block: 'start' })");
+        await delay(500);
+        await capture(`kip-settings-${width}-${name}-face-editor`);
+        await js("document.querySelector('#kc-panel .sp-back').click()"); await waitFor("!!document.querySelector('#kc-panel[data-view=settings]')");
+        await js("document.querySelector('.kc-settings').click()"); await waitFor("document.querySelector('#kc-panel').hidden");
+        await delay(300);
+        await capture(`kip-settings-${width}-${name}-face-in-page`);
+        await js("document.querySelector('.kc-details').click()");
+        await waitFor("!!document.querySelector('#kc-panel[data-view=details] .kp-ident .agent-avatar-picture')", 8000);
+        await delay(300);
+        await capture(`kip-settings-${width}-${name}-face-in-details`);
+        await js("document.querySelector('.kc-details').click()"); await waitFor("document.querySelector('#kc-panel').hidden");
+        await call(`/api/agents/${bot.id}/avatar-image`, 'PUT', { asset_id: null });
+        await js("document.dispatchEvent(new CustomEvent('jarvis:agents-changed', { detail: { source: 'check' } })), true");
+        await reread();
+        await waitFor("!document.querySelector('.rd-kip-row .agent-avatar-picture')", 8000);
+      }
+    }
+    demoState.kipPicture = false;
+    await win.setContentSize(1440, 900); await delay(400);
+    await look('night');
 
     // -- A phone: the drawer row, the page at full width, the panel as a full sheet ---------------------------------------------------
     await win.setContentSize(390, 844); await delay(700);

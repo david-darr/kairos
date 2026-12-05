@@ -242,6 +242,8 @@
     if (/^\/api\/computer\/steps\/[^/]+\/\d+\/(before|after|marker)\.jpg$/.test(url.pathname) && state.computerImage) {
       return { type: 'image/jpeg', base64: state.computerImage };
     }
+    // Kip's custom face (scripts/bots-kip-checks.cjs): a stored picture is served as a real image when a check asks for it.
+    if (state.kipPicture && /^\/api\/agents\/[^/]+\/avatar-image\/[0-9a-f]{32}$/.test(url.pathname)) return { type: 'image/png', base64: mediaArtifacts['harbor.png'].base64 };
     const chatImage = url.pathname.match(/^\/api\/chat\/images\/s1\/(mv-a|mv-b)$/);
     if (chatImage) return { type: 'image/png', base64: mediaArtifacts[chatImage[1] === 'mv-a' ? 'harbor.png' : 'skyline.png'].base64 };
     if (url.pathname === '/api/chat/artifacts/content') {

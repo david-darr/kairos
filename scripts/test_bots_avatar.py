@@ -115,6 +115,19 @@ class UploadTests(AvatarTestCase):
         self.assertEqual((agent["avatar_image"], agent["mascot_expression"]), (None, None))
         self.assertEqual(agent["avatar"], self.bot["avatar"])
 
+    def test_a_replaced_or_reset_picture_and_unused_staged_ones_are_not_kept(self):
+        folder = Path(avatars._scope_dir(avatars.bot_scope(self.id)))
+        first = self.upload(image_bytes()).json()
+        self.upload(image_bytes("JPEG")).json()  # staged, never used
+        self.assertEqual(self.apply(first["asset_id"]).status_code, 200)
+        self.assertEqual([p.stem for p in folder.iterdir()], [first["asset_id"]])
+        second = self.upload(image_bytes("WEBP")).json()
+        self.assertEqual(self.apply(second["asset_id"]).status_code, 200)
+        self.assertEqual([p.stem for p in folder.iterdir()], [second["asset_id"]], "the replaced picture is gone")
+        self.assertEqual(web.get(f"/api/agents/{self.id}/avatar-image/{first['asset_id']}").status_code, 404)
+        web.put(f"/api/agents/{self.id}/avatar-image", json={"asset_id": None})
+        self.assertEqual(list(folder.iterdir()), [], "a reset leaves nothing behind")
+
     def test_assets_are_owned_by_their_bot_and_asset_ids_cannot_traverse(self):
         other = agent_service.create(f"Avatar other {_COUNTER[0]}")
         self.addCleanup(lambda: agent_service.delete(other["id"]))
