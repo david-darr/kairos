@@ -12,6 +12,7 @@ const { app } = require('electron');
 const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const http = require('node:http');
 const path = require('node:path');
 const designRender = require('../electron/designRender');
 
@@ -46,6 +47,27 @@ async function api(method, route, body, timeoutMs = 60000) {
   return type.includes('json') ? response.json() : Buffer.from(await response.arrayBuffer());
 }
 
+// A design turn can run past five minutes, and fetch gives up on a reply that has not started by then ("fetch failed",
+// which is how the first full run lost its two longest turns). node:http waits as long as it is told to.
+function chat(body, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const data = JSON.stringify(body);
+    const request = http.request(backendUrl + '/api/chat', { method: 'POST', timeout: timeoutMs,
+      headers: { Cookie: `jarvis_ui=${secret}`, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } }, response => {
+      const parts = [];
+      response.on('data', part => parts.push(part));
+      response.on('end', () => {
+        const text = Buffer.concat(parts).toString('utf8');
+        if (response.statusCode !== 200) return reject(new Error(`POST /api/chat: ${response.statusCode} ${text.slice(0, 300)}`));
+        try { resolve(JSON.parse(text)); } catch (failure) { reject(failure); }
+      });
+    });
+    request.on('timeout', () => request.destroy(new Error('the turn took longer than the benchmark waits')));
+    request.on('error', reject);
+    request.end(data);
+  });
+}
+
 async function waitForBackend() {
   for (let i = 0; i < 240; i++) {
     try { await api('GET', '/api/models'); return; } catch { await new Promise(r => setTimeout(r, 500)); }
@@ -63,7 +85,7 @@ async function runPrompt(name, endpointId) {
   if (flag('design-mode')) await api('POST', `/api/designs/mode/${session.id}`, { on: true });
   log(name, 'sent');
   let reply = '', error = null;
-  try { reply = (await api('POST', '/api/chat', { session_id: session.id, message: prompts[name] }, 45 * 60000)).reply; }
+  try { reply = (await chat({ session_id: session.id, message: prompts[name] }, 45 * 60000)).reply; }
   catch (failure) { error = String(failure.message || failure); }
   const seconds = Math.round((Date.now() - started) / 1000);
   fs.writeFileSync(path.join(folder, 'reply.md'), reply || `[no reply: ${error}]`);
@@ -108,6 +130,9 @@ async function main() {
 }
 
 app.disableHardwareAcceleration();
+// The render worker opens a window for each job and closes it; with no other window Electron would quit there,
+// in the middle of the turns (it did, 25 seconds into the first real run).
+app.on('window-all-closed', () => {});
 app.whenReady().then(main).catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {
   designRender.stop();
   if (backend) { try { spawn('taskkill', ['/pid', String(backend.pid), '/T', '/F'], { windowsHide: true }); } catch { /* gone */ } }
