@@ -125,7 +125,7 @@ export async function render(container, tabId, options = {}) {
   const threadIds = () => new Set(threads.map(item => item.id));
   const offs = [];
   const mounted = {};
-  let panelMode = '', panelHandle = null, panelOpener = null;  // Kip's right-side panel (below)
+  let panelMode = '', panelHandle = null, panelOpener = null, panelFrom = 'details';  // Kip's right-side panel (below)
 
   // -- Top row: back, Call, More ----------------------------------------------------------------
   const back = h('button', { type: 'button', class: 'bots-glass-btn bots-head-back rd-press rd-press-round', 'aria-label': 'All bots', title: 'All bots', onclick: () => go('botsHome') }, [icon('arrow-left', { size: 18 })]);
@@ -136,6 +136,8 @@ export async function render(container, tabId, options = {}) {
   menuButton.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h11"/></svg>';
   menuButton.addEventListener('click', () => import('../mobileSidebar.js').then(module => module.openDrawer(menuButton)));
   const detailsButton = h('button', { type: 'button', class: 'bots-glass-btn kc-details rd-press rd-press-round', 'aria-label': 'Details', title: 'Details', 'aria-pressed': 'false', 'aria-controls': 'kc-panel' }, [icon('panel-right', { size: 18 })]);
+  // The gear: Kip's settings, in the same right-side panel as Details.
+  const settingsButton = h('button', { type: 'button', class: 'bots-glass-btn kc-settings rd-press rd-press-round', 'aria-label': 'Kip settings', title: 'Settings', 'aria-pressed': 'false', 'aria-controls': 'kc-panel' }, [icon('settings', { size: 18 })]);
   const topbar = companionPage ? null : h('div', { class: 'bots-topbar' }, [back, h('span', { class: 'bots-head-fill' }), callButton, moreButton]);
 
   // -- Hero ---------------------------------------------------------------------------------------------
@@ -175,7 +177,7 @@ export async function render(container, tabId, options = {}) {
   // Kip's header: the face, the name and the status are one button (it opens Details, where the name and the look are changed).
   const whoButton = h('button', { type: 'button', class: 'kc-who rd-press', 'aria-controls': 'kc-panel', onclick: () => togglePanel('details', whoButton) }, companionPage
     ? [faceBox, h('span', { class: 'kc-who-text' }, [nameEl, kcStatus])] : []);
-  const kcHead = companionPage ? h('header', { class: 'kc-head' }, [menuButton, whoButton, h('span', { class: 'bots-head-fill' }), moreButton, callButton, detailsButton]) : null;
+  const kcHead = companionPage ? h('header', { class: 'kc-head' }, [menuButton, whoButton, h('span', { class: 'bots-head-fill' }), moreButton, callButton, settingsButton, detailsButton]) : null;
   const hero = companionPage ? null
     : h('div', { class: 'bots-hero' }, [faceBox, h('div', { class: 'bots-hero-id' }, [nameEl, metaEl, statusEl, fdMode ? fdStatus : null]), h('div', { class: 'bots-hero-switch rd-arrive', style: '--i:1' }, [sectionSwitch])]);
   const paintKipStatus = () => {
@@ -492,12 +494,16 @@ export async function render(container, tabId, options = {}) {
   // Closed until the person opens it; whether Details was open is kept on this device. Close and Escape put focus back on the control
   // that opened it. A phone shows it as a full sheet (side-panel.css).
   const PANEL_KEY = 'kairos:kip-panel';
+  const SETTINGS_VIEWS = new Set(['settings', 'instructions', 'memory']);
   const keepPanel = mode => { try { localStorage.setItem(PANEL_KEY, mode); } catch { /* Device storage is optional. */ } };
   const paintPanelMode = mode => {
     panelMode = mode; shell.dataset.kipPanel = mode;
     chat?.setTodayOpen?.(mode === 'today');
-    detailsButton.setAttribute('aria-pressed', String(mode === 'details' || mode === 'look'));
-    detailsButton.setAttribute('aria-label', mode === 'details' || mode === 'look' ? 'Hide details' : 'Details');
+    const inSettings = SETTINGS_VIEWS.has(mode), inDetails = mode === 'details' || (mode === 'look' && panelFrom !== 'settings');
+    detailsButton.setAttribute('aria-pressed', String(inDetails));
+    detailsButton.setAttribute('aria-label', inDetails ? 'Hide details' : 'Details');
+    settingsButton.setAttribute('aria-pressed', String(inSettings || (mode === 'look' && panelFrom === 'settings')));
+    settingsButton.setAttribute('aria-label', inSettings || (mode === 'look' && panelFrom === 'settings') ? 'Hide Kip settings' : 'Kip settings');
   };
   function closePanel({ restore = true } = {}) {
     if (!panelMode) return;
@@ -509,7 +515,7 @@ export async function render(container, tabId, options = {}) {
   async function openPanel(mode, { focus = true, opener = null, section = '' } = {}) {
     if (!companionPage || disposed) return;
     if (botPanelState()?.open) closeBotSettings({ restoreFocus: false });
-    if (!panelMode) panelOpener = opener || (mode === 'today' ? moreButton : detailsButton);
+    if (!panelMode) panelOpener = opener || (mode === 'today' ? moreButton : mode === 'settings' ? settingsButton : detailsButton);
     shell.classList.add('has-kip-panel');
     sidePanel.open();
     if (!panelHandle) {
@@ -517,13 +523,16 @@ export async function render(container, tabId, options = {}) {
       if (disposed || !sidePanel.isOpen()) return;
       panelHandle ||= module.mountKipPanel(sidePanel, { agent: () => agent, record: kipRecord, refresh: refreshCompanion, todayHost,
         onCall: () => chat?.openCall?.(), canCall: () => !callButton.disabled, navigate: go,
-        onView: view => { paintPanelMode(view); if (view !== 'look') keepPanel(view === 'details' ? 'details' : ''); } });
+        onView: view => { if (view !== 'look') panelFrom = SETTINGS_VIEWS.has(view) ? 'settings' : 'details'; paintPanelMode(view); if (view !== 'look') keepPanel(view === 'details' ? 'details' : ''); } });
     }
     panelHandle.show(mode, { focus, section });
   }
-  const togglePanel = (mode, opener) => (panelMode === mode || (mode === 'details' && panelMode === 'look') ? closePanel() : openPanel(mode, { opener }));
+  // The gear and Details are two doors into one panel: each closes it when its own side is showing, and switches the panel when the other is.
+  const sideOf = mode => (SETTINGS_VIEWS.has(mode) || (mode === 'look' && panelFrom === 'settings') ? 'settings' : mode === 'details' || mode === 'look' ? 'details' : mode);
+  const togglePanel = (mode, opener) => (sideOf(panelMode) === sideOf(mode) ? closePanel() : openPanel(mode, { opener }));
   if (companionPage) {
     detailsButton.addEventListener('click', () => togglePanel('details', detailsButton));
+    settingsButton.addEventListener('click', () => togglePanel('settings', settingsButton));
     offs.push(() => { closePanel({ restore: false }); sidePanel.dispose(); });
     offs.push(onCompanion(() => { paintMeta(); paintKipStatus(); }));
     const tick = setInterval(paintKipStatus, 60000);

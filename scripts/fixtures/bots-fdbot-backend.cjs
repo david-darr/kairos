@@ -56,7 +56,7 @@ module.exports = context => {
     const a = bot(); if (!a) return null;
     const named = lane().named === true;
     return { bot_id: a.id, main_thread_id: main(), name: a.name, named, display_name: named ? a.name : 'Your Kip', subtitle: named ? 'Your Kip' : '',
-      look: clone(a.avatar), avatar: clone(a.avatar), picture: null, status: lane().status || 'idle', needs_count: lane().needs || 0, unread: lane().unread || 0,
+      look: clone(a.avatar), avatar: clone(a.avatar), picture: a.avatar_image ? { ...clone(a.avatar_image), url: `/api/agents/${a.id}/avatar-image/${a.avatar_image.asset_id}` } : null, status: lane().status || 'idle', needs_count: lane().needs || 0, unread: lane().unread || 0,
       last_check_at: lane().last_check_at ?? null, onboarding: { step: 'start', done_at: null } };
   };
   // What Kip's Details panel reads (Kip K4, routes/front_desk_watch_routes.py /panel): the account's own accounts, quiet hours, devices, activity.

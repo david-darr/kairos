@@ -166,6 +166,20 @@ def remove(scope: str, asset_id: str) -> None:
         path.unlink(missing_ok=True)
 
 
+def prune(agent_id: str, keep: Optional[str]) -> int:
+    """Delete every stored picture of this bot except `keep` (None keeps none): a replaced or reset picture and
+    pictures that were staged but never applied do not pile up in the account's data. Returns how many went."""
+    folder = _scope_dir(bot_scope(agent_id))
+    if not folder.is_dir():
+        return 0
+    gone = 0
+    for path in folder.iterdir():
+        if path.is_file() and ASSET_ID.fullmatch(path.stem) and path.stem != keep:
+            path.unlink(missing_ok=True)
+            gone += 1
+    return gone
+
+
 def adopt_draft(user: str, asset_id: str, agent_id: str) -> None:
     """Move an owner's draft picture into the new bot's own folder."""
     path = _find(draft_scope(user), asset_id)
