@@ -585,10 +585,13 @@ class TaskService:
             result = self._latest(self._tasks.get(dep) or {}, "result")
             if result:
                 parts.append(f"[Result of the card this one depends on, \"{self._tasks[dep]['name']}\":]\n{result['text']}")
-        feedback = self._latest(card, "feedback")
-        previous = self._latest(card, "result")
-        if feedback and previous and previous["at"] < feedback["at"]:
-            parts.append(f"[Your previous result:]\n{previous['text']}\n\n[Feedback on it, to address now:]\n{feedback['text']}")
+        # Comments are appended in order, even when the wall clock ties or moves backwards.
+        comments = reversed(card.get("comments") or [])
+        latest = next((c for c in comments if c["kind"] in ("feedback", "result")), None)
+        if latest and latest["kind"] == "feedback":
+            previous = next((c for c in comments if c["kind"] == "result"), None)
+            if previous:
+                parts.append(f"[Your previous result:]\n{previous['text']}\n\n[Feedback on it, to address now:]\n{latest['text']}")
         # Without this, a model with tools filed the work elsewhere (a note)
         # and returned "the note has been created" as the card's result
         # (seen live on qwen2.5-coder, 2026-09-23).

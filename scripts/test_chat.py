@@ -2532,6 +2532,11 @@ class WorkBoardTests(unittest.TestCase):
         p2 = patch.object(task_scheduler.events, "emit")
         p2.start()
         self.addCleanup(p2.stop)
+        # The fake brain only returns text, so a checkout snapshot adds no coverage here.
+        checkpoint = patch.object(task_scheduler.file_checkpoints, "around_turn",
+                                  return_value=contextlib.nullcontext())
+        checkpoint.start()
+        self.addCleanup(checkpoint.stop)
 
     def card(self, name, status="ready", depends_on=None, prompt=None):
         card = self.tasks.create_task(name, prompt or f"do {name}", "card", status=status, depends_on=depends_on)
@@ -2562,6 +2567,24 @@ class WorkBoardTests(unittest.TestCase):
         self.assertIn("first draft", self.prompts[1])
         self.assertIn("make it shorter", self.prompts[1])
         self.assertEqual(self.tasks.get_task(card["id"])["comments"][-1]["text"], "second draft")
+
+    def test_request_changes_uses_comment_order_when_timestamps_match(self):
+        card = self.card("draft email")
+        self.outputs = ["first draft", "second draft", "third draft"]
+        with patch("services.task_service.time", wraps=time) as task_clock:
+            task_clock.time.return_value = time.time()
+            self.assertEqual(self.dispatch()["id"], card["id"])
+            stored = self.tasks.set_card_status(card["id"], "ready", note="make it shorter")
+            result, feedback = stored["comments"]
+            self.assertEqual(result["at"], feedback["at"])
+            self.assertEqual(self.dispatch()["id"], card["id"])
+            self.assertIn("first draft", self.prompts[1])
+            self.assertIn("make it shorter", self.prompts[1])
+
+            self.tasks.set_card_status(card["id"], "ready")
+            self.assertEqual(self.dispatch()["id"], card["id"])
+            self.assertNotIn("make it shorter", self.prompts[2])
+            self.assertNotIn("second draft", self.prompts[2])
 
     def test_failures_retry_then_block_and_a_retry_restores_attempts(self):
         card = self.card("flaky")
