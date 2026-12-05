@@ -503,6 +503,15 @@ html, body {
 /* The Windows buttons, at the top right: how tall and wide the room is that a page keeps clear of them. Macs keep theirs at
    the top left, so nothing at the right needs room there; the sidebar clears them instead. */
 :root.electron-shell:not(.platform-mac) { --window-buttons-h: 36px; --window-controls-w: 148px; }
+/* The window says where its buttons really are (Window Controls Overlay: the title bar area stops where they start).
+   That measure wins when it is larger than the fixed one: a zoomed page, a scaled display or a wider set of buttons
+   would otherwise leave a header's last buttons under them (David, 2026-12-04). 10px of air beside them. */
+@supports (width: env(titlebar-area-width, 0px)) {
+  :root.electron-shell:not(.platform-mac) {
+    --window-controls-w: max(148px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 10px));
+    --window-buttons-h: max(36px, calc(env(titlebar-area-height, 35px) + 1px));
+  }
+}
 /* A page's own top padding (.view, interface.css): in the Windows app it keeps the page's first row, and a header's buttons
    at the right, from touching the window's buttons above them (the buttons are 35px tall; the page's top is 40px). */
 :root.electron-shell:not(.platform-mac) { --view-pad-top: 40px; }
@@ -513,6 +522,13 @@ html, body {
    so the header keeps its own padding. */
 :root.electron-shell:not(.platform-mac) .chat-layout:has(> .chat-pane-stack > .chat-stacked-pane:not([hidden])) .chat-mobile-header { padding-right: 12px; }
 :root.electron-shell:not(.platform-mac) .bots-shell:has(> .bots-workbench, > .bots-panel-aside) .bots-topbar { padding-right: 0; }
+/* Kip's page: its header's buttons (More, Call, Details) stop short of the window buttons too; with its one panel open the
+   panel owns the corner and starts below them, like the chat's. */
+:root.electron-shell:not(.platform-mac) .bots-shell.is-companion .kc-head { padding-right: var(--window-controls-w); }
+@media (min-width: 769px) {
+  :root.electron-shell:not(.platform-mac) .bots-shell.is-companion:has(> .side-panel:not([hidden])) .kc-head { padding-right: 16px; }
+  :root.electron-shell:not(.platform-mac) .bots-shell.is-companion > .side-panel { margin-top: calc(var(--window-buttons-h) + 4px); }
+}
 /* The columns that reach the top right corner start below the Windows buttons: the chat's side panes (a column at 1101px and
    up, a drawer from 769 to 1100px) and a bot's workbench. */
 :root.electron-shell:not(.platform-mac) .chat-layout > .chat-pane-stack { padding-top: calc(var(--window-buttons-h) + 4px); }

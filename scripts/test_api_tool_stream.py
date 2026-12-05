@@ -34,8 +34,12 @@ from scripts.api_stream_fixture import (FIXTURES, MAKE, PROVIDERS, REPLIES, TOOL
 
 
 def kept(events):
-    """Everything but the draft pieces: what the turn did, as any reader sees it."""
-    return [(e.kind, e.data) for e in events if e.kind is not runs.EventKind.TOOL_INPUT]
+    """The reply and the ordered tool, usage and result events."""
+    tally = runs.Tally()
+    for event in events:
+        tally.add(event)
+    kinds = {runs.EventKind.TOOL_STARTED, runs.EventKind.TOOL_FINISHED, runs.EventKind.USAGE, runs.EventKind.RESULT}
+    return "".join(tally.parts), [(e.kind, e.data) for e in events if e.kind in kinds]
 
 
 def pieces_of(events, call_id=None):
@@ -60,6 +64,15 @@ MAKE_ID = {"openai_compatible": "call_make1", "anthropic": "toolu_make1", "respo
 
 
 class StreamedEqualsPlainTests(unittest.IsolatedAsyncioTestCase):
+    async def test_text_deltas_arrive_before_the_tool_round_ends(self):
+        for provider in PROVIDERS:
+            with self.subTest(provider=provider):
+                events, rounds, calls = await run_turn(FakeServer(provider), {"ok": True},
+                                                        until=lambda e: e.kind is runs.EventKind.TEXT)
+                self.assertEqual(len(events), 1)
+                self.assertIn(events[0].data["text"], {"W", "Wr"})
+                self.assertEqual((rounds, calls), ([], []))
+
     async def test_streamed_and_plain_give_the_same_calls_usage_and_history(self):
         for provider in PROVIDERS:
             for chunk in (2, 3, 7, 64):
@@ -242,7 +255,7 @@ class StopAndScopeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(openai_compatible._streams_tools("http://127.0.0.1:11434/v1", None))
         self.assertTrue(openai_compatible._streams_tools("https://api.anthropic.com/v1", 8192))
 
-    def test_the_brain_streams_only_a_watched_turn_with_a_drafting_tool(self):
+    def test_the_brain_streams_watched_turns_even_without_a_drafting_tool(self):
         from core.external_brain import ExternalBrain
         sid = session_manager.create_session("stream scope", owner_user=SINGLE_USER)["id"]
         brain = ExternalBrain("http://127.0.0.1:1234/v1", "fixture-model", None, session_id=sid, window=200000)
@@ -252,7 +265,7 @@ class StopAndScopeTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(brain._streamed_rounds(True), brain._tool_stream)
             self.assertIsNone(brain._streamed_rounds(False), "a whole-reply caller: plain requests")
             brain.tools = [t for t in brain.tools if not make_drafts.wanted(t["function"]["name"])]
-            self.assertIsNone(brain._streamed_rounds(True), "no tool that drafts: plain requests")
+            self.assertIs(brain._streamed_rounds(True), brain._tool_stream)
         finally:
             runs.DRAFTS_WATCHED.reset(token)
 
@@ -358,7 +371,7 @@ class LiveDraftTests(unittest.IsolatedAsyncioTestCase):
         return out
 
     async def test_an_api_models_make_streams_into_the_pane(self):
-        from core import chat_makes
+        from core import chat_makes, mobile_activity
         server = FakeServer("openai_compatible", chunk=9)
         packets = await self._turn(server)
         drafts = [p for p in packets if p["type"] == "make_draft"]
@@ -372,6 +385,14 @@ class LiveDraftTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(drafts[-1].get("makeId"), made[0]["id"])
         self.assertEqual(len(server.stream_requests()), 2)
         self.assertIn("done", [p.get("changes", {}).get("status") for p in packets if p["type"] == "update"])
+        boundary = next(i for i, packet in enumerate(packets) if packet["type"] == "interim")
+        self.assertTrue(any(p["type"] == "chunk" for p in packets[:boundary]))
+        answer = "".join(p["chunk"] for p in packets[boundary + 1:] if p["type"] == "chunk").strip()
+        self.assertTrue(answer.startswith("Done:"))
+        self.assertEqual(session_manager.get_session(self.session)["messages"][-1]["content"], answer)
+        activity = mobile_activity.read_run(packets[boundary]["turnId"])
+        self.assertEqual(activity["snapshot"]["text"].strip(), answer)
+        self.assertIn({"type": "interim"}, [payload for _, payload in mobile_activity.replay(activity["id"], 0)])
         self.assertNotIn("_drafts", json.dumps(chat_live.snapshot()), "drafts are never in a snapshot")
 
     async def test_a_failed_stream_closes_its_draft_and_the_make_still_lands(self):

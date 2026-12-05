@@ -9,6 +9,7 @@
 // Pictures: Night and Light (Parchment), desktop and phone, of the page, the panel and the look editor.
 const assert = require('node:assert/strict');
 const { isolateBotsCheck } = require('./bots-check-support.cjs');
+const { underWindowButtons } = require('./window-controls-support.cjs');
 
 module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState, base }) => {
   const NOW = Math.floor(Date.now() / 1000);
@@ -138,6 +139,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await waitFor("document.querySelectorAll('.is-companion .bots-msg').length >= 2 && !!document.querySelector('.is-companion .fd-talk')", 8000);
     assert.equal(await js("document.documentElement.dataset.appMode"), 'kairos', 'Kip opens inside Kairos mode, not Bots mode');
     assert.equal(await js("document.documentElement.dataset.view"), 'kip');
+    assert.deepEqual(await underWindowButtons(js, { delay }), [], 'Kip: nothing under the Windows window buttons');
     assert.ok(await js("document.querySelector('.rd-kip-row').classList.contains('active')"), 'the selection sits on Kip\'s row');
     assert.equal(await js("localStorage.getItem('jarvis:agent-chat:' + document.querySelector('.bots-shell').dataset.agentId)"), main, 'the page opened Kip\'s main thread');
 
@@ -216,6 +218,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await waitFor("document.querySelector('#kc-panel[data-view=details]') && !document.querySelector('#kc-panel').hidden && !!document.querySelector('#kc-panel .kp-account')");
     await onePanel('the name');
     assert.equal(await js("document.querySelector('#kc-panel .sp-title').textContent"), 'Details');
+    assert.deepEqual(await underWindowButtons(js, { delay }), [], 'Kip with Details open: nothing under the Windows window buttons');
     assert.equal(await js("document.querySelector('.kc-details').getAttribute('aria-pressed')"), 'true');
     await js("document.querySelector('.kc-who').click()");
     await waitFor("document.querySelector('#kc-panel').hidden");

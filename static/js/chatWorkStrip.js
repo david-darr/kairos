@@ -86,10 +86,12 @@ function paintHeader(parts, steps, header, state) {
   parts.node.classList.toggle('is-failed', header.lead === 'failed');
 }
 
-function drawBody(parts, steps, notes, detailFor) {
+function drawBody(parts, steps, notes, detailFor, interim = []) {
   const opened = new Set([...parts.body.querySelectorAll('details[open]')].map(n => n.dataset.key));
   const rows = model.groupSteps(steps).map((row, index) => rowNode(row, index, detailFor));
-  parts.body.replaceChildren(...(notes ? [el('div', { class: 'work-notes', text: notes })] : []), ...rows);
+  // What the model said between tools and the server marked as narration (an `interim` packet): one quiet line each.
+  const said = interim.map(line => el('div', { class: 'work-interim', text: line, title: line }));
+  parts.body.replaceChildren(...said, ...(notes ? [el('div', { class: 'work-notes', text: notes })] : []), ...rows);
   for (const node of parts.body.querySelectorAll('details[data-key]')) if (opened.has(node.dataset.key)) node.open = true;
 }
 
@@ -121,8 +123,9 @@ export function liveWorkStrip({ onOpenFile } = {}) {
     if (running && !timer) timer = setInterval(() => { if (!parts.node.isConnected) { clearInterval(timer); timer = null; } else tick(); }, 1000);
     if (!running && timer) { clearInterval(timer); timer = null; }
     const split = model.splitLive(entry.text, current, { finished: !running });
-    const next = `${current.length}|${current.map(s => `${s.running ? 1 : 0}${s.ok}`).join('')}|${split.notes.length}|${running ? 1 : 0}`;
-    if (next !== signature) { signature = next; drawBody(parts, current, split.notes, detailFor); }
+    const interim = entry.interim || [];
+    const next = `${current.length}|${current.map(s => `${s.running ? 1 : 0}${s.ok}`).join('')}|${split.notes.length}|${running ? 1 : 0}|${interim.length}`;
+    if (next !== signature) { signature = next; drawBody(parts, current, split.notes, detailFor, interim); }
     if (current.length) header(entry);
     // The reply is over: a file card for each file it wrote.
     if (!running && current.length && !files.childElementCount) { const cards = fileCardsNode(current, onOpenFile); if (cards) files.append(cards); }

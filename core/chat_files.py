@@ -63,6 +63,9 @@ def record_checkpoint(event: dict) -> None:
             if any(part.startswith(".") for part in Path(name).parts):
                 continue
             record_local(session_id, root["path"], name, "created")
+    # The chat has worked on files: the reason its workspace is offered (services/chat_workspace.py reason).
+    if event.get("workspace_outside") or any(root.get("changes") or root.get("created_unprotected") for root in event.get("roots", [])):
+        session_manager.mark_workspace_touched(session_id)
 
 
 def _records(session: dict) -> list[dict]:

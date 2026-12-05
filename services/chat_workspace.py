@@ -489,6 +489,22 @@ def _marks(session, root):
                    else 'deleted' if row['before'] else 'added') for name, row in rows.items()}
 
 
+def reason(session):
+    """Why this chat has a workspace to show, or that it has none: a pinned folder, files it made or changed, or a file
+    being written now. Read from the chat's own record (no folder is listed, no checkpoint is read), so the family and
+    rail routes can carry it for every chat that opens. A plain question-and-answer chat has no reason."""
+    why = []
+    if session.get('workspace_dir'):
+        why.append('folder')
+    made = sum(1 for entry in session.get('chat_files') or [] if entry.get('origin') == 'created')
+    with _lock:
+        note = _touched.get((accounts.effective_account(), session['id']), {})
+        live = bool(note.get('paths') or note.get('outside'))
+    if made or session.get('workspace_touched') or live:
+        why.append('files')
+    return dict(show=bool(why), why=why, made=made)
+
+
 def describe(session):
     with _root(session) as root:
         changed = _marks(session, root)
@@ -498,7 +514,12 @@ def describe(session):
                 if any(part != parts[0] for part in parts):
                     break
                 parent.append(parts[0])
-        return dict(roots=[dict(_public(root), start='/'.join(parent))],
+        # The checked-out branch of a chat's own folder, for the workspace header (the vault is not shown as a repo).
+        branch = None
+        if root.id != 'vault':
+            from services import chat_rail
+            branch = chat_rail._branch(str(root.path))
+        return dict(roots=[dict(_public(root), start='/'.join(parent), branch=branch)],
                     changed=len(changed), can_pin=root.id == 'vault')
 
 

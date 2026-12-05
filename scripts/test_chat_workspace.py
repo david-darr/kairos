@@ -164,6 +164,40 @@ class WorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e["name"] for e in (await self.get(sid, "tree")).json()["entries"]],
                          ["12 - Fedstack", "Unrelated"], "the top of the vault is one folder level, never a walk")
 
+    # -- whether a chat has a workspace at all (2026-12-04) --------------------------------------------------------
+    async def test_a_chat_has_a_workspace_only_with_a_reason(self):
+        why = lambda sid: ws.reason(session_manager.get_session(sid))
+        self.assertEqual(why(self.chat()), dict(show=False, why=[], made=0), "a plain question-and-answer chat has none")
+        self.assertEqual(why(self.chat(pinned=True))["why"], ["folder"])
+        made = self.chat(chat_files=[dict(id="a", origin="attachment"), dict(id="b", origin="created")])
+        self.assertEqual(why(made), dict(show=True, why=["files"], made=1))
+        self.assertFalse(why(self.chat(chat_files=[dict(id="a", origin="attachment")]))["show"], "an upload alone is no reason")
+        # A reply that changed a file that was already there leaves its mark on the chat's own record.
+        (self.vault / "note.md").write_text("one")
+        edited = self.chat()
+        self.turn(edited, None, lambda: (self.vault / "note.md").write_text("two"), "note.md")
+        self.assertTrue(session_manager.get_session(edited).get("workspace_touched"))
+        self.assertEqual(why(edited)["why"], ["files"])
+        quiet = self.chat()
+        self.turn(quiet, None, lambda: None)
+        self.assertFalse(why(quiet)["show"], "a reply that changed nothing is no reason")
+        # A file being written now is a reason before the reply ends.
+        live = self.chat()
+        event = cp._start(f"chat:{live}", None)
+        (self.vault / "new.txt").write_text("x")
+        ws.note_write(live, "t", ["new.txt"], checkpoint_id=event["id"])
+        self.assertTrue(why(live)["show"])
+        cp._finish(event)
+
+    async def test_the_roots_answer_names_the_branch_of_a_pinned_repo_only(self):
+        sid = self.chat(pinned=True)
+        self.assertIsNone((await self.get(sid, "roots")).json()["roots"][0]["branch"], "a folder that is no repo")
+        from services import chat_rail
+        with patch.object(chat_rail, "_branch", return_value="feature/enrollments") as branch:
+            self.assertEqual((await self.get(sid, "roots")).json()["roots"][0]["branch"], "feature/enrollments")
+            self.assertIsNone((await self.get(self.chat(), "roots")).json()["roots"][0]["branch"], "the vault shows no branch")
+            self.assertEqual(branch.call_count, 1)
+
     # -- changes ------------------------------------------------------------------------------------------------
     async def test_changes_across_three_turns(self):
         (self.folder / "keep.txt").write_text("untouched\n")

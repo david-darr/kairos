@@ -9,7 +9,7 @@ const source = fs.readFileSync(path.join(__dirname, '../static/js/chatWorkspaceT
   .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
 const context = {};
 vm.createContext(context);
-vm.runInContext(source + '\nthis.api = { statusMark, baseName, dirName, joinPath, changedRows, commonParent, ancestors, tabKey, openTab, closeTab, nextIndex, createTree };', context);
+vm.runInContext(source + '\nthis.api = { statusMark, baseName, dirName, joinPath, changedRows, commonParent, ancestors, tabKey, openTab, closeTab, nextIndex, createTree };\nthis.views = { kindOf, viewFor, pickFile, diffRows, cardPath, shouldAutoOpen, blockIsNew };', context);
 const { statusMark, baseName, dirName, joinPath, changedRows, commonParent, ancestors, tabKey, openTab, closeTab, nextIndex, createTree } = context.api;
 
 // -- status marks --------------------------------------------------------------------------------------------------
@@ -110,17 +110,62 @@ assert.equal(nextIndex(5, -1, 'ArrowDown'), 0, 'nothing focused: the first row')
 assert.equal(nextIndex(0, -1, 'ArrowDown'), -1, 'no rows');
 assert.equal(nextIndex(5, 2, 'Tab'), 2, 'another key moves nothing');
 
+// -- the views (2026-12-04) ----------------------------------------------------------------------------------------
+const { kindOf, viewFor, pickFile, diffRows, cardPath, shouldAutoOpen, blockIsNew } = context.views;
+assert.deepEqual(['docs/a.MD', 'site/index.html', 'src/a.jsx', 'Makefile', 'x.htm'].map(kindOf), ['doc', 'web', 'code', 'code', 'web']);
+assert.deepEqual(['a.md', 'a.html', 'a.py'].map(viewFor), ['document', 'website', 'code']);
+assert.equal(pickFile([{ path: 'a.html', last_changed: 5 }, { path: 'site/index.html', last_changed: 1 }, { path: 'b.md', last_changed: 9 }], 'web'), 'site/index.html', 'an index page first');
+assert.equal(pickFile([{ path: 'a.html', last_changed: 5, live: true }, { path: 'index.html', last_changed: 1 }], 'web'), 'a.html', 'the page being written first');
+assert.equal(pickFile([{ path: 'a.md', last_changed: 1 }, { path: 'b.md', last_changed: 2 }, { path: 'c.md', last_changed: 3, status: 'deleted' }], 'doc'), 'b.md', 'the newest, never a deleted file');
+assert.equal(pickFile([{ path: 'a.py' }], 'doc'), null);
+assert.deepEqual(diffRows('--- a/x\n+++ b/x\n@@ -4,2 +4,3 @@ head\n keep\n-old\n+new\n+more\n\\ No newline at end of file\n'), [
+  { type: 'hunk', text: '@@ -4,2 +4,3 @@ head' }, { type: 'same', text: 'keep', line: 4 }, { type: 'del', text: 'old', line: 5 },
+  { type: 'add', text: 'new', line: 5 }, { type: 'add', text: 'more', line: 6 }]);
+assert.deepEqual(diffRows(''), []);
+assert.equal(cardPath('db/schema.sql'), 'db/schema.sql');
+assert.equal(cardPath('./db/schema.sql', 'C:/Users/you/capstone'), 'db/schema.sql');
+assert.equal(cardPath('C:\\Users\\You\\capstone\\db\\schema.sql', 'C:/Users/you/capstone'), 'db/schema.sql', 'a whole path inside the folder');
+assert.equal(cardPath('C:\\Users\\You\\other\\a.txt', 'C:/Users/you/capstone'), null, 'outside the folder');
+assert.equal(cardPath('/etc/passwd'), null);
+assert.equal(cardPath('../secret.txt', 'C:/x'), null);
+const auto = { width: 1400, phone: false, opened: false, dismissed: false, paneOpen: false, showing: false };
+assert.equal(shouldAutoOpen(auto), true);
+for (const change of [{ width: 1000 }, { phone: true }, { opened: true }, { dismissed: true }, { paneOpen: true }, { showing: true }]) {
+  assert.equal(shouldAutoOpen({ ...auto, ...change }), false, `no automatic open: ${JSON.stringify(change)}`);
+}
+assert.equal(blockIsNew(3, 5, [5, 9]), true);
+assert.equal(blockIsNew(3, 5, [6]), false);
+assert.equal(blockIsNew(3, 5, null), false);
+
 async function workspaceRefresh() {
   const modules = ['chatWorkspacePane', 'chatPaneToolbar'].map(name =>
     fs.readFileSync(path.join(__dirname, `../static/js/${name}.js`), 'utf8')
       .replace(/^import .*;\r?\n/gm, '').replace(/export /g, ''));
   const listeners = new Map(), timers = new Map(), requests = [];
   let timer = 0, treeRefreshes = 0, changed = 0;
-  const el = () => ({
-    classList: { add() {}, toggle() {}, contains: () => false },
-    append() {}, replaceChildren() {}, remove() {}, setAttribute() {}, insertBefore() {},
-    querySelector: () => null,
-  });
+  // A stand-in element: it keeps its children and attributes, and answers every query with nothing.
+  const el = (tag, attrs = {}, children = []) => {
+    const node = {
+      tag, children: [...children], dataset: {}, style: { setProperty() {} }, hidden: false, isConnected: true,
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      append(...more) { node.children.push(...more); }, prepend() {}, before() {}, after() {},
+      replaceChildren(...more) { node.children = [...more]; }, remove() {}, insertBefore() {},
+      setAttribute() {}, removeAttribute() {}, getAttribute: () => null, toggleAttribute() {},
+      addEventListener() {}, removeEventListener() {}, focus() {}, scrollIntoView() {}, contains: () => false,
+      // Only a child found by its data-id is ever answered (the view buttons); every other query finds nothing.
+      querySelector: selector => { const id = /^.data-id="(.+)".$/.exec(selector); return id ? node.children.find(child => child.dataset?.id === id[1]) || null : null; },
+      querySelectorAll: () => [], getClientRects: () => [], closest: () => null,
+    };
+    for (const [key, value] of Object.entries(attrs || {})) if (key.startsWith('data-')) node.dataset[key.slice(5)] = value;
+    return node;
+  };
+  // The chat's side panel (chatSidePanel.js), as far as the workspace view uses it.
+  const shown = new Set();
+  const side = { panel: { root: el() },
+    register: id => ({ update() {}, remove() { shown.delete(id); } }),
+    request(id) { shown.add(id); }, dismiss(id) { shown.delete(id); }, sync() {},
+    isShowing: id => shown.has(id), steppedAside: () => false, view: () => [...shown][0] || null,
+  };
   const document = {
     querySelector(selector) { return selector === '.chat-layout' ? el() : null; },
     addEventListener(type, callback) {
@@ -134,7 +179,8 @@ async function workspaceRefresh() {
     constructor(type, { detail }) { Object.assign(this, { type, detail }); }
   }
   const sandbox = vm.createContext({
-    document, CustomEvent, el, URLSearchParams, baseName, closeTab, openTab, tabKey,
+    document, CustomEvent, el, URLSearchParams, baseName, closeTab, openTab, tabKey, chatSidePanel: () => side,
+    blockIsNew, cardPath, diffRows, dirName, kindOf, pickFile, shouldAutoOpen, viewFor,
     setTimeout(callback) { timers.set(++timer, callback); return timer; },
     clearTimeout(id) { timers.delete(id); },
     window: {}, matchMedia: () => ({ matches: false }), ICONS: {},
