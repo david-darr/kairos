@@ -17,14 +17,16 @@ import json
 import os
 import sqlite3
 import sys
-import tempfile
 import time
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+from test_data_support import TestDataDirectory
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-environment = tempfile.TemporaryDirectory(prefix="jarvis-session-engine-")
+environment = TestDataDirectory("jarvis-session-engine-")
 os.environ["JARVIS_DATA_DIR"] = environment.name
 
 from core import memory_tools, runs, session_manager_store as store, settings as settings_store, task_scheduler  # noqa: E402
@@ -32,6 +34,11 @@ from core.external_brain import ExternalBrain  # noqa: E402
 from core.providers import openai_compatible  # noqa: E402
 from core.session_manager import session_manager  # noqa: E402
 from services import chat_service  # noqa: E402
+
+
+def tearDownModule():
+    environment.cleanup()
+
 
 LOCAL = {"id": "local", "name": "Local", "kind": "local", "model": "local-model"}
 CLAUDE = {"id": "claude", "name": "Claude", "kind": "claude_cli", "model": ""}
@@ -64,6 +71,9 @@ class ChatCase(unittest.IsolatedAsyncioTestCase):
         self.sid = session_manager.create_session("engine")["id"]
         patch.object(chat_service, "_resolve_endpoint", return_value=LOCAL).start()
         patch("core.model_endpoints.resolve_runtime", return_value=("http://fake", "local-model", None, None)).start()
+        # These turns use scripted models and test run bookkeeping, so there is no checkout to snapshot.
+        self.enterContext(patch.object(chat_service.file_checkpoints, "around_turn",
+                                       side_effect=lambda *_args, **_kwargs: nullcontext()))
 
     async def asyncTearDown(self):
         patch.stopall()
@@ -116,10 +126,12 @@ class RunTests(ChatCase):
                 pass
         with patch.object(chat_service, "_get_brain", return_value=(Slow(), False)):
             task = asyncio.create_task(consume())
-            await asyncio.wait_for(streaming.wait(), 5)
-            task.cancel()
-            with self.assertRaises(asyncio.CancelledError):
-                await task
+            try:
+                await asyncio.wait_for(streaming.wait(), 5)
+            finally:
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
         row = store.list_runs(self.sid)[0]
         self.assertEqual((row["outcome"], row["stop_confirmed"]), ("stopped", 0))
 
@@ -152,7 +164,8 @@ class RunTests(ChatCase):
 
 class UpgradeTests(unittest.TestCase):
     def test_an_older_database_is_copied_whole_before_its_upgrade(self):
-        folder = tempfile.mkdtemp(dir=environment.name)
+        folder = Path(environment.name, "upgrade")
+        folder.mkdir()
         path = os.path.join(folder, "sessions.db")
         old = sqlite3.connect(path)
         old.executescript(store._SCHEMA.split("-- One row per model run")[0])
@@ -187,7 +200,8 @@ class UpgradeTests(unittest.TestCase):
             store.close()
 
     def test_a_new_database_needs_no_copy(self):
-        folder = tempfile.mkdtemp(dir=environment.name)
+        folder = Path(environment.name, "new")
+        folder.mkdir()
         path = os.path.join(folder, "sessions.db")
         store.close()
         try:

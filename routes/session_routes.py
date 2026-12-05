@@ -33,6 +33,7 @@ def _require_owned(session_id: str, user: str) -> None:
 
 class CreateSessionRequest(BaseModel):
     title: str = "New Chat"
+    project_id: str | None = Field(default=None, min_length=1, max_length=128)
     # The folder a Kairos CLI terminal was started in, so `kairos -c` can
     # carry on the latest chat from that folder. Recorded, never used as a
     # workspace: it grants the chat no file access.
@@ -123,7 +124,15 @@ async def create_session(body: CreateSessionRequest, user: str = Depends(require
         import re
         if not os.path.isabs(launch_dir) or re.search(r"[\x00-\x1f]", launch_dir):
             raise HTTPException(400, "launch_dir must be an absolute folder path")
-    return session_manager.create_session(body.title, owner_user=user, launch_dir=launch_dir)
+    try:
+        return session_manager.create_session(
+            body.title, owner_user=user, launch_dir=launch_dir, project_id=body.project_id,
+            allow_workspace=body.project_id is not None and auth_manager.is_admin(user),
+        )
+    except KeyError as error:
+        raise HTTPException(404, "project not found") from error
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
 
 
 @router.get("/{session_id}")

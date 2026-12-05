@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 # Kairos's three tools, under Kairos's permission checks (security review, 2026-11-17: view_image could read any
 # image on disk, apps could add ChatGPT's own connectors). The item guard in events() fails closed if one slips by.
 BOT_TURN_DISABLED = ("shell_tool", "unified_exec", "unified_exec_tty", "unified_exec_zsh_fork", "write_stdin_approval",
-                     "hooks", "plugins", "remote_plugin", "plugin_sharing", "apps", "multi_agent", "multi_agent_v2",
+                     "hooks", "plugins", "remote_plugin", "plugin_sharing", "multi_agent", "multi_agent_v2",
                      "skill_mcp_dependency_install", "skill_search", "tool_suggest", "view_image", "image_generation",
                      "in_app_browser", "in_app_local_automation", "code_mode_host", "sleep_tool", "worktrees",
                      "workspace_dependencies", "tool_call_mcp_elicitation", "realtime_conversation")

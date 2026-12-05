@@ -89,7 +89,18 @@ class SessionManager:
     # having been constructed (or on which module imported what first).
 
     def create_session(self, title: str = "New Chat", owner_user: str | None = None,
-                       launch_dir: str | None = None) -> dict:
+                       launch_dir: str | None = None, *, project_id: str | None = None,
+                       allow_workspace: bool = False) -> dict:
+        workspace_dir = None
+        if project_id is not None:
+            from core import projects
+
+            project = projects.get_project(project_id)
+            if project is None:
+                raise KeyError(project_id)
+            if allow_workspace and project.get("workspace_dir"):
+                workspace_dir = projects.vet_folder(project["workspace_dir"])
+
         session_id = uuid.uuid4().hex[:12]
         now = time.time()
         session = {
@@ -102,7 +113,7 @@ class SessionManager:
             "messages": [],
             "model_endpoint_id": None,  # None = no model chosen yet (David's ask 2026-08-31: no default model — see services/chat_service.py's NO_MODEL_MESSAGE)
             "permission_mode": "base",  # Auto is a per-chat, explicit admin choice.
-            "workspace_dir": None,  # None = agent's tools stay scoped to the vault
+            "workspace_dir": workspace_dir,  # None = agent's tools stay scoped to the vault
             # Codex CLI's own server-side thread id (see core/codex_brain.py) —
             # None until this session's first turn through a codex_cli
             # endpoint. Unlike the Claude Agent SDK, `codex exec resume
@@ -122,7 +133,7 @@ class SessionManager:
             # appends the assigned project's instructions/documents to its
             # landing-zone prompt, so a chat keeps this regardless of which
             # model it's pinned to.
-            "project_id": None,
+            "project_id": project_id,
             # Which Settings > Integrations MCP Tool Servers this chat can
             # reference (David's ask 2026-08-31, matching Claude's per-
             # conversation connector toggle) — None = ordinary registered

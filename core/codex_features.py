@@ -4,10 +4,12 @@ Codex 0.160 ships these on by default: they let it drive the person's real
 desktop and their signed-in Chrome. Kairos never decided to allow that, so
 every launch (chats, agents, Swarm, one-shot calls) passes them as off. A
 model that needs a computer gets Kairos's own contained one instead (vault
-note "Computer Use (Build Spec)").
+note "Computer Use (Build Spec)"). ChatGPT apps are also disabled so
+connector calls stay on Kairos's configured tool paths.
 """
 
 DISABLED_CODEX_FEATURES = (
+    "features.apps",
     "features.computer_use",
     "features.browser_use",
     "features.browser_use_external",

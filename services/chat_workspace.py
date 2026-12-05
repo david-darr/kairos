@@ -12,6 +12,7 @@ from contextlib import ExitStack, contextmanager
 from itertools import islice
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import unquote, urlsplit
 
 from core import accounts, file_checkpoints, workspace as workspace_guard
 from core.constants import DATA_DIR
@@ -34,6 +35,7 @@ MAX_EVENT_BYTES = 2 * 1024 * 1024
 MAX_METADATA_BYTES = 16 * 1024 * 1024
 MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_FILE_RESPONSE_BYTES = 2 * TEXT_CAP
+MAX_PREVIEW_IMAGE_BYTES = 8 * TEXT_CAP
 PATCH_CAP = 100_000
 MAX_DIFF_LINES = 1200
 MAX_DIFF_PAIR_WORK = 300_000
@@ -56,6 +58,10 @@ LANGUAGES = {'.py': 'python', '.js': 'javascript', '.mjs': 'javascript', '.cjs':
              '.html': 'html', '.htm': 'html', '.css': 'css', '.sql': 'sql', '.yml': 'yaml', '.yaml': 'yaml',
              '.toml': 'toml', '.sh': 'shell', '.ps1': 'powershell', '.rs': 'rust', '.go': 'go', '.java': 'java',
              '.kt': 'kotlin', '.kts': 'kotlin', '.c': 'c', '.h': 'c', '.cpp': 'cpp', '.cs': 'csharp', '.rb': 'ruby', '.php': 'php', '.txt': 'text'}
+PREVIEW_IMAGE_TYPES = {
+    '.avif': 'image/avif', '.gif': 'image/gif', '.ico': 'image/x-icon', '.jpeg': 'image/jpeg',
+    '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp',
+}
 
 _lock = threading.Lock()
 _meta = OrderedDict()
@@ -121,6 +127,35 @@ def _edit_targets(session):
                 yield from (part for part in re.split(r',\s*', str(step['target'])) if part)
 
 
+def _download_names(session):
+    """Account-local downloads the chat published or linked in its own replies."""
+    from core.chat_artifacts import LINK
+    from core.image_gen import GENERATED_FILES_URL_PREFIX
+
+    prefix = GENERATED_FILES_URL_PREFIX + '/'
+    standalone = re.compile(r'(?<!\S)<?(' + re.escape(prefix) + r'[^\s<>()[\]]+)>?(?=\s|$)')
+
+    def urls():
+        for message in session.get('messages') or []:
+            if message.get('role') == 'assistant':
+                content = message.get('content') or ''
+                yield from (match[1] for match in LINK.finditer(content))
+                yield from (match[1] for match in standalone.finditer(content))
+        yield from session.get('artifact_urls') or []
+
+    for url in urls():
+        if not url.startswith(prefix):
+            continue
+        try:
+            parsed = urlsplit(url)
+            name = unquote(parsed.path[len(prefix):])
+            if not parsed.query and not parsed.fragment and len(confined_files.components(name)) == 1:
+                _allowed_name(name)
+                yield name
+        except ValueError:
+            continue
+
+
 def touched_files(session):
     """Whole paths of the files this chat's own tools made or changed, newest last: files it made (chat_files),
     writes recorded as they happened (`workspace_files`, note_write) and the edit steps its replies kept. The workspace's
@@ -140,7 +175,15 @@ def touched_files(session):
     for name in session.get('workspace_files') or []:
         add(Path(name))
     for target in islice(_edit_targets(session), MAX_TOUCHED * 2):
-        add(_unclip(target))
+        path = _unclip(target)
+        if path is not None and not path.anchor:
+            path = Path(session.get('workspace_dir') or chosen_vault_dir(accounts.effective_account())) / path
+        add(path)
+    downloads = list(islice(_download_names(session), MAX_TOUCHED))
+    if downloads:
+        folder = generated_roots(False)[0]
+        for name in downloads:
+            add(folder / name)
     return list(seen.values())[-MAX_TOUCHED:]
 
 
@@ -157,6 +200,11 @@ def generated_roots(machine):
     folders = [Path(os.path.abspath(image_gen.generated_files_dir()))]
     legacy = Path(os.path.abspath(os.path.join(DATA_DIR, 'generated_files')))
     return folders + [legacy] if machine and not _same(legacy, folders[0]) else folders
+
+
+def _private_generated_root(folder, account):
+    own = accounts.account_dir(account, create=False)
+    return not _same(folder, own) and _under(folder, own) and _same(folder, generated_roots(False)[0])
 
 
 def _root_of(file, pinned, vault, machine=True):
@@ -190,7 +238,7 @@ def roots_of(session):
     found = OrderedDict()
     for file in reversed(touched_files(session)):
         folder = _root_of(file, pinned, vault, machine)
-        if folder is None or (not machine and folder != vault):
+        if folder is None or (not machine and folder != vault and not _private_generated_root(folder, account)):
             continue
         rid = ('folder' if pinned and _same(folder, pinned) else 'vault' if _same(folder, vault)
                else 'p' + hashlib.sha1(os.path.normcase(str(folder)).encode()).hexdigest()[:12])
@@ -218,7 +266,7 @@ def _root(session, requested=None):
         if derived is None:
             raise KeyError('root not found')
     if derived is not None:
-        if requested != 'vault':
+        if requested != 'vault' and not _private_generated_root(derived, account):
             accounts.require_machine_access('Workspace')
         kind, path = ('vault' if requested == 'vault' else 'folder'), derived
     elif kind == 'folder':
@@ -684,7 +732,7 @@ def reason(session):
         note = _touched.get((accounts.effective_account(), session['id']), {})
         live = bool(note.get('paths') or note.get('outside'))
     if (made or session.get('workspace_touched') or session.get('workspace_files') or live
-            or next(_edit_targets(session), None)):
+            or next(_edit_targets(session), None) or next(_download_names(session), None)):
         why.append('files')
     return dict(show=bool(why), why=why, made=made)
 
@@ -853,6 +901,22 @@ def read_file(session, root_id, name):
             out.pop('lines', None)
             return dict(out, content='', too_large=True)
         return out
+
+
+def preview_image(session, root_id, name):
+    """Read a website asset from the same confined roots as its HTML source."""
+    with _root(session, root_id) as root:
+        confined_files.components(name)
+        if not root.opened:
+            raise FileNotFoundError('Image not found.')
+        with root.opened.file(name, policy=root.policy) as (path, stream, info):
+            media_type = PREVIEW_IMAGE_TYPES.get(path.suffix.lower())
+            if not media_type:
+                raise ValueError('Choose a supported preview image.')
+            body = stream.read(MAX_PREVIEW_IMAGE_BYTES + 1) if info.st_size <= MAX_PREVIEW_IMAGE_BYTES else None
+            if body is None or len(body) > MAX_PREVIEW_IMAGE_BYTES:
+                raise ValueError('The preview image is too large.')
+            return body, media_type
 
 
 def note_write(session_id, turn_id, targets, *, checkpoint_id=None, checkpoint=None):
