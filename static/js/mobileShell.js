@@ -233,7 +233,7 @@ export function mountMobileChat(container, actions) {
   if (mobileOn()) api('/api/projects').then(value => { if (container.isConnected) { projects = value; syncTitle(); } }).catch(() => {});
   syncTitle();
   const capsule = el('div', { class: 'ms-chat-capsule ms-glass' }); header.append(capsule);
-  const movable = [...header.querySelectorAll(':scope > .chat-files-toggle, :scope > .chat-documents-toggle, :scope > .chat-phone-tools, :scope > .context-pill')];
+  const movable = [...header.querySelectorAll(':scope > .chat-files-toggle, :scope > .chat-documents-toggle, :scope > .chat-phone-tools')];
   const modelPill = container.querySelector('.chat-header-model');
   const anchors = new Map();
   const modelMenu = container.querySelector('#model-picker-menu');

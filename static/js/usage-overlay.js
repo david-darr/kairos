@@ -14,7 +14,7 @@
    every other connected model with the tokens Kairos counted through it
    (David, 2026-10-25). Readings come from core/quota_usage.py.
 */
-import { PROVIDERS, SIGN_IN, toSnap, toneOf, usedCopy, resetCopy, ago, staleOf, modelGroups, compactTokens, shortReading } from './quotaReadings.js';
+import { PROVIDERS, SIGN_IN, groupKey, toSnap, toneOf, usedCopy, resetCopy, ago, staleOf, modelGroups, compactTokens, shortReading } from './quotaReadings.js';
 const bridge = window.usageOverlay || {};
 
 /* Colour ramp: CodeNotch's three steps, in the notch's Kairos tones (usage-overlay.css :root) */
@@ -30,27 +30,36 @@ function esc(s) { const d = document.createElement('div'); d.textContent = s || 
 // A mark is drawn as a mask in the current text colour, and no SVG markup is
 // ever put into the page. A model with no known logo (mark null) gets none.
 function markHtml(mark) { return /^[a-z0-9-]+$/.test(mark || '') ? `<span class="mark" style="--mark:url('/static/img/model-marks/${mark}.svg')"></span>` : ''; }
-let snaps = {};  // provider id -> snapshot
+let snaps = {};  // provider id -> the default account's snapshot
+let others = [];  // the provider's other accounts' readings, each its own ring ({ provider, group id, snap })
 let groups = [];  // every connected model (quotaReadings.js modelGroups)
 let statuses = [];  // the raw provider readings, for the notch's sign-in and pause panels
 
 function applyReadings(data) {
-  const next = {};
-  // One reading per account now: the notch's ring is the default account's, the others show as their own words.
-  const isDefault = {};
+  const next = {}, extra = [];
+  // One reading per account: the provider's ring is the default account's; every other account (David's FedStack beside
+  // Personal) is a ring of its own, named like its group ("Claude · FedStack", quotaReadings.groupKey).
   for (const p of (data && data.providers) || []) {
-    if (next[p.provider] && !(p.account?.default && !isDefault[p.provider])) continue;
-    next[p.provider] = toSnap(p); isDefault[p.provider] = !!p.account?.default;
+    const isDefault = !p.account || p.account.default !== false;
+    if (isDefault && !next[p.provider]) next[p.provider] = toSnap(p);
+    else if (p.account?.sign_in) extra.push({ provider: p.provider, id: groupKey({ provider: p.provider, account: p.account }), snap: toSnap(p) });
   }
-  snaps = next;
+  snaps = next; others = extra;
   groups = modelGroups((data && data.models) || []);
   statuses = (data && data.providers) || [];
   notchShell?.quota(statuses);
   renderReadings();
   if (card.classList.contains('show')) renderCard();
 }
+// One entry per account: each subscription's default first, then its other accounts, named by their groups.
 function providers() {
-  return PROVIDERS.filter(p => snaps[p.id]).map(p => ({ ...p, base: p.id, snap: snaps[p.id] }));
+  const out = [];
+  for (const p of PROVIDERS.filter(item => snaps[item.id])) {
+    const mine = others.filter(item => item.provider === p.id);
+    out.push({ ...p, base: p.id, snap: snaps[p.id], name: mine.length ? groups.find(g => g.id === p.id)?.name || p.name : p.name });
+    for (const item of mine) out.push({ ...p, id: item.id, base: p.id, snap: item.snap, name: groups.find(g => g.id === item.id)?.name || p.name });
+  }
+  return out;
 }
 
 const card = document.getElementById('card');
@@ -109,7 +118,7 @@ function renderCard() {
     placeCard(); return;
   }
   const p = providers().find(x => x.id === hoverId);
-  card.innerHTML = quotaCardHtml(group?.name || p.name, p.mark, p.id, p.snap);
+  card.innerHTML = quotaCardHtml(group?.name || p.name, p.mark, p.base, p.snap);
   placeCard();
 }
 function edgeIsVertical() { return notchEdge === 'left' || notchEdge === 'right'; }

@@ -4,7 +4,10 @@
 //   1. Home's Model usage card has one row per account ("Claude · Personal", "Claude · FedStack", the default first),
 //      each with its own two-ring meter, and a provider with one account shows only its name;
 //   2. the usage ring under the prompt is the account the chat uses, and its popover lists each account, labelled;
-//   3. nothing runs off the side. Pictures in Night and Light (Parchment) of the Home card and the open popover.
+//   3. nothing runs off the side. Pictures in Night and Light (Parchment) of the Home card and the open popover;
+//   4. (usage pill, 2026-12-04) the Context pill is gone: the Model usage button is the only meter under the prompt, its
+//      ring sits dead centre in the button (computed geometry, within 1px, Night and Light, desktop and phone widths), and
+//      the chat's context reading is one line in its popover.
 const assert = require('node:assert/strict');
 
 module.exports = async ({ js, win, waitFor, capture, delay, navigate, demoState, overflow }) => {
@@ -53,6 +56,39 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, demoState,
     await waitFor("!document.querySelector('.usage-ring-pop').hidden");
     assert.deepEqual((await popRows()).slice(0, 2), ['Claude · Personal', 'Claude · FedStack · this chat *']);
     await js("document.querySelector('.usage-ring').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+
+    // 4. The one meter under the prompt: no Context pill, the ring centred in its button, the context line in the popover.
+    await js(`document.dispatchEvent(new CustomEvent('kairos:chat-model', { detail: { endpointId: ${JSON.stringify(await js("fetch('/api/models').then(r => r.json()).then(list => list.find(m => m.kind === 'claude_cli' && !m.cli_sign_in).id)"))} } }))`);
+    await waitFor("document.querySelector('.usage-ring .usage-ring-label')?.textContent === '5h 34% · Week 61%'");
+    assert.equal(await js("document.querySelectorAll('#context-pill, .context-pill').length"), 0, 'there is no Context pill');
+    // The ring against its button: the vertical centres always agree; on a phone, where the button is the ring alone, so do
+    // the horizontal ones. On a desktop the words sit beside the ring, so the ring is checked against the button's left edge instead.
+    const geometry = () => js(`(() => { const b = document.querySelector('.usage-ring'), g = b.querySelector('.usage-ring-svg'), rb = b.getBoundingClientRect(), rg = g.getBoundingClientRect(), c = b.querySelector('circle');
+      const circles = [...g.querySelectorAll('circle')].map(n => n.getBoundingClientRect()), box = { l: Math.min(...circles.map(r => r.left)), r: Math.max(...circles.map(r => r.right)), t: Math.min(...circles.map(r => r.top)), b: Math.max(...circles.map(r => r.bottom)) };
+      return { dx: (box.l + box.r) / 2 - (rb.left + rb.width / 2), dy: (box.t + box.b) / 2 - (rb.top + rb.height / 2), w: rb.width, h: rb.height, gap: box.l - rb.left, gapTop: box.t - rb.top, gapBottom: rb.bottom - box.b, labelShown: getComputedStyle(b.querySelector('.usage-ring-label')).display !== 'none',
+        why: (cs => ({ pad: cs.padding, border: cs.borderTopWidth, align: cs.alignItems, disp: cs.display, glyph: JSON.stringify(b.querySelector('.usage-ring-glyph').getBoundingClientRect()), svg: JSON.stringify(rg), label: JSON.stringify(b.querySelector('.usage-ring-label').getBoundingClientRect()), btn: JSON.stringify(rb) }))(getComputedStyle(b)) }; })()`);
+    for (const [name, mode] of [['night', 'night'], ['light', 'default']]) {
+      await look(mode);
+      for (const [width, height] of [[1440, 900], [390, 844], [320, 700]]) {
+        win.setContentSize(width, height); await delay(300);
+        await waitFor("!!document.querySelector('.usage-ring:not([hidden])')");
+        const g = await geometry();
+        assert.ok(Math.abs(g.dy) <= 1, `the ring is vertically centred in its button at ${width} (${name}): ` + JSON.stringify(g));
+        if (width <= 768) assert.ok(!g.labelShown && Math.abs(g.dx) <= 1 && g.w >= 44 && g.h >= 44, `on a phone the ring is dead centre in a 44 px button at ${width} (${name}): ` + JSON.stringify(g));
+        else assert.ok(Math.abs(g.gap - g.gapTop) <= 1 && Math.abs(g.gapTop - g.gapBottom) <= 1, `the ring is as far from the button's left edge as from its top and bottom at ${width} (${name}): ` + JSON.stringify(g));
+        await js("document.querySelector('.usage-ring').click()");
+        await waitFor("!document.querySelector('.usage-ring-pop').hidden");
+        const line = await js("(() => { const c = document.querySelector('.usage-ring-pop .usage-ring-context'); return c ? [c.querySelector('.usage-ring-ctx-label').textContent, c.querySelector('.usage-ring-ctx-value').textContent, c.querySelector('.usage-ring-ctx-detail').textContent] : null; })()");
+        assert.ok(line && line[0] === 'Context' && /^18\.7%$|^19%$/.test(line[1]) && line[2] === '48,200 of 258,400 tokens', 'the popover carries the context line: ' + JSON.stringify(line));
+        assert.equal(await js("(() => { const r = document.querySelector('.usage-ring-pop').getBoundingClientRect(); return r.left >= -1 && r.right <= innerWidth + 1 && r.top >= -1 && r.bottom <= innerHeight + 1; })()"), true, `the popover stays on screen at ${width}`);
+        assert.deepEqual(await overflow(), [], `nothing overflows at ${width}`);
+        await capture(`usage-pill-${name}-${width}-popover`);
+        await js("document.querySelector('.usage-ring').click()");
+        await waitFor("document.querySelector('.usage-ring-pop').hidden");
+        await capture(`usage-pill-${name}-${width}-prompt`);
+      }
+    }
+    win.setContentSize(1440, 900); await delay(200);
   } finally {
     await js(`import('/static/js/appearance.js').then(m => m.updateAppearance(${before}))`); await delay(300);
     for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete demoState[key]; else demoState[key] = value; }

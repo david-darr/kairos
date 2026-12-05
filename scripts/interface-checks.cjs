@@ -57,10 +57,11 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, overflow }
     await navigate('chat', { sessionId: 's1' });
     await waitFor("!!document.querySelector('#model-picker-label') && !!document.querySelector('.msg')");
     await delay(300); // Let the view/composer entrance finish before measuring.
-    const capacity = await js(`({ top: !!document.querySelector('.chat-mobile-header #context-pill'), dock: !!document.querySelector('.chat-composer-dock #context-pill'), hint: document.querySelector('.composer-hint')?.getClientRects().length ?? null, parent: document.getElementById('context-pill')?.parentElement?.className || null })`);
-    // Phone: capacity in the header and the help hidden; desktop: both sit under the composer (views/chat.js promptFoot).
-    assert.ok(width <= 768 ? capacity.top && !capacity.dock && capacity.hint === 0 : capacity.parent === 'chat-prompt-foot' && capacity.hint > 0,
-      'Capacity at top and help hidden on a phone, under the composer on a desktop: ' + JSON.stringify({ label, ...capacity }));
+    // The Context pill is gone (2026-12-04): the Model usage button is the one meter, in the header on a phone, under the
+    // composer on a desktop, with the help line hidden on a phone.
+    const capacity = await js(`({ pill: !!document.querySelector('#context-pill, .context-pill'), hint: document.querySelector('.composer-hint')?.getClientRects().length ?? null, foot: !!document.querySelector('.chat-prompt-foot .usage-ring') })`);
+    assert.ok(!capacity.pill && (width <= 768 ? capacity.hint === 0 && !capacity.foot : capacity.hint > 0 && capacity.foot),
+      'No Context pill; the help hidden on a phone, the Model usage button under the composer on a desktop: ' + JSON.stringify({ label, ...capacity }));
     // U1: the model usage ring under the prompt (in the header on a phone), outside the prompt bar, with its popover.
     await waitFor("!!document.querySelector('.usage-ring:not([hidden])')");
     const ring = await js(`(() => { const b = document.querySelector('.usage-ring'), r = b.getBoundingClientRect();
