@@ -151,7 +151,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.equal(await js("[...document.querySelectorAll('.kc-hero, .bots-topbar, .bots-hero, .bots-sections-switch, .bots-hero-switch, .fd-tabs, .fd-header, .bots-chat-toolbar, .bots-fd-status, .fd-watching')].filter(n => n.getClientRects().length).length"), 0, 'no second header, toolbar, tab bar or status strip');
     assert.equal(await js("[...document.querySelectorAll('.bots-msg-face')].filter(n => n.getClientRects().length).length"), 0, 'no face on each message');
     assert.deepEqual(await js("[...document.querySelectorAll('.kc-head > button')].filter(b => b.getClientRects().length && !b.classList.contains('kc-who')).map(b => b.getAttribute('aria-label'))"),
-      ['More', 'Call Juniper', 'Details'], 'the header buttons');
+      ['More', 'Call Juniper', 'Kip settings', 'Details'], 'the header buttons (the gear beside Details)');
     assert.ok(await js("(() => { const who = document.querySelector('.kc-who').getBoundingClientRect(), page = document.querySelector('.is-companion .bots-page').getBoundingClientRect(); return Math.abs((who.left + who.width / 2) - (page.left + page.width / 2)) <= 1; })()"), 'the face and name are centred');
     // The status is never stale: a check from an earlier day says so plainly, and a Kip that never checked says nothing.
     lane().last_check_at = NOW - 29 * 86400; await reread();
