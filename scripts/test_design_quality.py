@@ -317,8 +317,18 @@ class CraftTests(unittest.TestCase):
 class ModelTests(unittest.TestCase):
     ENDPOINT = {"id": "ep1", "kind": "claude_cli", "name": "Claude", "model": None}
 
-    def tearDown(self):
+    def setUp(self):
         settings.update_settings(design_model="strongest")
+
+    def tearDown(self):
+        settings.update_settings(design_model="chat")
+
+    def test_by_default_a_design_chat_keeps_its_own_model(self):
+        self.assertEqual(settings.DEFAULTS["design_model"], "chat")
+        settings.update_settings(design_model="chat")
+        sid = chat()
+        session_manager.append_message(sid, "user", "make a poster for a jazz brunch")
+        self.assertIsNone(design_turns.expected(self.ENDPOINT, sid, session_manager.get_session(sid)))
 
     def test_what_reads_as_a_design_request(self):
         for ask in ("make a poster for a Saturday jazz brunch", "design the home screen of a habit tracker app",

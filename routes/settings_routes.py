@@ -73,7 +73,7 @@ async def get_settings(user: str = Depends(require_user)) -> dict:
         "auto_compact": raw["auto_compact"],
         "auto_compact_tokens": raw["auto_compact_tokens"],
         "chat_reply_style": raw.get("chat_reply_style") or "direct",
-        "design_model": raw.get("design_model") or "strongest",
+        "design_model": raw.get("design_model") or "chat",
         "computer_use": raw["computer_use"],
         "computer_steps_days": raw.get("computer_steps_days", 7),
         "helper_endpoint_id": raw["helper_endpoint_id"],
@@ -180,8 +180,8 @@ class SetDesignModelRequest(BaseModel):
 
 @router.post("/design-model")
 async def set_design_model(body: SetDesignModelRequest, user: str = Depends(require_user)) -> dict:
-    """Which model a chat that is designing runs on (core/design_turns.py): "strongest" (the default) or "chat" (the
-    chat's own model). Per account; an open chat picks it up at its next message."""
+    """Which model a chat that is designing runs on (core/design_turns.py): "chat" (the chat's own model, the default,
+    David 2026-12-04) or "strongest". Per account; an open chat picks it up at its next message."""
     if body.mode not in ("strongest", "chat"):
         raise HTTPException(422, "mode must be strongest or chat")
     saved = settings_store.update_settings(design_model=body.mode)

@@ -50,7 +50,7 @@ DEFAULTS: dict[str, Any] = {
     # Which model a chat that is designing runs on (2026-12-04; core/design_turns.py): "strongest" (the default) moves
     # it to the connection's strongest model at high effort unless the person picked a model for the chat; "chat"
     # leaves the chat's own model alone. Per account.
-    "design_model": "strongest",
+    "design_model": "chat",
     # A local/API chat on any window gets the core tools and finds the rest
     # through the tool search (2026-10-28): the whole list resent every turn
     # was about 11,000 tokens. Off restores the full list on a large window.

@@ -1,11 +1,12 @@
 """Which model a design chat runs on (David, 2026-12-04: his design came from a mid-tier model at no set effort).
 
-A chat that is designing gets the strongest model its connection offers and high reasoning effort, unless the person
-chose otherwise:
+When the account opts in (Settings key design_model = "strongest"), a chat that is designing gets the strongest model its
+connection offers and high reasoning effort, unless the person chose otherwise. The default is "chat": a design chat
+keeps the chat's own model (David, 2026-12-04, for usage):
 
 - a model the person picked for this chat is kept (their pick wins; only an unset effort is raised to high);
 - a bot's chat and a Forge chat keep their own model;
-- Settings key design_model = "chat" turns this off for the account ("strongest" is the default);
+- Settings key design_model = "chat" (the default) leaves every chat on its own model;
 - an API or local connection has one model and no effort levels, so nothing changes there.
 
 A chat is designing when Design mode is on, a design is linked to it, or its latest message asks for one (a poster,
