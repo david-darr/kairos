@@ -79,13 +79,13 @@ export function configureApp(session, project, owner, onStarted) {
   return () => dialog.close();
 }
 
-export async function mountAppPreview(panel, id, { baseAddress = base(id), onStatus } = {}) {
+export async function mountAppPreview(panel, id, { baseAddress = base(id), onStatus, fixture = false } = {}) {
   let disposed = false, running = null, nativeOpen = false, live = false, syncing = false, loadedUrl = null, suspended = false;
   const controller = new AbortController();
-  const native = bridge();
+  const native = fixture ? null : bridge();  // `fixture`: the site demo's sample page in a frame, never the native viewer
   const status = el('p', { class: 'forge-preview-status', role: 'status' });
   const chatPreview = baseAddress !== base(id);
-  if (chatPreview && !native) {
+  if (chatPreview && !native && !fixture) {
     status.textContent = 'Running app previews require the Kairos desktop app.';
     panel.replaceChildren(status);
     return;
@@ -95,7 +95,7 @@ export async function mountAppPreview(panel, id, { baseAddress = base(id), onSta
   const viewport = el('div', { class: 'forge-preview-viewport' });
   const frame = native ? null : el('iframe', { title: 'App Preview iframe fallback', sandbox: 'allow-scripts allow-forms allow-same-origin', referrerpolicy: 'no-referrer' });
   if (frame) viewport.append(frame);
-  const fallback = native ? null : el('p', { class: 'meta forge-preview-fallback', text: 'Web client preview uses a sandboxed iframe of localhost, so it shows the app only on the computer running Kairos, not over remote access. Open in browser if the app refuses framing.' });
+  const fallback = native || fixture ? null : el('p', { class: 'meta forge-preview-fallback', text: 'Web client preview uses a sandboxed iframe of localhost, so it shows the app only on the computer running Kairos, not over remote access. Open in browser if the app refuses framing.' });
   const back = el('button', { class: 'btn quiet', text: 'Back', disabled: true });
   const forward = el('button', { class: 'btn quiet', text: 'Forward', disabled: true });
   const reload = el('button', { class: 'btn quiet', text: 'Reload' });

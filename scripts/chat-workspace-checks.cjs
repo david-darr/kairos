@@ -298,6 +298,58 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
       await shot(`website-phone-${look}`);
       await click(`${pane} .cw-devices [data-id="desktop"]`);
 
+      // -- Website: running the site (Wave 4, W5): suggested command, approval, running, Stop, Restart, Reload, Phone ----------
+      const app = `${pane} .cw-app`, appState = () => js(`document.querySelector('${app}')?.hidden ? 'hidden' : document.querySelector('${app}')?.dataset.state || ''`);
+      const approve = async () => {
+        await waitFor("!!document.querySelector('.forge-app-approval .forge-app-command')", 6000);
+        assert.match(await js("document.querySelector('.forge-app-approval .forge-app-command').textContent"), /npm run dev -- --host 127\.0\.0\.1 --port 5173/, `${look}: the approval says the command and the folder`);
+        await js("[...document.querySelectorAll('.forge-app-approval button')].find(b => b.textContent === 'Approve command').click(), true");
+        await waitFor("!document.querySelector('.forge-app-approval')", 6000);
+      };
+      demoState.chatApp = {}; demoState.chatAppApproved = {}; demoState.chatAppRefusal = null; demoState.chatAppStatic = false;
+      await click(`${pane} .cw-run-site`);
+      await waitFor(`document.querySelector('${app}')?.dataset.state === 'idle' && !document.querySelector('${app}').hidden && !!document.querySelector('${app} .cw-app-command')?.value`, 8000);
+      assert.equal(await js(`document.querySelector('${app} .cw-app-command').value`), 'npm run dev -- --host 127.0.0.1 --port {port}', `${look}: the suggested command is filled in`);
+      assert.deepEqual(await js(`[...document.querySelectorAll('${app} .cw-chip')].map(n => n.textContent)`), ['npm run dev -- --host 127.0.0.1 --port {port}', 'npm run preview'], `${look}: the other suggestions are one tap away`);
+      assert.equal(await js(`document.querySelector('${app} .cw-app-start').disabled`), false);
+      assert.match(await js(`document.querySelector('${app}').textContent`), /asks before it runs this, every time/, `${look}: it says it will ask`);
+      await shot(`website-idle-${look}`);
+      await click(`${app} .cw-app-start`);
+      await approve();
+      await waitFor(`document.querySelector('${app}')?.dataset.state === 'running' && !!document.querySelector('${app} .forge-preview-viewport iframe')`, 8000);
+      assert.deepEqual(await js(`[...document.querySelectorAll('${app} .cw-app-bar button')].map(n => n.textContent)`), ['Restart', 'Stop']);
+      assert.equal(await js(`document.querySelector('${app} #cw-app-auto').checked`), true, `${look}: Reload after changes is on by default`);
+      await shot(`website-running-${look}`);
+      // Reload after changes: a write inside the pinned folder reloads the page once, a switch that is off does not.
+      const write = path => js(`document.dispatchEvent(new CustomEvent('kairos:workspace-changed', { detail: { sessionId: 's1', paths: [{ root: 'folder', path: ${q(path)} }] } })), true`);
+      await js(`(() => { window.__appLoads = 0; document.querySelector('${app} .forge-preview-viewport iframe').addEventListener('load', () => { window.__appLoads++; }); return true; })()`);
+      await write('site/index.html');
+      await waitFor('window.__appLoads === 1', 4000);
+      await js(`document.dispatchEvent(new CustomEvent('kairos:workspace-changed', { detail: { sessionId: 's1', paths: [{ root: 'vault', path: 'notes.md' }] } })), true`);
+      await js(`document.dispatchEvent(new CustomEvent('kairos:workspace-changed', { detail: { sessionId: 's1', finished: true } })), true`);
+      await delay(900);
+      assert.equal(await js('window.__appLoads'), 1, `${look}: a write outside the folder, and the end of a turn, reload nothing`);
+      await click(`${app} #cw-app-auto`);
+      await write('site/index.html'); await delay(900);
+      assert.equal(await js('window.__appLoads'), 1, `${look}: with the switch off nothing reloads`);
+      assert.equal(await js("localStorage.getItem(" + q('kairos:workspace-reload-after-changes') + ")"), 'off', `${look}: the choice is remembered`);
+      await click(`${app} #cw-app-auto`);
+      // Phone: a device frame around the page.
+      await click(`${app} [data-preview-width="phone"]`);
+      assert.equal(await js(`document.querySelector('${app} .forge-preview-viewport').dataset.width`), 'phone');
+      assert.equal(await js(`getComputedStyle(document.querySelector('${app} .forge-preview-viewport'), '::before').content`), '""', `${look}: Phone draws its frame`);
+      await shot(`website-running-phone-${look}`);
+      await click(`${app} [data-preview-width="desktop"]`);
+      // Restart asks again; Stop ends it and the view goes back to the command.
+      demoState.chatAppApproved = {};
+      await click(`${app} .cw-app-restart`);
+      await approve();
+      await waitFor(`document.querySelector('${app}')?.dataset.state === 'running'`, 8000);
+      await click(`${app} .cw-app-stop`);
+      await waitFor(`document.querySelector('${app}')?.dataset.state === 'idle'`, 8000);
+      assert.equal(await js(`!!document.querySelector('${app} .forge-preview-viewport iframe')`), false, `${look}: Stop takes the page away`);
+      demoState.chatApp = {}; demoState.chatAppApproved = {}; demoState.chatAppStatic = undefined;
+
       // -- the Session button switches back: one panel, the Session inside; closing it leaves none -----------------------
       await click(railButton);
       await waitFor(`document.querySelector(${q(panel)})?.dataset.view === 'session'`);
@@ -470,8 +522,22 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
     await waitFor(`/Nothing has changed/.test(document.querySelector('${pane} .cw-changes')?.textContent || '')`);
     await pickMode('document');
     await waitFor(`/No document in this chat yet/.test(document.querySelector('${pane} .cw-doc-page')?.textContent || '')`);
+    demoState.chatAppRefusal = { status: 400, text: 'Pin a folder to preview a site.' };
     await pickMode('website');
-    await waitFor(`/No web page in this chat yet/.test(document.querySelector('${pane} .cw-viewport')?.textContent || '')`);
+    await waitFor(`document.querySelector('${pane} .cw-app')?.dataset.state === 'unpinned' && /Pin a folder to preview a site\\./.test(document.querySelector('${pane} .cw-app-note')?.textContent || '')`);
+    assert.equal(await js(`document.querySelectorAll('${pane} .cw-app-start').length`), 0, 'no Start without a folder');
+    await shot('website-unpinned-night');
+    // A member sees it switched off, with the server's own reason.
+    await closePane();
+    demoState.chatAppRefusal = { status: 403, text: 'Only admins of this Kairos can run a site.' };
+    await click(button);
+    await waitFor(`!!document.querySelector('${pane} .cw-row[data-group="folder"]')`);
+    await pickMode('website');
+    await waitFor(`document.querySelector('${pane} .cw-app')?.dataset.state === 'member'`);
+    assert.equal(await js(`document.querySelector('${pane} .cw-app-note').textContent`), 'Only admins of this Kairos can run a site.');
+    assert.equal(await js(`document.querySelectorAll('${pane} .cw-app-start, ${pane} .cw-app-command').length`), 0, 'nothing to press');
+    await shot('website-member-night');
+    demoState.chatAppRefusal = null;
     await pickMode('code');
     await shot('empty-night');
     await closePane();
@@ -570,6 +636,27 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
         assert.ok(!(await js(`!!document.querySelector('${pane} .cw-site-frame')`)), `${label}: a far phone shows no page`);
         assert.deepEqual(await sideways(), [], `${label}: no sideways scroll in Website`);
         await shot(`phone-website-far-${look}-${width}`);
+        await js("delete window.__kairosOnHost, true");
+        // The running site on a phone: the command, Start and the chips are 44 px; the running page sits in a phone frame.
+        demoState.chatApp = {}; demoState.chatAppApproved = {}; demoState.chatAppStatic = false;
+        await pickMode('code'); await pickMode('website');
+        await waitFor(`!!document.querySelector('${pane} .cw-run-site')`, 8000);
+        await click(`${pane} .cw-run-site`);
+        await waitFor(`document.querySelector('${pane} .cw-app')?.dataset.state === 'idle' && !!document.querySelector('${pane} .cw-app .cw-app-command')?.value`, 8000);
+        assert.deepEqual(await js(`[...document.querySelectorAll('${pane} .cw-app-start, ${pane} .cw-app-command, ${pane} .cw-chip')].filter(n => n.getClientRects().length).filter(n => n.getBoundingClientRect().height < 43.5).map(n => n.className)`), [], `${label}: the site's controls are 44 px`);
+        assert.deepEqual(await sideways(), [], `${label}: no sideways scroll in the site's setup`);
+        await shot(`phone-website-idle-${look}-${width}`);
+        await click(`${pane} .cw-app-start`);
+        await waitFor("!!document.querySelector('.forge-app-approval .forge-app-command')", 6000);
+        await js("[...document.querySelectorAll('.forge-app-approval button')].find(b => b.textContent === 'Approve command').click(), true");
+        await waitFor(`document.querySelector('${pane} .cw-app')?.dataset.state === 'running' && !!document.querySelector('${pane} .cw-app .forge-preview-viewport iframe')`, 8000);
+        assert.deepEqual(await js(`[...document.querySelectorAll('${pane} .cw-app-bar button, ${pane} .cw-app-bar label, ${pane} .cw-app .forge-preview-widths button')].filter(n => n.getClientRects().length).filter(n => n.getBoundingClientRect().height < 43.5).map(n => n.className || n.textContent)`), [], `${label}: the running site's controls are 44 px`);
+        assert.deepEqual(await sideways(), [], `${label}: no sideways scroll while the site runs`);
+        await click(`${pane} .cw-app [data-preview-width="phone"]`);
+        await shot(`phone-website-running-${look}-${width}`);
+        await click(`${pane} .cw-app-stop`);
+        await waitFor(`document.querySelector('${pane} .cw-app')?.dataset.state === 'idle'`, 8000);
+        demoState.chatApp = {}; demoState.chatAppApproved = {}; demoState.chatAppStatic = undefined;
         await js("delete window.__kairosOnHost, true");
         await click(`${panel} .sp-close`);
         await gone();

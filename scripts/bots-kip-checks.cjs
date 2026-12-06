@@ -233,6 +233,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await onePanel('Today');
     assert.equal(await js("document.querySelector('#kc-panel .sp-title').textContent"), 'Today');
     assert.match(await panelText(), /Needs you[\s\S]*Nothing needs you right now/, 'the brief is reachable from More');
+    lane().ob = { step: 'done', done_at: 1, mode: 'existing', answered: { name: 'named', look: 'chosen', access: 'chosen' } };  // setup is finished: no "Finish setting up"
+    await reread();
     await js("document.querySelector('.kc-details').click()");
     await waitFor("!!document.querySelector('#kc-panel[data-view=details] .kp-account')");
     await onePanel('Details');
@@ -357,7 +359,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.deepEqual(await rowsOf('Look'), ['Face', 'Name', 'Kip style']);
     assert.deepEqual(await rowsOf('Voice and calls'), ['Speak its replies', 'Voice', 'Call mode', 'Reach me']);
     assert.deepEqual(await rowsOf('Behaviour'), ['Model', 'Asks before acting', 'Reply style', 'Standing instructions', 'Daily limit']);
-    assert.deepEqual(await rowsOf('Notifications and proactive'), ['Tell me when it needs me', 'Look for ways to help', 'Morning note', 'Quiet hours', 'Reports to', 'App notifications']);
+    assert.deepEqual(await rowsOf('Notifications and proactive'), ['Tell me when it needs me', 'Look for ways to help', 'Morning note', 'Quiet hours', 'Note model', 'Reports to', 'App notifications']);
     assert.deepEqual(await rowsOf('Data and memory'), ['Remember things', 'Memory', 'Accounts it can read', 'Devices', 'Recent activity', 'Safety']);
     // One grid again: every row on one left edge, nothing wider than the panel, no row shorter than 44 px.
     const sgrid = await js(`(() => { const body = document.querySelector('#kc-panel .sp-body'), left = Math.round(body.getBoundingClientRect().left) + 18;
@@ -649,6 +651,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await capture('desktop-kip-limit');
     await js("window.__kipLimit = false");
     await require('./kip-looks-flow.cjs')({ js, waitFor, delay, win, capture, demoState, call, visible, look, reread });
+    await require('./kip-access-flow.cjs')({ js, waitFor, delay, win, capture, demoState, call, visible, look, reread, navigate });
     // Last, because a turn then runs: typing wakes Send, and sending adds a bubble.
     await js("(() => { const i = document.querySelector('#chat-input'); i.focus(); i.value = 'Move the sync to 4'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
     await waitFor("!document.querySelector('#chat-send').disabled");

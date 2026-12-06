@@ -20,16 +20,25 @@ const check = (name, fn) => { fn(); passed.push(name); };
   const NOW = 1_800_000_000_000;
   const at = seconds => NOW / 1000 - seconds;
 
-  check('an account row: the provider, the address, read only, and its chips', () => {
+  check('an account row: the provider, the address, read only, and a switch for each of the four reads', () => {
     const rows = M.accountRows([
-      { provider: 'google', id: 'g1', address: 'ada@example.com', error: null, read: { mail: true, calendar: true, files: true } },
-      { provider: 'microsoft', id: 'm1', address: 'ada@school.example', error: 'Sign in again', read: { mail: true } },
+      { provider: 'google', id: 'g1', address: 'ada@example.com', error: null, read: { mail: true, calendar: true, files: true }, switches: { mail: true, calendar: false, files: true, contacts: false } },
+      { provider: 'microsoft', id: 'm1', address: 'ada@school.example', error: 'Sign in again', read: { mail: true, files: true }, unavailable: { files: 'File activity is unavailable on personal OneDrive.' } },
       { provider: 'other', id: 'x' }]);
     assert.deepEqual(rows.map(r => [r.letter, r.title, r.detail]), [['G', 'Google', 'ada@example.com · read only'], ['M', 'Microsoft 365', 'ada@school.example · Needs attention'], ['?', 'Account', 'read only']]);
-    assert.deepEqual(rows[0].chips, [{ key: 'mail', label: 'Mail', on: true }, { key: 'calendar', label: 'Calendar', on: true }, { key: 'files', label: 'Files', on: true }]);
-    assert.deepEqual(rows[1].chips.map(c => c.on), [true, false, false]);
+    assert.deepEqual(rows[0].chips.map(c => [c.key, c.label, c.on, c.can]), [['mail', 'Mail', true, true], ['calendar', 'Calendar', false, true], ['files', 'Files', true, true], ['contacts', 'Contacts', false, false]],
+      'on needs the provider AND the Kip switch; a read the provider has not allowed cannot be switched on');
+    assert.match(rows[0].chips[3].why, /Add the account again/);
+    assert.deepEqual(rows[1].chips.map(c => [c.on, c.can]), [[true, true], [false, false], [false, false], [false, false]], 'without switches the provider decides; unavailable is off');
+    assert.equal(rows[1].chips[2].why, 'File activity is unavailable on personal OneDrive.', "the provider's own words");
     assert.deepEqual(M.accountRows(undefined), []); assert.deepEqual(M.accountRows('nope'), []);
     assert.equal(JSON.stringify(rows).includes('token'), false);
+  });
+
+  check('the daily note model choices and its cost line', () => {
+    assert.deepEqual(M.dailyModels({ model_endpoint_id: 'a', models: [{ id: 'a', name: 'Fast', model: 'f' }, { id: 'b', model: 'strong' }], cost_line: 'About $0.001 a note.' }),
+      { choices: [{ id: 'a', name: 'Fast' }, { id: 'b', name: 'strong' }], picked: 'a', cost: 'About $0.001 a note.' });
+    assert.deepEqual(M.dailyModels(null), { choices: [], picked: '', cost: '' });
   });
 
   check('a device line', () => {

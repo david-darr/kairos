@@ -1100,6 +1100,26 @@ async function renderAddedModelsPanel(body, status, page) {
       + "Detailed lets the model explain as it goes. Bots keep their own voice either way. A chat already open takes the change at its next message.",
     control: replyStyle,
   })]);
+  // Design (inventory #23, 2026-12-06; core/design_turns.py): which model a chat that is designing runs on. "The chat's model" (the default) keeps
+  // the model already chosen for the chat; "Strongest" uses the strongest model this account has for the design turns. Per account; an open
+  // chat takes it at its next message (POST /api/settings/design-model).
+  const designModel = customSelect({ class: "design-model-setting", "aria-label": "Model for designing" }, [
+    el("option", { value: "chat", text: "The chat's model" }), el("option", { value: "strongest", text: "Strongest" })]);
+  designModel.value = settings.design_model === "strongest" ? "strongest" : "chat";
+  designModel.addEventListener("change", async () => {
+    const before = designModel.value === "chat" ? "strongest" : "chat";
+    try {
+      const saved = await api("/api/settings/design-model", { method: "POST", body: JSON.stringify({ mode: designModel.value }) });
+      designModel.value = saved.design_model;
+      toast(saved.design_model === "strongest" ? "Designs use the strongest model" : "Designs use the chat's model", "success");
+    } catch (problem) { designModel.value = before; toast(problem.message, "error"); }
+  });
+  const design = group({ title: "Design", cls: "design-model-settings" }, [row({
+    title: "Model for designing",
+    description: "A chat that is designing (a poster, a website design, a deck, a logo) keeps the chat's own model by default. Strongest uses the strongest model "
+      + "its connection offers, with high reasoning effort, which may cost more. A model you picked for a chat is always kept. A chat already open takes the change at its next message.",
+    control: designModel,
+  })]);
   // Helpers (roadmap phase 5, 2026-10-06; core/helpers.py): the model the
   // delegate tool's read-only helpers run on. Never Claude or Codex, whose own
   // tools can't be limited to reading.
@@ -1127,7 +1147,7 @@ async function renderAddedModelsPanel(body, status, page) {
     const list = endpoints.filter((e) => e.kind === kind && !e.shared);
     return group({ title }, list.length ? list.map(endpointRow) : [empty("None added")]);
   }), ...(sharedList.length ? [group({ title: "Shared with you", description: "Connections other accounts on this Kairos let you use." }, sharedList.map(endpointRow))] : []),
-  longChats, replies, helpers);
+  longChats, replies, design, helpers);
   if (!endpoints.length) body.prepend(note(["Nothing added yet. ", el("button", { type: "button", class: "btn quiet", text: "Add a model", onclick: () => selectSection("add-models") })]));
 }
 

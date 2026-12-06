@@ -58,6 +58,16 @@
 [data-app-mode="bots"] .fd-card-onboarding .fd-input { box-sizing:border-box; width:100%; min-height:44px; margin:0 0 10px; padding:0 14px; border:1px solid var(--bots-hairline); border-radius:var(--bots-radius-pill,22px); background:var(--bots-inset,transparent); color:var(--bots-ink); font:inherit; }
 [data-app-mode="bots"] .fd-card-onboarding .fd-input:focus-visible { outline:2px solid var(--bots-accent,currentColor); outline-offset:2px; }
 [data-app-mode="bots"] .fd-card-onboarding[data-answered="true"] { opacity:.85; }
+/* Kip's morning note and nudges (K9): up to three suggestions, each with what, why and where from; buttons, or one quiet line once answered. */
+[data-app-mode="bots"] .fd-proactive-items { display:flex; flex-direction:column; }
+[data-app-mode="bots"] .fd-proactive-item { padding:12px 0; border-bottom:1px solid var(--bots-hairline); }
+[data-app-mode="bots"] .fd-proactive-item:first-child { padding-top:4px; }
+[data-app-mode="bots"] .fd-proactive-item:last-child { border-bottom:0; padding-bottom:0; }
+[data-app-mode="bots"] .fd-proactive-item .fd-item-what { font:500 15px/1.45 var(--bots-font-sans); overflow-wrap:anywhere; }
+[data-app-mode="bots"] .fd-proactive-item .fd-caption { overflow-wrap:anywhere; margin-bottom:4px; }
+[data-app-mode="bots"] .fd-proactive-item .fd-card-actions { margin-top:8px; }
+[data-app-mode="bots"] .fd-proactive-item :is(.fd-item-quiet) { color:var(--bots-ink-tertiary); font-weight:400; margin-top:6px; }
+[data-app-mode="bots"] .fd-proactive-item[data-status="started"] .fd-item-quiet { color:var(--bots-success); }
 [data-app-mode="bots"] .fd-card[data-status="hidden"] .fd-answer { color:var(--bots-ink-tertiary); }
 [data-app-mode="bots"] :is(.fd-card-task_link,.fd-card-route,.fd-card-make) { display:flex; align-items:center; flex-wrap:wrap; gap:8px; background:transparent; border:0; border-left:1px solid var(--bots-hairline); border-radius:0; padding:0 12px; }
 [data-app-mode="bots"] .fd-card-chips { display:flex; gap:8px; flex-wrap:wrap; border:0; padding:0; background:transparent; }
@@ -136,6 +146,8 @@
   [data-app-mode="bots"] .bots-shell.bots-frontdesk .fd-pages { padding:0 0 78px; box-sizing:border-box; }
   [data-app-mode="bots"] .bots-frontdesk .bots-msg[data-role="assistant"] .bots-msg-bubble { font-size:18px; line-height:1.5; }
   [data-app-mode="bots"] .fd-card { border-radius:24px; }
+  [data-app-mode="bots"] .fd-proactive-item .fd-card-actions { display:grid; grid-template-columns:1fr; }
+  [data-app-mode="bots"] .fd-proactive-item .fd-card-actions .bots-btn { min-height:48px; justify-content:center; }
   [data-app-mode="bots"] .fd-card-suggestion .fd-card-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
   [data-app-mode="bots"] .fd-card-suggestion .fd-card-actions .bots-btn { min-height:48px; justify-content:center; }
   [data-app-mode="bots"] .bots-shell.bots-frontdesk .fd-make-plus { bottom:calc(110px + env(safe-area-inset-bottom,0px)); right:16px; }

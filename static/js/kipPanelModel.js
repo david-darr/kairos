@@ -3,15 +3,28 @@
 
 const PROVIDERS = { google: { letter: 'G', title: 'Google' }, microsoft: { letter: 'M', title: 'Microsoft 365' } };
 
-// One row per connected account: the provider's name, the address and "read only", and the chips for what Kip may read there.
+// One row per connected account: the provider's name, the address and "read only", and a switch for each of Mail, Calendar, Files and
+// Contacts (K7). A switch is on only when the provider allows the read AND Kip's own switch is on; `can` is false when the provider has
+// not allowed it (add the account again with that box ticked) or cannot offer it (`unavailable`, with the provider's own words in `why`).
 export function accountRows(accounts) {
   return (Array.isArray(accounts) ? accounts : []).map(item => {
     const known = PROVIDERS[item?.provider] || { letter: '?', title: 'Account' };
-    const read = item?.read || {};
+    const read = item?.read || {}, switches = item?.switches || null, unavailable = item?.unavailable || {};
     return { id: String(item?.id || ''), provider: item?.provider, letter: known.letter, title: known.title,
       detail: [item?.address, item?.error ? 'Needs attention' : 'read only'].filter(Boolean).join(' · '),
-      chips: [['mail', 'Mail'], ['calendar', 'Calendar'], ['files', 'Files']].map(([key, label]) => ({ key, label, on: !!read[key] })) };
+      chips: [['mail', 'Mail'], ['calendar', 'Calendar'], ['files', 'Files'], ['contacts', 'Contacts']].map(([key, label]) => {
+        const can = !!read[key] && !unavailable[key];
+        return { key, label, on: !!read[key] && (switches ? !!switches[key] : true) && !unavailable[key], can,
+          why: unavailable[key] ? String(unavailable[key]) : read[key] ? '' : 'Not allowed on this account yet. Add the account again with this box ticked.' };
+      }) };
   });
+}
+
+// The cost line and the choices of the daily note's model (GET /api/front-desk/daily): "Fast model (automatic)" until one is picked.
+export function dailyModels(daily) {
+  const list = Array.isArray(daily?.models) ? daily.models : [];
+  return { choices: list.map(item => ({ id: String(item.id), name: String(item.name || item.model || item.id) })), picked: daily?.model_endpoint_id || '',
+    cost: String(daily?.cost_line || '') };
 }
 
 // "Files and screen: no access" for this computer; "Paired · seen 3 hours ago" for a phone.

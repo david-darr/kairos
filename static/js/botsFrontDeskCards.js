@@ -5,7 +5,7 @@ import { cleanName, NAME_MAX } from './kipLooksModel.js';
 const enc = encodeURIComponent;
 const sharedApi = async (...args) => (await import('./api.js')).api(...args);
 const text = (tag, value, className = '') => h(tag, { text: String(value ?? ''), class: className });
-const KINDS = new Set(['brief', 'prep', 'reminder', 'task_link', 'suggestion', 'route', 'forge', 'make', 'chips', 'checkin', 'welcome', 'reach', 'watching', 'onboarding']);
+const KINDS = new Set(['brief', 'prep', 'reminder', 'task_link', 'suggestion', 'route', 'forge', 'make', 'chips', 'checkin', 'welcome', 'reach', 'watching', 'onboarding', 'proactive']);
 const STATUS = { working: 'Working', needs_input: 'Needs input', ready_for_review: 'Ready for review', failed: 'Failed', resolved: 'Resolved' };
 
 // Returns a DOM row or null. The transcript owns row.dispose() and row.release().
@@ -221,7 +221,7 @@ export function renderFrontDeskCard(message, ctx = {}) {
     const step = data.step, answered = ['done', 'dismissed'].includes(message.fd_status);
     row.dataset.step = step; row.dataset.status = message.fd_status || 'open';
     title(data.title || 'Setting up'); row.append(text('p', data.text));
-    const act = body => call('/api/front-desk/onboarding', body).catch(problem => { throw new Error(String(problem?.message || '').replace(/^\d+:\s*/, '') || 'Could not finish. Try again.'); });
+    const act = body => call('/api/front-desk/onboarding', body).then(result => { document.dispatchEvent(new CustomEvent('kairos:kip-changed')); return result; }).catch(problem => { throw new Error(String(problem?.message || '').replace(/^\d+:\s*/, '') || 'Could not finish. Try again.'); });
     const settle = line => { row.dataset.answered = 'true'; controls?.replaceChildren(text('span', line, 'fd-answer')); changed(); };
     let controls = null;
     if (answered) { row.dataset.answered = 'true'; if (data.answer) row.append(text('p', data.answer, 'fd-answer')); }
@@ -244,6 +244,44 @@ export function renderFrontDeskCard(message, ctx = {}) {
       button('Choose a look', async () => { document.dispatchEvent(new CustomEvent('kairos:kip-open-look')); }, true),
       button('Keep this look', async () => { await act({ action: 'keep' }); if (!disposed) settle('Kept this look'); }),
       button('Skip', async () => { await act({ action: 'skip' }); if (!disposed) settle('Skipped'); })]);
+    else if (step === 'access') controls = actions([
+      // The access sheet (K7) asks, per provider, for only the boxes ticked; nothing is granted by this card. The card is answered once
+      // the sheet closes with an account connected; closing it with none leaves the card open, and Skip is always here.
+      button('Choose what I can see', () => import('./kipAccess.js').then(({ openKipAccess }) => new Promise(resolve => {
+        openKipAccess({ name: ctx.agent?.name || data.current_name || 'Kip', opener: document.activeElement,
+          request: (path, options = {}) => api(path, { cache: 'no-store', toast: false, ...options }), navigate: (tab, options = {}) => navigate({ tab, ...options }),
+          onClose: connected => { resolve(); if (connected && !disposed) act({ action: 'done' }).then(() => { if (!disposed) settle('Connected'); }).catch(problem => { if (!disposed) { error.textContent = problem.message; error.hidden = false; } }); } });
+      })), true),
+      button('Skip', async () => { await act({ action: 'skip' }); if (!disposed) settle('Skipped'); })]);
+  } else if (kind === 'proactive') {
+    // Kip's morning note and nudges (K9): at most three suggestions, each with what Kip could do, why it raised it and where it came from.
+    // The buttons ask the server (it resolves the opaque note and item ids itself); the answer is the whole card again, which replaces this one.
+    // Every word of an item is plain text. A started, snoozed or dismissed item shows one quiet line instead of buttons.
+    const key = message.fd_key || message.id || '';
+    const QUIET = { started: 'Started. I will take it from here.', snoozed: 'Not now. I will leave it for today.', dismissed: 'Got it. I will not suggest this again.' };
+    const SOURCES = { mail: 'Mail', calendar: 'Calendar', file: 'Files', files: 'Files', contact: 'Contacts', contacts: 'Contacts' };
+    const KICKERS = { morning: 'Your morning note', nudge: 'A heads-up', held: 'While you were away' };
+    row.dataset.noteKind = data.note_kind || 'morning';
+    const head = text('p', KICKERS[data.note_kind] || 'A note from me', 'fd-caption'), heading = text('h3', data.title || 'Ways I could help'), list = h('div', { class: 'fd-proactive-items' });
+    row.append(head, heading, list);
+    const paint = card => {
+      const items = (Array.isArray(card?.items) ? card.items : []).slice(0, 3);
+      list.replaceChildren(...items.map(item => {
+        const node = h('section', { class: 'fd-proactive-item', 'data-status': item.status || 'open', 'data-item': String(item.id || '') });
+        const source = item.source && (item.source.title || item.source.kind) ? `${SOURCES[item.source.kind] || String(item.source.kind || 'Source')}: ${item.source.title || ''}`.trim() : '';
+        node.append(text('p', item.what, 'fd-item-what'), text('p', `Why I raised it: ${item.why || ''}`, 'fd-caption fd-item-why'), ...(source ? [text('p', source, 'fd-caption fd-item-source')] : []));
+        const offered = (Array.isArray(item.actions) ? item.actions : []).filter(a => ['do-it', 'not-now', 'dont-suggest'].includes(a?.id)).slice(0, 3);
+        if (!offered.length || QUIET[item.status]) node.append(text('p', QUIET[item.status] || '', 'fd-answer fd-item-quiet'));
+        else node.append(h('div', { class: 'fd-card-actions' }, offered.map(a => button(String(a.label || a.id).slice(0, 40), async () => {
+          const result = await call(`/api/front-desk/daily/notes/${enc(key)}/items/${enc(item.id)}/${enc(a.id)}`, {});
+          if (disposed) return;
+          if (result?.card) paint(result.card);
+          changed();
+        }, a.id === 'do-it'))));
+        return node;
+      }));
+    };
+    paint(data);
   } else if (kind === 'reach') {
     title('What I can reach');
     const connected = data.connected || data;

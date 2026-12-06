@@ -1,6 +1,7 @@
 import { api, el } from './api.js';
 import { forgeVendor } from './forgeEditor.js';
 import { chatSidePanel } from './chatSidePanel.js';
+import { createWebsitePreview } from './chatWorkspacePreview.js';
 import { baseName, blockIsNew, closeTab, createTree, diffRows, dirName, kindOf, openTab, pickFile, tabKey, viewFor } from './chatWorkspaceTree.js';
 
 // The chat workspace (2026-12-03; one panel, four views, 2026-12-04): the files a chat works on, read only. It is the
@@ -9,7 +10,8 @@ import { baseName, blockIsNew, closeTab, createTree, diffRows, dirName, kindOf, 
 //   Code      a tree on the left, tabs, and a viewer with syntax colours; lines this chat added are green, removed red
 //   Changes   every file this chat changed, each with its diff, newest reply first
 //   Document  a Markdown file as a page, the blocks this chat added tinted
-//   Website   an HTML file as a page, at desktop, tablet or phone width (a still preview: scripts and links are off)
+//   Website   the chat's running site (chatWorkspacePreview.js: Start, Stop, Reload, widths, in the Electron viewer), or an HTML file as a
+//             still page at desktop, tablet or phone width (scripts and links are off)
 // The data is the owner-only /api/sessions/{id}/workspace routes (services/chat_workspace.py).
 //
 // A chat has a workspace only when it has a reason for one (it works in a folder, or it made or changed files anywhere):
@@ -204,7 +206,7 @@ export async function openChatWorkspace(sessionId, { path = '', card = '', view:
   const base = `/api/sessions/${encodeURIComponent(sessionId)}/workspace`;
   const read = route => api(base + route, { cache: 'no-store' });
   const state = { mode: 'code', tabs: [], active: null, files: new Map(), changes: null, rootId: null, rootPath: null, roots: [],
-    doc: null, web: null, device: 'desktop', openChanges: null, note: '' };
+    doc: null, web: null, webPage: false, device: 'desktop', openChanges: null, note: '' };
   let view = null, disposed = false, initializing = true, timer, refreshId = 0, webTicket = 0, docTicket = 0, locateTicket = 0, pendingRefresh = false;
 
   // -- the header's own parts (the shell owns the title and the close button) -------------------------------------------
@@ -274,7 +276,10 @@ export async function openChatWorkspace(sessionId, { path = '', card = '', view:
   press(devices, 'desktop');
   const viewport = el('div', { class: 'cw-viewport', 'data-dev': 'desktop' });
   const webStatus = el('div', { class: 'cw-status-bar' });
-  const webView = el('div', { class: 'cw-web cw-pane', 'data-pane': 'website', hidden: true }, [el('div', { class: 'cw-web-bar' }, [reload, address, devices]), viewport, webStatus]);
+  const pageBox = el('div', { class: 'cw-page-box', hidden: true }, [el('div', { class: 'cw-web-bar' }, [reload, address, devices]), viewport, webStatus]);
+  // The running site (W5): the viewer and its controls; the still page above stays for an HTML file with no server.
+  const preview = createWebsitePreview({ sessionId, pageHint: () => pickFile(state.changes?.files, 'web') || '', onPage: file => { state.web = file; state.webPage = true; if (state.mode === 'website') paintWeb(); } });
+  const webView = el('div', { class: 'cw-web cw-pane', 'data-pane': 'website', hidden: true }, [preview.node, pageBox]);
   const views = { code: codeView, changes: changesView, document: docView, website: webView };
   const root = el('div', { class: 'cw-root chat-workspace-pane', 'data-mode': 'code' }, [el('div', { class: 'cw-modebar' }, [barModes]), fileBar, codeView, changesView, docView, webView]);
 
@@ -311,7 +316,7 @@ export async function openChatWorkspace(sessionId, { path = '', card = '', view:
       disposed = true; clearTimeout(timer);
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('pointerdown', outside, true);
-      tree.dispose(); view?.destroy(); docPage._disposeRenderer?.();
+      tree.dispose(); view?.destroy(); docPage._disposeRenderer?.(); preview.dispose();
       handle.remove();
     },
   };
@@ -324,6 +329,7 @@ export async function openChatWorkspace(sessionId, { path = '', card = '', view:
     state.mode = mode; root.dataset.mode = mode;
     press(headModes, mode); press(barModes, mode);
     for (const [id, node] of Object.entries(views)) node.hidden = id !== mode;
+    if (mode !== 'website') preview.hide();
     render();
     if (take) focusView();
   }
@@ -500,7 +506,7 @@ export async function openChatWorkspace(sessionId, { path = '', card = '', view:
     paintTabs();
     tree.select(tab ? tab.path : null);
     if (tab?.view === 'document') { state.doc = tab.path; if (state.mode !== 'document') setMode('document'); else paintDoc(); return; }
-    if (tab?.view === 'website') { if (state.web !== tab.path) state.note = ''; state.web = tab.path; if (state.mode !== 'website') setMode('website'); else paintWeb(); return; }
+    if (tab?.view === 'website') { if (state.web !== tab.path) state.note = ''; state.web = tab.path; state.webPage = true; if (state.mode !== 'website') setMode('website'); else paintWeb(); return; }
     if (state.mode !== 'code') { setMode('code'); return; }
     show(tab || null);
   }
@@ -684,9 +690,13 @@ export async function openChatWorkspace(sessionId, { path = '', card = '', view:
   }
   async function paintWeb() {
     const ticket = ++webTicket;
+    const far = matchMedia('(max-width: 768px)').matches && !onHost();
+    // The running site first; a page is shown when a file was opened as one, or when the site is only a plain HTML file.
+    if (!far && !state.webPage) { pageBox.hidden = true; preview.show(); return; }
+    preview.hide(); pageBox.hidden = false;
     if (!state.web || kindOf(state.web) !== 'web') state.web = pickFile(state.changes?.files, 'web') || state.tabs.filter(tab => tab.root === state.rootId).map(tab => tab.path).find(file => kindOf(file) === 'web') || null;
     const file = state.web;
-    if (matchMedia('(max-width: 768px)').matches && !onHost()) {
+    if (far) {
       address.textContent = file || ''; reload.disabled = true; devices.hidden = true; viewport.dataset.path = '';
       emptyPage(viewport, webStatus, FAR_PHONE_NOTE); return;
     }
@@ -728,7 +738,8 @@ export async function openChatWorkspace(sessionId, { path = '', card = '', view:
     viewport.replaceChildren(el('div', { class: 'cw-site-frame' }, [frame]));
     viewport.dataset.path = file;
     webStatus.replaceChildren(el('span', { text: shown ? `A still preview: scripts and links are off; ${shown} of its own ${shown === 1 ? 'picture' : 'pictures'} shown` : 'A still preview: scripts and links are off' }), ...(state.note ? [el('span', { class: 'cw-legend', text: state.note })] : []),
-      el('button', { type: 'button', class: 'cw-link cw-status-end', text: 'Show the source', onclick: () => openFile(file, 'code') }));
+      el('button', { type: 'button', class: 'cw-link cw-status-end', text: 'Show the source', onclick: () => openFile(file, 'code') }),
+      el('button', { type: 'button', class: 'cw-link cw-run-site', text: 'Run the site', onclick: () => { state.webPage = false; preview.show({ rerun: true }); paintWeb(); } }));
   }
 
   // -- after a write: read what changed again ------------------------------------------------------------------------------
@@ -783,7 +794,7 @@ export async function openChatWorkspace(sessionId, { path = '', card = '', view:
     if (state.rootId !== id) {
       stash();
       state.rootId = next.id; state.rootPath = next.path || '';
-      state.doc = null; state.web = null; state.openChanges = null; state.changes = null;
+      state.doc = null; state.web = null; state.webPage = false; state.openChanges = null; state.changes = null;
     }
     paintRoots(state.roots);
     const changes = await read(changesRoute()).catch(() => null);
