@@ -98,24 +98,27 @@ module.exports = async function checkChatForgePatch({ js, win, waitFor, capture,
       const result = await js(`(() => {
         const main = document.querySelector('#chat-main'), before = main.getBoundingClientRect().width;
         ${trigger};
-        // The pane is already inside the one side panel in the click's own task (hostPane), so there is one box and one entrance of each kind:
-        // the shell's CSS entrance (chat-side-enter), the pane's own slide-in, and the chat column's width animation.
+        // The pane is already inside the one side panel in the click's own task (hostPane). It enters ONCE: the shell's CSS entrance
+        // (chat-side-enter), with the chat column's width animation following it at the same duration and easing. The pane and the
+        // stacked pane inside it add no entrance of their own.
         const panel = document.querySelector('${PANE}'), shell = document.querySelector('.chat-side-panel');
         if (!panel) return {hosted:false};
-        const widths = main.getAnimations(), entrances = panel.getAnimations(), shells = shell.getAnimations().filter(x => x.animationName === 'chat-side-enter');
-        if (widths.length !== 1 || entrances.length !== 1 || shells.length !== 1 || document.querySelectorAll('.chat-side-panel').length !== 1) return {widths:widths.length, entrances:entrances.length, shells:shells.length};
-        const a = widths[0], entrance = entrances[0], enter = shells[0], frames = a.effect.getKeyframes(), timing = a.effect.getTiming();
-        a.pause(); entrance.pause(); enter.pause(); a.currentTime = entrance.currentTime = enter.currentTime = 0;
+        const widths = main.getAnimations(), shells = shell.getAnimations().filter(x => x.animationName === 'chat-side-enter');
+        // Every finite animation that moves or fades anything inside the side panel: exactly the shell's one.
+        const visible = shell.getAnimations({ subtree: true }).filter(x => x.effect.getComputedTiming().endTime !== Infinity && !(x instanceof CSSTransition) && !x.effect.target?.closest?.('svg'));
+        if (widths.length !== 1 || shells.length !== 1 || visible.length !== 1 || document.querySelectorAll('.chat-side-panel').length !== 1) return {widths:widths.length, shells:shells.length, visible:visible.map(x => (x.animationName || 'Animation') + '@' + x.effect.target?.className)};
+        const a = widths[0], enter = shells[0], frames = a.effect.getKeyframes(), timing = a.effect.getTiming();
+        a.pause(); enter.pause(); a.currentTime = enter.currentTime = 0;
         const start = main.getBoundingClientRect().width, opacity = getComputedStyle(panel).opacity, shellOpacity = getComputedStyle(shell).opacity;
-        a.currentTime = entrance.currentTime = timing.duration / 2;
+        a.currentTime = enter.currentTime = timing.duration / 2;
         return {before, start, opacity, shellOpacity, shellView:shell.dataset.view, shellHidden:shell.hidden, from:parseFloat(frames[0].width), to:parseFloat(frames.at(-1).width),
-          mid:main.getBoundingClientRect().width, duration:timing.duration, easing:timing.easing, panelTiming:entrance.effect.getTiming()};
+          mid:main.getBoundingClientRect().width, duration:timing.duration, easing:timing.easing, panelTiming:enter.effect.getTiming(), panelEasing:enter.effect.getKeyframes()[0].easing};
       })()`);
-      assert.ok(result.from > result.mid && result.mid > result.to && Math.abs(result.start - result.before) < 2 && result.opacity === '0' && result.shellOpacity === '0' && result.shellView === 'pane' && !result.shellHidden,
+      assert.ok(result.from > result.mid && result.mid > result.to && Math.abs(result.start - result.before) < 2 && result.shellOpacity === '0' && result.shellView === 'pane' && !result.shellHidden,
         `${label} opens without a jump or flash: ${JSON.stringify(result)}`);
-      assert.ok(result.duration >= 250 && result.duration <= 350);
-      assert.equal(result.duration, result.panelTiming.duration, 'Pane and chat use the same duration');
-      assert.equal(result.easing, result.panelTiming.easing, 'Pane and chat use the same ease-out');
+      assert.ok(result.duration >= 250 && result.duration <= 700);
+      assert.equal(result.duration, result.panelTiming.duration, 'The side panel and the chat split use the same duration');
+      assert.equal(result.easing.replace(/\s/g, ''), result.panelEasing.replace(/\s/g, ''), 'The side panel and the chat split use the same easing');
       if (saved === null) await capture(`patch-${label}-opening-mid`);
       await js("for (const node of document.querySelectorAll('#chat-main, .chat-side-panel, .chat-side-panel .artifact-panel')) for (const a of node.getAnimations()) if (!a.animationName || a.animationName === 'chat-side-enter') a.finish()");
       await delay(40); await assertSettled(label);
@@ -125,7 +128,7 @@ module.exports = async function checkChatForgePatch({ js, win, waitFor, capture,
   }
   await waitFor("!!document.querySelector('.chat-layout .artifact-document')");
   await js("window.patchRetainedDocument = document.querySelector('.chat-layout .artifact-document'); import('/static/js/chatContent.js').then(m => m.hideArtifact())");
-  await js("document.querySelector('.chat-documents-toggle').click()"); await delay(350);
+  await js("document.querySelector('.chat-documents-toggle').click()"); await delay(750);
   await assertSettled('Natural retained-document reopen');
   assert.ok(await js("document.querySelector('.chat-layout .artifact-document') === window.patchRetainedDocument"), 'Reopening keeps document DOM');
   await js("document.querySelector('.chat-files-toggle').click()");
@@ -160,7 +163,7 @@ module.exports = async function checkChatForgePatch({ js, win, waitFor, capture,
     Promise.resolve().then(() => Promise.resolve()).then(() => { document.removeEventListener('kairos:chat-side-panel', on); resolve({ views, hidden:document.querySelector('.chat-side-panel').hidden }); });
   }))`);
   assert.ok(!flicker.views.includes(null) && !flicker.hidden, 'Replacing a pane never hides the side panel in between: ' + JSON.stringify(flicker));
-  await delay(350); await assertSettled('Rapid reopen');
+  await delay(750); await assertSettled('Rapid reopen');
   // Keyboard input immediately after a rapid reopen must cancel the entrance,
   // then land on the same default + 24px without a second opening transition.
   for (let attempt = 0; attempt < 5; attempt++) {

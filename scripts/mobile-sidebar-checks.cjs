@@ -101,8 +101,11 @@ module.exports = async function sidebarChecks(c) {
   eq([open.role, open.modal, open.label, open.focus, open.expanded], ['dialog', 'true', 'Menu', true, 'true'], 'Open, the sidebar is a modal dialog named Menu with focus on it');
   eq(open.brand, 'Kairos', 'The Kairos mark and name lead the sidebar');
   ok(open.mark, 'The mark is decorative');
-  eq(await rows(), ['home', 'chats', 'forge', 'bots', 'more'], 'Home, Chats, Forge, Bots, then More');
-  eq(open.labels, ['Home', 'Chats', 'Forge', 'Bots', 'More'], 'Each row carries its name');
+  // Kip has his own row right after Chats (K2, 2026-12-04), labelled with Kip's current name.
+  const ids = await rows();
+  eq(ids, ['home', 'chats', 'kip', 'forge', 'bots', 'more'], 'Home, Chats, Kip, Forge, Bots, then More');
+  ok(open.labels[2].trim().length > 0 && !['Home', 'Chats', 'Forge', 'Bots', 'More'].includes(open.labels[2]), 'The Kip row carries his own name');
+  eq(open.labels.filter((_, i) => i !== 2), ['Home', 'Chats', 'Forge', 'Bots', 'More'], 'Each other row carries its name');
   ok(open.icons, 'Each row has a decorative icon');
   eq(open.current, ['home'], 'Home is the current row on the dashboard');
   ok(Math.abs(open.drawer[0]) < 0.5 && open.drawer[1] >= 280 && open.drawer[1] <= 330 && open.page[0] === Math.round(open.drawer[1]) && open.page[1] >= 24 && open.scrim[0] === open.page[0] && open.scrim[1] >= W && open.contentInert,

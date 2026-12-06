@@ -147,8 +147,12 @@ export function mountChatPane(host, panel, close, { onDrag, sharedRoot = false, 
   sync();
   const targetWidth = main?.getBoundingClientRect().width;
   if (animateDocuments) {
-    const timing = { duration: motionMs('--rd-dur-push', 280), easing: motionCurve('--rd-ease', 'cubic-bezier(.2,.8,.2,1)') };
-    entrance.push(panel.animate([{ opacity: 0, transform: 'translateX(24px)' }, { opacity: 1, transform: 'translateX(0)' }], timing));
+    // Hosted in the chat's side panel, the panel's own CSS entrance (chat-side-enter) is the one entrance of the pane, and the chat's
+    // width follows it with the same duration and curve; the pane adds no slide of its own. Unhosted (a narrow window) it slides itself.
+    const timing = hosting
+      ? { duration: motionMs('--rd-dur-spring-sheet', 640), easing: motionCurve('--rd-spring-sheet', 'ease') }
+      : { duration: motionMs('--rd-dur-push', 280), easing: motionCurve('--rd-ease', 'cubic-bezier(.2,.8,.2,1)') };
+    if (!hosting) entrance.push(panel.animate([{ opacity: 0, transform: 'translateX(24px)' }, { opacity: 1, transform: 'translateX(0)' }], timing));
     if (split) {
       // Measure the settled CSS split, including its saved-width clamp.
       const animation = main.animate([{ width: `${openingWidth}px` }, { width: `${targetWidth}px` }], timing);

@@ -76,7 +76,10 @@ module.exports = async function checkArtifactPanes({ js, win, waitFor, capture, 
   assert.equal(await js("document.querySelector('#chat-main').inert"), true);
   assert.equal(await js("getComputedStyle(document.querySelector('.chat-pane-resizer')).display"), 'none');
   assert.equal(await js("getComputedStyle(document.querySelector('.side-chat')).display"), 'none', 'Maximize also hides the existing side chat');
-  assert.ok(await js("Math.abs(document.querySelector('.artifact-panel').getBoundingClientRect().width - document.querySelector('.chat-layout').clientWidth) < 2"));
+  // The pane lives in the chat's one side panel (2026-12-05), which keeps its own margins when maximized (the edges never move):
+  // the pane fills that panel and the panel fills the row (a 12px gap on its left), with the chat column hidden.
+  const fill = await js("(() => { const l = document.querySelector('.chat-layout').getBoundingClientRect(), side = document.querySelector('.chat-side-panel.is-pane').getBoundingClientRect(), pane = document.querySelector('.artifact-panel').getBoundingClientRect(); return { layout: [l.left, l.right], side: [side.left, side.right], pane: [pane.left, pane.right] }; })()");
+  assert.ok(Math.abs(fill.pane[1] - fill.pane[0] - (fill.side[1] - fill.side[0])) <= 4 && fill.side[0] - fill.layout[0] <= 24 && fill.layout[1] - fill.side[1] <= 24 && fill.side[1] - fill.side[0] > fill.layout[1] - fill.layout[0] - 48, 'The maximized pane fills the side panel, which fills the row: ' + JSON.stringify(fill));
   await capture('artifact-maximized');
   await js("document.querySelector('.artifact-maximize').click()");
   assert.ok(await js("!document.querySelector('.side-chat').inert && getComputedStyle(document.querySelector('.side-chat')).display === 'flex'"), 'Restore preserves the side chat');

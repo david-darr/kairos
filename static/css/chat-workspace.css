@@ -17,6 +17,8 @@
   :root.electron-shell:not(.platform-mac) .chat-side-panel.is-pane :is(.csp-pane-holder > .chat-pane-stack > .chat-stacked-pane:first-child, .csp-pane-holder > :not(.chat-pane-stack)) > :first-child {
     padding-right: max(10px, calc(var(--window-controls-w) - 12px)); }
 }
+/* A pane in the panel enters once, with the panel (chat-side-enter above): the stacked pane inside adds no entrance of its own. */
+@media (min-width: 769px) { .chat-layout > .chat-side-panel.is-pane .chat-stacked-pane { animation: none; } }
 @media (min-width: 769px) and (prefers-reduced-motion: reduce) { .chat-layout > .chat-side-panel { animation: none; } }
 @media (min-width: 1101px) {
   /* A wide view (the workspace) shares the row with the chat: the chat keeps a remembered width, the panel takes the rest. */
