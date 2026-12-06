@@ -355,7 +355,7 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     await waitFor("!document.querySelector('.ms-menu-btn').hidden");
     await js("document.querySelector('.ms-menu-btn').click()");
     await waitFor("document.documentElement.classList.contains('ms-drawer-open')");
-    assert.deepEqual(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden]) .ms-drawer-label')].map(n => n.textContent)"), ['Home', 'Chats', 'Forge', 'Bots', 'More'], 'the sidebar lists Home, Chats, Forge, Bots and More');
+    assert.deepEqual(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden]):not([data-drawer=kip]) .ms-drawer-label')].map(n => n.textContent)"), ['Home', 'Chats', 'Forge', 'Bots', 'More'], 'the sidebar lists Home, Chats, Forge, Bots and More');
     await delay(400); await capture('mobile-bots-sidebar');
     await js("document.querySelector('.ms-drawer-row[data-drawer=bots]').click()");
     await waitFor("document.documentElement.dataset.appMode === 'bots' && !document.documentElement.classList.contains('ms-drawer-open') && !!document.querySelector('.bots-home .bots-grid')");

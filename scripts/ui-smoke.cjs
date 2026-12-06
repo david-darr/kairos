@@ -1050,7 +1050,7 @@ app.whenReady().then(async () => {
         await require('./mobile-forge-checks.cjs')({ js, win, waitFor, delay, navigate, capture, writes, reads, demoState, overflow });
         await navigate('home');
         await waitFor("!document.querySelector('.ms-menu-btn').hidden");
-        assert.equal(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden]) .ms-drawer-label')].map(n => n.textContent).join(',')"), 'Home,Chats,Forge,Bots,More', 'phone keeps all three modes in the sidebar');
+        assert.equal(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden]):not([data-drawer=kip]) .ms-drawer-label')].map(n => n.textContent).join(',')"), 'Home,Chats,Forge,Bots,More', 'phone keeps all three modes in the sidebar');
         await js("document.querySelector('.ms-drawer-row[data-drawer=home]').click()");
         demoState.isAdmin = false;
         await win.loadURL(base);
@@ -1404,7 +1404,7 @@ app.whenReady().then(async () => {
       } else {
         // Saved desktop collapse does not affect the phone sidebar's modes.
         await js("document.documentElement.classList.add('sidebar-collapsed'); document.querySelector('.ms-menu-btn').click()"); await delay(450);
-        assert.equal(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden]) .ms-drawer-label')].map(n => n.textContent).join(',')"), 'Home,Chats,Forge,Bots,More');
+        assert.equal(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden]):not([data-drawer=kip]) .ms-drawer-label')].map(n => n.textContent).join(',')"), 'Home,Chats,Forge,Bots,More');
         await capture('mobile-forge-switch-collapsed');
         await js("document.querySelector('.ms-drawer-row[data-drawer=forge]').click()"); await waitFor("!!document.querySelector('.forge-home') && !document.documentElement.classList.contains('ms-drawer-open')");
         await js("document.querySelector('.ms-drawer-row[data-drawer=home]').click()");
@@ -1440,7 +1440,10 @@ app.whenReady().then(async () => {
     await waitFor("Math.abs(document.querySelector('#sidebar').getBoundingClientRect().width - 64) <= 1");
     nearWidth(await railWidth(), 64);
     assert.ok(await js("(() => { const side = document.querySelector('#sidebar').getBoundingClientRect(); return [...document.querySelectorAll('#sidebar .nav-item svg')].every(e=>{const r=e.getBoundingClientRect();return r.left>=side.left&&r.right<=side.right}); })()"), 'Icons fit the slim rail');
-    assert.ok(await js("[...document.querySelectorAll('#sidebar .nav-item > span:not(.nav-badge), #sidebar .sidebar-user-name')].every(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return (r.width===0||s.opacity==='0'||s.display==='none')&&r.right<=document.querySelector('#sidebar').getBoundingClientRect().right})"), 'Labels are hidden in the slim rail');
+    const slimLabels = await js("[...document.querySelectorAll('#sidebar .nav-item > span:not(.nav-badge):not(.rd-kip-face), #sidebar .sidebar-user-name')].filter(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return !((r.width===0||s.opacity==='0'||s.display==='none')&&r.right<=document.querySelector('#sidebar').getBoundingClientRect().right)}).map(e => e.parentElement.className + ' > ' + e.className + ' ' + e.textContent.trim().slice(0, 30) + ' w=' + e.getBoundingClientRect().width + ' op=' + getComputedStyle(e).opacity)");
+    assert.deepEqual(slimLabels, [], 'Labels are hidden in the slim rail');
+    // Kip's row leads with his face (an icon, not a label): it stays and fits the slim rail.
+    assert.ok(await js("(() => { const side = document.querySelector('#sidebar').getBoundingClientRect(), face = document.querySelector('#sidebar .rd-kip-face'); if (!face) return true; const r = face.getBoundingClientRect(); return r.left >= side.left && r.right <= side.right; })()"), 'Kip face fits the slim rail');
     assert.equal(await js("document.querySelector('#sidebar-toggle').getAttribute('aria-expanded')"), "false");
     assert.equal(await js("localStorage.getItem('jarvis:sidebar-collapsed')"), "true");
     assert.ok(await js("[...document.querySelectorAll('#nav .nav-item')].every(b => b.getAttribute('aria-label') && b.querySelector('svg'))"), "Every icon-only tab has an accessible name and an icon");
@@ -1470,7 +1473,7 @@ app.whenReady().then(async () => {
     win.setContentSize(390, 844);
     await delay(100);
     await waitFor("!document.querySelector('.ms-menu-btn').hidden");
-    assert.deepEqual(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden])')].map(n => n.dataset.drawer)"), ['home', 'chats', 'forge', 'bots', 'more'], "The phone's sliding sidebar replaces the desktop sidebar (Agents became the Bots mode)");
+    assert.deepEqual(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden])')].map(n => n.dataset.drawer)"), ['home', 'chats', 'kip', 'forge', 'bots', 'more'], "The phone's sliding sidebar replaces the desktop sidebar (Agents became the Bots mode)");
     await js("document.querySelector('.ms-drawer-row[data-drawer=more]').click()");
     await delay(300);
     assert.equal(await railWidth(), 0, "Phone keeps old sidebar hidden despite desktop preference");
@@ -1567,7 +1570,8 @@ app.whenReady().then(async () => {
           }
           await waitFor("!!document.querySelector('#overflow-menu .chat-computer-toggle:not([hidden])')");
           const chatComputerStart = writes.length;
-          await waitFor("document.querySelector('.chat-computer-history .computer-thumbnail')?.naturalWidth > 0").catch(async error => { throw new Error(label + ' ' + await js("(() => { const t = document.querySelector('.chat-computer-history .computer-thumbnail'); return JSON.stringify({ img: t && [t.src.slice(0, 80), t.complete, t.naturalWidth], mode: document.documentElement.dataset.appMode, view: document.getElementById('view-content').dataset.view, session: document.querySelector('#chat-messages')?.dataset.sessionId, rect: t && JSON.stringify(t.getBoundingClientRect()), vis: t && !!t.getClientRects().length, tabs: [...document.querySelectorAll('[role=tab]')].map(n => n.id + ':' + n.getAttribute('aria-selected')).join(), pager: [...document.querySelectorAll('.ms-pager > *, .ms-page')].map(n => n.className + ':' + n.hidden + ':' + Math.round(n.getBoundingClientRect().left)).join(), live: !!document.querySelector('.ms-live-chat'), conv: [...document.querySelectorAll('.ms-conversation')].map(n => n.className).join() }); })()") + ' ' + error.message); });
+          // The thumbnail loads lazily: bring it on screen first (the strip can sit just below the fold).
+          await waitFor("(() => { const t = document.querySelector('.chat-computer-history .computer-thumbnail'); t?.scrollIntoView({ block: 'center' }); return t?.naturalWidth > 0; })()").catch(async error => { throw new Error(label + ' ' + await js("(() => { const t = document.querySelector('.chat-computer-history .computer-thumbnail'); return JSON.stringify({ img: t && [t.src.slice(0, 80), t.complete, t.naturalWidth], mode: document.documentElement.dataset.appMode, view: document.getElementById('view-content').dataset.view, session: document.querySelector('#chat-messages')?.dataset.sessionId, rect: t && JSON.stringify(t.getBoundingClientRect()), vis: t && !!t.getClientRects().length, tabs: [...document.querySelectorAll('[role=tab]')].map(n => n.id + ':' + n.getAttribute('aria-selected')).join(), pager: [...document.querySelectorAll('.ms-pager > *, .ms-page')].map(n => n.className + ':' + n.hidden + ':' + Math.round(n.getBoundingClientRect().left)).join(), live: !!document.querySelector('.ms-live-chat'), conv: [...document.querySelectorAll('.ms-conversation')].map(n => n.className).join() }); })()") + ' ' + error.message); });
           await capture(label + '-chat-computer-history');
           await js("document.querySelector('.chat-computer-history .computer-shot summary').click()");
           assert.ok(await js("document.querySelector('.chat-computer-history .computer-shot').open"), label + ' screenshot expands');
@@ -2757,7 +2761,9 @@ app.whenReady().then(async () => {
     const navOrder = () => js("[...document.querySelectorAll('#rd-all-tabs .nav-item[data-tab]')].map(n => n.dataset.tab)");
     assert.deepEqual(await js("[...document.querySelectorAll('#nav .rd-pin')].map(n => n.dataset.tab)"), ['notes', 'library', 'calendar', 'email', 'tasks'], 'The default pinned strip (Bots has its own row, 2026-11-17)');
     // Home, Chats, then Bots for this admin (its label carries the waiting count); New chat left the group on 2026-11-17.
-    assert.deepEqual(await js("[...document.querySelectorAll('#rd-primary .nav-item')].map(n => n.getAttribute('aria-label').replace(/,.*$/, ''))"), ['Home', 'Chats', 'Bots'], 'Start rows: Home, Chats, Bots');
+    // Kip has his own row between Chats and Bots (K2, 2026-12-04), named with his current name.
+    assert.equal(await js("[...document.querySelectorAll('#rd-primary .nav-item')].map(n => n.dataset.tab)[2]"), 'kip', 'The Kip row is the third start row, between Chats and Bots');
+    assert.deepEqual(await js("[...document.querySelectorAll('#rd-primary .nav-item:not([data-tab=kip])')].map(n => n.getAttribute('aria-label').replace(/,.*$/, ''))"), ['Home', 'Chats', 'Bots'], 'Start rows: Home, Chats, Bots');
     assert.ok(await js("(() => { const row = document.querySelector('#sidebar > #rd-search-row'); const s = row?.querySelector('#rd-search'); const f = document.querySelector('#sidebar-footer'); return !!s && row.nextElementSibling === f && s.getAttribute('aria-label') === 'Search' && row.contains(document.querySelector('#sidebar-toggle')) && row.getBoundingClientRect().bottom <= f.getBoundingClientRect().top + 1; })()"), 'Search, with the collapse button beside it, sits just above the line over All tabs');
     assert.ok(await js("[...document.querySelectorAll('#sidebar kbd')].every(k => !k.getClientRects().length) && getComputedStyle(document.querySelector('#rd-jump')).display === 'none' && !/Ctrl|⌘/.test(document.querySelector('#sidebar').innerText)"), 'No shortcut text shows in the desktop sidebar');
     assert.deepEqual((await navOrder()).slice(0, 3), ["home", "chat", "notes"], "Chats follows Home (Agents is the Bots mode now)");

@@ -103,9 +103,10 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
 
   // -- Home, Chats, Bots: one capsule that slides on the snappy spring (New chat left the group, 2026-11-17) ----------------
   const rows = await js(`(() => { const p = document.getElementById('rd-primary'), cap = p.querySelector('.rd-nav-cap'), s = getComputedStyle(cap);
-    return { labels: [...p.querySelectorAll('.nav-item')].map(n => n.getAttribute('aria-label')), caps: p.querySelectorAll('.rd-nav-cap').length, y: cap.style.transform, home: p.querySelector('.nav-item').offsetTop,
+    return { labels: [...p.querySelectorAll('.nav-item:not([data-tab=kip])')].map(n => n.getAttribute('aria-label')), kipThird: p.querySelectorAll('.nav-item')[2]?.dataset.tab, caps: p.querySelectorAll('.rd-nav-cap').length, y: cap.style.transform, home: p.querySelector('.nav-item').offsetTop,
       props: s.transitionProperty, duration: s.transitionDuration, radius: s.borderTopLeftRadius }; })()`);
   assert.deepEqual(rows.labels.map(label => label.replace(/, \d+ waiting on you$/, '')), ['Home', 'Chats', 'Bots'], 'Home, then Chats (was Chat history), then Bots; no New chat row');
+  assert.equal(rows.kipThird, 'kip', 'Kip has his own row between Chats and Bots (2026-12-04)');
   assert.equal(rows.caps, 1, 'one capsule'); assert.equal(rows.y, `translateY(${rows.home}px)`, 'under Home while Home is open');
   assert.ok(rows.props.includes('transform') && rows.duration.includes('0.41s'), 'the capsule slides on snappy (410 ms)'); assert.equal(rows.radius, '999px');
   await navigate('chat'); await delay(450);
