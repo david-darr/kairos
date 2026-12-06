@@ -344,13 +344,8 @@ async def set_session_workspace(session_id: str, body: SetWorkspaceRequest, user
     resolved = workspace.vet_workspace(body.path) if body.path else None
     if body.path and not resolved:
         raise HTTPException(status_code=400, detail="not a usable workspace folder")
-    from services.forge_apps import forge_apps
     try:
-        with forge_apps.lock:
-            previous = session_manager.get_session(session_id)
-            session_manager.set_workspace(session_id, resolved)
-            if previous and previous.get("workspace_dir") != resolved:
-                forge_apps.forget(session_id)
+        session_manager.set_workspace(session_id, resolved)
     except KeyError:
         raise HTTPException(status_code=404, detail="session not found")
     except ValueError as error:

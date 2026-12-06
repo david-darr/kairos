@@ -657,7 +657,13 @@ async def finish_sign_in(state: str, code: str | None, redirect_uri: str, error:
                 account = accounts[ident] = {"id": ident, "owner": owner, "added_at": time.time()}
                 if pending.get("only_extra"):
                     account["youtube_only"] = True
-            if not kip_reads and pending.get("extra_scopes"):  # keep the grants on the original sign-in
+            upgrade_kip = (account.get("kip_only") and GMAIL_MODIFY_SCOPE in pending.get("extra_scopes", ())
+                           and GMAIL_MODIFY_SCOPE in granted)
+            if upgrade_kip:
+                account["kip_auth"] = {k: account[k] for k in ("refresh_token", "access_token", "expires_at",
+                                                               "granted_scopes", "error") if k in account}
+                account.pop("kip_only", None)
+            elif not kip_reads and pending.get("extra_scopes"):  # keep the grants on the original sign-in
                 granted = list(dict.fromkeys([*(account.get("granted_scopes") or []), *granted]))
             elif not kip_reads:  # a full sign-in (Library) makes a YouTube-only account an ordinary one
                 account.pop("youtube_only", None)
@@ -711,6 +717,8 @@ def _mark(ident: str, kip_auth=False, **fields) -> None:
 
 async def _token(account_id: str | None = None, force: bool = False, kip_auth=False) -> str:
     """An access token for one account; None means the default account."""
+    from core.front_desk_read_scope import recheck
+
     data = _state()
     ident = account_id or _account.get() or resolve_account(None)
     # A forced refresh reuses a token another request refreshed while this
@@ -733,6 +741,7 @@ async def _token(account_id: str | None = None, force: bool = False, kip_auth=Fa
             body["client_secret"] = decrypt_install(data["client_secret"])
         with _reaching_google():
             async with httpx.AsyncClient(timeout=30) as client:
+                recheck()
                 response = await client.post(TOKEN_URL, data=body)
         if response.status_code >= 400:
             # Expired or revoked: flagged on this account only, until it reconnects.
@@ -760,6 +769,8 @@ async def request(api: str, method: str, path: str, *, params: dict | None = Non
                   timeout: float = 45, before=None) -> dict | bytes:
     """`before`, when given, runs just before every attempt, the retry after a refreshed token included; it raises to
     stop an irreversible call (a bot-made YouTube upload, services/content_studio/handsoff.py)."""
+    from core.front_desk_read_scope import recheck, watching
+
     decoded = path
     for _ in range(3):
         decoded = unquote(decoded)
@@ -776,7 +787,7 @@ async def request(api: str, method: str, path: str, *, params: dict | None = Non
     scope = KIP_SCOPES.get({"drive": "files", "gmail": "mail", "calendar": "calendar", "people": "contacts"}.get(api))
     full_scope = {"drive": DRIVE_SCOPE, "calendar": CALENDAR_SCOPE}.get(api)
     primary = set(record.get("granted_scopes") or ())
-    use_kip = (read and scope and not primary.intersection((scope, full_scope))
+    use_kip = (read and scope and (watching() or not primary.intersection((scope, full_scope)))
                and scope in ((record.get("kip_auth") or {}).get("granted_scopes") or ()))
     url = HOSTS[api] + path
     if before is None and method.upper() != "GET":
@@ -792,6 +803,7 @@ async def request(api: str, method: str, path: str, *, params: dict | None = Non
             headers["Content-Type"] = content_type
         with _reaching_google():
             async with httpx.AsyncClient(timeout=timeout) as client:
+                recheck()
                 response = await client.request(method, url, params=params, json=body if content is None else None,
                                                 content=content, headers=headers)
         if response.status_code == 401 and retry == 0:
@@ -1333,10 +1345,10 @@ async def _fetch_calendar_events(key: tuple, ids: tuple, start: str, end: str) -
 
 
 async def selected_calendar_events(start: str, end: str) -> list[dict]:
-    scopes = _read_scopes(_calendar_account())
-    if not scopes.intersection((CALENDAR_SCOPE, KIP_SCOPES["calendar"])):
+    account = _calendar_account()
+    if KIP_SCOPES["calendar"] not in _read_scopes(account) and not status()["calendar_connected"]:
         return []
-    ids = _calendar_account().get("calendar_ids")
+    ids = account.get("calendar_ids")
     if ids is None:
         # A calendar Google lists with an ID we cannot use is skipped, not allowed to hide every other calendar.
         ids = [c["id"] for c in await _cached_calendar_list() if c["selected"] and _valid_calendar_id(c["id"])]

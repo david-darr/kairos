@@ -48,6 +48,11 @@ def _seconds(value):
         return None
 
 
+def _app_item_id(app):
+    kind = 'chat-app' if app.get('chat_preview') else 'forge-app'
+    return f"{kind}:{app['session_id']}:{int(app.get('started_at') or 0)}"
+
+
 def _source_groups():
     """One bounded source pass, shared by all chats on a watcher tick.
 
@@ -85,9 +90,9 @@ def _source_groups():
     for computer in manager.running():
         if computer.get('owner', '').startswith('chat:'):
             groups[computer['owner'][5:]]['computers'].append(computer)
-    for sid in forge_apps.records:
-        app = forge_apps.status(sid)
-        ident = f"forge-app:{sid}:{int(app.get('started_at') or 0)}"
+    for app in forge_apps.background_apps():
+        sid = app['session_id']
+        ident = _app_item_id(app)
         previous = _derived.get(sid, {}).get(ident, {})
         end = app.get('ended_at') or previous.get('endedAt') or app.get('started_at')
         if app.get('running') or app.get('exit_code') is None or previous.get('status') == 'running' or (_seconds(end) or 0) >= cutoff:
@@ -164,8 +169,10 @@ def _derive(sid, sources=None):
 
     for app in sources['apps']:
         status = 'running' if app.get('running') or app.get('exit_code') is None else 'failed' if app.get('exit_code') else 'done'
-        add(f"forge-app:{sid}:{int(app.get('started_at') or 0)}", 'app_server', 'forge', app.get('command'), status, app.get('url'), app.get('started_at'),
-            end=app.get('ended_at'), view='logs', command=clip_ends(app.get('command') or '', 2000), url=app.get('url'))
+        chat = app.get('chat_preview')
+        label = 'App preview' if chat else app.get('command')
+        add(_app_item_id(app), 'app_server', 'kairos' if chat else 'forge', label, status, app.get('url'), app.get('started_at'),
+            end=app.get('ended_at'), view='logs', command='' if chat else clip_ends(app.get('command') or '', 2000), url=app.get('url'))
     for ident, old in previous.items():
         if old['kind'] == 'app_server' and old['status'] in chat_tasks.TERMINAL and ident not in found:
             found[ident] = old
@@ -209,11 +216,10 @@ def detail(sid, ident):
         rows = helpers._rows('id = ? AND parent = ?', (ident.split(':', 1)[1], 'chat:' + sid))
         if rows:
             result['text'] = clip_ends(rows[0].get('error') or rows[0].get('result') or '', 4000)
-    elif ident.startswith('forge-app:'):
+    elif ident.startswith(('forge-app:', 'chat-app:')):
         from services.forge_apps import forge_apps
-        app = forge_apps.status(sid) if sid in forge_apps.records else {}
-        if int(app.get('started_at') or 0) == int(ident.rsplit(':', 1)[1]):
-            result['lines'] = forge_apps.logs(sid, 200).get('lines', [])
+        result['lines'] = forge_apps.background_logs(sid, int(ident.rsplit(':', 1)[1]),
+                                                    chat_preview=ident.startswith('chat-app:'))
     elif ident.startswith('computer:'):
         from core.computer import manager
         computer = next((c for c in manager.running() if c.get('owner') == 'chat:' + sid and

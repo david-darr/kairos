@@ -1,9 +1,12 @@
 """Kip's access API with two real owners and local-only OAuth fixtures."""
+import asyncio
 import json
 import os
 import sys
 import tempfile
+import time
 import unittest
+import uuid
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -100,6 +103,81 @@ class AccessAPI(unittest.IsolatedAsyncioTestCase):
         with accounts.as_account(self.bea):
             google.disconnect("g-bea", "bea")
             self.assertNotIn("g-bea", store.read("access").get("google", {}))
+
+    async def test_imap_missing_consent_stays_off_through_migration(self):
+        from services.email_service import email_service
+
+        boxes = [{"id": ident, "email": f"{ident}@example.com", "owner": "bea", **flags}
+                 for ident, flags in (("new", {}), ("legacy-opted-in", {"read_enabled": True}),
+                                      ("legacy-off", {"read_enabled": False}))]
+        with accounts.as_account(self.bea), patch.object(email_service, "list_accounts", return_value=boxes):
+            store.write("access", {"imap": {"legacy-off": {"mail": True}, "new": {"mail": True}}})
+            access.migrate_legacy_imap("bea")
+            rows = {r["id"]: r for r in access.status("bea")["local_accounts"]}
+            self.assertFalse(access.enabled(rows["new"], "mail"))
+            self.assertFalse(rows["new"]["read"]["mail"])
+            self.assertFalse(access.enabled(rows["legacy-off"], "mail"))
+            self.assertTrue(access.enabled(rows["legacy-opted-in"], "mail"))
+            self.assertTrue(store.read("access")["imap"]["legacy-opted-in"]["mail"])
+
+    async def test_do_it_dispatches_on_the_app_loop_and_recovers_a_saved_unadmitted_task(self):
+        from services import chat_live, front_desk_cards, front_desk_proactive as daily, front_desk_tasks as tasks
+        from services.agent_service import AgentService
+
+        with accounts.as_account(self.bea):
+            row = daily.finding("reply_mail", uuid.uuid4().hex, {"watch_source": "mail:google:g-bea", "ref": "g.fixture"},
+                                "Can you review?", ["direct question"], source="mail")
+            row.update(expires_at=time.time() + 3600, status="open", why="A question")
+            note = {"key": "note-" + row["id"], "kind": "morning", "day": "2026-12-06", "items": [row]}
+            store.write("proactive", {"notes": [note]})
+            front_desk_cards.post_card(store.main_thread_id(), "proactive", daily.card_data(note), key=note["key"])
+        loop = asyncio.get_running_loop()
+        path = f"/daily/notes/{note['key']}/items/{row['id']}/do-it"
+        admitted = []
+
+        def start(sid, *args, **kwargs):
+            self.assertIs(asyncio.get_running_loop(), loop)
+            admitted.append(sid)
+            return {"turn_id": kwargs["turn_id"]}
+
+        with (patch.object(daily, "available_sources", return_value={"mail:google:g-bea"}),
+              patch.object(AgentService, "chat_endpoint", return_value="fake-endpoint"),
+              patch.object(chat_live, "start", side_effect=start),
+              patch.object(chat_live, "is_processing", side_effect=lambda sid: sid in admitted)):
+            with patch.object(tasks, "send_internal", side_effect=RuntimeError("failed before admission")):
+                with self.assertRaisesRegex(RuntimeError, "before admission"):
+                    await self.call("bea", "POST", path)
+            self.assertEqual(admitted, [])
+            result = await self.call("bea", "POST", path)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertTrue(result.json()["task_id"])
+            again = await self.call("bea", "POST", path)
+            self.assertEqual(again.json(), result.json())
+        self.assertEqual(len(admitted), 1)
+
+    async def test_do_it_retry_does_not_claim_a_failed_dispatch_started(self):
+        from services import chat_live, front_desk_cards, front_desk_proactive as daily
+        from services.agent_service import AgentService
+
+        with accounts.as_account(self.bea):
+            row = daily.finding("reply_mail", uuid.uuid4().hex, {"watch_source": "mail:google:g-bea", "ref": "g.fixture"},
+                                "Can you review?", ["direct question"], source="mail")
+            row.update(expires_at=time.time() + 3600, status="open", why="A question")
+            note = {"key": "note-" + row["id"], "kind": "morning", "day": "2026-12-06", "items": [row]}
+            store.write("proactive", {"notes": [note]})
+            front_desk_cards.post_card(store.main_thread_id(), "proactive", daily.card_data(note), key=note["key"])
+        path = f"/daily/notes/{note['key']}/items/{row['id']}/do-it"
+        with (patch.object(daily, "available_sources", return_value={"mail:google:g-bea"}),
+              patch.object(AgentService, "chat_endpoint", return_value="fake-endpoint"),
+              patch.object(chat_live, "start", side_effect=RuntimeError("dispatch failed")) as start):
+            with self.assertRaisesRegex(RuntimeError, "dispatch failed"):
+                await self.call("bea", "POST", path)
+            again = await self.call("bea", "POST", path)
+            self.assertEqual(again.status_code, 409, again.text)
+            self.assertIn("resume", again.json()["detail"])
+            start.assert_called_once()
+        with accounts.as_account(self.bea):
+            self.assertEqual(store.read("proactive")["notes"][0]["items"][0]["status"], "open")
 
 
 if __name__ == "__main__":

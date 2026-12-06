@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "7294688e959d75601f9499b8197d7752ef60127fb5117f89a8e8b75464a3ce58",
+  "app.js": "f3e1860b475eb1c0bc0d5082dddedd9449a94537426aadbdb40eacbc2c492352",
   "fixtures.js": "1d9bd05a5b6ad5c11552d68f8f133d14e8ac18243d9d6cad9b87eceb8f069233",
   "index.html": "f18c3ebfb0c4cce9864212fa700278a0c8c9e1273febe791213781709e61f714",
   "shim.js": "1600be44c99a0cedb40a9198cda8440c08003e807a74aa1779f8e315dd5a64a7",
@@ -1620,7 +1620,7 @@
   "static/js/ecosystemAvatar.js": "8290519cb1308794fde401bb3bc83ee3a11aef60b6e75e150457385da34f7d12",
   "static/js/ecosystemModel.js": "ba9065a70f2490cbe351f035664a2d1aaecc8c7b1a03291913d44a96cd556920",
   "static/js/floatingProgress.js": "bc1e3decc9189539d2313ea77ee3eb123bb39a4dd32b9786c4f976b32f86b025",
-  "static/js/forgeAppPreview.js": "dd920e6bf61fa7f4394cd9a1315b3078303a92fc7252baf58364755574a7c6e4",
+  "static/js/forgeAppPreview.js": "468d8b7df1e3c51c9b2cbbcf6bdaa59aaa41304dcdd1a358f8b474ec68a293d1",
   "static/js/forgeCharts.js": "03cee0a120920ea34b55a4d1d1e02a9a6cf8458c889778af71d6870a3d689384",
   "static/js/forgeEditor.js": "31efd9dfa7f97408464d106b1663e945abb2a764dd93a60433007de007e97606",
   "static/js/forgeGitPanel.js": "b2457d9276eac8fcc430e36d0c5e9b5c61dd661ed57e1600a8b80fd5890367d7",

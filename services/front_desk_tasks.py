@@ -138,6 +138,17 @@ def start(ask, *, origin, kind="task", make_kind=None, source=None, why=None, ch
         if previous:
             if (previous["ask"], previous.get("make_kind")) != (ask, make_kind):
                 raise bot_chat_store.Conflict("This send ID was already used for another task")
+            if watch_offer:
+                from services import chat_live
+                sid = previous["thread_id"]
+                state = bot_chat_store.send_state(owner, sid, send_id)
+                if state == "dispatching" and not chat_live.is_processing(sid):
+                    bot_chat_store.recover(sid, None)
+                    state = bot_chat_store.send_state(owner, sid, send_id)
+                if state is None:
+                    send_internal(sid, ask, send_id=send_id)
+                elif state not in ("pending", "dispatching", "consumed"):
+                    raise ValueError("The task turn was interrupted. Open the task in Kip and resume it there.")
             return get(previous["id"], owner)
         task_id = hashlib.sha256((bot["id"] + ":" + send_id).encode()).hexdigest()[:20]
         key = "front_desk: " + task_id
@@ -170,8 +181,8 @@ def start(ask, *, origin, kind="task", make_kind=None, source=None, why=None, ch
             design_store.set_design_mode(sid, True)
         rows.append(task)
         write_rows("tasks", rows)
-        # Save BEFORE dispatch. A crash here is a lost internal turn, never
-        # silently replayed. Its task remains visible and offers Try again.
+        # Save before dispatch. A repeated watch action only retries an
+        # unreceipted send. Interrupted admissions can be resumed in the task.
         send_internal(sid, ask, send_id=send_id)
         return task.copy()
 

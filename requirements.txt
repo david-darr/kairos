@@ -111,6 +111,7 @@ en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_
 # Both MIT.
 pywinpty>=3.0.5,<4; sys_platform == "win32"
 ptyprocess>=0.7,<0.9; sys_platform != "win32"
+psutil>=7.2.2,<8  # Verify chat preview listeners belong to the launched process tree.
 
 # Kairos CLI (vault spec "Kairos CLI (Build Spec)", 2026-10-22). Approved by
 # David 2026-10-22 ("approve prompt_toolkit for the CLI"). The spec's Phase 1

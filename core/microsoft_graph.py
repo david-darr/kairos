@@ -618,6 +618,8 @@ def _mark(ident: str, **fields) -> None:
 
 
 async def _token(ident: str, force: bool = False) -> str:
+    from core.front_desk_read_scope import recheck
+
     stale = record(ident).get("access_token")
     async with _refresh_locks.setdefault(ident, asyncio.Lock()):
         account = record(ident)
@@ -635,6 +637,7 @@ async def _token(ident: str, force: bool = False) -> str:
         scopes = list(dict.fromkeys([*BASE_SCOPES, *(CAPABILITIES[c] for c in CAPABILITIES if has(account, c))]))
         async with _client(30) as client:
             with _reaching_microsoft():
+                recheck()
                 response = await client.post(f"{AUTHORITY}/{quote(app.get('tenant') or 'common')}/oauth2/v2.0/token",
                                              data={"client_id": app["client_id"], "grant_type": "refresh_token",
                                                    "refresh_token": decrypt(account["refresh_token"]),
@@ -733,6 +736,8 @@ async def request(method: str, path: str, *, account: str, params: dict | None =
                   content: bytes | None = None, content_type: str | None = None, raw: bool = False,
                   headers: dict | None = None, timeout: float = 45):
     """One Graph call for one account (its id, already resolved for its owner)."""
+    from core.front_desk_read_scope import recheck
+
     _check_path(path)
     before = None
     if method.upper() != "GET":
@@ -747,6 +752,7 @@ async def request(method: str, path: str, *, account: str, params: dict | None =
             sent["Content-Type"] = content_type
         async with _client(timeout) as client:
             with _reaching_microsoft():
+                recheck()
                 response = await client.request(method, GRAPH + path, params=params,
                                                 json=body if content is None and body is not None else None,
                                                 content=content, headers=sent)

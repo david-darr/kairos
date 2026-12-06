@@ -222,8 +222,9 @@ async def list_messages(user: str, *, account: Optional[str] = None, folder: str
     return {"account": box["email"], "rows": out}
 
 
-async def watch_headers(user: str, box: dict, since: float, *, sent: bool = False) -> list[dict]:
-    """Bounded header lists for a watch source already authorized by Kip's switches."""
+async def watch_headers(user: str, box: dict, since: float, *, sent: bool = False,
+                        unread_only: bool = False) -> list[dict]:
+    """Bounded header lists for a source already authorized by the caller."""
     from datetime import timezone
 
     provider, ident = box["provider"], box["id"]
@@ -232,18 +233,44 @@ async def watch_headers(user: str, box: dict, since: float, *, sent: bool = Fals
     day = datetime.fromtimestamp(since, timezone.utc).date()
     if provider == "google":
         from core import google_workspace as google
-        rows = await google.gmail_list(ident, query=f"after:{int(since)}", label=folder.upper(), limit=30, user=user)
+        query = f"after:{int(since)}" + (" is:unread" if unread_only else "")
+        rows = await google.gmail_list(ident, query=query, label=folder.upper(),
+                                      limit=LIST_MAX if unread_only else 30, user=user)
         return [{**row, "ref": "g." + row["id"]} for row in rows]
     if provider == "microsoft":
         from core import microsoft_graph as graph
         graph.require(user, ident, "mail_read")
-        rows = await graph.mail_list(ident, folder=folder, since=day, limit=30)
+        rows = await graph.mail_list(ident, folder=folder, since=day,
+                                     unread_only=unread_only, limit=LIST_MAX if unread_only else 30)
         return [{**row, "ref": "m." + row["id"]} for row in rows if row.get("id")]
     from services.email_service import email_service
+    if unread_only:
+        return await asyncio.to_thread(email_service.list_messages, ident, limit=100, unseen_only=True, since=day)
     if sent:
         return await asyncio.to_thread(email_service.search_messages, ident, folder="sent", since=day, limit=30)
     rows = await asyncio.to_thread(email_service.list_watch_messages, ident, since=since, limit=LIST_MAX)
     return [{**row, **({"ref": _ref_imap({**row, "mailbox": "INBOX"})} if row.get("uidvalidity") else {})} for row in rows]
+
+
+async def brief_unread(user: str, since: float) -> tuple[list[dict], list[str]]:
+    """The built-in Daily Brief follows its own legacy IMAP and connector mail access."""
+    from services.email_service import email_service
+
+    boxes = [{"id": row["id"], "address": row["email"], "provider": "imap"}
+             for row in email_service.list_accounts()
+             if row.get("owner") == user or (row.get("owner") is None and _is_admin(user))]
+    seen = {row["address"].casefold() for row in boxes}
+    for row in readable_accounts(user):
+        provider = {"Google": "google", "Microsoft": "microsoft"}.get(row["via"])
+        if provider and row["email"].casefold() not in seen:
+            boxes.append({"id": row["id"], "address": row["email"], "provider": provider})
+    unread, failed = [], []
+    for box in boxes:
+        try:
+            unread.extend(await watch_headers(user, box, since, unread_only=True))
+        except Exception:
+            failed.append(box["address"])
+    return unread, failed
 
 
 def _when(row: dict) -> float:

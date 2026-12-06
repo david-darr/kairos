@@ -143,6 +143,36 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
             await google.finish_sign_in(params["state"][0], "code", REDIRECT)
         self.assertEqual(google.accounts_for("bob")[0]["email"], "legacy@example.com")
 
+    async def test_kip_mailbox_can_upgrade_via_library_write_switch(self):
+        from core.front_desk_read_scope import source_guard
+        from services import front_desk_access
+
+        self.grant = f"openid email {google.GMAIL_READ_SCOPE}"
+        with patch.object(front_desk_access, "connected"):
+            url = google.start_sign_in(REDIRECT, "bob", kip_reads=("mail",))
+            await google.finish_sign_in(parse_qs(urlsplit(url).query)["state"][0], "code", REDIRECT)
+        ident = next(row["id"] for row in google.accounts_for("bob") if row["email"] == self.next_email)
+        prior = google._state()["accounts"][ident]["refresh_token"]
+        with patch.object(google_routes, "local_api_base", return_value="http://127.0.0.1:8420/api"):
+            start = await self.web(f"/api/google/accounts/{ident}/email-switch", "POST",
+                                   {"kind": "write", "enabled": True}, user="bob")
+        self.assertEqual(start.status_code, 200, start.text)
+        params = parse_qs(urlsplit(start.json()["url"]).query)
+        self.grant = params["scope"][0]
+        await google.finish_sign_in(params["state"][0], "code", REDIRECT)
+        account = google._state()["accounts"][ident]
+        self.assertEqual(account["kip_auth"]["refresh_token"], prior)
+        self.assertTrue(google.can_write_email(account))
+        with (patch.object(self, "http", side_effect=lambda req: httpx.Response(200, json={"id": "draft"})) as post,
+              patch.object(google, "_token", wraps=google._token) as token):
+            response = await google.request("gmail", "POST", "/users/me/drafts", account=ident, body={})
+            self.assertFalse(token.call_args.kwargs["kip_auth"])
+            with source_guard(lambda: True):
+                await google.request("gmail", "GET", "/users/me/messages", account=ident)
+            self.assertTrue(token.call_args.kwargs["kip_auth"])
+        self.assertEqual(response["id"], "draft")
+        self.assertEqual([call.args[0].method for call in post.call_args_list], ["POST", "GET"])
+
     async def test_a_youtube_only_sign_in_adds_an_account_that_is_never_a_default(self):
         # Content Studio's "Use another Google account" (2026-11-11): the identity and YouTube permissions only.
         legacy = google.resolve_account("bob")

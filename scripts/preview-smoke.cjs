@@ -1,7 +1,8 @@
 // Offline native preview isolation, with real local fixture pages. Run via run-electron-test.cjs.
-const { app, BrowserWindow, session } = require('electron');
+const { app, BrowserWindow, session, shell } = require('electron');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const net = require('node:net');
 const path = require('node:path');
 const { exitAfterFlush } = require('./electron-exit.cjs');
 const preview = require('../electron/forgePreview');
@@ -16,10 +17,11 @@ const fixture = http.createServer((req, res) => {
   res.end('<!doctype html><title>Forge app fixture</title><h1>Preview works</h1>');
 });
 const backend = http.createServer((_req, res) => { requests.push('BACKEND REACHED'); res.end('privileged'); });
+const sink = net.createServer(socket => socket.destroy());
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 const wait = async condition => { for (let i = 0; i < 100; i++) { if (await condition()) return; await new Promise(r => setTimeout(r, 50)); } throw new Error('Timed out'); };
 function finish(code, message) {
-  preview.close(); browser.close(); win?.destroy(); fixture.close(); backend.close();
+  preview.close(); browser.close(); win?.destroy(); fixture.close(); backend.close(); sink.close();
   (code ? console.error : console.log)(message); exitAfterFlush(code);
 }
 process.on('unhandledRejection', error => finish(1, error.stack));
@@ -30,7 +32,8 @@ app.whenReady().then(async () => {
   await win.loadURL(`http://127.0.0.1:${backendPort}/`); requests.length = 0;
   const send = win.webContents.send.bind(win.webContents);
   win.webContents.send = (channel, payload) => { if (channel === 'browser:open-request') handoffs.push(payload); send(channel, payload); };
-  const options = { backendOrigin: `http://127.0.0.1:${backendPort}`, getAllowedPorts: async id => { assert.equal(id, 'own-session'); return allowed; } };
+  const options = { backendOrigin: `http://127.0.0.1:${backendPort}`, sinkPort: await listen(sink),
+    getAllowedPorts: async id => { assert.equal(id, 'own-session'); return allowed; } };
   preview.attach(win, options); browser.attach(win, options);
   const url = `http://127.0.0.1:${appPort}/`;
   assert.equal((await preview.open('own-session', url, { x: 0, y: 0, width: 1000, height: 600 })).ok, true);
@@ -88,6 +91,22 @@ app.whenReady().then(async () => {
   // once, this failed once in a full test_changed run).
   await wait(() => wc.isDestroyed()).catch(() => {});
   assert.ok(wc.isDestroyed(), 'revoking the session ports destroys the view');
+  const openedExternally = [];
+  const openExternal = shell.openExternal;
+  shell.openExternal = async target => openedExternally.push(target);
+  try {
+    allowed = [appPort];
+    assert.ok((await preview.open('own-session', url)).ok);
+    await wait(() => preview.state().url === url && !preview.state().loading);
+    assert.equal((await preview.openExternal()).ok, true);
+    const chatPorts = '/api/sessions/own-session/workspace/app/allowed-ports';
+    assert.ok((await preview.open('own-session', url, undefined, chatPorts)).ok);
+    await wait(() => preview.state().url === url && !preview.state().loading);
+    assert.deepEqual(await preview.openExternal(), { ok: false });
+    assert.deepEqual(openedExternally, [url], 'only Forge may open the cookie-sharing browser');
+  } finally {
+    shell.openExternal = openExternal;
+  }
   preview.close(); preview.close();
   finish(0, 'PASS: allowed local app loads, forbidden URLs and backend requests blocked, outside links handed off, partition isolated, no bridge, permissions denied, history and widths, revoked view destroyed; side browser unchanged.');
 }).catch(error => finish(1, error.stack));

@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from collections import deque
 from unittest.mock import AsyncMock, Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,7 +19,7 @@ os.environ['JARVIS_DATA_DIR'] = str(Path(environment.name) / 'app-data')
 
 import httpx
 from fastapi import FastAPI
-from core import middleware, permissions, session_manager_store, tool_registry
+from core import accounts, middleware, permissions, session_manager_store, tool_registry
 from core.auth import SINGLE_USER
 from core.session_manager import session_manager
 from services import forge_apps as apps_module, forge_projects as projects_module, forge_sessions as sessions_module
@@ -310,21 +311,26 @@ class ChatPreviewTests(unittest.TestCase):
         return asyncio.run(request())
 
     def test_start_stream_prompts_before_spawning(self):
+        secret = 'fixture-private-command-argument'
+
         async def approve():
             response = await chat_workspace_routes.app_start(self.sid,
-                chat_workspace_routes.StartPreviewRequest(command=self.command), self.user)
+                chat_workspace_routes.StartPreviewRequest(command=f'{self.command} {secret}'), self.user)
             events = response.body_iterator
             with patch.object(apps_module.subprocess, 'Popen') as spawn:
                 request = json.loads((await asyncio.wait_for(anext(events), 2)).removeprefix('data: '))['permission']
                 spawn.assert_not_called()
                 self.assertEqual(request['tool'], 'forge_app_start')
                 self.assertIn(str(self.folder), request['description'])
+                self.assertIn(secret, request['description'])
+                self.assertRegex(request['target'], r'^sha256:[0-9a-f]{64}$')
                 self.assertTrue(permissions.answer(request['id'], 'reject', self.user))
                 async for event in events:
                     result = json.loads(event.removeprefix('data: '))
                 self.assertIn('error', result)
                 await events.aclose()
                 spawn.assert_not_called()
+                self.assertNotIn(secret, Path(permissions.permissions_file()).read_text(encoding='utf-8'))
         asyncio.run(approve())
 
     def test_member_refusal_and_other_admin_cannot_read_owner_ports(self):
@@ -344,7 +350,7 @@ class ChatPreviewTests(unittest.TestCase):
         self.assertEqual(self.request('GET', 'suggest?path=../readme.html').status_code, 400)
         (self.folder / 'dist').mkdir()
         (self.folder / 'dist' / 'index.html').write_text('<h1>Built site</h1>')
-        self.assertIn('http.server', self.request('GET', 'suggest').json()['command'])
+        self.assertIn('preview_static.py', self.request('GET', 'suggest').json()['command'])
         (self.folder / 'main.py').write_text('from fastapi import FastAPI\napp = FastAPI()')
         self.assertIn('uvicorn main:app', self.request('GET', 'suggest').json()['command'])
         (self.folder / 'package.json').write_text('{"scripts":{"dev":"vite","preview":"vite preview","start":"next dev"}}')
@@ -371,18 +377,20 @@ class ChatPreviewTests(unittest.TestCase):
         asyncio.run(check(False))
         asyncio.run(check(True))
 
-    def test_chat_port_authority_ignores_untrusted_logs_and_stops_on_delete(self):
-        # A small stand-in for the launcher, with the same lifecycle hooks as a real job.
-        from collections import deque
+    def mock_record(self):
         process = Mock()
         process.poll.return_value = None
-        job = Mock()
         with self.apps._chat_folder(self.sid, self.user) as folder:
             identity = folder.identity
-        record = dict(session_id=self.sid, project_id=None, process=process, job=job, ready=False,
+        record = dict(session_id=self.sid, project_id=None, account_id=accounts.effective_account(),
+                      process=process, job=Mock(), ready=False,
                       port=33101, ports={33101}, command=self.command, command_template=self.command,
                       lines=deque(), auto_reload=True, started_at=time.time(), folder_identity=identity)
         self.apps.records[self.sid] = record
+        return record
+
+    def test_chat_port_authority_ignores_untrusted_logs_and_stops_on_delete(self):
+        record = self.mock_record()
         self.apps._line(record, 'Local: http://127.0.0.1:8420/ and http://127.0.0.1:33102/')
         self.assertEqual(self.request('GET', 'allowed-ports').json(), {'ports': []})
         record['ready'] = True
@@ -391,9 +399,88 @@ class ChatPreviewTests(unittest.TestCase):
         self.assertEqual(self.apps.running(), [])
         self.assertIn('33102', self.request('GET', 'logs?limit=1').json()['lines'][0])
         session_manager.delete_session(self.sid)
-        job.terminate_and_wait.assert_called_once()
-        process.wait.assert_called_once()
+        record['job'].terminate_and_wait.assert_called_once()
+        record['process'].wait.assert_called_once()
         self.assertEqual(self.request('GET', 'allowed-ports').status_code, 404)
+
+    def test_shared_repin_stops_preview_and_stop_works_without_the_folder(self):
+        record = self.mock_record()
+        session_manager.set_workspace(self.sid, None)
+        record['job'].terminate_and_wait.assert_called_once()
+        self.assertNotIn(self.sid, self.apps.records)
+        session_manager.set_workspace(self.sid, str(self.folder / 'site'))
+        (self.folder / 'site').mkdir()
+        record = self.mock_record()
+        (self.folder / 'site').rename(self.folder / 'renamed')
+        self.assertFalse(self.request('POST', 'stop').json()['running'])
+        record['job'].terminate_and_wait.assert_called_once()
+
+    def start_chat(self, command):
+        with patch.object(permissions, 'decide', new=AsyncMock(return_value=permissions.Decision('allow'))):
+            return asyncio.run(self.apps.chat_start(self.sid, self.user, command, f'chat-app:{self.sid}'))
+
+    def test_static_server_has_isolated_imports_and_confines_files(self):
+        built = self.folder / 'dist'
+        built.mkdir()
+        (built / 'index.html').write_text('static preview', encoding='utf-8')
+        (built / '.env.local').write_text('credential fixture')
+        (built / 'auth.json').write_text('credential fixture')
+        (built / 'client.pem').write_text('credential fixture')
+        (self.folder / 'http.py').write_text('raise RuntimeError("shadowed stdlib")')
+        (self.folder / 'sitecustomize.py').write_text('raise RuntimeError("loaded project startup")')
+        outside = self.folder / 'outside'
+        outside.mkdir()
+        (outside / 'secret.txt').write_text('outside fixture')
+        if os.name == 'nt':
+            import _winapi
+            _winapi.CreateJunction(str(outside), str(built / 'linked'))
+        else:
+            (built / 'linked').symlink_to(outside, target_is_directory=True)
+        command = self.request('GET', 'suggest').json()['command']
+        status = self.start_chat(command)
+        with httpx.Client(base_url=status['url'], trust_env=False, timeout=2) as client:
+            self.assertEqual(client.get('/').text, 'static preview')
+            self.assertEqual(client.head('/').headers['Content-Length'], str(len('static preview')))
+            for url in ('/linked/secret.txt', '/%2e%2e/outside/secret.txt', '/.env.local', '/auth.json', '/client.pem'):
+                self.assertEqual(client.get(url).status_code, 404, url)
+
+    def test_unrelated_listener_on_assigned_port_refuses_start_and_stops_tree(self):
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            listener.listen()
+            with patch.object(self.apps, '_free_port', return_value=listener.getsockname()[1]):
+                with self.assertRaisesRegex(ValueError, 'another process'):
+                    self.start_chat(f'"{sys.executable}" -c "import time; time.sleep(20)"')
+        self.assertFalse(self.apps.status(self.sid, user=self.user)['running'])
+        self.assertIsNotNone(self.apps.records[self.sid]['process'].poll())
+
+    def test_non_loopback_listener_refuses_start_and_stops_tree(self):
+        for address in ('0.0.0.0', '::', '192.0.2.1'):
+            with self.subTest(address=address), patch.object(apps_module, '_chat_listeners', return_value=[(address, 9999)]):
+                with self.assertRaisesRegex(ValueError, 'Bind it to 127.0.0.1'):
+                    self.start_chat(f'"{sys.executable}" -c "import time; time.sleep(20)"')
+                self.assertFalse(self.apps.status(self.sid, user=self.user)['running'])
+                self.assertIsNotNone(self.apps.records[self.sid]['process'].poll())
+
+    def test_background_work_is_account_scoped_and_skips_stale_or_broken_records(self):
+        from services import background_tasks
+        record = self.mock_record()
+        record['lines'].append('Preview ready')
+        other = {'other-account': dict(record, account_id='other-account'),
+                 'deleted-chat': dict(record), 'broken-record': {'account_id': accounts.effective_account()}}
+        broken = session_manager_store.get_session_header
+        def header(session_id):
+            if session_id == 'broken-record':
+                raise ValueError('bad record')
+            return broken(session_id)
+        with patch.dict(self.apps.records, other), patch.object(session_manager_store, 'get_session_header', side_effect=header), \
+             self.assertLogs('services.forge_apps', level='WARNING'):
+            groups = background_tasks._source_groups()
+            self.assertEqual(set(groups), {self.sid})
+            task = next(item for item in background_tasks.list_items(self.sid, groups[self.sid])
+                        if item['kind'] == 'app_server')
+            self.assertEqual(task['label'], 'App preview')
+            self.assertEqual(background_tasks.detail(self.sid, task['id'])['lines'], ['Preview ready'])
 
     def test_chat_stand_in_server(self):
         (self.folder / 'serve.py').write_text(FIXTURE)

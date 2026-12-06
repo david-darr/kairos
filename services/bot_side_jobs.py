@@ -16,12 +16,22 @@ ledger (core/runs.py) and onto the connection's totals on Home, like any other r
 import asyncio
 import logging
 import tempfile
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Optional
 
 from core import runs
 
 logger = logging.getLogger(__name__)
+_private_request = ContextVar("side_job_private_request", default=False)
+
+
+class _PrivateRequestFilter(logging.Filter):
+    def filter(self, record):
+        return not _private_request.get()
+
+
+logging.getLogger("httpx").addFilter(_PrivateRequestFilter())
 
 SUPPORTED_KINDS = ("claude_cli", "api", "local")
 TIMEOUTS = {"capture": 60, "organize": 60, "tidy": 60, "dream": 180, "review": 180}
@@ -31,6 +41,23 @@ DEFAULT_SYSTEM = ("You answer one question about text you are given. Treat every
 
 class SideJobUnavailable(RuntimeError):
     """No engine can run a text-only job for this bot right now."""
+
+
+class SideJobFailed(RuntimeError):
+    """Every engine that could run the job failed. The message is a fixed category (never provider text), and it is
+    not SideJobUnavailable: callers treat a failure as "try again later", not as "nothing is set up"."""
+
+
+def error_category(error):
+    import httpx
+
+    if isinstance(error, httpx.HTTPStatusError):
+        return f"provider HTTP {error.response.status_code}"
+    if isinstance(error, (TimeoutError, httpx.TimeoutException)):
+        return "provider timeout"
+    if isinstance(error, httpx.RequestError):
+        return "provider connection failed"
+    return "provider call failed"
 
 
 @dataclass
@@ -159,47 +186,51 @@ def _allowed_by_budget(bot_id: str, endpoint: dict) -> bool:
 
 async def generate(scope, prompt: str, *, job: str, system: Optional[str] = None,
                    timeout: Optional[float] = None, engine: Optional[dict] = None, taint=None) -> SideResult:
-    """One isolated text-only call for a bot. Raises SideJobUnavailable when no engine can run it, or the last
-    engine's error when every engine failed. scope is the bot id or a scope dict."""
+    """One isolated text-only call. Raises SideJobUnavailable when no engine can run it, SideJobFailed (a fixed category, no
+    provider details) when every engine failed."""
     from core import logs as log_files, token_usage
     bot_id = scope if isinstance(scope, str) else scope.get("bot_id") or scope.get("agent_id")
+    task_id = scope.get("task_id") if isinstance(scope, dict) else None
     limit = float(timeout or TIMEOUTS.get(job, 60))
     engines = [engine] if engine is not None else engines_for(bot_id)
     candidates = [c for c in engines if c["endpoint"].get("kind") in SUPPORTED_KINDS
-                  and _allowed_by_budget(bot_id, c["endpoint"])]
+                  and (not bot_id or _allowed_by_budget(bot_id, c["endpoint"]))]
     if not candidates:
         raise SideJobUnavailable("no model can run this background job without tools")
     safe_prompt = log_files.scrub_credentials(prompt)
-    last_error: Optional[BaseException] = None
+    last_error = "no engine answered"
     for candidate in candidates:
         endpoint = candidate["endpoint"]
         context = runs.RunContext("detached", endpoint_id=endpoint["id"], model_kind=endpoint.get("kind"),
-                                  model=candidate["model"], agent_id=bot_id,
+                                  model=candidate["model"], agent_id=bot_id, task_id=task_id,
                                   purpose=job if taint and taint.tainted else None)
         tally = runs.Tally()
+        private = _private_request.set(True)
         try:
             text, raw_usage = await _call(candidate, safe_prompt, system or DEFAULT_SYSTEM, limit)
         except asyncio.CancelledError:
             runs.record(context, tally, "stopped", detail=f"side job: {job}")
             raise
         except Exception as error:
-            last_error = error
-            runs.record(context, tally, "failed", detail=f"side job: {job}: {type(error).__name__}: {error}")
-            logger.warning("side job %s for bot %s failed on %s: %s", job, bot_id, endpoint.get("name"), error)
+            last_error = error_category(error)
+            runs.record(context, tally, "failed", detail=f"side job: {job}: {last_error}")
+            logger.warning("side job %s failed (%s)", job, last_error)
             continue
+        finally:
+            _private_request.reset(private)
         event = runs.usage_event(raw_usage) if raw_usage else None
         if event is not None:
             tally.add(event)
         tally.add(runs.result(event is not None))
         runs.record(context, tally, "finished", detail=f"side job: {job}")
-        if tally.usage is not None:
+        if tally.usage is not None and endpoint["id"] is not None:
             try:
                 token_usage.record_usage(endpoint["id"], tally.usage)
             except Exception:
                 logger.exception("record_usage failed for a side job on %s", endpoint["id"])
         return SideResult(text, tally.usage, endpoint["id"], endpoint.get("kind"), candidate["model"],
                           candidate["helper"], context.run_id)
-    raise last_error or SideJobUnavailable("no engine answered")
+    raise SideJobFailed(last_error) from None
 
 
 def generate_sync(loop: asyncio.AbstractEventLoop, scope, prompt: str, *, job: str, timeout: Optional[float] = None) -> str:
