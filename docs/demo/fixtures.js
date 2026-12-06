@@ -244,6 +244,9 @@
     }
     // Kip's custom face (scripts/bots-kip-checks.cjs): a stored picture is served as a real image when a check asks for it.
     if (state.kipPicture && /^\/api\/agents\/[^/]+\/avatar-image\/[0-9a-f]{32}$/.test(url.pathname)) return { type: 'image/png', base64: mediaArtifacts['harbor.png'].base64 };
+    // A chat workspace page's own picture (the Website view, 2026-12-05): site/img/logo.svg in s1's folder.
+    if (url.pathname === '/api/sessions/s1/workspace/preview-image') return url.searchParams.get('path') === 'site/img/logo.svg'
+      ? { type: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22"><rect width="22" height="22" rx="6" fill="#1f6feb"/><path d="M6 11h10" stroke="#fff" stroke-width="3"/></svg>' } : null;
     const chatImage = url.pathname.match(/^\/api\/chat\/images\/s1\/(mv-a|mv-b)$/);
     if (chatImage) return { type: 'image/png', base64: mediaArtifacts[chatImage[1] === 'mv-a' ? 'harbor.png' : 'skyline.png'].base64 };
     if (url.pathname === '/api/chat/artifacts/content') {
@@ -1250,7 +1253,7 @@
       'db/seed.sql': "INSERT INTO courses (title) VALUES ('SQL basics'), ('Data modeling');\n",
       'docs/notes.md': '# Notes\n\n- Week 1: schema\n- Week 2: enrollments\n',
       'docs/SQL-02 write-up.md': '# SQL-02: Relational modeling\n\nThe capstone database tracks students, courses and who is enrolled in what.\n\n## New relationships\n\nEnrollments joins students to courses with a composite key, so a student cannot enroll in the same course twice.\n\n| Table | Key | Purpose |\n| --- | --- | --- |\n| courses | id | One row per course |\n| enrollments | student_id, course_id | Who takes what |\n',
-      'site/index.html': '<!doctype html>\n<html lang="en">\n<head>\n  <meta charset="utf-8">\n  <title>Capstone</title>\n  <link rel="stylesheet" href="style.css">\n  <script>document.title = "script ran";</script>\n</head>\n<body>\n  <header><span>Capstone</span><span>Courses</span></header>\n  <main>\n    <h1>Intro to Databases</h1>\n    <p>Mondays and Wednesdays · 24 seats left</p>\n    <a class="cta" href="https://example.com/enroll">Enroll</a>\n    <div class="cards"><i></i><i></i><i></i></div>\n  </main>\n</body>\n</html>\n',
+      'site/index.html': '<!doctype html>\n<html lang="en">\n<head>\n  <meta charset="utf-8">\n  <title>Capstone</title>\n  <link rel="stylesheet" href="style.css">\n  <script>document.title = "script ran";</script>\n</head>\n<body>\n  <header><img class=\"logo\" src=\"img/logo.svg\" alt=\"Capstone logo\" width=\"22\" height=\"22\"><img src=\"https://example.com/track.png\" alt=\"\"><span>Capstone</span><span>Courses</span></header>\n  <main>\n    <h1>Intro to Databases</h1>\n    <p>Mondays and Wednesdays · 24 seats left</p>\n    <a class="cta" href="https://example.com/enroll">Enroll</a>\n    <div class="cards"><i></i><i></i><i></i></div>\n  </main>\n</body>\n</html>\n',
       'site/style.css': 'body { margin: 0; font-family: system-ui, sans-serif; color: #1c2330; }\nheader { display: flex; justify-content: space-between; padding: 12px 18px; border-bottom: 1px solid #e7e9ee; font-weight: 600; }\nmain { padding: 26px 18px; }\nh1 { font-size: 24px; margin: 0 0 6px; }\np { color: #5a6475; margin: 0 0 14px; }\n.cta { display: inline-block; background: #2f6fed; color: #fff; border-radius: 8px; padding: 8px 14px; font-weight: 600; }\n.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin-top: 18px; }\n.cards i { display: block; height: 64px; border-radius: 10px; background: #eef2fb; }\n',
     };
     const changed = { 'src/CoursePage.jsx': { status: 'modified', added: [5, 6, 7, 8, 9], removed: [{ at: 14, text: '      <p>Enrollment opens soon.</p>' }] },
@@ -1684,6 +1687,8 @@
       return { ...session, ...(state.sessionFields?.[session.id] || {}) };
     }
     if (route === "/api/projects") return list(projects);
+    // A project's folder (PJ1): admins only; the demo account is one, and no project has a folder yet.
+    if (/^\/api\/projects\/[^/]+\/folder$/.test(route)) return { workspace_dir: state.projectFolder ?? null };
     if (route.startsWith("/api/projects/")) return projects[0];
     if (route === "/api/notes") return list(url.searchParams.get("include_completed") === "false" ? notes.filter(n => !n.completed) : notes);
     if (route === '/api/microsoft/status') return microsoftStatus();

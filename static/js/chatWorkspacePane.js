@@ -168,6 +168,9 @@ const DEVICES = [['desktop', 'Desktop'], ['tablet', 'Tablet'], ['phone', 'Phone'
 // before it gets here; this policy and the frame's empty sandbox are the second and third locks.
 const PAGE_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'";
 const MAX_STYLESHEETS = 6;
+// The page's own pictures (2026-12-05): local images only, read through the workspace's preview-image route and put in
+// the page as data: addresses (the page itself loads nothing). At most this many per page.
+const MAX_IMAGES = 24;
 // The Website view shows a page on a phone only when the phone is the computer running Kairos (chat P1, 2026-12-05): the
 // desktop app, or a page served from this machine. A phone reaching Kairos from elsewhere is told to open it there.
 // `window.__kairosOnHost` lets the UI checks play the far phone.
@@ -638,21 +641,46 @@ export async function openChatWorkspace(sessionId, { path = '', card = '', view:
 
   // -- Website: an HTML file as a still page ----------------------------------------------------------------------------
   // The page's own style sheets, when they are files in this folder: read through the same route and put in the page.
+  // A local reference in the page, as a path in its folder (from the page's own folder; a leading / is the root), or null
+  // for anything that is not a file here: a web address, data:, or a path that leaves the folder.
+  function localPath(ref, file) {
+    let href = (ref || '').split(/[?#]/)[0].trim();
+    if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('//')) return null;
+    try { href = decodeURIComponent(href); } catch { /* kept as written */ }
+    const parts = href.startsWith('/') ? [] : dirName(file).split('/').filter(Boolean);
+    for (const part of href.split('/')) {
+      if (!part || part === '.') continue;
+      if (part === '..') { if (!parts.length) return null; parts.pop(); } else parts.push(part);
+    }
+    return parts.length ? parts.join('/') : null;
+  }
   function sheetPaths(parsed, file) {
     const out = [];
     for (const link of parsed.querySelectorAll('link[rel~="stylesheet" i][href]')) {
-      const href = (link.getAttribute('href') || '').split(/[?#]/)[0].trim();
-      if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('//')) continue;
-      const parts = href.startsWith('/') ? [] : dirName(file).split('/').filter(Boolean);
-      let inside = true;
-      for (const part of href.split('/')) {
-        if (!part || part === '.') continue;
-        if (part === '..') { if (!parts.length) { inside = false; break; } parts.pop(); } else parts.push(part);
-      }
-      if (inside && parts.length && !out.includes(parts.join('/'))) out.push(parts.join('/'));
+      const found = localPath(link.getAttribute('href'), file);
+      if (found && !out.includes(found)) out.push(found);
       if (out.length >= MAX_STYLESHEETS) break;
     }
     return out;
+  }
+  // Each local <img> once: its path, read as a data: address (null when the route refuses it: missing, too large, not a picture).
+  async function pageImages(parsed, file) {
+    const wanted = new Map();
+    for (const img of parsed?.querySelectorAll('img[src]') || []) {
+      const found = localPath(img.getAttribute('src'), file);
+      if (!found) continue;
+      img.setAttribute('data-cw-img', found);
+      if (!wanted.has(found) && wanted.size < MAX_IMAGES) wanted.set(found, null);
+    }
+    await Promise.all([...wanted.keys()].map(async found => {
+      try {
+        const res = await fetch(`${base}/preview-image?${new URLSearchParams({ root: state.rootId || '', path: found })}`, { cache: 'no-store', credentials: 'same-origin' });
+        if (!res.ok || !(res.headers.get('content-type') || '').startsWith('image/')) return;
+        const blob = await res.blob();
+        wanted.set(found, await new Promise(resolve => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => resolve(null); reader.readAsDataURL(blob); }));
+      } catch { /* left out */ }
+    }));
+    return wanted;
   }
   async function paintWeb() {
     const ticket = ++webTicket;
@@ -673,7 +701,7 @@ export async function openChatWorkspace(sessionId, { path = '', card = '', view:
     if (data.binary || data.too_large) { viewport.dataset.path = ''; emptyPage(viewport, webStatus, `${data.name} is too large to show as a page (${sizeLabel(data.size)}).`); return; }
     let parsed = null;
     try { parsed = new DOMParser().parseFromString(data.content, 'text/html'); } catch { /* shown as it is */ }
-    const [{ DOMPurify }, sheets] = await Promise.all([import('./vendor/chat-vendor.js'),
+    const [{ DOMPurify }, images, sheets] = await Promise.all([import('./vendor/chat-vendor.js'), pageImages(parsed, file),
       Promise.all((parsed ? sheetPaths(parsed, file) : []).map(sheet => read(`/file?${new URLSearchParams({ path: sheet, root: state.rootId })}`).then(found => found?.content || '', () => '')))]);
     if (disposed || ticket !== webTicket) return;
     // A link keeps its look (its class and style) and loses what makes it a link: nothing in the page goes anywhere.
@@ -684,14 +712,22 @@ export async function openChatWorkspace(sessionId, { path = '', card = '', view:
       link.replaceWith(span);
     }
     const safe = DOMPurify.sanitize(parsed ? parsed.documentElement.outerHTML : data.content, { WHOLE_DOCUMENT: true, FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'base', 'meta', 'link', 'a'],
-      FORBID_ATTR: ['srcset', 'src', 'href', 'poster', 'background'] });
+      FORBID_ATTR: ['srcset', 'src', 'href', 'poster', 'background'], RETURN_DOM: true });
+    // The page's own pictures go back in as the data: addresses read above; nothing else gets a source.
+    let shown = 0;
+    for (const img of safe.querySelectorAll('img[data-cw-img]')) {
+      const data = images.get(img.getAttribute('data-cw-img'));
+      img.removeAttribute('data-cw-img');
+      if (data && /^data:image\//.test(data)) { img.setAttribute('src', data); shown++; }
+    }
+    const html = safe.outerHTML;
     const css = sheets.filter(Boolean).map(text => `<style>${text.replace(/<\/style/gi, '<\\/style')}</style>`).join('');
     const frame = el('iframe', { class: 'cw-site', title: `Preview of ${file}`, referrerpolicy: 'no-referrer' });
     frame.setAttribute('sandbox', '');
-    frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="${PAGE_POLICY}"><style>body{margin:24px;font-family:system-ui;color:#202124;background:white}</style>${css}${safe}`;
+    frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="${PAGE_POLICY}"><style>body{margin:24px;font-family:system-ui;color:#202124;background:white}</style>${css}${html}`;
     viewport.replaceChildren(el('div', { class: 'cw-site-frame' }, [frame]));
     viewport.dataset.path = file;
-    webStatus.replaceChildren(el('span', { text: 'A still preview: scripts, links and pictures are off' }), ...(state.note ? [el('span', { class: 'cw-legend', text: state.note })] : []),
+    webStatus.replaceChildren(el('span', { text: shown ? `A still preview: scripts and links are off; ${shown} of its own ${shown === 1 ? 'picture' : 'pictures'} shown` : 'A still preview: scripts and links are off' }), ...(state.note ? [el('span', { class: 'cw-legend', text: state.note })] : []),
       el('button', { type: 'button', class: 'cw-link cw-status-end', text: 'Show the source', onclick: () => openFile(file, 'code') }));
   }
 
