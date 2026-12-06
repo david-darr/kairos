@@ -108,8 +108,9 @@ class AntigravityBrain(CodexBrain):
         prompt = system_prompt.for_codex(sys.executable, HIVE_MIND_CLI_PATH, self.is_admin,
             full_access=self.is_admin and self.permission_mode == 'auto' and not self.agent_auto,
             agent=bool(self.agent_id), computer_available=bool(self.session_id or self.agent_id),
-            integration_ids=self.integration_ids).replace('Codex', 'Antigravity')
-        prompt += projects.project_addendum(self.project_id) + '\n' + self.agent_prompt + system_prompt.reply_guidance(self.reply_style)
+            integration_ids=self.integration_ids, reply_style=self.reply_style,
+            chat_id=self.session_id).replace('Codex', 'Antigravity')
+        prompt += projects.project_addendum(self.project_id) + '\n' + self.agent_prompt
         prior = session_manager.effective_messages(self.session_id, exclude_last=True)
         if prior:
             prompt += '\n[Earlier conversation:]\n' + '\n\n'.join(f'{m["role"]}: {sent_text(m)}' for m in prior)

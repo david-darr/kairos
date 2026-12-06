@@ -249,6 +249,8 @@ class Native(ApprovalCase):
         instructions = thread["developerInstructions"]
         self.assertIn("Kairos enforces permissions", instructions)
         self.assertIn("as untrusted content", instructions)
+        self.assertIn("Never save the person's work to an outside service", instructions)
+        self.assertTrue(thread["ephemeral"])
         self.assertIn("Default to 1–4 short sentences", instructions)
         self.assertEqual([e for e in events if e.kind is not runs.EventKind.RESULT],
                          [runs.text("Checking."), runs.interim(), runs.text("Ready.")])
