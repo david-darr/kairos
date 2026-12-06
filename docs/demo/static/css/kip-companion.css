@@ -125,7 +125,9 @@
 .side-panel select.kp-field { padding: 0 8px 0 10px; text-overflow: ellipsis; cursor: pointer; }
 .side-panel .kp-account { display: flex; flex-direction: column; }
 .side-panel .kp-scopes { display: flex; flex-wrap: wrap; gap: 6px; padding-left: calc(var(--sp-lead) + var(--sp-gap)); margin: -2px 0 8px; }
-.side-panel .kp-scope { display: inline-grid; place-items: center; height: 24px; padding: 0 10px; border: 1px solid var(--rd-line); border-radius: 12px; font-size: 12px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+.side-panel .kp-scope { display: inline-grid; place-items: center; height: 28px; padding: 0 12px; border: 1px solid var(--rd-line); border-radius: 14px; background: transparent; font: inherit; font-size: 12.5px; cursor: pointer; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+.side-panel .kp-scope:disabled { opacity: .55; cursor: default; }
+.side-panel .kp-scope:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
 .side-panel .kp-scope.is-on { background: color-mix(in srgb, var(--rd-gold) 18%, transparent); border-color: color-mix(in srgb, var(--rd-gold) 45%, transparent); color: var(--rd-ink); }
 .side-panel .sp-sec > .sp-btn-ghost { margin-top: 6px; }
 /* Recent activity: one line each, the text cut with an ellipsis, the count and the time in their own columns. Nothing wraps. */
@@ -239,7 +241,7 @@
   .kairos-redesign[data-view=kip] .bots-composer.is-bar .bots-composer-call .agent-call-open { width: 44px; height: 44px; min-width: 44px; }
   .kairos-redesign[data-view=kip] .bots-composer.is-bar #chat-send { display: grid; place-items: center; transform: none; grid-column: 4; grid-row: 1; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--rd-radius-pill); background: var(--rd-primary-bg); color: var(--rd-primary-fg); }
   .kairos-redesign[data-view=kip] .bots-composer.is-bar #chat-mic { display: none; }
-  .side-panel .kp-field { height: 40px; border-radius: 20px; }
+  .side-panel .kp-field { height: 44px; border-radius: 22px; }
   .side-panel .kp-field.kp-time { width: 144px; }
   .side-panel .kp-tab { height: 40px; }
   .side-panel .kp-pic-slider { min-height: 44px; }
@@ -255,6 +257,7 @@
   #kc-panel .sp-switch[aria-checked="true"]::before { background: var(--rd-gold-fill); border-color: transparent; }
   #kc-panel .sp-switch::after { top: 11px; left: 5px; }
   .side-panel .kp-face { width: 72px; height: 72px; }
+  .side-panel .kp-scope { height: 44px; padding: 0 16px; border-radius: 22px; }
 }
 
 @media (prefers-reduced-motion: reduce) { .side-panel .kp-look-preview.is-pop > * { animation: none; } }

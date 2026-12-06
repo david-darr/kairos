@@ -293,3 +293,8 @@
 .model-share-person { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
 .user-reset input { max-width: 320px; }
 .model-shares[hidden], .user-reset[hidden] { display: none; }
+
+/* Model for designing (Wave 4): a 44 px target on a phone. */
+@media (max-width: 768px) {
+  .design-model-setting .custom-select-btn { min-height: 44px; }
+}
