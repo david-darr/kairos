@@ -37,7 +37,7 @@ def clean_data(kind, data):
     if kind == "proactive" and (not isinstance(value["items"], list) or not 1 <= len(value["items"]) <= 3):
         raise ValueError("A daily note needs one to three suggestions")
     if kind == "onboarding":
-        if value["step"] not in ("greeting", "name", "look", "closing"):
+        if value["step"] not in ("greeting", "name", "look", "access", "closing"):
             raise ValueError("Unknown setup step")
         for field in ("title", "text", "answer", "current_name"):  # plain short text, never markup the page would trust
             if field in value:

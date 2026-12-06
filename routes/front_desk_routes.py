@@ -82,7 +82,7 @@ async def look_options(user: str = Depends(require_user)):
 
 class OnboardingBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["begin", "name", "keep", "skip", "skip_all", "resume"]
+    action: Literal["begin", "name", "keep", "skip", "skip_all", "resume", "done"]
     name: str | None = Field(default=None, max_length=200)
 
 

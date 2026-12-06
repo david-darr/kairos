@@ -257,7 +257,7 @@ class FrontDeskCase(unittest.TestCase):
         source = (Path(__file__).parent / "fixtures" / "bots-fdbot-backend.cjs").read_text(encoding="utf-8")
         samples = json.loads(source.split("const CARD_SAMPLES = JSON.parse(String.raw`", 1)[1].split("`);", 1)[0])
         front_desk.ensure()
-        self.assertEqual(set(samples), cards.KINDS - {"proactive"})
+        self.assertEqual(set(samples), cards.KINDS)
         for kind, data in samples.items():
             message = cards.post_card(front_desk.main_thread_id(), kind, data, key=f"wire:{kind}")
             self.assertEqual(message["fd_data"], data, kind)
