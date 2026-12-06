@@ -12,7 +12,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const root = path.resolve(__dirname, '..');
 const output = path.join(root, '.kairos-notes', 'shots');
 const looks = { night: '#1b1612', light: '#f3eadb' };
-const tabs = { crm: '.crm-task', school: '.school-course-card' };
+const tabs = { crm: '.crm-task', school: '.school-course-row' };
 const tabSlugs = Object.keys(tabs);
 const python = process.env.KAIROS_TEST_PYTHON || path.join(root, '.venv',
   process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
@@ -60,7 +60,7 @@ function readLayout(doc = document, viewport = window) {
   const { documentElement, body } = doc;
   const style = node => viewport.getComputedStyle(node);
   const view = doc.querySelector('#view-content');
-  const title = style(view.querySelector('.crm-title, .view-header h2'));
+  const title = style(view.querySelector('.crm-title, .school-title, .view-header h2'));
   const narrowButtons = [...view.querySelectorAll('button, .btn, [role="button"], [role="tab"], summary')].flatMap(node => {
     const rect = node.getBoundingClientRect();
     return !rect.width || !rect.height || style(node).visibility === 'hidden' ||
@@ -194,7 +194,7 @@ async function main() {
           if (width === 390) {
             const shot = await cdp('Page.captureScreenshot');
             fs.writeFileSync(path.join(output, label + '.png'), Buffer.from(shot.data, 'base64'));
-            const disclosure = slug === 'crm' ? '.crm-more-filters' : '.school-overview > details';
+            const disclosure = slug === 'crm' ? '.crm-more-filters' : '.school-settings';
             await evaluate(`document.querySelector(${JSON.stringify(disclosure + ' > summary')}).click()`);
             const expanded = await evaluate(`(${readLayout})()`);
             assert.deepEqual(expanded.overflowing, [], label + ' expanded disclosure overflow');

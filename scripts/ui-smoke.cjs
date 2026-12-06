@@ -1692,8 +1692,8 @@ app.whenReady().then(async () => {
           // (sessionChat.js): model choice, composer, Open in Chats.
           // Opening an assignment syncs your work into the course chat on purpose.
           const schoolWrites = writes.length;
-          await waitFor("[...document.querySelectorAll('.card-row .title')].some(t=>t.textContent==='Review the project brief')");
-          await js("[...document.querySelectorAll('.card-row .title')].find(t=>t.textContent==='Review the project brief').closest('.card-row').click()");
+          await waitFor("[...document.querySelectorAll('.school-task-title strong')].some(t=>t.textContent==='Review the project brief')");
+          await js("[...document.querySelectorAll('.school-task-title strong')].find(t=>t.textContent==='Review the project brief').closest('.school-task').click()");
           await waitFor("!!document.querySelector('.school-course-chat .session-chat .side-chat-input')");
           await waitFor("document.querySelectorAll('.school-course-chat .msg').length > 0");
           assert.ok(await js("!!document.querySelector('.school-course-chat .session-chat-models .custom-select') && [...document.querySelectorAll('.school-course-chat button')].some(b=>b.textContent==='Open in Chats')"), label + " School course chat has model choice and Open in Chats");

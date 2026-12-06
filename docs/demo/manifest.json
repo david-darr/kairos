@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "f2ec7299eb29f0298e38d030670050b6b1a8c6ec7b7cdfa6395d08282083be5f",
+  "app.js": "3f633391e5fd5b9d09a0395c9061dc05b61850aa59b1eba6473458429cb95d72",
   "fixtures.js": "1d9bd05a5b6ad5c11552d68f8f133d14e8ac18243d9d6cad9b87eceb8f069233",
   "index.html": "f18c3ebfb0c4cce9864212fa700278a0c8c9e1273febe791213781709e61f714",
   "shim.js": "1600be44c99a0cedb40a9198cda8440c08003e807a74aa1779f8e315dd5a64a7",
@@ -1223,6 +1223,7 @@
   "static/vendor/three/three.core.js": "9edde002b066a9a05676a6127f67735b62baf399bdea529f2f7e31657da769e6",
   "static/vendor/three/three.module.js": "9052042d676cb0fdc1ddfefe193053f34b7ac0513a616fdac4535d49987812ea",
   "tabs/crm/view.css": "55c515046e1065ca57b20ee80b539031910d44d746b2d1ad1344952dc9193c0e",
+  "tabs/school/view.css": "a42659d1155db93d0e81bf03ce65d0c64f066621a00b874a70388f9356bba9ed",
   "tabs/studio/view.css": "8a0ccf87630e1d16eacdaa7dc9cc2d0ebcaae0aaabf9751b01a254a3de955c68"
  },
  "sources": {
@@ -2902,7 +2903,8 @@
   "tabs/crm/view.css": "55c515046e1065ca57b20ee80b539031910d44d746b2d1ad1344952dc9193c0e",
   "tabs/crm/view.js": "edc137d14b07cfb0c7109de5b3d19ab9c5d5245e5d5fc73a7a3af5b7c2e422f6",
   "tabs/school/tab.json": "97ca66d011d3f675e7e725bcc758cb9c8c77e0a132b175728979fb8145453ed0",
-  "tabs/school/view.js": "ebdc4818f6ca446e2aae949af7ea3f08a7f46eaa6dc0320e7da1e4d1befc6399",
+  "tabs/school/view.css": "a42659d1155db93d0e81bf03ce65d0c64f066621a00b874a70388f9356bba9ed",
+  "tabs/school/view.js": "089e7cf70b837e8169c0cdef22ffc7ea97098eaab246c5fc23621db31a88932b",
   "tabs/studio/tab.json": "b9d8257378aa63144ac9eae782f9d8c6b4594f70812f6651d636b560caf9cbaf",
   "tabs/studio/view.css": "8a0ccf87630e1d16eacdaa7dc9cc2d0ebcaae0aaabf9751b01a254a3de955c68",
   "tabs/studio/view.js": "1f189ddfedc346baeac2ea6a1097a287fe53094e434f76820a17b4e62c9fdf76"

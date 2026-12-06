@@ -114,6 +114,7 @@ ELECTRON_SUITES = {
     "preview-smoke": ["electron/forgePreview.js", "static/js/forgeAppPreview.js", "scripts/preview-smoke.cjs"],
     "bg-tasks-smoke": ["static/js/backgroundTasks.js", "static/css/background-tasks.css", "routes/background_task_routes.py", "scripts/bg-tasks-smoke.cjs"],
     "crm-smoke": ["tabs/crm/*", "scripts/crm-smoke.cjs"],
+    "school-smoke": ["tabs/school/*", "scripts/school-smoke.cjs"],
     "usage-overlay-smoke": ["electron/usage-overlay*", "static/js/usage-overlay*.js", "static/css/usage-overlay*", "scripts/usage-overlay-smoke.cjs"],
     "roblox-smoke": ["tabs/roblox/*", "static/js/roblox*.js", "scripts/roblox-smoke.cjs"],
     "video-render-smoke": ["electron/designRender.js", "static/motion/*", "core/video_*.py", "core/ffmpeg_tools.py",
