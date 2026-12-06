@@ -287,17 +287,6 @@ html[data-phone-tab="true"] #view-content :is(.card, .panel, .tab-section, [clas
 }
 html[data-phone-tab="true"] #view-content .tab-section { padding: 16px; }
 html[data-phone-tab="true"] #view-content :is(.card, .tab-section) > :first-child { margin-block-start: 0; }
-html[data-phone-tab="true"] #view-content .school-overview > .document-grid {
-  background: var(--phone-surface);
-  border-radius: var(--phone-radius-card);
-}
-html[data-phone-tab="true"] #view-content .school-overview .school-course-card {
-  background: transparent;
-  border: 0;
-  border-bottom: 1px solid var(--phone-line);
-  border-radius: 0;
-}
-html[data-phone-tab="true"] #view-content .school-overview .school-course-card:last-child { border-bottom: 0; }
 html[data-phone-tab="true"] #view-content :is(.tab-list, .list-group) {
   list-style: none;
   padding: 0;
