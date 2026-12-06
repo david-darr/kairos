@@ -16,6 +16,7 @@
 import { api, el } from './api.js';
 import * as chatStream from './chatStream.js';
 import { registry } from './chatRailSections.js';
+import './chatRailContext.js';   // the Context section (R2) registers itself
 
 const ICON_FAMILY = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3.5" width="7" height="5" rx="1.2"/><rect x="14" y="10" width="7" height="5" rx="1.2"/><rect x="14" y="17" width="7" height="4.5" rx="1.2"/><path d="M6.5 8.5v11h7.5M6.5 12.5h7.5"/></svg>';
 const phone = () => matchMedia('(max-width: 768px)').matches;
@@ -24,7 +25,10 @@ const OPEN_FROM = 1400;                   // open by default from this window wi
 const remembered = () => { try { return localStorage.getItem(STORE); } catch { return null; } };
 const remember = open => { try { localStorage.setItem(STORE, open ? 'open' : 'closed'); } catch { /* optional */ } };
 
-export function mountSessionRail({ header, side, getSessionId, open, tasks = null, openConnectors = null, openSettings = null, openWorkspace = null, workspaceInfo = null }) {
+export function mountSessionRail({ header, side, getSessionId, open, tasks = null, openConnectors = null, openSettings = null, openWorkspace = null, workspaceInfo = null, compact = null }) {
+  // Background tasks stopped from the rail in this window: id -> 'stopping' | 'stopped' | 'failed' (chatRailSections.js background).
+  const stops = new Map();
+  let contextPending = false;   // the context chip asked for the Context section: bring it into view once drawn
   let family = null, data = null, reason = null, isOpen = false, disposed = false, request = 0, timer = 0, poll = 0, liveKey = '', expandTasks = false, focusPending = false, askedBlank = false;
   const toggle = el('button', { type: 'button', class: 'chat-pane-icon chat-family-toggle',
     'aria-expanded': 'false', 'aria-controls': 'chat-side-panel', 'aria-label': 'Session rail', title: 'Session rail' });
@@ -53,9 +57,9 @@ export function mountSessionRail({ header, side, getSessionId, open, tasks = nul
 
   function draw() {
     const back = focusKey();
-    const ctx = { data, family, tasks: tasks?.getItems?.() || [], phone: phone(), expandTasks,
+    const ctx = { data, family, tasks: tasks?.getItems?.() || [], phone: phone(), expandTasks, sessionId: getSessionId(), stops,
       workspace: reason, changes: workspaceInfo?.(getSessionId()) || null,
-      jump, stop, redraw: () => draw(), showMoreTasks: () => { expandTasks = true; draw(); },
+      jump, stop, stopTask, compact: compact ? button => { leaveSheet(); return compact(button); } : null, redraw: () => draw(), showMoreTasks: () => { expandTasks = true; draw(); },
       openConnectors: () => { if (phone() || !openConnectors) { leaveSheet(); openSettings?.(); } else openConnectors(); },
       openSettings: () => { leaveSheet(); openSettings?.(); },
       openWorkspace: view => { leaveSheet(); openWorkspace?.(view); },
@@ -105,6 +109,7 @@ export function mountSessionRail({ header, side, getSessionId, open, tasks = nul
       document.dispatchEvent(new CustomEvent('kairos:workspace-reason', { detail: { sessionId, reason } }));
     }
     paint();
+    if (contextPending && wide && shown()) { contextPending = false; body.querySelector('[data-rail-section="context"]')?.scrollIntoView({ block: 'nearest' }); }
     // Asked for by the person: once its rows are drawn, focus goes from the panel's header to the first chat in the list.
     if (focusPending && wide) {
       focusPending = false;
@@ -131,6 +136,21 @@ export function mountSessionRail({ header, side, getSessionId, open, tasks = nul
 
   function jump(id) { leaveSheet(); open(id); }
 
+  // The stop square on a background task (2026-12-05): the task's own stop route (stopRouteFor). Stopping shows at once;
+  // the row keeps a Stopped mark once the list says so, and a refused stop says it could not.
+  async function stopTask(task, route) {
+    const sessionId = getSessionId();
+    if (!route || stops.get(task.id) === 'stopping') return;
+    stops.set(task.id, 'stopping'); draw();
+    const ok = await api(route, { method: 'POST', toast: false }).then(() => true, () => false);
+    if (disposed || getSessionId() !== sessionId) return;
+    stops.set(task.id, ok ? 'stopped' : 'failed');
+    if (ok) await tasks?.refresh?.();
+    draw();
+    // Focus stays on the row, not on a stop button that is gone.
+    if (ok && document.activeElement === document.body) body.querySelector(`.csr-task[data-task-id="${CSS.escape(task.id)}"]`)?.focus({ preventScroll: true });
+  }
+
   async function stop(id) {
     await api('/api/chat/live/stop', { method: 'POST', body: JSON.stringify({ session_id: id }) }).catch(() => null);
     soon(150);
@@ -150,7 +170,7 @@ export function mountSessionRail({ header, side, getSessionId, open, tasks = nul
   toggle.addEventListener('click', () => (shown() ? side.dismiss('session') : show()));
   document.addEventListener('keydown', onKey, true);
   // Another chat opened: read its session (the panel stays and follows the chat).
-  const onSession = () => { reason = null; side.sync(); soon(0); };
+  const onSession = () => { reason = null; stops.clear(); side.sync(); soon(0); };
   document.addEventListener('kairos:chat-session', onSession);
   // The panel changed what it shows (the workspace opened or closed, a side pane took the place): the button follows.
   const onPanel = () => { toggle.setAttribute('aria-expanded', String(shown())); toggle.setAttribute('aria-pressed', String(shown())); };
@@ -173,8 +193,15 @@ export function mountSessionRail({ header, side, getSessionId, open, tasks = nul
   side.sync();
   if (!shown()) load();
 
+  // The context chip under the prompt: show the session and bring its Context section into view.
+  const revealContext = () => { const node = body.querySelector('[data-rail-section="context"]'); if (!node) return false; node.scrollIntoView({ block: 'nearest' }); return true; };
   return {
     refresh: () => soon(0),
+    showContext() {
+      if (shown()) { revealContext(); return; }
+      contextPending = true; show();
+    },
+
     dispose() {
       disposed = true; clearTimeout(timer); clearTimeout(poll); clearTimeout(watching); clearInterval(clock); detach();
       document.removeEventListener('visibilitychange', onVisible);

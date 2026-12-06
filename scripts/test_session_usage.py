@@ -6,7 +6,10 @@ What these prove, with fixture runs and no real model:
 - a provider that reported no usage gives null, never 0, and the result says how many runs reported;
 - a reply that arrived whole (Codex) has tok/s null ("n/a" in the meter);
 - a fork counts only its own runs; a helper is counted by its chat, or by its parent run;
-- the route answers the chat's owner only: another account gets 404, an admin included.
+- the route answers the chat's owner only: another account gets 404, an admin included;
+- when a chat compacts itself (the Session Rail's Context, R2): Claude Code keeps its 33K buffer, Codex its
+  threshold, a local or API chat its own threshold only while automatic compaction is on; unknown is None, never 0,
+  and /context and /rail carry it.
 """
 import os
 import sys
@@ -136,6 +139,35 @@ class Store(unittest.TestCase):
         self.assertEqual((fork["turns"], fork["helper_runs"], fork["output_tokens"]), (1, 0, 5))
 
 
+class CompactionPoint(unittest.TestCase):
+    def test_claude_keeps_its_buffer(self):
+        point = session_usage.compaction_point("claude_cli", {"used_tokens": 300_000, "capacity_tokens": 400_000})
+        self.assertEqual(point, {"compact_at_tokens": 367_000, "reserved_tokens": 33_000, "until_compact_tokens": 67_000})
+
+    def test_past_the_point_is_zero_left_not_negative(self):
+        point = session_usage.compaction_point("claude_cli", {"used_tokens": 390_000, "capacity_tokens": 400_000})
+        self.assertEqual(point["until_compact_tokens"], 0)
+
+    def test_codex_reading_already_against_its_limit(self):
+        point = session_usage.compaction_point("codex_cli", {"used_tokens": 100_000, "capacity_tokens": 240_000,
+                                                             "capacity_source": "codex_compact_limit"})
+        self.assertEqual(point, {"compact_at_tokens": 240_000, "reserved_tokens": 0, "until_compact_tokens": 140_000})
+
+    def test_api_chat_only_with_automatic_compaction(self):
+        state = {"used_tokens": 50_000, "capacity_tokens": 128_000, "model": "some-model"}
+        on = session_usage.compaction_point("api", state)
+        self.assertTrue(0 < on["compact_at_tokens"] <= 128_000)
+        self.assertEqual(on["reserved_tokens"], 128_000 - on["compact_at_tokens"])
+        self.assertEqual(on["until_compact_tokens"], on["compact_at_tokens"] - 50_000)
+        self.assertEqual(set(session_usage.compaction_point("api", state, auto_compact=False).values()), {None})
+        self.assertEqual(set(session_usage.compaction_point("local", {**state, "estimated_occupancy": True}).values()), {None})
+
+    def test_unknown_is_none_never_zero(self):
+        for kind, state in (("claude_cli", None), ("claude_cli", {"used_tokens": 9}), ("claude_cli", {"used_tokens": None, "capacity_tokens": 400_000}),
+                            ("antigravity_cli", {"used_tokens": 9, "capacity_tokens": 400_000}), (None, {"used_tokens": 9, "capacity_tokens": 400_000})):
+            self.assertEqual(set(session_usage.compaction_point(kind, state).values()), {None}, (kind, state))
+
+
 class Route(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -174,6 +206,24 @@ class Route(unittest.TestCase):
         # Multi-account is locked: an admin cannot read another account's chats.
         self.assertEqual(self.clients["david"].get(f"/api/sessions/{bea_chat}/usage").status_code, 404)
         self.assertEqual(self.clients["bea"].get(f"/api/sessions/{david_chat}/usage").status_code, 404)
+
+    def test_context_and_rail_say_when_it_compacts(self):
+        from unittest import mock
+        from core import accounts
+        from core.session_manager import session_manager
+        from core.auth import auth_manager
+        chat = self._chat_with_run("david")
+        with accounts.as_account(auth_manager.account_id("david")):
+            session_manager.set_context_state(chat, {"used_tokens": 120_000, "capacity_tokens": 400_000, "percent": 30.0,
+                                                     "measurement": "request", "model": "m1"})
+        with mock.patch("routes.session_routes.model_endpoints.get_endpoint", return_value={"kind": "claude_cli", "id": "e1"}):
+            context = self.clients["david"].get(f"/api/sessions/{chat}/context").json()
+            rail = self.clients["david"].get(f"/api/sessions/{chat}/rail").json()["context"]
+        for answer in (context, rail):
+            self.assertEqual((answer["kind"], answer["until_compact_tokens"], answer["reserved_tokens"], answer["compact_at_tokens"]),
+                             ("claude_cli", 247_000, 33_000, 367_000), answer)
+        self.assertIsNone(rail["parts"], "a Claude Code chat has no parts: the rail says only the total is known")
+        self.assertEqual(self.clients["bea"].get(f"/api/sessions/{chat}/context").status_code, 404)
 
 
 if __name__ == "__main__":

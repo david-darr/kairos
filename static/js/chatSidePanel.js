@@ -10,9 +10,12 @@
 //   side.sync();                 // a view's own `wanted()` changed (a chat opened, a file was written): show what is due
 //   view.update({ title, actions });   view.remove();
 //
-// Which view shows: the wanted view with the highest priority (the workspace over the session), and none at all while one of
-// the chat's other side panes (Makes, Browser, Computer, Files, Background tasks) is open: one right-side surface at a
-// time. When that pane closes, or the workspace is closed, what is still wanted comes back by itself, without focus.
+// Which view shows: the wanted view with the highest priority. The chat's other side panes (Makes, Browser, Computer, Files,
+// Background tasks: chatPaneLayout.js mountChatPane) are a view here too, 'pane', over the workspace and the session (2026-12-05,
+// cw-fix open item 6): they are put inside this panel with `hostPane`, so the chat has one right-side box at every desktop
+// width, never a second one. The pane brings its own header (the same 56 px row and close button), so the shell's is hidden
+// for it, and it handles its own Escape. When it closes, what is still wanted comes back by itself, without focus. On a phone
+// a pane keeps its own full screen (one surface at a time there too: the session sheet steps aside while it is open).
 //
 // Width: a `wide` view (the workspace: a tree and a code viewer) shares the row with the chat, at the width the other
 // side panes use and remember (the divider drags it); any other view is the shell's 360 px. The top, right and bottom
@@ -87,8 +90,12 @@ export function mountChatSidePanel({ host, main }) {
     }
   }
   const paneOpen = () => host.classList.contains('has-pane');
+  let hosted = null;   // the side pane shown inside this panel: { node, close, size }
+  const paneHolder = el('div', { class: 'csp-pane-holder' });
   const due = () => {
-    if (disposed || paneOpen()) return null;
+    if (disposed) return null;
+    if (hosted) return views.get('pane') || null;
+    if (paneOpen()) return null;
     return [...views.values()].filter(view => view.wanted()).sort((a, b) => b.priority - a.priority)[0] || null;
   };
 
@@ -99,6 +106,11 @@ export function mountChatSidePanel({ host, main }) {
     panel.root.dataset.view = view?.id || '';
     panel.root.classList.toggle('is-wide', !!view?.wide);
     panel.root.classList.toggle('is-sheet', sheet);
+    // A side pane: its own header and Escape, and the width it asks for when the panel floats (md or lg).
+    const pane = view?.id === 'pane';
+    panel.root.classList.toggle('is-pane', pane);
+    if (pane) { panel.root.dataset.ownEscape = 'true'; panel.root.dataset.paneSize = hosted?.size || 'lg'; }
+    else { delete panel.root.dataset.ownEscape; delete panel.root.dataset.paneSize; }
     if (narrow && view) { panel.root.setAttribute('role', 'dialog'); panel.root.setAttribute('aria-modal', 'true'); }
     else { panel.root.setAttribute('role', 'complementary'); panel.root.removeAttribute('aria-modal'); }
     backdrop.hidden = !sheet;
@@ -132,6 +144,7 @@ export function mountChatSidePanel({ host, main }) {
     if (!view) return;
     const active = document.activeElement;
     if (active && active !== document.body && !panel.root.contains(active)) opener = active;
+    hosted?.close();
     if (paneOpen()) disposeChatPanes(host);
     for (const other of views.values()) if (other !== view && other.priority > view.priority && other.wanted()) other.dismiss();
     sync({ focus: true });
@@ -169,6 +182,29 @@ export function mountChatSidePanel({ host, main }) {
     };
   }
 
+  // -- the chat's other side panes, inside this panel ---------------------------------------------------------------
+  register('pane', { title: '', label: 'Side pane', node: paneHolder, priority: 3,
+    wanted: () => !!hosted, dismiss() { hosted?.close(); } });
+  /** Show a side pane inside the panel (chatPaneLayout.js). `divider` is its resize handle, kept just before the panel; `close` closes
+   *  the pane (another view asked for the place). Returns { release() } for when the pane goes. */
+  function hostPane(node, { close, divider = null, size = '' } = {}) {
+    hosted = { node, close, size };
+    sync();
+    if (divider && panel.root.parentNode === host) host.insertBefore(divider, resizerBefore());
+    // Moved without reloading what is in it where the browser can (an app or document frame).
+    for (const old of [...paneHolder.children]) if (old !== node) old.remove();
+    if (node.parentNode !== paneHolder) { if (paneHolder.moveBefore && node.isConnected) paneHolder.moveBefore(node, null); else paneHolder.append(node); }
+    return {
+      release() {
+        if (hosted?.node !== node) return;
+        hosted = null;
+        // A pane replacing this one is put in before this runs: nothing else flashes in between.
+        queueMicrotask(() => sync());
+      },
+    };
+  }
+  const resizerBefore = () => (handle.parentNode === host ? handle : panel.root);
+
   // Tab stays inside a phone sheet, like the app's other sheets.
   const onKey = event => {
     if (event.key !== 'Tab' || !shown || !phone() || !panel.root.contains(document.activeElement)) return;
@@ -188,7 +224,7 @@ export function mountChatSidePanel({ host, main }) {
   observer.observe(host);
 
   const api = current = {
-    panel, register, request, dismiss, sync,
+    panel, register, request, dismiss, sync, hostPane, host,
     /** The id of the view on screen, or null. */
     view: () => shown?.id || null,
     isShowing: id => shown?.id === id,

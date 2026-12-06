@@ -42,13 +42,17 @@ function stepNode(step, detailFor, key, onOpenFile) {
   return node;
 }
 
-/** The file cards under a reply: `onOpen(path)` opens one. */
+/** The file cards under a reply: `onOpen(path)` opens one. On a phone (chat P1, 2026-12-05) one card stands for them all,
+ * "3 files changed · View", and opens the workspace at its Changes view (`onOpen(path, 'changes')`): it never opens by itself. */
 export function fileCardsNode(steps, onOpen) {
   const cards = model.fileCards(steps);
   if (!cards.length) return null;
-  return el('div', { class: 'work-files', role: 'group', 'aria-label': 'Files this reply wrote' }, cards.map(card =>
+  const count = `${cards.length} ${cards.length === 1 ? 'file' : 'files'} changed`;
+  const summary = el('button', { type: 'button', class: 'work-files-summary', 'aria-label': `${count}. View them in the workspace`, onclick: () => onOpen?.(cards[0].path, 'changes') },
+    [builtinMark('edit', 16), el('span', { class: 'work-file-name', text: count }), el('span', { class: 'work-files-view', text: '· View' })]);
+  return el('div', { class: 'work-files', role: 'group', 'aria-label': 'Files this reply wrote' }, [summary, ...cards.map(card =>
     el('button', { type: 'button', class: 'work-file', title: card.path, 'aria-label': `Open ${card.path}`, onclick: () => onOpen?.(card.path) },
-      [builtinMark('edit', 16), el('span', { class: 'work-file-name', text: card.name })])));
+      [builtinMark('edit', 16), el('span', { class: 'work-file-name', text: card.name })]))]);
 }
 
 function frame() {

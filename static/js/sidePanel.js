@@ -50,7 +50,8 @@ export function createSidePanel({ id = '', label = '', title = '', onClose } = {
   const root = make('aside', { class: 'side-panel', id: id || undefined, 'aria-label': label || title || undefined, hidden: true }, [head, body, foot]);
   // Escape closes the panel when the key was pressed inside it: one level back first when there is one.
   const onKey = event => {
-    if (event.key !== 'Escape' || event.defaultPrevented || root.hidden) return;
+    // A view that handles its own Escape (the chat panel's side panes) says so with data-own-escape.
+    if (event.key !== 'Escape' || event.defaultPrevented || root.hidden || root.dataset.ownEscape === 'true') return;
     event.preventDefault(); event.stopPropagation();
     if (back) back(); else onClose?.();
   };

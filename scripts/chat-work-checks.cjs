@@ -183,8 +183,16 @@ module.exports = async ({ js, win, waitFor, delay, navigate, work, root }) => {
     win.setContentSize(390, 844); await delay(600);
     await openChat('w1');
     await waitFor("document.querySelectorAll('#chat-messages .work-strip').length === 1");
-    const targets = await js("[document.querySelector('#chat-messages .work-strip > summary'), ...document.querySelectorAll('#chat-messages .work-file')].map(n => Math.round(n.getBoundingClientRect().height))");
-    assert.ok(targets.every(h => h >= 44), 'strip and file cards are 44 px targets on a phone: ' + targets);
+    const targets = await js("[document.querySelector('#chat-messages .work-strip > summary'), document.querySelector('#chat-messages .work-files-summary')].map(n => Math.round(n.getBoundingClientRect().height))");
+    assert.ok(targets.every(h => h >= 44), 'strip and the files card are 44 px targets on a phone: ' + targets);
+    // One card stands for the files on a phone (chat P1): "2 files changed · View", and it opens the workspace at Changes.
+    assert.equal(await js("[...document.querySelectorAll('#chat-messages .work-file')].filter(n => n.getClientRects().length).length"), 0, 'no card per file on a phone');
+    assert.equal(await js("document.querySelector('#chat-messages .work-files-summary').textContent"), '2 files changed· View');
+    assert.equal(await js("document.querySelectorAll('.chat-workspace-pane').length"), 0, 'the workspace never opens by itself on a phone');
+    await click('#chat-messages .work-files-summary');
+    await waitFor("document.querySelector('.chat-workspace-pane')?.dataset.mode === 'changes'");
+    await js("document.querySelector('.chat-side-panel .sp-close')?.click()");
+    await waitFor("!document.querySelector('.chat-workspace-pane')");
     assert.ok(!(await js("document.documentElement.scrollWidth > innerWidth + 1 || document.getElementById('chat-messages').scrollWidth > document.getElementById('chat-messages').clientWidth + 1")), 'no sideways scroll on a phone');
     await shot('phone-saved');
   } finally {

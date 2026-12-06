@@ -155,8 +155,8 @@ function messageCard(role, text, ts, status = 'complete', imageSources = [], fai
 }
 
 // A file card under a reply opens that file in the workspace pane; with no workspace listening it opens Chat files.
-function openWorkFile(sessionId, path) {
-  if (document.dispatchEvent(new CustomEvent('kairos:open-workspace-file', { detail: { sessionId, path }, cancelable: true }))) openChatFiles(sessionId);
+function openWorkFile(sessionId, path, view = null) {
+  if (document.dispatchEvent(new CustomEvent('kairos:open-workspace-file', { detail: { sessionId, path, view }, cancelable: true }))) openChatFiles(sessionId);
 }
 
 // Your attachments in the bubble (the media viewer, 2026-11-07): pictures in
@@ -199,7 +199,7 @@ function addRewindActions(messages, session) {
       mountComputerHistory(cards[index], session.id, msg.run_id);
     }
     const strip = msg.role === 'assistant' && msg.work?.steps?.length && !cards[index].querySelector('.work-strip')
-      && savedWorkStrip(msg.work, { runId: msg.run_id, notes: splitSaved(msg.content, msg.work).notes, onOpenFile: path => openWorkFile(session.id, path) });
+      && savedWorkStrip(msg.work, { runId: msg.run_id, notes: splitSaved(msg.content, msg.work).notes, onOpenFile: (path, view) => openWorkFile(session.id, path, view) });
     if (strip) {
       const body = cards[index].querySelector('.msg-body');
       cards[index].querySelector('.msg-connectors')?.remove();
@@ -716,7 +716,7 @@ function attachToInFlight(sessionId, messages, replyCard, replyBody, sendBtn) {
   const activity = createChatActivity();
   replyCard.insertBefore(activity.node, replyBody);
   // The turn's steps in one collapsed strip, with the model's notes folded in and a card for each file it wrote (chatWorkStrip.js).
-  const workStrip = liveWorkStrip({ onOpenFile: path => openWorkFile(sessionId, path) });
+  const workStrip = liveWorkStrip({ onOpenFile: (path, view) => openWorkFile(sessionId, path, view) });
   replyCard.insertBefore(workStrip.node, replyBody); replyBody.after(workStrip.files);
   // Deliberately not touching sendBtn.disabled here: syncChatBusy() below
   // owns that control now and flips it into stop mode, so disabling it would
@@ -1291,6 +1291,7 @@ export async function render(container, tabId, options = {}) {
     autoModeOption.disabled = !status.is_admin;
     permissionMenu.querySelector('[data-mode="auto"]').disabled = !status.is_admin;
     slashAdmin = !!status.is_admin;
+    accountIsAdmin = slashAdmin;
     if (input.isConnected) slashSuggestions.update();
   }).catch(() => {});
   permissionMode.addEventListener('change', () => { headerModeSave = savePermissionMode(); });
@@ -1315,7 +1316,8 @@ export async function render(container, tabId, options = {}) {
   // Context meter (David's ask 2026-09-15): how full THIS chat's context is. Since 2026-12-04 it has no pill of its own: the
   // reading is one line in the Model usage popover (chatUsageRing.js), and Chat details has the full breakdown.
   // Model usage under the prompt (U1): the two-ring meter for this chat's model; its popover opens Chat details.
-  const usageRing = mountUsageRing({ onDetails: anchor => toggleUsageMeter(anchor) });
+  // From 70% a small Context chip beside it says the chat is getting full, and opens the Session rail at Context (R2).
+  const usageRing = mountUsageRing({ onDetails: anchor => toggleUsageMeter(anchor), onContext: () => sessionRail.showContext() });
 
   const sendBtn = promptBar.send;
 
@@ -1382,7 +1384,7 @@ export async function render(container, tabId, options = {}) {
   const sessionRail = mountSessionRail({ header: mobileHeader, side: sidePanel, getSessionId: () => activeSessionId,
     open: id => openSession(id, sessionsList, messages), tasks: backgroundTasks,
     openConnectors: () => openConnectorsPopup({ anchor: overflowBtn, sessionId: () => activeSessionId, onManage: openConnectorSettings }),
-    openSettings: openConnectorSettings, workspaceInfo: workspaceTotals,
+    openSettings: openConnectorSettings, workspaceInfo: workspaceTotals, compact: button => runCompact(button),
     openWorkspace: view => { if (activeSessionId) openChatWorkspace(activeSessionId, { view }); } });
   const offFold = onFoldChange(() => { if (sessionsList.isConnected) refreshSessions(sessionsList, messages, true); });
   const backgroundFollowup = event => { if (event.detail.sessionId === activeSessionId) { const msg = event.detail.message; messages.appendChild(messageCard('assistant', msg.content, msg.ts, 'complete', [], msg)); } };
@@ -2762,24 +2764,48 @@ export async function openProjectSettings(id) {
   openProjectModal(id ? await api(`/api/projects/${id}`) : null);
 }
 
+// Whether this account is an admin (from the chat view's status read): the project dialog's folder field.
+let accountIsAdmin = false;
+
 // project === null means "create" — everything else here handles both
 // modes with the same panel rather than a separate creation form.
 async function openProjectModal(project, opener = document.activeElement) {
+  const wasNew = !project;
   const nameInput = el("input", { class: "workspace-path-input", placeholder: "Project name", "aria-label": "Project name" });
   const instructionsInput = el("textarea", { class: "workspace-path-input", rows: "3", placeholder: "Custom instructions every chat in this project should follow (optional)", "aria-label": "Project instructions" });
   const docsBody = el("div", { class: "workspace-body" });
   const deleteBtn = el("button", { type: "button", class: "btn danger", text: "Delete Project" });
   const saveBtn = el("button", { type: "button", class: "btn rd-pill rd-pill-primary", text: "Save" });
+  // The project's folder (PJ1, 2026-12-05; admins only, routes/project_routes.py): new chats in the project start
+  // pinned to it. The field shows the folder as the server keeps it; Clear sends null.
+  const folderInput = el("input", { class: "workspace-path-input project-folder-input", placeholder: "C:\Users\you\Projects\my-app", "aria-label": "Project folder", spellcheck: "false" });
+  const folderClear = el("button", { type: "button", class: "btn project-folder-clear", text: "Clear", "aria-label": "Clear the project folder" });
+  const folderError = el("p", { class: "project-folder-error", role: "alert", hidden: true });
+  const folderRow = el("div", { class: "project-folder", hidden: true }, [
+    el("label", { class: "muted", text: "Folder: new chats in this project start in it (optional)" }),
+    el("div", { class: "project-folder-row" }, [folderInput, folderClear]), folderError]);
+  let savedFolder = null;
+  const folderFailure = error => {
+    const code = Number(String(error?.message || "").split(":")[0]);
+    if (code === 400) return "Kairos can't use that folder. Check that it exists on this computer and is a folder you can open.";
+    if (code === 403) return "Only an admin of this Kairos can set a project folder.";
+    if (code === 404) return "This project no longer exists.";
+    return "The folder could not be saved. Try again.";
+  };
+  folderClear.onclick = () => { folderInput.value = ""; folderError.hidden = true; folderInput.focus(); };
   const dialog = openPanelDialog({ title: "Project", opener, className: "workspace-panel", initialFocus: nameInput,
-    body: el("div", { class: "workspace-modal" }, [nameInput, instructionsInput,
+    body: el("div", { class: "workspace-modal" }, [nameInput, instructionsInput, folderRow,
       el("div", { class: "muted", text: "Knowledge — Library documents every chat in this project can read on demand:" }), docsBody]),
     footer: el("div", {}, [deleteBtn, saveBtn]) });
   nameInput.value = project ? project.name : "";
   instructionsInput.value = project ? project.instructions : "";
   deleteBtn.style.display = project ? "" : "none";
 
-  const [allDocs] = await Promise.all([api("/api/documents").catch(() => [])]);
+  // Only an admin sees the folder: an existing project reads it (403 for anyone else), a new one asks the account.
+  const [allDocs, folder] = await Promise.all([api("/api/documents").catch(() => []),
+    project ? api(`/api/projects/${project.id}/folder`).catch(() => null) : Promise.resolve(accountIsAdmin ? { workspace_dir: null } : null)]);
   if (!dialog.panel.isConnected) return;
+  if (folder) { savedFolder = folder.workspace_dir || null; folderInput.value = savedFolder || ""; folderRow.hidden = false; }
   const checks = {};
   if (allDocs.length === 0) {
     docsBody.appendChild(el("div", { class: "workspace-empty", text: "No documents yet — add some in the Library tab." }));
@@ -2798,6 +2824,19 @@ async function openProjectModal(project, opener = document.activeElement) {
     const saved = project
       ? await api(`/api/projects/${project.id}`, { method: "PATCH", body: JSON.stringify({ name, instructions }) })
       : await api("/api/projects", { method: "POST", body: JSON.stringify({ name, instructions }) });
+    // The folder: saved only when it changed; a refused folder keeps the dialog open with a plain reason.
+    const wantFolder = folderInput.value.trim() || null;
+    if (!folderRow.hidden && wantFolder !== savedFolder) {
+      try {
+        const answer = await api(`/api/projects/${project?.id || saved.id}/folder`, { method: "PUT", body: JSON.stringify({ path: wantFolder }), toast: false });
+        savedFolder = answer.workspace_dir || null; folderInput.value = savedFolder || "";
+        folderError.hidden = true;
+      } catch (error) {
+        folderError.textContent = folderFailure(error); folderError.hidden = false; folderInput.focus();
+        if (!project) project = saved;   // the project exists now: a second Save edits it
+        return;
+      }
+    }
 
     // Reconcile document membership against whatever was checked — cheap
     // enough to just diff against the saved state rather than track dirty
@@ -2813,7 +2852,7 @@ async function openProjectModal(project, opener = document.activeElement) {
     const sessionsList = document.getElementById("sessions-list");
     const messages = document.getElementById("chat-messages");
     if (sessionsList && messages) {
-      if (!project) { activeProjectFilter = saved.id; } // land inside the project you just created, matching Claude/ChatGPT
+      if (wasNew) { activeProjectFilter = saved.id; } // land inside the project you just created, matching Claude/ChatGPT
       await refreshProjectPicker(sessionsList, messages);
       await refreshSessions(sessionsList, messages);
     }
@@ -3060,17 +3099,14 @@ export function startRename(item, session, sessionsList, messages, refresh = () 
 async function createSession({ preserveAttachments = false } = {}) {
   const draftFiles = preserveAttachments ? stagedAttachments : [];
   const draftReferences = preserveAttachments && isPhoneShell() ? chatReferences?.getSelected() || [] : [];
-  const session = await api("/api/sessions", { method: "POST", body: JSON.stringify({}) });
+  // A chat created while a project is selected joins it automatically
+  // (David's ask 2026-09-12, matching Claude/ChatGPT's "new chat inside
+  // this project" behavior), at creation, so it starts in the project's
+  // folder when it has one (PJ1, 2026-12-05).
+  const session = await api("/api/sessions", { method: "POST", body: JSON.stringify(activeProjectFilter ? { project_id: activeProjectFilter } : {}) });
   activeSessionId = session.id;
   setArtifactContext(session.id);
   renderQueue();
-  // A chat created while a project is selected joins it automatically
-  // (David's ask 2026-09-12, matching Claude/ChatGPT's "new chat inside
-  // this project" behavior) rather than landing unassigned and needing a
-  // separate move-to-project step every time.
-  if (activeProjectFilter) {
-    await api(`/api/sessions/${session.id}/project`, { method: "POST", body: JSON.stringify({ project_id: activeProjectFilter }) });
-  }
   const sessionsList = document.getElementById("sessions-list");
   const messages = document.getElementById("chat-messages");
   // The chat exists either way; it is shown only if the Chat view is still on screen after the wait.

@@ -259,6 +259,7 @@ export function mountBackgroundTasks({ host, messages, getSessionId, onOpenCompu
     toggle() { opened ? close() : open(); },
     open: id => open(id || null),
     getItems: () => items,   // the Session Rail's Background section (chatRailSections.js)
+    refresh: () => refetch(),   // read the list again now (the rail's stop square, after a stop)
     getState: () => ({ opened, count: items.filter(active).length, available: items.length > 0 }),
     setSession(sid) {
       close(); sessionId = sid; items = []; seen.clear();

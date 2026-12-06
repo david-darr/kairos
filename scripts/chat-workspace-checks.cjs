@@ -67,8 +67,9 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
   const tabs = () => js(`[...document.querySelectorAll('${pane} .cw-filebar .cw-tab')].map(t => t.querySelector('.cw-tab-name').textContent + (t.classList.contains('on') ? '*' : ''))`);
   const rows = group => js(`[...document.querySelectorAll('${pane} .cw-row[data-group=${q(group)}]')].map(r => r.dataset.path)`);
   const rect = selector => js(`(() => { const n = document.querySelector(${q(selector)}); if (!n) return null; const r = n.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right), bottom: Math.round(r.bottom) }; })()`);
-  // How many right-side surfaces the chat shows at this moment: the side panel and any stacked pane.
-  const surfaces = () => js("[...document.querySelectorAll('.chat-layout > .side-panel, .chat-layout .chat-stacked-pane')].filter(n => !n.hidden && n.getClientRects().length).length");
+  // How many right-side surfaces the chat shows at this moment: the side panel and any stacked pane outside it (since 2026-12-05
+  // a side pane is shown inside the panel, so it stays one).
+  const surfaces = () => js("[...document.querySelectorAll('.chat-layout > .side-panel, .chat-layout .chat-stacked-pane:not(#chat-side-panel *)')].filter(n => !n.hidden && n.getClientRects().length).length");
   // Nothing in the workspace sticks out sideways: the page does not scroll across, and no box wider than its own width is left showing.
   const sideways = () => js(`(() => { const out = []; if (document.documentElement.scrollWidth > innerWidth + 1) out.push('page ' + document.documentElement.scrollWidth + ' > ' + innerWidth);
     for (const n of document.querySelectorAll('${panel}, ${panel} *')) { if (n.closest('.cm-scroller, .cw-tabs, .cw-tree-wrap, .cw-diff, .cw-viewport, .artifact-document') || !n.getClientRects().length) continue;
@@ -283,6 +284,11 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
       assert.equal(site.sandbox, '', `${look}: in a frame with nothing allowed`);
       assert.ok(!site.script && !site.link && site.policy && !site.reach, `${look}: no script, no link, a locked policy, and the frame is out of the app's reach: ${JSON.stringify(site)}`);
       assert.ok(site.sheet, `${look}: its own style sheet is put in`);
+      // Its own pictures (2026-12-05): a local image is read through preview-image and put in as data:; a web address is not.
+      const pics = await js(`(() => { const doc = new DOMParser().parseFromString(document.querySelector('${pane} iframe.cw-site').srcdoc, 'text/html');
+        return [...doc.querySelectorAll('img')].map(i => (i.getAttribute('src') || '').slice(0, 19)); })()`);
+      assert.deepEqual(pics, ['data:image/svg+xml;', ''], `${look}: the page's own picture shows, a web one does not: ${JSON.stringify(pics)}`);
+      assert.ok(/1 of its own picture shown/.test(site.status), `${look}: the status counts it: ${site.status}`);
       assert.deepEqual(site.devices, ['Desktop*', 'Tablet', 'Phone']);
       assert.ok(/still preview/.test(site.status), `${look}: it says it is a still preview: ${site.status}`);
       await shot(`website-${look}`);
@@ -315,10 +321,11 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
       await waitFor(`!!document.querySelector('${pane} .cm-editor .cm-line')`);
       await click('.chat-pane-icon[aria-label="Makes"]');
       await waitFor("[...document.querySelectorAll('.chat-stacked-pane')].some(p => !p.hidden && p.getClientRects().length)");
-      await waitFor(`document.querySelector(${q(panel)}).hidden === true`);
+      await waitFor(`document.querySelector(${q(panel)}).dataset.view === 'pane' && !!document.querySelector('${panel} .chat-stacked-pane')`);
       await delay(500);
       assert.equal(await surfaces(), 1, `${look}: Makes takes the workspace's place, never beside it`);
-      const stack = { box: await rect('.chat-stacked-pane:not([hidden])'), close: await rect('.chat-stacked-pane:not([hidden]) :is(.rd-panel-close, .makes-close)') };
+      // Makes is a view of the one panel (2026-12-05): the panel's own box, with Makes' header where the panel's is.
+      const stack = { box: await rect(panel), close: await rect('.chat-stacked-pane:not([hidden]) :is(.rd-panel-close, .makes-close)') };
       assert.deepEqual([stack.box.y, stack.box.right, stack.box.bottom], [work.box.y, work.box.right, work.box.bottom], `${look}: Makes has the panel's top, right and bottom edge`);
       assert.deepEqual(stack.close, work.close, `${look}: and its close button is the panel's, in the same place: ${JSON.stringify(stack.close)} / ${JSON.stringify(work.close)}`);
       await shot(`makes-${look}`);
@@ -351,7 +358,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
       await js("import('/static/js/chatFilesPane.js').then(m => m.openChatFiles('s2')).then(() => true)");
       await waitFor("!!document.querySelector('.chat-stacked-pane:not([hidden]) > .rd-panel-head')");
       await delay(500);
-      const files = { box: await rect('.chat-stacked-pane:not([hidden])'), head: await rect('.chat-stacked-pane:not([hidden]) > .rd-panel-head'), close: await rect('.chat-stacked-pane:not([hidden]) .rd-panel-close'),
+      assert.equal(await js(`document.querySelector(${q(panel)}).dataset.view`), 'pane', `${look}: Chat files is a view of the one panel`);
+      const files = { box: await rect(panel), head: await rect('.chat-stacked-pane:not([hidden]) > .rd-panel-head'), close: await rect('.chat-stacked-pane:not([hidden]) .rd-panel-close'),
         title: await js("parseFloat(getComputedStyle(document.querySelector('.chat-stacked-pane:not([hidden]) .rd-panel-title')).fontSize)") };
       assert.deepEqual([files.box.y, files.box.right, files.box.bottom], [work.box.y, work.box.right, work.box.bottom], `${look}: Chat files has the panel's top, right and bottom edge`);
       assert.deepEqual([files.head.y, files.head.h, files.title], [work.head.y, 56, 16], `${look}: the panel's header: ${JSON.stringify(files.head)}`);
@@ -410,7 +418,12 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
       await waitFor(`document.querySelector(${q(panel)})?.dataset.view === 'session' && !document.querySelector(${q(panel)}).hidden`);
       await delay(500);
       const shellSession = await rect(panel);
-      assert.equal(shellSession.y, 40, 'Windows app: the panel starts below the window buttons: ' + JSON.stringify(shellSession));
+      // 2026-12-05: the panel's header lines up with the chat's, as on every other system (it sat 28 px low), and its own
+      // buttons stop short of the window's buttons (window-controls-checks.cjs asserts nothing is under them).
+      const chatTop = await rect('#chat-main .chat-mobile-header'), panelTop = await rect(`${panel} .sp-head`);
+      assert.ok(Math.abs((chatTop.y + chatTop.h / 2) - (panelTop.y + panelTop.h / 2)) <= 2, 'Windows app: the panel header lines up with the chat header: ' + JSON.stringify([chatTop, panelTop]));
+      assert.equal(shellSession.y, 12, 'Windows app: the panel keeps the same 12 px top as everywhere: ' + JSON.stringify(shellSession));
+      assert.ok((await rect(`${panel} .sp-close`)).right <= (await js('innerWidth')) - 148, 'Windows app: the close button stops short of the window buttons');
       assert.equal(await js("getComputedStyle(document.querySelector('#chat-main .chat-mobile-header')).paddingRight"), '12px', 'Windows app: the chat header keeps its own padding while the panel owns the corner');
       await shot('windows-app-session-night');
       await click(button);
@@ -420,7 +433,8 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
       await click('.chat-pane-icon[aria-label="Makes"]');
       await waitFor("[...document.querySelectorAll('.chat-stacked-pane')].some(p => !p.hidden && p.getClientRects().length)");
       await delay(500);
-      assert.equal((await rect('.chat-stacked-pane:not([hidden])')).y, shellSession.y, 'Windows app: and so does Makes');
+      assert.equal((await rect(panel)).y, shellSession.y, 'Windows app: and so does Makes');
+      assert.ok((await rect('.chat-stacked-pane:not([hidden]) :is(.rd-panel-close, .makes-close)')).right <= (await js('innerWidth')) - 148, 'Windows app: the Makes close stops short of the window buttons');
       await click('.chat-pane-icon[aria-label="Makes"]');
       await waitFor(`document.querySelector(${q(panel)})?.dataset.view === 'workspace' && !document.querySelector(${q(panel)}).hidden`);
       await click(`${panel} .sp-close`);
@@ -463,27 +477,109 @@ module.exports = async ({ js, win, waitFor, delay, navigate, demoState, root }) 
     await closePane();
     demoState.workspaceEmpty = false;
 
-    // -- a phone: the workspace is a full sheet, its views in a bar under the header -------------------------------------
-    win.setContentSize(390, 844); await delay(500);
-    await openChat('s1');
-    await delay(500);
-    await click(tools);
-    await waitFor(`(() => { const b = ${menuRow}; return !!b && b.getClientRects().length > 0; })()`);
-    await js(`${menuRow}.click()`);
-    await waitFor(`!!document.querySelector('${pane} .cm-editor .cm-line')`);
-    const sheet = await js(`(() => { const p = document.querySelector(${q(panel)}), r = p.getBoundingClientRect(), bar = p.querySelector('.cw-modebar'); return { w: Math.round(r.width), h: Math.round(r.height), x: Math.round(r.x), role: p.getAttribute('role'),
-      bar: bar.getClientRects().length > 0, head: p.querySelector('.sp-actions .cw-modes').getClientRects().length > 0, close: Math.round(p.querySelector('.sp-close').getBoundingClientRect().width), page: document.documentElement.scrollWidth <= innerWidth + 1 }; })()`);
-    assert.deepEqual([sheet.w, sheet.x, sheet.role], [390, 0, 'dialog'], 'on a phone the workspace is a full sheet: ' + JSON.stringify(sheet));
-    assert.ok(sheet.bar && !sheet.head, 'its views sit in a bar under the header');
-    assert.ok(sheet.close >= 44 && sheet.page, 'a 44 px close button, and no sideways scroll');
-    await shot('phone-code-night');
-    await pickMode('changes');
-    await waitFor(`document.querySelectorAll('${pane} .cw-chg').length === 6`);
-    await shot('phone-changes-night');
-    await click(`${panel} .sp-close`);
-    await gone();
+    // -- the project's folder (PJ1, 2026-12-05): the project dialog's field, admins only; a new chat in the project ---------
+    // The page's fetch answers the folder's writes (and a refusal), and notes what a new chat is created with.
+    await js(`(() => { window.__pj = { puts: [], creates: [], getStatus: 200 }; const real = window.__pjFetch ||= window.fetch;
+      window.fetch = async (input, init = {}) => { const url = String(input?.url || input), method = (init.method || 'GET').toUpperCase();
+        if (/\\/api\\/projects\\/p1\\/folder$/.test(url) && method === 'GET' && window.__pj.getStatus !== 200) return new Response(JSON.stringify({ detail: 'Admin only' }), { status: window.__pj.getStatus, headers: { 'Content-Type': 'application/json' } });
+        if (/\\/api\\/projects\\/p1\\/folder$/.test(url) && method === 'PUT') { const body = JSON.parse(init.body); window.__pj.puts.push(body.path);
+          if (body.path && /missing/.test(body.path)) return new Response(JSON.stringify({ detail: 'Not a folder' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+          return new Response(JSON.stringify({ workspace_dir: body.path ? 'C:\\\\Users\\\\demo\\\\Projects\\\\capstone' : null }), { headers: { 'Content-Type': 'application/json' } }); }
+        if (/\\/api\\/sessions$/.test(url) && method === 'POST') window.__pj.creates.push(JSON.parse(init.body || '{}'));
+        return real(input, init); }; return true; })()`);
+    const projectDialog = async () => { await js("import('/static/js/views/chat.js').then(m => (m.openProjectSettings('p1'), true))"); await waitFor("!!document.querySelector('.panel-dialog .project-folder')"); await delay(400); };
+    const folderState = () => js(`(() => { const row = document.querySelector('.panel-dialog .project-folder'), err = row.querySelector('.project-folder-error');
+      return { shown: !row.hidden, value: row.querySelector('input').value, error: err.hidden ? '' : err.textContent, open: !!document.querySelector('.panel-dialog .project-folder') }; })()`);
+    const setFolder = value => js(`(() => { const i = document.querySelector('.panel-dialog .project-folder-input'); i.value = ${q(value)}; i.dispatchEvent(new Event('input')); return true; })()`);
+    const save = () => js("[...document.querySelectorAll('.panel-dialog button')].find(b => b.textContent === 'Save').click(), true");
+    for (const [theme, look] of [['night', 'night'], ['default', 'parchment']]) {
+      await setTheme(theme);
+      await openChat('s1');
+      await projectDialog();
+      assert.deepEqual(await folderState(), { shown: true, value: '', error: '', open: true }, `${look}: an admin sees the folder field, empty while the project has none`);
+      await setFolder('C:\\nowhere\\missing');
+      await save();
+      await waitFor("!document.querySelector('.panel-dialog .project-folder-error')?.hidden || !document.querySelector('.panel-dialog .project-folder')");
+      assert.ok(await js("!!document.querySelector('.panel-dialog .project-folder')"), `${look}: the dialog stays on a refused folder: ` + JSON.stringify(await js('({ pj: window.__pj, same: window.fetch !== window.__pjFetch, toasts: [...document.querySelectorAll(".toast")].map(t => t.textContent) })')));
+      assert.match((await folderState()).error, /can't use that folder/, `${look}: a refused folder says why, and the dialog stays`);
+      await shot(`project-folder-error-${look}`);
+      await setFolder('c:/users/demo/projects/capstone/');
+      await save();
+      await waitFor("!document.querySelector('.panel-dialog .project-folder')");
+      demoState.projectFolder = 'C:\\Users\\demo\\Projects\\capstone';
+      await projectDialog();
+      assert.equal((await folderState()).value, 'C:\\Users\\demo\\Projects\\capstone', `${look}: the field shows the folder as Kairos keeps it`);
+      await shot(`project-folder-${look}`);
+      await click('.panel-dialog .project-folder-clear');
+      assert.equal((await folderState()).value, '', `${look}: Clear empties it`);
+      await save();
+      await waitFor("!document.querySelector('.panel-dialog .project-folder')");
+      demoState.projectFolder = null;
+      assert.deepEqual((await js('window.__pj.puts')).slice(-3), ['C:\\nowhere\\missing', 'c:/users/demo/projects/capstone/', null], `${look}: Clear saves no folder`);
+    }
+    // Someone who is not an admin does not see the field (the read answers 403).
+    await js('window.__pj.getStatus = 403, true');
+    await js("import('/static/js/views/chat.js').then(m => (m.openProjectSettings('p1'), true))");
+    await waitFor("!!document.querySelector('.panel-dialog .project-folder')"); await delay(500);
+    assert.equal((await folderState()).shown, false, 'a member sees no folder field');
+    await key('Escape', 'Escape', 27);
+    await waitFor("!document.querySelector('.panel-dialog .project-folder')");
+    // A new chat inside the project is created in it (project_id on creation), so it starts in the project's folder.
+    await navigate('chat', { projectId: 'p1' }); await delay(800);
+    await js("(() => { const i = document.getElementById('chat-input'); i.value = 'Start the enrollment page'; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()");
+    await js("document.getElementById('chat-send').click(), true");
+    await waitFor('window.__pj.creates.length > 0');
+    assert.equal((await js('window.__pj.creates'))[0].project_id, 'p1', 'a new chat in a project is created with project_id');
+    await js('window.fetch = window.__pjFetch, true');
+    await navigate('chat', { projectId: null }).catch(() => {});
+
+    // -- a phone (chat P1, 2026-12-05): 390 and 320 px, Night and Parchment. The workspace is a full sheet with its views in a
+    // bar under the header; no sideways scroll; one sheet at a time; Tab stays in the sheet; the Website view shows a page
+    // only when the phone is the computer running Kairos, else "Open on your computer".
+    for (const width of [390, 320]) {
+      win.setContentSize(width, 844); await delay(500);
+      for (const [theme, look] of [['night', 'night'], ['default', 'parchment']]) {
+        const label = `${look} ${width}px`;
+        await setTheme(theme);
+        await openChat('s1');
+        await openPane(true);
+        await waitFor(`!!document.querySelector('${pane} .cm-editor .cm-line')`);
+        const sheet = await js(`(() => { const p = document.querySelector(${q(panel)}), r = p.getBoundingClientRect(), bar = p.querySelector('.cw-modebar'); return { w: Math.round(r.width), h: Math.round(r.height), x: Math.round(r.x), role: p.getAttribute('role'),
+          bar: bar.getClientRects().length > 0, head: p.querySelector('.sp-actions .cw-modes').getClientRects().length > 0, close: Math.round(p.querySelector('.sp-close').getBoundingClientRect().width) }; })()`);
+        assert.deepEqual([sheet.w, sheet.x, sheet.role], [width, 0, 'dialog'], `${label}: the workspace is a full sheet: ` + JSON.stringify(sheet));
+        assert.ok(sheet.bar && !sheet.head, `${label}: its views sit in a bar under the header`);
+        assert.ok(sheet.close >= 44, `${label}: a 44 px close button`);
+        assert.deepEqual(await sideways(), [], `${label}: no sideways scroll`);
+        assert.equal(await js("[...document.querySelectorAll('.side-panel.is-sheet, .chat-family-sheet, [role=dialog]')].filter(n => !n.hidden && n.getClientRects().length).length"), 1, `${label}: one sheet at a time`);
+        // Tab and Shift+Tab go round inside the sheet.
+        for (let i = 0; i < 40; i++) await key('Tab', 'Tab', 9);
+        assert.ok(await js(`document.querySelector(${q(panel)}).contains(document.activeElement)`), `${label}: Tab stays in the sheet`);
+        for (let i = 0; i < 40; i++) await key('Tab', 'Tab', 9, 8);
+        assert.ok(await js(`document.querySelector(${q(panel)}).contains(document.activeElement)`), `${label}: Shift+Tab stays in the sheet`);
+        if (width === 390) await shot(`phone-code-${look}`);
+        await pickMode('changes');
+        await waitFor(`document.querySelectorAll('${pane} .cw-chg').length === 6`);
+        assert.deepEqual(await sideways(), [], `${label}: no sideways scroll in Changes`);
+        await shot(`phone-changes-${look}-${width}`);
+        // The Website view: on the computer running Kairos it is the page; from a phone elsewhere it says where to open it.
+        await pickMode('website');
+        await waitFor(`!!document.querySelector('${pane} .cw-site-frame')`).catch(async () => assert.fail(`${label}: the phone that is the computer shows the page, not: ` + await js(`document.querySelector('${pane} .cw-web')?.textContent`)));
+        await js("window.__kairosOnHost = false, true");
+        await pickMode('code'); await pickMode('website');
+        await waitFor(`/Open on your computer/.test(document.querySelector('${pane} .cw-web .cw-message')?.textContent || '')`);
+        assert.ok(!(await js(`!!document.querySelector('${pane} .cw-site-frame')`)), `${label}: a far phone shows no page`);
+        assert.deepEqual(await sideways(), [], `${label}: no sideways scroll in Website`);
+        await shot(`phone-website-far-${look}-${width}`);
+        await js("delete window.__kairosOnHost, true");
+        await click(`${panel} .sp-close`);
+        await gone();
+      }
+    }
   } finally {
     demoState.workspaceEmpty = false;
+    await js("delete window.__kairosOnHost, true").catch(() => {});
+    await js("window.__pjFetch && (window.fetch = window.__pjFetch), true").catch(() => {});
+    demoState.projectFolder = null;
     await js(`document.documentElement.classList.remove('electron-shell'); document.querySelector('#chat-side-panel .sp-close')?.click(), true`).catch(() => {});
     await js("localStorage.setItem('kairos:chat-rail', 'closed'); localStorage.removeItem('kairos:chat-pane-width')");
     await setTheme(startTheme);

@@ -85,13 +85,25 @@ export function ringSvg(row, size) {
 
 // mountUsageRing({ onDetails }) -> { button, popover, refresh(), setEndpoint(id), dispose() }
 // `button` goes under the prompt (and in the phone's header); the popover lives beside it, inside `host`.
-export function mountUsageRing({ onDetails, placement = 'foot' } = {}) {
+export function mountUsageRing({ onDetails, onContext, placement = 'foot' } = {}) {
   let models = [], endpointId = null, context = null, loaded = false, failed = false, disposed = false, generation = 0;
   const label = el('span', { class: 'usage-ring-label' });
   const ringHost = el('span', { class: 'usage-ring-glyph', 'aria-hidden': 'true' });
   const button = el('button', { type: 'button', class: `usage-ring usage-ring-at-${placement}`, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', hidden: true }, [ringHost, label]);
   const popover = el('div', { class: `usage-ring-pop usage-ring-pop-${placement}`, role: 'dialog', 'aria-label': 'Model usage', hidden: true });
-  const root = el('span', { class: 'usage-ring-root' }, [button, popover]);
+  // The context chip (R2, 2026-12-05): context moved to the Session Rail, so beside the ring only a chat that is getting full
+  // says so, from 70% (amber) and 90% (red). It opens the rail at Context.
+  const chip = el('button', { type: 'button', class: 'usage-ring-ctx-chip', hidden: true, onclick: () => onContext?.() });
+  const root = el('span', { class: 'usage-ring-root' }, [chip, button, popover]);
+  const paintChip = () => {
+    const show = !!context && (context.level === 'warn' || context.level === 'high');
+    chip.hidden = !show;
+    if (!show) return;
+    chip.dataset.level = context.level;
+    chip.replaceChildren(el('span', { class: 'usage-ring-ctx-word', text: 'Context' }), el('b', { text: context.value }));
+    chip.title = `${context.title.split(String.fromCharCode(10))[0]} Open the Session rail's Context.`;
+    chip.setAttribute('aria-label', `Context ${context.value} used. Open the Session rail's Context section`);
+  };
 
   const draw = () => {
     const { here } = rowsFor(models, endpointId);
@@ -145,12 +157,12 @@ export function mountUsageRing({ onDetails, placement = 'foot' } = {}) {
   const setEndpoint = id => { const changed = id !== endpointId; endpointId = id || null; draw(); if (changed && endpointId) refresh(); };
   const onModel = event => setEndpoint(event.detail?.endpointId);
   const onReply = () => { if (endpointId) refresh(); };
-  const onContext = event => { context = event.detail?.reading || null; if (!popover.hidden) drawPopover(); };
-  document.addEventListener(CONTEXT_EVENT, onContext);
+  const onContextReading = event => { context = event.detail?.reading || null; paintChip(); if (!popover.hidden) drawPopover(); };
+  document.addEventListener(CONTEXT_EVENT, onContextReading);
   document.addEventListener(MODEL_EVENT, onModel);
   document.addEventListener(REPLY_EVENT, onReply);
   const dispose = () => {
-    disposed = true; document.removeEventListener(CONTEXT_EVENT, onContext); document.removeEventListener(MODEL_EVENT, onModel); document.removeEventListener(REPLY_EVENT, onReply);
+    disposed = true; document.removeEventListener(CONTEXT_EVENT, onContextReading); document.removeEventListener(MODEL_EVENT, onModel); document.removeEventListener(REPLY_EVENT, onReply);
     document.removeEventListener('pointerdown', onDocument, true); root.remove();
   };
   return { button: root, popover, refresh, setEndpoint, dispose };

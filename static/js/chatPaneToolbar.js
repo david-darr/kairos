@@ -97,8 +97,8 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
   };
   // A file card under a reply or a file in the work strip: the workspace opens at that file, in whichever root it is in.
   const openCard = event => {
-    const { sessionId, path } = event.detail || {};
-    if (sessionId && sessionId === getSessionId() && path && openWorkspaceFile(sessionId, path)) event.preventDefault();
+    const { sessionId, path, view } = event.detail || {};
+    if (sessionId && sessionId === getSessionId() && path && openWorkspaceFile(sessionId, path, view || '')) event.preventDefault();
   };
   document.addEventListener('kairos:open-workspace-file', openCard);
   document.addEventListener('kairos:workspace-changed', wrote);
