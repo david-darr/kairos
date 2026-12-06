@@ -15,6 +15,18 @@ from services import chat_live  # noqa: F401,E402
 
 
 class BriefTests(Harness):
+    def test_today_uses_scored_mail_and_leaves_the_thread_alone(self):
+        from services import front_desk_proactive as proactive
+
+        watch.write("watch", {"version": watch.VERSION})
+        row = proactive.finding("reply_mail", "m1", {"watch_source": "mail:google:mine"},
+                               "Can you answer?", ["direct question"], source="mail")
+        watch.write("proactive", {"findings": [{**row, "expires_at": self.now + 900}]})
+        with patch.object(proactive, "available_sources", return_value={"mail:google:mine"}):
+            data = self.run_async(brief.refresh("today", post=False))
+        self.assertEqual(next(s for s in data["sections"] if s["id"] == "mail")["rows"][0]["text"], "Can you answer?")
+        self.assertEqual(self.cards, {})
+
     def reference(self, ident="m1"):
         ref = {"id": ident, "account": "acct", "uid": "2", "uidvalidity": "1", "at": time.time(), "reason": "Needs a reply", "needs_reply": True}
         watch.write("brief", {"important": [ref]})

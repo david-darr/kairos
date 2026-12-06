@@ -26,9 +26,9 @@ def safe_url(value):
 
 
 def email_row(reference):
+    from core.front_desk_checks import sources
     from services.email_service import email_service
-    account = email_service.get_account(reference["account"])
-    if not account or account.get("owner") not in (None, store.owner()):
+    if not any(row["id"] == reference["account"] and row["provider"] == "imap" for row in sources("mail")):
         raise KeyError("Email not found")
     return email_service.read_message(reference["account"], reference["uid"],
                                       uidvalidity=reference.get("uidvalidity"), headers_only=True)
@@ -63,7 +63,8 @@ def _source_rows(value, messages, calendar, *, runs=(), questions=(), ideas=(), 
     for source, check in store.read("checks").items():
         if not isinstance(check, dict) or not check.get("failure_streak"):
             continue
-        label = {"mail": "mail", "calendar": "calendar", "runs": "routines"}.get(source)
+        label = {"mail": "mail", "calendar": "calendar", "runs": "routines", "files": "files",
+                 "contacts": "contacts"}.get(source.split(":", 1)[0])
         if label:
             sections["needs"].append({"id": "read:" + source, "text": "Could not read " + label,
                                      "note": "Reconnect in Settings" if check.get("signed_out") else "I will try again shortly", "actions": []})
@@ -121,6 +122,18 @@ async def refresh(reason, *, records=None, post=True):
     runs = [r for r in runs if r.get("routine_id") != store.read("watch").get("routine_id") and
             r.get("automation_status", r.get("status")) in ("finished", "completed", "failed", "missed")]
     sections = _source_rows(value, messages, calendar, runs=runs, questions=_questions(), now=now)
+    if store.read("watch").get("version") == store.VERSION:
+        from services import front_desk_proactive as proactive
+        pending = store.read("proactive")
+        allowed = proactive.available_sources(store.owner())
+        feedback = [row for row in value.get("dismissed", ()) if now - row["at"] < 14 * 86400]
+        found = [row for row in pending.get("findings", ()) if row["source"] == "mail" and row["expires_at"] > now
+                 and proactive.visible(row, allowed) and proactive.score(row, pending, feedback, now) >= proactive.BAR]
+        mail = next(section for section in sections if section["id"] == "mail")
+        entries = [{"id": row["id"], "text": row["title"], "note": ", ".join(row["signals"]), "actions": []}
+                   for row in found]
+        combined = mail["rows"] + entries
+        mail.update(rows=combined[:6], more=mail["more"] + max(0, len(combined) - 6))
     settings = store.settings()
     local = datetime.fromtimestamp(now, ZoneInfo(settings.get("zone", "UTC")))
     result = {"date_label": local.strftime("%A, %B %d"), "greeting": "Your brief", "sections": sections,
@@ -128,7 +141,9 @@ async def refresh(reason, *, records=None, post=True):
     key = "brief:" + local.date().isoformat()
     # If the last row was dismissed, update the existing card to its empty
     # state; never create an empty card on a first check.
-    if post and (result["has_content"] or value.get("card_key") == key):
+    from core import reach_me
+    if (post and store.read("watch").get("version") != store.VERSION and not reach_me.quiet_until(now=now)
+            and (result["has_content"] or value.get("card_key") == key)):
         adapter.post_card("brief", result, key=key)
         with store.LOCK:
             current = store.read("brief")
@@ -230,9 +245,11 @@ async def presence(zone, language, *, now=None):
 
 
 async def morning_due(*, now=None):
+    from core import reach_me, safety_controls
     now = time.time() if now is None else now
     settings = store.settings()
-    if not settings.get("on", True):
+    if (not settings.get("on", True) or not settings.get("enabled", True) or reach_me.quiet_until(now=now)
+            or safety_controls.halted(store.owner()) or store.read("watch").get("version") == store.VERSION):
         return False
     local = datetime.fromtimestamp(now, ZoneInfo(settings.get("zone", "UTC")))
     day = local.date().isoformat()
@@ -267,7 +284,11 @@ async def morning_due(*, now=None):
 
 
 async def recap_due(*, now=None):
+    from core import reach_me, safety_controls
     now = time.time() if now is None else now
+    if (store.read("watch").get("version") == store.VERSION or reach_me.quiet_until(now=now)
+            or safety_controls.halted(store.owner()) or not store.settings().get("enabled", True)):
+        return False
     created = store.read("state").get("seeded_at", 0)
     if not created or now - created < 20 * 3600 or store.read("morning").get("recap_posted"):
         return False

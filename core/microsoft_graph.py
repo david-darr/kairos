@@ -48,16 +48,17 @@ BASE_SCOPES = ("openid", "profile", "offline_access", "User.Read")
 CAPABILITIES = {
     "mail_read": "Mail.Read", "mail_write": "Mail.ReadWrite", "mail_send": "Mail.Send",
     "calendar_read": "Calendars.Read", "calendar_write": "Calendars.ReadWrite",
-    "files_read": "Files.Read.All", "files_write": "Files.ReadWrite.All",
+    "files_read": "Files.Read.All", "files_write": "Files.ReadWrite.All", "contacts_read": "Contacts.Read",
 }
 _COVERS = {"mail_read": {"mail.read", "mail.readwrite"}, "mail_write": {"mail.readwrite"}, "mail_send": {"mail.send"},
            "calendar_read": {"calendars.read", "calendars.readwrite"}, "calendar_write": {"calendars.readwrite"},
            "files_read": {"files.read", "files.read.all", "files.readwrite", "files.readwrite.all"},
-           "files_write": {"files.readwrite", "files.readwrite.all"}}
+           "files_write": {"files.readwrite", "files.readwrite.all"}, "contacts_read": {"contacts.read", "contacts.readwrite"}}
 FIRST_SIGN_IN = ("mail_read", "calendar_read", "files_read")
 CAPABILITY_WORDS = {"mail_read": "read mail", "mail_write": "save drafts and organise mail", "mail_send": "send mail",
                     "calendar_read": "read the calendar", "calendar_write": "change the calendar",
-                    "files_read": "read OneDrive and SharePoint files", "files_write": "change OneDrive and SharePoint files"}
+                    "files_read": "read OneDrive and SharePoint files", "files_write": "change OneDrive and SharePoint files",
+                    "contacts_read": "read contacts"}
 # Microsoft's codes for "this organization must approve the app first" (or must assign the person to it).
 ADMIN_CODES = ("AADSTS65001", "AADSTS90094", "AADSTS90095", "AADSTS90099", "AADSTS50105", "AADSTS900941",
                "AADSTS65005")
@@ -301,6 +302,8 @@ def disconnect(account: str, user: str | None) -> dict:
             data["defaults"].pop(user, None)
         _refresh_locks.pop(ident, None)
         _save(data)
+    from services.front_desk_access import disconnected
+    disconnected(user, "microsoft", ident)
     return status(user)
 
 
@@ -385,7 +388,7 @@ def _hint(value) -> str | None:
 
 
 def start_sign_in(redirect_uri: str, owner: str | None, capabilities=None, account_id: str | None = None,
-                  login_hint: str | None = None) -> str:
+                  login_hint: str | None = None, *, then=None) -> str:
     """The Microsoft sign-in page's address (PKCE). `account_id` reconnects, or adds permissions to, that account; it
     must be the owner's own and must sign in as the same address."""
     app = _app()
@@ -405,7 +408,7 @@ def start_sign_in(redirect_uri: str, owner: str | None, capabilities=None, accou
             _pending.pop(stale, None)
     _pending[state] = {"verifier": verifier, "expires": time.time() + 600, "owner": owner, "account": account_id,
                        "capabilities": capabilities, "client_id": app["client_id"], "redirect": redirect_uri,
-                       "hint": hint, "kairos_account": accounts.effective_account()}
+                       "hint": hint, "kairos_account": accounts.effective_account(), "then": then}
     params = {"client_id": app["client_id"], "response_type": "code", "redirect_uri": redirect_uri,
               "response_mode": "query", "scope": " ".join(_scopes(capabilities)), "state": state,
               "code_challenge": challenge, "code_challenge_method": "S256", "prompt": "select_account"}
@@ -501,6 +504,7 @@ async def _save_sign_in(pending: dict, tokens: dict) -> str:
         granted = list(dict.fromkeys([*(account.get("granted_scopes") or []), *granted]))
         tenant = str(claims.get("tid") or "")
         account.update(email=address, name=str(profile.get("displayName") or "")[:120], granted_scopes=granted,
+                       graph_user_id=profile.get("id"),
                        refresh_token=encrypt(refresh), access_token=encrypt(access),
                        expires_at=time.time() + int(tokens.get("expires_in") or 3600), tenant_id=tenant,
                        kind="personal" if tenant == PERSONAL_TENANT else "work" if tenant else "")
@@ -513,6 +517,9 @@ async def _save_sign_in(pending: dict, tokens: dict) -> str:
         data["blocked"] = [n for n in data.get("blocked") or [] if not (n.get("owner") == owner and
                            str(n.get("who") or "").lower() in (address.lower(), str(pending.get("hint") or "").lower()))]
         _save(data)
+        ident = account["id"]
+    if pending.get("then"):
+        pending["then"](ident)
     return address
 
 
@@ -804,7 +811,7 @@ async def _upload_session(url: str, data: bytes) -> dict:
 
 TEXT_BODY = {"Prefer": 'outlook.body-content-type="text"'}
 _FOLDERS = {"inbox": "inbox", "sent": "sentitems"}
-_LIST_FIELDS = "id,subject,from,toRecipients,receivedDateTime,sentDateTime,isRead,bodyPreview,parentFolderId,isDraft"
+_LIST_FIELDS = "id,subject,from,toRecipients,receivedDateTime,sentDateTime,isRead,bodyPreview,parentFolderId,isDraft,conversationId"
 
 
 def _who(item) -> str:
@@ -814,9 +821,11 @@ def _who(item) -> str:
 
 
 def _row(item: dict, folder: str) -> dict:
+    date = item.get("sentDateTime") if folder == "sent" else item.get("receivedDateTime")
     return {"id": item.get("id"), "from": _who(item.get("from")), "to": ", ".join(_who(r) for r in item.get("toRecipients") or []),
-            "subject": item.get("subject") or "", "date": item.get("receivedDateTime") or item.get("sentDateTime") or "",
-            "unread": not item.get("isRead", True), "snippet": (item.get("bodyPreview") or "")[:200], "sent": folder == "sent"}
+            "subject": item.get("subject") or "", "date": date or item.get("receivedDateTime") or item.get("sentDateTime") or "",
+            "unread": not item.get("isRead", True), "snippet": (item.get("bodyPreview") or "")[:200],
+            "sent": folder == "sent", "thread_id": item.get("conversationId")}
 
 
 async def mail_list(ident: str, *, folder: str = "inbox", query: str = "", since=None, unread_only: bool = False,
@@ -828,13 +837,14 @@ async def mail_list(ident: str, *, folder: str = "inbox", query: str = "", since
         params["$search"] = f'"{clean[:300]}"'   # $search can't be combined with $filter or $orderby: filtered below
     else:
         terms = []
+        time_field = "sentDateTime" if folder == "sent" else "receivedDateTime"
         if since:
-            terms.append(f"receivedDateTime ge {since.isoformat()}T00:00:00Z")
+            terms.append(f"{time_field} ge {since.isoformat()}T00:00:00Z")
         if unread_only:
             terms.append("isRead eq false")
         if terms:
             params["$filter"] = " and ".join(terms)
-        params["$orderby"] = "receivedDateTime desc"
+        params["$orderby"] = f"{time_field} desc"
     result = await request("GET", path, account=ident, params=params)
     rows = [_row(item, folder) for item in (result.get("value") or []) if not item.get("isDraft")]
     if clean:
@@ -1006,7 +1016,8 @@ async def mail_modify(ident: str, message_id: str, action: str, category: str | 
 
 EVENT_FIELDS = {"subject", "body", "start", "end", "location", "attendees", "isAllDay", "showAs", "categories",
                 "reminderMinutesBeforeStart", "isReminderOn", "sensitivity", "importance", "isOnlineMeeting"}
-_EVENT_SELECT = "id,subject,start,end,location,attendees,isAllDay,organizer,webLink,bodyPreview,isCancelled,showAs"
+_EVENT_SELECT = ("id,subject,start,end,location,attendees,isAllDay,organizer,webLink,bodyPreview,"
+                 "isCancelled,isOrganizer,showAs,responseStatus,iCalUId")
 
 
 def _event_body(event) -> dict:
@@ -1034,11 +1045,21 @@ def _event_body(event) -> dict:
 
 
 def _event(item: dict) -> dict:
+    response = (item.get("responseStatus") or {}).get("response")
     return {"id": item.get("id"), "subject": item.get("subject") or "", "start": item.get("start"), "end": item.get("end"),
             "all_day": bool(item.get("isAllDay")), "location": (item.get("location") or {}).get("displayName") or "",
             "organizer": _who(item.get("organizer")), "attendees": [_who(a) for a in item.get("attendees") or []],
             "cancelled": bool(item.get("isCancelled")), "link": item.get("webLink") or "",
-            "preview": (item.get("bodyPreview") or "")[:300]}
+            "preview": (item.get("bodyPreview") or "")[:300], "uid": item.get("iCalUId"),
+            "awaiting_reply": not item.get("isOrganizer") and response in ("none", "notResponded"),
+            "free": item.get("showAs") == "free" or response == "declined"}
+
+
+async def watch_contacts(ident: str) -> list[dict]:
+    data = await request("GET", "/me/contacts", account=ident,
+                         params={"$select": "displayName,emailAddresses", "$top": "200"})
+    return [{"name": person.get("displayName", ""), "email": address.get("address", "")}
+            for person in data.get("value", []) for address in person.get("emailAddresses", [])]
 
 
 async def calendar_list(ident: str) -> list[dict]:
@@ -1144,6 +1165,62 @@ async def files_search(ident: str, query: str, within: str = "all") -> list[dict
 
 async def files_info(ident: str, drive_id: str | None, item_id: str) -> dict:
     return await request("GET", _item(drive_id, item_id), account=ident)
+
+
+async def watch_files(ident: str, since: float) -> list[dict]:
+    """Use identity-matched access activity on the person's work or school drive."""
+    from datetime import datetime
+
+    item = record(ident)
+    if item.get("kind") == "personal":
+        return []  # Graph Activities is unavailable on personal OneDrive.
+    me = item.get("graph_user_id")
+    if not me:
+        profile = await request("GET", "/me", account=ident, params={"$select": "id"})
+        me = profile.get("id")
+        if not me:
+            return []
+        _mark(ident, graph_user_id=me)
+    drive = await request("GET", "/me/drive", account=ident, params={"$select": "id"})
+    if not drive.get("id"):
+        return []
+    default_drive = drive["id"]
+    activity = await request("GET", f"{_drive(default_drive)}/activities", account=ident)
+    opened = {}
+    for event in activity.get("value", ())[:100]:
+        actor = (event.get("actor") or {}).get("user") or {}
+        target = event.get("driveItem") or {}
+        if event.get("access") is None or actor.get("id") != me or not target.get("id"):
+            continue
+        at = event.get("activityDateTime") or ""
+        try:
+            when = datetime.fromisoformat(at.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if when.tzinfo is None or when.timestamp() < since:
+            continue
+        key = ((target.get("parentReference") or {}).get("driveId") or default_drive, target["id"])
+        previous = opened.get(key)
+        if previous is None or when > previous:
+            opened[key] = when
+    rows = []
+    for (drive_id, file_id), viewed in sorted(opened.items(), key=lambda hit: hit[1], reverse=True)[:12]:
+        try:
+            raw = await request("GET", _item(drive_id, file_id), account=ident,
+                                params={"$select": "id,name,file,lastModifiedDateTime,lastModifiedBy,shared"})
+        except MicrosoftError as error:
+            if error.status == 404:
+                continue
+            raise
+        if raw.get("file") is None:
+            continue
+        modifier = (raw.get("lastModifiedBy") or {}).get("user") or {}
+        shared = raw.get("shared") or {}
+        shared_by = (shared.get("sharedBy") or {}).get("user") or {}
+        rows.append({"id": f"{drive_id}:{file_id}", "name": raw.get("name"), "viewedByMeTime": viewed.isoformat(),
+                     "lastChangedByOther": raw.get("lastModifiedDateTime") if modifier.get("id") not in (None, me) else None,
+                     "sharedWithMeTime": shared.get("sharedDateTime") if shared_by.get("id") not in (None, me) else None})
+    return rows
 
 
 async def files_content(ident: str, drive_id: str | None, item_id: str, max_bytes: int = MAX_DOWNLOAD) -> dict:

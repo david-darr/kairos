@@ -21,6 +21,8 @@ from core.constants import DATA_DIR
 
 logger = logging.getLogger(__name__)
 DIRECTORY: Optional[str] = None  # a test can point it at its own folder
+VERSION = 2
+CHECKS = ["calendar", "mail", "runs", "files"]
 
 
 def directory() -> str:
@@ -75,13 +77,12 @@ def require_owner(user):
 
 
 def connected():
-    from core import google_workspace
-    from services.email_service import email_service
+    from services import front_desk_access as access
     from services.calendar_service import calendar_service
-    user = owner()
-    accounts = [a for a in email_service.list_accounts() if a.get("owner") in (None, user)]
-    google = google_workspace.status(user)
-    return {"mail": bool(accounts), "calendar": bool(google.get("calendar_connected") or calendar_service._events)}
+    accounts = access.sources(owner())
+    return {kind: any(access.enabled(row, kind) and
+                      (row["provider"] != "local" or bool(calendar_service._events)) for row in accounts)
+            for kind in access.KINDS}
 
 
 def fingerprint(routine):
@@ -91,16 +92,19 @@ def fingerprint(routine):
 
 
 WATCHING_CARD = {"title": "I'm keeping an eye on your day",
-                 "lines": ["Every 15 minutes I check your mail and calendar.",
+                 "lines": ["Every 15 minutes I check the sources you allow.",
                            "I only read and save drafts. I never send, reply or change anything.",
-                           "What needs you goes in your brief."]}
+                           "When I find something that needs you, I'll leave a note."]}
 
 
 def announce(stamp):
     """Tell the person once that the watch started (2026-11-05). A failure only
     retries on the next tick; it never stops the watch."""
     from core import front_desk_watch_adapter as adapter
+    from core import reach_me, safety_controls
     if stamp.get("announced") or not stamp.get("routine_id"):
+        return stamp
+    if reach_me.quiet_until() or safety_controls.halted(owner()):
         return stamp
     try:
         adapter.post_card("watching", {**WATCHING_CARD, "routine_id": stamp["routine_id"]}, key="front-desk:watching")
@@ -117,8 +121,20 @@ def ensure_watch():
     with LOCK:
         stamp = read("watch")
         if stamp.get("created_at"):
+            if stamp.get("version") != VERSION and stamp.get("routine_id") and adapter.available():
+                adapter.register()
+                routine = adapter.get(stamp["routine_id"], owner=owner())
+                if routine:
+                    legacy = {**routine, "checks": ["calendar", "mail", "runs"]}
+                    if fingerprint(routine) == stamp.get("as_made"):
+                        routine = adapter.patch(routine["id"], {"checks": CHECKS}, owner=owner(), revision=routine["revision"])
+                        stamp["as_made"] = fingerprint(routine)
+                    elif routine["checks"] == CHECKS and fingerprint(legacy) == stamp.get("as_made"):
+                        stamp["as_made"] = fingerprint(routine)  # recovered after patch committed before the receipt
+                stamp["version"] = VERSION
+                write("watch", stamp)
             return announce(stamp)
-        if not bot_id() or not any(connected().values()):
+        if not bot_id() or not settings().get("enabled", True) or not any(connected().values()):
             return None
         if not adapter.available():
             return None
@@ -128,13 +144,13 @@ def ensure_watch():
                   "instructions": adapter.SORT_INSTRUCTIONS,
                   "schedule": {"kind": "interval", "every_minutes": 15,
                                "anchor_at": datetime.fromtimestamp(now + 900, timezone.utc).isoformat()},
-                  "timeout_minutes": 15, "checks": ["calendar", "mail", "runs"],
+                  "timeout_minutes": 15, "checks": CHECKS,
                   "access": "read-and-draft", "deliver": "brief", "overlap": "skip", "enabled": True,
                   "results_thread_id": main_thread_id()}
         # Adapter creation must be idempotent with this durable key. It closes
         # the create/JSON-stamp crash gap without adopting an unrelated routine.
         routine = adapter.create(config, owner=owner(), key="front-desk-watch")
-        stamp = {"created_at": now, "routine_id": routine["id"], "as_made": fingerprint(routine)}
+        stamp = {"created_at": now, "routine_id": routine["id"], "as_made": fingerprint(routine), "version": VERSION}
         write("watch", stamp)
         return announce(stamp)
 
@@ -157,22 +173,32 @@ def state():
                 "morning": read("watch-settings", {"on": True, "time": "08:00", "zone": "UTC"})}
 
 
-def settings(*, morning_on=None, morning_time=None, zone=None, language=None):
+def settings(*, morning_on=None, morning_time=None, zone=None, language=None, enabled=None):
     if morning_time is not None and not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", morning_time):
         raise ValueError("Choose a time from 00:00 to 23:59")
     if zone is not None:
         ZoneInfo(zone)
     with LOCK:
         value = read("watch-settings", {"on": True, "time": "08:00", "zone": "UTC"})
-        value.update({k: v for k, v in {"on": morning_on, "time": morning_time, "zone": zone, "language": language}.items() if v is not None})
-        write("watch-settings", value)
-        return value
+        if enabled is not None:
+            from core import front_desk_watch_adapter as adapter
+            ident = read("watch").get("routine_id")
+            routine = adapter.get(ident, owner=owner()) if ident else None
+            if routine and routine["enabled"] != enabled:
+                adapter.patch(ident, {"enabled": enabled}, owner=owner(), revision=routine["revision"])
+        updated = {**value, **{k: v for k, v in {"on": morning_on, "time": morning_time, "zone": zone,
+                                               "language": language, "enabled": enabled}.items() if v is not None}}
+        if updated != value:
+            write("watch-settings", updated)
+        return updated
 
 
 def run_now():
     from core import front_desk_watch_adapter as adapter
     with LOCK:
         value, stamp = read("checks"), read("watch")
+        if not settings().get("enabled", True):
+            raise ValueError("Kip's watch is paused")
         if not stamp.get("routine_id"):
             raise ValueError("Connect mail or calendar to start watching")
         now = time.time()

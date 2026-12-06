@@ -264,6 +264,18 @@ class Fixture(unittest.IsolatedAsyncioTestCase):
 # -- sign-in, scopes, consent -------------------------------------------------------------------------------------------
 
 class SignIn(Fixture):
+    async def test_kip_contacts_only_keeps_admin_consented_writes_off(self):
+        then = []
+        url = graph.start_sign_in(REDIRECT, "chris", ["contacts_read"], then=then.append)
+        query = parse_qs(urlsplit(url).query)
+        self.assertEqual(set(query["scope"][0].split()), {*graph.BASE_SCOPES, "Contacts.Read"})
+        self.ms.code_tokens["kip"] = ("kip@fedstack.example", WORK_TENANT)
+        self.ms.extra = " Mail.Send Mail.ReadWrite Files.ReadWrite.All"
+        await graph.finish_sign_in(query["state"][0], "kip")
+        row, = graph.status("chris")["accounts"]
+        self.assertEqual(then, [row["id"]])
+        self.assertEqual({k for k, v in row["switches"].items() if v["on"]}, {"contacts_read"})
+
     def test_the_registration_is_a_guid_and_a_tenant(self):
         with self.assertRaises(graph.MicrosoftError):
             graph.configure("not-a-guid")
@@ -514,6 +526,31 @@ class Isolation(Fixture):
 # -- calendar and files tools -------------------------------------------------------------------------------------------
 
 class CalendarAndFiles(Fixture):
+    async def test_kip_uses_own_file_access_events_and_fetches_only_metadata(self):
+        self.add("m1", "a@example.com", "chris", graph_user_id="me")
+
+        def transport(req):
+            self.assertEqual(req.method, "GET")
+            path = req.url.path.removeprefix("/v1.0")
+            self.assertEqual(req.headers["authorization"], "Bearer acc-a@example.com")
+            if path == "/me/drive":
+                return httpx.Response(200, json={"id": "drive"})
+            if path == "/drives/drive/activities":
+                return httpx.Response(200, json={"value": [
+                    {"access": {}, "actor": {"user": {"id": actor}}, "activityDateTime": "2026-12-03T16:00:00Z",
+                     "driveItem": {"id": ident}} for actor, ident in (("me", "mine"), ("someone", "others"))]})
+            if path == "/drives/drive/items/mine":
+                self.assertEqual(req.url.params["$select"], "id,name,file,lastModifiedDateTime,lastModifiedBy,shared")
+                return httpx.Response(200, json={"name": "Opened file", "file": {},
+                                                 "lastModifiedDateTime": "2026-12-04T10:00:00Z",
+                                                 "lastModifiedBy": {"user": {"id": "colleague"}}})
+            raise AssertionError(path)
+
+        with patch.object(graph, "TRANSPORT", httpx.MockTransport(transport)):
+            result = await graph.watch_files("m1", 0)
+        self.assertEqual([row["id"] for row in result], ["drive:mine"])
+        self.assertEqual(result[0]["lastChangedByOther"], "2026-12-04T10:00:00Z")
+
     def setUp(self):
         super().setUp()
         self.add("m1", "chris@company.example", "chris")

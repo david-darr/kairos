@@ -115,7 +115,7 @@ def send_internal(session_id, text, *, send_id, frame=TASK_FRAME):
     return bot_chat_service._admit(owner, session_id, bot, payload, frame)
 
 
-def start(ask, *, origin, kind="task", make_kind=None, source=None, why=None, channel_tag=None, send_id):
+def start(ask, *, origin, kind="task", make_kind=None, source=None, why=None, channel_tag=None, send_id, watch_offer=False):
     from core import bot_chat_store, session_manager_store
     from core.session_manager import session_manager
     from services import bot_threads
@@ -156,6 +156,11 @@ def start(ask, *, origin, kind="task", make_kind=None, source=None, why=None, ch
                 agent_service.make_agent_chat(sid, bot, attended=False)
                 session_manager.set_thread(sid, opened_by="task", main=False)
                 session_manager_store.set_channel_session(key, sid)
+        if watch_offer:
+            from core import bot_policy
+            session_manager.set_untrusted_context(sid, "Kip watch source")
+            if bot_policy.rank(bot_policy.effective_policy(bot["id"], sid).mode) > bot_policy.rank("edits"):
+                bot_policy.change_mode(bot["id"], "edits", scope="thread", thread_id=sid, user=owner)
         task = {"id": task_id, "title": title_from(ask), "ask": ask, "thread_id": sid, "origin": origin,
                 "make_kind": make_kind, "source": source, "why": str(why or "")[:400],
                 "channel_tag": str(channel_tag or "")[:80], "resolved_at": None,

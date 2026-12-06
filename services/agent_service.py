@@ -1149,7 +1149,12 @@ class AgentService:
             questions = sum(1 for item in self._inbox if (item.get("bot_delivered_at") or 0) >= midnight
                             and (card := task_service.get_task(item.get("card_id")))
                             and (card.get("requester") or {}).get("agent_id") == agent_id)
-            return completed + len(unfinished) + reserved + len(resumed) + questions
+            notes = 0
+            if (self.get(agent_id) or {}).get("builtin") == "front_desk":
+                from core.session_manager_store import find_runs
+                from services.front_desk_proactive import JOB
+                notes = sum(row["started_at"] >= midnight for row in find_runs(agent_id=agent_id, purpose=JOB, limit=10))
+            return completed + len(unfinished) + reserved + len(resumed) + questions + notes
 
     def can_run(self, agent_id: str, work_id: Optional[str] = None) -> tuple[bool, str]:
         """Informative only; run() makes this decision while reserving a slot. work_id: the card about to start, so a

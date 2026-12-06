@@ -1,0 +1,114 @@
+"""Kip's per-account read switches. Provider grants and local choices are independent."""
+import logging
+
+from core import google_workspace as google, microsoft_graph as graph
+from services import front_desk_watch as store
+
+KINDS = ("mail", "calendar", "files", "contacts")
+logger = logging.getLogger(__name__)
+
+
+def _provider_rows(load):
+    try:
+        return load()
+    except Exception:
+        logger.warning("Could not read Kip's connector account list")
+        return []
+
+
+def sources(user):
+    from core.email_read import _is_admin
+    from services.email_service import email_service
+
+    google_rows = _provider_rows(lambda: google.watch_accounts(user))
+    legacy_calendar = None
+    if google_rows:
+        try:
+            if google.status(user).get("calendar_connected"):
+                legacy_calendar = google.resolve_calendar_account(user)
+        except (google.GoogleError, OSError, ValueError, RuntimeError):
+            pass
+    microsoft_rows = []
+    for item in _provider_rows(lambda: graph.status(user)["accounts"]):
+        blocked = item.get("needs_admin") or {}
+        microsoft_rows.append({"id": item["id"], "address": item.get("email") or "",
+                               "error": item.get("error") or blocked.get("message"),
+                               "unavailable": {"files": "File activity is unavailable on personal OneDrive."}
+                                              if item.get("kind") == "personal" else {},
+                               "read": {kind: item["switches"][kind + "_read"]["on"] and
+                                        kind + "_read" not in (blocked.get("capabilities") or ())
+                                        for kind in KINDS}})
+    imap = [{"id": item["id"], "address": item["email"],
+             "read": {"mail": bool(item.get("read_enabled", True))}}
+            for item in _provider_rows(email_service.list_accounts)
+            if item.get("owner") == user or (item.get("owner") is None and _is_admin(user))]
+    stored = store.read("access")
+    rows = []
+    for provider, items in (("google", google_rows), ("microsoft", microsoft_rows), ("imap", imap),
+                            ("local", [{"id": "calendar", "address": "Kairos Calendar", "read": {"calendar": True}}])):
+        for item in items:
+            ident = item["id"]
+            default = {"mail": provider == "imap", "calendar": provider == "local" or
+                       (provider == "google" and ident == legacy_calendar)}
+            saved = stored.get(provider, {}).get(ident, default)
+            rows.append({**item, "provider": provider,
+                         "switches": {kind: bool(saved.get(kind)) for kind in KINDS},
+                         "read": {kind: bool(item["read"].get(kind)) for kind in KINDS}})
+    return rows
+
+
+def enabled(row, kind):
+    return row["read"][kind] and row["switches"][kind] and kind not in row.get("unavailable", {})
+
+
+def status(user):
+    from core.email_read import _is_admin
+    rows = sources(user)
+    configured = {"google": google.configured(), "microsoft": graph.configured()}
+    providers = {key: {"configured": value, "accounts": [row for row in rows if row["provider"] == key]}
+                 for key, value in configured.items()}
+    if not configured["google"]:
+        providers["google"].update(message="Google needs a one-time setup",
+                                   setup="Settings > Connectors" if _is_admin(user) else None)
+    providers["microsoft"]["blocked"] = _provider_rows(lambda: graph.status(user)["blocked"])
+    return {"providers": providers, "default_reads": ["mail", "calendar", "files"],
+            "local_accounts": [row for row in rows if row["provider"] not in providers]}
+
+
+def _write_switches(user, provider, ident, updates):
+    with store.LOCK:
+        row = next((row for row in sources(user) if row["provider"] == provider and row["id"] == ident), None)
+        if row is None:
+            raise KeyError(ident)
+        saved = store.read("access")
+        switches = {**row["switches"], **updates}
+        saved.setdefault(provider, {})[ident] = switches
+        store.write("access", saved)
+        return {**row, "switches": switches}
+
+
+def set_switches(user, provider, ident, updates):
+    store.require_owner(user)
+    return _write_switches(user, provider, ident, updates)
+
+
+def connected(user, provider, ident, reads):
+    try:
+        _write_switches(user, provider, ident, {kind: kind in reads for kind in KINDS})
+    except KeyError:
+        pass  # the person disconnected while the callback was finishing
+
+
+def disconnected(user, provider, ident):
+    with store.LOCK:
+        saved = store.read("access")
+        bucket = saved.get(provider, {})
+        if ident in bucket:
+            del bucket[ident]
+            store.write("access", saved)
+        checks = store.read("checks")
+        removed = [key for key in checks if key.endswith(f":{provider}:{ident}")]
+        if removed:
+            for key in removed:
+                del checks[key]
+            store.write("checks", checks)

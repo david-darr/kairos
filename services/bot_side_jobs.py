@@ -158,13 +158,15 @@ def _allowed_by_budget(bot_id: str, endpoint: dict) -> bool:
 
 
 async def generate(scope, prompt: str, *, job: str, system: Optional[str] = None,
-                   timeout: Optional[float] = None) -> SideResult:
+                   timeout: Optional[float] = None, engine: Optional[dict] = None, taint=None) -> SideResult:
     """One isolated text-only call for a bot. Raises SideJobUnavailable when no engine can run it, or the last
     engine's error when every engine failed. scope is the bot id or a scope dict."""
     from core import logs as log_files, token_usage
     bot_id = scope if isinstance(scope, str) else scope.get("bot_id") or scope.get("agent_id")
     limit = float(timeout or TIMEOUTS.get(job, 60))
-    candidates = [c for c in engines_for(bot_id) if _allowed_by_budget(bot_id, c["endpoint"])]
+    engines = [engine] if engine is not None else engines_for(bot_id)
+    candidates = [c for c in engines if c["endpoint"].get("kind") in SUPPORTED_KINDS
+                  and _allowed_by_budget(bot_id, c["endpoint"])]
     if not candidates:
         raise SideJobUnavailable("no model can run this background job without tools")
     safe_prompt = log_files.scrub_credentials(prompt)
@@ -172,7 +174,8 @@ async def generate(scope, prompt: str, *, job: str, system: Optional[str] = None
     for candidate in candidates:
         endpoint = candidate["endpoint"]
         context = runs.RunContext("detached", endpoint_id=endpoint["id"], model_kind=endpoint.get("kind"),
-                                  model=candidate["model"], agent_id=bot_id)
+                                  model=candidate["model"], agent_id=bot_id,
+                                  purpose=job if taint and taint.tainted else None)
         tally = runs.Tally()
         try:
             text, raw_usage = await _call(candidate, safe_prompt, system or DEFAULT_SYSTEM, limit)

@@ -84,6 +84,8 @@ class EmailService:
         if account_id in self._accounts:
             del self._accounts[account_id]
             self._save()
+            from services.front_desk_access import disconnected
+            disconnected(None, "imap", account_id)
 
     # -- IMAP/SMTP operations ------------------------------------------
 
@@ -177,12 +179,14 @@ class EmailService:
             if status != "OK":
                 raise ValueError("Could not read mail headers")
             for uid in reversed(data[0].split()[-max(1, min(int(limit), 100)):]):
-                status, parts = imap.uid("fetch", uid, "(BODY.PEEK[HEADER])")
+                status, parts = imap.uid("fetch", uid, "(FLAGS BODY.PEEK[HEADER])")
                 if status != "OK":
                     raise ValueError("Could not read a mail header")
-                payload = next((p[1] for p in parts if isinstance(p, tuple) and isinstance(p[1], bytes)), None)
-                if payload is not None:
-                    rows.append(_watch_header(email.message_from_bytes(payload), uid.decode(), validity))
+                part = next((p for p in parts if isinstance(p, tuple) and isinstance(p[1], bytes)), None)
+                if part is not None:
+                    row = _watch_header(email.message_from_bytes(part[1]), uid.decode(), validity)
+                    row["unread"] = b"\\Seen" not in part[0]
+                    rows.append(row)
         return rows
 
     def read_message(self, account_id: str, uid: str, *, uidvalidity: str | None = None,
@@ -564,8 +568,11 @@ def _uidvalidity(imap) -> str:
 
 def _watch_header(msg, uid, validity):
     return {"uid": uid, "uidvalidity": validity, "from": _decode_header(msg.get("From", ""))[:1000],
+            "to": _decode_header(msg.get("To", ""))[:1000],
             "subject": _decode_header(msg.get("Subject", ""))[:1000], "date": msg.get("Date", "")[:200],
             "message_id": msg.get("Message-ID", "")[:1000], "list_unsubscribe": bool(msg.get("List-Unsubscribe")),
+            "reply_to_ids": re.findall(r"<[^<>]{1,320}>", (msg.get("In-Reply-To", "") + " " +
+                                                         msg.get("References", ""))[:4000]),
             "precedence": msg.get("Precedence", "")[:100], "auto_submitted": msg.get("Auto-Submitted", "")[:100]}
 
 

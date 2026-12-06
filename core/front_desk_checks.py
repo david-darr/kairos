@@ -10,7 +10,7 @@ import json
 import re
 import time
 from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
+from email.utils import parseaddr, parsedate_to_datetime
 from zoneinfo import ZoneInfo
 
 from core.turn_taint import TurnTaint
@@ -46,13 +46,14 @@ def plan(source, **fields):
 
 
 def failure(source, error, now):
-    signed_out = getattr(error, "status_code", None) in (401, 403) or bool(re.search(
+    signed_out = getattr(error, "status", getattr(error, "status_code", None)) in (401, 403) or bool(re.search(
         r"auth|sign.?in|login|credential|token|password", str(error), re.I))
     with store.LOCK:
         state = store.read("checks")
         value = state.setdefault(source, {})
         streak = min(value.get("failure_streak", 0) + 1, 12)
-        value.update(failure_streak=streak, backoff_until=now + min(7200, 900 * 2 ** (streak - 1)),
+        retry_after = getattr(error, "retry_after", None) or 0
+        value.update(failure_streak=streak, backoff_until=now + max(retry_after, min(7200, 900 * 2 ** (streak - 1))),
                      signed_out=signed_out, failed_at=now)
         store.write("checks", state)
     # Never surface exception text, which may carry credentials or mail text.
@@ -71,17 +72,55 @@ def backing_off(source, now):
     return store.read("checks").get(source, {}).get("backoff_until", 0) > now
 
 
+def source_key(kind, row):
+    return f"{kind}:{row['provider']}:{row['id']}"
+
+
+def sources(kind, user=None):
+    from services import front_desk_access as access
+    return [row for row in access.sources(user or store.owner()) if access.enabled(row, kind)]
+
+
+async def read_source(kind, row, now, load):
+    key = source_key(kind, row)
+    if backing_off(key, now):
+        return None
+    try:
+        rows = await load()
+    except Exception as error:
+        failure(key, error, now)
+        return None
+    success(key, now)
+    return rows
+
+
 async def calendar_rows(now):
-    from core import google_workspace as google
+    from core import google_workspace as google, microsoft_graph as graph
     from services.calendar_service import calendar_service
     first = datetime.fromtimestamp(now - 3600, timezone.utc).isoformat()
-    last = datetime.fromtimestamp(now + 36 * 3600, timezone.utc).isoformat()
-    local = await asyncio.to_thread(calendar_service.list_range, first, last)
+    last = datetime.fromtimestamp(now + 72 * 3600, timezone.utc).isoformat()
     user = store.owner()
-    rows = list(local)
-    if google.status(user).get("calendar_connected"):
-        with google.use_account(google.resolve_calendar_account(user), user):
-            rows.extend(await google.selected_calendar_events(first, last))
+    rows = []
+    for account in sources("calendar", user):
+        provider, ident = account["provider"], account["id"]
+
+        async def load():
+            if provider == "local":
+                return await asyncio.to_thread(calendar_service.list_range, first, last)
+            if provider == "google":
+                with google.use_account(ident, user):
+                    return await google.selected_calendar_events(first, last)
+            graph.require(user, ident, "calendar_read")
+            events = await graph.calendar_events(ident, None, first, last)
+            return [{"id": event["id"], "title": event["subject"], "all_day": event["all_day"],
+                     "start": (event["start"] or {}).get("dateTime"), "end": (event["end"] or {}).get("dateTime"),
+                     "uid": event.get("uid"), "guests": len(event["attendees"]), "source": "microsoft",
+                     "awaiting_reply": event.get("awaiting_reply"),
+                     "location": event["location"], "web_link": event["link"]}
+                    for event in events if not event["cancelled"] and not event.get("free")]
+
+        found = await read_source("calendar", account, now, load)
+        rows.extend({**row, "watch_source": source_key("calendar", account)} for row in found or ())
     return merge_calendar(rows)
 
 
@@ -165,19 +204,82 @@ def header_verdict(row):
 
 
 def mail_key(account, row):
-    return "mail:" + digest([account, row.get("uidvalidity"), row["uid"]])
+    return "mail:" + digest([account, row.get("uidvalidity"), row.get("uid") or row["ref"]])
 
 
-async def read_mail(now, since):
-    from services.email_service import email_service
+async def read_mail(now, since, *, user=None, check_replies=False):
+    from core import email_read
+
     rows = []
-    user = store.owner()
-    for account in email_service.list_accounts():
-        if account.get("owner") not in (None, user):
+    user = user or store.owner()
+    for account in sources("mail", user):
+        ident, address = account["id"], account["address"]
+        messages = await read_source("mail", account, now, lambda: email_read.watch_headers(user, account, since))
+        if messages is None:
             continue
-        messages = await asyncio.to_thread(email_service.list_watch_messages, account["id"], since=since, limit=100)
-        rows.extend({**row, "account": account["id"], "id": mail_key(account["id"], row)} for row in messages)
+        sent = None
+        imap = account["provider"] == "imap"
+        if check_replies and any(r.get("message_id" if imap else "thread_id") for r in messages):
+            sent = await read_source("sent", account, now, lambda: email_read.watch_headers(user, account, since, sent=True))
+        for row in messages:
+            at = stamp(row.get("date"))
+            if at < since or at > now + 300:
+                continue
+            thread = row.get("message_id" if imap else "thread_id")
+            replied = bool(thread and sent and any(stamp(s.get("date")) >= at and (
+                thread in s.get("reply_to_ids", ()) if imap else s.get("thread_id") == thread) for s in sent))
+            sent_complete = sent is not None and (len(sent) < 30 or any(stamp(s.get("date")) <= at for s in sent))
+            rows.append({**row, "account": ident, "address": address, "provider": account["provider"],
+                         "id": mail_key(ident, row), "watch_source": source_key("mail", account),
+                         "replied": replied, "awaiting_reply": bool(thread and sent_complete and not replied and now - at >= 86400)})
     return sorted(rows, key=lambda r: stamp(r.get("date")), reverse=True)[:100]
+
+
+async def known_contacts(now):
+    from core import google_workspace as google, microsoft_graph as graph
+
+    addresses = set()
+    for account in sources("contacts"):
+        key, ident = source_key("contacts", account), account["id"]
+        cached = store.read("checks").get(key, {})
+        if now - cached.get("refreshed_at", 0) >= 86400:
+            provider = google if account["provider"] == "google" else graph
+            rows = await read_source("contacts", account, now, lambda: provider.watch_contacts(ident))
+            if rows is not None:
+                contacts = [{"name": str(row["name"])[:160], "email": parseaddr(str(row["email"]))[1].casefold()[:320]}
+                            for row in rows[:200] if row.get("email")]
+                success(key, now, refreshed_at=now, contacts=contacts)
+                cached = {"contacts": contacts}
+        addresses.update(contact["email"] for contact in cached.get("contacts", ()) if contact["email"])
+    return addresses
+
+
+async def check_files(context=None, *, now=None):
+    from core import google_workspace as google, microsoft_graph as graph
+
+    now = time.time() if now is None else now
+    findings = []
+    for account in sources("files"):
+        ident = account["id"]
+        if account["provider"] == "google":
+            rows = await read_source("files", account, now, lambda: google.watch_files(ident))
+        else:
+            rows = await read_source("files", account, now, lambda: graph.watch_files(ident, now - 7 * 86400))
+        for row in rows or ():
+            opened = stamp(row.get("viewedByMeTime"))
+            modified, own_edit = stamp(row.get("modifiedTime")), stamp(row.get("modifiedByMeTime"))
+            shared = stamp(row.get("sharedWithMeTime"))
+            modifier_is_self = (row.get("lastModifyingUser") or {}).get("me")
+            changed_by_other = modifier_is_self is False or (modifier_is_self is None and 0 < own_edit < modified)
+            other = stamp(row.get("lastChangedByOther")) or (modified if changed_by_other else 0)
+            changed = max(shared, other)
+            if not row.get("id") or not now - 7 * 86400 <= opened <= now or not now - 86400 <= changed <= now:
+                continue
+            key = source_key("files", account)
+            findings.append({"id": "file:" + digest([key, row["id"], changed]), "ref": row["id"],
+                             "name": str(row.get("name") or "File")[:300],
+                             "at": changed, "shared": shared >= other, "watch_source": key})
+    return plan("files", records=findings)
 
 
 def sort_prompt(rows, taint):

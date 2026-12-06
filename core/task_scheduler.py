@@ -550,6 +550,8 @@ async def _run_builtin_task(task: dict, builtin_id: str) -> None:
         else:
             prompt = await defn["build_prompt"]()
             brain = _task_brain(task)
+            if getattr(prompt, "taint", None) and hasattr(brain, "pending_reference_taint"):
+                brain.pending_reference_taint = prompt.taint
             try:
                 await brain.connect()
                 async with file_checkpoints.around_turn(f"task:{task['id']}"):

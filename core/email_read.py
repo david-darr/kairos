@@ -90,8 +90,8 @@ def via_of(ref) -> Optional[str]:
 
 def _pick(user: str, account: Optional[str], via: Optional[str] = None, kind: str = "read") -> dict:
     rows = mailboxes(user, kind)
-    if via and not account:
-        rows = [r for r in rows if r["via"] == via] or rows
+    if via:
+        rows = [r for r in rows if r["via"] == via]
     if not rows:
         verb = {"read": "read", "write": "write in"}[kind]
         raise ReadRefused(f"No inbox has {'reading' if kind == 'read' else 'writing'} turned on. Turn on \"Let Kairos "
@@ -220,6 +220,30 @@ async def list_messages(user: str, *, account: Optional[str] = None, folder: str
                      "folder": name} for r in rows]
         out = out[:limit] if len(folders) == 1 else sorted(out, key=_when, reverse=True)[:limit]
     return {"account": box["email"], "rows": out}
+
+
+async def watch_headers(user: str, box: dict, since: float, *, sent: bool = False) -> list[dict]:
+    """Bounded header lists for a watch source already authorized by Kip's switches."""
+    from datetime import timezone
+
+    provider, ident = box["provider"], box["id"]
+    spend("list")
+    folder = "sent" if sent else "inbox"
+    day = datetime.fromtimestamp(since, timezone.utc).date()
+    if provider == "google":
+        from core import google_workspace as google
+        rows = await google.gmail_list(ident, query=f"after:{int(since)}", label=folder.upper(), limit=30, user=user)
+        return [{**row, "ref": "g." + row["id"]} for row in rows]
+    if provider == "microsoft":
+        from core import microsoft_graph as graph
+        graph.require(user, ident, "mail_read")
+        rows = await graph.mail_list(ident, folder=folder, since=day, limit=30)
+        return [{**row, "ref": "m." + row["id"]} for row in rows if row.get("id")]
+    from services.email_service import email_service
+    if sent:
+        return await asyncio.to_thread(email_service.search_messages, ident, folder="sent", since=day, limit=30)
+    rows = await asyncio.to_thread(email_service.list_watch_messages, ident, since=since, limit=LIST_MAX)
+    return [{**row, **({"ref": _ref_imap({**row, "mailbox": "INBOX"})} if row.get("uidvalidity") else {})} for row in rows]
 
 
 def _when(row: dict) -> float:

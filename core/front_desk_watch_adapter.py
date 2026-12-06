@@ -90,6 +90,10 @@ def get(ident, *, owner):
         return None
 
 
+def patch(ident, values, *, owner, revision):
+    return _flat(_routines().patch(owner, False, ident, values, revision))
+
+
 def run_now(ident, *, owner):
     """Start the watch now. Called from a worker thread, so the run goes to the app's loop."""
     if not available():
@@ -134,7 +138,17 @@ def _engine_check(name):
     from core import front_desk_checks as checks
 
     async def check(context):
-        plan = await getattr(checks, "check_" + name)()
+        from core import safety_controls
+        from services import front_desk_watch as watch
+
+        stamp = watch.read("watch")
+        if context.routine_id == stamp.get("routine_id") and stamp.get("version") == watch.VERSION:
+            if not watch.settings().get("enabled", True) or safety_controls.halted(context.owner):
+                return {"changed": False}
+            from services import front_desk_proactive as proactive
+            await proactive.observe(name, context.now)
+            return {"changed": False}
+        plan = await getattr(checks, "check_" + name)(context=context)
         if name == "mail" and plan.get("needs_model") and plan.get("records"):
             ids, summary = _mail_summary(plan)
             _pending[getattr(context, "routine_id", None)] = {"plan": plan, "ids": ids, "at": time.time()}
@@ -150,7 +164,7 @@ def _answer(text, ids):
     try:
         value = json.loads(raw)
         for row in value["important"]:
-            row["id"] = ids.get(row["id"], row["id"])
+            row["id"] = ids[row["id"]]
         return json.dumps(value)
     except (ValueError, TypeError, KeyError):
         return text
@@ -171,7 +185,7 @@ def register():
     module = importlib.import_module("core.bot_routine_checks")
     if _registered is module:
         return
-    for name in ("calendar", "mail", "runs"):
+    for name in ("calendar", "mail", "runs", "files"):
         module.register_check(name, _engine_check(name))
     module.register_sink("brief", _brief_sink)
     _registered = module

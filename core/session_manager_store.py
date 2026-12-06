@@ -1323,11 +1323,12 @@ def run_events(run_id: str) -> list[dict]:
 
 
 def find_runs(session_id: Optional[str] = None, task_id: Optional[str] = None, agent_id: Optional[str] = None,
-              outcome: Optional[str] = None, parent_id: Optional[str] = None, limit: int = 100) -> list[dict]:
+              outcome: Optional[str] = None, parent_id: Optional[str] = None, limit: int = 100,
+              purpose: Optional[str] = None) -> list[dict]:
     """Newest first, filtered by any of chat, task, agent, outcome, parent."""
     where, params = [], []
     for column, value in (("session_id", session_id), ("task_id", task_id), ("agent_id", agent_id),
-                          ("outcome", outcome), ("parent_id", parent_id)):
+                          ("outcome", outcome), ("parent_id", parent_id), ("purpose", purpose)):
         if value:
             where.append(f"{column} = ?")
             params.append(value)

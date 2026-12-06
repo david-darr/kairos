@@ -42,7 +42,7 @@ from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
-CHECK_KINDS = ("calendar", "mail", "runs")
+CHECK_KINDS = ("calendar", "mail", "runs", "files")
 BOOT_HOLD_SECONDS = 120
 MAX_MODEL_RUNS_PER_DAY = 24
 BACKOFF_FIRST_SECONDS = 15 * 60

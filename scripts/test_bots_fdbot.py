@@ -257,7 +257,7 @@ class FrontDeskCase(unittest.TestCase):
         source = (Path(__file__).parent / "fixtures" / "bots-fdbot-backend.cjs").read_text(encoding="utf-8")
         samples = json.loads(source.split("const CARD_SAMPLES = JSON.parse(String.raw`", 1)[1].split("`);", 1)[0])
         front_desk.ensure()
-        self.assertEqual(set(samples), cards.KINDS)
+        self.assertEqual(set(samples), cards.KINDS - {"proactive"})
         for kind, data in samples.items():
             message = cards.post_card(front_desk.main_thread_id(), kind, data, key=f"wire:{kind}")
             self.assertEqual(message["fd_data"], data, kind)
@@ -375,7 +375,7 @@ class FrontDeskCase(unittest.TestCase):
         with patch("services.front_desk_panel.accounts", return_value=[]), patch("services.front_desk_panel.devices", return_value=[]):
             body = web.get("/api/front-desk/panel")
             self.assertEqual(body.status_code, 200)
-            self.assertEqual(set(body.json()), {"active_at", "accounts", "setup", "quiet", "devices", "activity"})
+            self.assertEqual(set(body.json()), {"active_at", "accounts", "setup", "quiet", "devices", "activity", "daily"})
             for method in (web.post, web.put, web.patch, web.delete):
                 self.assertEqual(method("/api/front-desk/panel").status_code, 405)
             app.dependency_overrides[require_user] = lambda: "mallory"

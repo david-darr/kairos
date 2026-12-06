@@ -29,13 +29,19 @@ GOOGLE = {"ada": [{"id": "g-ada", "email": "ada@example.com", "error": None, "ca
           "bea": [{"id": "g-bea", "email": "bea@example.com", "error": None, "can_read_email": False, "calendar_connected": False}]}
 MICROSOFT = {"ada": [{"id": "m-ada", "email": "ada@school.example", "error": None, "needs_admin": None,
                       "switches": {"mail_read": {"on": True, "granted": True}, "calendar_read": {"on": False, "granted": True},
-                                   "files_read": {"on": False, "granted": False}}}],
+                                   "files_read": {"on": False, "granted": False}, "contacts_read": {"on": False, "granted": False}}}],
              "bea": []}
 PHONES = {"ada": [{"id": "p-ada", "name": "Ada's iPhone", "last_seen_at": time.time() - 3600}], "bea": []}
 
 
 def fake_google_status(user):
     return {"accounts": GOOGLE.get(user, [])}
+
+
+def fake_google_watch(user):
+    return [{"id": row["id"], "address": row["email"], "error": row["error"],
+             "read": {"mail": row["can_read_email"], "calendar": row["calendar_connected"],
+                      "files": True, "contacts": False}} for row in GOOGLE.get(user, ())]
 
 
 def fake_microsoft_status(user):
@@ -59,6 +65,7 @@ class PanelReadModel(unittest.TestCase):
         self.front_desk, self.panel = front_desk, front_desk_panel
         patches = [patch("services.front_desk_cards.post_card"), patch.object(front_desk, "connections", return_value={}),
                    patch("core.google_workspace.status", fake_google_status), patch("core.microsoft_graph.status", fake_microsoft_status),
+                   patch("core.google_workspace.watch_accounts", fake_google_watch),
                    patch("core.google_workspace.configured", return_value=True), patch("core.microsoft_graph.configured", return_value=False),
                    patch("core.phone_devices.devices_for", lambda user: PHONES.get(user, []))]
         for p in patches:
@@ -73,8 +80,8 @@ class PanelReadModel(unittest.TestCase):
     def test_an_account_sees_its_own_accounts_with_read_permissions_only(self):
         view = self.view(self.ada, "ada")
         self.assertEqual([(a["provider"], a["address"]) for a in view["accounts"]], [("google", "ada@example.com"), ("microsoft", "ada@school.example")])
-        self.assertEqual(view["accounts"][0]["read"], {"mail": True, "calendar": True, "files": True})
-        self.assertEqual(view["accounts"][1]["read"], {"mail": True, "calendar": False, "files": False})
+        self.assertEqual(view["accounts"][0]["read"], {"mail": True, "calendar": True, "files": True, "contacts": False})
+        self.assertEqual(view["accounts"][1]["read"], {"mail": True, "calendar": False, "files": False, "contacts": False})
         self.assertEqual(view["setup"], {"google": True, "microsoft": False})
 
     def test_another_accounts_accounts_and_phones_never_appear(self):
@@ -118,9 +125,9 @@ class PanelReadModel(unittest.TestCase):
         self.assertEqual(bea["access"], False, "a member does not unless an admin gave it")
 
     def test_one_source_failing_leaves_the_rest(self):
-        with patch("core.google_workspace.status", side_effect=RuntimeError("down")):
+        with patch("core.google_workspace.watch_accounts", side_effect=RuntimeError("down")):
             view = self.view(self.ada, "ada")
-        self.assertEqual(view["accounts"], [], "the failing source gives nothing")
+        self.assertEqual([row["provider"] for row in view["accounts"]], ["microsoft"])
         self.assertEqual(view["quiet"]["start"], "22:00")
         self.assertTrue(view["devices"])
 

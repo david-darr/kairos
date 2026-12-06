@@ -100,7 +100,7 @@ class Installation(Harness):
         watch.ensure_watch()
         self.assertEqual(len(self.created), 1)
         row = self.created[0]
-        self.assertEqual(row["checks"], ["calendar", "mail", "runs"])
+        self.assertEqual(row["checks"], ["calendar", "mail", "runs", "files"])
         self.assertEqual((row["access"], row["deliver"], row["overlap"]), ("read-and-draft", "brief", "skip"))
         self.assertAlmostEqual(checks.stamp(row["schedule"]["anchor_at"]) - self.now, 900, delta=3)
         self.assertEqual(watch.state()["edited"], False)
@@ -125,7 +125,7 @@ class Installation(Harness):
     def test_adapter_contract_and_missing_modules(self):
         self.assertTrue(adapter.available())
         adapter.register()
-        self.assertEqual(set(self.callbacks), {"mail", "calendar", "runs"})
+        self.assertEqual(set(self.callbacks), {"mail", "calendar", "runs", "files"})
         self.assertEqual(set(self.sinks), {"brief"})
         self.assertEqual(adapter.create({"agent_id": "kip", "name": "watch", "instructions": "x"}, owner="david", key="key")["id"], "key")
         with patch.object(adapter, "_routines", side_effect=ModuleNotFoundError(name="services.bot_routines")):
@@ -147,6 +147,65 @@ class Installation(Harness):
 
 
 class MailChecks(Harness):
+    def test_cloud_mail_failure_does_not_hide_imap_and_backs_off_per_source(self):
+        from core import email_read, google_workspace
+
+        rows = [{"id": "google", "address": "one@example.com", "provider": "google"},
+                {"id": "imap", "address": "two@example.com", "provider": "imap"}]
+
+        async def headers(user, source, since, **kwargs):
+            if source["provider"] == "google":
+                raise google_workspace.GoogleError("expired", 401)
+            return [{"uid": "7", "uidvalidity": "1", "date": self.now - 60, "subject": "Can you review?"}]
+
+        with patch.object(checks, "sources", return_value=rows), patch.object(email_read, "watch_headers", side_effect=headers) as read:
+            first = self.run_async(checks.read_mail(self.now, self.now - 3600))
+            again = self.run_async(checks.read_mail(self.now + 1, self.now - 3600))
+        self.assertEqual(first, again)
+        self.assertEqual([row["provider"] for row in first], ["imap"])
+        self.assertEqual([call.args[1]["provider"] for call in read.call_args_list], ["google", "imap", "imap"])
+        self.assertTrue(watch.read("checks")["mail:google:google"]["signed_out"])
+
+    def test_off_switches_make_every_provider_read_a_no_op(self):
+        from core import email_read, google_workspace, microsoft_graph
+        from services import front_desk_access, front_desk_proactive
+
+        read = {kind: True for kind in front_desk_access.KINDS}
+        switches = dict.fromkeys(read, False)
+        accounts = [{"id": "local", "provider": "local", "read": read, "switches": switches},
+                    {"id": "remote", "provider": "microsoft", "read": read, "switches": switches}]
+        with (patch.object(front_desk_access, "sources", return_value=accounts),
+              patch.object(email_read, "watch_headers") as mail,
+              patch.object(google_workspace, "selected_calendar_events") as gcal,
+              patch.object(microsoft_graph, "calendar_events") as cal,
+              patch.object(microsoft_graph, "watch_files") as files,
+              patch.object(microsoft_graph, "watch_contacts") as contacts,
+              patch.object(adapter, "runs") as runs):
+            for kind in ("mail", "calendar", "files", "runs"):
+                self.run_async(front_desk_proactive.observe(kind, self.now))
+        for call in (mail, gcal, cal, files, contacts, runs):
+            call.assert_not_called()
+
+    def test_file_metadata_is_recent_and_contacts_are_cached(self):
+        from core import google_workspace
+
+        rows = [{"id": "recent", "name": "Notes", "viewedByMeTime": self.now - 7200,
+                 "modifiedTime": self.now - 300, "lastModifyingUser": {"me": False}},
+                {"id": "mine", "name": "Mine", "viewedByMeTime": self.now,
+                 "modifiedTime": self.now - 300, "lastModifyingUser": {"me": True}},
+                {"id": "unviewed", "name": "Shared", "sharedWithMeTime": self.now - 60},
+                {"id": "old", "name": "Yesterday", "viewedByMeTime": self.now,
+                 "sharedWithMeTime": self.now - 86401}]
+        with (patch.object(checks, "sources", return_value=[{"provider": "google", "id": "g1"}]),
+              patch.object(google_workspace, "watch_files", AsyncMock(return_value=rows)),
+              patch.object(google_workspace, "watch_contacts", AsyncMock(return_value=[
+                  {"name": "Alex", "email": "Alex@example.com"}])) as contacts):
+            found = self.run_async(checks.check_files(now=self.now))["records"]
+            self.assertEqual([row["name"] for row in found], ["Notes"])
+            self.assertEqual(self.run_async(checks.known_contacts(self.now)), {"alex@example.com"})
+            self.assertEqual(self.run_async(checks.known_contacts(self.now + 3600)), {"alex@example.com"})
+            contacts.assert_awaited_once()
+
     def test_nothing_new_never_requests_a_model_or_posts_caption(self):
         with patch.object(checks, "read_mail", AsyncMock(return_value=[])):
             result = self.run_async(checks.check_mail(now=self.now))
