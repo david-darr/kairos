@@ -127,8 +127,8 @@ def set_daily(body: DailySettings, user: str = Depends(owner)):
 
 
 @router.post("/daily/notes/{note_key}/items/{item_id}/{action}")
-def offer_action(note_key: str, item_id: str, action: Literal["do-it", "not-now", "dont-suggest"],
-                 user: str = Depends(owner)):
+async def offer_action(note_key: str, item_id: str, action: Literal["do-it", "not-now", "dont-suggest"],
+                       user: str = Depends(owner)):
     try:
         return proactive.act(user, note_key, item_id, action)
     except (KeyError, ValueError) as error:

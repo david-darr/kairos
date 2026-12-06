@@ -81,12 +81,28 @@ def sources(kind, user=None):
     return [row for row in access.sources(user or store.owner()) if access.enabled(row, kind)]
 
 
-async def read_source(kind, row, now, load):
+def source_allowed(kind, row, user):
+    from core import safety_controls
+
+    return not safety_controls.halted(user) and store.settings().get("enabled", True) and any(
+        candidate["provider"] == row["provider"] and candidate["id"] == row["id"]
+        for candidate in sources(kind, user))
+
+
+async def read_source(kind, row, now, load, *, user=None):
+    from core import front_desk_read_scope
+
     key = source_key(kind, row)
     if backing_off(key, now):
         return None
+    user = user or store.owner()
+    capability = "mail" if kind == "sent" else kind
+
     try:
-        rows = await load()
+        with front_desk_read_scope.source_guard(lambda: source_allowed(capability, row, user)):
+            rows = await load()
+    except front_desk_read_scope.ReadHeld:
+        return None
     except Exception as error:
         failure(key, error, now)
         return None
@@ -214,13 +230,14 @@ async def read_mail(now, since, *, user=None, check_replies=False):
     user = user or store.owner()
     for account in sources("mail", user):
         ident, address = account["id"], account["address"]
-        messages = await read_source("mail", account, now, lambda: email_read.watch_headers(user, account, since))
+        messages = await read_source("mail", account, now, lambda: email_read.watch_headers(user, account, since), user=user)
         if messages is None:
             continue
         sent = None
         imap = account["provider"] == "imap"
         if check_replies and any(r.get("message_id" if imap else "thread_id") for r in messages):
-            sent = await read_source("sent", account, now, lambda: email_read.watch_headers(user, account, since, sent=True))
+            sent = await read_source("sent", account, now, lambda: email_read.watch_headers(user, account, since, sent=True),
+                                     user=user)
         for row in messages:
             at = stamp(row.get("date"))
             if at < since or at > now + 300:

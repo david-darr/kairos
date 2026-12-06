@@ -21,7 +21,7 @@ from core.constants import DATA_DIR
 
 logger = logging.getLogger(__name__)
 DIRECTORY: Optional[str] = None  # a test can point it at its own folder
-VERSION = 2
+VERSION = 3
 CHECKS = ["calendar", "mail", "runs", "files"]
 
 
@@ -122,11 +122,13 @@ def ensure_watch():
         stamp = read("watch")
         if stamp.get("created_at"):
             if stamp.get("version") != VERSION and stamp.get("routine_id") and adapter.available():
+                from services.front_desk_access import migrate_legacy_imap
+                migrate_legacy_imap(owner())
                 adapter.register()
                 routine = adapter.get(stamp["routine_id"], owner=owner())
                 if routine:
                     legacy = {**routine, "checks": ["calendar", "mail", "runs"]}
-                    if fingerprint(routine) == stamp.get("as_made"):
+                    if routine["checks"] != CHECKS and fingerprint(routine) == stamp.get("as_made"):
                         routine = adapter.patch(routine["id"], {"checks": CHECKS}, owner=owner(), revision=routine["revision"])
                         stamp["as_made"] = fingerprint(routine)
                     elif routine["checks"] == CHECKS and fingerprint(legacy) == stamp.get("as_made"):

@@ -187,13 +187,13 @@ async def _build_daily_brief_prompt() -> str:
     lines.append("")
 
     owner = _owner_user()
-    from core.front_desk_checks import read_mail
+    from core.email_read import brief_unread
 
     now = datetime.now(timezone.utc).timestamp()
-    headers = await read_mail(now, now - 86400, user=owner) if owner else []
-    unread = [row for row in headers if row.get("unread")]
-    if unread:
+    unread, failed = await brief_unread(owner, now - 86400) if owner else ([], [])
+    if unread or failed:
         email_lines = [f"- From: {m['from']} | Subject: {m['subject']} | Date: {m['date']}" for m in unread]
+        email_lines.extend(f"- Could not check unread mail on {address}" for address in failed)
         lines.append(f"Unread email from the last day ({len(unread)}):")
         lines.append(wrap_untrusted("unread email headers", "\n".join(email_lines)))
     else:
@@ -237,7 +237,7 @@ async def _build_daily_brief_prompt() -> str:
         "quick morning glance, not a full report. Never invent an item that isn't in the data "
         "above, and don't pad a thin section with commentary about it being thin."
     )
-    if unread:
+    if unread or failed:
         from services.agent_service import BackgroundPrompt
         prompt = BackgroundPrompt("\n".join(lines))
         prompt.taint = "unread email headers"
@@ -385,6 +385,7 @@ BUILTIN_TASKS = {
         "label": "Daily Brief",
         "description": "Formatted like The Bridge's daily briefing: today's calendar, unread email (flagging anything important), due-dated notes, and stale open items.",
         "kind": "llm",
+        "tool_free": True,
         "build_prompt": _build_daily_brief_prompt,
         "default_interval_seconds": 24 * 60 * 60,
         # Anchored to the morning rather than a 24h interval, which would fire

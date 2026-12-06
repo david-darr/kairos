@@ -43,6 +43,17 @@ def receipt(owner: str, sid: str, send_id: str, payload: dict) -> dict | None:
         return json.loads(row["result"])
 
 
+def send_state(owner: str, sid: str, send_id: str) -> str | None:
+    """Current admission state, or the original receipt once its queue tombstone is pruned."""
+    with store.transaction() as conn:
+        row = conn.execute(
+            "SELECT f.state FROM bot_send_receipts r LEFT JOIN bot_followups f "
+            "ON f.owner=r.owner AND f.session_id=r.session_id AND f.send_id=r.send_id "
+            "WHERE r.owner=? AND r.session_id=? AND r.send_id=? ORDER BY f.sequence DESC LIMIT 1",
+            (owner, sid, send_id)).fetchone()
+        return (row["state"] or "receipted") if row else None
+
+
 def _bump(sid: str, **fields) -> int:
     """Raise the thread's queue revision (and set other thread fields) without
     reading the transcript."""

@@ -138,7 +138,7 @@ def _engine_check(name):
     from core import front_desk_checks as checks
 
     async def check(context):
-        from core import safety_controls
+        from core import front_desk_read_scope, safety_controls
         from services import front_desk_watch as watch
 
         stamp = watch.read("watch")
@@ -146,7 +146,12 @@ def _engine_check(name):
             if not watch.settings().get("enabled", True) or safety_controls.halted(context.owner):
                 return {"changed": False}
             from services import front_desk_proactive as proactive
-            await proactive.observe(name, context.now)
+            def enabled():
+                routine = get(context.routine_id, owner=context.owner)
+                return bool(routine and routine["enabled"])
+
+            with front_desk_read_scope.watch_active(enabled):
+                await proactive.observe(name, context.now)
             return {"changed": False}
         plan = await getattr(checks, "check_" + name)(context=context)
         if name == "mail" and plan.get("needs_model") and plan.get("records"):

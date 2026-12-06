@@ -147,6 +147,41 @@ class Installation(Harness):
 
 
 class MailChecks(Harness):
+    def test_watch_rechecks_pause_kill_and_switches_between_inbox_and_sent_reads(self):
+        from core import email_read, safety_controls
+
+        boxes = [{"id": ident, "address": f"{ident}@example.com", "provider": "google"}
+                 for ident in ("first", "second")]
+        for changes, expected in (("pause", [("first", False)]), ("kill", [("first", False)]),
+                                  ("revoke-first", [("first", False), ("second", False)]),
+                                  ("revoke-second", [("first", False), ("first", True)])):
+            with self.subTest(changes=changes):
+                live = list(boxes)
+                calls = []
+                halted = False
+                watch.settings(enabled=True)
+
+                async def read(user, row, since, *, sent=False):
+                    nonlocal halted
+                    calls.append((row["id"], sent))
+                    if calls == [("first", False)]:
+                        if changes == "pause":
+                            watch.settings(enabled=False)
+                        elif changes == "kill":
+                            halted = True
+                        elif changes == "revoke-first":
+                            live.remove(boxes[0])
+                        else:
+                            live.remove(boxes[1])
+                        return [{"ref": "g.fixture", "thread_id": "thread", "date": self.now - 30}]
+                    return []
+
+                with (patch.object(checks, "sources", side_effect=lambda kind, user=None: list(live)),
+                      patch.object(email_read, "watch_headers", side_effect=read),
+                      patch.object(safety_controls, "halted", side_effect=lambda user: halted)):
+                    self.run_async(checks.read_mail(self.now, self.now - 3600, check_replies=True))
+                self.assertEqual(calls, expected)
+
     def test_cloud_mail_failure_does_not_hide_imap_and_backs_off_per_source(self):
         from core import email_read, google_workspace
 

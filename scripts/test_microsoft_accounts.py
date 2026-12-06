@@ -551,6 +551,31 @@ class CalendarAndFiles(Fixture):
         self.assertEqual([row["id"] for row in result], ["drive:mine"])
         self.assertEqual(result[0]["lastChangedByOther"], "2026-12-04T10:00:00Z")
 
+    async def test_kip_revocation_stops_graph_file_follow_up_requests(self):
+        from core import front_desk_read_scope as scope
+
+        self.add("m1", "a@example.com", "chris", graph_user_id="me")
+        calls = []
+        allowed = True
+
+        def transport(req):
+            nonlocal allowed
+            path = req.url.path.removeprefix("/v1.0")
+            calls.append(path)
+            if path == "/me/drive":
+                return httpx.Response(200, json={"id": "drive"})
+            if path == "/drives/drive/activities":
+                allowed = False
+                return httpx.Response(200, json={"value": [
+                    {"access": {}, "actor": {"user": {"id": "me"}}, "activityDateTime": "2026-12-03T16:00:00Z",
+                     "driveItem": {"id": "opened"}}]})
+            return httpx.Response(200, json={"file": {}, "name": "Fixture"})
+
+        with (patch.object(graph, "TRANSPORT", httpx.MockTransport(transport)),
+              self.assertRaises(scope.ReadHeld), scope.source_guard(lambda: allowed)):
+            await graph.watch_files("m1", 0)
+        self.assertEqual(calls, ["/me/drive", "/drives/drive/activities"])
+
     def setUp(self):
         super().setUp()
         self.add("m1", "chris@company.example", "chris")

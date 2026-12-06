@@ -26,12 +26,17 @@ def safe_url(value):
 
 
 def email_row(reference):
-    from core.front_desk_checks import sources
+    from core.front_desk_checks import source_allowed
+    from core.front_desk_read_scope import ReadHeld, source_guard
     from services.email_service import email_service
-    if not any(row["id"] == reference["account"] and row["provider"] == "imap" for row in sources("mail")):
-        raise KeyError("Email not found")
-    return email_service.read_message(reference["account"], reference["uid"],
-                                      uidvalidity=reference.get("uidvalidity"), headers_only=True)
+    row = {"provider": "imap", "id": reference["account"]}
+    user = store.owner()
+    try:
+        with source_guard(lambda: source_allowed("mail", row, user)):
+            return email_service.read_message(reference["account"], reference["uid"],
+                                              uidvalidity=reference.get("uidvalidity"), headers_only=True)
+    except ReadHeld:
+        raise KeyError("Email not found") from None
 
 
 def _source_rows(value, messages, calendar, *, runs=(), questions=(), ideas=(), now=None):

@@ -16,10 +16,16 @@ def _provider_rows(load):
         return []
 
 
-def sources(user):
+def _imap_rows(user):
     from core.email_read import _is_admin
     from services.email_service import email_service
 
+    return [{"id": item["id"], "address": item["email"], "read": {"mail": bool(item.get("read_enabled"))}}
+            for item in email_service.list_accounts()
+            if item.get("owner") == user or (item.get("owner") is None and _is_admin(user))]
+
+
+def sources(user):
     google_rows = _provider_rows(lambda: google.watch_accounts(user))
     legacy_calendar = None
     if google_rows:
@@ -38,23 +44,32 @@ def sources(user):
                                "read": {kind: item["switches"][kind + "_read"]["on"] and
                                         kind + "_read" not in (blocked.get("capabilities") or ())
                                         for kind in KINDS}})
-    imap = [{"id": item["id"], "address": item["email"],
-             "read": {"mail": bool(item.get("read_enabled", True))}}
-            for item in _provider_rows(email_service.list_accounts)
-            if item.get("owner") == user or (item.get("owner") is None and _is_admin(user))]
+    imap = _provider_rows(lambda: _imap_rows(user))
     stored = store.read("access")
     rows = []
     for provider, items in (("google", google_rows), ("microsoft", microsoft_rows), ("imap", imap),
                             ("local", [{"id": "calendar", "address": "Kairos Calendar", "read": {"calendar": True}}])):
         for item in items:
             ident = item["id"]
-            default = {"mail": provider == "imap", "calendar": provider == "local" or
+            default = {"calendar": provider == "local" or
                        (provider == "google" and ident == legacy_calendar)}
             saved = stored.get(provider, {}).get(ident, default)
             rows.append({**item, "provider": provider,
                          "switches": {kind: bool(saved.get(kind)) for kind in KINDS},
                          "read": {kind: bool(item["read"].get(kind)) for kind in KINDS}})
     return rows
+
+
+def migrate_legacy_imap(user):
+    """Carry forward the watch choice only for mailboxes already opted into Email reading."""
+    with store.LOCK:
+        saved = store.read("access")
+        old = saved.get("imap", {})
+        defaults = {row["id"]: {kind: kind == "mail" for kind in KINDS} for row in _imap_rows(user)
+                    if row["read"]["mail"] and row["id"] not in old}
+        if defaults:
+            saved["imap"] = {**old, **defaults}
+            store.write("access", saved)
 
 
 def enabled(row, kind):
