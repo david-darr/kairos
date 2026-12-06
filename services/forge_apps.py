@@ -1,7 +1,9 @@
 """Session-owned development servers. No shell and no inherited app credentials."""
 import asyncio
 import hashlib
+import ipaddress
 import json
+import logging
 import os
 import re
 import shlex
@@ -9,13 +11,16 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import threading
 import time
 from collections import deque
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from core import permissions
+import psutil
+
+from core import accounts, permissions, session_manager_store
 from services import chat_workspace, confined_files
 from services.forge_sessions import forge_sessions, confined
 
@@ -24,6 +29,39 @@ ENV_KEYS = frozenset({'PATH', 'SYSTEMROOT', 'WINDIR', 'HOME', 'USERPROFILE',
 URL_PATTERN = re.compile(r'http://(?:localhost|127\.0\.0\.1):(\d{1,5})(?=[/\s\x1b]|$)', re.I)
 CHOICES = [{'id': 'once', 'label': 'Approve command', 'behavior': 'allow', 'scope': 'once'},
            {'id': 'reject', 'label': 'Cancel', 'behavior': 'deny', 'scope': 'once'}]
+STATIC_SERVER = Path(__file__).with_name('preview_static.py').resolve()
+STATIC_BUILD_DIRS = ('dist', 'build', 'public')
+log = logging.getLogger(__name__)
+
+
+def _chat_listeners(pid):
+    """Inspect the launcher and its descendants, including package-manager children."""
+    try:
+        launcher = psutil.Process(pid)
+        processes = [launcher, *launcher.children(recursive=True)]
+        for process in processes:
+            try:
+                for connection in process.net_connections(kind='tcp'):
+                    if connection.status == psutil.CONN_LISTEN and connection.laddr:
+                        yield connection.laddr
+            except psutil.NoSuchProcess:
+                continue
+    except psutil.NoSuchProcess:
+        return
+    except (psutil.Error, OSError) as error:
+        raise ValueError("Could not verify the app's listening ports.") from error
+
+
+def _chat_port_owned(pid, port):
+    assigned = False
+    for address, listening_port in _chat_listeners(pid):
+        ip = ipaddress.ip_address(address)
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        if not ip.is_loopback:
+            raise ValueError('The app is listening outside this computer. Bind it to 127.0.0.1 and try again.')
+        assigned |= ip == ipaddress.IPv4Address('127.0.0.1') and listening_port == port
+    return assigned
 
 
 def child_env(port=None):
@@ -245,11 +283,17 @@ class ForgeApps:
                     suggestions.append(f'python -m uvicorn {module}:app --host 127.0.0.1 --port {{port}}')
         return suggestions
 
-    def _chat_folder(self, session_id, user):
+    def _chat_session(self, session_id, user):
         from core.auth import auth_manager
         if not auth_manager.is_admin(user):
             raise ValueError('App Preview requires an admin.')
-        return chat_workspace.preview_folder(chat_workspace.owned(session_id, user))
+        session = chat_workspace.owned(session_id, user)
+        if session.get('forge'):
+            raise ValueError('Use Forge to preview this session.')
+        return session
+
+    def _chat_folder(self, session_id, user):
+        return chat_workspace.preview_folder(self._chat_session(session_id, user))
 
     def chat_suggest(self, session_id, user, path=None):
         with self._chat_folder(session_id, user) as folder:
@@ -264,11 +308,11 @@ class ForgeApps:
                                 static_path = name
                                 break
                 if not static_path and not path:
-                    for directory in ('dist', 'build', 'public'):
+                    for directory in STATIC_BUILD_DIRS:
                         # Build output can be hidden in the file tree. These fixed paths still use the anchored, no-link read.
                         with folder.opened.open(f'{directory}/index.html', False, allow_missing=True) as (_, handle, _):
                             if handle is not None:
-                                suggestions.append(f'python -m http.server {{port}} --bind 127.0.0.1 --directory {directory}')
+                                suggestions.append(f'"{sys.executable}" -I -S "{STATIC_SERVER}" {{port}} --directory {directory}')
                                 break
             return dict(command=suggestions[0] if suggestions else '', suggestions=suggestions,
                         static_only=static_path is not None, static_path=static_path)
@@ -306,7 +350,6 @@ class ForgeApps:
         raise ValueError('Could not reserve an app port.')
 
     async def start(self, session_id, is_admin=False, surface=None):
-        from core import accounts
         accounts.require_machine_access('Forge')
         if not is_admin:
             raise ValueError('App Preview requires an admin.')
@@ -345,6 +388,12 @@ class ForgeApps:
                 port = self._free_port()
                 env = child_env(port)
                 args = resolve_command([a.replace('{port}', str(port)) for a in parsed], env, cwd=root)
+                cwd = root
+                if chat and parsed[:4] == [sys.executable, '-I', '-S', str(STATIC_SERVER)]:
+                    if len(parsed) != 7 or parsed[5] != '--directory' or parsed[6] not in STATIC_BUILD_DIRS:
+                        raise ValueError('Choose a static build directory: dist, build or public.')
+                    args[-1] = str(root / parsed[-1])
+                    cwd = STATIC_SERVER.parent
                 exact = command.replace('{port}', str(port))
                 digest = hashlib.sha256(command.encode()).hexdigest()
                 self.pending_ports.add(port)
@@ -352,7 +401,7 @@ class ForgeApps:
                 if project.get('app_command_hash') != digest:
                     decision = await permissions.decide(surface=surface, tool='forge_app_start',
                         arguments={'command': exact, 'folder': str(root), 'argv': args},
-                        title='Run app?', description=f'Command: {exact}\nFolder: {root}', target=exact,
+                        title='Run app?', description=f'Command: {exact}\nFolder: {root}', target=f'sha256:{digest}',
                         is_admin=True, force_prompt=True, choices=CHOICES)
                     if decision.behavior != 'allow':
                         raise ValueError(decision.reason or 'App command was not approved.')
@@ -365,7 +414,7 @@ class ForgeApps:
                                 raise ValueError('The pinned folder changed during approval. Try again.')
                             if restart:
                                 self._stop(session_id)
-                            record = self._spawn(session_id, args, env, root, port, project_id, exact,
+                            record = self._spawn(session_id, args, env, cwd, port, project_id, exact,
                                                  command, self._auto_reload(root, parsed))
                             record['folder_identity'] = identity
                     else:
@@ -387,6 +436,7 @@ class ForgeApps:
             return self.status(session_id, user=user)
 
     def _spawn(self, session_id, args, env, root, port, project_id, exact, command, auto_reload=False):
+        account_id = accounts.effective_account()
         job = WindowsJob() if os.name == 'nt' else None
         process = None
         try:
@@ -402,7 +452,8 @@ class ForgeApps:
             if process:
                 process.kill(); process.wait(); process.stdout.close()
             raise
-        record = dict(session_id=session_id, project_id=project_id, command=exact, command_template=command,
+        record = dict(session_id=session_id, project_id=project_id, account_id=account_id,
+                      command=exact, command_template=command,
                       process=process, job=job, port=port, ports={port}, ready=False, auto_reload=auto_reload,
                       lines=deque(maxlen=2000), started_at=time.time())
         self.records[session_id] = record
@@ -449,6 +500,7 @@ class ForgeApps:
 
     def _wait_ready(self, record):
         deadline = time.monotonic() + self.timeout
+        chat = record['project_id'] is None
         while time.monotonic() < deadline:
             with self.lock:
                 if self.records.get(record['session_id']) is not record or record['process'].poll() is not None:
@@ -459,13 +511,17 @@ class ForgeApps:
                     continue
                 try:
                     with socket.create_connection(('127.0.0.1', port), timeout=.2):
+                        if chat and not _chat_port_owned(record['process'].pid, port):
+                            raise ValueError('The assigned port is listening in another process. Try starting the app again.')
                         with self.lock:
                             if record.get('terminated') or self.records.get(record['session_id']) is not record:
                                 raise ValueError('App start was cancelled.')
                             record['port'] = port; record['ready'] = True
                         return
                 except OSError:
-                    pass
+                    if chat:
+                        # Check even when IPv4 loopback cannot connect (for example, a LAN-only bind).
+                        _chat_port_owned(record['process'].pid, port)
             time.sleep(.05)
         raise ValueError('App did not become ready in time. Check its logs and port settings.')
 
@@ -518,8 +574,7 @@ class ForgeApps:
             if user is None:
                 self.sessions.get(session_id)
             else:
-                # Stopping needs ownership and a pin, even if the directory on disk has gone.
-                self._chat_folder(session_id, user)
+                self._chat_session(session_id, user)
             self._stop(session_id)
             return self._status(session_id, chat=user is not None)
 
@@ -558,6 +613,35 @@ class ForgeApps:
             self._check_session(session_id, user)
             record = self.records.get(session_id)
             return dict(session_id=session_id, lines=list(record['lines'])[-max(1, min(2000, limit)):] if record else [])
+
+    def _background_record(self, session_id, account):
+        record = self.records.get(session_id)
+        if record and record['account_id'] == account and session_manager_store.get_session_header(session_id):
+            return record
+        return None
+
+    def background_apps(self):
+        account = accounts.effective_account()
+        with self.lock:
+            statuses = []
+            for session_id in self.records:
+                try:
+                    record = self._background_record(session_id, account)
+                    if record:
+                        chat = record['project_id'] is None
+                        status = self._status(session_id, chat=True) if chat else self.status(session_id)
+                        statuses.append(dict(status, chat_preview=chat))
+                except Exception:
+                    log.warning('Could not read background app %s', session_id, exc_info=True)
+            return statuses
+
+    def background_logs(self, session_id, started, *, chat_preview):
+        with self.lock:
+            record = self._background_record(session_id, accounts.effective_account())
+            if (record and (record['project_id'] is None) == chat_preview
+                    and int(record['started_at']) == started):
+                return list(record['lines'])[-200:]
+            return []
 
     def running(self):
         with self.lock:

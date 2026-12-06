@@ -181,7 +181,7 @@ async function reload() {
   if (view && await refresh(sessionId, generation) && safeUrl(view.webContents.getURL())) view.webContents.reload();
 }
 async function openExternal() {
-  if (!view || !await refresh(sessionId, generation)) return { ok: false };
+  if (chatPreview || !view || !await refresh(sessionId, generation)) return { ok: false };
   const target = safeUrl(view.webContents.getURL());
   if (!target) return { ok: false };
   await shell.openExternal(target); return { ok: true };

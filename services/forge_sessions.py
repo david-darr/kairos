@@ -142,8 +142,8 @@ class ForgeSessions:
                 branch = current
             try:
                 projects_module.vet_project(str(worktree))
-                session = self.sessions.create_session(task.strip()[:120], owner_user=owner_user)
-                self.sessions.set_workspace(session['id'], str(worktree))
+                session = self.sessions.create_session(task.strip()[:120], owner_user=owner_user,
+                                                       initial_workspace=str(worktree))
                 self.sessions.set_model_endpoint(session['id'], model_endpoint_id, model_override)
                 details = dict(project_id=project_id, worktree=str(worktree), branch=branch,
                                base_branch=base_branch, base_commit=base_commit, mode=mode, isolation=isolation)

@@ -99,7 +99,7 @@ export async function mountAppPreview(panel, id, { baseAddress = base(id), onSta
   const back = el('button', { class: 'btn quiet', text: 'Back', disabled: true });
   const forward = el('button', { class: 'btn quiet', text: 'Forward', disabled: true });
   const reload = el('button', { class: 'btn quiet', text: 'Reload' });
-  const external = el('button', { class: 'btn quiet', text: 'Open in browser' });
+  const external = chatPreview ? null : el('button', { class: 'btn quiet', text: 'Open in browser' });
   const widths = el('div', { class: 'forge-preview-widths', role: 'group', 'aria-label': 'Preview width' });
   let history = [], index = -1, width = 'desktop';
   const logText = el('pre', { class: 'forge-app-logs', 'aria-label': 'App logs' });
@@ -107,7 +107,7 @@ export async function mountAppPreview(panel, id, { baseAddress = base(id), onSta
     el('div', { class: 'forge-preview-log-controls' }, [el('button', { class: 'btn quiet', text: 'Stop', onclick: () => control('stop') }),
       el('button', { class: 'btn quiet', text: 'Restart', onclick: () => control('restart') })]), logText]);
   panel.replaceChildren(el('div', { class: 'forge-preview-toolbar' }, [back, forward, reload,
-    el('form', { class: 'forge-preview-address', onsubmit: event => { event.preventDefault(); go(path.value); } }, [origin, path]), external]),
+    el('form', { class: 'forge-preview-address', onsubmit: event => { event.preventDefault(); go(path.value); } }, [origin, path]), ...(external ? [external] : [])]),
   el('div', { class: 'forge-preview-options' }, [widths]), ...[fallback, status, viewport, drawer].filter(Boolean));
   for (const [value, label] of [['desktop', 'Desktop'], ['tablet', 'Tablet'], ['phone', 'Phone']]) widths.append(el('button', {
     class: 'forge-small-button', text: label, 'aria-pressed': String(value === width), 'data-preview-width': value,
@@ -134,7 +134,7 @@ export async function mountAppPreview(panel, id, { baseAddress = base(id), onSta
   back.onclick = () => { if (native) native.back(); else if (index > 0) { index--; go(new URL(history[index]).pathname + new URL(history[index]).search, false); } };
   forward.onclick = () => { if (native) native.forward(); else if (index + 1 < history.length) { index++; go(new URL(history[index]).pathname + new URL(history[index]).search, false); } };
   panel._reload = reload.onclick = () => native ? native.reload() : go(path.value, false);
-  external.onclick = () => { if (native) native.openExternal(); else { const url = ownUrl(new URL(path.value, running?.url).href); if (url) window.open(url.href, '_blank', 'noopener,noreferrer'); } };
+  if (external) external.onclick = () => { if (native) native.openExternal(); else { const url = ownUrl(new URL(path.value, running?.url).href); if (url) window.open(url.href, '_blank', 'noopener,noreferrer'); } };
   function suppressed() {
     return suspended || !!panel.closest('[inert]') || [...document.querySelectorAll('.modal-backdrop, .custom-select-menu, .artifact-panel, .settings-window, .media-viewer')]
       .some(node => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden');
@@ -172,7 +172,8 @@ export async function mountAppPreview(panel, id, { baseAddress = base(id), onSta
       const result = await api(`${baseAddress}/status`);
       if (disposed) return;
       running = result;
-      external.disabled = reload.disabled = path.disabled = !result.ready;
+      reload.disabled = path.disabled = !result.ready;
+      if (external) external.disabled = !result.ready;
       origin.textContent = result.url ? new URL(result.url).host : 'Stopped';
       status.textContent = result.ready ? '' : result.running ? 'Starting app...' : 'App stopped. Restart it from Logs.';
       if (!result.running) { if (activeNative === panel) { native.close(); activeNative = null; nativeOpen = false; } if (frame) { frame.removeAttribute('src'); frame.removeAttribute('srcdoc'); } loadedUrl = null; }
