@@ -1657,6 +1657,8 @@ export async function render(container, tabId, options = {}) {
     if (disposed) return;
     disposed = true;
     disposePaneToolbar(); usageRing.dispose();
+    // Park the open document before the side panel goes: the panel holds the pane, and removing it first would detach (and reload) an HTML frame.
+    hideArtifact({ navigation: true });
     sessionRail.dispose(); closeChatWorkspace(); sidePanel.dispose(); offFold();
     backgroundTasks.dispose(); if (activeBackgroundTasks === backgroundTasks) activeBackgroundTasks = null; document.removeEventListener('kairos:bg-followup', backgroundFollowup);
     disposeVoiceRow(); disposeMic(); disposeMobileChat(); disposeMobileComposer(); mobileModelSheet.dispose();
@@ -1691,7 +1693,6 @@ export async function render(container, tabId, options = {}) {
     dock.getAnimations().forEach(animation => animation.cancel());
     closeSessionMenu();
     closeDocumentsMenu?.(); closeConnectorsPopup();
-    hideArtifact({ navigation: true });
     closeMediaViewer();
     activeWebCapture?.();
     closeChatFiles();

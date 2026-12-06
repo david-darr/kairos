@@ -162,7 +162,9 @@ module.exports = async function checkArtifactPanes({ js, win, waitFor, capture, 
   win.setContentSize(1280, 900); await split('default'); await capture('artifact-split-1280');
   await js("document.querySelector('.artifact-maximize').click()");
   win.setContentSize(900, 900); await delay(300);
-  assert.equal(await js("getComputedStyle(document.querySelector('.artifact-panel')).position"), 'absolute');
+  // Narrow: the chat's one side panel (which holds the pane) floats over the chat; the pane fills it (2026-12-05).
+  assert.equal(await js("getComputedStyle(document.querySelector('.chat-side-panel.is-pane')).position"), 'absolute');
+  assert.ok(await js("document.querySelector('.chat-side-panel.is-pane').contains(document.querySelector('.artifact-panel'))"), 'The pane is inside the floating side panel');
   assert.equal(await js("getComputedStyle(document.querySelector('.chat-pane-resizer')).display"), 'none');
   assert.equal(await js("getComputedStyle(document.querySelector('.artifact-maximize')).display"), 'none');
   assert.ok(await js("!document.querySelector('#chat-main').inert && document.querySelector('.artifact-panel').getBoundingClientRect().left < document.querySelector('#chat-main').getBoundingClientRect().right"), '900px restores the chat and overlays the pane');
