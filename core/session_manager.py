@@ -868,16 +868,15 @@ class SessionManager:
 
     def delete_session(self, session_id: str) -> None:
         from services.forge_apps import forge_apps
-        with forge_apps.lock:
-            forge_apps._stop(session_id)
-            forge_apps.records.pop(session_id, None)
         from core.computer import manager
         manager.forget(f"chat:{session_id}")
         from core import computer_trajectory
         computer_trajectory.delete_owner(f"chat:{session_id}")
         from core import chat_tasks
         chat_tasks.forget(session_id)
-        store.delete_session(session_id)
+        with forge_apps.lock:
+            forge_apps.forget(session_id)
+            store.delete_session(session_id)
         # Its saved tool results go with it, unless another chat saved the same bytes.
         from core import context_results
         context_results.sweep()

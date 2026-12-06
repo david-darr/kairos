@@ -9,7 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -19,9 +19,10 @@ os.environ['JARVIS_DATA_DIR'] = str(Path(environment.name) / 'app-data')
 import httpx
 from fastapi import FastAPI
 from core import middleware, permissions, session_manager_store, tool_registry
+from core.auth import SINGLE_USER
 from core.session_manager import session_manager
 from services import forge_apps as apps_module, forge_projects as projects_module, forge_sessions as sessions_module
-from routes import forge_routes
+from routes import chat_workspace_routes, forge_routes
 
 FIXTURE = '''import http.server, json, os, subprocess, sys
 from pathlib import Path
@@ -279,6 +280,137 @@ class ApprovalTests(unittest.TestCase):
                     self.assertEqual((await pending).behavior, 'deny')
             finally: permissions.close_channel(surface)
         asyncio.run(approval())
+
+
+class ChatPreviewTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix='kairos-chat-preview-')
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.sid = session_manager.create_session('Chat preview fixture')['id']
+        self.user = SINGLE_USER
+        self.apps = apps_module.ForgeApps(backend_port=8420, timeout=4)
+        for module in (apps_module, chat_workspace_routes):
+            active = patch.object(module, 'forge_apps', self.apps)
+            active.start()
+            self.addCleanup(active.stop)
+        self.addCleanup(self.apps.shutdown)
+        self.addCleanup(session_manager.delete_session, self.sid)
+        session_manager.set_workspace(self.sid, str(self.folder))
+        self.base = f'/api/sessions/{self.sid}/workspace/app'
+        self.command = f'"{sys.executable}" -u serve.py {{port}} 8420'
+        self.app = FastAPI()
+        self.app.include_router(chat_workspace_routes.router)
+        self.app.dependency_overrides[middleware.require_user] = lambda: self.user
+
+    def request(self, method, action, **kwargs):
+        async def request():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='http://test') as client:
+                return await client.request(method, self.base + '/' + action, **kwargs)
+        return asyncio.run(request())
+
+    def test_start_stream_prompts_before_spawning(self):
+        async def approve():
+            response = await chat_workspace_routes.app_start(self.sid,
+                chat_workspace_routes.StartPreviewRequest(command=self.command), self.user)
+            events = response.body_iterator
+            with patch.object(apps_module.subprocess, 'Popen') as spawn:
+                request = json.loads((await asyncio.wait_for(anext(events), 2)).removeprefix('data: '))['permission']
+                spawn.assert_not_called()
+                self.assertEqual(request['tool'], 'forge_app_start')
+                self.assertIn(str(self.folder), request['description'])
+                self.assertTrue(permissions.answer(request['id'], 'reject', self.user))
+                async for event in events:
+                    result = json.loads(event.removeprefix('data: '))
+                self.assertIn('error', result)
+                await events.aclose()
+                spawn.assert_not_called()
+        asyncio.run(approve())
+
+    def test_member_refusal_and_other_admin_cannot_read_owner_ports(self):
+        self.user = 'member'
+        for method, action in [('GET', 'suggest'), ('GET', 'status'), ('GET', 'logs'),
+                               ('GET', 'allowed-ports'), ('POST', 'start'), ('POST', 'restart'), ('POST', 'stop')]:
+            response = self.request(method, action, json={'command': self.command})
+            self.assertEqual(response.status_code, 403)
+            self.assertEqual(response.json()['detail'], 'Only admins can preview a running app.')
+        with patch.object(middleware.auth_manager, 'is_admin', return_value=True):
+            self.assertEqual(self.request('GET', 'allowed-ports').status_code, 404)
+
+    def test_suggestions_and_live_reload_detection(self):
+        (self.folder / 'readme.html').write_text('<h1>Example</h1>')
+        result = self.request('GET', 'suggest?path=readme.html').json()
+        self.assertEqual(result, dict(command='', suggestions=[], static_only=True, static_path='readme.html'))
+        self.assertEqual(self.request('GET', 'suggest?path=../readme.html').status_code, 400)
+        (self.folder / 'dist').mkdir()
+        (self.folder / 'dist' / 'index.html').write_text('<h1>Built site</h1>')
+        self.assertIn('http.server', self.request('GET', 'suggest').json()['command'])
+        (self.folder / 'main.py').write_text('from fastapi import FastAPI\napp = FastAPI()')
+        self.assertIn('uvicorn main:app', self.request('GET', 'suggest').json()['command'])
+        (self.folder / 'package.json').write_text('{"scripts":{"dev":"vite","preview":"vite preview","start":"next dev"}}')
+        result = self.request('GET', 'suggest?path=readme.html').json()
+        self.assertFalse(result['static_only'])
+        self.assertTrue(self.apps._auto_reload(self.folder, ['npm', 'run', 'dev']))
+        self.assertTrue(self.apps._auto_reload(self.folder, ['npm', 'run', 'start']))
+        self.assertFalse(self.apps._auto_reload(self.folder, ['npm', 'run', 'preview']))
+        session_manager.set_workspace(self.sid, None)
+        self.assertEqual(self.request('GET', 'suggest').json()['detail'], 'Pin a folder to preview a site.')
+
+    def test_stop_and_delete_during_approval_cannot_launch(self):
+        async def check(delete):
+            async def decide(**_):
+                if delete:
+                    session_manager.delete_session(self.sid)
+                else:
+                    self.apps.stop(self.sid, user=self.user)
+                return permissions.Decision('allow')
+            with patch.object(permissions, 'decide', side_effect=decide), patch.object(self.apps, '_spawn') as spawn:
+                with self.assertRaisesRegex(ValueError, 'cancelled'):
+                    await self.apps.chat_start(self.sid, self.user, self.command, f'chat-app:{self.sid}')
+                spawn.assert_not_called()
+        asyncio.run(check(False))
+        asyncio.run(check(True))
+
+    def test_chat_port_authority_ignores_untrusted_logs_and_stops_on_delete(self):
+        # A small stand-in for the launcher, with the same lifecycle hooks as a real job.
+        from collections import deque
+        process = Mock()
+        process.poll.return_value = None
+        job = Mock()
+        with self.apps._chat_folder(self.sid, self.user) as folder:
+            identity = folder.identity
+        record = dict(session_id=self.sid, project_id=None, process=process, job=job, ready=False,
+                      port=33101, ports={33101}, command=self.command, command_template=self.command,
+                      lines=deque(), auto_reload=True, started_at=time.time(), folder_identity=identity)
+        self.apps.records[self.sid] = record
+        self.apps._line(record, 'Local: http://127.0.0.1:8420/ and http://127.0.0.1:33102/')
+        self.assertEqual(self.request('GET', 'allowed-ports').json(), {'ports': []})
+        record['ready'] = True
+        self.assertEqual(self.request('GET', 'allowed-ports').json(), {'ports': [33101]})
+        self.assertTrue(self.request('GET', 'status').json()['auto_reload'])
+        self.assertEqual(self.apps.running(), [])
+        self.assertIn('33102', self.request('GET', 'logs?limit=1').json()['lines'][0])
+        session_manager.delete_session(self.sid)
+        job.terminate_and_wait.assert_called_once()
+        process.wait.assert_called_once()
+        self.assertEqual(self.request('GET', 'allowed-ports').status_code, 404)
+
+    def test_chat_stand_in_server(self):
+        (self.folder / 'serve.py').write_text(FIXTURE)
+        with patch.object(permissions, 'decide', new=AsyncMock(return_value=permissions.Decision('allow'))) as decide:
+            async def run():
+                status = await self.apps.chat_start(self.sid, self.user, self.command, f'chat-app:{self.sid}')
+                self.assertTrue(status['ready'])
+                self.assertEqual(status['ports'], [status['port']])
+                self.assertNotEqual(status['port'], 8420)
+                self.assertEqual(await self.apps.chat_start(self.sid, self.user, self.command, f'chat-app:{self.sid}'), status)
+                self.assertEqual(decide.await_count, 1)
+                return status
+            status = asyncio.run(run())
+        with socket.create_connection(('127.0.0.1', status['port']), timeout=1):
+            pass
+        self.apps.shutdown()
+        self.assertEqual(self.request('GET', 'allowed-ports').json(), {'ports': []})
 
 
 if __name__ == '__main__':

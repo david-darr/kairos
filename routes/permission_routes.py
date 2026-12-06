@@ -55,6 +55,15 @@ async def answer(request_id: str, body: Answer, request: Request, user: str = De
     elif pending and pending.surface.startswith("chat:"):
         from services.chat_live import require_session
         require_session(pending.surface.removeprefix("chat:"), user)
+    elif pending and pending.surface.startswith("chat-app:"):
+        from core.auth import auth_manager
+        from services import chat_workspace
+        try:
+            if not auth_manager.is_admin(user):
+                raise KeyError("request not found")
+            chat_workspace.owned(pending.surface.removeprefix("chat-app:"), user)
+        except KeyError as error:
+            raise HTTPException(404, "request not found") from error
     elif pending:
         from core.auth import auth_manager
         if not auth_manager.is_admin(user):

@@ -1,8 +1,10 @@
 // Forge's separate local viewer. Port authority comes only from trusted main-process fetches.
 const { WebContentsView, session, shell } = require('electron');
+const { GUEST_ARGUMENTS, WEBRTC_POLICY } = require('./makesFrameGuard');
 const PARTITION = 'persist:forge-preview';
 const WIDTHS = Object.freeze({ desktop: null, tablet: 768, phone: 390 });
-let host, view, backendPort, sessionId, getAllowedPorts;
+let host, view, backendPort, sessionId, getAllowedPorts, allowedPortsPath, sinkPort;
+let chatPreview = false;
 let ports = new Set(), bounds = null, preset = 'desktop', poll = null, generation = 0;
 let isolatedSession = null;
 
@@ -10,7 +12,8 @@ function safeUrl(raw) {
   try {
     const url = new URL(String(raw || ''));
     const port = Number(url.port || 80);
-    if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(url.hostname)
+    const hosts = chatPreview ? ['127.0.0.1'] : ['127.0.0.1', 'localhost'];
+    if (url.protocol !== 'http:' || !hosts.includes(url.hostname)
         || url.username || url.password || port === backendPort || !ports.has(port)) return null;
     return url.toString();
   } catch { return null; }
@@ -37,6 +40,10 @@ function requestAllowed(raw, resourceType) {
     const url = new URL(String(raw || ''));
     if (url.username || url.password) return false;
     const port = Number(url.port || (url.protocol === 'https:' || url.protocol === 'wss:' ? 443 : 80));
+    if (chatPreview) {
+      return url.hostname === '127.0.0.1' && ['http:', 'ws:'].includes(url.protocol)
+        && port !== backendPort && ports.has(port);
+    }
     if (isLoopback(url.hostname)) {
       return ['http:', 'ws:'].includes(url.protocol) && port !== backendPort && ports.has(port);
     }
@@ -69,30 +76,34 @@ function push() {
 function denyPermissionRequest(_wc, _permission, callback) { callback(false); }
 function denyPermissionCheck() { return false; }
 function denyDevicePermission() { return false; }
-function create() {
-  const isolated = isolatedSession || session.fromPartition(PARTITION);
+function create(chatSession) {
+  const isolated = chatSession || isolatedSession || session.fromPartition(PARTITION);
+  const token = generation;
   isolated.setPermissionRequestHandler(denyPermissionRequest);
   isolated.setPermissionCheckHandler(denyPermissionCheck);
   isolated.setDevicePermissionHandler(denyDevicePermission);
   // Also gate subresources and fetches. Blocking navigation alone would still
   // let a local app POST to the credential-bearing backend from page scripts.
-  isolated.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !requestAllowed(details.url, details.resourceType) }));
-  if (!isolatedSession) isolated.on('will-download', event => event.preventDefault());
-  isolatedSession = isolated;
+  isolated.webRequest.onBeforeRequest((details, callback) => callback({
+    cancel: (chatSession ? token !== generation : chatPreview) || !requestAllowed(details.url, details.resourceType),
+  }));
+  if (chatSession || !isolatedSession) isolated.on('will-download', event => event.preventDefault());
+  if (!chatSession) isolatedSession = isolated;
   view = new WebContentsView({ webPreferences: { session: isolated, sandbox: true,
     contextIsolation: true, nodeIntegration: false, nodeIntegrationInWorker: false,
-    webviewTag: false, spellcheck: false } });
+    webviewTag: false, spellcheck: false, ...(chatSession ? { additionalArguments: GUEST_ARGUMENTS } : {}) } });
   view.setBackgroundColor('#ffffff');
   const wc = view.webContents;
+  if (chatSession) wc.setWebRTCIPHandlingPolicy(WEBRTC_POLICY);
   wc.setWindowOpenHandler(({ url }) => {
     const safe = safeUrl(url);
-    if (safe) wc.loadURL(safe).catch(() => {}); else outside(url);
+    if (safe) wc.loadURL(safe).catch(() => {}); else if (!chatSession) outside(url);
     return { action: 'deny' };
   });
   for (const name of ['will-navigate', 'will-redirect', 'will-frame-navigate']) {
     wc.on(name, (event, url) => {
       const target = typeof url === 'string' ? url : event.url;
-      if (!safeUrl(target)) { event.preventDefault(); outside(target); }
+      if (!safeUrl(target)) { event.preventDefault(); if (!chatSession) outside(target); }
     });
   }
   for (const name of ['did-navigate', 'did-navigate-in-page', 'did-finish-load', 'did-stop-loading', 'did-start-loading']) wc.on(name, push);
@@ -105,20 +116,40 @@ function attach(window, options = {}) {
   host = window;
   backendPort = Number(new URL(options.backendOrigin).port || 80);
   getAllowedPorts = options.getAllowedPorts;
+  sinkPort = options.sinkPort;
 }
 async function refresh(id, token) {
   let list = [];
-  try { list = await getAllowedPorts(id); } catch { /* fail closed */ }
+  try { list = await getAllowedPorts(id, allowedPortsPath); } catch { /* fail closed */ }
   if (token !== generation || sessionId !== id) return false;
   ports = new Set(Array.isArray(list) ? list.filter(p => Number.isInteger(p) && p > 0 && p < 65536 && p !== backendPort) : []);
   return true;
 }
-async function open(id, rawUrl, rect) {
-  close(); sessionId = String(id); const token = generation;
+async function open(id, rawUrl, rect, portsAddress) {
+  close();
+  const encodedId = encodeURIComponent(String(id));
+  const forgePath = `/api/forge/sessions/${encodedId}/app/allowed-ports`;
+  const chatPath = `/api/sessions/${encodedId}/workspace/app/allowed-ports`;
+  if (portsAddress !== undefined && portsAddress !== forgePath && portsAddress !== chatPath) {
+    return { ok: false, reason: 'Invalid preview port address.' };
+  }
+  chatPreview = portsAddress === chatPath;
+  allowedPortsPath = chatPreview ? chatPath : forgePath;
+  sessionId = String(id); const token = generation;
   if (!host || host.isDestroyed() || !await refresh(sessionId, token)) return { ok: false, reason: 'Preview unavailable.' };
   const target = safeUrl(rawUrl);
   if (!target) return { ok: false, reason: 'Only this session\'s running app ports can be previewed.' };
-  create(); if (rect) setBounds(rect); view.setVisible(true);
+  let chatSession;
+  if (chatPreview) {
+    if (!sinkPort) return { ok: false, reason: 'Isolated preview unavailable.' };
+    chatSession = session.fromPartition(`kairos-chat-preview-${token}`);
+    try {
+      await chatSession.setProxy({ mode: 'fixed_servers', proxyRules: `127.0.0.1:${sinkPort}`,
+        proxyBypassRules: `<-loopback>;127.0.0.1:${new URL(target).port || 80}` });
+    } catch { return { ok: false, reason: 'Isolated preview unavailable.' }; }
+    if (token !== generation || host.isDestroyed()) return { ok: false, reason: 'Preview unavailable.' };
+  }
+  create(chatSession); if (rect) setBounds(rect); view.setVisible(true);
   view.webContents.loadURL(target).catch(() => {});
   poll = setInterval(async () => {
     const id = sessionId, token = generation;
@@ -129,7 +160,7 @@ async function open(id, rawUrl, rect) {
 async function navigate(rawUrl) {
   if (!view || !await refresh(sessionId, generation)) return { ok: false };
   const target = safeUrl(rawUrl);
-  if (!target) { outside(rawUrl); return { ok: false, reason: 'Choose a path on the running app.' }; }
+  if (!target) { if (!chatPreview) outside(rawUrl); return { ok: false, reason: 'Choose a path on the running app.' }; }
   view.webContents.loadURL(target).catch(() => {}); return { ok: true, url: target };
 }
 function setBounds(rect) {
@@ -156,7 +187,7 @@ async function openExternal() {
   await shell.openExternal(target); return { ok: true };
 }
 function close() {
-  ++generation; clearInterval(poll); poll = null; ports.clear(); sessionId = null;
+  ++generation; clearInterval(poll); poll = null; ports.clear(); sessionId = null; allowedPortsPath = undefined;
   const current = view; view = null;
   if (current) {
     try { host?.contentView.removeChildView(current); } catch { /* host already gone */ }
@@ -165,6 +196,7 @@ function close() {
       else current.webContents.destroy();
     }
   }
+  chatPreview = false;
   push();
 }
 module.exports = { PARTITION, WIDTHS, attach, open, navigate, setBounds, setWidth, setVisible,

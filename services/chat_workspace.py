@@ -329,6 +329,15 @@ def _public(root):
     return dict(id=root.id, kind=root.kind, label=root.label, path=str(root.path))
 
 
+def preview_folder(session):
+    """Open only the chat's explicitly pinned folder, with workspace path checks."""
+    if session.get('forge'):
+        raise ValueError('Use Forge to preview this session.')
+    if not session.get('workspace_dir'):
+        raise ValueError('Pin a folder to preview a site.')
+    return _root(session, 'folder')
+
+
 def _relative(root, path):
     return '/'.join(path.parts[len(root.path.parts):])
 
