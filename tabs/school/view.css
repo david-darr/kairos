@@ -1,0 +1,233 @@
+/* School, in the same look as the CRM tab (tabs/crm/view.css): glass cards on the ground, big rounded corners,
+   gold for the one action that matters, pills for state. Stat tiles and chips filter a table of assignments, and a
+   details sheet holds one assignment. Every colour, radius and movement is a shared token (kairos-theme.css,
+   redesign.css, redesign-motion.css), so it follows Night and Parchment. The host prefix on most rules lifts them
+   above the app's `[data-view="school"]` card and button defaults in redesign-workspaces.css. */
+.school-view {
+  --school-glass: var(--rd-glass-tint-strong);
+  --school-line: var(--rd-line-strong);
+  --school-snap: var(--rd-dur-spring-snappy) var(--rd-spring-snappy);
+}
+.kairos-redesign [data-view="school"] .school-view { max-width: 1320px; }
+.kairos-redesign [data-view="school"] .school-view :is(.school-stat, .school-panel, .school-detail, .school-card, .school-settings, .school-next, .school-pane) {
+  background: var(--school-glass); border: 1px solid var(--school-line); border-radius: var(--rd-r-card); box-shadow: none;
+  -webkit-backdrop-filter: var(--rd-glass-blur); backdrop-filter: var(--rd-glass-blur); color: var(--text);
+}
+.kairos-redesign [data-view="school"] .school-view .btn { min-height: 44px; }
+
+/* Header */
+.kairos-redesign [data-view="school"] .school-view .school-hero { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+.kairos-redesign [data-view="school"] .school-view .school-title { margin: 0; font-family: var(--font-display, "Cormorant Garamond", Georgia, serif); font-style: italic; font-weight: 600; font-size: 44px; line-height: 1; letter-spacing: -.01em; }
+.school-hero .sub { margin-top: 6px; color: var(--text-dim); }
+.school-view .school-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.kairos-redesign [data-view="school"] .school-view .btn.primary { background: var(--rd-gold-fill); color: var(--rd-on-gold); border-color: transparent; font-weight: 600; }
+.kairos-redesign [data-view="school"] .school-view .btn.primary:hover:not(:disabled) { background: var(--rd-gold-fill); filter: brightness(1.06); }
+.kairos-redesign [data-view="school"] .school-view .btn.school-gold { padding: 10px 20px; }
+.kairos-redesign [data-view="school"] .school-view .btn.school-ghost { padding: 10px 18px; }
+.kairos-redesign [data-view="school"] .school-view .btn.school-wide { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; min-height: 46px; text-align: center; }
+
+/* Stat tiles */
+.kairos-redesign [data-view="school"] .school-view .school-stat { display: flex; align-items: center; gap: 14px; min-height: 0; padding: 16px 16px 16px 14px; cursor: pointer; font: inherit; text-align: left; }
+.kairos-redesign [data-view="school"] .school-view .school-stat:hover { background: color-mix(in srgb, var(--rd-ink) 5%, var(--school-glass)); }
+.kairos-redesign [data-view="school"] .school-view .school-stat.active { box-shadow: 0 0 0 1px var(--rd-gold) inset; }
+.school-stat-icon { flex: none; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; }
+.school-stat-icon svg { width: 22px; height: 22px; }
+.school-stat.tone-gold .school-stat-icon { background: color-mix(in srgb, var(--rd-gold) 18%, transparent); color: var(--rd-gold-deep); }
+.school-stat.tone-danger .school-stat-icon { background: color-mix(in srgb, var(--danger) 15%, transparent); color: var(--danger); }
+.school-stat.tone-working .school-stat-icon { background: color-mix(in srgb, var(--rd-working) 15%, transparent); color: var(--rd-working); }
+.school-stat.tone-done .school-stat-icon { background: color-mix(in srgb, var(--success) 16%, transparent); color: var(--success); }
+.school-stat-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.school-stat strong { font-size: 30px; font-weight: 600; line-height: 1; }
+.school-stat-name { font-size: 13px; color: var(--text-dim); }
+.school-stat-go { color: var(--text-dim); font-size: 22px; }
+.school-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+.school-summary[hidden] { display: none; }
+
+/* State changes (tiles, chips, ticks, rows) all ride the snappy spring. The press sink comes from the shared .rd-press class. */
+.kairos-redesign [data-view="school"] .school-view :is(.btn, .school-stat, .school-chip, .school-tick, .school-task, .school-close, .school-course-row) {
+  transition: background-color var(--school-snap), border-color var(--school-snap), color var(--school-snap),
+    opacity var(--school-snap), filter var(--school-snap), transform var(--school-snap);
+}
+
+/* Next due */
+.kairos-redesign [data-view="school"] .school-view .school-next { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 18px 20px; margin-bottom: 18px; }
+.school-next-text { min-width: 0; }
+.school-next h3 { margin: 6px 0 4px; font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.school-next .meta { margin: 0; }
+.school-eyebrow, .school-card-label { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--text-dim); }
+
+/* The table panel */
+.kairos-redesign [data-view="school"] .school-view .school-panel { padding: 16px 0 6px; min-width: 0; overflow: hidden; margin-bottom: 18px; }
+.school-toolbar { display: flex; gap: 10px; padding: 0 16px; align-items: center; }
+.kairos-redesign [data-view="school"] .school-view .school-search { flex: 1 1 auto; min-width: 0; border-radius: var(--rd-radius-pill); padding: 0 16px; font-size: 14px; }
+@media (min-width: 769px) { .kairos-redesign [data-view="school"] .school-view .school-search { height: 40px; min-height: 40px; } }
+.school-more-filters { position: relative; flex: none; }
+.school-more-filters > summary { list-style: none; cursor: pointer; padding: 9px 16px; border-radius: var(--rd-radius-pill); border: 1px solid var(--school-line); background: color-mix(in srgb, var(--rd-surface-solid) 90%, transparent); font-size: 13px; }
+.school-more-filters > summary::-webkit-details-marker { display: none; }
+.school-more-body { position: absolute; right: 0; top: calc(100% + 6px); z-index: 5; display: flex; flex-direction: column; gap: 8px; width: 230px; padding: 12px;
+  border-radius: var(--rd-r-field); border: 1px solid var(--school-line); background: var(--rd-surface-solid); box-shadow: var(--rd-elev-float); }
+.school-more-body .custom-select { width: 100%; }
+
+.school-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 16px 12px; border-bottom: 1px solid var(--border); }
+.kairos-redesign [data-view="school"] .school-view .school-chip { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--school-line); background: transparent; color: var(--text-dim); font: inherit; font-size: 13px; min-height: 0; padding: 6px 8px 6px 14px; border-radius: var(--rd-radius-pill); cursor: pointer; }
+.kairos-redesign [data-view="school"] .school-view .school-chip:hover { color: var(--text); background: color-mix(in srgb, var(--rd-ink) 5%, transparent); }
+.kairos-redesign [data-view="school"] .school-view .school-chip.active { background: var(--surface-2); color: var(--text); font-weight: 600; border-color: transparent; }
+.school-chip-count { min-width: 22px; padding: 1px 7px; border-radius: var(--rd-radius-pill); background: color-mix(in srgb, var(--text) 8%, transparent); font-size: 12px; text-align: center; }
+.school-chip.active .school-chip-count { background: var(--rd-gold); color: var(--rd-on-gold); }
+.school-chip.late .school-chip-count { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
+
+/* The head mirrors a row: the 44px tick column, then the row's own columns (the task button starts 4px in). */
+.school-table-head { display: grid; grid-template-columns: 44px minmax(0, 1fr) 170px 120px; gap: 0 14px; align-items: center;
+  padding: 10px 16px 8px 16px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-dim); }
+.school-table-head[hidden], .school-toolbar[hidden], .school-chips[hidden] { display: none; }
+.school-table-head > span:first-child { margin-right: -14px; }
+.school-table-head > span:nth-child(2) { padding-left: 4px; }
+.school-task-list { display: flex; flex-direction: column; min-width: 0; }
+.school-row { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; padding: 0 8px 0 16px; border-top: 1px solid var(--border); }
+.school-row:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.school-row.closed .school-task-title strong { color: var(--text-dim); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text-dim) 60%, transparent); }
+.kairos-redesign [data-view="school"] .school-view .school-tick { display: grid; place-items: center; width: 26px; height: 26px; min-height: 0; border-radius: 50%; border: 1.5px solid var(--school-line); background: transparent; color: transparent; cursor: pointer; padding: 0; }
+.kairos-redesign [data-view="school"] .school-view .school-tick:hover { border-color: var(--rd-gold); color: color-mix(in srgb, var(--rd-gold) 70%, transparent); }
+.kairos-redesign [data-view="school"] .school-view .school-tick.on { background: var(--rd-gold); border-color: var(--rd-gold); color: var(--rd-on-gold); }
+.school-tick-mark svg { width: 14px; height: 14px; }
+/* The check pops in on the bouncy spring, only at the moment an assignment is ticked. */
+.school-tick.pop .school-tick-mark { animation: rd-pop var(--rd-dur-spring-bouncy) var(--rd-spring-bouncy) backwards; }
+.kairos-redesign [data-view="school"] .school-view .school-task { display: grid; grid-template-columns: minmax(0, 1fr) 170px 120px; gap: 14px; align-items: center; padding: 14px 8px 14px 4px; text-align: left; cursor: pointer; color: var(--text); font: inherit; width: 100%; min-height: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; }
+.school-task-title { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.school-task-title strong { font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; }
+.school-task-meta { overflow-wrap: anywhere; font-size: 12.5px; }
+.school-cell-due { font-size: 13px; color: var(--text-dim); white-space: nowrap; }
+.school-cell-due.late { color: var(--danger); font-weight: 600; }
+.school-cell-status { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.school-row-links { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 0 8px 12px 4px; margin-top: -6px; font-size: 12.5px; }
+.school-row-links[hidden] { display: none; }
+.school-row-links a, .school-info-value a { color: var(--accent); text-decoration: none; }
+.school-row-links a:hover, .school-info-value a:hover { text-decoration: underline; }
+
+/* Status pills */
+.school-pill { display: inline-flex; align-items: center; padding: 4px 12px; border-radius: var(--rd-radius-pill); font-size: 12px; font-weight: 600; white-space: nowrap;
+  background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text-dim); }
+.school-pill.danger { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
+.school-pill.soon { background: color-mix(in srgb, var(--rd-gold) 20%, transparent); color: var(--accent); }
+.school-pill.done { background: color-mix(in srgb, var(--success) 16%, transparent); color: var(--success); }
+.school-pill.open { background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); }
+
+/* Courses */
+.school-courses-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 16px 10px; }
+.school-section-title { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--text-dim); }
+.school-see-all { display: none; border: 0; background: transparent; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
+.school-course-list { display: flex; flex-direction: column; }
+.kairos-redesign [data-view="school"] .school-view .school-course-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 14px; align-items: center; width: 100%; min-height: 56px; padding: 12px 16px; text-align: left; cursor: pointer;
+  color: var(--text); font: inherit; background: transparent; border: 0; border-top: 1px solid var(--border); border-radius: 0; box-shadow: none; }
+.school-course-row:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.school-course-row strong { font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; }
+.school-course-row .meta { white-space: nowrap; }
+.school-course-row .meta.late { color: var(--danger); }
+.school-course-title { margin: 6px 0 14px; font-size: 24px; font-weight: 600; overflow-wrap: anywhere; }
+
+/* Details sheet: one assignment */
+.kairos-redesign [data-view="school"] .school-view .school-detail { padding: 10px 20px 22px; min-width: 0; margin: 0 0 18px; }
+.school-grabber { width: 40px; height: 5px; border-radius: 3px; margin: 2px auto 10px; background: color-mix(in srgb, var(--text) 18%, transparent); }
+.school-detail-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.kairos-redesign [data-view="school"] .school-view .school-close { display: grid; place-items: center; width: 34px; height: 34px; min-height: 0; border-radius: 50%; border: 0; background: var(--surface-2); color: var(--text); cursor: pointer; padding: 0; }
+.school-close svg { width: 16px; height: 16px; }
+.school-detail-title { margin: 8px 0 12px; font-size: 22px; line-height: 1.25; font-weight: 600; overflow-wrap: anywhere; }
+.school-detail-pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
+.school-due-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-dim); padding: 4px 12px; border-radius: var(--rd-radius-pill); border: 1px solid var(--school-line); }
+.school-due-chip.late { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+.school-icon { display: inline-grid; place-items: center; flex: none; color: var(--rd-gold-deep); }
+.school-icon svg { width: 16px; height: 16px; }
+.school-info { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); border: 1px solid var(--school-line); border-radius: var(--rd-r-field); background: color-mix(in srgb, var(--rd-surface-solid) 60%, transparent); overflow: hidden; }
+.school-info-row { display: grid; grid-template-columns: 22px 92px minmax(0, 1fr); align-items: center; gap: 10px; padding: 12px 14px; font-size: 13.5px; border-top: 1px solid var(--border); }
+.school-info-row:first-child { border-top: 0; }
+.school-info-label { color: var(--text-dim); }
+.school-info-value { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; text-align: right; overflow-wrap: anywhere; }
+.kairos-redesign [data-view="school"] .school-view .school-card { padding: 14px 16px; margin-top: 12px; border-radius: var(--rd-r-field); }
+.school-card p { margin: 6px 0 0; }
+.school-notes { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; line-height: 1.55; }
+.school-detail-actions { display: flex; gap: 10px; margin: 16px 0 6px; }
+.school-detail-actions a.btn { text-decoration: none; }
+
+/* Editor and chat */
+.school-assignment-workspace { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: stretch; }
+.kairos-redesign [data-view="school"] .school-view .school-pane { display: flex; flex-direction: column; min-height: 420px; padding: 16px; min-width: 0; }
+.school-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.school-editor { flex: 1; min-height: 380px; width: 100%; box-sizing: border-box; resize: vertical; font: inherit; font-size: 13.5px; line-height: 1.55; padding: 12px 14px;
+  color: var(--text); background: transparent; border: 1px solid var(--border); border-radius: var(--rd-r-field); }
+.school-course-chat { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; height: 460px; }
+
+/* Canvas connection */
+.kairos-redesign [data-view="school"] .school-view .school-settings { display: block; width: 100%; box-sizing: border-box; padding: 0; margin-bottom: 18px; }
+.kairos-redesign [data-view="school"] .school-view .school-settings > summary { display: block; width: 100%; box-sizing: border-box; padding: 14px 18px; cursor: pointer; font-weight: 600; background: transparent; border: 0; border-radius: var(--rd-r-card); }
+.school-settings[open] { padding-bottom: 8px; }
+.school-settings > :not(summary) { margin-left: 18px; margin-right: 18px; }
+.school-settings .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; min-width: 0; }
+.school-settings .field input { width: 100%; min-width: 0; box-sizing: border-box; }
+.school-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.school-status { min-height: 1.2em; margin-top: 8px; }
+.school-review { color: var(--warn); overflow-wrap: anywhere; }
+.school-view :is(button, a, summary):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 3px; }
+
+/* First load: quiet placeholder rows until the data arrives. */
+.school-loading { display: flex; flex-direction: column; gap: 12px; }
+.school-skel { height: 64px; border-radius: var(--rd-r-card); background: var(--school-glass); border: 1px solid var(--rd-line);
+  animation: school-breathe 1.4s var(--rd-gentle) infinite alternate; }
+.school-skel:nth-child(2) { animation-delay: 120ms; } .school-skel:nth-child(3) { animation-delay: 240ms; } .school-skel:nth-child(4) { animation-delay: 360ms; }
+@keyframes school-breathe { from { opacity: .45; } to { opacity: 1; } }
+
+@media (max-width: 1100px) {
+  .school-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 768px) {
+  .school-title { font-size: 36px; }
+  .school-hero { align-items: flex-start; }
+  /* Phone: tiles and chips scroll sideways in one row, like the app's pickers */
+  .school-summary { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; margin: 0 -2px 14px; padding: 2px; }
+  .school-summary::-webkit-scrollbar, .school-chips::-webkit-scrollbar { display: none; }
+  .kairos-redesign [data-view="school"] .school-view .school-stat { flex: 0 0 auto; min-width: 148px; padding: 12px; gap: 10px; scroll-snap-align: start; }
+  .school-stat-name { white-space: nowrap; }
+  .school-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .school-chip { flex: none; }
+  .kairos-redesign [data-view="school"] .school-view .school-panel { padding-top: 12px; }
+  .school-toolbar, .school-chips { padding-left: 12px; padding-right: 12px; }
+  .school-toolbar { flex-wrap: wrap; }
+  .school-more-body { right: auto; left: 0; }
+  .school-row { padding: 0 6px 0 12px; }
+  .school-stat-icon { width: 38px; height: 38px; }
+  .school-stat strong { font-size: 24px; }
+  .school-stat-go { display: none; }
+  .school-table-head { display: none; }
+  .kairos-redesign [data-view="school"] .school-view .school-task { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; }
+  .school-task-title { grid-column: 1 / -1; grid-row: 1; }
+  .school-cell-due { grid-column: 1; grid-row: 2; }
+  .school-cell-status { grid-column: 2; grid-row: 2; justify-content: flex-end; flex-wrap: nowrap; }
+  .school-courses-head { padding: 0 12px 8px; }
+  .school-see-all { display: inline-block; min-height: 44px; }
+  .school-course-list:not(.school-show-all) > .school-course-row:nth-child(n+4) { display: none; }
+  .kairos-redesign [data-view="school"] .school-view .school-course-row { padding: 12px; grid-template-columns: minmax(0, 1fr) auto; }
+  .school-course-row .meta { grid-column: 1; white-space: normal; }
+  .school-course-row strong { grid-column: 1; }
+  .school-course-row .school-stat-go { display: none; }
+  .kairos-redesign [data-view="school"] .school-view .school-detail { border-radius: var(--rd-r-card); padding: 8px 16px 18px; }
+  .school-info-row { grid-template-columns: 22px 80px minmax(0, 1fr); }
+  .school-pair { grid-template-columns: 1fr; gap: 0; }
+  .school-assignment-workspace { grid-template-columns: minmax(0, 1fr); }
+  .school-course-chat { height: 64vh; }
+  /* The phone page (its own document, static/phone/phoneTabTheme.css) shows tiles as a grid and chips wrapped, as it does for the CRM. */
+  html[data-phone-tab="true"] #view-content .school-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-inline: 0; overflow: visible; }
+  html[data-phone-tab="true"] #view-content .school-stat { min-width: 0; }
+  html[data-phone-tab="true"] #view-content .school-stat-name { white-space: normal; }
+  html[data-phone-tab="true"] #view-content .school-chips { flex-wrap: wrap; overflow: visible; }
+  html[data-phone-tab="true"] #view-content .school-more-body { inset-inline: auto 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .school-skel { animation: none; }
+  .school-tick.pop .school-tick-mark { animation: none; }
+  .kairos-redesign [data-view="school"] .school-view :is(.btn, .school-stat, .school-chip, .school-tick, .school-task, .school-close, .school-course-row) { transition: none; }
+}
+/* Reduced transparency: the glass goes solid (same selector as the glass fill above, and later, so it wins). */
+@media (prefers-reduced-transparency: reduce) {
+  .kairos-redesign [data-view="school"] .school-view :is(.school-stat, .school-panel, .school-detail, .school-card, .school-settings, .school-next, .school-pane) {
+    background: var(--rd-surface-solid); -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+}

@@ -73,6 +73,8 @@ const AREAS = [
     files: [/^static\/js\/studioContent(Model)?\.js$/, /^static\/css\/studio-content\.css$/, /^scripts\/studio-content-checks\.cjs$/] },
   { name: 'CRM tab', runs: [['crm-smoke']],
     files: [/^tabs\/crm\//, /^scripts\/crm-smoke\.cjs$/] },
+  { name: 'School tab', runs: [['school-smoke']],
+    files: [/^tabs\/school\//, /^scripts\/school-smoke\.cjs$/] },
 ];
 
 // Files ui-smoke draws: anything else is not its to check (rule 4).
