@@ -145,6 +145,7 @@ module.exports = async ({ js, waitFor, delay, win, capture, demoState, call, vis
       await sheetOpen(); await delay(400);
       if (width === 390) {
         assert.deepEqual(await js("(() => { const r = document.querySelector('.kip-access-dialog').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), r.width >= innerWidth - 1, r.height >= innerHeight - 1]; })()"), [0, 0, true, true], 'the sheet is full screen');
+        assert.match(await js(`getComputedStyle(document.querySelector('${sheet} .modal-close-btn'), '::after').maskImage`), /M6%206l12%2012|M6 6l12 12/, 'the phone close button draws a cross, not a plus');
         assert.deepEqual(await small(`${sheet} .ka-connect, ${sheet} .ka-box, ${sheet} .ka-done, ${sheet} .modal-close-btn`), [], 'every sheet control is at least 44 px');
         assert.equal(await js("(() => { const b = document.querySelector('.kip-access-dialog .modal-body'); return b.scrollWidth > b.clientWidth; })()"), false, 'nothing is wider than the sheet');
       }
