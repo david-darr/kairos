@@ -116,8 +116,9 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
   await navigate('home');
   await waitFor("!!document.querySelector('.ms-shell .rd-kip-switch') && !!document.querySelector('.nc-cards')");
   assert.ok(await js("!document.querySelector('.dashboard-hero, .dashboard-mascot, kairos-mascot[follow-pointer]')"), 'Phone Home has no hero mascot or pointer listener');
-  // The sidebar's Home badge is the needs-you signal on phone (Agents became Bots): untouched, no mascot in the sidebar.
-  assert.equal(await js("document.querySelectorAll('#ms-drawer kairos-mascot, #ms-drawer .agent-mascot').length"), 0);
+  // The sidebar's Home badge is the needs-you signal on phone (Agents became Bots): untouched, no mascot in the sidebar
+  // apart from the Kip row, which shows Kip's own face by design (K2, 2026-12-04).
+  assert.equal(await js("document.querySelectorAll('#ms-drawer .ms-drawer-row:not([data-drawer=kip]) :is(kairos-mascot, .agent-mascot)').length"), 0);
   await waitFor("!!document.querySelector('.ms-drawer-row[data-drawer=home] .ms-drawer-badge:not([hidden])')");
   assert.ok(true, 'the Home badge still shows');
   // Kip on the launch page opens the shared style sheet.

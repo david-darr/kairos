@@ -1127,8 +1127,10 @@ async function makes({ js, waitFor, delay, navigate, win, capture, base, errors,
             await delay(100);
             const closed = await js(`Promise.all([import('/static/js/chatComputerPane.js'), import('/static/js/chatContent.js')]).then(([computer, content]) => {
               computer.closeChatComputer(false); content.closeArtifact();
+              // The one side panel settles in a microtask (chatSidePanel.js hostPane release), still before the frame is painted.
+              return Promise.resolve().then(() => Promise.resolve()).then(() => {
               const m = document.querySelector('#chat-main').getBoundingClientRect(), l = document.querySelector('.chat-layout').getBoundingClientRect(), b = document.querySelector('.chat-input-bar');
-              return { main: Math.round(m.width), gap: Math.round(l.right - m.right), bar: b.clientWidth, scroll: b.scrollWidth }; })`);
+              return { main: Math.round(m.width), gap: Math.round(l.right - m.right), bar: b.clientWidth, scroll: b.scrollWidth }; }); })`);
             assert.ok(closed.main >= 380 && Math.abs(closed.gap) <= 2 && closed.scroll <= closed.bar + 2,
               `closing the last pane under reduced motion gives the chat its width back in the same frame, composer inside: ${JSON.stringify(closed)} (${where})`);
           } finally {
