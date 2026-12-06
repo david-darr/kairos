@@ -490,7 +490,7 @@ class SessionManager:
         session["antigravity_conversation_id"] = conversation_id
         return store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
 
-    def set_codex_thread_id(self, session_id: str, thread_id: Optional[str], *, developer_instructions: bool = False,
+    def set_codex_thread_id(self, session_id: str, thread_id: Optional[str], *, instructions_version: Optional[int] = None,
                             computer: Optional[bool] = None) -> dict:
         """Records the Codex CLI thread id a session's first codex_cli turn
         created, so every later turn (including after a server restart)
@@ -499,13 +499,20 @@ class SessionManager:
         something the UI lists sessions by."""
         session = self._require(session_id)
         session["codex_thread_id"] = thread_id
-        # Bind the format to the actual thread so other resets of the thread
-        # ID cannot accidentally treat an older thread as already migrated.
-        session["codex_developer_thread_id"] = thread_id if developer_instructions else None
-        # Whether that developer message offered the computer tool: Codex keeps
-        # it on resume, so a later settings change is told once (core/codex_brain.py).
-        session["codex_developer_computer"] = computer if developer_instructions else None
+        session["codex_developer_thread_id"] = thread_id if instructions_version is not None else None
+        session["codex_instructions_version"] = instructions_version
+        session["codex_developer_computer"] = computer
         return store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
+
+    def note_codex_instructions(self, session_id: str, thread_id: str, version: int, computer: bool) -> None:
+        def update(session):
+            # A reset during this turn must not restore the old thread ID or mark a new thread.
+            if session.get("codex_thread_id") == thread_id:
+                session["codex_developer_thread_id"] = thread_id
+                session["codex_instructions_version"] = version
+                session["codex_developer_computer"] = computer
+
+        store.update_document(session_id, update)
 
     def register_artifact(self, session_id: str, url: str) -> None:
         """Make a published file previewable before the turn finishes."""

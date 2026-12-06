@@ -29,9 +29,8 @@ Verified live, not guessed:
   `workspace-write`; an admin chat explicitly set to Auto uses Codex's
   approve-all flag, which also removes its workspace sandbox. Existing Full
   bot runs use workspace-write. Other bot turns use the app-server broker.
-- `codex exec resume` does not accept `-C`/`--sandbox` — it already knows
-  its working directory and mode from the original invocation, so those
-  flags are only passed on the first (non-resume) call.
+- Pass `-C` before `resume` to use the chat's current folder. The resumed
+  thread retains its sandbox mode.
 - Passing the prompt via stdin (`-` as the positional arg) avoids all
   Windows shell-quoting concerns entirely — no argument ever needs escaping.
 
@@ -326,8 +325,10 @@ class CodexBrain:
         # Present only once this session has completed at least one codex_cli
         # turn before — see set_codex_thread_id's caller below.
         self.thread_id: str | None = None if self.forge else (session or {}).get("codex_thread_id")
-        self._developer_thread_id = (session or {}).get("codex_developer_thread_id")
-        self._developer_computer = (session or {}).get("codex_developer_computer")
+        saved = session or {}
+        current_thread = self.thread_id and self.thread_id == saved.get("codex_developer_thread_id")
+        self._instructions_version = saved.get("codex_instructions_version") if current_thread else None
+        self._developer_computer = saved.get("codex_developer_computer") if current_thread else None
         # The current or last turn's process, and whether stopping it is
         # confirmed (see cancel()).
         self._proc: asyncio.subprocess.Process | None = None
@@ -609,21 +610,21 @@ class CodexBrain:
                  bot_grants.provider_refusal(bot_grants.Scope(self.agent_id, None, self.is_admin), self.GRANT_PROVIDER))
                 or bot_policy.provider_refusal(self.agent_id, self.session_id, self.GRANT_PROVIDER))
 
-    def _developer_args(self) -> list[str]:
-        # Older threads already carry Kairos instructions in their user history.
-        if self.thread_id and self.thread_id != self._developer_thread_id and not self.agent_auto:
-            return []
-        instructions = system_prompt.for_codex(
+    def _developer_instructions(self) -> str:
+        return system_prompt.for_codex(
             sys.executable, HIVE_MIND_CLI_PATH, self.is_admin,
             full_access=self.is_admin and self.permission_mode == "auto" and not self.agent_auto,
             agent=bool(self.agent_id), computer_available=bool(self.session_id or self.agent_id),
             integration_ids=self.integration_ids, read_only=self.read_only,
             agent_roots=self._agent_roots() if self.agent_auto else None, reply_style=self.reply_style,
+            chat_id=self.session_id,
         )
+
+    def _developer_args(self) -> list[str]:
         # Codex 0.173 restores its developer message on resume and only
         # renders it again when building a new context window. Keep the
         # override available for compaction without adding it to stdin.
-        return ["-c", "developer_instructions=" + json.dumps(instructions, ensure_ascii=False)]
+        return ["-c", "developer_instructions=" + json.dumps(self._developer_instructions(), ensure_ascii=False)]
 
     def _computer_guidance(self) -> str:
         return system_prompt._computer_addendum(self.is_admin, bool(self.session_id or self.agent_id))
@@ -635,23 +636,22 @@ class CodexBrain:
         guidance = system_prompt.reply_guidance(self.reply_style).strip()
         return f"\n\n[Kairos account preference for this reply: {guidance}]" if guidance else ""
 
-    def _computer_change_note(self) -> str:
-        """Codex 0.173 keeps a thread's first developer message on resume and
-        ignores a changed override (checked against a fake endpoint,
-        2026-12-03), so a computer-use setting changed since the thread began
-        is told once, at user level, on the next resumed turn."""
-        if not self.thread_id or self.thread_id != self._developer_thread_id or self.agent_auto:
-            return ""
+    def _resumed_instructions(self) -> tuple[str, bool | None]:
+        """Codex keeps its first developer message on resume. Send Kairos changes once in user input."""
         guidance = self._computer_guidance()
-        if self._developer_computer is not None and bool(guidance) == self._developer_computer:
-            return ""
-        previous, self._developer_computer = self._developer_computer, bool(guidance)
-        if self.session_id and not self.forge:
-            session_manager.set_codex_thread_id(self.session_id, self.thread_id, developer_instructions=True,
-                                                computer=self._developer_computer)
-        if previous is None:  # recorded before this flag existed: nothing to compare
-            return ""
-        return guidance.strip() if guidance else "The computer tool is now turned off; do not use it."
+        computer = bool(guidance)
+        disabled = "The computer tool is now turned off; do not use it."
+        if self._instructions_version != system_prompt.CODEX_INSTRUCTIONS_VERSION:
+            instructions = self._developer_instructions()
+            if not computer:
+                instructions += f"\n\n{disabled}"
+            note = ("\n\n[Kairos instructions updated. Use this guidance in place of older Kairos guidance.]"
+                    f"\n{instructions}\n[End of Kairos instructions]")
+            return note, computer
+        note = ""
+        if computer != self._developer_computer:
+            note = f"\n\n[Kairos settings changed: {guidance.strip() if computer else disabled}]"
+        return note + self._resumed_reply_guidance(), computer if note else None
 
     async def _run_brokered_process(self, user_text):
         from core import codex_app_turn
@@ -691,7 +691,10 @@ class CodexBrain:
         if refusal:
             raise ValueError(refusal)
         codex = self._codex_path()
+        if self.agent_auto:
+            self.thread_id = None  # _agent_args always starts a new CLI thread
         is_fresh_thread = self.thread_id is None
+        instructions_computer = None
         initial = self._rollout_progress()
         self._rollout_start = (self.thread_id, self._rollout_file, initial[0]) if initial else None
         args = self._build_args(codex)
@@ -711,9 +714,8 @@ class CodexBrain:
             if context:
                 prompt = f"{context.lstrip()}\n\n[User message:]\n{user_text}"
         else:
-            if note := self._computer_change_note():
-                prompt += f"\n\n[Kairos settings changed: {note}]"
-            prompt += self._resumed_reply_guidance()
+            note, instructions_computer = self._resumed_instructions()
+            prompt += note
 
         # This turn's own tool token (core/tool_access.py): Kairos's tools
         # are reached by mcp_servers/hive_mind_cli.py posting to this backend,
@@ -749,7 +751,7 @@ class CodexBrain:
                 return
             proc.stdin.write(prompt.encode("utf-8"))
             proc.stdin.write_eof()
-            async for item in self._consume_process(proc, stderr_task, is_fresh_thread, user_text):
+            async for item in self._consume_process(proc, stderr_task, is_fresh_thread, user_text, instructions_computer):
                 yield item
         finally:
             from core import chat_tasks
@@ -850,15 +852,16 @@ class CodexBrain:
                 return
             yield line
 
-    async def _consume_process(self, proc, stderr_task, is_fresh_thread, user_text):
+    async def _consume_process(self, proc, stderr_task, is_fresh_thread, user_text, instructions_computer=None):
         try:
-            async for item in self._consume_process_events(proc, stderr_task, is_fresh_thread, user_text):
+            async for item in self._consume_process_events(proc, stderr_task, is_fresh_thread, user_text,
+                                                           instructions_computer):
                 yield item
         finally:
             from core import chat_tasks
             chat_tasks.end_source(self.session_id, 'codex', 'Ended with the Codex turn')
 
-    async def _consume_process_events(self, proc, stderr_task, is_fresh_thread, user_text):
+    async def _consume_process_events(self, proc, stderr_task, is_fresh_thread, user_text, instructions_computer):
         has_text = final_answer = False
         completed = False
         failure = None
@@ -878,15 +881,24 @@ class CodexBrain:
                     continue  # codex occasionally logs non-JSON noise lines; ignore rather than fail the turn
 
                 etype = event.get("type")
+                if instructions_computer is not None and etype in ("turn.started", "turn.completed"):
+                    # The CLI accepted the input. A launch failure leaves the refresh pending.
+                    self._instructions_version = system_prompt.CODEX_INSTRUCTIONS_VERSION
+                    self._developer_computer = instructions_computer
+                    if self.session_id and self.thread_id and not self.forge:
+                        session_manager.note_codex_instructions(self.session_id, self.thread_id,
+                                                                self._instructions_version, instructions_computer)
+                    instructions_computer = None
                 if self.session_id and etype in ('item.started', 'item.updated', 'item.completed'):
                     from core import chat_tasks
                     chat_tasks.codex_item(self.session_id, event.get('item') or {}, etype)
                 if etype == "thread.started" and self.thread_id is None:
                     self.thread_id = event["thread_id"]
-                    self._developer_thread_id = self.thread_id
+                    self._instructions_version = system_prompt.CODEX_INSTRUCTIONS_VERSION
                     self._developer_computer = bool(self._computer_guidance())
                     if self.session_id and not self.forge:
-                        session_manager.set_codex_thread_id(self.session_id, self.thread_id, developer_instructions=True,
+                        session_manager.set_codex_thread_id(self.session_id, self.thread_id,
+                                                            instructions_version=self._instructions_version,
                                                             computer=self._developer_computer)
                 elif etype == "turn.started":
                     turn_started = True
