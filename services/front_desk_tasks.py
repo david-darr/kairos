@@ -115,7 +115,7 @@ def send_internal(session_id, text, *, send_id, frame=TASK_FRAME):
     return bot_chat_service._admit(owner, session_id, bot, payload, frame)
 
 
-def start(ask, *, origin, kind="task", make_kind=None, source=None, why=None, channel_tag=None, send_id):
+def start(ask, *, origin, kind="task", make_kind=None, source=None, why=None, channel_tag=None, send_id, watch_offer=False):
     from core import bot_chat_store, session_manager_store
     from core.session_manager import session_manager
     from services import bot_threads
@@ -138,6 +138,17 @@ def start(ask, *, origin, kind="task", make_kind=None, source=None, why=None, ch
         if previous:
             if (previous["ask"], previous.get("make_kind")) != (ask, make_kind):
                 raise bot_chat_store.Conflict("This send ID was already used for another task")
+            if watch_offer:
+                from services import chat_live
+                sid = previous["thread_id"]
+                state = bot_chat_store.send_state(owner, sid, send_id)
+                if state == "dispatching" and not chat_live.is_processing(sid):
+                    bot_chat_store.recover(sid, None)
+                    state = bot_chat_store.send_state(owner, sid, send_id)
+                if state is None:
+                    send_internal(sid, ask, send_id=send_id)
+                elif state not in ("pending", "dispatching", "consumed"):
+                    raise ValueError("The task turn was interrupted. Open the task in Kip and resume it there.")
             return get(previous["id"], owner)
         task_id = hashlib.sha256((bot["id"] + ":" + send_id).encode()).hexdigest()[:20]
         key = "front_desk: " + task_id
@@ -156,6 +167,11 @@ def start(ask, *, origin, kind="task", make_kind=None, source=None, why=None, ch
                 agent_service.make_agent_chat(sid, bot, attended=False)
                 session_manager.set_thread(sid, opened_by="task", main=False)
                 session_manager_store.set_channel_session(key, sid)
+        if watch_offer:
+            from core import bot_policy
+            session_manager.set_untrusted_context(sid, "Kip watch source")
+            if bot_policy.rank(bot_policy.effective_policy(bot["id"], sid).mode) > bot_policy.rank("edits"):
+                bot_policy.change_mode(bot["id"], "edits", scope="thread", thread_id=sid, user=owner)
         task = {"id": task_id, "title": title_from(ask), "ask": ask, "thread_id": sid, "origin": origin,
                 "make_kind": make_kind, "source": source, "why": str(why or "")[:400],
                 "channel_tag": str(channel_tag or "")[:80], "resolved_at": None,
@@ -165,8 +181,8 @@ def start(ask, *, origin, kind="task", make_kind=None, source=None, why=None, ch
             design_store.set_design_mode(sid, True)
         rows.append(task)
         write_rows("tasks", rows)
-        # Save BEFORE dispatch. A crash here is a lost internal turn, never
-        # silently replayed. Its task remains visible and offers Try again.
+        # Save before dispatch. A repeated watch action only retries an
+        # unreceipted send. Interrupted admissions can be resumed in the task.
         send_internal(sid, ask, send_id=send_id)
         return task.copy()
 

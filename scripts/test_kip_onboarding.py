@@ -82,13 +82,19 @@ class StepMachine(unittest.TestCase):
         front_desk.save_companion(look={"version": 4, "character": "ajar", "shape": "dome", "color": "#D9B260", "eyes": "bright",
                                         "glasses": "none", "extra": "rays", "texture": "flat"}, user="david")
         view = onboarding.view()
-        self.assertEqual((view["step"], view["missing"]), ("done", []))
-        self.assertEqual(self.steps(sid), [("greeting", "done"), ("name", "done"), ("look", "done"), ("closing", "done")])
+        self.assertEqual((view["step"], view["missing"]), ("access", ["access"]))
+        access = cards_of(sid)[-1]
+        self.assertEqual((access["fd_data"]["step"], access["fd_data"]["title"]), ("access", "Let Juniper look, not touch"))
+        self.assertEqual(web.post("/api/front-desk/onboarding", json={"action": "keep"}).status_code, 400, "access cannot be kept")
+        self.assertEqual(web.post("/api/front-desk/onboarding", json={"action": "done"}).json()["step"], "done")
+        view = onboarding.view()
+        self.assertEqual((view["step"], view["missing"], view["answered"]["access"]), ("done", [], "chosen"))
+        self.assertEqual(self.steps(sid), [("greeting", "done"), ("name", "done"), ("look", "done"), ("access", "done"), ("closing", "done")])
         self.assertIn("note about your day", cards_of(sid)[-1]["fd_data"]["text"])
         self.assertIsNotNone(front_desk.read_state()["onboarding"]["done_at"])
         for _ in range(2):
             front_desk.ensure()
-        self.assertEqual(len(cards_of(sid)), 4, "nothing posts twice, however often it starts")
+        self.assertEqual(len(cards_of(sid)), 5, "nothing posts twice, however often it starts")
 
     def test_every_answer_can_be_kept_or_skipped(self):
         sid = self.start()
@@ -98,14 +104,19 @@ class StepMachine(unittest.TestCase):
         self.assertTrue(front_desk.read_state()["named"], "keeping the name settles it")
         self.assertEqual(front_desk.companion("david")["display_name"], "Kip")
         skipped = web.post("/api/front-desk/onboarding", json={"action": "skip"}).json()
-        self.assertEqual((skipped["step"], skipped["missing"]), ("done", ["look"]))
+        self.assertEqual((skipped["step"], skipped["missing"]), ("access", ["look", "access"]))
+        skipped = web.post("/api/front-desk/onboarding", json={"action": "skip"}).json()
+        self.assertEqual((skipped["step"], skipped["missing"]), ("done", ["look", "access"]))
         self.assertEqual(cards_of(sid)[-1]["fd_data"]["skipped"], True)
         self.assertEqual(self.steps(sid)[2], ("look", "dismissed"))
+        self.assertEqual(self.steps(sid)[3], ("access", "dismissed"))
+        resumed = web.post("/api/front-desk/onboarding", json={"action": "resume"}).json()
+        self.assertEqual((resumed["step"], resumed["missing"]), ("look", ["look", "access"]), "Continue brings back the first open question")
 
     def test_skip_everything_then_continue_from_the_panel(self):
         sid = self.start()
         done = web.post("/api/front-desk/onboarding", json={"action": "skip_all"}).json()
-        self.assertEqual((done["step"], done["missing"]), ("done", ["name", "look"]))
+        self.assertEqual((done["step"], done["missing"]), ("done", ["name", "look", "access"]))
         self.assertEqual(front_desk.companion("david")["display_name"], "Your Kip", "skipping never names Kip")
         resumed = web.post("/api/front-desk/onboarding", json={"action": "resume"}).json()
         self.assertEqual((resumed["step"], resumed["done_at"]), ("name", None))
@@ -160,14 +171,22 @@ class StepMachine(unittest.TestCase):
                          "the name question is not open yet")
         self.assertEqual(web.post("/api/front-desk/onboarding", json={"action": "skip"}).status_code, 400)
 
-    def test_the_access_step_is_a_hook_that_is_off(self):
-        self.assertFalse(onboarding.access_ready())
-        self.start()
+    def test_the_access_step_comes_after_the_look_and_can_be_skipped_and_resumed(self):
+        self.assertTrue(onboarding.access_ready())
+        sid = self.start()
         web.post("/api/front-desk/onboarding", json={"action": "begin"})
         web.post("/api/front-desk/onboarding", json={"action": "keep"})
-        self.assertEqual(web.post("/api/front-desk/onboarding", json={"action": "keep"}).json()["step"], "done")
-        with patch.object(onboarding, "access_ready", return_value=True):
-            self.assertEqual(onboarding._next("look"), "access")
+        self.assertEqual(web.post("/api/front-desk/onboarding", json={"action": "keep"}).json()["step"], "access")
+        self.assertEqual(web.post("/api/front-desk/onboarding", json={"action": "done"}).status_code, 200)
+        self.assertEqual(web.post("/api/front-desk/onboarding", json={"action": "done"}).status_code, 400, "answered once")
+        # Skipped instead: it stays open to resume, and nothing was granted by asking.
+        front_desk.update_state({"onboarding": {**front_desk.read_state()["onboarding"], "step": "access", "done_at": None,
+                                                "answered": {"name": "kept", "look": "kept"}}})
+        skipped = web.post("/api/front-desk/onboarding", json={"action": "skip"}).json()
+        self.assertEqual((skipped["step"], skipped["missing"]), ("done", ["access"]))
+        again = web.post("/api/front-desk/onboarding", json={"action": "resume"}).json()
+        self.assertEqual((again["step"], again["missing"]), ("access", ["access"]))
+        self.assertEqual(len([m for m in cards_of(sid) if m["fd_data"]["step"] == "access"]), 1, "the access card is reused, not posted twice")
 
     def test_setup_cards_hold_plain_text_only(self):
         from services import front_desk_cards

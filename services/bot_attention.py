@@ -213,6 +213,8 @@ def inbox(user):
                        actions=["respond", "skip"] if kind == "question" else ["allow", "deny"], sessions=by_agent)
             row["questions"] = json.loads(clean(json.dumps(request.get("questions") or []), 32000))
             rows.append(row)
+    from services import front_desk_proactive
+    rows.extend(front_desk_proactive.project_inbox(user))
     rows.extend(_background_rows(user))
     for row in rows:
         pref = preferences.get(row["id"], {})

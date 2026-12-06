@@ -1,0 +1,32 @@
+/* "Let Kip look, not touch" (Kip K7, 2026-12-06): the access sheet, kipAccess.js. It is the shared panel dialog; a full sheet on a phone.
+   Kairos tokens only (--rd-*); no raw colours. 44 px touch targets at phone width. */
+.panel-dialog.kip-access-dialog { width: min(520px, calc(100vw - 32px)); max-width: 520px; max-height: min(720px, calc(100vh - 48px)); display: flex; flex-direction: column; }
+.kip-access-dialog .modal-body { flex: 1; min-height: 0; overflow-y: auto; }
+.kip-access-dialog .ka-body { display: flex; flex-direction: column; gap: 14px; }
+.kip-access-dialog .ka-intro, .kip-access-dialog .ka-note { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--rd-ink-dim); }
+.kip-access-dialog .ka-problem { margin: 0; padding: 8px 12px; border-radius: 10px; font-size: 13px; background: color-mix(in srgb, var(--rd-danger, var(--rd-gold)) 14%, transparent); color: var(--rd-ink); }
+.kip-access-dialog .ka-card { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--rd-line); border-radius: 16px; background: var(--rd-surface-2); }
+.kip-access-dialog .ka-card-head { display: flex; align-items: center; gap: 12px; }
+.kip-access-dialog .ka-card-head h3 { margin: 0; font: 600 15px/1.3 var(--rd-font-ui); color: var(--rd-ink); }
+.kip-access-dialog .ka-card-head small { display: block; font-size: 12.5px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+.kip-access-dialog .ka-mark { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--rd-surface-solid, var(--rd-ground)); box-shadow: inset 0 0 0 1px var(--rd-line); font: 600 14px/1 var(--rd-font-ui); color: var(--rd-ink); }
+.kip-access-dialog .ka-accounts { display: flex; flex-direction: column; gap: 6px; }
+.kip-access-dialog .ka-account { display: flex; flex-direction: column; padding: 8px 12px; border-radius: 10px; background: var(--rd-surface-solid, transparent); font-size: 13.5px; color: var(--rd-ink); overflow-wrap: anywhere; }
+.kip-access-dialog .ka-account small { font-size: 12.5px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+.kip-access-dialog .ka-boxes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.kip-access-dialog .ka-legend { grid-column: 1 / -1; padding: 0; margin-bottom: 2px; font-size: 12.5px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+.kip-access-dialog .ka-box { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 14px; color: var(--rd-ink); cursor: pointer; }
+.kip-access-dialog .ka-box input { width: 18px; height: 18px; accent-color: var(--rd-gold); flex: none; }
+.kip-access-dialog .ka-setup { margin: 0; font-size: 13px; line-height: 1.5; color: var(--rd-ink-dim); }
+.kip-access-dialog .ka-connect, .kip-access-dialog .ka-link { align-self: flex-start; }
+.kip-access-dialog .ka-foot { display: flex; justify-content: flex-end; }
+.kip-access-dialog :is(.ka-box, .btn, input):focus-visible { outline: 2px solid var(--rd-focus); outline-offset: 2px; }
+@media (max-width: 768px) {
+  .modal-backdrop > .panel-dialog.kip-access-dialog { width: 100vw; max-width: 100vw; height: var(--ms-page-height, 100dvh); max-height: var(--ms-page-height, 100dvh); border-radius: 0; }
+  .kip-access-dialog .ka-box { min-height: 44px; }
+  .kip-access-dialog .ka-box input { width: 22px; height: 22px; }
+  .kip-access-dialog :is(.btn, .modal-close-btn) { min-height: 44px; min-width: 44px; }
+  .kip-access-dialog .ka-boxes { grid-template-columns: 1fr 1fr; }
+  .kip-access-dialog .ka-connect, .kip-access-dialog .ka-link, .kip-access-dialog .ka-done { align-self: stretch; }
+}
+@media (prefers-reduced-motion: reduce) { .kip-access-dialog, .kip-access-dialog * { transition: none !important; animation: none !important; } }

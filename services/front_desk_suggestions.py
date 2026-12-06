@@ -1,6 +1,7 @@
 """Bounded Up next offers. Only a person's Start turns an offer into work."""
 import time
 import uuid
+import re
 
 from services import front_desk_tasks as tasks
 
@@ -91,3 +92,20 @@ def hide(suggestion_id, *, user=None):
             row.update(status="hidden", hidden_until=time.time() + HIDE_SECONDS)
             tasks.write_rows("suggestions", rows)
         return row.copy()
+
+
+def start_watch_offer(row, title, user):
+    """Use a server-authored ask. Findings and composed text are display data."""
+    tasks.require_owner(user)
+    ask = title + ". Review the referenced source and prepare a result in Kairos. Ask me if you need input."
+    if row["kind"] == "reply_mail":
+        ask += " Save any reply as a local draft. Do not send it."
+    ref = str(row.get("ref") or "")
+    source = None
+    if re.fullmatch(r"[A-Za-z0-9_.:=+!-]{1,800}", ref):
+        ask += f"\n{row['source'].capitalize()} reference: {ref}"
+        source = {"app": row["source"], "ref": ref}
+    address = row.get("address") or ""
+    if re.fullmatch(r"[A-Za-z0-9_.+-]{1,100}@[A-Za-z0-9.-]{1,218}", address):
+        ask += f"\nMailbox: {address}"
+    return tasks.start(ask, origin="suggestion", source=source, send_id="kip-offer:" + row["id"], watch_offer=True)

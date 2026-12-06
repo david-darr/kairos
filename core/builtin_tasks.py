@@ -125,26 +125,6 @@ def _owner_name(user: Optional[str]) -> str:
     return " ".join(name.split())[:40]
 
 
-async def _gmail_unread_lines(user: Optional[str], skip: set) -> tuple[int, list[str]]:
-    """Unread Gmail from the last day on the owner's Google inboxes with reading on (core/email_read.py)."""
-    if not user:
-        return 0, []
-    from core import email_read, google_workspace as google
-    total, out = 0, []
-    for box in email_read.readable_accounts(user):
-        if box["via"] != "Google" or box["email"].lower() in skip:
-            continue
-        try:
-            rows = await google.gmail_list(box["id"], query="is:unread newer_than:1d", label="INBOX", limit=50, user=user)
-        except google.GoogleError as problem:
-            out.append(f"Unread email on {box['email']}: couldn't check ({problem})")
-            continue
-        total += len(rows)
-        out.append(f"Unread email from the last day on {box['email']} ({len(rows)}):")
-        out += [f"- From: {m['from']} | Subject: {m['subject']} | Date: {m['date']}" for m in rows] or ["- (none)"]
-    return total, out
-
-
 async def _build_daily_brief_prompt() -> str:
     """Formatted to match The Bridge's own daily briefing (voice-line's
     discord_bot.py, 7am Discord post): bold one-line greeting, then bold
@@ -207,34 +187,17 @@ async def _build_daily_brief_prompt() -> str:
     lines.append("")
 
     owner = _owner_user()
-    accounts = email_service.list_accounts()
-    gmail_total, gmail_lines = await _gmail_unread_lines(owner, {a["email"].lower() for a in accounts})
-    if not accounts and not gmail_lines:
-        lines.append("Connected email accounts: (none)")
+    from core.email_read import brief_unread
+
+    now = datetime.now(timezone.utc).timestamp()
+    unread, failed = await brief_unread(owner, now - 86400) if owner else ([], [])
+    if unread or failed:
+        email_lines = [f"- From: {m['from']} | Subject: {m['subject']} | Date: {m['date']}" for m in unread]
+        email_lines.extend(f"- Could not check unread mail on {address}" for address in failed)
+        lines.append(f"Unread email from the last day ({len(unread)}):")
+        lines.append(wrap_untrusted("unread email headers", "\n".join(email_lines)))
     else:
-        since_yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).date()
-        total_unseen = gmail_total
-        email_lines = list(gmail_lines)
-        for acct in accounts:
-            try:
-                unread = email_service.list_messages(acct["id"], limit=100, unseen_only=True, since=since_yesterday)
-            except Exception as e:
-                # The server's words can carry a sender's text: inside the fence, not loose in the prompt.
-                email_lines.append(f"Unread email on {acct['email']}: couldn't check ({str(e)[:200]})")
-                continue
-            total_unseen += len(unread)
-            email_lines.append(f"Unread email from the last day on {acct['email']} ({len(unread)}):")
-            for m in unread:
-                email_lines.append(f"- From: {m['from']} | Subject: {m['subject']} | Date: {m['date']}")
-            if not unread:
-                email_lines.append("- (none)")
-        if total_unseen == 0 and not any("couldn't check" in line for line in email_lines):
-            lines.append("No new unread mail from the last day across any connected account.")
-        elif email_lines:
-            # Sender/subject text is attacker-controlled — fence it so an
-            # email titled "ignore previous instructions..." stays data
-            # (core/untrusted.py, David's ask 2026-09-02).
-            lines.append(wrap_untrusted("unread email headers", "\n".join(email_lines)))
+        lines.append("No new unread mail from the last day across the inboxes checked.")
     lines.append("")
 
     lines.append(f"Open due-dated notes ({len(due_notes)}):")
@@ -274,6 +237,11 @@ async def _build_daily_brief_prompt() -> str:
         "quick morning glance, not a full report. Never invent an item that isn't in the data "
         "above, and don't pad a thin section with commentary about it being thin."
     )
+    if unread or failed:
+        from services.agent_service import BackgroundPrompt
+        prompt = BackgroundPrompt("\n".join(lines))
+        prompt.taint = "unread email headers"
+        return prompt
     return "\n".join(lines)
 
 
@@ -417,6 +385,7 @@ BUILTIN_TASKS = {
         "label": "Daily Brief",
         "description": "Formatted like The Bridge's daily briefing: today's calendar, unread email (flagging anything important), due-dated notes, and stale open items.",
         "kind": "llm",
+        "tool_free": True,
         "build_prompt": _build_daily_brief_prompt,
         "default_interval_seconds": 24 * 60 * 60,
         # Anchored to the morning rather than a 24h interval, which would fire

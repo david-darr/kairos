@@ -16,7 +16,7 @@ from core.middleware import local_api_base, require_admin, require_user
 
 router = APIRouter(prefix="/api/microsoft", tags=["microsoft-365"])
 CALLBACK = "/microsoft/oauth/callback"
-Capability = Literal["mail_read", "mail_write", "mail_send", "calendar_read", "calendar_write", "files_read", "files_write"]
+Capability = Literal["mail_read", "mail_write", "mail_send", "calendar_read", "calendar_write", "files_read", "files_write", "contacts_read"]
 
 
 def redirect_uri() -> str:
@@ -30,7 +30,7 @@ class AppRequest(BaseModel):
 
 
 class SignInRequest(BaseModel):
-    capabilities: list[Capability] = Field(default_factory=lambda: list(graph.FIRST_SIGN_IN), max_length=7)
+    capabilities: list[Capability] = Field(default_factory=lambda: list(graph.FIRST_SIGN_IN), max_length=len(graph.CAPABILITIES))
     account: str | None = Field(default=None, max_length=64)   # reconnect, or add permissions to, this account
     login_hint: str | None = Field(default=None, max_length=254)
 

@@ -18,6 +18,7 @@ import imaplib
 import smtplib
 import time
 import uuid
+from core.front_desk_read_scope import recheck as recheck_watch_read
 from datetime import date, datetime, timezone
 from email.mime.text import MIMEText
 from email.header import decode_header
@@ -84,6 +85,8 @@ class EmailService:
         if account_id in self._accounts:
             del self._accounts[account_id]
             self._save()
+            from services.front_desk_access import disconnected
+            disconnected(None, "imap", account_id)
 
     # -- IMAP/SMTP operations ------------------------------------------
 
@@ -167,22 +170,29 @@ class EmailService:
             raise KeyError("Email account not found")
         day = datetime.fromtimestamp(since, timezone.utc).strftime("%d-%b-%Y")
         rows = []
+        recheck_watch_read()
         with imaplib.IMAP4_SSL(account["imap_host"], account["imap_port"], timeout=10) as imap:
+            recheck_watch_read()
             imap.login(account["email"], decrypt(account["password_encrypted"]))
+            recheck_watch_read()
             status, _ = imap.select("INBOX", readonly=True)
             if status != "OK":
                 raise ValueError("Could not open the inbox")
             validity = _uidvalidity(imap)
+            recheck_watch_read()
             status, data = imap.uid("search", None, "SINCE", day)
             if status != "OK":
                 raise ValueError("Could not read mail headers")
             for uid in reversed(data[0].split()[-max(1, min(int(limit), 100)):]):
-                status, parts = imap.uid("fetch", uid, "(BODY.PEEK[HEADER])")
+                recheck_watch_read()
+                status, parts = imap.uid("fetch", uid, "(FLAGS BODY.PEEK[HEADER])")
                 if status != "OK":
                     raise ValueError("Could not read a mail header")
-                payload = next((p[1] for p in parts if isinstance(p, tuple) and isinstance(p[1], bytes)), None)
-                if payload is not None:
-                    rows.append(_watch_header(email.message_from_bytes(payload), uid.decode(), validity))
+                part = next((p for p in parts if isinstance(p, tuple) and isinstance(p[1], bytes)), None)
+                if part is not None:
+                    row = _watch_header(email.message_from_bytes(part[1]), uid.decode(), validity)
+                    row["unread"] = b"\\Seen" not in part[0]
+                    rows.append(row)
         return rows
 
     def read_message(self, account_id: str, uid: str, *, uidvalidity: str | None = None,
@@ -198,8 +208,11 @@ class EmailService:
         account = self.get_account(account_id, decrypted=True)
         if account is None:
             raise KeyError("Email account not found")
+        recheck_watch_read()
         with imaplib.IMAP4_SSL(account["imap_host"], account["imap_port"], timeout=10) as imap:
+            recheck_watch_read()
             imap.login(account["email"], decrypt(account["password_encrypted"]))
+            recheck_watch_read()
             status, _ = imap.select("INBOX", readonly=True)
             if status != "OK":
                 raise ValueError("Could not open the inbox")
@@ -208,6 +221,7 @@ class EmailService:
                 raise KeyError("This mailbox changed. Check for new mail again.")
             # Fetch at most 256 KiB, even for a very large MIME message.
             query = "(BODY.PEEK[HEADER])" if headers_only else "(BODY.PEEK[]<0.262144>)"
+            recheck_watch_read()
             status, data = imap.uid("fetch", str(uid), query)
             payload = next((p[1] for p in (data or []) if isinstance(p, tuple) and isinstance(p[1], bytes)), None)
             if status != "OK" or payload is None:
@@ -319,14 +333,18 @@ class EmailService:
         if since is not None:
             criteria += ["SINCE", since.strftime("%d-%b-%Y")]
         rows = []
+        recheck_watch_read()
         with imaplib.IMAP4_SSL(account["imap_host"], account["imap_port"], timeout=15) as imap:
+            recheck_watch_read()
             imap.login(account["email"], decrypt(account["password_encrypted"]))
             box = "INBOX" if folder == "inbox" else _sent_folder(imap)
+            recheck_watch_read()
             status, _ = imap.select(_quoted(box), readonly=True)
             if status != "OK":
                 raise ValueError(f"Could not open {'the inbox' if folder == 'inbox' else 'the Sent folder'}")
             validity = _uidvalidity(imap)
             text = " ".join(str(text or "").split())[:200]
+            recheck_watch_read()
             if text and text.isascii():
                 status, data = imap.uid("search", None, *criteria, "TEXT", _quoted(text))
             elif text:
@@ -337,6 +355,7 @@ class EmailService:
             if status != "OK":
                 raise ValueError("The mail server refused the search")
             for uid in reversed(data[0].split()[-max(1, min(int(limit), 50)):]):
+                recheck_watch_read()
                 status, parts = imap.uid("fetch", uid, "(FLAGS BODY.PEEK[HEADER])")
                 if status != "OK":
                     continue
@@ -503,6 +522,7 @@ def _sent_folder(imap) -> str:
 
 def _folders(imap) -> list[tuple[str, str]]:
     """(flags, name) for every folder the server lists."""
+    recheck_watch_read()
     status, data = imap.list()
     out = []
     for line in (data or []) if status == "OK" else []:
@@ -564,8 +584,11 @@ def _uidvalidity(imap) -> str:
 
 def _watch_header(msg, uid, validity):
     return {"uid": uid, "uidvalidity": validity, "from": _decode_header(msg.get("From", ""))[:1000],
+            "to": _decode_header(msg.get("To", ""))[:1000],
             "subject": _decode_header(msg.get("Subject", ""))[:1000], "date": msg.get("Date", "")[:200],
             "message_id": msg.get("Message-ID", "")[:1000], "list_unsubscribe": bool(msg.get("List-Unsubscribe")),
+            "reply_to_ids": re.findall(r"<[^<>]{1,320}>", (msg.get("In-Reply-To", "") + " " +
+                                                         msg.get("References", ""))[:4000]),
             "precedence": msg.get("Precedence", "")[:100], "auto_submitted": msg.get("Auto-Submitted", "")[:100]}
 
 

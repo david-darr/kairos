@@ -44,15 +44,6 @@ MAX_ROOTS = 6
 MAX_SKIPPED = 20_000
 CLIP = ' … '
 HIDDEN = file_checkpoints.SKIP_DIRS | {'.obsidian', '.trash'}
-CREDENTIAL_STORES = {
-    '.aws', '.azure', '.kube', '.docker', '.password-store', '.config', '.git-credentials',
-    '.npmrc', '.pypirc', '.netrc', '_netrc', '.vault-token', '.terraformrc', '.secret_key',
-    '.envrc', '.pgpass', 'pgpass.conf', '.keyring', '.credentials', '.secrets',
-    'credentials', 'credentials.json', 'application_default_credentials.json', 'service-account.json',
-    'secrets.json', 'secrets.yaml', 'secrets.yml', 'login data', 'logins.json', 'key4.db', 'cookies',
-    'auth.json', 'token.json', 'tokens.json', 'hosts.yml', 'htpasswd', '.htpasswd', 'file_checkpoints',
-}
-CREDENTIAL_SUFFIXES = {'.key', '.pem', '.p12', '.pfx', '.kdbx'}
 LANGUAGES = {'.py': 'python', '.js': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript', '.jsx': 'jsx',
              '.ts': 'typescript', '.tsx': 'tsx', '.json': 'json', '.md': 'markdown', '.markdown': 'markdown',
              '.html': 'html', '.htm': 'html', '.css': 'css', '.sql': 'sql', '.yml': 'yaml', '.yaml': 'yaml',
@@ -86,10 +77,9 @@ def owned(session_id: str, user: str) -> dict:
 
 
 def _allowed_name(name):
-    folded = name.casefold()
-    if (folded in HIDDEN or folded in CREDENTIAL_STORES or folded.startswith('.env.')
-            or Path(folded).suffix in CREDENTIAL_SUFFIXES or workspace_guard._is_sensitive_path(name)):
+    if name.casefold() in HIDDEN:
         raise ValueError('This file is not shown.')
+    workspace_guard.check_credential_name(name)
 
 
 def _same(a, b):
@@ -327,6 +317,15 @@ def _root(session, requested=None):
 
 def _public(root):
     return dict(id=root.id, kind=root.kind, label=root.label, path=str(root.path))
+
+
+def preview_folder(session):
+    """Open only the chat's explicitly pinned folder, with workspace path checks."""
+    if session.get('forge'):
+        raise ValueError('Use Forge to preview this session.')
+    if not session.get('workspace_dir'):
+        raise ValueError('Pin a folder to preview a site.')
+    return _root(session, 'folder')
 
 
 def _relative(root, path):

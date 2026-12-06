@@ -89,9 +89,9 @@ class KipPerAccount(unittest.TestCase):
             self.assertEqual(onboarding.view()["answered"], {})
             self.assertEqual(self.front_desk.companion("bea")["display_name"], "Your Kip")
             onboarding.act("skip_all")
-            self.assertEqual(onboarding.view()["missing"], ["name", "look"])
+            self.assertEqual(onboarding.view()["missing"], ["name", "look", "access"])
         with accounts.as_account(self.first):
-            self.assertEqual(onboarding.view()["missing"], ["look"], "skipping in one account is not skipping in the other")
+            self.assertEqual(onboarding.view()["missing"], ["look", "access"], "skipping in one account is not skipping in the other")
 
     def test_the_companion_of_an_account_without_a_kip_is_none(self):
         with accounts.as_account(self.first):

@@ -257,6 +257,48 @@
 .cw-viewport[data-dev="phone"] .cw-site-frame { width: 390px; max-width: calc(100% - 20px); height: min(760px, calc(100% - 20px)); border-radius: 30px; box-shadow: 0 0 0 9px color-mix(in srgb, black 93%, white), 0 0 0 10px color-mix(in srgb, black 73%, white); }   /* a phone's own dark edge, in every look */
 @media (prefers-reduced-motion: reduce) { .cw-site-frame { transition: none; } }
 
+/* The running site (chatWorkspacePreview.js): setup (the command and Start), then the viewer with its controls. The viewer itself is the
+   Forge preview (forgeAppPreview.js, styled in style.css); the native view is drawn above the HTML inside .forge-preview-viewport. */
+.cw-page-box { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
+.cw-page-box[hidden], .cw-app[hidden], .cw-app-running[hidden], .cw-app-setup[hidden], .cw-app-bar[hidden], .cw-app-note[hidden] { display: none; }
+.cw-app { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; background: var(--rd-ground); }
+.cw-app-note { margin: 0; padding: 18px 18px 6px; font-size: 13.5px; line-height: 1.55; color: var(--rd-ink-dim); overflow-wrap: anywhere; }
+.cw-app-note[data-kind="unpinned"], .cw-app-note[data-kind="member"] { padding: 28px 22px; font-size: 14.5px; color: var(--rd-ink); }
+.cw-app-note[data-kind="member"]::before { content: "Not available. "; font-weight: 600; }
+.cw-app-setup { display: flex; flex-direction: column; gap: 10px; padding: 18px; overflow-y: auto; min-height: 0; }
+.cw-app-label { font-size: 12.5px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+.cw-app-command { box-sizing: border-box; width: 100%; min-height: 36px; padding: 0 12px; border: 1px solid var(--rd-line-strong, var(--rd-line)); border-radius: 12px; background: var(--rd-surface-2); color: var(--rd-ink); font: 13px/1.4 var(--font-mono, ui-monospace, Consolas, monospace); }
+.cw-app-command:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 1px; }
+.cw-app-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.cw-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 10px; border: 1px solid var(--rd-line); border-radius: 999px; background: transparent; color: var(--rd-ink-dim); font: 12px/1.4 var(--font-mono, ui-monospace, Consolas, monospace); cursor: pointer; }
+.cw-chip:hover { background: var(--rd-surface-2); color: var(--rd-ink); }
+.cw-app-actions { display: flex; gap: 8px; }
+.cw-app-hint { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--rd-ink-faint, var(--rd-ink-dim)); overflow-wrap: anywhere; }
+.cw-app-logs { margin: 0; max-height: 180px; overflow: auto; padding: 10px 12px; border-radius: 10px; background: var(--rd-surface-2); font: 12px/1.5 var(--font-mono, ui-monospace, Consolas, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+.cw-app-running { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
+.cw-app-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; flex: none; padding: 7px 10px; border-bottom: 1px solid var(--rd-line); }
+.cw-app-buttons { display: flex; gap: 6px; }
+.cw-app-auto { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--rd-ink-dim); cursor: pointer; }
+.cw-app-auto input { accent-color: var(--rd-gold, currentColor); }
+.cw-app-line { flex: 1 1 100%; font-size: 12px; color: var(--rd-ink-faint, var(--rd-ink-dim)); }
+.cw-app-line:empty { display: none; }
+.cw-app-host { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: auto; }
+.cw-app-host .forge-preview-viewport { flex: 1 1 0; }
+.cw-app-host .forge-preview-logs { flex: none; }
+/* Phone: a device frame around the page (the page is 390 px wide, centred). */
+.cw-app-host .forge-preview-viewport[data-width="phone"] { position: relative; margin: 14px 0; background: transparent; }
+.cw-app-host .forge-preview-viewport[data-width="phone"]::before { content: ""; position: absolute; inset: 0 auto 0 50%; width: 390px; max-width: calc(100% - 24px); transform: translateX(-50%); border-radius: 16px; pointer-events: none;
+  box-shadow: 0 0 0 9px color-mix(in srgb, black 93%, white), 0 0 0 10px color-mix(in srgb, black 73%, white); }
+.cw-app-host .forge-preview-viewport[data-width="phone"] iframe { border-radius: 14px; }
+.cw-app :is(.btn, .cw-chip, .cw-link, input):focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
+@media (max-width: 768px) {
+  .cw-app :is(.btn, .cw-chip), .cw-app-auto { min-height: 44px; }
+  .cw-app .cw-app-command { height: 44px; min-height: 44px; }
+  .cw-app-auto input { width: 22px; height: 22px; }
+  .cw-app-host .forge-preview-toolbar .btn, .cw-app-host .forge-preview-widths button, .cw-app-host .forge-preview-log-controls .btn { min-height: 44px; min-width: 44px; }
+  .cw-app-actions .btn { flex: 1; }
+}
+
 /* -- a phone: the tree is a list the Files button opens over the viewer; 44 px targets ----------------------------- */
 @media (max-width: 768px) {
   .cw-files-toggle { display: grid; }

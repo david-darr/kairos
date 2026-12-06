@@ -37,5 +37,29 @@ module.exports = async function settingsPatchChecks({ js, win, waitFor, delay, c
   await js("document.querySelector('.bots-conn-item').scrollIntoView({block:'start',behavior:'instant'})");
   if (capture) await capture('settings-patch-compact');
   await close(); await delay(250); win.setContentSize(1440, 900);
+  // Design model (inventory #23, Wave 4): "The chat's model" until Strongest is picked; one POST, remembered after a reread; 44 px on a phone.
+  const mode = () => js("fetch('/api/settings').then(r => r.json()).then(d => d.design_model || 'chat')");
+  const theme = async name => { await js(`import('/static/js/appearance.js').then(m => m.updateAppearance({ mode: '${name}' }))`); await delay(250); };
+  for (const [width, height, label] of [[1440, 900, 'desktop'], [390, 844, 'phone']]) {
+    for (const [name, look] of [['night', 'night'], ['default', 'light']]) {
+      win.setContentSize(width, height); await delay(300); await theme(name);
+      await js(`fetch('/api/settings/design-model', { method: 'POST', body: JSON.stringify({ mode: 'chat' }) }).then(() => true)`);
+      await open('added-models'); await waitFor("!!document.querySelector('.design-model-setting')", 8000); await delay(300);
+      assert.equal(await js("document.querySelector('.design-model-setting .custom-select-label').textContent"), "The chat's model", label + " designs use the chat's model by default");
+      assert.match(await js("document.querySelector('.design-model-setting').closest('.design-model-settings')?.textContent || ''"), /Design[\s\S]*Model for designing/, label + ' it sits in a Design group');
+      await js("document.querySelector('.design-model-setting .custom-select-btn').scrollIntoView({ block: 'center' })"); await delay(150);
+      if (width === 390) assert.deepEqual(await js("[...document.querySelectorAll('.design-model-setting .custom-select-btn')].filter(n => n.getBoundingClientRect().height < 43.5).length"), 0, 'the picker is 44 px on a phone');
+      if (capture) await capture(`settings-design-${label}-${look}`);
+      await js("document.querySelector('.design-model-setting .custom-select-btn').click()");
+      await js("[...document.querySelectorAll('.custom-select-menu button')].find(b => b.textContent === 'Strongest').click()");
+      await waitFor("document.querySelector('.design-model-setting .custom-select-label').textContent === 'Strongest'", 6000);
+      await waitFor("fetch('/api/settings').then(r => r.json()).then(d => d.design_model === 'strongest')", 6000);
+      assert.equal(await mode(), 'strongest', label + ' the choice is saved');
+      await close(); await delay(250); await open('added-models'); await waitFor("document.querySelector('.design-model-setting .custom-select-label')?.textContent === 'Strongest'", 8000);
+      await js("fetch('/api/settings/design-model', { method: 'POST', body: JSON.stringify({ mode: 'chat' }) }).then(() => true)");
+      await close(); await delay(250);
+    }
+  }
+  win.setContentSize(1440, 900); await theme('night');
   console.log('PASS: Settings closed/minimized resize recovery, legacy zero rect, titlebar, model action and Connectors rows');
 };

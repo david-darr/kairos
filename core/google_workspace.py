@@ -47,6 +47,7 @@ HOSTS = {
     "thumbnail": "https://lh3.googleusercontent.com",
     "calendar": "https://www.googleapis.com/calendar/v3",
     "gmail": "https://gmail.googleapis.com/gmail/v1",
+    "people": "https://people.googleapis.com/v1",
     # A send or a draft with attachments past the JSON body's 5 MB limit goes up as a whole message (2026-12-02).
     "gmail_upload": "https://gmail.googleapis.com/upload/gmail/v1",
     "youtube":"https://www.googleapis.com/youtube/v3",
@@ -63,6 +64,10 @@ GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
 EMAIL_SWITCHES = {"read": (GMAIL_READ_SCOPE, "email_read_off"), "write": (GMAIL_MODIFY_SCOPE, "email_write_off"),
                   "send": (GMAIL_SEND_SCOPE, "email_send_off")}
 CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar"
+DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
+KIP_SCOPES = {"mail": GMAIL_READ_SCOPE, "calendar": CALENDAR_SCOPE + ".readonly",
+              "files": "https://www.googleapis.com/auth/drive.readonly",
+              "contacts": "https://www.googleapis.com/auth/contacts.readonly"}
 # Content Studio's read-only YouTube analytics. Never part of SCOPES: an account gets them only when its user
 # asks for them (start_sign_in(extra_scopes=...)), as an incremental grant on top of the sign-in it already has.
 YOUTUBE_SCOPES = ("https://www.googleapis.com/auth/youtube.readonly", "https://www.googleapis.com/auth/yt-analytics.readonly")
@@ -71,7 +76,7 @@ YOUTUBE_SCOPES = ("https://www.googleapis.com/auth/youtube.readonly", "https://w
 YOUTUBE_UPLOAD_SCOPES = ("https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly")
 SCOPES = (
     "openid", "email",
-    "https://www.googleapis.com/auth/drive",
+    DRIVE_SCOPE,
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/forms.body",
     "https://www.googleapis.com/auth/forms.responses.readonly",
@@ -332,18 +337,42 @@ def _public(item: dict, chosen: str | None) -> dict:
             "calendar_connected": CALENDAR_SCOPE in (item.get("granted_scopes") or []),
             "can_read_email": can_read_email(item), "can_write_email": can_write_email(item),
             # Which permissions Google holds, so Library can tell "switched off" from "never granted".
-            "email_granted": {kind: scope in (item.get("granted_scopes") or []) for kind, (scope, _) in EMAIL_SWITCHES.items()}}
+            "email_granted": {kind: scope in _email_scopes(item, kind) for kind, (scope, _) in EMAIL_SWITCHES.items()}}
+
+
+def _read_scopes(item: dict) -> set:
+    return set(item.get("granted_scopes") or ()) | set((item.get("kip_auth") or {}).get("granted_scopes") or ())
+
+
+def _email_scopes(item: dict, kind: str):
+    return _read_scopes(item) if kind == "read" else item.get("granted_scopes") or ()
 
 
 def _email_allowed(item: dict, kind: str) -> bool:
     scope, off = EMAIL_SWITCHES[kind]
-    return scope in (item.get("granted_scopes") or []) and not item.get(off)
+    return scope in _email_scopes(item, kind) and not item.get(off)
 
 
 def can_read_email(item: dict) -> bool:
     """Whether Kairos may read this account's mail: the read permission was granted and the person has not turned
     reading off since."""
     return _email_allowed(item, "read")
+
+
+def watch_accounts(user: str) -> list[dict]:
+    from core.email_read import _is_admin
+    rows = []
+    for item in _accounts(_state(), user):
+        if not item.get("refresh_token") or (item.get("owner") is None and not _is_admin(user)):
+            continue
+        scopes = _read_scopes(item)
+        rows.append({"id": item["id"], "address": item.get("email") or "",
+                     "error": item.get("error") or (item.get("kip_auth") or {}).get("error"),
+                     "read": {"mail": can_read_email(item),
+                              "calendar": bool(scopes & {CALENDAR_SCOPE, KIP_SCOPES["calendar"]}),
+                              "files": bool(scopes & {DRIVE_SCOPE, KIP_SCOPES["files"]}),
+                              "contacts": KIP_SCOPES["contacts"] in scopes}})
+    return rows
 
 
 def can_write_email(item: dict) -> bool:
@@ -366,7 +395,7 @@ def set_email_switch(account: str, kind: str, enabled: bool, user: str | None = 
         ident = resolve_account(user, account)
         data = _state()
         item = data["accounts"][ident]
-        if enabled and scope not in (item.get("granted_scopes") or []):
+        if enabled and scope not in _email_scopes(item, kind):
             raise GoogleError("Give Kairos that permission for this inbox first", 409)
         if enabled:
             item.pop(off, None)
@@ -386,7 +415,7 @@ def account_info(ident: str | None) -> dict | None:
     item = (_state().get("accounts") or {}).get(ident or "")
     if not item:
         return None
-    return {"id": item["id"], "email": item.get("email"), "granted_scopes": list(item.get("granted_scopes") or []),
+    return {"id": item["id"], "email": item.get("email"), "granted_scopes": sorted(_read_scopes(item)),
             "connected": bool(item.get("refresh_token")), "error": item.get("error"),
             "youtube_only": bool(item.get("youtube_only"))}
 
@@ -482,12 +511,14 @@ def disconnect(account_id: str | None = None, user: str | None = None) -> dict:
             data["default_account"] = heir["id"] if heir else None
             invalidate_calendar()
         _save(data)
+    from services.front_desk_access import disconnected
+    disconnected(user, "google", ident)
     return status(user)
 
 
 def start_sign_in(redirect_uri: str, owner: str | None = None, add: bool = False,
                   account_id: str | None = None, extra_scopes: tuple = (), only_extra: bool = False,
-                  then=None, failed=None) -> str:
+                  then=None, failed=None, kip_reads: tuple[str, ...] | None = None) -> str:
     """With `add` the default account stays; otherwise the account signed in
     to becomes the default (the one-account behaviour, and Calendar's
     reconnect). `account_id` reconnects that account, which must be one this
@@ -502,6 +533,9 @@ def start_sign_in(redirect_uri: str, owner: str | None = None, add: bool = False
     `failed`, a plain callable (Google's error code), runs when Google sends the person back refused or cancelled, so the
     feature that asked can say so where the person looks next (Content Studio's setup: a Testing consent screen whose
     Test users list does not have the account)."""
+    if kip_reads is not None and (not kip_reads or set(kip_reads) - KIP_SCOPES.keys() or
+                                  account_id is not None or extra_scopes or only_extra):
+        raise GoogleError("Choose what Kip may read")
     if extra_scopes and not set(extra_scopes) <= set(YOUTUBE_SCOPES) | set(YOUTUBE_UPLOAD_SCOPES) | {GMAIL_READ_SCOPE, GMAIL_MODIFY_SCOPE}:
         raise GoogleError("Unknown Google permission requested")
     if only_extra and (not extra_scopes or account_id is not None):
@@ -528,15 +562,16 @@ def start_sign_in(redirect_uri: str, owner: str | None = None, add: bool = False
     from core import accounts
     _pending[state] = {"verifier": verifier, "expires": time.time() + 600, "owner": owner, "add": add,
                        "account": account_id, "client_id": client_id, "extra_scopes": list(extra_scopes),
-                       "only_extra": only_extra, "then": then, "failed": failed,
+                       "only_extra": only_extra, "then": then, "failed": failed, "kip_reads": kip_reads,
                        "kairos_account": accounts.effective_account()}
     for stale, pending in list(_pending.items()):
         if pending["expires"] < time.time():
             _pending.pop(stale, None)
     # select_account: the chooser always shows, so a second Google account (or a YouTube Brand Account) can be picked.
-    base = ("openid", "email") if only_extra else SCOPES
+    base = ("openid", "email") if only_extra or kip_reads else SCOPES
+    requested = tuple(KIP_SCOPES[key] for key in kip_reads) if kip_reads else extra_scopes
     params = {"client_id": client_id, "redirect_uri": redirect_uri, "response_type": "code",
-              "scope": " ".join(dict.fromkeys((*base, *extra_scopes))), "access_type": "offline", "prompt": "select_account consent",
+              "scope": " ".join(dict.fromkeys((*base, *requested))), "access_type": "offline", "prompt": "select_account consent",
               "state": state, "code_challenge": challenge, "code_challenge_method": "S256"}
     if extra_scopes:
         params["include_granted_scopes"] = "true"
@@ -553,7 +588,7 @@ async def finish_sign_in(state: str, code: str | None, redirect_uri: str, error:
                 pending["failed"](str(error or "no_code")[:60])
             except Exception:  # noqa: BLE001 - a note for the screen; the refusal below is the answer
                 pass
-        if pending.get("extra_scopes") and error == "access_denied":
+        if (pending.get("extra_scopes") or pending.get("kip_reads")) and error == "access_denied":
             raise GoogleError("Google did not let this sign-in finish. If your Kairos Google project's consent screen is in "
                               "Testing, add this Google account to its Test users (Google Auth Platform, Audience), then "
                               "connect again. If you pressed Cancel, just connect again.", 403)
@@ -573,6 +608,13 @@ async def finish_sign_in(state: str, code: str | None, redirect_uri: str, error:
         if not refresh:
             raise GoogleError("Google did not return an offline access token; reconnect and approve offline access")
         access = tokens.get("access_token")
+        kip_reads = pending.get("kip_reads")
+        granted = str(tokens.get("scope") or "").split()
+        if kip_reads:
+            allowed = {"openid", "email", "https://www.googleapis.com/auth/userinfo.email",
+                       *(KIP_SCOPES[key] for key in kip_reads)}
+            if set(granted) - allowed:
+                raise GoogleError("Google returned permissions outside this read-only sign-in. Try connecting again.", 409)
         # The email names the account in the switcher and finds it again on
         # reconnect, so a sign-in without one is refused rather than saved.
         with _reaching_google():
@@ -615,20 +657,31 @@ async def finish_sign_in(state: str, code: str | None, redirect_uri: str, error:
                 account = accounts[ident] = {"id": ident, "owner": owner, "added_at": time.time()}
                 if pending.get("only_extra"):
                     account["youtube_only"] = True
-            granted = str(tokens.get("scope") or "").split()
-            if pending.get("extra_scopes"):  # an added grant keeps what the account already had
+            upgrade_kip = (account.get("kip_only") and GMAIL_MODIFY_SCOPE in pending.get("extra_scopes", ())
+                           and GMAIL_MODIFY_SCOPE in granted)
+            if upgrade_kip:
+                account["kip_auth"] = {k: account[k] for k in ("refresh_token", "access_token", "expires_at",
+                                                               "granted_scopes", "error") if k in account}
+                account.pop("kip_only", None)
+            elif not kip_reads and pending.get("extra_scopes"):  # keep the grants on the original sign-in
                 granted = list(dict.fromkeys([*(account.get("granted_scopes") or []), *granted]))
-            else:  # a full sign-in (Library) makes a YouTube-only account an ordinary one
+            elif not kip_reads:  # a full sign-in (Library) makes a YouTube-only account an ordinary one
                 account.pop("youtube_only", None)
-            account.update(refresh_token=encrypt(refresh), access_token=encrypt(access) if access else None,
-                           expires_at=time.time() + int(tokens.get("expires_in") or 3600), email=email,
-                           granted_scopes=granted)
-            account.pop("error", None)
+                account.pop("kip_only", None)
+            auth = {"refresh_token": encrypt(refresh), "access_token": encrypt(access) if access else None,
+                    "expires_at": time.time() + int(tokens.get("expires_in") or 3600), "granted_scopes": granted}
+            if kip_reads and account.get("refresh_token") and not account.get("kip_only"):
+                account["kip_auth"] = auth
+            else:
+                if kip_reads:
+                    account["kip_only"] = True
+                account.update(email=email, **auth)
+                account.pop("error", None)
             for scope, off in EMAIL_SWITCHES.values():
                 if scope in (pending.get("extra_scopes") or []) and scope in granted:
                     account.pop(off, None)   # the person just turned this on in Library
             # A YouTube grant (pending extra_scopes) never moves the Library or Calendar default.
-            if not account.get("youtube_only") and not pending.get("extra_scopes") and (not pending["add"] or not _default(data)):
+            if not account.get("youtube_only") and not kip_reads and not pending.get("extra_scopes") and (not pending["add"] or not _default(data)):
                 data["default_account"] = account["id"]
             ident = account["id"]
             _save(data)
@@ -636,17 +689,22 @@ async def finish_sign_in(state: str, code: str | None, redirect_uri: str, error:
         if lock:
             lock.release()
     invalidate_calendar()
+    if kip_reads:
+        from services.front_desk_access import connected
+        connected(owner, "google", ident, kip_reads)
     if pending.get("then"):
         await pending["then"](ident, email)
     return email
 
 
-def _mark(ident: str, **fields) -> None:
+def _mark(ident: str, kip_auth=False, **fields) -> None:
     """Update one account from a fresh read, so a refresh finishing for
     another account at the same time is never overwritten."""
     with _lock:
         data = _state()
         account = (data.get("accounts") or {}).get(ident)
+        if kip_auth and account:
+            account = account.get("kip_auth")
         if account is None:
             return
         for key, value in fields.items():
@@ -657,16 +715,21 @@ def _mark(ident: str, **fields) -> None:
         _save(data)
 
 
-async def _token(account_id: str | None = None, force: bool = False) -> str:
+async def _token(account_id: str | None = None, force: bool = False, kip_auth=False) -> str:
     """An access token for one account; None means the default account."""
+    from core.front_desk_read_scope import recheck
+
     data = _state()
     ident = account_id or _account.get() or resolve_account(None)
     # A forced refresh reuses a token another request refreshed while this
     # one waited for the lock, instead of refreshing again.
-    stale = ((data.get("accounts") or {}).get(ident) or {}).get("access_token")
+    record = (data.get("accounts") or {}).get(ident) or {}
+    stale = ((record.get("kip_auth") or {}) if kip_auth else record).get("access_token")
     async with _refresh_locks.setdefault(ident, asyncio.Lock()):
         data = _state()
         account = (data.get("accounts") or {}).get(ident)
+        if kip_auth and account:
+            account = {**(account.get("kip_auth") or {}), "kip_only": True}
         if not account or not account.get("refresh_token"):
             raise GoogleError("Connect Google Workspace in Library first", 401)
         if (account.get("access_token") and (account.get("expires_at") or 0) > time.time() + 90
@@ -678,18 +741,24 @@ async def _token(account_id: str | None = None, force: bool = False) -> str:
             body["client_secret"] = decrypt_install(data["client_secret"])
         with _reaching_google():
             async with httpx.AsyncClient(timeout=30) as client:
+                recheck()
                 response = await client.post(TOKEN_URL, data=body)
         if response.status_code >= 400:
             # Expired or revoked: flagged on this account only, until it reconnects.
-            _mark(ident, error="Google sign-in expired or was revoked. Reconnect this account.")
+            _mark(ident, kip_auth, error="Google sign-in expired or was revoked. Reconnect this account.")
             raise GoogleError("Google authorization expired; reconnect the account", 401)
         tokens = response.json()
         access = tokens.get("access_token")
         if not access:
             raise GoogleError("Google did not return an access token", 502)
+        granted = tokens["scope"].split() if "scope" in tokens else None
+        if granted is not None and account.get("kip_only"):
+            if set(granted) - {"openid", "email", "https://www.googleapis.com/auth/userinfo.email", *KIP_SCOPES.values()}:
+                raise GoogleError("Google returned permissions outside the read-only sign-in", 403)
+            granted = sorted(set(granted) & set(account.get("granted_scopes") or ()))
         # Google may rotate the refresh token; keep the new one when it does.
-        _mark(ident, access_token=encrypt(access), expires_at=time.time() + int(tokens.get("expires_in") or 3600),
-              error=None, **({"granted_scopes": tokens["scope"].split()} if "scope" in tokens else {}),
+        _mark(ident, kip_auth, access_token=encrypt(access), expires_at=time.time() + int(tokens.get("expires_in") or 3600),
+              error=None, **({"granted_scopes": granted} if granted is not None else {}),
               **({"refresh_token": encrypt(tokens["refresh_token"])} if tokens.get("refresh_token") else {}))
         return access
 
@@ -700,6 +769,8 @@ async def request(api: str, method: str, path: str, *, params: dict | None = Non
                   timeout: float = 45, before=None) -> dict | bytes:
     """`before`, when given, runs just before every attempt, the retry after a refreshed token included; it raises to
     stop an irreversible call (a bot-made YouTube upload, services/content_studio/handsoff.py)."""
+    from core.front_desk_read_scope import recheck, watching
+
     decoded = path
     for _ in range(3):
         decoded = unquote(decoded)
@@ -708,13 +779,23 @@ async def request(api: str, method: str, path: str, *, params: dict | None = Non
             or "\\" in decoded or any(ord(c) < 32 for c in decoded)):
         raise GoogleError("Invalid Google API request")
     account = account or _account.get() or (_calendar_account().get("id") if api == "calendar" else None)
+    account = account or resolve_account(None)
+    record = (_state().get("accounts") or {}).get(account) or {}
+    read = method.upper() == "GET"
+    if not read and record.get("kip_only"):
+        raise GoogleError("Connect this account in Library to make changes", 403)
+    scope = KIP_SCOPES.get({"drive": "files", "gmail": "mail", "calendar": "calendar", "people": "contacts"}.get(api))
+    full_scope = {"drive": DRIVE_SCOPE, "calendar": CALENDAR_SCOPE}.get(api)
+    primary = set(record.get("granted_scopes") or ())
+    use_kip = (read and scope and (watching() or not primary.intersection((scope, full_scope)))
+               and scope in ((record.get("kip_auth") or {}).get("granted_scopes") or ()))
     url = HOSTS[api] + path
     if before is None and method.upper() != "GET":
         # A bot's send, delete or change re-checks pause right before it goes; a send or a deletion also spend.
         kind = request_kind(api, method, path, body, params)
         before = lambda: _bot_still_allowed(kind)  # noqa: E731
     for retry in range(2):
-        token = await _token(account, force=bool(retry))
+        token = await _token(account, force=bool(retry), kip_auth=bool(use_kip))
         if before:
             before()
         headers = {"Authorization": f"Bearer {token}"}
@@ -722,6 +803,7 @@ async def request(api: str, method: str, path: str, *, params: dict | None = Non
             headers["Content-Type"] = content_type
         with _reaching_google():
             async with httpx.AsyncClient(timeout=timeout) as client:
+                recheck()
                 response = await client.request(method, url, params=params, json=body if content is None else None,
                                                 content=content, headers=headers)
         if response.status_code == 401 and retry == 0:
@@ -848,6 +930,20 @@ async def list_files(*, account: str | None = None, query: str = "", parent: str
     if page_token:
         params["pageToken"] = page_token
     return await _scoped(account, "drive", "GET", "/files", params=params)
+
+
+async def watch_files(account: str) -> list[dict]:
+    data = await request("drive", "GET", "/files", account=account,
+                         params={"q": "trashed = false", "orderBy": "viewedByMeTime desc", "pageSize": 60,
+                                 "fields": "files(id,name,viewedByMeTime,modifiedTime,modifiedByMeTime,sharedWithMeTime,mimeType,lastModifyingUser(me))"})
+    return [row for row in data.get("files", []) if row.get("mimeType") != "application/vnd.google-apps.folder"]
+
+
+async def watch_contacts(account: str) -> list[dict]:
+    data = await request("people", "GET", "/people/me/connections", account=account,
+                         params={"personFields": "names,emailAddresses", "pageSize": 200})
+    return [{"name": (person.get("names") or [{}])[0].get("displayName", ""), "email": address.get("value", "")}
+            for person in data.get("connections", []) for address in person.get("emailAddresses", [])]
 
 
 async def file_info(file_id: str, account: str | None = None) -> dict:
@@ -1077,7 +1173,7 @@ def invalidate_calendar() -> None:
 
 def _calendar_access() -> None:
     account = _calendar_account()
-    if not account.get("refresh_token") or CALENDAR_SCOPE not in (account.get("granted_scopes") or []):
+    if not account.get("refresh_token") or not {CALENDAR_SCOPE, KIP_SCOPES["calendar"]}.intersection(_read_scopes(account)):
         raise GoogleError("Reconnect to add Calendar", 409)
 
 
@@ -1169,6 +1265,8 @@ def _map_calendar_event(item: dict, calendar: dict) -> dict:
             "calendar_id": calendar["id"], "calendar_color": calendar.get("color"),
             "calendar_name": calendar.get("name"), "editable": calendar.get("access_role") in ("owner", "writer"),
             "web_link": item.get("htmlLink"), "series_id": item.get("recurringEventId"),
+            "awaiting_reply": any(g.get("self") and g.get("responseStatus") == "needsAction"
+                                  for g in item.get("attendees", ())),
             "original_start": item.get("originalStartTime"), "recurrence": repeat if repeat is not False else None,
             "recurrence_supported": repeat is not False, "recurrence_raw": item.get("recurrence") or [],
             "guests": sum(1 for guest in item.get("attendees", [])
@@ -1247,9 +1345,10 @@ async def _fetch_calendar_events(key: tuple, ids: tuple, start: str, end: str) -
 
 
 async def selected_calendar_events(start: str, end: str) -> list[dict]:
-    if not status()["calendar_connected"]:
+    account = _calendar_account()
+    if KIP_SCOPES["calendar"] not in _read_scopes(account) and not status()["calendar_connected"]:
         return []
-    ids = _calendar_account().get("calendar_ids")
+    ids = account.get("calendar_ids")
     if ids is None:
         # A calendar Google lists with an ID we cannot use is skipped, not allowed to hide every other calendar.
         ids = [c["id"] for c in await _cached_calendar_list() if c["selected"] and _valid_calendar_id(c["id"])]
@@ -1408,7 +1507,8 @@ async def gmail_list(account: str, *, query: str = "", label: str | None = None,
             try:
                 item = await request("gmail", "GET", f"/users/me/messages/{quote(message_id, safe='')}", account=ident,
                                      params={"format": "metadata",
-                                             "metadataHeaders": ["From", "To", "Cc", "Subject", "Date", "Message-ID"]})
+                                             "metadataHeaders": ["From", "To", "Cc", "Subject", "Date", "Message-ID",
+                                                                 "List-Unsubscribe", "Precedence", "Auto-Submitted"]})
             except GoogleError as problem:
                 if problem.status == 404:   # deleted between the listing and the fetch
                     return None
@@ -1444,6 +1544,8 @@ def _gmail_row(item: dict, body: bool = False) -> dict:
            "subject": headers.get("subject", "")[:500], "date": headers.get("date", "")[:200],
            "message_id": headers.get("message-id", "")[:500], "unread": "UNREAD" in labels,
            "sent": "SENT" in labels, "snippet": str(item.get("snippet") or "")[:300]}
+    row.update(list_unsubscribe="list-unsubscribe" in headers, precedence=headers.get("precedence", ""),
+               auto_submitted=headers.get("auto-submitted", ""))
     if body:
         text, attachments = _gmail_text(payload)
         row.update(body=text, attachments=attachments)

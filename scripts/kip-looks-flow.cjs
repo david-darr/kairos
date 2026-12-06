@@ -118,15 +118,15 @@ module.exports = async ({ js, waitFor, delay, win, capture, demoState, call, vis
   demoState.botsIdentity.provider = null; 
 
   // -- Finish setting up ----------------------------------------------------------------------------------------------------------------
-  demoState.botsFdBot.ob = { step: 'done', done_at: 1, mode: 'new', answered: { name: 'skipped', look: 'skipped' } };
+  demoState.botsFdBot.ob = { step: 'done', done_at: 1, mode: 'new', answered: { name: 'skipped', look: 'skipped', access: 'skipped' } };
   await reread();
   await js("document.querySelector('#kc-panel .sp-close').click()").catch(() => {});
   await openDetails();
   await waitFor("!!document.querySelector('#kp-setup')", 6000);
-  assert.deepEqual(await js("[...document.querySelectorAll('#kp-setup .sp-row-title')].map(n => n.textContent)"), ['Name your Kip', 'Choose a look']);
+  assert.deepEqual(await js("[...document.querySelectorAll('#kp-setup .sp-row-title')].map(n => n.textContent)"), ['Name your Kip', 'Choose a look', `Let ${await js("document.querySelector('.kc-name').textContent")} look`]);
   await js("[...document.querySelectorAll('#kp-setup .sp-btn')].find(n => n.textContent === 'Choose').click()");
   await waitFor(panel('picker'), 6000);
-  demoState.botsFdBot.ob = { step: 'done', done_at: 1, mode: 'new', answered: { name: 'named', look: 'chosen' } };
+  demoState.botsFdBot.ob = { step: 'done', done_at: 1, mode: 'new', answered: { name: 'named', look: 'chosen', access: 'chosen' } };
   await reread();
 
   // -- Phone and the two looks ----------------------------------------------------------------------------------------------------------

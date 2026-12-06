@@ -495,7 +495,11 @@ class WhatAPhoneTokenOpens(unittest.TestCase):
         for path in ("/api/phone/pair/start", "/api/phone/push/relay", "/api/auth/users", "/api/remote", "/api/system/backup",
                      "/api/system/wipe", "/api/browse/passwords", "/api/forge/sessions/s1/terminals"):
             self.assertFalse(phone_devices.route_allowed(path), path)
-        self.assertEqual(len(phone_devices.DESKTOP_ONLY), 10)
+        self.assertEqual(len(phone_devices.DESKTOP_ONLY), 11)
+        self.assertIn(r"/api/front-desk/access/(google|microsoft)/start",
+                      {rule.pattern for rule in phone_devices.DESKTOP_ONLY})
+        for provider in ("google", "microsoft"):
+            self.assertFalse(phone_devices.route_allowed(f"/api/front-desk/access/{provider}/start"))
         self.assertEqual(phone(TOKENS["ana"]).post("/api/phone/pair/start").status_code, 403)
         self.assertEqual(phone(TOKENS["ana"]).get("/api/auth/users").status_code, 403)
 

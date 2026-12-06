@@ -134,7 +134,12 @@ def wipe(kind: str) -> None:
         # directory and blanked the index but left channel_sessions.json
         # behind; that self-healed (a mapping to a missing session reads as
         # absent) but left the file describing chats that no longer existed.
-        session_store.delete_all_sessions()
+        from services.forge_apps import forge_apps
+        with forge_apps.lock:
+            for session_id in list(forge_apps.records):
+                if session_store.get_session(session_id):
+                    forge_apps.forget(session_id)
+            session_store.delete_all_sessions()
         from core import context_results  # and the saved tool results those chats kept
         context_results.sweep()
     elif kind == "notes":

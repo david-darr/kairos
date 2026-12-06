@@ -1,12 +1,12 @@
 """Kip's scripted first run (Kip companion update K6, 2026-12-05): a few front-desk cards in Kip's own thread, no model call.
 
-The steps: a greeting (a new Kip only), the name, the look, then a closing line. The access step (K7) is a hook that is off:
-`access_ready()` says whether it exists, and until it does the setup goes from the look straight to the closing line.
+The steps: a greeting (a new Kip only), the name, the look, the access card (K7: "Let Kip look, not touch"), then a closing line.
+The access card only points at the access sheet; nothing here grants a permission, and skipping it never blocks the chat.
 State lives in the account's front_desk/state.json under `onboarding`:
     step      start | name | look | access | done      (front_desk.SETUP_STEPS: where the setup stands)
     done_at   when it finished, or None
     mode      new | existing | None                    (an account whose Kip was already named only gets the questions)
-    answered  {"name": named|kept|skipped, "look": chosen|kept|skipped}
+    answered  {"name": named|kept|skipped, "look": chosen|kept|skipped, "access": chosen|skipped}
 Every step is one card keyed `front-desk:onboarding:<step>`, so it posts once however often this runs; a restart resumes at the
 same step because ensure() calls resume(). Nothing here grants a permission, and nothing blocks the chat.
 """
@@ -15,15 +15,15 @@ import time
 
 from services import front_desk
 
-QUESTIONS = ("name", "look")
-CARD_STEPS = ("greeting", "name", "look", "closing")
+QUESTIONS = ("name", "look", "access")
+CARD_STEPS = ("greeting", "name", "look", "access", "closing")
 LOG = logging.getLogger(__name__)
 _NO_FIRST_NAME = {"", "local", "default", "owner", "admin", "user"}
 
 
 def access_ready() -> bool:
-    """K7 (the access request) flips this when its card exists. Until then the setup skips it."""
-    return False
+    """K7 (the access sheet) exists: the setup asks for it after the look."""
+    return True
 
 
 def _key(step: str) -> str:
@@ -99,7 +99,9 @@ def _post_current(sid: str, ob: dict) -> None:
         said = f"{_name_now()} it is. " if answered.get("name") == "named" else ""
         _post(sid, "look", title="How should I look?", text=f"{said}Choose a look for me, or keep this one.")
     elif step == "access":
-        pass  # K7: its access card posts here once `access_ready()` is true.
+        who = _name_now()
+        _post(sid, "access", title=f"Let {who} look, not touch",
+              text="I can read your mail, calendar and files to spot what needs you. I never send, change or delete anything without asking. Choose what I may see, or skip this for now.")
     elif step == "done":
         _post(sid, "closing", **_closing(ob))
 
@@ -188,11 +190,15 @@ def act(action: str, *, name=None, user=None) -> dict:
             if (_state().get("answered") or {}).get("name") != "named":
                 _complete(sid, "name", "named", f"Named: {saved['name']}")
         elif action == "keep":
-            if step not in QUESTIONS:
+            if step not in ("name", "look"):
                 raise ValueError("There is nothing to keep here")
             if step == "name":
                 front_desk.update_state({"named": True})
             _complete(sid, step, "kept", f"Kept: {_name_now()}" if step == "name" else "Kept this look")
+        elif action == "done":
+            if step != "access":
+                raise ValueError("The access question is not open")
+            _complete(sid, "access", "chosen", "Connected")
         elif action == "skip":
             if step not in QUESTIONS:
                 raise ValueError("There is nothing to skip here")

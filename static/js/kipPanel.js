@@ -19,13 +19,14 @@
 import { icon } from './botsIcons.js';
 import { agentAvatar } from './agentAvatar.js';
 import { ago, statusLine } from './kipRowModel.js';
-import { activityLabel, accountRows, deviceLine, quietLine, dailyOn, groupActivity, lookWords } from './kipPanelModel.js';
+import { activityLabel, accountRows, deviceLine, quietLine, groupActivity, lookWords, dailyModels } from './kipPanelModel.js';
 import { panelSection, panelRow, panelMark, panelSwitch, panelButton, panelNote } from './sidePanel.js';
 import { setCompanion } from './kipCompanion.js';
 import { createKipSettings } from './kipSettings.js';
 import { pictureWords } from './kipSettingsModel.js';
 import { mountKipPicture } from './kipPicture.js';
 import { createKipLooks } from './kipLooks.js';
+import { openKipAccess } from './kipAccess.js';
 
 const POLL_MS = 60000;
 const TITLES = { details: 'Details', picker: 'Look', custom: 'Your own look', look: 'Edit look', today: 'Today', settings: 'Settings', instructions: 'Standing instructions', memory: 'Memory' };
@@ -49,7 +50,7 @@ const choose = values => values[Math.floor(Math.random() * values.length)];
 
 // shell: a createSidePanel() handle. todayHost: the node the front desk draws Today into.
 export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, navigate, todayHost, onView } = {}) {
-  let disposed = false, generation = 0, panel = null, watch = null, routines = [], models = null, modelPick, busy = false, poll = 0, note = '', view = '', allActivity = false, lookEditor = null, lookFrom = 'details';
+  let disposed = false, generation = 0, panel = null, watch = null, daily = null, routines = [], models = null, modelPick, busy = false, poll = 0, note = '', view = '', allActivity = false, lookEditor = null, lookFrom = 'details';
   const draft = { name: null, look: null };  // the picker's unsaved name and look; it survives a trip to the editor and back, and ends with Save or leaving
   const request = async (path, options = {}) => (await import('./api.js')).api(path, { toast: false, ...options });
   const write = (path, method, body) => request(path, { method, body: JSON.stringify(body) });
@@ -99,16 +100,31 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     model.addEventListener('change', () => saveModel(model));
     return panelRow({ title: 'Model', detail: 'What it thinks with', tail: model });
   }
+  // Daily help (K9): GET/PATCH /api/front-desk/daily. The switch, the morning note and its time, quiet hours, and the model the daily note is
+  // written with, with what recent notes cost.
   function dailyRows() {
-    const on = dailyOn(watch), canWatch = !!watch?.routine_id && watch?.available !== false;
-    const time = make('input', { type: 'time', class: 'kp-field kp-time', 'aria-label': 'Morning note time', value: watch?.morning?.time || '08:00', disabled: busy });
-    time.addEventListener('change', () => { if (time.value) act(() => write('/api/front-desk/watch/settings', 'PATCH', { morning_time: time.value })); });
+    const canWatch = !!daily && !!watch?.routine_id && watch?.available !== false, on = !!daily?.enabled && canWatch;
+    const patch = body => act(() => write('/api/front-desk/daily', 'PATCH', body));
+    const time = make('input', { type: 'time', class: 'kp-field kp-time', 'aria-label': 'Morning note time', value: daily?.morning_time || watch?.morning?.time || '08:00', disabled: busy || !daily });
+    time.addEventListener('change', () => { if (time.value) patch({ morning_time: time.value }); });
+    const { choices, picked, cost } = dailyModels(daily);
+    const model = make('select', { class: 'kp-field kp-select', id: 'kp-daily-model', 'aria-label': 'Model for the daily note', disabled: busy || !daily }, [
+      make('option', { value: '', text: 'Fast model (automatic)' }), ...choices.map(item => make('option', { value: item.id, text: item.name }))]);
+    model.value = choices.some(item => item.id === picked) ? picked : '';
+    model.addEventListener('change', () => patch({ model_endpoint_id: model.value || null }));
     return [
       panelRow({ title: 'Look for ways to help', detail: canWatch ? 'Checks your day every 15 minutes' : watch?.state === 'not_connected' ? 'Connect mail or a calendar to start' : 'Not available yet',
-        tail: panelSwitch({ label: 'Look for ways to help', on, disabled: !canWatch || busy, onToggle: () => act(() => write(`/api/bot-routines/${encodeURIComponent(watch.routine_id)}`, 'PATCH', { enabled: !watch.enabled, expected_revision: watch.revision })) }) }),
-      panelRow({ title: 'Morning note', detail: watch?.morning?.on === false ? 'Off' : 'Your time',
-        tail: [time, panelSwitch({ label: 'Morning note', on: watch?.morning?.on !== false, disabled: busy, onToggle: () => act(() => write('/api/front-desk/watch/settings', 'PATCH', { morning_on: watch?.morning?.on === false })) })] }),
-      panelRow({ title: 'Quiet hours', detail: quietLine(panel?.quiet), tail: panelButton('Change', { onClick: settings('reach-me') }) })];
+        tail: panelSwitch({ label: 'Look for ways to help', on, disabled: !canWatch || busy, onToggle: () => patch({ enabled: !daily.enabled }) }) }),
+      panelRow({ title: 'Morning note', detail: daily?.morning_on === false ? 'Off' : 'Your time',
+        tail: [time, panelSwitch({ label: 'Morning note', on: daily?.morning_on !== false, disabled: busy || !daily, onToggle: () => patch({ morning_on: daily?.morning_on === false }) })] }),
+      panelRow({ title: 'Quiet hours', detail: quietLine(panel?.quiet), tail: panelButton('Change', { onClick: settings('reach-me') }) }),
+      panelRow({ title: 'Note model', detail: 'What writes the daily note', tail: model }),
+      cost ? panelNote(cost) : null].filter(Boolean);
+  }
+
+  // What I can see: open the access sheet (K7), then read the panel again when it closes or an account was added.
+  function openAccess(opener) {
+    openKipAccess({ name: shownName(), request, navigate, opener, onChange: () => load(), onClose: () => load() });
   }
 
   // -- Details ---------------------------------------------------------------------------------------------------------------
@@ -135,6 +151,7 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     const setup = todo.length ? panelSection('Finish setting up', [
       ...todo.map(step => step === 'name'
         ? panelRow({ title: 'Name your Kip', detail: 'Say what to call me', tail: panelButton('Name', { onClick: () => shell.body.querySelector('#kp-name')?.focus() }) })
+        : step === 'access' ? panelRow({ title: `Let ${shownName()} look`, detail: 'Choose what I may read, never change', tail: panelButton('Choose', { onClick: event => openAccess(event.currentTarget) }) })
         : panelRow({ title: 'Choose a look', detail: 'Pick one of mine or make your own', tail: panelButton('Choose', { onClick: () => show('picker') }) })),
       panelButton('Continue in the chat', { kind: 'ghost', onClick: () => act(async () => { await write('/api/front-desk/onboarding', 'POST', { action: 'resume' }); shell.closeButton.click(); }) })]) : null;
     setup?.setAttribute('id', 'kp-setup');
@@ -143,9 +160,11 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
     const accounts = accountRows(panel?.accounts || []);
     const seen = accounts.length ? accounts.map(item => make('div', { class: 'kp-account' }, [
       panelRow({ lead: panelMark(item.letter), title: item.title, detail: item.detail }),
-      make('div', { class: 'kp-scopes', role: 'list', 'aria-label': `${item.title} permissions` }, item.chips.map(chip => make('span', { class: `kp-scope${chip.on ? ' is-on' : ''}`, role: 'listitem', 'aria-label': `${chip.label}, ${chip.on ? 'on' : 'off'}`, text: chip.label })))]))
+      make('div', { class: 'kp-scopes', role: 'group', 'aria-label': `${item.title} ${item.detail.split(' · ')[0]}: what I may read` }, item.chips.map(chip => make('button', { type: 'button', class: `kp-scope rd-press${chip.on ? ' is-on' : ''}`,
+        'aria-pressed': String(chip.on), 'aria-label': `${chip.label}, ${chip.on ? 'on' : 'off'}${chip.why ? `. ${chip.why}` : ''}`, title: chip.why || `${chip.on ? 'Turn off' : 'Turn on'} ${chip.label}`, disabled: !chip.can || busy, text: chip.label,
+        onclick: () => act(() => write(`/api/front-desk/access/${encodeURIComponent(item.provider)}/${encodeURIComponent(item.id)}`, 'PATCH', { [chip.key]: !chip.on })) })))]))
       : [panelNote(panel ? 'No accounts connected yet. I can still help whenever you ask.' : 'Loading accounts')];
-    const add = panelButton(accounts.length ? 'Add an account' : 'Connect an account', { kind: 'ghost', icon: icon('plus', { size: 16 }), onClick: settings('connections') });
+    const add = panelButton(accounts.length ? 'Add an account' : 'Let me look', { kind: 'ghost', icon: icon('plus', { size: 16 }), onClick: event => openAccess(event.currentTarget) });
 
     // Daily help
     const daily = panelSection('Daily help', [...dailyRows(), note ? panelNote(note, { error: true }) : null]);
@@ -331,10 +350,11 @@ export function mountKipPanel(shell, { agent, record, refresh, onCall, canCall, 
 
   async function load() {
     const own = ++generation;
-    const [panelRead, watchRead, todayRead, modelsRead] = await Promise.allSettled([request('/api/front-desk/panel'), request('/api/front-desk/watch'), request('/api/front-desk/today'), request('/api/models')]);
+    const [panelRead, watchRead, todayRead, modelsRead, dailyRead] = await Promise.allSettled([request('/api/front-desk/panel'), request('/api/front-desk/watch'), request('/api/front-desk/today'), request('/api/models'), request('/api/front-desk/daily')]);
     if (disposed || own !== generation) return;
     if (panelRead.status === 'fulfilled') panel = panelRead.value;
     if (watchRead.status === 'fulfilled') watch = watchRead.value;
+    if (dailyRead.status === 'fulfilled') daily = dailyRead.value;
     if (todayRead.status === 'fulfilled') routines = (todayRead.value?.sections || []).find(section => section.id === 'routines')?.rows || [];
     if (modelsRead.status === 'fulfilled' && Array.isArray(modelsRead.value)) models = modelsRead.value; else models ||= [];
     if (panelRead.status === 'rejected' && !panel) note = 'Could not load the details. Try again in a moment.';

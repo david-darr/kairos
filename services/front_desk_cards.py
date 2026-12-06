@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 _LOCK = threading.RLock()
 KINDS = {"brief", "prep", "reminder", "task_link", "suggestion", "route", "forge", "make", "chips",
-         "checkin", "welcome", "reach", "watching", "onboarding"}
+         "checkin", "welcome", "reach", "watching", "onboarding", "proactive"}
 STATUSES = {"open", "started", "hidden", "done", "dismissed", "working", "failed", "sent", "discarded"}
 
 
@@ -30,11 +30,14 @@ def clean_data(kind, data):
                 "forge": ("project_id", "project_name", "task"), "make": ("task_id", "kind"),
                 "suggestion": ("suggestion_id", "title", "detail", "source_label"),
                 "checkin": ("at", "summary"), "watching": ("routine_id",), "onboarding": ("step",), "brief": ("date_label", "greeting", "sections"),
-                "prep": ("title", "when_label", "lines"), "reminder": ("title", "when_label", "lines")}
+                "prep": ("title", "when_label", "lines"), "reminder": ("title", "when_label", "lines"),
+                "proactive": ("title", "note_kind", "date", "items")}
     if any(key not in value for key in required.get(kind, ())):
         raise ValueError("The card is missing a field")
+    if kind == "proactive" and (not isinstance(value["items"], list) or not 1 <= len(value["items"]) <= 3):
+        raise ValueError("A daily note needs one to three suggestions")
     if kind == "onboarding":
-        if value["step"] not in ("greeting", "name", "look", "closing"):
+        if value["step"] not in ("greeting", "name", "look", "access", "closing"):
             raise ValueError("Unknown setup step")
         for field in ("title", "text", "answer", "current_name"):  # plain short text, never markup the page would trust
             if field in value:

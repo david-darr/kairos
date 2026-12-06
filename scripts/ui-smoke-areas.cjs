@@ -38,7 +38,7 @@ const AREAS = [
   { name: 'Mascot', runs: [['ui-smoke', '--mascot-only']],
     files: [/^static\/js\/mascot\.js$/, /^static\/css\/mascot\.css$/, /^scripts\/mascot-checks\.cjs$/] },
   { name: 'Kip (sidebar row, page and its one panel)', runs: [['ui-smoke', '--kip-only']],
-    files: [/^static\/js\/(kipRow|kipRowModel|kipCompanion|kipPanel|kipPanelModel|views\/kip)\.js$/, /^static\/css\/kip-companion\.css$/, /^scripts\/bots-kip-checks\.cjs$/] },
+    files: [/^static\/js\/(kipRow|kipRowModel|kipCompanion|kipPanel|kipPanelModel|kipAccess|kipAccessModel|views\/kip)\.js$/, /^static\/css\/(kip-companion|kip-access)\.css$/, /^scripts\/(bots-kip-checks|kip-access-flow|kip-looks-flow)\.cjs$/] },
   { name: 'Kip, appearance and Home', runs: [['ui-smoke', '--g1-only'], ['ui-smoke', '--agents-appearance-only']],
     files: [/^static\/js\/(kip|appearance|art[A-Z]|backgroundEffect|dither|views\/appearancePanel)/, /^static\/css\/(appearance|kairos-theme|redesign-welcome)\.css$/, /^scripts\/(g1|appearance|appearance-migration)-checks\.cjs$/] },
   { name: 'Home (the New chat cards)', runs: [['ui-smoke', '--home-only'], ['ui-smoke', '--home-tab-cards-only']],

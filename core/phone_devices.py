@@ -67,6 +67,7 @@ TOO_MANY_TRIES = "Too many tries. Make a new code on your desktop."
 # terminal on over Remote Access is refused to a phone in the route itself (routes/forge_routes.py),
 # because the same address also reads the switch and turns it off, which a phone may do.
 DESKTOP_ONLY = (
+    re.compile(r"/api/front-desk/access/(google|microsoft)/start"),
     re.compile(r"/api/phone/pair/start"),
     re.compile(r"/api/phone/push/relay"),
     re.compile(r"/api/auth/(?!status$).*"),

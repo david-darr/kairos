@@ -458,7 +458,7 @@ async function createWindow() {
   // Apps a chat made run in <webview> guests of their own session, which reaches nothing and has no WebRTC (Makes unit B
   // fix pass 2, review N1): set up app-wide, once, before any window loads. The guest borrows only the sign-in cookies
   // for the backend, kept in step, because the frame route serves only the signed-in owner.
-  await require("./makesFrameGuard").installMakesHost({ app, session, origin: new URL(BACKEND_URL).origin, cookiesFrom: session.defaultSession });
+  const { sinkPort } = await require("./makesFrameGuard").installMakesHost({ app, session, origin: new URL(BACKEND_URL).origin, cookiesFrom: session.defaultSession });
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -502,9 +502,9 @@ async function createWindow() {
   win.webContents.on("did-start-navigation", (details) => {
     if (details.isMainFrame && !details.isSameDocument) browseProfiles.close();
   });
-  forgePreview.attach(win, { backendOrigin: new URL(BACKEND_URL).origin,
-    getAllowedPorts: async id => {
-      const response = await session.defaultSession.fetch(`${BACKEND_URL}/api/forge/sessions/${encodeURIComponent(id)}/app/allowed-ports`, { redirect: 'error', signal: AbortSignal.timeout(10000) });
+  forgePreview.attach(win, { backendOrigin: new URL(BACKEND_URL).origin, sinkPort,
+    getAllowedPorts: async (_id, address) => {
+      const response = await session.defaultSession.fetch(`${BACKEND_URL}${address}`, { redirect: 'error', signal: AbortSignal.timeout(10000) });
       if (!response.ok) return [];
       return (await response.json()).ports;
     } });
@@ -714,7 +714,7 @@ function fromAppWindow(event) {
   return !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents;
 }
 
-ipcMain.handle('forge-preview:open', (event, id, url, rect) => fromAppWindow(event) ? forgePreview.open(id, url, rect) : { ok: false });
+ipcMain.handle('forge-preview:open', (event, id, url, rect, portsAddress) => fromAppWindow(event) ? forgePreview.open(id, url, rect, portsAddress) : { ok: false });
 ipcMain.handle('forge-preview:navigate', (event, url) => fromAppWindow(event) ? forgePreview.navigate(url) : { ok: false });
 ipcMain.handle('forge-preview:state', event => fromAppWindow(event) ? forgePreview.state() : { open: false });
 ipcMain.handle('forge-preview:external', event => fromAppWindow(event) ? forgePreview.openExternal() : { ok: false });

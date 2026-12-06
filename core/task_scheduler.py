@@ -538,8 +538,7 @@ async def _run_builtin_task(task: dict, builtin_id: str) -> None:
     take a different execution path than a normal prompt task: "action" kind
     runs a plain Python function with no model call at all; "llm" kind
     builds a fresh, data-grounded prompt at RUN time (not creation time, so
-    a recurring Daily Brief always reflects today's real data) and runs it
-    through Brain same as any other task."""
+    a recurring Daily Brief always reflects today's real data)."""
     defn = BUILTIN_TASKS.get(builtin_id)
     if defn is None:
         task_service.record_run(task["id"], output="", error=f"unknown builtin action: {builtin_id}")
@@ -549,13 +548,16 @@ async def _run_builtin_task(task: dict, builtin_id: str) -> None:
             output = await defn["run"]()
         else:
             prompt = await defn["build_prompt"]()
-            brain = _task_brain(task)
-            try:
-                await brain.connect()
-                async with file_checkpoints.around_turn(f"task:{task['id']}"):
-                    output = await complete(brain, prompt, task, "task")
-            finally:
-                await brain.disconnect()
+            if defn.get("tool_free"):
+                output = await _tool_free_builtin(task, prompt, builtin_id)
+            else:
+                brain = _task_brain(task)
+                try:
+                    await brain.connect()
+                    async with file_checkpoints.around_turn(f"task:{task['id']}"):
+                        output = await complete(brain, prompt, task, "task")
+                finally:
+                    await brain.disconnect()
         delivery_id = _deliver(task, output)
         task_service.record_run(task["id"], output=output, delivery_id=delivery_id)
         events.emit("task.run", f"{task['name']} ran successfully", task_id=task["id"])
@@ -564,6 +566,33 @@ async def _run_builtin_task(task: dict, builtin_id: str) -> None:
         task_service.record_run(task["id"], output="", error=str(e))
         events.emit("task.failed", f"{task['name']} failed: {e}", level="error", task_id=task["id"])
         logger.exception("builtin task '%s' (%s) failed", task["name"], task["id"])
+
+
+async def _tool_free_builtin(task, prompt, job):
+    from core import model_endpoints
+    from core.turn_taint import TurnTaint
+    from services import bot_side_jobs
+
+    endpoint_id = task_endpoint_id(task)
+    endpoint = model_endpoints.get_endpoint(endpoint_id) if endpoint_id else None
+    if endpoint_id and endpoint is None:
+        raise ValueError("The model connection was removed. Pick another on Tasks.")
+    if endpoint is None:
+        endpoint = {"id": None, "kind": "claude_cli"}
+    elif endpoint["kind"] not in bot_side_jobs.SUPPORTED_KINDS:
+        selected = next((row for row in model_endpoints.list_endpoints()
+                         if row["kind"] in bot_side_jobs.SUPPORTED_KINDS), None)
+        endpoint = model_endpoints.get_endpoint(selected["id"]) if selected else None
+        if endpoint is None:
+            raise ValueError("Choose a model connection that can write the Daily Brief without tools.")
+    taint = TurnTaint()
+    if getattr(prompt, "taint", None):
+        taint.mark(prompt.taint)
+    result = await bot_side_jobs.generate({"agent_id": task.get("agent_id"), "task_id": task["id"]}, prompt,
+                                          job=job, taint=taint, engine={"endpoint": endpoint,
+                                          "model": endpoint.get("model"), "helper": False})
+    task_service.note_run(task["id"], result.run_id)
+    return result.text
 
 
 # -- the loop -------------------------------------------------------------------------

@@ -34,6 +34,14 @@
     return { bot_id: "demo-kip", main_thread_id: "", name: k.name, named: true, display_name: k.name, subtitle: "Your Kip", look: k.look, avatar: k.look, picture: null,
       status: "idle", needs_count: 0, unread: 0, last_check_at: null, onboarding: { step: "done", done_at: 1, mode: "existing", answered: { name: "named", look: "chosen" }, missing: [] } };
   };
+  // Kip's access (K7), the daily loop (K9) and the running site (W5): the demo's own small copies. Every write stays in this page's memory.
+  const kipAccess = () => (state.demoKipAccess ||= { google: { configured: true, accounts: [{ id: "g1", address: "alex@example.com", read: { mail: true, calendar: true, files: true, contacts: false }, switches: { mail: true, calendar: true, files: false, contacts: false } }] },
+    microsoft: { configured: true, accounts: [] } });
+  const kipAccessRow = (provider, row) => ({ provider, ...row, error: null, unavailable: {} });
+  const kipDaily = () => (state.demoKipDaily ||= { enabled: true, morning_on: true, morning_time: "08:00", zone: "UTC", model_endpoint_id: null });
+  const kipDailyView = () => ({ ...kipDaily(), model: null, models: [{ id: "m1", name: "Synthetic fast model", kind: "api", model: "synthetic-fast" }, { id: "m2", name: "Synthetic strong model", kind: "api", model: "synthetic-strong" }],
+    cost_line: "Recent note turns averaged $0.0009 per priced turn." });
+  const chatApp = () => (state.chatApp ||= {});  // by chat id: { running, ready, command, started_at }
   const forgeSessions = state.forgeSessions ||= {
     fs1: { id: 'fs1', title: 'Tune the garden composer', created_at: now - 800, updated_at: now - 300, model_endpoint_id: 'm2',
       workspace_dir: 'C:\\Users\\Alex\\Documents\\Kairos Projects\\garden-fp1\\composer-abc123',
@@ -483,12 +491,52 @@
     if (note && method === 'DELETE') { ms.blocked = ms.blocked.filter(n => n.id !== note[1]); return microsoftStatus(); }
     return undefined;
   }
+  const chatAppStatus = id => { const a = chatApp()[id] || {};
+    return { session_id: id, fixture: true, running: !!a.running, ready: !!a.ready, ports: a.running ? [5173] : [], auto_reload: false, ...(a.command ? { command: a.command.replace("{port}", "5173"), port: 5173, url: a.running ? "http://127.0.0.1:5173/" : null, exit_code: a.running ? null : (a.exit_code ?? null), started_at: a.started_at || null } : {}),
+      ...(a.running ? { fixture_html: '<!doctype html><style>body{font:16px system-ui;background:#f5f0e5;padding:24px;color:#30251e}button{padding:10px}</style><h1>Capstone</h1><p>Your course site, running.</p><button>Enrol</button>' } : {}) }; };
   function mutate(route, method, body = {}, query = {}) {
+    if (route === "/api/settings/design-model" && method === "POST") { state.designModel = body.mode === "strongest" ? "strongest" : "chat"; return { ok: true, design_model: state.designModel }; }
     if (route === "/api/front-desk/companion" && method === "POST") {
       const k = kipState();
       if (typeof body?.name === "string" && body.name.trim()) k.name = body.name.trim().slice(0, 40);
       if (body?.look) k.look = { ...kipLook, ...body.look, version: 4, character: "ajar" };
       return kip();
+    }
+    if (route.startsWith("/api/front-desk/access/") || route === "/api/front-desk/daily") {
+      const start = route.match(/^\/api\/front-desk\/access\/(google|microsoft)\/start$/);
+      if (start && method === "POST") {
+        const side = kipAccess()[start[1]], reads = Array.isArray(body.reads) ? body.reads : [];
+        if (!reads.length) return { _status: 422, detail: "Choose at least one" };
+        const address = start[1] === "google" ? "second@example.com" : "ada@school.example";
+        if (!side.accounts.some(a => a.address === address)) side.accounts.push({ id: start[1][0] + (side.accounts.length + 1), address, read: Object.fromEntries(["mail", "calendar", "files", "contacts"].map(k => [k, reads.includes(k)])), switches: Object.fromEntries(["mail", "calendar", "files", "contacts"].map(k => [k, reads.includes(k)])) });
+        (state.kipAccessStarts ||= []).push({ provider: start[1], reads });
+        return { url: "about:blank" };
+      }
+      const set = route.match(/^\/api\/front-desk\/access\/(google|microsoft)\/([^/]+)$/);
+      if (set && method === "PATCH") {
+        const row = kipAccess()[set[1]].accounts.find(a => a.id === set[2]);
+        if (!row) return { _status: 404, detail: "Item not found" };
+        Object.assign(row.switches, Object.fromEntries(Object.entries(body).filter(([k, v]) => k in row.switches && typeof v === "boolean")));
+        return kipAccessRow(set[1], row);
+      }
+      if (route === "/api/front-desk/daily" && method === "PATCH") { Object.assign(kipDaily(), body); return kipDailyView(); }
+    }
+    // The chat's running site (W5): start and restart ask first (the shim streams the permission), stop is immediate.
+    const chatAppRoute = route.match(/^\/api\/sessions\/([^/]+)\/workspace\/app\/(start|restart|stop|approved)$/);
+    if (chatAppRoute) {
+      const id = chatAppRoute[1], action = chatAppRoute[2], app = chatApp();
+      if (action === "stop") { app[id] = { ...app[id], running: false, ready: false }; return { ...chatAppStatus(id) }; }
+      const command = String(body.command || app[id]?.command || "npm run dev -- --host 127.0.0.1 --port {port}");
+      if (action === "approved" || state.chatAppApproved?.[id] === command) {
+        (state.chatAppApproved ||= {})[id] = command;
+        app[id] = { running: true, ready: true, command, started_at: now };
+        return { _appStart: { status: chatAppStatus(id) } };
+      }
+      const requestId = "app-approval-chat-" + id;
+      forgeAppPending[requestId] = id; delete forgeAppAnswers[requestId]; app[id] = { ...app[id], command };
+      return { _approvedPath: route.replace(/\/(start|restart)$/, "/approved"), _appStart: { permission: { id: requestId, tool: "forge_app_start", title: "Run app?",
+        description: `Command: ${command.replace("{port}", "5173")}\nFolder: C:\\Users\\demo\\Projects\\capstone`,
+        choices: [{ id: "once", label: "Approve command", behavior: "allow" }, { id: "reject", label: "Cancel", behavior: "deny" }] } } };
     }
     if (route.startsWith('/api/microsoft/')) { const answer = microsoftMutate(route, method, body); if (answer !== undefined) return answer; }
     if (route.startsWith("/api/model-sign-ins")) { const answer = signInMutate(route, method, body); if (answer !== undefined) return answer; }
@@ -1508,7 +1556,7 @@
       working: list([{ id: 's1', title: 'Tune the garden composer', project_name: 'Kairos garden' }]) };
     if (route === '/api/workspace/vet') return { ok: true, path: url.searchParams.get('path') };
     if (route === '/api/workspace/browse') return { path: 'C:\\Users\\Alex\\Documents', parent: 'C:\\Users\\Alex', selectable: true, dirs: forgeProjects.map(p => ({ name: p.name, path: p.path })), truncated: false };
-    if (route === "/api/settings") return { onboarding_complete: true, chat_reply_style: state.chatReplyStyle || "direct", vault_dir: "C:\\Users\\Alex\\Documents\\Vault",
+    if (route === "/api/settings") return { onboarding_complete: true, chat_reply_style: state.chatReplyStyle || "direct", design_model: state.designModel || "chat", vault_dir: "C:\\Users\\Alex\\Documents\\Vault",
       computer_use: state.computerUse || { enabled: true, allow_non_admins: false, allow_reactions: false, desktop: false } };
     const computers = state.empty ? [] : [
       { owner: 'chat:' + (state.computerChat || 's1'), url: 'https://example.com/', title: 'Example Domain', last_action: now - 20,
@@ -1656,6 +1704,15 @@
     // otherwise swallow this and return a whole session object.
     if (route.startsWith("/api/sessions/") && route.includes("/workspace/")) {
       const what = route.split("/")[5];
+      if (what === "app") {
+        const id = route.split("/")[3], action = route.split("/")[6];
+        if (state.chatAppRefusal) return { _status: state.chatAppRefusal.status, detail: state.chatAppRefusal.text };
+        if (action === "status") return chatAppStatus(id);
+        if (action === "suggest") return state.chatAppStatic === false ? { command: "npm run dev -- --host 127.0.0.1 --port {port}", suggestions: ["npm run dev -- --host 127.0.0.1 --port {port}", "npm run preview"], static_only: false, static_path: null }
+          : { command: "", suggestions: [], static_only: true, static_path: "site/index.html" };
+        if (action === "logs") return { session_id: id, lines: ["> capstone dev", "Local: http://127.0.0.1:5173/", "Ready in 240 ms"] };
+        if (action === "allowed-ports") return { ports: chatApp()[id]?.running ? [5173] : [] };
+      }
       const vault = url.searchParams.get("root") === "vault", path = url.searchParams.get("path") || "";
       const found = what === "roots" ? workspaceDemo.roots() : what === "locate" ? workspaceDemo.locate(path)
         : what === "changes" ? (vault ? workspaceDemo.vaultChanges() : workspaceDemo.changes())
@@ -2020,6 +2077,17 @@
     if (route === "/api/front-desk/companion") return kip();
     if (route === "/api/front-desk/look-options") return { picture: { available: false, limit_reached: false, daily_limit: 0 } };
     if (route === "/api/front-desk/onboarding") return kip().onboarding;
+    if (route === "/api/front-desk/access") { const a = kipAccess(); return { providers: { google: { configured: a.google.configured, accounts: a.google.accounts.map(r => kipAccessRow("google", r)), ...(a.google.configured ? {} : { message: "Google needs a one-time setup", setup: "Settings > Connectors" }) },
+        microsoft: { configured: a.microsoft.configured, accounts: a.microsoft.accounts.map(r => kipAccessRow("microsoft", r)), blocked: [] } }, default_reads: ["mail", "calendar", "files"],
+      local_accounts: [{ provider: "local", id: "calendar", address: "Kairos Calendar", read: { calendar: true }, switches: { calendar: true } }] }; }
+    if (route === "/api/front-desk/daily") return kipDailyView();
+    if (route === "/api/front-desk/panel") { const a = kipAccess(); return { active_at: now - 720, setup: { google: a.google.configured, microsoft: a.microsoft.configured },
+      accounts: [...a.google.accounts.map(r => kipAccessRow("google", r)), ...a.microsoft.accounts.map(r => kipAccessRow("microsoft", r))],
+      quiet: { enabled: true, start: "22:00", end: "07:00" }, devices: [{ id: "this-computer", kind: "computer", name: "This computer", current: true, access: false }],
+      activity: [{ at: now - 720, text: "Checked your day. Nothing new." }], daily: kipDailyView() }; }
+    if (route === "/api/front-desk/watch") return { state: "working", enabled: kipDaily().enabled, routine_id: "kw1", revision: 1, available: true, last_check_at: now - 720, last_result: "NOTHING NEW",
+      morning: { on: kipDaily().morning_on, time: kipDaily().morning_time, zone: "UTC" }, connected: { mail: true, calendar: true } };
+    if (route === "/api/front-desk/today") return { date_label: "Today", sections: [{ id: "needs", label: "Needs you", rows: [], more: 0, empty: "Nothing needs you right now." }], tabs: [] };
     if (route === "/api/bot-attention/needs-you") return { rows: [] };  // the Bots sidebar's Inbox count
     if (route === "/api/bot-pulse") return {};  // the sidebar's one poll: no versions, so the rail reads each list whole
     if (route === "/api/sandbox/changes") return [

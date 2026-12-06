@@ -25,20 +25,8 @@ def _safely(name, fn, default):
 
 def accounts(user):
     """Every mail, calendar and file account this person has connected, as Kip may see it: read permissions only."""
-    rows = []
-    from core import google_workspace as google, microsoft_graph as microsoft
-    for item in google.status(user).get("accounts") or []:
-        rows.append({"provider": "google", "id": item["id"], "address": item.get("email") or "", "error": item.get("error"),
-                     "read": {"mail": bool(item.get("can_read_email")), "calendar": bool(item.get("calendar_connected")),
-                              "files": True}})
-    for item in microsoft.status(user).get("accounts") or []:
-        switches = item.get("switches") or {}
-        rows.append({"provider": "microsoft", "id": item["id"], "address": item.get("email") or "",
-                     "error": item.get("error") or ((item.get("needs_admin") or {}).get("message") if item.get("needs_admin") else None),
-                     "read": {"mail": bool((switches.get("mail_read") or {}).get("on")),
-                              "calendar": bool((switches.get("calendar_read") or {}).get("on")),
-                              "files": bool((switches.get("files_read") or {}).get("on"))}})
-    return rows
+    from services import front_desk_access
+    return [row for row in front_desk_access.sources(user) if row["provider"] in ("google", "microsoft")]
 
 
 def setup(user):
@@ -86,10 +74,12 @@ def activity():
 
 def view(user):
     from services import front_desk_watch as store
+    from services import front_desk_proactive as proactive
     checks = _safely("its last check", lambda: store.read("checks"), {})
     return {"active_at": checks.get("last_check_at") if isinstance(checks.get("last_check_at"), (int, float)) else None,
             "accounts": _safely("accounts", lambda: accounts(user), []),
             "setup": _safely("setup", lambda: setup(user), {"google": False, "microsoft": False}),
             "quiet": _safely("quiet hours", lambda: quiet_hours(user), {"enabled": False, "start": "22:00", "end": "07:00"}),
             "devices": _safely("devices", lambda: devices(user), []),
+            "daily": _safely("daily settings", proactive.settings, {}),
             "activity": _safely("activity", activity, [])}

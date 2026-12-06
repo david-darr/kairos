@@ -90,8 +90,8 @@ class SessionManager:
 
     def create_session(self, title: str = "New Chat", owner_user: str | None = None,
                        launch_dir: str | None = None, *, project_id: str | None = None,
-                       allow_workspace: bool = False) -> dict:
-        workspace_dir = None
+                       allow_workspace: bool = False, initial_workspace: str | None = None) -> dict:
+        workspace_dir = initial_workspace
         if project_id is not None:
             from core import projects
 
@@ -833,15 +833,19 @@ class SessionManager:
         """Pin a session's agent tools to a specific folder (see
         core/workspace.py's vet_workspace — the caller must vet before
         calling this), or clear back to None for the default vault scope."""
-        session = self._require(session_id)
-        if session.get('forge') and workspace_dir != session['forge']['worktree']:
-            raise ValueError('A Forge workspace is fixed for the life of its session.')
-        session["workspace_dir"] = workspace_dir
-        session["antigravity_conversation_id"] = None
-        # The CLI files its sessions by working folder, so one started in the
-        # old folder cannot be resumed from the new one.
-        _clear_claude_session(session)
-        return store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
+        from services.forge_apps import forge_apps
+        with forge_apps.lock:
+            session = self._require(session_id)
+            if session.get('forge') and workspace_dir != session['forge']['worktree']:
+                raise ValueError('A Forge workspace is fixed for the life of its session.')
+            if session.get("workspace_dir") != workspace_dir:
+                forge_apps.forget(session_id)
+            session["workspace_dir"] = workspace_dir
+            session["antigravity_conversation_id"] = None
+            # The CLI files its sessions by working folder, so one started in the
+            # old folder cannot be resumed from the new one.
+            _clear_claude_session(session)
+            return store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
 
     def set_forge(self, session_id: str, details: dict) -> dict:
         session = self._require(session_id)
@@ -868,16 +872,15 @@ class SessionManager:
 
     def delete_session(self, session_id: str) -> None:
         from services.forge_apps import forge_apps
-        with forge_apps.lock:
-            forge_apps._stop(session_id)
-            forge_apps.records.pop(session_id, None)
         from core.computer import manager
         manager.forget(f"chat:{session_id}")
         from core import computer_trajectory
         computer_trajectory.delete_owner(f"chat:{session_id}")
         from core import chat_tasks
         chat_tasks.forget(session_id)
-        store.delete_session(session_id)
+        with forge_apps.lock:
+            forge_apps.forget(session_id)
+            store.delete_session(session_id)
         # Its saved tool results go with it, unless another chat saved the same bytes.
         from core import context_results
         context_results.sweep()

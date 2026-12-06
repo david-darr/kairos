@@ -5,8 +5,8 @@ const changed = () => document.dispatchEvent(new Event('kairos:forge-apps'));
 const bridge = () => window.jarvis?.forgePreview;
 let activeNative = null;
 
-export async function launchApp(id, action = 'start', { signal, owner } = {}) {
-  const result = await permissionAction(`${base(id)}/${action}`, { signal, owner });
+export async function launchApp(id, action = 'start', { signal, owner, baseAddress = base(id), body } = {}) {
+  const result = await permissionAction(`${baseAddress}/${action}`, { signal, owner, body });
   changed(); return result;
 }
 
@@ -28,7 +28,7 @@ export async function permissionAction(url, { signal, owner, body } = {}) {
         const packet = JSON.parse(text.slice(6));
         if (packet.error) throw new Error(packet.error);
         if (packet.status) { result = packet.status; }
-        if (packet.permission) {
+        if (packet.permission?.id) {
           const request = packet.permission;
           const buttons = el('div');
           let answered = false;
@@ -79,21 +79,27 @@ export function configureApp(session, project, owner, onStarted) {
   return () => dialog.close();
 }
 
-export async function mountAppPreview(panel, id) {
+export async function mountAppPreview(panel, id, { baseAddress = base(id), onStatus, fixture = false } = {}) {
   let disposed = false, running = null, nativeOpen = false, live = false, syncing = false, loadedUrl = null, suspended = false;
   const controller = new AbortController();
-  const native = bridge();
+  const native = fixture ? null : bridge();  // `fixture`: the site demo's sample page in a frame, never the native viewer
   const status = el('p', { class: 'forge-preview-status', role: 'status' });
+  const chatPreview = baseAddress !== base(id);
+  if (chatPreview && !native && !fixture) {
+    status.textContent = 'Running app previews require the Kairos desktop app.';
+    panel.replaceChildren(status);
+    return;
+  }
   const path = el('input', { value: '/', class: 'forge-preview-path', 'aria-label': 'Preview path', placeholder: '/', spellcheck: 'false' });
   const origin = el('span', { class: 'forge-preview-origin' });
   const viewport = el('div', { class: 'forge-preview-viewport' });
   const frame = native ? null : el('iframe', { title: 'App Preview iframe fallback', sandbox: 'allow-scripts allow-forms allow-same-origin', referrerpolicy: 'no-referrer' });
   if (frame) viewport.append(frame);
-  const fallback = native ? null : el('p', { class: 'meta forge-preview-fallback', text: 'Web client preview uses a sandboxed iframe of localhost, so it shows the app only on the computer running Kairos, not over remote access. Open in browser if the app refuses framing.' });
+  const fallback = native || fixture ? null : el('p', { class: 'meta forge-preview-fallback', text: 'Web client preview uses a sandboxed iframe of localhost, so it shows the app only on the computer running Kairos, not over remote access. Open in browser if the app refuses framing.' });
   const back = el('button', { class: 'btn quiet', text: 'Back', disabled: true });
   const forward = el('button', { class: 'btn quiet', text: 'Forward', disabled: true });
   const reload = el('button', { class: 'btn quiet', text: 'Reload' });
-  const external = el('button', { class: 'btn quiet', text: 'Open in browser' });
+  const external = chatPreview ? null : el('button', { class: 'btn quiet', text: 'Open in browser' });
   const widths = el('div', { class: 'forge-preview-widths', role: 'group', 'aria-label': 'Preview width' });
   let history = [], index = -1, width = 'desktop';
   const logText = el('pre', { class: 'forge-app-logs', 'aria-label': 'App logs' });
@@ -101,7 +107,7 @@ export async function mountAppPreview(panel, id) {
     el('div', { class: 'forge-preview-log-controls' }, [el('button', { class: 'btn quiet', text: 'Stop', onclick: () => control('stop') }),
       el('button', { class: 'btn quiet', text: 'Restart', onclick: () => control('restart') })]), logText]);
   panel.replaceChildren(el('div', { class: 'forge-preview-toolbar' }, [back, forward, reload,
-    el('form', { class: 'forge-preview-address', onsubmit: event => { event.preventDefault(); go(path.value); } }, [origin, path]), external]),
+    el('form', { class: 'forge-preview-address', onsubmit: event => { event.preventDefault(); go(path.value); } }, [origin, path]), ...(external ? [external] : [])]),
   el('div', { class: 'forge-preview-options' }, [widths]), ...[fallback, status, viewport, drawer].filter(Boolean));
   for (const [value, label] of [['desktop', 'Desktop'], ['tablet', 'Tablet'], ['phone', 'Phone']]) widths.append(el('button', {
     class: 'forge-small-button', text: label, 'aria-pressed': String(value === width), 'data-preview-width': value,
@@ -127,8 +133,8 @@ export async function mountAppPreview(panel, id) {
   }
   back.onclick = () => { if (native) native.back(); else if (index > 0) { index--; go(new URL(history[index]).pathname + new URL(history[index]).search, false); } };
   forward.onclick = () => { if (native) native.forward(); else if (index + 1 < history.length) { index++; go(new URL(history[index]).pathname + new URL(history[index]).search, false); } };
-  reload.onclick = () => native ? native.reload() : go(path.value, false);
-  external.onclick = () => { if (native) native.openExternal(); else { const url = ownUrl(new URL(path.value, running?.url).href); if (url) window.open(url.href, '_blank', 'noopener,noreferrer'); } };
+  panel._reload = reload.onclick = () => native ? native.reload() : go(path.value, false);
+  if (external) external.onclick = () => { if (native) native.openExternal(); else { const url = ownUrl(new URL(path.value, running?.url).href); if (url) window.open(url.href, '_blank', 'noopener,noreferrer'); } };
   function suppressed() {
     return suspended || !!panel.closest('[inert]') || [...document.querySelectorAll('.modal-backdrop, .custom-select-menu, .artifact-panel, .settings-window, .media-viewer')]
       .some(node => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden');
@@ -146,7 +152,7 @@ export async function mountAppPreview(panel, id) {
     activeNative = panel;
     let result;
     const rect = viewport.getBoundingClientRect();
-    try { result = await native.open(id, running.url, { x: rect.x, y: rect.y, width: rect.width, height: rect.height }); }
+    try { result = await native.open(id, running.url, { x: rect.x, y: rect.y, width: rect.width, height: rect.height }, `${baseAddress}/allowed-ports`); }
     catch (error) { result = { ok: false, reason: error.message }; }
     syncing = false;
     if (disposed || !live || activeNative !== panel) { if (activeNative === panel) { native.close(); activeNative = null; } return; }
@@ -163,10 +169,11 @@ export async function mountAppPreview(panel, id) {
   panel._suspend = value => { suspended = value; syncBounds(); };
   async function refresh() {
     try {
-      const result = await api(`${base(id)}/status`);
+      const result = await api(`${baseAddress}/status`);
       if (disposed) return;
       running = result;
-      external.disabled = reload.disabled = path.disabled = !result.ready;
+      reload.disabled = path.disabled = !result.ready;
+      if (external) external.disabled = !result.ready;
       origin.textContent = result.url ? new URL(result.url).host : 'Stopped';
       status.textContent = result.ready ? '' : result.running ? 'Starting app...' : 'App stopped. Restart it from Logs.';
       if (!result.running) { if (activeNative === panel) { native.close(); activeNative = null; nativeOpen = false; } if (frame) { frame.removeAttribute('src'); frame.removeAttribute('srcdoc'); } loadedUrl = null; }
@@ -175,13 +182,14 @@ export async function mountAppPreview(panel, id) {
         if (native) await syncNative();
         else if (loadedUrl !== result.url) { loadedUrl = result.url; await go('/'); }
       }
-      if (drawer.open) logText.textContent = (await api(`${base(id)}/logs?limit=2000`)).lines.join('\n');
+      onStatus?.(result);
+      if (drawer.open) logText.textContent = (await api(`${baseAddress}/logs?limit=2000`)).lines.join('\n');
     } catch (error) { if (!disposed) status.textContent = error.message; }
   }
   async function control(action) {
     drawer.querySelectorAll('button').forEach(b => { b.disabled = true; });
-    try { if (action === 'restart') await launchApp(id, 'restart', { signal: controller.signal, owner: panel });
-      else { await api(`${base(id)}/stop`, { method: 'POST' }); changed(); }
+    try { if (action === 'restart') await launchApp(id, 'restart', { signal: controller.signal, owner: panel, baseAddress });
+      else { await api(`${baseAddress}/stop`, { method: 'POST' }); changed(); }
       await refresh();
     } catch (error) { if (!disposed) status.textContent = error.message; }
     finally { drawer.querySelectorAll('button').forEach(b => { b.disabled = false; }); }
@@ -199,7 +207,8 @@ export async function mountAppPreview(panel, id) {
   window.addEventListener('resize', syncBounds); document.addEventListener('kairos:forge-apps', refresh);
   const timer = setInterval(refresh, 2000);
   panel._cleanup = () => { disposed = true; controller.abort(); clearInterval(timer); observer.disconnect(); layers.disconnect(); unsubscribe?.(); unsubscribeError?.();
+    delete panel._reload;
     if (activeNative === panel) { native.close(); activeNative = null; }
     window.removeEventListener('resize', syncBounds); document.removeEventListener('kairos:forge-apps', refresh); };
-  await refresh(); panel._setVisible(!!panel.closest('.forge-pane') && !panel.closest('[hidden]'));
+  await refresh(); if (!disposed) panel._setVisible((chatPreview || !!panel.closest('.forge-pane')) && !panel.closest('[hidden]'));
 }

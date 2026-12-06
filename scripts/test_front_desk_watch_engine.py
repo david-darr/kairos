@@ -7,8 +7,6 @@ real runner, with only the model, mail and the brief's outside edges faked.
 Run: .venv/Scripts/python.exe -X utf8 scripts/test_front_desk_watch_engine.py
 """
 import asyncio
-import json
-import re
 import time
 import unittest
 import uuid
@@ -36,7 +34,10 @@ class WatchOnTheEngine(RoutineCase):
                   patch.object(watch, "main_thread_id", return_value=None),
                   patch.object(watch, "owner", return_value="local"),
                   patch.object(watch, "connected", return_value={"mail": True, "calendar": False}),
-                  patch.object(checks, "read_mail", AsyncMock(side_effect=lambda now, since: list(self.inbox))),
+                  patch.object(checks, "read_mail", AsyncMock(side_effect=lambda now, since, **kwargs: list(self.inbox))),
+                  patch("services.front_desk_access.sources", return_value=[
+                      {"id": "acct", "provider": "imap", "read": {"mail": True, "calendar": False, "files": False, "contacts": False},
+                       "switches": {"mail": True, "calendar": False, "files": False, "contacts": False}}]),
                   patch.object(checks, "calendar_rows", AsyncMock(return_value=[])),
                   patch.object(brief, "refresh", AsyncMock(return_value={"sections": [], "has_content": False})),
                   patch.object(adapter, "post_card", side_effect=self.post_card),
@@ -61,7 +62,8 @@ class WatchOnTheEngine(RoutineCase):
 
     def mail(self, n, **fields):
         return {"id": f"mail:{n:024x}", "uid": str(n), "uidvalidity": "1", "account": "acct", "date": self.now - n,
-                "subject": f"Question {n}", "from": f"person{n}@example.com", "body": f"Can you look at item {n}?", **fields}
+                "subject": f"Can you look at item {n}?", "from": f"person{n}@example.com",
+                "address": "kip@example.com", "to": "kip@example.com", "watch_source": "mail:imap:acct", **fields}
 
     def made(self):
         stamp = watch.read("watch")
@@ -76,7 +78,7 @@ class WatchOnTheEngine(RoutineCase):
         self.assertIsNotNone(task)
         config = bot_routines.config_of(task)
         self.assertEqual((config["checks"], config["access"], config["deliver"], config["overlap"]),
-                         (["calendar", "mail", "runs"], "read-and-draft", "brief", "skip"))
+                         (["calendar", "mail", "runs", "files"], "read-and-draft", "brief", "skip"))
         self.assertEqual(config["schedule"]["every_minutes"], 15)
         mine = [t for t in task_service.list_tasks() if t.get("agent_id") == self.bot["id"]]
         self.assertEqual(len(mine), 1, "made once")
@@ -100,40 +102,32 @@ class WatchOnTheEngine(RoutineCase):
         from services import front_desk_cards
         self.assertEqual(front_desk_cards.clean_data("watching", data)["routine_id"], data["routine_id"])
 
-    async def test_mail_to_sort_runs_the_model_and_the_answer_reaches_the_brief(self):
+    async def test_mail_is_scored_without_starting_the_model(self):
         await asyncio.to_thread(watch.ensure_watch)
         task = self.made()
-        self.inbox = [self.mail(1), self.mail(2)]
-        FakeBrain.script = [json.dumps({"important": [
-            {"id": "m1", "verdict": "needs_you", "reason": "Asks you a direct question"},
-            {"id": "m2", "verdict": "can_wait", "reason": "Can wait"}]})]
+        self.inbox = [self.mail(1), self.mail(2, list_unsubscribe=True)]
         self.make_due(task["id"])
         await self.tick(task_id=task["id"])
-        self.assertEqual(FakeBrain.started, 1)
-        prompt = FakeBrain.prompts[0]
-        # Since 2026-11-17 a background run opens with the bot's own fenced notebook (bot_turn_context), so the
-        # first fence in the prompt is not the mail's. The owner's sort instructions sit before the fence that
-        # holds the mail, and inside no fence at all.
-        instructions = prompt.index("reply with JSON only")
-        mail_fence = prompt.rindex("<<<UNTRUSTED-", 0, prompt.index('"id": "m1"'))
-        self.assertLess(instructions, mail_fence, "the sort instructions are the owner's, outside the fence")
-        for fence in re.finditer(r"<<<UNTRUSTED-(\w+)>>>.*?<<<END-UNTRUSTED-\1>>>", prompt, re.S):
-            self.assertFalse(fence.start() < instructions < fence.end(), "the sort instructions are in no fence")
-        self.assertIn('"id": "m1"', prompt)
-        self.assertNotIn(self.mail(1)["id"], prompt, "real mail ids stay out of the model's view")
-        important = watch.read("brief")["important"]
-        self.assertEqual([(r["id"], r["reason"]) for r in important], [(self.mail(1)["id"], "Asks you a direct question")])
-        self.assertEqual(watch.read("checks")["mail"]["pending"], {})
+        self.assertEqual(FakeBrain.started, 0)
+        self.assertEqual([r["title"] for r in watch.read("proactive")["findings"]], [self.mail(1)["subject"]])
+        self.assertEqual(watch.read("brief").get("important", []), [])
 
-    async def test_a_fenced_reply_is_still_read(self):
+    async def test_in_place_migration_preserves_the_schedule_and_pause(self):
         await asyncio.to_thread(watch.ensure_watch)
-        task = self.made()
-        self.inbox = [self.mail(3)]
-        FakeBrain.script = ["```json\n" + json.dumps({"important": [
-            {"id": "m1", "verdict": "needs_you", "reason": "Needs a reply"}]}) + "\n```"]
-        self.make_due(task["id"])
-        await self.tick(task_id=task["id"])
-        self.assertEqual([r["reason"] for r in watch.read("brief")["important"]], ["Needs a reply"])
+        old = self.made()
+        legacy = bot_routines.patch("local", False, old["id"], {"checks": ["calendar", "mail", "runs"], "enabled": False})
+        receipt = watch.read("watch")
+        receipt.pop("version")
+        receipt["as_made"] = watch.fingerprint(legacy)
+        watch.write("watch", receipt)
+        await asyncio.to_thread(watch.ensure_watch)
+        migrated = self.made()
+        self.assertEqual(migrated["id"], old["id"])
+        config = bot_routines.config_of(migrated)
+        self.assertFalse(config["enabled"])
+        self.assertEqual(config["checks"], watch.CHECKS)
+        self.assertEqual(config["schedule"], bot_routines.config_of(old)["schedule"])
+        self.assertFalse(watch.state()["edited"])
 
     async def test_nothing_to_sort_never_starts_the_model_but_updates_the_check(self):
         await asyncio.to_thread(watch.ensure_watch)
@@ -152,12 +146,11 @@ class WatchOnTheEngine(RoutineCase):
         adapter.bind_loop(asyncio.get_running_loop())
         self.addCleanup(adapter.bind_loop, None)
         self.inbox = [self.mail(5)]
-        FakeBrain.script = [json.dumps({"important": [{"id": "m1", "verdict": "can_wait", "reason": "Can wait"}]})]
         result = await asyncio.to_thread(watch.run_now)
         self.assertTrue(result["started"])
         await self.settle(task["id"])
-        self.assertEqual(FakeBrain.started, 1, "a manual check ran the checks, then sorted")
-        self.assertEqual(watch.read("checks")["mail"]["judged"][-1], self.mail(5)["id"])
+        self.assertEqual(FakeBrain.started, 0)
+        self.assertEqual(watch.read("proactive")["findings"][0]["title"], self.mail(5)["subject"])
 
     async def test_other_routines_runs_feed_the_runs_check(self):
         other = self.routine("Weekly report")

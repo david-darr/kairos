@@ -73,7 +73,7 @@ const appBridge = {
     openInObsidian: url => ipcRenderer.invoke('vault:obsidian', url),
   },
   forgePreview: {
-    open: (id, url, bounds) => ipcRenderer.invoke('forge-preview:open', id, url, bounds),
+    open: (id, url, bounds, portsAddress) => ipcRenderer.invoke('forge-preview:open', id, url, bounds, portsAddress),
     navigate: url => ipcRenderer.invoke('forge-preview:navigate', url),
     state: () => ipcRenderer.invoke('forge-preview:state'),
     openExternal: () => ipcRenderer.invoke('forge-preview:external'),

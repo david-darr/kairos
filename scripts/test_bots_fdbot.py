@@ -375,7 +375,7 @@ class FrontDeskCase(unittest.TestCase):
         with patch("services.front_desk_panel.accounts", return_value=[]), patch("services.front_desk_panel.devices", return_value=[]):
             body = web.get("/api/front-desk/panel")
             self.assertEqual(body.status_code, 200)
-            self.assertEqual(set(body.json()), {"active_at", "accounts", "setup", "quiet", "devices", "activity"})
+            self.assertEqual(set(body.json()), {"active_at", "accounts", "setup", "quiet", "devices", "activity", "daily"})
             for method in (web.post, web.put, web.patch, web.delete):
                 self.assertEqual(method("/api/front-desk/panel").status_code, 405)
             app.dependency_overrides[require_user] = lambda: "mallory"
