@@ -102,6 +102,7 @@ module.exports = async function sidebarChecks(c) {
   eq(open.brand, 'Kairos', 'The Kairos mark and name lead the sidebar');
   ok(open.mark, 'The mark is decorative');
   // Kip has his own row right after Chats (K2, 2026-12-04), labelled with Kip's current name.
+  await waitFor("!document.querySelector('.ms-drawer-row[data-drawer=kip]')?.hidden");   // shown once Kip's read lands
   const ids = await rows();
   eq(ids, ['home', 'chats', 'kip', 'forge', 'bots', 'more'], 'Home, Chats, Kip, Forge, Bots, then More');
   ok(open.labels[2].trim().length > 0 && !['Home', 'Chats', 'Forge', 'Bots', 'More'].includes(open.labels[2]), 'The Kip row carries his own name');

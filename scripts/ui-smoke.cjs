@@ -1472,7 +1472,7 @@ app.whenReady().then(async () => {
     assert.ok(await js("document.querySelector('.sidebar-tooltip').classList.contains('show')"));
     win.setContentSize(390, 844);
     await delay(100);
-    await waitFor("!document.querySelector('.ms-menu-btn').hidden");
+    await waitFor("!document.querySelector('.ms-menu-btn').hidden && !document.querySelector('.ms-drawer-row[data-drawer=kip]')?.hidden");
     assert.deepEqual(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden])')].map(n => n.dataset.drawer)"), ['home', 'chats', 'kip', 'forge', 'bots', 'more'], "The phone's sliding sidebar replaces the desktop sidebar (Agents became the Bots mode)");
     await js("document.querySelector('.ms-drawer-row[data-drawer=more]').click()");
     await delay(300);

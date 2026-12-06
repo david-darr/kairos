@@ -351,7 +351,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, writes, de
     await win.loadURL(base);
     await reset([390, 844]);
     await waitFor("!document.querySelector('.ms-menu-btn').hidden");
-    assert.deepEqual(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden])')].map(n => n.dataset.drawer)"), ['home', 'chats', 'kip', 'forge', 'bots', 'more'], 'the phone sidebar has no Agents');
+    // The Kip row (2026-12-04) shows once this account's Kip has been read, which can land after this point: it is left out here.
+    assert.deepEqual(await js("[...document.querySelectorAll('.ms-drawer-row:not([hidden]):not([data-drawer=kip])')].map(n => n.dataset.drawer)"), ['home', 'chats', 'forge', 'bots', 'more'], 'the phone sidebar has no Agents');
     await navigate('agents', { agentId: botId });
     await waitFor(`document.documentElement.dataset.botsAgent === ${JSON.stringify(botId)} && document.documentElement.dataset.appMode === 'bots'`);
     assert.equal(await view(), 'botsShell', 'an old agent link opens the bot on a phone');
