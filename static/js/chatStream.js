@@ -49,6 +49,9 @@ function _mergeRun(sessionId, run) {
   if (!old && run.status !== 'processing') return;
   const same = !old?.turnId || old.turnId === run.turnId;
   if (old && same && (old.revision || 0) > (run.revision || 0)) return;
+  // A snapshot fetched for the previous turn can land after the next message was sent: it shows that turn finished,
+  // which must not finish the turn now running here (this one has no turn ID yet, or a different one).
+  if (old?.status === 'processing' && run.status !== 'processing' && old.turnId !== run.turnId) return;
   const entry = same ? old || {} : {};
   const wasProcessing = entry.status === 'processing';
   const wasLocal = entry.local && same;

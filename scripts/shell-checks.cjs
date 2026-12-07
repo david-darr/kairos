@@ -126,7 +126,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   assert.equal(botsRow.tab, 'botsHome'); assert.equal(botsRow.labelText, 'Bots');
   assert.ok(botsRow.mark[0] >= 20 && botsRow.mark[0] === botsRow.mark[1], 'its mark is a square about the size of a row icon: ' + botsRow.mark);
   assert.ok(!botsRow.kip && !botsRow.agents && botsRow.heads >= 4 && botsRow.balls === 2, 'a mark of its own (two bot heads with antenna balls), not Kip\'s face or the agents icon');
-  assert.deepEqual(botsRow.order, ['home', 'Chats', 'botsHome'], 'Home, Chats, then Bots');
+  assert.deepEqual(botsRow.order, ['home', 'Chats', 'kip', 'botsHome'], 'Home, Chats, Kip, then Bots (Kip's row between Chats and Bots is the intended nav entry, David confirmed; a5e0af7e 2026-12-04)');
   assert.ok(botsRow.sameHeight, 'it is as tall as its neighbours');
   assert.match(botsRow.badge, /^\d+$/, 'the needs-you count shows on the row: ' + botsRow.badge);
   assert.equal(botsRow.label, `Bots, ${botsRow.badge} waiting on you`, 'and is in its name');
@@ -312,7 +312,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   await waitFor("!!document.querySelector('#rd-primary .rd-top-cell .nav-item[data-tab=calendar]')");
   const topped = await js(`(() => ({ order: [...document.querySelectorAll('#rd-primary .nav-item')].map(n => n.dataset.tab || n.getAttribute('aria-label')),
     inGrid: !!document.querySelector('#nav .rd-pin[data-tab=calendar]') }))()`);
-  assert.deepEqual(topped.order, ['home', 'Chats', 'botsHome', 'calendar'], 'Calendar joins the top under Bots');
+  assert.deepEqual(topped.order, ['home', 'Chats', 'kip', 'botsHome', 'calendar'], 'Calendar joins the top under Bots (Kip sits between Chats and Bots)');
   assert.equal(topped.inGrid, false, 'and is drawn once: its pin steps aside');
   await navigate('calendar'); await delay(500);
   const capOn = await js("(() => { const c = document.querySelector('.rd-nav-cap'), cell = document.querySelector('#rd-primary .rd-top-cell[data-top=calendar]'); return [c.style.transform, cell.offsetTop, c.style.opacity]; })()");
@@ -388,8 +388,10 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   // -- The 64 px rail ---------------------------------------------------------------------------------------------------------------------
   const rail = await js(`(() => { const side = document.getElementById('sidebar').getBoundingClientRect(), logo = document.getElementById('app-switcher'), mk = logo.querySelector('.rd-brand-mk').getBoundingClientRect();
     return { width: Math.round(side.width), logoText: getComputedStyle(logo.querySelector('.rd-brand-txt')).display, mk: [Math.round(mk.width), Math.round(mk.height)], mkLeft: Math.round(mk.left - side.left), pins: getComputedStyle(document.querySelector('.rd-pin-grid')).gridTemplateColumns.split(' ').length,
-      labels: [...document.querySelectorAll('#rd-primary .nav-item > span:not(.nav-badge)')].every(s => getComputedStyle(s).opacity === '0' || s.getBoundingClientRect().width === 0), chats: getComputedStyle(document.querySelector('.rd-chats-today')).display,
-      order: [...document.querySelectorAll('#rd-search-row > *')].map(n => n.id) }; })()`);
+      labels: [...document.querySelectorAll('#rd-primary .nav-item > span:not(.nav-badge):not(.rd-kip-face):not(.rd-kip-tail)')].every(s => getComputedStyle(s).opacity === '0' || s.getBoundingClientRect().width === 0), chats: getComputedStyle(document.querySelector('.rd-chats-today')).display,
+      order: [...document.querySelectorAll('#rd-search-row > *')].map(n => n.id),
+      kip: (k => k && { name: getComputedStyle(k.querySelector('.rd-kip-name')).display, face: Math.round(k.querySelector('.rd-kip-face').getBoundingClientRect().width) })(document.querySelector('#rd-primary .rd-kip-row')) }; })()`);
+  assert.deepEqual(rail.kip, { name: 'none', face: 22 }, 'Kip keeps his face in the rail and loses his name (his face is a mark, not a label: redesign-sidebar.css)');
   assert.equal(rail.width, 64); assert.equal(rail.logoText, 'none', 'the logo shows its mark only'); assert.deepEqual(rail.mk, [46, 46]); assert.ok(rail.pins === 1 && rail.labels && rail.chats === 'none', 'pins stack in one column, labels fade out, chats hide');
   assert.equal(await js("document.getElementById('app-switcher').getAttribute('aria-label')"), 'Switch app, now Kairos', 'the logo is still the switcher');
   await js("document.getElementById('rd-all-tabs-btn').click()");
