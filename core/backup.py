@@ -21,6 +21,13 @@ connections - as one zip:
   large and rebuilt), and so does the vault: it is the person's own folder,
   synced their own way.
 
+- Browse's history and bookmarks (pinned sites and their folders) live outside the data folder, in
+  Electron's userData (browser/<profile>/browser.db, one per account; the desktop app hands the folder over
+  as JARVIS_BROWSE_DIR). Each profile's three tables are exported into the zip under browse-export/. Cookies,
+  site sign-ins, saved passwords, downloads, per-site settings and the open tabs never travel (see
+  _export_browse). A restore puts each profile back only into its own account, and when the app has that
+  file open it is staged under .restore/browse-pending and applied at the next start.
+
 Restoring swaps the backup in at the next start (apply_pending_restore, run
 by app.py before anything reads the data folder), because the live files are
 open. The current data is kept first as a safety copy under
@@ -29,6 +36,7 @@ open. The current data is kept first as a safety copy under
 import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -60,9 +68,35 @@ SKIPPED_DIRS = {"logs", "file_checkpoints", RESTORE_DIR, LAYOUT_DIR, "worktrees"
                 # held MCP results are rebuilt history; lifecycle state is temporary (Phase 6 unit U4).
                 SECRET_FOLDER, "bot-tool-results", "bot-secrets", "bot_lifecycle"}
 SKIPPED_SUFFIXES = ("-wal", "-shm", ".tmp")
+BROWSE_EXPORT = "browse-export"  # in the zip only: browse-export/<profile>/browser.db
+BROWSE_PENDING = "browse-pending"  # under .restore: exports waiting for Browse to close its file
+BROWSE_ENV = "JARVIS_BROWSE_DIR"
+BROWSE_FILE = "browser.db"
+_BROWSE_PROFILE = re.compile(r"(default|[a-z0-9]{1,32})")  # the same rule as electron/browser-browse.js PROFILE
 MAX_RESTORE_BYTES = 10 * 1024 ** 3
 MAX_ENTRIES = 100_000
 PENDING_OPTIONS = "pending.json"
+
+
+_SHORT_NAME = re.compile(r"[^.~]{1,6}~[0-9]+(\.[^.]{0,3})?", re.IGNORECASE)  # a Windows 8.3 short name (PROGRA~1)
+
+
+def _bad_part(part: str) -> bool:
+    """A path part Windows would read as another name: a trailing dot or space is dropped (".restore." is
+    ".restore"). Such a name can't exist on Windows, so it is refused everywhere."""
+    return part != "" and part.endswith((".", " "))
+
+
+def _path_refused(name: str) -> bool:
+    """Whether a zip entry or link path has a part the restore must never place (a folder entry ends in /).
+    An 8.3 short name (RESTOR~1 for .restore) is refused only as the first part: that is the one place an
+    alias could reach a folder Kairos guards (the data folder's top level is Kairos's own and never holds a
+    name like that), and anything under .restore is refused outright as an excluded area. A user's own
+    notes~1.md deeper down is ordinary."""
+    parts = name.replace("\\", "/").split("/")
+    if parts and parts[-1] == "":
+        parts = parts[:-1]
+    return any(_bad_part(part) for part in parts) or bool(parts and _SHORT_NAME.fullmatch(parts[0]))
 
 
 def _is_key_file(rel: str) -> bool:
@@ -139,7 +173,7 @@ def _walk(data_dir: str):
     vaults = _vaults_inside(data_dir)
     for folder, dirs, files, found_links in links.walk(data_dir):
         dirs[:] = [d for d in dirs if d not in SKIPPED_DIRS and not d.startswith("pre-")
-                   and os.path.relpath(os.path.join(folder, d), data_dir).replace(os.sep, "/") != "computer/profiles"
+                   and os.path.relpath(os.path.join(folder, d), data_dir).replace(os.sep, "/") not in ("computer/profiles", BROWSE_EXPORT)
                    and os.path.realpath(os.path.join(folder, d)) not in vaults]
         yield folder, files, [name for name in found_links if name not in SKIPPED_DIRS]
 
@@ -233,11 +267,14 @@ def make_backup(target: str, include_keys: bool = False) -> dict:
                 count += 1
             except (OSError, ValueError, sqlite3.Error) as e:
                 logger.warning("backup: left out %s (%s)", rel, e)
+        browse_profiles = _export_browse(archive, scratch, data_dir)
         found_links = _links(data_dir)[:MAX_LINKS]
         if found_links:
             archive.writestr(LINKS, json.dumps(found_links, indent=2))
         manifest = {"version": VERSION, "created_at": time.time(), "includes_keys": include_keys, "files": count,
-                    "links": len(found_links), "schema_version": session_manager_store.SCHEMA_VERSION}
+                    "links": len(found_links), "browse_profiles": browse_profiles,
+                    "browse_default_account": _registry(data_dir)[1],
+                    "schema_version": session_manager_store.SCHEMA_VERSION}
         archive.writestr(MANIFEST, json.dumps(manifest, indent=2))
     return manifest
 
@@ -266,8 +303,12 @@ def check_backup(path: str) -> dict:
                 normalized = name.replace("\\", "/").casefold()
                 if name.startswith(("/", "\\")) or ":" in name or ".." in name.replace("\\", "/").split("/"):
                     raise BackupRefused(f"the backup names a path outside the data folder: {name}")
-                if name.split("/", 1)[0] == RESTORE_DIR:
+                if _path_refused(name):
+                    raise BackupRefused(f"the backup names a path Windows would read as another: {name}")
+                if normalized.split("/", 1)[0] == RESTORE_DIR:
                     raise BackupRefused("the backup contains the restore area")
+                if normalized.split("/", 1)[0] == BROWSE_EXPORT and _browse_export_profile(name) is None:
+                    raise BackupRefused(f"the backup names Browse data it can't place: {name}")
                 if SECRET_FOLDER in name.replace("\\", "/").split("/"):
                     raise BackupRefused("the backup contains saved logins, which a backup never carries")
                 if (normalized.split("/", 1)[0] in {"bot-secrets", "bot_lifecycle", RESTORE_DIR}
@@ -275,6 +316,12 @@ def check_backup(path: str) -> dict:
                         or stat.S_ISLNK(info.external_attr >> 16)):
                     raise BackupRefused("the backup contains excluded sign-ins, temporary state or a link")
                 total += info.file_size
+            exports = [info for info in archive.infolist() if _browse_export_profile(info.filename)]
+            if len(exports) > MAX_BROWSE_PROFILES:
+                raise BackupRefused("the backup holds too many Browse profiles")
+            budget = _Deadline(BROWSE_SECONDS)  # one time budget for all of them
+            for info in exports:
+                _check_browse_export(archive, info, budget)
             if LINKS in names:
                 if archive.getinfo(LINKS).file_size > 1024 * 1024:
                     raise BackupRefused("the backup's list of links is too large")
@@ -305,8 +352,8 @@ def _read_links(archive: zipfile.ZipFile) -> list[dict]:
         if not isinstance(rel, str) or not isinstance(to, str) or row.get("kind") not in ("junction", "symlink"):
             raise BackupRefused("the backup's list of links is damaged")
         parts = rel.replace("\\", "/").split("/")
-        if (not rel or rel.startswith(("/", "\\")) or ":" in rel or ".." in parts or "" in parts
-                or parts[0].casefold() in {RESTORE_DIR, LAYOUT_DIR, "bot-secrets", "bot_lifecycle", SECRET_FOLDER.casefold()}
+        if (not rel or rel.startswith(("/", "\\")) or ":" in rel or ".." in parts or "" in parts or _path_refused(rel)
+                or parts[0].casefold() in {RESTORE_DIR, LAYOUT_DIR, BROWSE_EXPORT, "bot-secrets", "bot_lifecycle", SECRET_FOLDER.casefold()}
                 or parts[:2] == ["computer", "profiles"] or not os.path.isabs(to)):
             raise BackupRefused(f"the backup names a link it can't make: {rel}")
     return rows
@@ -389,10 +436,21 @@ def _entries(data_dir: str) -> list[str]:
 
 
 def apply_pending_restore(data_dir: Optional[str] = None) -> Optional[dict]:
+    """At start, a staged backup swapped in (_apply_pending_restore), then any Browse history and bookmarks
+    still waiting for their file to be free (apply_staged_browse). Returns what the swap did, or None."""
+    data_dir = data_dir or _data_dir()
+    result = _apply_pending_restore(data_dir)
+    try:
+        apply_staged_browse(data_dir)
+    except Exception as e:  # Browse's data never stops the app from starting
+        logger.warning("restore: staged Browse data not applied (%s)", e)
+    return result
+
+
+def _apply_pending_restore(data_dir: str) -> Optional[dict]:
     """At start, before anything opens the data folder: swap a staged backup
     in. The current data is copied to .restore/before-restore-<time> first;
     if extracting fails, it is put back. Returns what happened, or None."""
-    data_dir = data_dir or _data_dir()
     folder = os.path.join(data_dir, RESTORE_DIR)
     pending = os.path.join(folder, PENDING)
     if not os.path.exists(pending):
@@ -402,8 +460,8 @@ def apply_pending_restore(data_dir: Optional[str] = None) -> Optional[dict]:
     result = {"at": time.time(), "safety_copy": safety}
     try:
         manifest = check_backup(pending)
-    except BackupRefused as e:
-        result.update(ok=False, error=str(e))
+    except Exception as e:  # a refusal, or a file that can't even be read: never a crash at every start
+        result.update(ok=False, error=str(e) if isinstance(e, BackupRefused) else f"{type(e).__name__}: {e}")
         os.replace(pending, os.path.join(folder, f"refused-{stamp}.zip"))
         _write_last(folder, result)
         return result
@@ -411,6 +469,7 @@ def apply_pending_restore(data_dir: Optional[str] = None) -> Optional[dict]:
     moved = []
     swapped = False
     kept_vaults = []  # accounts/<id>/vault folders put back from the safety copy
+    applied_browse = _BrowseJournal()  # Browse files this restore replaced, to put back if it fails after that
     try:
         for name in _entries(data_dir):
             shutil.move(os.path.join(data_dir, name), os.path.join(safety, name))
@@ -418,7 +477,7 @@ def apply_pending_restore(data_dir: Optional[str] = None) -> Optional[dict]:
         swapped = True
         with zipfile.ZipFile(pending) as archive:
             for info in archive.infolist():
-                if info.filename not in (MANIFEST, LINKS):
+                if info.filename not in (MANIFEST, LINKS) and _browse_export_profile(info.filename) is None:
                     archive.extract(info, data_dir)
             skipped_links = _make_links(archive, data_dir)
             if skipped_links:
@@ -449,11 +508,17 @@ def apply_pending_restore(data_dir: Optional[str] = None) -> Optional[dict]:
         options = read_json(os.path.join(folder, PENDING_OPTIONS), {})
         if options.get("disable_automations"):
             result["automations_disabled"] = disable_restored_automations(data_dir)
+        # Browse's history and bookmarks go in last, once every other step has succeeded (a failed restore
+        # leaves them as they were); the rest of the try is only deleting the staged zip.
+        with zipfile.ZipFile(pending) as archive:
+            result.update(_restore_browse(archive, data_dir, safety + "-browse", _registry(safety)[1], applied_browse))
         os.remove(pending)
         if os.path.exists(os.path.join(folder, PENDING_OPTIONS)):
             os.remove(os.path.join(folder, PENDING_OPTIONS))
+        _remove_tree(os.path.join(folder, BROWSE_PENDING + ".old"), data_dir)  # the earlier restore's wait is superseded
         result.update(ok=True, backup_created_at=manifest.get("created_at"), includes_keys=manifest.get("includes_keys"))
     except Exception as e:  # put the data back exactly as it was
+        _rollback_browse(applied_browse, data_dir)
         for rel in kept_vaults:  # out of the restored folders before they are removed
             shutil.move(os.path.join(data_dir, rel), os.path.join(safety, rel))
         if swapped:
@@ -536,3 +601,547 @@ def disable_restored_automations(data_dir: str) -> dict:
                                              ("failed", "queued", "pending", "running", "waiting")).rowcount
                         result["queued"] += changed
     return result
+
+
+# -- Browse's history and bookmarks (Electron's userData, outside the data folder) ------------------------------------
+
+# What a backup carries of a Browse profile's browser.db: history and bookmarks (the pinned sites, with their
+# Speed Dial pictures, and their folders) only. Left out on purpose: cookies and site storage (they live in
+# Chromium's own partition, never in this file), saved passwords (the backend's, under each account's key), site
+# settings (permissions, zoom), downloads (paths on this machine), the open tabs (page addresses of a live
+# session), and favicons (a rebuilt cache). The export is built table by table from named columns, so nothing
+# else a browser.db may ever hold can slip in. The Speed Dial picture is a small screenshot Browse took of the
+# pinned page, so it can show what the page showed when it was visited; it travels because it is part of the
+# bookmark.
+#
+# A backup's browser.db is read as hostile: only the three plain tables with exactly these columns (no views,
+# triggers or virtual tables), an integrity check, size, row and time limits, and every row cleaned by the rules
+# electron/browser-store.js applies on each write.
+_BROWSE_TABLES = {
+    "history": ("id", "url", "title", "visited_at"),
+    "pinned_folders": ("id", "name"),
+    "pinned": ("id", "url", "title", "position", "thumb", "folder_id"),
+}
+_BROWSE_DDL = """
+    CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY, url TEXT NOT NULL, title TEXT, visited_at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS history_time ON history (visited_at);
+    CREATE INDEX IF NOT EXISTS history_url ON history (url);
+    CREATE TABLE IF NOT EXISTS pinned_folders (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS pinned (id INTEGER PRIMARY KEY, url TEXT NOT NULL UNIQUE, title TEXT, position INTEGER NOT NULL,
+      thumb TEXT, folder_id INTEGER REFERENCES pinned_folders(id) ON DELETE SET NULL);
+"""
+BROWSE_PROGRESS = 1000  # SQLite steps between time checks
+MAX_BROWSE_PROFILES = 200
+MAX_BROWSE_FILE = 512 * 1024 ** 2
+MAX_BROWSE_ROWS = {"history": 2_000_000, "pinned_folders": 1000, "pinned": 20_000}
+BROWSE_SECONDS = 30
+_MAX_URL, _MAX_TITLE, _MAX_FOLDER, _MAX_THUMB = 8192, 500, 64, 512 * 1024  # browser-store.js MAX_URL / MAX_TITLE; folder name; one picture
+
+
+class BrowseExportBad(ValueError):
+    pass
+
+
+class BrowseSlow(BrowseExportBad):
+    """The time budget ran out: not a verdict on the file, so a staged one is kept for another start."""
+
+
+class _BrowseJournal:
+    """What a restore's Browse step did, so a later failure can undo it."""
+    def __init__(self):
+        self.files = []  # (target, safety copy, existed before)
+        self.began = False
+
+
+def _browse_dir() -> Optional[str]:
+    """Electron's userData/browser folder, as the desktop app hands it over; None when this backend isn't
+    run by the desktop app (nothing to export, nowhere to restore to)."""
+    folder = os.environ.get(BROWSE_ENV)
+    return folder if folder and os.path.isabs(folder) else None
+
+
+def _browse_export_profile(name: str) -> Optional[str]:
+    """The profile a zip entry browse-export/<profile>/browser.db names, or None if it isn't exactly that."""
+    parts = name.replace("\\", "/").split("/")
+    if len(parts) == 3 and parts[0] == BROWSE_EXPORT and parts[2] == BROWSE_FILE and _BROWSE_PROFILE.fullmatch(parts[1]):
+        return parts[1]
+    return None
+
+
+def _registry(data_dir: str) -> tuple:
+    """(account ids, the account "default" stands for) read straight from the data folder's auth.json, as
+    _vaults_inside reads settings: a restore runs before the sign-in store is loaded. "default" is the first
+    admin's account (accounts.local_account()), or "local" while there are no users. The ids are empty when
+    there are no users (accounts off)."""
+    try:
+        from core.atomic_io import read_json
+        users = (read_json(os.path.join(data_dir, "auth.json"), {}) or {}).get("users") or {}
+        rows = [(info.get("created_at") or 0, name, info.get("account_id")) for name, info in users.items()
+                if isinstance(info, dict) and info.get("account_id")]
+        admins = sorted((info.get("created_at") or 0, name) for name, info in users.items()
+                        if isinstance(info, dict) and info.get("is_admin"))
+        if not admins:
+            return {row[2] for row in rows}, "local"
+        # An old account has no id until it is first asked for (core/auth.py account_id): then nobody can say
+        # which account "default" is, so it is "?" and never equal to anything.
+        return {row[2] for row in rows}, users.get(admins[0][1], {}).get("account_id") or "?"
+    except Exception:
+        return set(), "?"
+
+
+def _account_known(data_dir: str, profile: str) -> bool:
+    """Whether a Browse profile belongs to an account in this data folder: "default" always; otherwise the id
+    is in the account registry (auth.json), and only while there are no users at all is the account's folder
+    the test (accounts off)."""
+    if profile == "default":
+        return True
+    ids, _ = _registry(data_dir)
+    if ids:
+        return profile in ids
+    return os.path.isdir(os.path.join(data_dir, "accounts", profile))
+
+
+def _browse_profile_files(browse_dir: str) -> list:
+    """(profile, path) of each Browse profile's browser.db: "default" is the first admin's (electron's
+    browseFolder), account-<id> is that account's."""
+    found = []
+    try:
+        names = sorted(os.listdir(browse_dir))
+    except OSError:
+        return found
+    for name in names:
+        profile = "default" if name == "default" else name[len("account-"):] if name.startswith("account-") else None
+        if profile == "default" and name != "default":  # account-default is no profile (it would clash with default)
+            continue
+        path = os.path.join(browse_dir, name, BROWSE_FILE)
+        if profile and _BROWSE_PROFILE.fullmatch(profile) and os.path.isfile(path) and _is_sqlite(path):
+            found.append((profile, path))
+    return found
+
+
+class _Deadline:
+    """A SQLite progress handler that aborts a statement once the time is up."""
+    def __init__(self, seconds: float):
+        self.end = time.monotonic() + seconds
+
+    def __call__(self):
+        return 1 if time.monotonic() > self.end else 0
+
+
+def _clean_rows(table: str, rows: list) -> list:
+    """The rows as Browse itself would have written them (electron/browser-store.js webUrl / clip): http(s)
+    addresses only and not too long, titles clipped, pictures only small image data URLs, folders that exist."""
+    def web(url):
+        return isinstance(url, str) and len(url) <= _MAX_URL and url.lower().startswith(("http://", "https://"))
+
+    def text(value, limit):
+        return "" if value is None else str(value)[:limit]
+
+    def whole(value):
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    out = []
+    if table == "pinned_folders":
+        for id_, name in rows:
+            if whole(id_) is not None and text(name, _MAX_FOLDER).strip():
+                out.append((id_, text(name, _MAX_FOLDER).strip()))
+    elif table == "history":
+        for id_, url, title, at in rows:
+            if whole(id_) is not None and whole(at) is not None and web(url):
+                out.append((id_, url, text(title, _MAX_TITLE), at))
+    else:
+        seen = set()
+        for id_, url, title, position, thumb, folder in rows:
+            if whole(id_) is None or whole(position) is None or not web(url) or url in seen:
+                continue
+            seen.add(url)
+            picture = thumb if isinstance(thumb, str) and len(thumb) <= _MAX_THUMB and thumb.startswith("data:image/") else None
+            out.append((id_, url, text(title, _MAX_TITLE), position, picture, whole(folder)))
+    return out
+
+
+def _canonical_schema() -> set:
+    """(type, name, sql) of everything _BROWSE_DDL makes, whitespace squeezed: the only schema a backup's
+    Browse export may have (so no generated columns, views, triggers or other tables can be in it)."""
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(_BROWSE_DDL)
+        return {(kind, name, " ".join(sql.split()) if sql else None)
+                for kind, name, sql in db.execute("SELECT type, name, sql FROM sqlite_master")}
+
+
+def _read_browse_rows(path: str, strict: bool = False, deadline: Optional["_Deadline"] = None) -> dict:
+    """{table: cleaned rows} of the three tables from a SQLite file opened read-only. With strict (a file from
+    a backup) the file must hold exactly the three plain tables with exactly these columns, pass SQLite's
+    integrity check and stay inside the size, row and time limits, else BrowseExportBad. Not strict (the live
+    copy being exported) a missing table or column, from an older browser.db, reads as empty / NULL."""
+    from pathlib import Path
+    if strict and os.path.getsize(path) > MAX_BROWSE_FILE:
+        raise BrowseExportBad("the Browse data in the backup is too large")
+    out = {}
+    try:
+        with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("PRAGMA trusted_schema = OFF")
+            db.set_progress_handler(deadline or _Deadline(BROWSE_SECONDS), BROWSE_PROGRESS)
+            if strict:
+                found = {(kind, name, " ".join(sql.split()) if sql else None)
+                         for kind, name, sql in db.execute("SELECT type, name, sql FROM sqlite_master")}
+                if found != _canonical_schema():
+                    raise BrowseExportBad("the Browse data in the backup is not the history and bookmarks Kairos writes")
+                if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                    raise BrowseExportBad("the Browse data in the backup is damaged")
+            for table, columns in _BROWSE_TABLES.items():
+                have = {row[1] for row in db.execute(f'PRAGMA table_info("{table}")')}
+                if not have:
+                    out[table] = []
+                    continue
+                select = ", ".join(c if c in have else "NULL" for c in columns)
+                cursor = db.execute(f'SELECT {select} FROM "{table}" LIMIT {MAX_BROWSE_ROWS[table] + 1}')
+                rows = cursor.fetchall()
+                if len(rows) > MAX_BROWSE_ROWS[table]:
+                    if strict:
+                        raise BrowseExportBad("the Browse data in the backup has too many rows")
+                    rows = rows[:MAX_BROWSE_ROWS[table]]
+                out[table] = _clean_rows(table, rows)
+    except sqlite3.Error as e:
+        if strict:
+            if "interrupted" in str(e):
+                raise BrowseSlow("the Browse data in the backup took too long to check") from None
+            raise BrowseExportBad(f"the Browse data in the backup can't be read ({e})") from None
+        raise
+    folders = {row[0] for row in out["pinned_folders"]}  # a bookmark never points at a folder that isn't there
+    out["pinned"] = [row[:5] + (row[5] if row[5] in folders else None,) for row in out["pinned"]]
+    return out
+
+
+def _check_browse_export(archive: zipfile.ZipFile, info: zipfile.ZipInfo, budget: Optional["_Deadline"] = None) -> None:
+    """check_backup: refuse a backup whose Browse export is not what a backup of Kairos writes."""
+    if info.file_size > MAX_BROWSE_FILE:
+        raise BackupRefused("the backup's Browse data is too large")
+    with _scratch() as scratch:
+        path = os.path.join(scratch, "export.db")
+        with archive.open(info) as src, open(path, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        try:
+            _read_browse_rows(path, strict=True, deadline=budget)
+        except BrowseExportBad as e:
+            raise BackupRefused(str(e)) from None
+
+
+def _write_browse_rows(db: sqlite3.Connection, rows: dict) -> None:
+    """Replace the three tables' content in an open connection (inside the caller's transaction)."""
+    for table in ("pinned", "pinned_folders", "history"):
+        db.execute(f"DELETE FROM {table}")
+    for table in ("pinned_folders", "pinned", "history"):
+        columns = _BROWSE_TABLES[table]
+        db.executemany(f'INSERT INTO {table} ({", ".join(columns)}) VALUES ({", ".join("?" * len(columns))})', rows[table])
+
+
+def _export_browse(archive: zipfile.ZipFile, scratch: str, data_dir: str) -> int:
+    """Add each Browse profile's history and bookmarks to the zip; returns how many profiles. The live file is
+    copied with SQLite's backup API first (consistent while Browse writes), then only the allowed tables are
+    read out of the copy into a fresh file. A profile whose account no longer exists (a deleted account's
+    Browse folder is never removed) is left out."""
+    folder = _browse_dir()
+    count = 0
+    for profile, path in (_browse_profile_files(folder) if folder else [])[:MAX_BROWSE_PROFILES]:
+        if not _account_known(data_dir, profile):
+            logger.info("backup: left out Browse profile %s (no such account)", profile)
+            continue
+        try:
+            copy = os.path.join(scratch, f"browse-{profile}-copy.db")
+            export = os.path.join(scratch, f"browse-{profile}.db")
+            _sqlite_copy(path, copy)
+            rows = _read_browse_rows(copy)
+            with closing(sqlite3.connect(export)) as db, db:
+                db.executescript(_BROWSE_DDL)
+                _write_browse_rows(db, rows)
+            archive.write(export, f"{BROWSE_EXPORT}/{profile}/{BROWSE_FILE}")
+            count += 1
+        except (OSError, ValueError, sqlite3.Error) as e:
+            logger.warning("backup: left out Browse profile %s (%s)", profile, e)
+    return count
+
+
+def _browse_target(profile: str) -> Optional[str]:
+    folder = _browse_dir()
+    if not folder or not _BROWSE_PROFILE.fullmatch(profile):
+        return None
+    return os.path.join(folder, "default" if profile == "default" else f"account-{profile}", BROWSE_FILE)
+
+
+def _file_in_use(path: str) -> bool:
+    """True when another connection has the database open: SQLite will not hand out an exclusive lock while
+    one does (the file itself is never moved or changed by the probe)."""
+    if not os.path.exists(path):
+        return False
+    try:
+        with closing(sqlite3.connect(path, timeout=0)) as db:
+            db.execute("PRAGMA locking_mode=EXCLUSIVE")
+            db.execute("BEGIN EXCLUSIVE")
+            db.rollback()
+    except sqlite3.OperationalError:
+        return True
+    return False
+
+
+def _restore_area(data_dir: str, *sub: str) -> Optional[str]:
+    """A path under <data folder>/.restore, or None unless every part that exists is a plain folder or file
+    (no link or junction, which a crafted backup could plant) and the whole resolves inside .restore."""
+    root = os.path.join(data_dir, RESTORE_DIR)
+    path = root
+    for part in (None,) + sub:
+        if part is not None:
+            path = os.path.join(path, part)
+        if os.path.lexists(path) and links.is_link(path):
+            return None
+    real_root = os.path.normcase(os.path.realpath(root))
+    real = os.path.normcase(os.path.realpath(path))
+    if os.path.normcase(os.path.realpath(data_dir)) != os.path.dirname(real_root):
+        return None
+    try:
+        return path if os.path.commonpath([real, real_root]) == real_root else None
+    except ValueError:
+        return None
+
+
+def _remove_tree(path: str, data_dir: str) -> None:
+    """Delete something under .restore: a link only as the link itself, a folder only when it really is inside
+    .restore. Anything else is left alone."""
+    if not os.path.lexists(path):
+        return
+    try:
+        if links.is_link(path):
+            links.remove(path)
+            return
+        rel = os.path.relpath(path, os.path.join(data_dir, RESTORE_DIR))
+        if rel.startswith("..") or _restore_area(data_dir, *rel.split(os.sep)) is None:
+            return
+        shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+    except (OSError, ValueError) as e:
+        logger.warning("restore: could not remove %s (%s)", path, e)
+
+
+def _put_browse(export: str, target: str, safety_copy: str, fresh: bool = False, deadline: Optional[_Deadline] = None) -> bool:
+    """Replace the target profile's history and bookmarks with the export's, in one transaction; its other
+    tables (downloads, site settings, open tabs) stay unless `fresh` (the profile belonged to another
+    account: the file is replaced whole, so none of that person's remains). The target as it was is copied
+    to safety_copy first, and put back from it if this fails. Returns whether there was a file before."""
+    rows = _read_browse_rows(export, strict=True, deadline=deadline)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    existed = os.path.exists(target)
+    saved = False
+    if existed:
+        os.makedirs(os.path.dirname(safety_copy), exist_ok=True)
+        part = safety_copy + ".part"  # a copy that fails half-way is never taken for the real one
+        try:
+            _sqlite_copy(target, part)
+            os.replace(part, safety_copy)
+            saved = True
+        finally:
+            if os.path.exists(part):
+                os.remove(part)
+    try:
+        if fresh and existed:
+            for suffix in ("", "-wal", "-shm"):
+                if os.path.exists(target + suffix):
+                    os.remove(target + suffix)
+        with closing(sqlite3.connect(target, timeout=0, isolation_level=None)) as db:
+            db.execute("PRAGMA locking_mode=EXCLUSIVE")
+            db.executescript(_BROWSE_DDL)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(pinned)")}  # a file older than these columns
+            if "thumb" not in columns:
+                db.execute("ALTER TABLE pinned ADD COLUMN thumb TEXT")
+            if "folder_id" not in columns:
+                db.execute("ALTER TABLE pinned ADD COLUMN folder_id INTEGER REFERENCES pinned_folders(id) ON DELETE SET NULL")
+            db.execute("BEGIN EXCLUSIVE")
+            try:
+                _write_browse_rows(db, rows)
+                db.execute("COMMIT")
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
+    except Exception:
+        try:  # leave the profile as it was, never half-replaced or empty
+            if saved:
+                for suffix in ("", "-wal", "-shm"):
+                    if os.path.exists(target + suffix):
+                        os.remove(target + suffix)
+                _sqlite_copy(safety_copy, target)
+            elif not existed and os.path.exists(target):
+                os.remove(target)
+        except (OSError, sqlite3.Error) as e:
+            logger.warning("restore: could not put Browse file %s back (%s)", target, e)
+        raise
+    return existed
+
+
+def _rollback_browse(journal: "_BrowseJournal", data_dir: str) -> None:
+    """A restore failed after its Browse step began: put each replaced file back from its safety copy (or
+    remove the file this restore created), drop what this restore staged and bring back what an earlier
+    restore had staged."""
+    for target, safety_copy, existed in reversed(journal.files):
+        try:
+            if existed and os.path.exists(safety_copy):
+                for suffix in ("-wal", "-shm"):
+                    if os.path.exists(target + suffix):
+                        os.remove(target + suffix)
+                _sqlite_copy(safety_copy, target)
+            elif not existed and os.path.exists(target):
+                os.remove(target)
+        except (OSError, sqlite3.Error) as e:
+            logger.warning("restore: could not put Browse file %s back (%s)", target, e)
+    journal.files.clear()
+    if journal.began:
+        waiting = os.path.join(data_dir, RESTORE_DIR, BROWSE_PENDING)
+        _remove_tree(waiting, data_dir)
+        old = os.path.join(data_dir, RESTORE_DIR, BROWSE_PENDING + ".old")
+        if _restore_area(data_dir, BROWSE_PENDING + ".old") and os.path.isdir(old):
+            try:
+                os.replace(old, waiting)
+            except OSError as e:
+                logger.warning("restore: could not bring back the earlier staged Browse data (%s)", e)
+        journal.began = False
+
+
+def _restore_browse(archive: zipfile.ZipFile, data_dir: str, safety: str, before_default: str, journal: "_BrowseJournal") -> dict:
+    """Put each Browse profile in the backup back into its own account's Browse folder, last of the restore's
+    steps. A profile whose account is not in the restored registry is skipped. A file the app has open is
+    staged under .restore/browse-pending and applied at the next start (apply_staged_browse); what an earlier
+    restore left staged is set aside as browse-pending.old until this restore succeeds (then it is deleted:
+    the newer restore supersedes it) or fails (then it comes back). `default` is the first admin's account, so
+    when the backup's first admin differs from the install's before (`before_default`; unknown counts as
+    different), that profile's old file belonged to someone else: it is replaced whole, keeping none of its
+    tabs, settings or downloads. (The cookie partition behind it is Chromium's and cannot be reached from
+    here: see the report.) A bad or failing profile is skipped and the rest go on; anything else raises, and
+    the restore rolls back."""
+    journal.began = True
+    area = _restore_area(data_dir)
+    waiting_root = _restore_area(data_dir, BROWSE_PENDING) if area else None
+    old = os.path.join(data_dir, RESTORE_DIR, BROWSE_PENDING + ".old")
+    if waiting_root:
+        _remove_tree(old, data_dir)  # left over from a restore that never finished
+        if os.path.isdir(waiting_root):
+            os.replace(waiting_root, old)
+    names = [(name, _browse_export_profile(name)) for name in archive.namelist()]
+    names = [(name, profile) for name, profile in names if profile][:MAX_BROWSE_PROFILES]
+    if not names:
+        return {}
+    if not _browse_dir():
+        return {"browse_skipped": [profile for _, profile in names]}
+    try:
+        manifest = json.loads(archive.read(MANIFEST))
+    except (ValueError, KeyError):
+        manifest = {}
+    backup_default = manifest.get("browse_default_account") or _registry(data_dir)[1]
+    owner_changed = "?" in (backup_default, before_default) or backup_default != before_default
+    budget = _Deadline(BROWSE_SECONDS)
+    restored, staged, skipped = [], [], []
+    with _scratch() as scratch:
+        for name, profile in names:
+            try:
+                if not _account_known(data_dir, profile):
+                    skipped.append(profile)
+                    continue
+                export = os.path.join(scratch, f"{profile}.db")
+                with archive.open(name) as src, open(export, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                fresh = profile == "default" and owner_changed
+                target = _browse_target(profile)
+                if _file_in_use(target):
+                    if not waiting_root:
+                        skipped.append(profile)
+                        continue
+                    _read_browse_rows(export, strict=True, deadline=budget)
+                    waiting = os.path.join(waiting_root, profile, BROWSE_FILE)
+                    os.makedirs(os.path.dirname(waiting), exist_ok=True)
+                    shutil.copyfile(export, waiting)
+                    if fresh:
+                        open(os.path.join(os.path.dirname(waiting), "fresh"), "w").close()
+                    staged.append(profile)
+                else:
+                    copy = os.path.join(safety, profile, BROWSE_FILE)
+                    journal.files.append((target, copy, os.path.exists(target)))
+                    try:
+                        _put_browse(export, target, copy, fresh, budget)
+                    except Exception:
+                        journal.files.pop()  # _put_browse left the profile as it was
+                        raise
+                    restored.append(profile)
+            except (OSError, ValueError, sqlite3.Error) as e:
+                logger.warning("restore: Browse profile %s not restored (%s)", profile, e)
+                skipped.append(profile)
+    result = {}
+    for key, value in (("browse_restored", restored), ("browse_staged", staged), ("browse_skipped", skipped)):
+        if value:
+            result[key] = value
+    return result
+
+
+def _note_last(data_dir: str, **found) -> None:
+    """Add what a start-time Browse apply did to .restore/last.json (best effort)."""
+    path = _restore_area(data_dir, LAST)
+    if not path:
+        return
+    try:
+        with open(path, encoding="utf-8") as f:
+            last = json.load(f)
+    except (OSError, ValueError):
+        last = {}
+    last.update({k: v for k, v in found.items() if v})
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(last, f, indent=2)
+    except OSError:
+        pass
+
+
+def apply_staged_browse(data_dir: Optional[str] = None) -> list:
+    """At start, before Browse opens: apply each staged profile whose file is free now. A profile that is
+    still busy, or that ran out of time or hit a transient error, stays staged. One that is not a valid export
+    is moved aside to .restore/browse-rejected-<time> (never deleted, never retried), as is one whose account
+    is gone. Nothing under .restore is touched unless it is a plain folder really inside it. What happened is
+    added to last.json. Returns the profiles applied."""
+    data_dir = data_dir or _data_dir()
+    waiting_root = _restore_area(data_dir, BROWSE_PENDING)
+    if not _browse_dir() or not waiting_root or not os.path.isdir(waiting_root):
+        return []
+    applied, rejected = [], []
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    budget = _Deadline(BROWSE_SECONDS)
+    for name in sorted(os.listdir(waiting_root))[:MAX_BROWSE_PROFILES * 2]:
+        folder = os.path.join(waiting_root, name)
+        if not _BROWSE_PROFILE.fullmatch(name) or links.is_link(folder) or not os.path.isdir(folder):
+            _remove_tree(folder, data_dir)  # not something this feature stages; a link is only unlinked
+            continue
+        export = os.path.join(folder, BROWSE_FILE)
+        target = _browse_target(name)
+
+        def set_aside():
+            away = _restore_area(data_dir, f"browse-rejected-{stamp}")
+            if away:
+                os.makedirs(away, exist_ok=True)
+                try:
+                    os.replace(folder, os.path.join(away, name))
+                except OSError:
+                    _remove_tree(folder, data_dir)
+            rejected.append(name)
+
+        try:
+            if not target or not os.path.isfile(export) or links.is_link(export) or not _account_known(data_dir, name):
+                set_aside()
+                continue
+            if _file_in_use(target):
+                continue
+            _put_browse(export, target, os.path.join(data_dir, RESTORE_DIR, f"browse-before-{stamp}", name, BROWSE_FILE),
+                        os.path.exists(os.path.join(folder, "fresh")), budget)
+            _remove_tree(folder, data_dir)
+            applied.append(name)
+        except BrowseSlow as e:
+            logger.warning("restore: staged Browse profile %s kept for the next start (%s)", name, e)
+        except BrowseExportBad as e:
+            logger.warning("restore: staged Browse profile %s set aside (%s)", name, e)
+            set_aside()
+        except (OSError, sqlite3.Error) as e:  # locked, or the disk: transient, so it stays
+            logger.warning("restore: staged Browse profile %s kept for the next start (%s)", name, e)
+    _note_last(data_dir, browse_applied_later=applied, browse_rejected=rejected)
+    return applied

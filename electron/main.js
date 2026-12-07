@@ -305,7 +305,8 @@ function startBackend() {
       // JARVIS_UI_SECRET: see ui-access.js. The backend removes it from its
       // own environment at startup, so nothing it starts inherits it.
       // JARVIS_INSTANCE tells the page which copy it is (the DEV badge).
-      env: { ...process.env, JARVIS_DATA_DIR: path.join(app.getPath("userData"), "data"), JARVIS_UI_SECRET: UI_SECRET,
+      env: { ...process.env, JARVIS_DATA_DIR: path.join(app.getPath("userData"), "data"),
+             JARVIS_BROWSE_DIR: path.join(app.getPath("userData"), "browser"), JARVIS_UI_SECRET: UI_SECRET,
              APP_PORT: String(INSTANCE.port), JARVIS_INSTANCE: INSTANCE.name, KAIROS_VERSION: app.getVersion(),
              KAIROS_RENDER_TOKEN: RENDER_TOKEN, JARVIS_DESKTOP_SECRET: DESKTOP_SECRET },
     },
