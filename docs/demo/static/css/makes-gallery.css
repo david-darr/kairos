@@ -120,6 +120,8 @@
   .kairos-redesign [data-view="library"] .makes-page > .makes-page-header { display: none; }
   .kairos-redesign [data-view="library"] .makes-page > .makes-page-body { margin: 0; border: 0; border-radius: 0; }
   .kairos-redesign .design-page > .design-page-canvas { flex: 1; min-height: 0; }
+  /* The design's composer keeps its 12px clear of the bottom edge, as it had inside the page. */
+  .kairos-redesign .design-page { box-sizing: border-box; padding-bottom: 12px; }
   .kairos-redesign [data-view="library"] .design-page > .design-page-header > :is(.design-back, .design-page-identity, .workspace-round) { display: none; }
   .kairos-redesign [data-view="library"] .design-page > .design-page-header { display: flex; min-height: 0; padding: 0 12px 6px; border-bottom: 0; background: transparent; }
   .kairos-redesign [data-view="library"] .design-page .design-toolbar-start { display: none; }
