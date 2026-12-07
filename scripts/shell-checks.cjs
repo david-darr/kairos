@@ -126,7 +126,7 @@ module.exports = async ({ js, win, waitFor, delay, navigate, capture, demoState,
   assert.equal(botsRow.tab, 'botsHome'); assert.equal(botsRow.labelText, 'Bots');
   assert.ok(botsRow.mark[0] >= 20 && botsRow.mark[0] === botsRow.mark[1], 'its mark is a square about the size of a row icon: ' + botsRow.mark);
   assert.ok(!botsRow.kip && !botsRow.agents && botsRow.heads >= 4 && botsRow.balls === 2, 'a mark of its own (two bot heads with antenna balls), not Kip\'s face or the agents icon');
-  assert.deepEqual(botsRow.order, ['home', 'Chats', 'kip', 'botsHome'], 'Home, Chats, Kip, then Bots (Kip's row between Chats and Bots is the intended nav entry, David confirmed; a5e0af7e 2026-12-04)');
+  assert.deepEqual(botsRow.order, ['home', 'Chats', 'kip', 'botsHome'], 'Home, Chats, Kip, then Bots (the Kip row between Chats and Bots is the intended nav entry, David confirmed; a5e0af7e 2026-12-04)');
   assert.ok(botsRow.sameHeight, 'it is as tall as its neighbours');
   assert.match(botsRow.badge, /^\d+$/, 'the needs-you count shows on the row: ' + botsRow.badge);
   assert.equal(botsRow.label, `Bots, ${botsRow.badge} waiting on you`, 'and is in its name');
