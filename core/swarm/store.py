@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .budget import BudgetLimit, units
-from .models import Conflict, NotFound, PersistenceFault
+from .models import Conflict, LeaseLost, NotFound, PersistenceFault
 
 
 def _json(value):
@@ -413,7 +413,7 @@ class SwarmStore:
     def _runtime(self, db, runtime_id, generation):
         row = db.execute("SELECT * FROM runtime_lock WHERE singleton=1").fetchone()
         if not row or row["runtime_id"] != runtime_id or row["generation"] != generation or row["lease_until"] <= self.clock():
-            raise Conflict("Runtime lease is stale")
+            raise LeaseLost("Runtime lease is stale")
 
     def heartbeat(self, runtime_id, generation, *, ttl=30):
         with self.transaction() as db:

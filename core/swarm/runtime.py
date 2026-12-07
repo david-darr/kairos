@@ -5,11 +5,14 @@ Real adapters must satisfy the Worker contract before future integration.
 """
 import asyncio
 import json
+import logging
 import uuid
 from dataclasses import dataclass, field
 
 from .checkpoints import save_handoff
 from .models import Assignment, Conflict, EventKind, PersistenceFault
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -79,6 +82,9 @@ class SwarmRuntime:
         except asyncio.CancelledError:
             pass
         except Exception as exc:
+            # The only record of why the runtime stopped: _fail just stores the
+            # exception, and nothing else reads it until a request fails.
+            logger.error("Swarm runtime monitor stopped: %s: %s", type(exc).__name__, exc, exc_info=exc)
             self._fail(exc)
 
     def _detach(self, task):
