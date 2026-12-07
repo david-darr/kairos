@@ -122,6 +122,7 @@
   .kairos-redesign .design-page > .design-page-canvas { flex: 1; min-height: 0; }
   .kairos-redesign [data-view="library"] .design-page > .design-page-header > :is(.design-back, .design-page-identity, .workspace-round) { display: none; }
   .kairos-redesign [data-view="library"] .design-page > .design-page-header { display: flex; min-height: 0; padding: 0 12px 6px; border-bottom: 0; background: transparent; }
+  .kairos-redesign [data-view="library"] .design-page .design-toolbar-start { display: none; }
   .kairos-redesign [data-view="library"] .makes-toolbar > .btn { display: none; }
   .kairos-redesign [data-view="library"] .makes-toolbar { margin-bottom: 0; }
 }

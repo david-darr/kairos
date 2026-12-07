@@ -185,7 +185,9 @@ function pageTitle() {
 }
 
 function placeMenu() {
-  const show = mobileOn() && !document.querySelector(NO_BUTTON) && !(keyboardLift(innerHeight, window.visualViewport) > 0);
+  // A make or a design open from Library covers a phone's screen under its own pills (makes-gallery.css, 600px and under): no menu button over it.
+  const fullScreenMake = matchMedia('(max-width: 600px)').matches && !!document.querySelector('#view-content :is(.makes-page, .design-page)');
+  const show = mobileOn() && !fullScreenMake && !document.querySelector(NO_BUTTON) && !(keyboardLift(innerHeight, window.visualViewport) > 0);
   const title = show ? (anchor?.isConnected && anchor.getClientRects().length ? anchor : pageTitle()) : null;
   if (anchor && anchor !== title) { anchor.classList.remove('ms-menu-indent'); anchor.style.removeProperty('--ms-menu-pad'); }
   if (title && title !== anchor) {

@@ -264,6 +264,7 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, base })
         await waitFor("!!document.querySelector('.design-page .design-canvas') && document.querySelector('.design-page .makes-phone-badge')?.textContent === 'Design'", 15000);
         await delay(600);
         await covers('.design-page', 'a design opened from Library');
+        assert.equal(await js("(() => { const m = document.querySelector('.ms-menu-btn'); return !m || m.hidden || !m.getClientRects().length; })()"), true, 'no sidebar menu button over a full-screen design');
         assert.deepEqual(await small('.design-page .makes-phone-bar button'), [], 'every pill control of the design page is a 44px target');
         await shot('makes-phone-design-library');
         await click('.design-page .makes-phone-close');
