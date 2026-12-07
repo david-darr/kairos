@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "3f633391e5fd5b9d09a0395c9061dc05b61850aa59b1eba6473458429cb95d72",
+  "app.js": "2a6c03760084c5f065ff888a670eda5add1089a7b2241508a7227fa90eccf0f3",
   "fixtures.js": "1d9bd05a5b6ad5c11552d68f8f133d14e8ac18243d9d6cad9b87eceb8f069233",
   "index.html": "f18c3ebfb0c4cce9864212fa700278a0c8c9e1273febe791213781709e61f714",
   "shim.js": "1600be44c99a0cedb40a9198cda8440c08003e807a74aa1779f8e315dd5a64a7",
@@ -1582,7 +1582,7 @@
   "static/js/chatPaneStack.js": "d89bc1d9d715a00e9490e218884342aec1f2a79f646aa586515f42e643d4baf6",
   "static/js/chatPaneState.js": "70d2455b097d1ce85f10ee52973f1803d6e58e677a02e1232ac01a725d4a9254",
   "static/js/chatPaneToolbar.js": "5c834e16f66cab68cb5ea6cc87d55590703cc9a0419d7cc7ccd6032b5a0ef337",
-  "static/js/chatRailContext.js": "c01528796b07b310085f7835dd5b9c0ad7dde04e90f9e1aa8d7aeb243c95b792",
+  "static/js/chatRailContext.js": "724a0ebc2665cb010eefc9e5f21041ea020f6dd0d470756d8ca2ace247490178",
   "static/js/chatRailSections.js": "a75e8a1d44d81ca1b47fbb472958b48cb9fcab37dcf27a9db7c10f9a09712a88",
   "static/js/chatReferences.js": "b2fc8c1cde6842d0086d428f531ce85fe34d527960e70e3a26d56b383d0e9e49",
   "static/js/chatScrollAnchor.js": "11cba2f191c6c8595159d312509d8e5224a2e90c4250c2f16e689dad6e6fa27e",
@@ -1773,7 +1773,7 @@
   "static/js/topBlur.js": "8711e3d033afe8b3323f041d6bdab2de8ef18f2e71092cef5bbe8bc9294391e9",
   "static/js/turnEndpoint.js": "bda0823d8196632b1db02cac31be9427b9538a7cbaaf755e302721308879e6e6",
   "static/js/usage-overlay.js": "3f10eb0b578f4031ba97caa79556a4b27c758366c9e85c734cf59d483cf15b6f",
-  "static/js/usageMeter.js": "fa089bddc6993f23da5007729765a12b4aa04d3134bd3067bafff8dd12450ffc",
+  "static/js/usageMeter.js": "c621553d89214014cce13c20634fc24f36bbda53547e61979d80567e26de129d",
   "static/js/vaultEditor.js": "9e1f3794db0e8e412cbe6e8ff21ddcda80fce20e58b9fd9e9875e68f8febf463",
   "static/js/vaultExplorer.js": "94cf12cf65a1eb9b7eec58897a5d360817e3ef76c4fcd0851fd1457a7cc5aae1",
   "static/js/vaultGraph.js": "4a9e913285296b69bef61066b063a212449347aa301224124ab673436db87d0d",
