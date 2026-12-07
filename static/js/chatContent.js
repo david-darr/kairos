@@ -16,6 +16,7 @@ import { installMakesDrafts } from './makesDraft.js';
 import { mobileOn } from './mobileShared.js';
 import { inlineMedia, fileCard, arrangeMedia, addSourceCards } from './mediaInline.js';
 import { mediaKind, isInlineMedia, contentURL } from './mediaItems.js';
+import { mountMermaid, openFenceAtEnd } from './chatMermaid.js';
 
 const GENERATED = /^\/generated-(?:images|files)\/[^/?#]+$/;
 const ARTIFACT_URL = /^(?:\/generated-(?:images|files)\/[^/?#]+|\/chat-files\/[a-f0-9]{24}|\/designs\/[a-f0-9]{12}|\/makes\/[a-f0-9]{12})$/;
@@ -170,7 +171,9 @@ export function renderMessageBody(body, text, sessionId, rich = true, { live = f
     const wrap = el('div', { class: 'chat-table-wrap', tabindex: '0', role: 'region', 'aria-label': 'Response table' });
     table.replaceWith(wrap); wrap.append(table);
   }
-  for (const code of fragment.querySelectorAll('pre > code')) {
+  const codes = [...fragment.querySelectorAll('pre > code')];
+  const lastOpen = live && openFenceAtEnd(text);
+  for (const code of codes) {
     const raw = code.textContent;
     const language = [...code.classList].find(c => c.startsWith('language-'))?.slice(9) || 'text';
     highlightCode(code, raw, language);
@@ -180,6 +183,7 @@ export function renderMessageBody(body, text, sessionId, rich = true, { live = f
     block.append(el('div', { class: 'chat-code-header' }, [
       el('span', { text: language }), el('button', { type: 'button', text: 'Copy code', onclick: () => copyText(raw) }),
     ]), pre);
+    if (language === 'mermaid') mountMermaid(block, raw, { open: lastOpen && code === codes.at(-1) });
   }
   if (used.size || reuse.size) {
     for (const key of [...reuse.keys()]) if (!used.has(key)) reuse.delete(key);

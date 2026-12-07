@@ -106,7 +106,7 @@ const server = http.createServer(async (req, res) => {
     // Mirrors core/middleware.py's real header, frame-src included — the
     // whole point of reproducing it here is that a CSP difference between
     // fixture and product hides exactly this class of bug.
-    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' https:");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; frame-src 'self' https:");  // img-src as core/middleware.py
     res.end('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/static/css/style.css"><link rel="stylesheet" href="/static/css/chat.css"><link rel="stylesheet" href="/static/css/mascot.css"><link rel="stylesheet" href="/static/css/redesign-chat.css"><link rel="stylesheet" href="/static/css/redesign-sidebar.css"><link rel="stylesheet" href="/static/css/media-viewer.css"></head><body><div id="view-content" class="view active" style="height:100vh"></div></body></html>'); return;
   }
   if (url.pathname.startsWith('/api/')) {
@@ -995,6 +995,31 @@ app.whenReady().then(async () => {
     await js(`import('/static/js/chatContent.js').then(m => { const node=document.createElement('div'); node.id='security-test'; document.body.append(node); m.renderMessageBody(node, ${JSON.stringify(attack)}, 's1'); })`);
     assert.equal(await js("document.querySelectorAll('#security-test img, #security-test iframe, #security-test script, #security-test .artifact-panel, #security-test a').length"), 0);
     await js("document.querySelector('#security-test').remove()");
+    // Mermaid diagrams in replies (2026-12-07): drawn as an image, scripts and clicks inert, broken ones stay code,
+    // and a block still streaming in (fence not closed) is not drawn yet.
+    const fence = '```';
+    const diagrams = `${fence}mermaid\nflowchart LR\n  A[Start] --> B{Ok?}\n  B -->|yes| C[Done]\n${fence}\n\n`
+      + `${fence}mermaid\nflowchart LR\n  X["<img src=x onerror=window.__xss=1>"] --> Y\n  click X call alert()\n  click Y "javascript:window.__xss=1"\n${fence}\n\n`
+      + `${fence}mermaid\nflowchart LR\n  A -->\n${fence}\n`;
+    await js(`import('/static/js/chatContent.js').then(m => { const node=document.createElement('div'); node.id='mermaid-test'; document.body.append(node); m.renderMessageBody(node, ${JSON.stringify(diagrams)}, 's1'); })`);
+    for (let i = 0; !(await js("document.querySelectorAll('#mermaid-test .chat-mermaid:not(.is-pending)').length===3")); i++) {
+      if (i > 300) throw Error('Timed out drawing Mermaid diagrams');   // the library is 5.6 MB; first load can take a few seconds
+      await delay(100);
+    }
+    const [good, hostile, broken] = ['0', '1', '2'].map(i => `document.querySelectorAll('#mermaid-test .chat-mermaid')[${i}]`);
+    assert.ok(await js(`${good}.classList.contains('is-diagram') && /^blob:/.test(${good}.querySelector('img.chat-mermaid-image').src) && getComputedStyle(${good}.querySelector('pre')).display==='none'`), 'A Mermaid block shows its diagram');
+    const svgOf = block => `import('/static/js/chatMermaid.js').then(m => m.drawnSvg(${block}.querySelector('img')?.src) || '')`;
+    assert.ok(await js(`${svgOf(good)}.then(t => t.includes('<svg') && t.includes('Start'))`), 'The diagram is the drawn SVG');
+    assert.ok(await js(`${good}.querySelector('img').decode().then(() => ${good}.querySelector('img').naturalWidth > 0)`), 'The diagram image loads');
+    assert.ok(await js(`${svgOf(hostile)}.then(t => !/<script|<img|onerror|javascript:/i.test(t))`), 'A hostile diagram carries no script, image, handler or javascript: link');
+    assert.ok(await js(`!${broken}.classList.contains('is-diagram') && !!${broken}.querySelector('.chat-mermaid-note') && getComputedStyle(${broken}.querySelector('pre')).display!=='none'`), 'A broken diagram stays as code with a note');
+    await js(`${good}.querySelector('.chat-mermaid-toggle').click()`);
+    assert.ok(await js(`!${good}.classList.contains('is-diagram') && getComputedStyle(${good}.querySelector('pre')).display!=='none' && ${good}.querySelector('.chat-mermaid-toggle').textContent==='Diagram'`), 'Code shows the source');
+    await js(`import('/static/js/chatContent.js').then(m => m.renderMessageBody(document.querySelector('#mermaid-test'), ${JSON.stringify(fence + 'mermaid\nflowchart LR\n  A --> B\n')}, 's1', true, { live: true }))`);
+    assert.equal(await js("document.querySelectorAll('#mermaid-test .chat-mermaid').length"), 0, 'A diagram still streaming in stays as code');
+    await delay(300);
+    assert.equal(await js("window.__xss || 0"), 0, 'Nothing in a diagram ran');
+    await js("document.querySelector('#mermaid-test').remove()");
     // Set here rather than earlier because the "Use CLI default" step above
     // legitimately clears it (a model change invalidates the reading). The
     // composer-overflow assertion below is only meaningful with the meter

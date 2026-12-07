@@ -50,6 +50,14 @@
 .chat-code-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--border); color: var(--text-faint); font: 11px/1.5 var(--font-mono, monospace); }
 .chat-code-header button { background: none; color: var(--text-dim); padding: 3px 5px; border: 0; cursor: pointer; font: inherit; }
 .chat-code-header button:hover { color: var(--text); }
+/* Mermaid diagrams in replies (chatMermaid.js): the diagram replaces the code until Code is chosen. */
+.chat-mermaid .chat-mermaid-toggle { margin-left: auto; }
+.chat-mermaid.is-diagram pre { display: none; }
+.chat-mermaid:not(.is-diagram) .chat-mermaid-view:not(:has(.chat-mermaid-note)) { display: none; }
+.chat-mermaid-view { padding: 16px; overflow-x: auto; text-align: center; }
+.chat-mermaid-image { display: inline-block; max-width: 100%; height: auto; }
+.chat-mermaid-note { color: var(--text-faint); font-size: 12px; text-align: left; padding: 0; }
+.chat-mermaid:not(.is-diagram) .chat-mermaid-view:has(.chat-mermaid-note) { padding: 0 16px 12px; }
 .chat-prose pre { margin: 0; padding: 16px; overflow-x: auto; white-space: pre; line-height: 1.65; }
 .chat-prose pre code { background: none; }
 .chat-table-wrap { max-width: 100%; overflow-x: auto; margin: 1em 0; border: 1px solid var(--border); border-radius: 10px; }
