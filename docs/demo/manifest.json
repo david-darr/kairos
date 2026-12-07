@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "07e0585b8b6060bae8303bc6484d8a663813d34bcfb6fd35c5d451cfb9fc1774",
+  "app.js": "e1edf7cde65a3f3089a6f4ee37381ff7e69745de4ed6c86b38f353c846c83777",
   "fixtures.js": "7aab02015c007dc70e9f7a0e0c0ca5f33f500388da926ec9b0ef1caa04d2b6ec",
   "index.html": "f18c3ebfb0c4cce9864212fa700278a0c8c9e1273febe791213781709e61f714",
   "shim.js": "1600be44c99a0cedb40a9198cda8440c08003e807a74aa1779f8e315dd5a64a7",
@@ -1386,7 +1386,7 @@
   "static/js/agentModelPicker.js": "9ce4a03eb964b6d5f56352356b4bad28e04c5af0208a32dcc29ace2d393f103b",
   "static/js/agentProfile.js": "b0f9f570f3851f6414fd3ecbbb23ac41c28c5354be7d35c89634c72768837c24",
   "static/js/agentsMessenger.js": "38b24c0e6a33bc166572f4bfbfb1208fe86dcc05029a765d5cdc2d3e2e887d70",
-  "static/js/api.js": "e4402a7eb064143cb6ee3f0be4f3ffa87da62e076dc3e906136efa01ca7a5b10",
+  "static/js/api.js": "ed4fb728bd5efb8d218656be3cdeda8fcfb9e8452b01dd8918cf8fe7ee960a62",
   "static/js/app.js": "88644a9ed2b13f4c6d5dcbee5101de952856ecc9f96aa7f69a9a968d40772acb",
   "static/js/appMarks.js": "d05433f8f68b923c3840b43c62f13c8cdc5e3e1663bf19e8f2e55abf749e49e9",
   "static/js/appModes.js": "e8363680ba489e423d8a1ab59627b9667fdd55af249017087541127bebac31ea",
@@ -1588,9 +1588,9 @@
   "static/js/chatScrollAnchor.js": "11cba2f191c6c8595159d312509d8e5224a2e90c4250c2f16e689dad6e6fa27e",
   "static/js/chatSessionRail.js": "d79f0fb2dc7960c208f031a2e5288f7d99e7fdeee6641adfcf9150a502290895",
   "static/js/chatSidePanel.js": "0255b4005e400f973377ad41f189de22e2aee0a6f1045300079a813c85763b64",
-  "static/js/chatStream.js": "fb73a065536b963d7f23f541ee80721cd64de8a9fad714d8947ea51fe787b887",
+  "static/js/chatStream.js": "5f58b5558d0047f15e05c87f2712d15c9615daff088b79b0dfe7f29cf092238b",
   "static/js/chatTimeline.js": "86cea48a4355adc763825edf1a34a9fdff7baf26a5c2b8cd8d2b5040a3377ff3",
-  "static/js/chatTrash.js": "a1709b968389053f634825f90189ed2eb28e5af3afa24a3665744021c7f4eda2",
+  "static/js/chatTrash.js": "277b940735c2343fe96deff2f0008452dd822850c23e2d796c5c697990b5e319",
   "static/js/chatUsageRing.js": "3552a6567944fe7ab1e2078e397ebbd833f2e08c3286cf8223d6e5d9257a45a9",
   "static/js/chatWindowRoute.js": "7984ba67458719aae55bc7b9fdb609f1693ce99be733a2567b37de01ac3d0edf",
   "static/js/chatWorkModel.js": "b4a08ddeb3ac50e16681543a65a76d292fa8672f22b3224816d73f511cd49f2c",

@@ -509,6 +509,9 @@ app.whenReady().then(async () => {
     await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
     await waitFor("!document.querySelector('#usage-meter')");
     // A local/API chat's window split by part (unit 5): one bar, a row per part, estimates marked.
+    // (A Claude Code or Codex chat builds its own requests, so it shows only the engine's parts: see the CLI case below, b43a0b20.)
+    const cliModel = chats.s1.usage.model;
+    chats.s1.usage.model = { ...cliModel, provider: 'Local', kind: 'local' };
     chats.s1.context_state = { ...chats.s1.context_state, parts: [
       { key: 'system', label: 'System prompt', tokens: 2100, estimated: true }, { key: 'tools', label: 'Tool definitions', tokens: 3600, estimated: true },
       { key: 'memory', label: 'Memory and skills', tokens: 900, estimated: true }, { key: 'conversation', label: 'Conversation', tokens: 38400, estimated: true }] };
@@ -517,6 +520,19 @@ app.whenReady().then(async () => {
     assert.deepEqual(await js("[...document.querySelectorAll('#usage-meter .usage-context-part')].map(p => p.querySelector('.usage-context-label').textContent + ' ' + p.querySelector('.usage-context-tokens').textContent)"),
       ['System prompt ~2.1K', 'Tool definitions ~3.6K', 'Memory and skills ~900', 'Conversation ~38K']);
     await capture('chat-details-breakdown');
+    await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+    await waitFor("!document.querySelector('#usage-meter')");
+    // A Claude Code chat: the bar and rows are the engine's own parts; what Kairos sends is listed beside them, never in the bar;
+    // the Kairos estimate (`parts`) is ignored because the engine builds its own requests.
+    chats.s1.usage.model = cliModel;
+    chats.s1.context_state = { ...chats.s1.context_state,
+      engine_parts: [{ key: 'system', label: 'System prompt', tokens: 8000 }, { key: 'messages', label: 'Messages', tokens: 30000 }],
+      kairos_parts: [{ key: 'instructions', label: 'Kairos instructions', tokens: 1200, estimated: false }] };
+    await openDetails();
+    await waitFor("document.querySelectorAll('#usage-meter .usage-context-segment').length===2");
+    assert.deepEqual(await js("[...document.querySelectorAll('#usage-meter .usage-context-part')].map(p => p.querySelector('.usage-context-label').textContent + ' ' + p.querySelector('.usage-context-tokens').textContent)"),
+      ['System prompt 8.0K', 'Messages 30K', 'Kairos instructions 1.2K']);
+    assert.ok(await js("document.querySelector('#usage-meter .usage-meter-source').textContent.includes('Parts as the engine reports them')"), 'the card says the parts come from the engine');
     await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
     await waitFor("!document.querySelector('#usage-meter')");
     // No context reading, but recorded runs: the popover's line says n/a and Chat details still shows the stored usage.

@@ -529,7 +529,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, de
   const openReads = tally(mark);
   console.log('EFFICIENCY chat_open_requests total=' + Object.values(openReads).length + ' GETs=' + (reads.length - mark) + ' writes=' + (writes.length - wmark) + ' ' + JSON.stringify(openReads));
   noRepeats(openReads, 'opening a chat from Home');
-  assert.ok(reads.length - mark <= 12, 'opening a chat from Home is at most 12 GETs (3 are the closed computer), got ' + (reads.length - mark));
+  assert.ok(reads.length - mark <= 13, 'opening a chat from Home is at most 13 GETs (3 are the closed computer, 1 is the Recently deleted count, 2026-12-06), got ' + (reads.length - mark));
   assert.equal(writes.length - wmark, 0, 'opening a chat writes nothing');
   mark = reads.length;
   await navigate('chat', { sessionId: 's2' }).catch(() => {}); await quiet(2600);

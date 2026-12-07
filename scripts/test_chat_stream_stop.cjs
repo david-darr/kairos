@@ -88,6 +88,23 @@ const path = require('node:path');
   assert.equal(first.getInFlight('forge-test').status, 'stopped');
   assert.equal(first.stopTurn('forge-test'), false);
 
+  // A snapshot that was fetched for the previous turn can arrive after the next message was sent (a fast reply, a busy page):
+  // it shows the old turn finished, and must not finish the new one with the old turn's text (chat-scroll-checks, 2026-12-06).
+  {
+    const entry = first.startTurn('stale-test', 'Forge', 'Next message', []);
+    const old = { turnId: 'old-turn', sessionTitle: 'Forge', prompt: 'Earlier message', text: 'Earlier reply', startedAt: 1, status: 'done', stopping: false,
+      permission: null, toolEvents: [], toolSteps: [], handoffs: null, runId: null, error: null, revision: 9 };
+    viewers[0].send({ type: 'snapshot', runs: { 'stale-test': old } });
+    assert.equal(first.getInFlight('stale-test'), entry, 'the old turn does not replace the new one');
+    assert.equal(entry.status, 'processing');
+    assert.equal(entry.prompt, 'Next message');
+    assert.equal(entry.text, '');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(first.getInFlight('stale-test'), entry, 'nor does it once the server has accepted the new turn');
+    assert.equal(entry.turnId, 'turn-1');
+    assert.equal(entry.text, '');
+  }
+
   // The slow-reply notice, the Ollama detail and the lost-contact state
   // (static/js/waitNotice.js, fed by chatStream's last-packet time).
   const notice = await import('data:text/javascript;base64,' + Buffer.from(

@@ -26,7 +26,7 @@ function sharedGet(path, options) {
 
 // A "something changed" event means the server's answer may differ, so the share is dropped
 // (this listener is registered first, so it runs before the views' own refresh handlers).
-for (const name of typeof document === "undefined" ? [] : ["jarvis:agents-changed", "jarvis:tabs-changed", "kairos:models-changed", "kairos:addons-changed", "kairos:design-changed", "kairos:forge-apps", "kairos:forge-projects", "kairos:turn-state"]) {
+for (const name of typeof document === "undefined" ? [] : ["jarvis:agents-changed", "jarvis:tabs-changed", "kairos:models-changed", "kairos:addons-changed", "kairos:design-changed", "kairos:forge-apps", "kairos:forge-projects", "kairos:turn-state", "kairos:chat-trash"]) {
   document.addEventListener(name, () => { sharedReads.clear(); recentReads.clear(); });
 }
 
@@ -35,10 +35,10 @@ export function clearSharedReads() { sharedReads.clear(); recentReads.clear(); }
 
 // A slow-changing JSON GET (the signed-in user, the connection and project lists) reused for 30 s,
 // so reopening Chats or Home does not ask again. Any write, change event or finished turn drops it.
-export async function apiRecent(path) {
+export async function apiRecent(path, options = {}) {
   const hit = recentReads.get(path);
   if (hit && Date.now() - hit.at < RECENT_MS) return structuredClone(hit.value);
-  const value = await api(path);
+  const value = await api(path, options);
   if (value && typeof value === "object" && !(value instanceof Response)) recentReads.set(path, { at: Date.now(), value: structuredClone(value) });
   return value;
 }

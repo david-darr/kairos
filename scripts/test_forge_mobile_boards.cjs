@@ -85,6 +85,9 @@ console.log('Forge mobile board data, priority, DOM stability and desktop restor
 context.edgeBlur = () => el('blur');
 context.longPress = () => () => {};
 context.setTimeout = setTimeout; context.clearTimeout = clearTimeout;
+// Recently deleted (chatTrash.js) needs the real DOM and api; the list only has to mount it for Forge sessions and dispose it.
+const trashMounts = []; let trashDisposed = false;
+context.chatTrashToggle = options => { trashMounts.push(options); return { button: el('button', { text: 'Recently deleted' }), dispose: () => { trashDisposed = true; } }; };
 context.ICONS.search = '<svg/>';
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../static/js/mobileForgeSessions.js'), 'utf8').replace(/^import .*;$/gm, '').replace(/export /g, ''), context);
 const historyPage = el('section');
@@ -106,4 +109,7 @@ assert.equal(historyPage.querySelector('counts').textContent, '9/2');
 history.update([], [], () => {});
 assert.equal(historyPage.querySelector('empty').textContent, 'No sessions yet.');
 history.dispose();
+assert.equal(trashMounts.length, 1, 'Recently deleted is mounted once');
+assert.equal(trashMounts[0].only({ is_forge: true }) && !trashMounts[0].only({ is_forge: false }), true, 'Recently deleted lists Forge sessions only');
+assert.equal(trashDisposed, true, 'Recently deleted is disposed with the list');
 console.log('Forge session date groups, priority, real diff counts and empty state pass.');
