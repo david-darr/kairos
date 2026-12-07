@@ -176,6 +176,8 @@ async function workspaceRefresh() {
     window: {}, matchMedia: () => ({ matches: false }), ICONS: {},
     paneIsOpen: () => false, isBrowserOpen: () => false,
     mountChatPane: () => ({ dispose() {} }),
+    // The website view (chatWorkspacePreview.js, wave 4 W5), as far as the pane uses it.
+    createWebsitePreview: () => ({ node: el(), show() {}, hide() {}, dispose() {} }),
     panelHead: () => ({ head: el(), setSub() {} }),
     createTree: () => ({ element: el(), select() {}, reveal() {}, focus() {}, setRoot() {},
       dispose() {}, refresh() { treeRefreshes++; }, setChanges() {} }),

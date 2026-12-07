@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "820183513e1c4fe54635d9c8c5d431393393688a5968dac5cf5f88887e3498d0",
+  "app.js": "a6d2d7e2fae167a47991fc10c7c6573f62c6330474f71b7c7afb6507d415725f",
   "fixtures.js": "06b37cdd663c19b4a1abadeb4e0bb458ff0f9af61fbfbd17fcdf8109bb4a970d",
   "index.html": "f18c3ebfb0c4cce9864212fa700278a0c8c9e1273febe791213781709e61f714",
   "shim.js": "1600be44c99a0cedb40a9198cda8440c08003e807a74aa1779f8e315dd5a64a7",
@@ -1645,7 +1645,7 @@
   "static/js/kip.js": "f8be5017a95dcfccc0481969d78dfab83448e846ee09ad37ba3bbc8beef7514c",
   "static/js/kipAccess.js": "c3588297f4458ce4a75ec1370503647196e535ffc04f7d66145de81e2b6354e7",
   "static/js/kipAccessModel.js": "771d881bc3328a807a5f2c1ade16cbcb3e51d99987e59b0bcb2c18d3609ce4c5",
-  "static/js/kipCompanion.js": "e2838302efcd9bc6db9fed158a3f3242dd891a5072afab9543ad8245c4b5b35b",
+  "static/js/kipCompanion.js": "c5b8704e769287548e1cbed7f857bfdce2a05793e499eba997276d8c210a9eb0",
   "static/js/kipLooks.js": "70f312c05f89b0d09db438802c76279ee608e9817fc846cdf05be25368a07c49",
   "static/js/kipLooksModel.js": "3ce853c70cc740e7e48fa39cff6f7c62a2949c4a8eac181b4f7fc3ddfe64d343",
   "static/js/kipPanel.js": "b39d5c71ff448af9ec801cb4fe555ed718db7665422fc6f6ab88ec0a06ed1a87",

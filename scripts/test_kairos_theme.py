@@ -25,6 +25,7 @@ ALLOWED_FILES = {
     "js/views/appearancePanel.js": "the base colors a person can pick",
     "js/browseLook.js": "the colours a person can pick for Browse's own look",
     "js/browseHome.js": "Speed Dial tile colours, picked from a site's name",
+    "js/kipLooksModel.js": "Kip's preset looks and the colours a described look can name (services/agent_service.py COLORS)",
 }
 # Single literals allowed elsewhere, each with why.
 ALLOWED_SNIPPETS = (
