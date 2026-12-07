@@ -166,9 +166,16 @@ export function mountChatPane(host, panel, close, { onDrag, sharedRoot = false, 
   }
   if (!animateDocuments) host.classList.remove('pane-opening');
   let hostWidth = host.clientWidth;
+  // Synced in the next frame, never inside the observer's own delivery: the width it writes resizes the pane and the
+  // transcript, which other observers watch (a "ResizeObserver loop" when the pane opened a PDF, chat-smoke 2026-12-07).
+  let syncFrame = 0;
   const observer = new ResizeObserver(() => {
-    if (host.clientWidth !== hostWidth) { stopEntrance(); hostWidth = host.clientWidth; }
-    sync();
+    if (syncFrame) return;
+    syncFrame = requestAnimationFrame(() => {
+      syncFrame = 0;
+      if (host.clientWidth !== hostWidth) { stopEntrance(); hostWidth = host.clientWidth; }
+      sync();
+    });
   });
   observer.observe(host);
   window.addEventListener('resize', onWindowResize);
@@ -183,7 +190,7 @@ export function mountChatPane(host, panel, close, { onDrag, sharedRoot = false, 
       holdReadingPositions();
       stopEntrance();
       stopDrag(); setMaximized(false);
-      observer.disconnect(); window.removeEventListener('resize', onWindowResize);
+      observer.disconnect(); cancelAnimationFrame(syncFrame); window.removeEventListener('resize', onWindowResize);
       motion.removeEventListener('change', onMotionChange);
       handle.remove();
       hosting?.release();

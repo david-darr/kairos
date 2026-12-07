@@ -220,7 +220,13 @@ export function mountChatSidePanel({ host, main }) {
   classes.observe(host, { attributes: true, attributeFilter: ['class'] });
   const onResize = () => { if (shown) { place(); layout(shown); } sync(); };
   window.addEventListener('resize', onResize);
-  const observer = new ResizeObserver(() => { if (shown?.wide) size(); });
+  // Sized in the next frame, never inside the observer's own delivery: the width it writes resizes the panes other
+  // observers watch (a "ResizeObserver loop" when the Makes pane opened a PDF, chat-smoke 2026-12-07).
+  let sizeFrame = 0;
+  const observer = new ResizeObserver(() => {
+    if (sizeFrame) return;
+    sizeFrame = requestAnimationFrame(() => { sizeFrame = 0; if (shown?.wide) size(); });
+  });
   observer.observe(host);
 
   const api = current = {
@@ -232,7 +238,7 @@ export function mountChatSidePanel({ host, main }) {
     steppedAside: () => paneOpen(),
     dispose() {
       if (disposed) return;
-      disposed = true; classes.disconnect(); observer.disconnect();
+      disposed = true; classes.disconnect(); observer.disconnect(); cancelAnimationFrame(sizeFrame);
       window.removeEventListener('resize', onResize); document.removeEventListener('keydown', onKey, true);
       host.classList.remove('has-side-panel', 'side-panel-wide', 'side-dragging'); host.style.removeProperty('--chat-side-main');
       handle.remove(); backdrop.remove(); panel.dispose();

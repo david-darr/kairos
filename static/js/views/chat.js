@@ -1459,7 +1459,20 @@ export async function render(container, tabId, options = {}) {
   main.append(messages, dock);
   const timeline = mountChatTimeline(main, messages, () => activeSessionId);
   activeTimeline = timeline;
-  const dockObserver = new ResizeObserver(() => main.style.setProperty('--composer-height', `${dock.offsetHeight}px`));
+  // The composer's height is the space the transcript keeps below its last message. Like the header's below: written in
+  // the next frame and only when it changed, never inside the observer's own delivery (it resizes the transcript, which
+  // other observers watch; written inline it made chat-smoke's "ResizeObserver loop" when the Makes pane opened a PDF).
+  let dockFrame = 0, dockShown = '';
+  const dockObserver = new ResizeObserver(() => {
+    if (dockFrame) return;
+    dockFrame = requestAnimationFrame(() => {
+      dockFrame = 0;
+      const height = `${dock.offsetHeight}px`;
+      if (height === dockShown) return;
+      dockShown = height;
+      main.style.setProperty('--composer-height', height);
+    });
+  });
   dockObserver.observe(dock);
   // The header floats over the transcript (redesign-chat.css): its height is the space the transcript keeps above its first
   // message and below which its scroll bar starts. Written in the next frame and only when it changed, never inside the
@@ -1695,6 +1708,7 @@ export async function render(container, tabId, options = {}) {
     toolsObserver.disconnect();
     menuStateObserver.disconnect();
     dockObserver.disconnect();
+    cancelAnimationFrame(dockFrame);
     headObserver.disconnect();
     cancelAnimationFrame(headFrame);
     dock.getAnimations().forEach(animation => animation.cancel());

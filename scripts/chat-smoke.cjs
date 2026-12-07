@@ -339,7 +339,8 @@ app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('#library-smoke .library-chat-heading').textContent"), 'A focused workspace');
     await js("{ const input=document.querySelector('#library-smoke input[placeholder^=\"Search documents\"]'); input.value='notes.md'; input.dispatchEvent(new Event('input')); }");
     await waitFor("document.querySelectorAll('#library-smoke .library-chat-files .document-card').length===1");
-    assert.ok(await js("document.querySelector('#library-smoke #library-grid').textContent.includes('No documents match')"));
+    // The documents grid searches the server (refreshGrid); the chat files above filter at once. Wait for the grid.
+    await waitFor("document.querySelector('#library-smoke #library-grid').textContent.includes('No documents match')");
     await js("document.querySelector('#library-smoke').remove()");
     await js("document.querySelector('#chat-messages').scrollTop=0");
     await capture('desktop-chat');
