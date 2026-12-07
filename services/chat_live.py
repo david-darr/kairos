@@ -316,6 +316,8 @@ def _client_error(error: Exception) -> str:
         return "The selected model is rate limited. Choose another model to retry."
     if kind == "request_error":
         return "The message could not be completed. Check its attachments and references before retrying."
+    if message := chat_service.user_error_message(error):
+        return message
     return "The selected model failed. Check its connection or choose another model. Any partial reply has been saved."
 
 

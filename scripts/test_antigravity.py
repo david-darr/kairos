@@ -341,6 +341,29 @@ class KillTreeTests(unittest.IsolatedAsyncioTestCase):
                  patch.object(codex_brain.asyncio, 'create_subprocess_exec', new=AsyncMock(return_value=killer)):
                 self.assertEqual(await codex_brain._kill_process_tree(Proc()), confirmed, code)
 
+    async def test_taskkill_not_found_while_still_running_is_not_a_stop(self):
+        """128 with the process still alive (taskkill refused): only the parent gets killed, so no confirmation."""
+        from core import codex_brain
+
+        class Running:
+            pid, returncode = 4242, None
+            killed = False
+            def kill(self):
+                self.killed = True
+            async def wait(self):
+                if not self.killed:
+                    await asyncio.sleep(30)
+                self.returncode = 1
+                return 1
+
+        killer = AsyncMock()
+        killer.wait.return_value = 128
+        proc = Running()
+        with patch.object(codex_brain.sys, 'platform', 'win32'), \
+             patch.object(codex_brain.asyncio, 'create_subprocess_exec', new=AsyncMock(return_value=killer)):
+            self.assertFalse(await codex_brain._kill_process_tree(proc))
+        self.assertTrue(proc.killed)
+
 
 if __name__ == '__main__':
     unittest.main()

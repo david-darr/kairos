@@ -1180,7 +1180,11 @@ class Brain:
                             self.last_turn_usage = reported
                     self.cli_session_id = message.session_id or self.cli_session_id
                     if message.is_error:
-                        raise RuntimeError("Claude Code reported an unsuccessful turn")
+                        # The result text says why. It is kept in the error only for a prompt that
+                        # did not fit, so the chat can tell the person to compact (chat_service.user_error_message).
+                        why = message.result if isinstance(message.result, str) else ""
+                        raise RuntimeError("Claude Code reported an unsuccessful turn"
+                                           + (f": {why[:300]}" if runs.error_class(why) == "overflow" else ""))
                     if tool_round and end_segment():
                         yield runs.interim()
                     elif not has_text and not used_tools and message.result:
