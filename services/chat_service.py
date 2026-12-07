@@ -25,7 +25,7 @@ from fastapi import HTTPException
 
 from claude_agent_sdk import CLIJSONDecodeError
 
-from core import attachments, chat_files, cli_env, file_checkpoints, helpers, logs as log_files, mcp_oauth, model_catalog, model_endpoints, model_marks, permissions, runs, token_usage
+from core import attachments, chat_files, cli_env, compaction_limits, file_checkpoints, helpers, logs as log_files, mcp_oauth, model_catalog, model_endpoints, model_marks, permissions, runs, token_usage
 from core import brain as brain_module
 from core import connector_products, goal_block, system_prompt, voice_style, work_steps
 from core.brain import Brain
@@ -346,6 +346,75 @@ def _build_brain(endpoint: dict, session_id: Optional[str], is_admin: bool = Fal
                          agent_prompt=agent_prompt, window=window, reply_style=reply_style, **forge_options)
 
 
+REPLAY_WINDOW_SHARE = 3  # a replay or one summary request may fill at most 1/3 of the model's window
+DEFAULT_REPLAY_WINDOW = 200_000  # tokens, when the model's window is not known
+COMPACTED_NOTE_MARKER = "[Earlier parts of this conversation were compacted"  # core/session_manager.py::effective_messages
+
+
+def _model_window_tokens(endpoint: dict, session_id: Optional[str] = None) -> int:
+    """The model window, in tokens, that a replay or summary request must fit: the catalog's for a Claude
+    Code model (core/compaction_limits.py caps a 1M one at its usable window), a local connection's own cap,
+    an API model's known capacity, else a conservative DEFAULT_REPLAY_WINDOW. Found live 2026-12-06: a chat
+    of ~1,000,000 characters from Codex was replayed whole into Sonnet and could never be answered."""
+    model = ((session_manager.get_session(session_id) or {}).get("model_override") if session_id else None)         or endpoint.get("model")
+    window = None
+    try:
+        if endpoint.get("kind") == "claude_cli":
+            window = compaction_limits.claude_window(model) or (model_catalog.get_model("claude_cli", model) or {}).get("context_window")
+        elif endpoint.get("kind") == "local":
+            window = endpoint.get("num_ctx")
+        elif endpoint.get("kind") == "api":
+            window = (model_catalog.api_context_capacity(endpoint.get("base_url"), model) or {}).get("window")
+    except Exception:
+        logger.exception("could not look up the window of %s", model)
+    return window if isinstance(window, int) and window > 0 else DEFAULT_REPLAY_WINDOW
+
+
+def _replay_budget_chars(endpoint: dict, session_id: Optional[str] = None) -> int:
+    """How many characters of earlier conversation one request may carry: a third of the model's window."""
+    return _model_window_tokens(endpoint, session_id) * CHARS_PER_TOKEN // REPLAY_WINDOW_SHARE
+
+
+def _clip_middle(text: str, limit: int) -> str:
+    """`text` cut to about `limit` characters, keeping its start and its end around a marker."""
+    if len(text) <= limit:
+        return text
+    marker = f"\n[... clipped {len(text) - limit:,} characters from the middle ...]\n"
+    room = max(0, limit - len(marker))
+    head = room * 2 // 3
+    return text[:head] + marker + (text[len(text) - (room - head):] if room - head else "")
+
+
+def _fit_replay(messages: list[dict], budget: int) -> tuple[str, int]:
+    """(the transcript text, how many earlier messages were left out) for `messages` replayed into a fresh
+    model session within `budget` characters. The newest messages are kept whole; a compaction summary
+    (always first) is always kept; the newest message alone is clipped rather than dropped when it is too
+    big. Within budget the text is exactly what a full replay was."""
+    lines = [f'{m["role"]}: {sent_text(m)}' for m in messages]
+    if sum(len(line) + 2 for line in lines) <= budget:
+        return "\n\n".join(lines), 0
+    pinned = 1 if messages and (messages[0].get("content") or "").startswith(COMPACTED_NOTE_MARKER) else 0
+    room = budget - sum(len(line) + 2 for line in lines[:pinned])
+    kept: list[str] = []
+    for line in reversed(lines[pinned:]):
+        if len(line) + 2 <= room:
+            kept.append(line)
+            room -= len(line) + 2
+        elif not kept:
+            kept.append(_clip_middle(line, max(room, budget // 4)))
+            break
+        else:
+            break
+    kept.reverse()
+    return "\n\n".join(lines[:pinned] + kept), len(lines) - pinned - len(kept)
+
+
+def _omitted_note(count: int) -> str:
+    return (f"[{count} earlier message{'s' if count != 1 else ''} of this chat are not included here to fit the "
+            "model's context. They are still stored; search them with search_sessions and this_chat set "
+            "(--this_chat for the command-line tool) if you need a detail.]\n\n")
+
+
 def _prime_with_history(session_id: str, just_created: bool, endpoint: dict, full_text: str,
                         brain: Optional[AnyBrain] = None) -> str:
     """A freshly (re)connected Claude-CLI Brain starts with zero memory of
@@ -373,18 +442,18 @@ def _prime_with_history(session_id: str, just_created: bool, endpoint: dict, ful
         unseen = [m for m in unseen if m.get("content")]
         if not unseen:
             return full_text
-        transcript = "\n\n".join(f'{m["role"]}: {sent_text(m)}' for m in unseen)
+        transcript, omitted = _fit_replay(unseen, _replay_budget_chars(endpoint, session_id))
         return (
             "[Messages added to this chat since your last turn, for context:]\n\n"
-            f"{transcript}\n\n[End of added messages. Current message:]\n{full_text}"
+            f"{_omitted_note(omitted) if omitted else ''}{transcript}\n\n[End of added messages. Current message:]\n{full_text}"
         )
     prior = session_manager.effective_messages(session_id, exclude_last=True)
     if not prior:
         return full_text
-    transcript = "\n\n".join(f'{m["role"]}: {sent_text(m)}' for m in prior)
+    transcript, omitted = _fit_replay(prior, _replay_budget_chars(endpoint, session_id))
     return (
         "[This chat has history from before this connection — context from "
-        f"earlier in this same conversation, for your reference:]\n\n{transcript}"
+        f"earlier in this same conversation, for your reference:]\n\n{_omitted_note(omitted) if omitted else ''}{transcript}"
         f"\n\n[End of prior context. Current message:]\n{full_text}"
     )
 
@@ -488,6 +557,18 @@ def failure_kind(error: BaseException) -> str:
     detail = f"{type(error).__name__} {error}".lower()
     return "rate_limited" if any(term in detail for term in
                                   ("429", "rate limit", "rate_limit", "ratelimit", "too many requests")) else "model_error"
+
+
+CONTEXT_TOO_LONG_MESSAGE = ("This chat is too long for the selected model to read. Press Compact to shorten it, "
+                            "or start a new chat. Nothing was lost; the full chat is still stored.")
+
+
+def user_error_message(error: BaseException) -> Optional[str]:
+    """Plain words for the one failure the person can fix: a Claude Code turn whose prompt did not fit the
+    model's window. None for every other error, which keeps its usual message."""
+    if isinstance(error, RuntimeError) and "unsuccessful turn" in str(error) and runs.error_class(str(error)) == "overflow":
+        return CONTEXT_TOO_LONG_MESSAGE
+    return None
 
 
 def _user_message_extra(references: list[dict] | None, attachment_ids: list[str] | None) -> dict:
@@ -2138,17 +2219,17 @@ async def _write_text_summary(session_id: str, endpoint: dict, fold: dict) -> tu
         view = _fold_view(session_id)
         start = checkpoints[-1]["through_index"] if checkpoints else 0
         incoming = view["messages"][start:fold["through_index"]]
-    transcript = (chr(10) * 2).join(_compaction_transcript(incoming))
-    prompt = COMPACTION_PROMPT
-    if checkpoints:
-        prompt = (
-            f"[Summary of everything before this point:]\n{checkpoints[-1]['summary']}"
-            "\n\n[New conversation since then, to fold into that summary:]\n"
-        ) + prompt
-    prompt += transcript
+    lines = _compaction_transcript(incoming)
+    transcript = (chr(10) * 2).join(lines)
+    previous = checkpoints[-1]["summary"] if checkpoints else ""
+    prompt = _compaction_prompt(previous, transcript)
     # Credentials never travel to the summariser. Only this copy is scrubbed;
     # stored history is untouched.
     prompt = log_files.scrub_credentials(prompt)
+    budget = _replay_budget_chars(endpoint, session_id)
+    # A transcript too big for one request (a long Codex chat switched to a smaller model, 2026-12-06) is
+    # summarised in order, each call carrying the summary so far plus the next piece that fits.
+    prompts = [prompt] if len(prompt) <= budget else None
 
     # Detached brain, same reasoning as summarise_open_mic above: the live
     # session brain already holds this conversation in its own state, so
@@ -2157,15 +2238,55 @@ async def _write_text_summary(session_id: str, endpoint: dict, fold: dict) -> tu
     brain = _build_brain(endpoint, session_id=None, is_admin=False)
     try:
         await brain.connect()
-        side = runs.side_context("compact", session_id=session_id, endpoint=endpoint,
-                                 model=getattr(brain, "model", None) if isinstance(getattr(brain, "model", None), str) else None)
-        summary = (await runs.side_call(brain, prompt, "compact", session_id=session_id, endpoint=endpoint,
-                                        context=side)).strip()
+
+        async def summarise(text: str):
+            side = runs.side_context("compact", session_id=session_id, endpoint=endpoint,
+                                     model=getattr(brain, "model", None) if isinstance(getattr(brain, "model", None), str) else None)
+            return (await runs.side_call(brain, text, "compact", session_id=session_id, endpoint=endpoint,
+                                         context=side)).strip(), side
+
+        if prompts:
+            summary, side = await summarise(prompt)
+        else:
+            summary = previous
+            for chunk in _compaction_chunks(lines, previous, budget):
+                # One "compact" side run per chunk; the last one is the run the compaction is recorded on.
+                summary, side = await summarise(log_files.scrub_credentials(_compaction_prompt(summary, chunk)))
+                if not summary:
+                    break
     finally:
         await brain.disconnect()
     if not summary:
         raise HTTPException(status_code=502, detail="the summary came back empty")
     return summary, side.run_id
+
+
+def _compaction_prompt(previous: str, transcript: str) -> str:
+    """One summary request: the instructions, the summary so far when there is one, then the transcript."""
+    prompt = COMPACTION_PROMPT
+    if previous:
+        prompt = (
+            f"[Summary of everything before this point:]\n{previous}"
+            "\n\n[New conversation since then, to fold into that summary:]\n"
+        ) + prompt
+    return prompt + transcript
+
+
+def _compaction_chunks(lines: list[str], previous: str, budget: int) -> list[str]:
+    """`lines` grouped, in order, into transcripts that each fit one summary request of `budget` characters
+    beside the instructions and a summary as long as the last one. A line bigger than a chunk is clipped."""
+    room = max(budget - len(_compaction_prompt(previous, "")) - 200, budget // 2)
+    chunks, current, used = [], [], 0
+    for line in lines:
+        line = _clip_middle(line, room)
+        if current and used + len(line) + 2 > room:
+            chunks.append((chr(10) * 2).join(current))
+            current, used = [], 0
+        current.append(line)
+        used += len(line) + 2
+    if current:
+        chunks.append((chr(10) * 2).join(current))
+    return chunks
 
 
 async def _compact_session(session_id: str, keep_tail: int = COMPACTION_TAIL_KEEP, trigger: str = "manual",

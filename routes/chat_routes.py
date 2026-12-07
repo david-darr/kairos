@@ -207,6 +207,7 @@ async def stream_chat_message(body: ChatRequest, user: str = Depends(require_use
                        if kind == "rate_limited" else
                        "The message could not be completed. Check its attachments and references before retrying."
                        if kind == "request_error" else
+                       chat_service.user_error_message(error) or
                        "The selected model failed. Check its connection or choose another model. Any partial reply has been saved.")
             yield f"data: {json.dumps({'error': message, 'error_kind': kind})}\n\n"
 
