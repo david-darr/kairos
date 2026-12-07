@@ -21,7 +21,7 @@ from core.swarm import accounts, architect
 from core.swarm.adapters import WorkerContext, build_worker, capability_for
 from core.swarm.budget import BudgetLimit
 from core.swarm.checkpoints import download_handoff
-from core.swarm.models import Conflict, NotFound, PersistenceFault
+from core.swarm.models import Conflict, LeaseLost, NotFound, PersistenceFault
 from core.swarm.memory import SwarmMemory
 from core.swarm.runtime import SwarmRuntime
 from core.swarm.store import SwarmStore
@@ -61,6 +61,7 @@ class SwarmService:
         self.cycles = {}
         self.scheduler = None
         self._retry_task = None
+        self._recovery_task = None
 
     async def start(self):
         try:
@@ -70,7 +71,7 @@ class SwarmService:
             # acknowledge an interrupt mid-turn at all, at 5 seconds or at 25,
             # so a pause takes the short path and records an honest unknown
             # rather than waiting for an acknowledgement that never comes.
-            self.runtime = SwarmRuntime(self.store, self.directory / "systems", poll_interval=1, stop_timeout=12)
+            self.runtime = self._new_runtime()
             await self.runtime.start()
             self.scheduler = asyncio.create_task(self._schedule_loop())
         except Conflict as exc:
@@ -88,6 +89,9 @@ class SwarmService:
         except Exception as exc:
             self.fault = exc
             logger.exception("Swarm unavailable; other app features remain available")
+
+    def _new_runtime(self):
+        return SwarmRuntime(self.store, self.directory / "systems", poll_interval=1, stop_timeout=12)
 
     async def _retry_start(self):
         """Background retry for the Conflict case above. Reuses the same
@@ -111,6 +115,56 @@ class SwarmService:
             self.fault = None
             self.scheduler = asyncio.create_task(self._schedule_loop())
             logger.info("Swarm runtime lease acquired after retry; Swarm is now available")
+            return
+
+    def _watch_runtime(self):
+        """Start recovery once if the running runtime lost its own lease.
+
+        Only a lost lease is healed here: it can lapse with nothing wrong (the
+        machine slept past the TTL), and a fresh runtime is the safe answer
+        because starting one already moves started work to unknown and pauses
+        its company for the owner's review. A storage fault (a failed sqlite
+        call sets the store's sticky fault) stays down: the cause is unknown
+        and retrying could repeat a half-written step.
+        """
+        runtime = self.runtime
+        if (runtime is None or not isinstance(runtime.fault, LeaseLost) or self.fault
+                or (self._recovery_task and not self._recovery_task.done())):
+            return
+        logger.warning("Swarm runtime lost its lease; recovering with a new runtime")
+        self._recovery_task = asyncio.create_task(self._recover_runtime(runtime))
+
+    async def _recover_runtime(self, dead):
+        """Replace a runtime whose lease went stale, the way _retry_start does
+        for a startup conflict: a held lease (Conflict) is retried every
+        RUNTIME_RETRY_SECONDS, anything else is reported and given up on.
+
+        The dead runtime's cycles are cancelled first. Left alone they would
+        keep looping against a runtime that refuses all work, and could end
+        their missions as stalled when nothing was wrong with the work."""
+        try:
+            cycles = list(self.cycles.values())
+            for cycle in cycles:
+                cycle.cancel()
+            if cycles:
+                await asyncio.gather(*cycles, return_exceptions=True)
+            await dead.close()
+        except Exception:
+            logger.exception("Swarm: closing the failed runtime raised; continuing with recovery")
+        while True:
+            fresh = self._new_runtime()
+            try:
+                await fresh.start()
+            except Conflict as exc:
+                logger.warning("Swarm runtime lease still held; retrying: %s", exc)
+                await asyncio.sleep(RUNTIME_RETRY_SECONDS)
+                continue
+            except Exception as exc:
+                self.fault = exc
+                logger.exception("Swarm recovery failed for a reason other than a held lease; giving up")
+                return
+            self.runtime = fresh
+            logger.info("Swarm runtime recovered with a new lease; Swarm is available again")
             return
 
     def status(self, system_id=None):
@@ -709,12 +763,23 @@ class SwarmService:
                     self._dispatch(system["id"])
 
     async def _schedule_loop(self):
+        """Tick schedules while Swarm is available. While it is not, say so once
+        (and once more on recovery) instead of a traceback every poll."""
+        available = True
         try:
             while True:
-                try:
-                    await self.tick_schedules()
-                except Exception:
-                    logger.exception("Swarm schedule tick failed; persisted work remains available")
+                self._watch_runtime()
+                if self.status()["available"]:
+                    if not available:
+                        logger.info("Swarm is available again; schedule ticks resume")
+                        available = True
+                    try:
+                        await self.tick_schedules()
+                    except Exception:
+                        logger.exception("Swarm schedule tick failed; persisted work remains available")
+                elif available:
+                    logger.warning("Swarm is unavailable; schedule ticks are paused until it recovers")
+                    available = False
                 await asyncio.sleep(SCHEDULE_POLL_SECONDS)
         except asyncio.CancelledError:
             pass
@@ -922,6 +987,10 @@ class SwarmService:
 
     async def close(self):
         try:
+            if self._recovery_task:
+                self._recovery_task.cancel()
+                await asyncio.gather(self._recovery_task, return_exceptions=True)
+                self._recovery_task = None
             if self._retry_task:
                 self._retry_task.cancel()
                 await asyncio.gather(self._retry_task, return_exceptions=True)
