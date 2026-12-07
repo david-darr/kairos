@@ -499,4 +499,4 @@ async def delete_session(session_id: str, children: Optional[Literal["keep", "de
         raise HTTPException(status_code=409, detail=str(problem))
     except KeyError:
         raise HTTPException(status_code=404, detail="session not found")
-    return {"ok": True, "trashed": moved["trashed"], "retention_days": moved["retention_days"]}
+    return {"ok": True, "trashed": moved["trashed"], "removed": moved.get("removed", []), "retention_days": moved["retention_days"]}

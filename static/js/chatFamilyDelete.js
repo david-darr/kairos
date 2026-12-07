@@ -1,6 +1,6 @@
 // Deleting a chat that started other chats (nested chats, 2026-12-02): ask what happens to them first.
 // Resolves to undefined (no children: the usual confirmation follows), 'keep' (they become chats of their own),
-// 'delete' (they are deleted with it, permanently, like the chat itself) or null (Cancel). Only the owner may.
+// 'delete' (they go to Recently deleted with it, together) or null (Cancel). Only the owner may.
 import { api, el, openPanelDialog } from './api.js';
 
 const count = node => (node?.children || []).reduce((sum, child) => sum + 1 + count(child), 0);
@@ -19,7 +19,7 @@ export async function deleteFamilyChoice(session) {
     const names = family.self.children.slice(0, 4).map(child => `"${child.title}"`).join(', ') + (direct > 4 ? ', ...' : '');
     const body = el('div', { class: 'chat-family-delete' }, [
       el('p', { class: 'muted', text: `"${session.title}" started ${below} other chat${below === 1 ? '' : 's'} (${names}).` }),
-      el('p', { class: 'muted', text: `Keep them, and ${direct === 1 ? 'it becomes a chat' : 'they become chats'} of ${direct === 1 ? 'its' : 'their'} own. Or delete them with it. Deleted chats can't be brought back.` }),
+      el('p', { class: 'muted', text: `Keep them, and ${direct === 1 ? 'it becomes a chat' : 'they become chats'} of ${direct === 1 ? 'its' : 'their'} own. Or delete them with it. Either way the deleted chats stay in Recently deleted for 30 days, and you can restore them there.` }),
     ]);
     const dialog = openPanelDialog({ title: 'Delete this chat and the chats it started?', body,
       footer: el('div', {}, [cancel, keep, all]), className: 'confirm-panel chat-family-delete-panel', initialFocus: keep,

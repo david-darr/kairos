@@ -3,6 +3,7 @@ import { button, go, longPress } from './mobileShared.js';
 import { ICONS } from './icons.js';
 import { emptyState } from './kairosParts.js';
 import { diffCounts, changeTotals, sessionStatus } from './forgeUi.js';
+import { chatTrashToggle } from './chatTrash.js';
 
 // Presentation of the existing project catalog. Rename and delete retain the
 // shared conversation actions, including their confirmation and error flow.
@@ -18,7 +19,12 @@ export function mountForgeSessions(page) {
   toggle.setAttribute('aria-expanded', 'false');
   const searchRow = el('div', { class: 'ms-history-search' }, [search, toggle, filters]);
   const searchIcon = el('span', { class: 'mf-search-icon', 'aria-hidden': 'true' }); searchIcon.innerHTML = ICONS.search;
-  searchRow.prepend(searchIcon); page.append(searchRow, list);
+  searchRow.prepend(searchIcon);
+  // Recently deleted (chatTrash.js), Forge sessions only: a button under the search that swaps the list for the deleted sessions.
+  const trashHost = el('div', { class: 'ms-history-trash' });
+  const trash = chatTrashToggle({ host: trashHost, covers: [searchRow, list], className: 'ms-history-trash-toggle', only: item => !!item.is_forge,
+    onChanged: () => refresh(), onToggle: open => { if (!open) { signature = null; draw(); } } });
+  page.append(searchRow, el('div', { class: 'ms-history-foot' }, [trash.button]), list, trashHost);
   const close = () => { opened?.classList.remove('ms-actions-open'); opened = null; };
   const outside = event => { if (!searchRow.contains(event.target)) { filters.hidden = true; toggle.setAttribute('aria-expanded', 'false'); } };
   document.addEventListener('click', outside);
@@ -82,5 +88,5 @@ export function mountForgeSessions(page) {
   searchRow.addEventListener('keydown', event => { if (event.key === 'Escape' && !filters.hidden) { event.preventDefault(); filters.hidden = true; toggle.setAttribute('aria-expanded', 'false'); toggle.focus(); } });
   return { update(next, endpoints, reload) { sessions = next; models = endpoints; refresh = reload;
     provider.replaceChildren(el('option', { value: '', text: 'Any model' }), ...models.map(m => el('option', { value: m.id, text: m.name }))); provider.value = model; draw();
-  }, dispose() { clearTimeout(timer); presses.forEach(dispose => dispose()); document.removeEventListener('click', outside); } };
+  }, dispose() { trash.dispose(); clearTimeout(timer); presses.forEach(dispose => dispose()); document.removeEventListener('click', outside); } };
 }

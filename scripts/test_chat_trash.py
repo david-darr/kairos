@@ -841,5 +841,58 @@ class ReviewFixes(Base):
         self.assertEqual(self.shell("describe", nonce).json()["count"], 2)
 
 
+    # -- round 2 (2026-12-06) -----------------------------------------------------------------------------------
+
+    def test_r1_a_chat_with_no_messages_is_removed_for_good_not_trashed(self):
+        empty = self.chat("Draft", messages=0)
+        r = self.delete(empty)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["trashed"], r.json()["removed"]), ([], [empty]))
+        self.assertIsNone(store.get_session(empty, include_trashed=True), "gone for good")
+        self.assertEqual(self.listed(), [], "and never in Recently deleted")
+
+    def test_r1_a_whole_empty_family_goes_for_good_but_one_message_anywhere_keeps_it_all(self):
+        root = self.chat("Empty root", messages=0)
+        child = self.chat("Empty child", messages=0, parent=root)
+        r = self.delete(root, children="delete")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(set(r.json()["removed"]), {root, child})
+        self.assertEqual(self.listed(), [])
+        root = self.chat("Empty root", messages=0)
+        child = self.chat("Child with words", messages=2, parent=root)
+        r = self.delete(root, children="delete")
+        self.assertEqual(set(r.json()["trashed"]), {root, child})
+        self.assertEqual(r.json()["removed"], [])
+        self.assertEqual({i["id"] for i in self.listed()}, {root, child})
+
+    def test_r2_a_child_kept_when_its_empty_parent_goes_is_not_touched(self):
+        root = self.chat("Empty root", messages=0)
+        child = self.chat("Child with words", messages=2, parent=root)
+        self.assertEqual(self.delete(root, children="keep").json()["removed"], [root])
+        self.assertIsNotNone(session_manager.get_session(child))
+
+    def test_r3_a_restore_under_a_parent_already_at_its_cap_comes_back_top_level_and_says_so(self):
+        parent = self.chat("Parent")
+        gone = self.chat("Odd one out", parent=parent)
+        self.assertEqual(self.delete(gone).status_code, 200)
+        for n in range(chat_family.MAX_CHILDREN):
+            self.chat(f"Sibling {n}", parent=parent)
+        r = self.restore(gone)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["top_level"], r.json()["reason"]), (True, "parent_full"))
+        self.assertIn("already started", r.json()["message"])
+        back = session_manager.get_session(gone)
+        self.assertEqual((back.get("parent_id"), back.get("root_id")), (None, None))
+        self.assertEqual(len(store.children_of(parent)), chat_family.MAX_CHILDREN, "the parent kept exactly its cap")
+
+    def test_r3_a_restore_under_a_parent_with_room_still_goes_back_under_it(self):
+        parent = self.chat("Parent")
+        gone = self.chat("Child", parent=parent)
+        self.delete(gone)
+        r = self.restore(gone)
+        self.assertEqual((r.json()["top_level"], r.json()["reason"]), (False, None))
+        self.assertEqual(session_manager.get_session(gone)["parent_id"], parent)
+
+
 if __name__ == "__main__":
     unittest.main()

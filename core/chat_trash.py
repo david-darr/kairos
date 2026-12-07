@@ -163,13 +163,23 @@ async def trash(session_id: str, user: str, children: Optional[str] = None, now:
             claimed.append(chat)
         await stop_live_parts(session_id)
         group = uuid.uuid4().hex[:12]
+        # A chat with no messages, and nothing going with it that has any (a draft the notch made for a folder, a chat opened
+        # and abandoned), is not worth 30 days: it is removed for good by the same path as Delete forever.
+        empty = all((store.get_session_header(chat) or (None, 1))[1] == 0 for chat in ids)
         with _lock:
             done = store.trash_sessions(ids, now, user, group)
+            gone = [chat for chat in reversed(done) if store.purge_trashed(chat)] if empty else []   # the deepest first
     finally:
         for chat in claimed:
             chat_service.release_session(chat)
     if session_id not in done:
         raise KeyError(session_id)
+    if gone:
+        for chat in gone:
+            session_manager.clean_purged(chat, sweep=False)
+            notch_folders.forget_session(chat)
+        _sweep_results()
+        return {"id": session_id, "trashed": [], "removed": gone, "group": None, "deleted_at": now, "retention_days": RETENTION_DAYS}
     return {"id": session_id, "trashed": done, "group": group, "deleted_at": now, "retention_days": RETENTION_DAYS}
 
 
@@ -254,7 +264,13 @@ def restore(session_id: str, user: str, now: Optional[float] = None) -> dict:
         group = info["trash_group"]
         together = [session_id] + (_below(session_id, group, same_group=True) if group else [])
         parent = doc.get("parent_id")
-        detach = bool(parent) and not store.session_exists(parent)    # its parent is gone or in the trash
+        # A bot's or a Discord channel's conversation is restored as the chat it was; the channel keeps the new chat its
+        # next message started (core/chat_trash has no remap back): the restored one is a conversation of its own.
+        from services import chat_family
+        parent_gone = bool(parent) and not store.session_exists(parent)    # its parent is gone or in the trash
+        # A live parent that already started its 8 chats since cannot take it back: it comes back top-level instead.
+        parent_full = bool(parent) and not parent_gone and len(store.children_of(parent)) >= chat_family.MAX_CHILDREN
+        detach = parent_gone or parent_full
         # Whatever happened to the family meanwhile (the parent kept its children and became top-level, say), the
         # restored chat and everything below it take the root of the place they come back to.
         if detach:
@@ -274,10 +290,12 @@ def restore(session_id: str, user: str, now: Optional[float] = None) -> dict:
     what = f"Restored \"{titles[0]['title']}\""
     if len(back) > 1:
         what += f" and {len(back) - 1} chat{'s' if len(back) > 2 else ''} that went with it"
-    if detach:
+    if parent_gone:
         what += ", as a top-level chat because the chat that started it is gone"
+    elif parent_full:
+        what += f", as a top-level chat because the chat that started it already started {chat_family.MAX_CHILDREN} chats"
     return {"id": session_id, "title": titles[0]["title"], "restored": titles, "top_level": detach,
-            "message": what + "."}
+            "reason": "parent_gone" if parent_gone else "parent_full" if parent_full else None, "message": what + "."}
 
 
 # -- delete forever, expiry -------------------------------------------------------------------------------------------

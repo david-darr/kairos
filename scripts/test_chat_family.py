@@ -397,6 +397,7 @@ class FamilyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_chat_without_children_deletes_as_before(self):
         lone = self.parent()
+        session_manager.append_message(lone, "user", "words, so it is worth keeping")   # an empty chat is removed for good instead
         self.assertEqual((await self.client.delete(f"/api/sessions/{lone}")).status_code, 200)
         self.assertIsNone(session_manager.get_session(lone))
         self.assertIsNotNone(store.trash_info(lone), "and now it waits in Recently deleted for 30 days")

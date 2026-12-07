@@ -88,7 +88,8 @@ UNIT_WORDS = {"g1": "kip appearance home mascot", "g2": "chat composer attachmen
               "makes-stream": "makes stream streaming draft drafts", "browse": "browse browser",
               "chrome-shell": "chrome shell window titlebar backdrop", "shell": "shell switcher sidebar rail marks",
               "shell-speed": "shell speed switch", "settings-patch": "settings", "settings-integrations": "settings integrations connections",
-              "home-tab-cards": "home cards tabs"}
+              "home-tab-cards": "home cards tabs",
+              "chat-trash": "chat chats trash restore recently deleted delete history drawer popout"}
 SYNONYMS = {"agents": "bots", "agent": "bots", "bot": "bots", "frontdesk": "fdbot fdwork frontdesk kip", "kip": "frontdesk mascot",
             "redesign": "", "views": ""}
 

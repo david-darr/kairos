@@ -141,7 +141,7 @@ function conversationsCard(ctx) {
         const batch = await api(`/api/agents/${ctx.agentId}/threads/delete`, { method: 'POST', body: JSON.stringify({ thread_ids: ids.slice(at, at + 200) }), toast: false });
         for (const key of Object.keys(result)) result[key].push(...(batch[key] || []));
       }
-      toast(`Deleted ${result.deleted.length}${result.busy.length ? `. ${result.busy.length} busy and kept` : ''}. A bot always keeps one conversation.`, 'success');
+      toast(`Moved ${result.deleted.length} to Recently deleted${result.busy.length ? `. ${result.busy.length} busy and kept` : ''}. A bot always keeps one conversation.`, 'success');
       picked.clear(); selecting = false; await ctx.refresh();
     } catch (error) { toast(messageOf(error), 'error'); }
   }

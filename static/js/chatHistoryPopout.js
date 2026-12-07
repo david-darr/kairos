@@ -5,7 +5,8 @@
 // rows grouped Working now / Today / Yesterday / earlier, each with its
 // model's logo. Projects: each project with its letter and chat count; one
 // opens to its chats, with Files and instructions and New chat in it.
-// Row actions reuse the chat list's own routes, confirmations and menu.
+// Row actions reuse the chat list's own routes, confirmations and menu. Recently deleted (chatTrash.js) is a button in the
+// footer, there only when something was deleted, that swaps the list for the deleted chats with Restore and Delete forever.
 import { api, apiRecent, el, modelMark } from './api.js';
 import { ICONS } from './icons.js';
 import * as chatStream from './chatStream.js';
@@ -14,6 +15,7 @@ import { canSplit, openSideChat, sideChatSessionId, SESSION_MIME } from './sideC
 import { isForgeChat, forgeTag } from './sidebarNav.js';
 import { motionMs } from './motionTokens.js';
 import { familyBlocks, foldButton, placeRow, onFoldChange } from './chatFamilyTree.js';
+import { chatTrashToggle } from './chatTrash.js';
 
 const KEEP_KEY = 'kairos:history-keep-open';
 let current = null;
@@ -68,8 +70,12 @@ export async function openChatHistory({ switchTab, opener = document.activeEleme
     filters.append(button);
   }
   const body = el('div', { class: 'rd-history-body' });
+  const trashHost = el('div', { class: 'rd-history-body rd-history-trash' });
+  const trash = chatTrashToggle({ host: trashHost, covers: [tabs, search, filters, body], className: 'rd-history-trash-toggle', onChanged: () => reload(),
+    onToggle: open => { if (open) title.textContent = 'Recently deleted'; else paint(); } });
   const panel = el('aside', { id: 'rd-history', class: 'rd-history', role: 'dialog', 'aria-labelledby': 'rd-history-title' }, [
-    el('header', { class: 'rd-history-head' }, [title, keep, newChat, closeBtn]), tabs, search, filters, body]);
+    el('header', { class: 'rd-history-head' }, [title, keep, newChat, closeBtn]), tabs, search, filters, body, trashHost,
+    el('footer', { class: 'rd-history-foot' }, [trash.button])]);
   document.body.append(panel);
   // The panel slides 18 px and fades in on the sheet spring (redesign-sidebar.css .is-on). Its left edge follows
   // the sidebar's width in CSS, so it moves with the rail on the snappy spring; nothing is measured here.
@@ -151,7 +157,7 @@ export async function openChatHistory({ switchTab, opener = document.activeEleme
   }
 
   function paint() {
-    if (disposed) return;
+    if (disposed || trash.isOpen()) return;
     // Never swap rows out from under an open row menu or a rename; the next change repaints.
     if (document.querySelector('.rd-conversation-menu') || panel.querySelector('.session-rename-input')) return;
     for (const button of tabs.children) button.setAttribute('aria-selected', String(button.dataset.mode === mode));
@@ -247,7 +253,7 @@ export async function openChatHistory({ switchTab, opener = document.activeEleme
 
   function close(restore) {
     if (disposed) return;
-    disposed = true; current = null; unsubscribe(); offFold();
+    disposed = true; current = null; unsubscribe(); offFold(); trash.dispose();
     // The panel leaves on the same slide and fade, then is removed; the id goes now so a reopen never meets it.
     panel.removeAttribute('id'); panel.inert = true; panel.classList.remove('is-on');
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) panel.remove(); else setTimeout(() => panel.remove(), motionMs('--rd-dur-fade', 200) + 40);

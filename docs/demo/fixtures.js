@@ -1664,6 +1664,8 @@
         title: agentId === 'a1' ? 'Chat with Scout' : 'Chat with Archivist', starred: false,
         created_at: now - 600, updated_at: now - 300, message_count: 2, model_endpoint_id: 'm1', agent_id: agentId }]);
     }
+    // Recently deleted chats (static/js/chatTrash.js): the demo keeps nothing deleted, so the list is empty and its button never shows.
+    if (route === "/api/chat-trash") return { items: [], retention_days: 30 };
     if (route === "/api/sessions") return list([...sessions, ...Object.values(forgeSessions).map(({ messages, ...header }) => ({ ...header, message_count: messages.length }))]);
     if (/^\/api\/sessions\/[^/]+$/.test(route) && forgeSessions[route.split('/')[3]]) return forgeSessions[route.split('/')[3]];
     if (route === '/api/chat/references') {

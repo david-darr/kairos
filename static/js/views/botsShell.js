@@ -484,7 +484,7 @@ export async function render(container, tabId, options = {}) {
       h('div', { class: 'bots-chat-blocked-actions' }, [choose, retry])]));
   }
   async function deleteThread(item) {
-    if (!await confirmDialog({ title: 'Delete this conversation?', message: `"${item.title || 'Untitled'}" will be deleted.`, confirmLabel: 'Delete conversation' })) return;
+    if (!await confirmDialog({ title: 'Delete this conversation?', message: `"${item.title || 'Untitled'}" moves to Recently deleted. You can restore it there for 30 days.`, confirmLabel: 'Delete conversation' })) return;
     try { await api(`/api/sessions/${encodeURIComponent(item.id)}`, { method: 'DELETE' }); }
     catch (problem) { toast(problem.message, 'error'); return; }
     await readThreads();
