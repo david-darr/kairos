@@ -11,6 +11,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
+// The test window is parked off every screen (see below), which Windows reports as covered. Chromium then starts any
+// page loaded after that as hidden, backgroundThrottling: false or not: no animation frames, nothing painted, and the
+// first capturePage of it fails with UnknownVizError (2026-12-07: every capture after the suite's first reload did).
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 app.setPath('userData', path.join(root, 'data', 'usage-overlay-smoke-profile'));
 const output = path.join(root, 'data', 'usage-overlay-review');
 const now = Date.now() / 1000;
@@ -239,6 +243,13 @@ async function run() {
   // On a timeout, say what the page shows (2026-12-02: the first wait timed out with no clue why).
   const waitFor = async (cond) => { for (let i = 0; i < 60; i++) { if (await js(cond)) return; await delay(50); }
     throw new Error('Timed out: ' + cond + ' ' + JSON.stringify(await js("({ edge: document.body.dataset.edge, readings: document.querySelectorAll('#notch-usage .n-reading').length, text: document.body.innerText.slice(0, 200) })"))); };
+  // A page that has really painted: visible, and two animation frames delivered. A capture with no frame behind it
+  // fails with UnknownVizError, and a fixed delay cannot tell a slow page from one that is not drawing at all.
+  const painted = async () => {
+    const state = await js(`Promise.race([new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done('painted')))),
+      new Promise(done => setTimeout(() => done('no animation frame in 5 s; the page is ' + document.visibilityState), 5000))])`);
+    assert.equal(state, 'painted', 'the page is not drawing, so it cannot be captured');
+  };
   const move = (x, y) => js(`document.dispatchEvent(new MouseEvent('mousemove',{clientX:${x},clientY:${y},bubbles:true}))`);
   const collapsedPage = async () => {
     assert.equal(await js("document.body.dataset.edge === 'top-centre' && !document.getElementById('notch-shell').classList.contains('expanded')"), true);
@@ -261,7 +272,7 @@ async function run() {
   };
 
   await waitFor("document.body.dataset.edge === 'top-centre' && document.querySelectorAll('#notch-usage .n-reading').length === 2");
-  await delay(600);  // capturing before the first frame has painted fails with UnknownVizError
+  await painted();
 
   // Phase-1 shell: collapsed and expanded geometry at renderer scale factors.
   for (const zoom of [1, 1.25, 1.5]) {
@@ -320,6 +331,7 @@ async function run() {
     win.setContentSize(860, 640);
     await win.loadURL(`http://127.0.0.1:${server.address().port}/usage-overlay`);
     await waitFor("document.body.dataset.edge === 'top-centre' && document.querySelectorAll('#notch-usage .n-reading').length === 3");
+    await painted();
     await move(-1, -1); await delay(550);
     assert.deepEqual(await js("[...document.querySelectorAll('#notch-usage .n-reading')].map(n => n.getAttribute('aria-label') || n.title)"),
       ['Claude · Personal 24% used', 'Claude · Fedstack 72% used', 'Codex 86% used'], 'a ring per account, the default first, each named');
@@ -347,6 +359,7 @@ async function run() {
     twoClaude = false;
     await win.loadURL(`http://127.0.0.1:${server.address().port}/usage-overlay`);
     await waitFor("document.body.dataset.edge === 'top-centre' && document.querySelectorAll('#notch-usage .n-reading').length === 2");
+    await painted();
     await move(-1, -1); await delay(550);
   }
 
