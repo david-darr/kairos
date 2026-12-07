@@ -1,38 +1,57 @@
-/* The work strip and file cards under a reply (chat workspace A2, 2026-12-04; static/js/chatWorkStrip.js). Redrawn the
-   same day after David's note: one quiet line of plain words, no card, no pills, no icons ("Read 3 files, edited
-   App.jsx  ›"); open, a plain indented list of the steps. Colours come from the shared tokens, so Night and Parchment
-   both follow. */
-.work-strip { margin: 0 0 8px; font-size: 13px; line-height: 1.5; color: var(--rd-ink-faint, var(--text-faint)); }
+/* The work strip and file cards under a reply (chat workspace A2, 2026-12-04; static/js/chatWorkStrip.js). While the
+   reply runs: a live header (spinner, "Working · what it is doing", an icon per kind of step so far, a chevron) over a
+   short list of steps, a muted icon and a plain label each (2026-12-07, David's reference). Over: one quiet line of
+   plain words, no card, no pills, no icons ("Read 3 files, edited App.jsx  ›"), which opens to the same list. Colours
+   come from the shared tokens, so Night and Parchment both follow. */
+.work-strip { margin: 0 0 10px; font-size: 13.5px; line-height: 1.5; color: var(--rd-ink-faint, var(--text-faint)); }
 .work-strip[hidden] { display: none; }
-.work-strip > summary { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 26px; padding: 2px 0; cursor: pointer; list-style: none; border-radius: 6px; }
-.work-strip > summary::-webkit-details-marker, .work-step > summary::-webkit-details-marker { display: none; }
+.work-strip summary { list-style: none; cursor: pointer; }
+.work-strip summary::-webkit-details-marker { display: none; }
+.work-strip > summary { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 26px; padding: 2px 0; border-radius: 6px; }
 .work-strip > summary:hover { color: var(--rd-ink-dim, var(--text-dim)); }
-.work-strip > summary:focus-visible, .work-step > summary:focus-visible, .work-file:focus-visible, .work-step-file:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
+.work-strip summary:focus-visible, .work-file:focus-visible, .work-step-file:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; border-radius: 6px; }
+.work-strip[data-state='running'] > summary { gap: 10px; color: var(--rd-ink-dim, var(--text-dim)); }
 .work-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.work-sum-tail { flex: none; font-variant-numeric: tabular-nums; }
+.work-sum-tail { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--rd-ink-faint, var(--text-faint)); }
 .work-sum-tail:empty { display: none; }
 .work-strip.is-failed .work-sum-tail { color: color-mix(in srgb, var(--danger) 70%, var(--rd-ink-faint, var(--text-faint))); }
-.work-chev { flex: none; display: inline-block; font-size: 15px; line-height: 1; transition: transform var(--rd-dur-menu, 160ms) var(--rd-ease, ease); }
-.work-strip[open] > summary .work-chev { transform: rotate(90deg); }
-/* The live dot: the strip (or a step) is running now. */
+/* The spinner: eight dots turning a step at a time. Still under reduced motion. */
+.work-spin { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; color: var(--rd-working, var(--accent)); }
+.work-spin[hidden] { display: none; }
+.work-spin svg { display: block; animation: work-spin 0.9s steps(8) infinite; }
+@keyframes work-spin { to { transform: rotate(360deg); } }
+/* A step's icon: a bare muted glyph, never a tile. A connector keeps its own mark. */
+.work-ico { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; }
+.work-ico .connector-mark.is-builtin { background: none; box-shadow: none; border-radius: 0; color: inherit; }
+.work-ico .connector-mark.is-builtin svg { width: 100%; height: 100%; stroke-width: 1.75; }
+.work-kinds { flex: none; display: inline-flex; align-items: center; gap: 8px; color: var(--rd-ink-faint, var(--text-faint)); }
+.work-kinds:empty { display: none; }
+.work-chev { flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; transition: transform var(--rd-dur-menu, 160ms) var(--rd-ease, ease); }
+.work-chev svg { display: block; }
+.work-strip[open] > summary > .work-chev, .work-group[open] > summary > .work-chev { transform: rotate(90deg); }
+/* The live dot: a step is running now. */
 .work-live { flex: none; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--rd-working, var(--accent)); animation: work-pulse 1.4s ease-in-out infinite; }
 .work-live[hidden] { display: none; }
 @keyframes work-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .work-live { animation: none; } }
-.work-body { margin: 4px 0 4px 2px; padding: 2px 0 2px 14px; border-left: 1px solid var(--rd-line, var(--hairline-soft)); }
+@media (prefers-reduced-motion: reduce) { .work-live, .work-spin svg { animation: none; } .work-chev { transition: none; } }
+.work-body { margin: 2px 0 6px; }
 /* Narration the model gave between tools (an `interim` packet): one quiet line each, never part of the answer. */
-.work-interim { padding: 2px 0; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.work-notes { padding: 2px 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.work-step > summary { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 2px 0; cursor: pointer; list-style: none; }
-.work-step > summary:hover .work-step-verb { color: var(--rd-ink, var(--text)); }
-.work-step-verb { flex: none; color: var(--rd-ink-dim, var(--text-dim)); }
+.work-interim { padding: 2px 0 2px 26px; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.work-notes { padding: 3px 0 6px 26px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* While the reply works the strip is open, so its notes stay short there; opened afterwards they are whole. */
+.work-strip[data-state='running'] .work-notes { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding-bottom: 0; margin-bottom: 6px; }
+:is(.work-step, .work-group) > summary { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 30px; padding: 1px 0; }
+:is(.work-step, .work-group) > summary:hover .work-step-verb { color: var(--rd-ink, var(--text)); }
+.work-step-verb { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--rd-ink-dim, var(--text-dim)); }
 .work-step-target { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
 .work-step-file { padding: 0; border: 0; background: none; color: var(--rd-ink-dim, var(--text-dim)); font: inherit; text-decoration: underline; text-decoration-color: var(--rd-line, var(--hairline)); text-underline-offset: 3px; cursor: pointer; }
 .work-step-file:hover { color: var(--rd-ink, var(--text)); text-decoration-color: currentColor; }
-.work-step > summary .work-live { align-self: center; }
 .work-step-failed { flex: none; color: var(--danger); font-size: 12px; }
 .work-step-dur { margin-left: auto; flex: none; padding-left: 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
-.work-step-detail { margin: 2px 0 8px; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--rd-ink, var(--text)) 5%, transparent); max-height: 220px; overflow: auto; color: var(--rd-ink-dim, var(--text-dim)); }
+/* A folded run of repeats, open: its steps sit under its label, clear of the icon column. */
+.work-group-steps { padding-left: 26px; }
+.work-step-detail { margin: 2px 0 8px 26px; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--rd-ink, var(--text)) 5%, transparent); max-height: 220px; overflow: auto; color: var(--rd-ink-dim, var(--text-dim)); }
+.work-group-steps .work-step-detail { margin-left: 0; }
 .work-step-detail .run-step-detail { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The files a reply wrote: small cards under the answer. */
 .work-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 2px; }
@@ -46,11 +65,14 @@
 .work-files-summary .work-file-name { font-family: inherit; font-size: 13px; }
 .work-files-view { color: var(--rd-accent, var(--accent)); font-weight: 600; }
 .work-files-summary:focus-visible { outline: 2px solid var(--rd-focus, var(--accent)); outline-offset: 2px; }
-/* Once the strip holds the progress, the finished card needs no second status line. */
+/* Once the strip holds the progress there is no second status line: the activity chip gives way while the reply works
+   and when it is done. It stays for what the strip does not say: a slow or lost model (data-notice), a stopped or
+   failed reply, and the computer's steps. */
+.msg.has-work-strip > .chat-activity:is([data-state='sending'], [data-state='waiting'], [data-state='responding'], [data-state='done']):not([data-notice]):not(:has(.chat-computer-step)),
 .msg.has-work-strip[data-done] > .chat-activity { display: none; }
 @media (max-width: 768px) {
   .work-strip > summary { min-height: 44px; }
-  .work-step > summary { min-height: 44px; align-items: center; }
+  :is(.work-step, .work-group) > summary { min-height: 44px; }
   .work-files > .work-file { display: none; }
   .work-files > .work-files-summary { display: inline-flex; min-height: 44px; }
 }

@@ -51,6 +51,7 @@ export function createChatActivity() {
     detail.hidden = !shown;
     if (noticeOn && !notice) previous = '';  // back to the plain label for whatever state it is now
     noticeOn = !!notice;
+    node.toggleAttribute('data-notice', noticeOn);   // chat-work.css: the chip stays beside a work strip while it has this to say
     // Computer steps join the list but never open it: the card stays collapsed until the person opens it.
     for (const step of (entry.toolEvents || []).slice(computerCount)) {
       list.append(el('li', { class: 'chat-computer-step' }, [stepRow(step)]));

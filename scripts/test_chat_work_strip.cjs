@@ -1,7 +1,8 @@
 // The work strip's rules, without Electron: node scripts/test_chat_work_strip.cjs (static/js/chatWorkModel.js)
 //   - live packets become one step per call; a saved reply's work becomes the same shape
 //   - one plain line: each kind of work once, in order ("Read 3 files, edited App.jsx"); a clipped name keeps its head
-//   - running: the same line with the step running now and the time; a failed step marks it
+//   - running: "Working ·" and what it is doing now, and the time; a failed step marks it
+//   - a step in plain words; the kinds so far for the header icons; repeats in a row fold into one line
 //   - a step names the files it wrote (links in the open strip)
 //   - the split: working notes before the answer; a reply that ended on a tool call answers with its last text;
 //     a saved reply splits by answer_from and shows whole when the cut leaves nothing
@@ -47,10 +48,45 @@ const check = (name, fn) => { fn(); passed.push(name); };
     assert.equal(M.summaryLine(M.stepsFromLive([started('c1', 'WebSearch', 'search', 'q'), finished('c1', 'WebSearch')])).text, 'Searched the web');
   });
 
-  check('running: the same line with the step running now, and the time', () => {
+  check('running: "Working ·" and what it is doing now in plain words, and the time', () => {
     const steps = M.stepsFromLive([started('c1', 'Read', 'read', 'src/CoursePage.jsx'), finished('c1', 'Read'), started('c2', 'Edit', 'edit', 'C:\\app\\src\\CoursePage.jsx')]);
-    assert.deepEqual(M.summaryLine(steps, { running: true, elapsed: 14 }), { state: 'running', text: 'Read 1 file, editing CoursePage.jsx', tail: '14s', failed: 0 });
-    assert.equal(M.summaryLine([], { running: true }).text, 'Working');
+    assert.deepEqual(M.summaryLine(steps, { running: true, elapsed: 14 }), { state: 'running', text: 'Working · Editing CoursePage.jsx', tail: '14s', failed: 0 });
+    assert.equal(M.summaryLine([], { running: true }).text, 'Working · Thinking');
+    const idle = M.stepsFromLive([started('c1', 'Read', 'read', 'a.md'), finished('c1', 'Read')]);
+    assert.equal(M.activity(idle), 'Thinking', 'between steps');
+    assert.equal(M.activity(idle, { answering: true }), 'Writing the reply', 'the answer has started');
+    // A command, a query or a tool is never spelled out in the header: one calm line.
+    const now = (name, kind, summary, extra) => M.activity(M.stepsFromLive([started('c1', name, kind, summary, extra)]));
+    assert.deepEqual([now('Bash', 'terminal', 'npm run build -- --long'), now('WebSearch', 'search', 'q'), now('Skill', 'skills', 'docx'), now('Grep', 'read', 'TODO'), now('mcp__x__make_chart', 'other', '')],
+      ['Running a command', 'Searching the web', 'Using a skill', 'Reading a file', 'Using make chart']);
+    assert.equal(now('x', 'connector', '', { connector: { name: 'Atlassian' } }), 'Using Atlassian');
+  });
+
+  check('a step in plain words: a short verb before its target, a whole phrase without one', () => {
+    const verb = (name, kind, target, running = false) => M.stepVerb({ name, kind, target }, { running });
+    assert.deepEqual([verb('Bash', 'terminal', 'npm test'), verb('Bash', 'terminal', ''), verb('Edit', 'edit', 'x.py'), verb('Write', 'edit', 'x.py'), verb('Read', 'read', 'a.md'), verb('Read', 'read', '')],
+      ['Ran', 'Ran a command', 'Edited', 'Wrote', 'Read', 'Read a file']);
+    assert.deepEqual([verb('Grep', 'read', 'TODO'), verb('Glob', 'read', '*.md'), verb('LS', 'read', 'src'), verb('WebSearch', 'search', 'q'), verb('WebSearch', 'search', ''), verb('WebFetch', 'web', '')],
+      ['Searched files for', 'Looked for', 'Listed', 'Searched for', 'Searched the web', 'Fetched a page']);
+    assert.deepEqual([verb('Skill', 'skills', 'docx'), verb('browser_open', 'browser', ''), verb('Task', 'agent', ''), verb('mcp__x__make_chart', 'other', ''), verb('', 'other', '')],
+      ['Used a skill', 'Used the browser', 'Worked with an agent', 'Used make chart', 'Used a tool']);
+    assert.deepEqual([verb('Bash', 'terminal', 'npm test', true), verb('Edit', 'edit', '', true), verb('Skill', 'skills', '', true)], ['Running', 'Editing a file', 'Using a skill']);
+    assert.equal(M.toolName('mcp__claude_ai_Atlassian__get-page'), 'get page');
+  });
+
+  check('the kinds of step so far, once each in order, for the header icons', () => {
+    assert.deepEqual(M.stepKinds(mixed()).map(k => k.kind + (k.chip ? ':' + k.chip.name : '')), ['terminal', 'edit', 'connector:Atlassian']);
+    assert.deepEqual(M.stepKinds([]), []);
+  });
+
+  check('the list folds repeats in a row into one line and keeps the order', () => {
+    const groups = M.stepGroups(M.stepsFromLive([started('c1', 'Read', 'read', 'a.md'), finished('c1', 'Read'), started('c2', 'Read', 'read', 'b.md'), finished('c2', 'Read'), started('c3', 'Grep', 'read', 'x'), finished('c3', 'Grep'),
+      started('c4', 'Bash', 'terminal', 'npm test'), finished('c4', 'Bash', false), started('c5', 'Read', 'read', 'c.md'), finished('c5', 'Read'),
+      started('c6', 'mcp__x__draw', 'other', ''), finished('c6', 'mcp__x__draw'), started('c7', 'mcp__x__draw', 'other', ''), started('c8', 'mcp__x__save', 'other', '')]));
+    assert.deepEqual(groups.map(g => [g.key, g.kind, g.steps.length, g.label, g.running, g.failed]), [['gc1', 'read', 3, 'Read 3 files', false, 0], ['gc4', 'terminal', 1, '', false, 1],
+      ['gc5', 'read', 1, '', false, 0], ['gc6', 'other', 2, 'Used draw 2 times', true, 0], ['gc8', 'other', 1, '', true, 0]]);
+    assert.deepEqual(M.stepGroups(mixed()).map(g => g.label), ['Ran 3 commands', 'Edited 2 files', '']);
+    assert.deepEqual(M.stepGroups([]), []);
   });
 
   check('a failed step marks the line', () => {

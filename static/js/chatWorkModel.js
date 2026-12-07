@@ -3,7 +3,6 @@
 // (started and finished share an id), and saved, as the reply's `work` (core/work_steps.py). Both become the same
 // step shape here: { id, name, kind, target, ok, seconds, at, chip, running, textAt }.
 
-
 /** Live packets (chatStream's toolSteps) to steps, one per call id, in the order they started. */
 export function stepsFromLive(packets = []) {
   const byId = new Map(), order = [];
@@ -34,14 +33,56 @@ const base = target => String(target || '').split(/[\\/]/).filter(Boolean).pop()
 // A name as the line shows it: a target clipped for display (`head … tail`) keeps its head.
 const shown = name => (name.includes(' … ') ? `${name.split(' … ')[0].trimEnd()}…` : name);
 
-const PAST = { terminal: 'Ran', edit: 'Edited', read: 'Read', search: 'Searched', web: 'Fetched', browser: 'Browser', computer: 'Computer', memory: 'Memory', skills: 'Skill', agent: 'Agent' };
-const PRESENT = { terminal: 'Running', edit: 'Editing', read: 'Reading', search: 'Searching', web: 'Fetching', browser: 'Using the browser', computer: 'Using the computer', memory: 'Using memory', skills: 'Using a skill', agent: 'Working with an agent' };
+// A step's words. With a target the verb is short and the target follows ("Ran npm test", "Edited x.py"); with none it
+// is a whole plain phrase ("Ran a command", "Used a skill").
+const PAST = { terminal: 'Ran', edit: 'Edited', read: 'Read', search: 'Searched for', web: 'Fetched' };
+const PAST_BARE = { terminal: 'Ran a command', edit: 'Edited a file', read: 'Read a file', search: 'Searched the web', web: 'Fetched a page', browser: 'Used the browser',
+  computer: 'Used the computer', memory: 'Used memory', skills: 'Used a skill', agent: 'Worked with an agent' };
+const PRESENT = { terminal: 'Running', edit: 'Editing', read: 'Reading', search: 'Searching for', web: 'Fetching' };
+const PRESENT_BARE = { terminal: 'Running a command', edit: 'Editing a file', read: 'Reading a file', search: 'Searching the web', web: 'Fetching a page', browser: 'Using the browser',
+  computer: 'Using the computer', memory: 'Using memory', skills: 'Using a skill', agent: 'Working with an agent' };
+// A read that is really a look around: Grep searches, Glob finds, ls lists.
+const LOOKS = [[/^(grep|search_files)$/i, 'Searched files for', 'Searching files for'], [/^(glob|find_files)$/i, 'Looked for', 'Looking for'], [/^(ls|list_dir|list_files|list_directory)$/i, 'Listed', 'Listing']];
+/** A tool's name in plain words: "mcp__server__make_chart" is "make chart". */
+export function toolName(name) {
+  const text = String(name || '');
+  const tool = text.startsWith('mcp__') ? text.split('__').slice(2).join(' ') || text.split('__')[1] || '' : text;
+  return tool.replace(/[_-]+/g, ' ').trim();
+}
 
-/** One step's label, past tense ("Ran", "Edited") or present while it runs. The target is the caller's to draw in code type. */
+/** One step's label, past tense ("Ran", "Edited", "Used a skill") or present while it runs. The target is the caller's to draw in code type. */
 export function stepVerb(step, { running = false } = {}) {
   if (step.kind === 'connector' && step.chip) return running ? `Using ${step.chip.name}` : [step.chip.name, step.chip.account, step.chip.action].filter(Boolean).join(' · ');
-  if (step.kind === 'edit' && /^write$/i.test(step.name)) return running ? 'Writing' : 'Wrote';
-  return (running ? PRESENT : PAST)[step.kind] || (running ? `Running ${step.name}` : step.name || 'Step');
+  const has = !!step.target;
+  if (step.kind === 'edit' && /^write$/i.test(step.name) && has) return running ? 'Writing' : 'Wrote';
+  const look = step.kind === 'read' && has && LOOKS.find(([test]) => test.test(step.name));
+  if (look) return look[running ? 2 : 1];
+  const words = (has && (running ? PRESENT : PAST)[step.kind]) || (running ? PRESENT_BARE : PAST_BARE)[step.kind];
+  if (words) return words;
+  const tool = toolName(step.name);
+  return `${running ? 'Using' : 'Used'} ${tool || 'a tool'}`;
+}
+
+/** What the reply is doing now, for the live header after "Working ·": the running step in plain words, else thinking or writing. */
+export function activity(steps, { answering = false } = {}) {
+  const current = [...steps].reverse().find(s => s.running);
+  if (!current) return answering ? 'Writing the reply' : 'Thinking';
+  if (current.kind === 'connector') return stepVerb(current, { running: true });
+  // Only a file is named in the header: a command or a query is too long for one calm line.
+  if ((current.kind === 'edit' || current.kind === 'read') && current.target && !LOOKS.some(([test]) => test.test(current.name)))
+    return `${stepVerb(current, { running: true })} ${shown(base(String(current.target).split(/,\s*/)[0]))}`;
+  return (PRESENT_BARE[current.kind] || stepVerb({ ...current, target: '' }, { running: true }));
+}
+
+/** The kinds of step so far, once each in the order they first ran, for the header's icons: [{ kind, chip? }]. */
+export function stepKinds(steps) {
+  const seen = new Set(), out = [];
+  for (const step of steps) {
+    const key = step.kind === 'connector' ? `connector:${step.chip?.name || ''}` : step.kind;
+    if (seen.has(key)) continue;
+    seen.add(key); out.push({ kind: step.kind, ...(step.chip ? { chip: step.chip } : {}) });
+  }
+  return out;
 }
 
 export function duration(seconds) {
@@ -63,31 +104,43 @@ function phrase(kind, list) {
   return { read: `read ${plural(files(list), 'file')}`, terminal: n === 1 ? 'ran a command' : `ran ${n} commands`,
     search: n === 1 ? 'searched the web' : `searched ${n} times`, web: n === 1 ? 'fetched a page' : `fetched ${n} pages`,
     browser: 'used the browser', computer: 'used the computer', memory: 'used memory', skills: n === 1 ? 'used a skill' : `used ${n} skills`,
-    agent: 'worked with an agent' }[kind] || (n === 1 ? `used ${list[0].name || 'a tool'}` : `${n} other steps`);
+    agent: 'worked with an agent' }[kind] || (n === 1 ? `used ${toolName(list[0].name) || 'a tool'}` : `used ${n} tools`);
 }
 
 /**
- * The strip's one line: what the reply did, in plain words ("Read 3 files, edited App.jsx"), or, while it runs, the same
- * with the step running now ("Read 3 files, editing App.jsx"). `tail` is the time while it runs, `failed` how many failed.
+ * The steps as the open strip lists them: repeats in a row fold into one line ("Read 3 files", "Ran 2 commands"), so a
+ * long turn stays short. Each is { key, kind, steps, label, running, failed }; `label` is '' for a step on its own.
  */
-export function summaryLine(steps, { running = false, elapsed = 0 } = {}) {
-  const current = running ? [...steps].reverse().find(s => s.running) : null;
+export function stepGroups(steps) {
+  const out = [];
+  for (const step of steps) {
+    const same = step.kind === 'connector' ? `connector:${step.chip?.name || ''}` : step.kind === 'other' ? `other:${step.name}` : step.kind;
+    const last = out[out.length - 1];
+    if (last && last.same === same) last.steps.push(step);
+    else out.push({ same, key: `g${step.id}`, kind: step.kind, steps: [step] });
+  }
+  return out.map(({ same, ...group }) => {
+    const list = group.steps, n = list.length;
+    const text = n === 1 ? '' : group.kind === 'other' ? `used ${toolName(list[0].name) || 'a tool'} ${n} times` : phrase(group.kind, list);
+    return { ...group, label: text.charAt(0).toUpperCase() + text.slice(1), running: list.some(s => s.running), failed: list.filter(s => s.ok === false).length };
+  });
+}
+
+/**
+ * The strip's one line. Over, it is what the reply did in plain words, each kind once ("Read 3 files, edited App.jsx").
+ * While it runs it is "Working · <what it is doing now>" (`answering`: the answer has started). `tail` is the time while
+ * it runs, `failed` how many steps failed.
+ */
+export function summaryLine(steps, { running = false, elapsed = 0, answering = false } = {}) {
+  const failed = steps.filter(s => s.ok === false).length;
+  if (running) return { state: 'running', text: `Working · ${activity(steps, { answering })}`, tail: duration(elapsed), failed };
   const byKind = new Map();
   for (const step of steps) {
-    if (step === current) continue;
     if (!byKind.has(step.kind)) byKind.set(step.kind, []);
     byKind.get(step.kind).push(step);
   }
-  const parts = [...byKind].map(([kind, list]) => phrase(kind, list));
-  if (current) {
-    const verb = stepVerb(current, { running: true });
-    const target = current.kind === 'connector' ? '' : shown(base(current.target));
-    parts.push(`${verb.charAt(0).toLowerCase()}${verb.slice(1)}${target ? ` ${target}` : ''}`);
-  } else if (running && !parts.length) parts.push('working');
-  const text = parts.join(', ');
-  const failed = steps.filter(s => s.ok === false).length;
-  return { state: running ? 'running' : failed ? 'failed' : 'done', text: text.charAt(0).toUpperCase() + text.slice(1),
-    tail: running ? duration(elapsed) : '', failed };
+  const text = [...byKind].map(([kind, list]) => phrase(kind, list)).join(', ');
+  return { state: failed ? 'failed' : 'done', text: text.charAt(0).toUpperCase() + text.slice(1), tail: '', failed };
 }
 
 /** The files a step wrote, for links in the open strip: an edit that did not fail and names a path. */
