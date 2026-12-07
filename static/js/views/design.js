@@ -10,6 +10,7 @@ import { mountSharedDesignCanvas as mountDesignCanvas } from '../sharedDesignCan
 import { mountDesignComposer } from '../designComposer.js';
 import { mountDesignModelPicker } from '../designModelPicker.js';
 import { mobileOn } from '../mobileShared.js';
+import { createMakesPhoneBar, openMakesSheet } from '../makesPane.js';
 
 const go = (tab, options = {}) => document.dispatchEvent(new CustomEvent('jarvis:navigate', { detail: { tab, ...options } }));
 let cleanup = () => {};
@@ -83,7 +84,37 @@ async function openDesign(container, designId, options) {
   const composerHost = el('div', { class: 'design-page-composer' });
   const identity = el('div', { class: 'design-page-identity' });
   header.insertBefore(identity, header.children[1]);
-  const page = el('div', { class: 'design-page rd-push-in', 'data-design-id': designId }, [header, canvasHost, composerHost]);
+  // A phone (600px and under) shows the design full screen under floating pills, as the chat's Makes pane does (makesPane.js, 2026-12-07).
+  const phone = createMakesPhoneBar({ picker: false,
+    onClose: () => go('library', { section: 'designs' }),
+    onComments: () => canvas.togglePanel('comments'),
+    onVersions: () => canvas.togglePanel('versions'),
+    onZoom: direction => { if (!direction) canvas.fit(); else canvas.zoomTo(canvas.state().zoom * (direction > 0 ? 1.25 : 0.8)); paintPhone(); },
+    onShare: anchor => openMakesSheet({ title: 'Share and export', kind: 'share', opener: anchor, note: design?.title || '', empty: 'Nothing to export yet.',
+      rows: canvas.exportChoices().map(choice => ({ id: `export-${choice.format}`, text: choice.label, hint: choice.ok ? '' : 'Needs the Kairos desktop app', disabled: !choice.ok,
+        run: () => canvas.exportAs(choice.format) })) }),
+    onMore: anchor => {
+      const listed = canvas.state().view === 'list';
+      openMakesSheet({ title: 'More', kind: 'more', opener: anchor, rows: [
+        { id: 'versions', text: 'Version history', run: () => canvas.togglePanel('versions') },
+        { id: 'canvas', text: listed ? 'Show the canvas' : 'Show the board list', hint: listed ? 'Pan and pinch to zoom' : '', run: () => { canvas.setView(listed ? 'canvas' : 'list'); paintPhone(); } },
+        { id: 'fit', text: 'Fit all boards', run: () => { canvas.setView('canvas'); canvas.fit(); paintPhone(); } },
+        { id: 'board', text: 'Add a board', run: () => canvas.addBoard() },
+        { id: 'tokens', text: 'Tokens', run: () => canvas.togglePanel('tokens') },
+        { id: 'options', text: 'Design options', hint: 'Its chat, Duplicate, Delete', run: () => optionsButton.click() },
+      ] });
+    },
+  });
+  // The canvas can report (onLoaded, onState) while it is still being mounted: nothing to paint until it is there.
+  let mounted = null;
+  const paintPhone = () => {
+    if (!mounted) return;
+    const state = mounted.state();
+    phone.set({ name: design?.title || 'Design', badge: 'Design', version: design?.version ? `v${state.preview || design.version}` : null, view: null,
+      comments: design ? mounted.commentCount() : null, share: !!design, zoom: state.view === 'canvas' ? state.zoom * 100 : null });
+  };
+  const page = el('div', { class: 'design-page rd-push-in', 'data-design-id': designId }, [phone.root, header, canvasHost, composerHost]);
+  page.addEventListener('design-view', () => paintPhone());
   container.replaceChildren(page);
   container.classList.add('library-design-open');
   try { history.replaceState(null, '', `#/library/designs/${designId}`); } catch { /* Not essential. */ }
@@ -103,9 +134,11 @@ async function openDesign(container, designId, options) {
     designId,
     onSelection: (item, previous) => composer.setSelection(item, previous),
     onComments: items => { if (!linked()) { toast('Link a chat first, or start a design chat.'); return; } composer.addComments(items); },
-    onLoaded: data => { design = data; identity.replaceChildren(el('h2', { class: 'workspace-phone-only', text: 'Library' }), el('strong', { text: data.title }), el('small', { text: `Library · v${data.version}` })); paintChats(data); },
+    onState: () => paintPhone(),
+    onLoaded: data => { design = data; paintPhone(); identity.replaceChildren(el('h2', { class: 'workspace-phone-only', text: 'Library' }), el('strong', { text: data.title }), el('small', { text: `Library · v${data.version}` })); paintChats(data); },
   });
   openParts = { canvas, composer };
+  mounted = canvas; paintPhone();
   cleanup = () => {
     openParts = null;
     canvas.dispose(); composer.dispose(); picker.dispose(); container.classList.remove('library-design-open');

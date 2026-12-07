@@ -244,9 +244,18 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     return node;
   }
 
+  // A phone's floating pills show the zoom and which view is up (makesPane.js createMakesPhoneBar): told when either changes.
+  let viewKey = '';
+  function viewChanged() {
+    const key = `${view}:${Math.round(zoom * 100)}`;
+    if (key === viewKey) return;
+    viewKey = key;
+    queueMicrotask(() => root.dispatchEvent(new CustomEvent('design-view', { bubbles: true })));
+  }
   function applyTransform() {
     world.style.transform = `translate(${tx}px, ${ty}px) scale(${zoom})`;
     zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+    viewChanged();
     root.style.setProperty('--design-zoom', zoom);
     // Below these zooms a label would be under 8px (row labels) or 7px (titles) on screen.
     root.dataset.zoomTier = zoom < 0.06 ? 'tiny' : zoom < 0.08 ? 'small' : 'normal';
@@ -730,6 +739,7 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     viewBtn.textContent = view === 'list' ? 'Canvas' : 'Boards';
     viewBtn.setAttribute('aria-label', view === 'list' ? 'Show the pan and zoom canvas' : 'Show the board list');
     if (view === 'list') paintList(); else requestAnimationFrame(() => { fitAll(false); });
+    viewChanged();
   }
   function paintList() {
     if (!design) return;
@@ -946,11 +956,15 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
   // -- export and add ---------------------------------------------------------------
   // PowerPoint is editable (native text, shapes, pictures, charts) unless the person wants exact pictures;
   // Word is for document boards and needs no desktop app (core/design_export.py).
-  function openExport(anchor) {
+  function exportItems() {
     const hasDocument = order().some(slug => design.boards[slug]?.format === 'document');
     const items = [['html', 'HTML zip (opens offline)', true], ['png', 'PNG images', renderAvailable], ['pdf', 'PDF', renderAvailable],
       ['pptx', 'PowerPoint (editable)', renderAvailable], ['pptx-pictures', 'PowerPoint (exact picture slides)', renderAvailable]];
     if (hasDocument) items.push(['docx', 'Word (document boards)', true]);
+    return { items, hasDocument };
+  }
+  function openExport(anchor) {
+    const { items, hasDocument } = exportItems();
     const keepFonts = el('input', { type: 'checkbox', class: 'design-keep-fonts' });
     const menu = el('div', { class: 'design-menu design-export-menu', role: 'menu', 'aria-label': 'Export' }, items.map(([format, label, ok]) =>
       el('button', { type: 'button', role: 'menuitem', class: 'design-menu-item', 'data-export': format, text: label, disabled: !ok,
@@ -1113,6 +1127,9 @@ export function mountDesignCanvas(host, { designId, compact = false, onSelection
     reload: reloadAll,
     // The Makes pane's header drives these (2026-11-25): its Export button, the board its Code view shows, and its version stepper.
     openExport: anchor => openExport(anchor),
+    // A phone lists these in its Share and export sheet (makesPane.js openMakesSheet, 2026-12-07).
+    exportChoices: () => (design ? exportItems().items.map(([format, label, ok]) => ({ format, label, ok })) : []), exportAs,
+    commentCount: () => openComments().length,
     board: () => (selected && manifest()?.boards?.[selected] ? selected : order()[0] || null),
     previewVersion, endPreview, previewState: () => preview?.n || null,
     fit: fitAll, zoomTo, zoomToBoard, openFocus, closeFocus, setMode, setView, togglePanel, addBoard: () => addBoard(addBtn), fitFormat,

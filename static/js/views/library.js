@@ -197,9 +197,12 @@ async function renderMakes(container, type = 'all') {
   container.replaceChildren(header, tabs, host);
   designModule = await import("./design.js");
   makesModule = await import("../makesGallery.js");
-  await makesModule.renderMakesGallery(host, { type, onNewDesign: button => designModule.newDesign(button), onDesignChat: () => designModule.startDesignChat().catch(() => {}) });
+  const starts = { onNewDesign: button => designModule.newDesign(button), onDesignChat: () => designModule.startDesignChat().catch(() => {}) };
+  await makesModule.renderMakesGallery(host, { type, ...starts });
   const back = el('button', { type: 'button', class: 'btn workspace-phone-only workspace-round', text: '‹', 'aria-label': 'Back to Library', onclick: () => renderAll(container) });
-  const create = el('button', { type: 'button', class: 'btn workspace-phone-only workspace-round', 'aria-label': 'New design', onclick: () => host.querySelector('.design-home-actions > .primary')?.click() });
+  // The +: a phone (600px and under) gets one sheet to start a design or a make (makesGallery.js openNewMakeSheet, 2026-12-07); wider, a new design.
+  const create = el('button', { type: 'button', class: 'btn workspace-phone-only workspace-round makes-new', 'aria-label': 'New design or make', 'aria-haspopup': 'dialog',
+    onclick: () => { if (!makesModule.openNewMakeSheet(create, starts)) host.querySelector('.design-home-actions > .primary')?.click(); } });
   create.innerHTML = ICONS.plus;
   header.append(back, create);
   header.classList.add('library-designs-header');

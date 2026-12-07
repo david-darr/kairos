@@ -151,6 +151,138 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, base })
     await waitFor("!!document.querySelector('.makes-page .artifact-document h1')", 15000);
     assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true, 'the phone make page fits');
     await shot('makes-d-page-phone');
+    // -- makes-phone (2026-12-07): at a phone's width a make or a design covers the screen under floating pills, and its comments,
+    // share and export, versions and more are bottom sheets (makesPane.js createMakesPhoneBar, openMakesSheet).
+    {
+      const box = sel => js(`(() => { const n = document.querySelector(${q(sel)}); if (!n) return null; const r = n.getBoundingClientRect(); return { x: Math.round(r.left) + 0, y: Math.round(r.top) + 0, w: Math.round(r.width), h: Math.round(r.height), bottom: Math.round(r.bottom) }; })()`);
+      const sheetRows = () => js("[...document.querySelectorAll('dialog.ms-sheet[open] .makes-sheet-row')].map(r => r.querySelector('strong').textContent)");
+      const openSheet = async (button, kind) => {
+        await click(button);
+        await waitFor(`!!document.querySelector('dialog.ms-sheet[open] [data-makes-sheet="${kind}"]')`);
+        await delay(450);
+      };
+      const closeSheet = async () => {
+        await click('dialog.ms-sheet[open] .ms-sheet-header button[aria-label="Close"]');
+        await waitFor("!document.querySelector('dialog.ms-sheet[open]')");
+      };
+      const small = sel => js(`[...document.querySelectorAll(${q(sel)})].filter(b => b.getBoundingClientRect().width > 0).map(b => [b.getAttribute('aria-label') || b.textContent, Math.round(b.getBoundingClientRect().width), Math.round(b.getBoundingClientRect().height)]).filter(([, w, h]) => w < 44 || h < 44)`);
+      const covers = async (sel, what) => {
+        const r = await box(sel), top = await js("parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--window-controls-h')) || 0");
+        assert.deepEqual([r.x, r.y, r.w, r.bottom], [0, top, 390, 844], `${what} covers the phone screen: ${JSON.stringify(r)}`);
+      };
+      // Library's make page: the page header gives way to the pills.
+      await covers('.makes-page', 'a make opened from Library');
+      assert.equal(await js("getComputedStyle(document.querySelector('.makes-page-header')).display"), 'none', 'the page header gives way to the pills');
+      assert.deepEqual(await js("[...document.querySelectorAll('.makes-page .makes-phone-bar button')].filter(b => b.getBoundingClientRect().width > 0).map(b => b.getAttribute('aria-label'))"),
+        ['Close', 'Share and export', 'More', 'Show the code'], 'a one-version document: close, share, more and its view (no comments, no version)');
+      assert.deepEqual(await small('.makes-page .makes-phone-bar button'), [], 'every pill control is a 44px target');
+      await openSheet('.makes-page .makes-phone-share', 'share');
+      assert.deepEqual(await sheetRows(), ['Download', 'Copy'], 'share and export is a bottom sheet');
+      assert.ok(/\/api\/makes\/[a-f0-9]{12}\/download\?v=1$/.test(await js("document.querySelector('dialog.ms-sheet[open] a.makes-sheet-row').getAttribute('href')")), 'Download is the version on show');
+      await shot('makes-phone-share-sheet');
+      await closeSheet();
+      await openSheet('.makes-page .makes-phone-more', 'more');
+      assert.deepEqual(await sheetRows(), ['Version history', 'Open its chat', 'Duplicate', 'Remix in a new chat', 'Delete'], 'More holds the card\'s actions');
+      await shot('makes-phone-more-sheet');
+      await closeSheet();
+      await click('.makes-page .makes-phone-view');
+      await waitFor("!!document.querySelector('.makes-page .makes-code:not([hidden])')");
+      assert.equal(await js("document.querySelector('.makes-page .makes-phone-view').getAttribute('aria-label')"), 'Show the preview');
+      await click('.makes-page .makes-phone-close');
+      await waitFor(`document.querySelectorAll('.makes-grid .makes-card').length === ${total}`, 15000);
+      // An app with three versions: the version pill opens the Versions sheet, and a row shows that version.
+      await click(card(habit));
+      await waitFor("document.querySelector('.makes-page .makes-phone-version')?.textContent === 'v3'", 15000);
+      await shot('makes-phone-viewer');
+      await openSheet('.makes-page .makes-phone-version', 'versions');
+      assert.deepEqual(await sheetRows(), ['Version 3', 'Version 2', 'Version 1'], 'versions, newest first');
+      assert.equal(await js("document.querySelector('dialog.ms-sheet[open] .makes-sheet-row[aria-current]').textContent.includes('Version 3')"), true, 'the version on show is marked');
+      await shot('makes-phone-versions-sheet');
+      await click('dialog.ms-sheet[open] .makes-sheet-row:last-child');
+      await waitFor("!document.querySelector('dialog.ms-sheet[open]') && document.querySelector('.makes-page .makes-phone-version')?.textContent === 'v1'", 15000);
+      await click('.makes-page .makes-phone-close');
+      await waitFor(`document.querySelectorAll('.makes-grid .makes-card').length === ${total}`, 15000);
+      // The gallery's +: one sheet to start a design or a make.
+      assert.equal(await js("getComputedStyle(document.querySelector('.makes-search')).display !== 'none' && document.querySelector('.makes-order').value"), 'newest', 'the phone gallery has its search, newest first');
+      await openSheet('.makes-new', 'new');
+      assert.deepEqual(await sheetRows(), ['New design', 'Design with a model', 'Make something in a chat']);
+      await shot('makes-phone-new-sheet');
+      await closeSheet();
+      await shot('makes-phone-library');
+      // In a chat: the Makes pane covers the screen, and a card or the picker opens it there.
+      await navigate('chat', { sessionId: 's1', mobileConversation: true });
+      await js(`import('/static/js/chatContent.js').then(m => m.openArtifact('s1', '/makes/${habit}', 'Make', null))`);
+      await waitFor("document.querySelector('.makes-pane .makes-phone-version')?.textContent === 'v3'", 15000);
+      await delay(500);
+      await covers('.makes-pane', 'a make opened in a chat');
+      assert.equal(await js("getComputedStyle(document.querySelector('.makes-pane .artifact-tab-panel:not([hidden]) .makes-head')).display"), 'none', 'the pane header gives way to the pills');
+      assert.deepEqual(await small('.makes-pane button'), [], 'every control of the phone pane is a 44px target');
+      assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true, 'the phone pane fits');
+      await shot('makes-phone-chat-viewer');
+      await openSheet('.makes-pane .makes-phone-version', 'versions');
+      assert.deepEqual(await sheetRows(), ['Version 3', 'Version 2', 'Version 1']);
+      await click('dialog.ms-sheet[open] .makes-sheet-row:nth-child(2)');
+      await waitFor("!document.querySelector('dialog.ms-sheet[open]') && document.querySelector('.makes-pane .makes-phone-version')?.textContent === 'v2'", 15000);
+      await openSheet('.makes-pane .makes-phone-more', 'more');
+      assert.deepEqual(await sheetRows(), ['Version history', 'Show the code', 'Open in Library', 'Makes in this chat', 'Close this make']);
+      await closeSheet();
+      // A file has comments: the sheet lists them, and its + starts one.
+      await js("import('/static/js/chatContent.js').then(m => m.openArtifact('s1', '/generated-files/012345abcdef_project-brief.md', 'project-brief.md', null))");
+      await waitFor("!!document.querySelector('.makes-pane .artifact-tab-panel:not([hidden]) .artifact-document') && !document.querySelector('.makes-pane .makes-phone-comments').hidden", 15000);
+      await openSheet('.makes-pane .makes-phone-comments', 'comments');
+      assert.equal(await js("document.querySelector('dialog.ms-sheet[open] .makes-sheet-empty p').textContent"), 'No comments yet');
+      await shot('makes-phone-comments-sheet');
+      await click('dialog.ms-sheet[open] .makes-sheet-add');
+      await waitFor("!document.querySelector('dialog.ms-sheet[open]') && document.querySelector('.makes-pane .artifact-tab-panel:not([hidden]) .artifact-select')?.getAttribute('aria-pressed') === 'true'");
+      await click('.makes-pane .makes-phone-close');
+      await waitFor("!document.querySelector('.chat-layout .makes-pane')");
+      await closePane();
+      // A design: the same pills, with its comments and versions in the canvas's own sheets and its exports in Share and export.
+      const designId = await js("fetch('/api/designs').then(r => r.json()).then(d => d[0]?.id || '')");
+      if (designId) {
+        await navigate('chat', { sessionId: 's1', mobileConversation: true });
+        await js(`import('/static/js/chatContent.js').then(m => m.openDesignTab('s1', ${q(designId)}, null))`);
+        await waitFor("!!document.querySelector('.makes-pane .design-canvas') && document.querySelector('.makes-pane .makes-phone-comments')?.hidden === false && document.querySelector('.makes-pane .makes-phone-badge')?.textContent === 'Design'", 15000);
+        await delay(600);
+        await covers('.makes-pane', 'a design opened in a chat');
+        assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true, 'the phone design fits');
+        await shot('makes-phone-design');
+        await openSheet('.makes-pane .makes-phone-share', 'share');
+        assert.equal((await sheetRows())[0], 'HTML zip (opens offline)', 'a design exports from the sheet');
+        await shot('makes-phone-design-export-sheet');
+        await closeSheet();
+        await click('.makes-pane .makes-phone-comments');
+        await waitFor("!!document.querySelector('dialog.ms-sheet[open] .design-panel-sheet')");
+        await delay(450);
+        assert.equal(await js("document.querySelector('dialog.ms-sheet[open] .ms-sheet-header h2').textContent"), 'Comments');
+        await shot('makes-phone-design-comments-sheet');
+        await closeSheet();
+        await click('.makes-pane .makes-phone-close');
+        await waitFor("!document.querySelector('.chat-layout .makes-pane')");
+        await closePane();
+        await navigate('library', { section: 'designs', designId });
+        await waitFor("!!document.querySelector('.design-page .design-canvas') && document.querySelector('.design-page .makes-phone-badge')?.textContent === 'Design'", 15000);
+        await delay(600);
+        await covers('.design-page', 'a design opened from Library');
+        assert.deepEqual(await small('.design-page .makes-phone-bar button'), [], 'every pill control of the design page is a 44px target');
+        await shot('makes-phone-design-library');
+        await click('.design-page .makes-phone-close');
+        await waitFor("!document.querySelector('.design-page')", 15000);
+        await navigate('chat', { sessionId: 's1', mobileConversation: true });
+      }
+      // Wider than a phone, the pills are not shown at all.
+      win.setContentSize(1440, 900); await delay(300);
+      await js(`import('/static/js/chatContent.js').then(m => m.openArtifact('s1', '/makes/${habit}', 'Make', null))`);
+      await waitFor("!!document.querySelector('.makes-pane .makes-stepper:not([hidden])')", 15000);
+      assert.equal(await js("getComputedStyle(document.querySelector('.makes-pane .makes-phone-bar')).display"), 'none', 'the desktop pane has no phone pills');
+      assert.notEqual(await js("getComputedStyle(document.querySelector('.makes-pane .artifact-tab-panel:not([hidden]) .makes-head')).display"), 'none', 'the desktop pane keeps its header');
+      await closePane();
+      win.setContentSize(390, 844); await delay(300);
+      await gallery(total);
+      await click(card(notes));
+      await waitFor("!!document.querySelector('.makes-page .artifact-document h1')", 15000);
+      console.log('PASS makes phone (full screen under pills; share, more, versions, comments and new as bottom sheets; desktop unchanged)');
+    }
     win.setContentSize(1440, 900); await delay(300);
 
     // An app's picture from the render worker: drawn only in the make partition, under the guards an app has in the pane.

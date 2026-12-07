@@ -108,3 +108,20 @@
 @media (prefers-reduced-transparency: reduce) {
   .kairos-redesign :is(.makes-card-more, .makes-page .makes-stepper) { background: var(--rd-surface-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
+
+/* Phones: full screen (2026-12-07). At 600px and under a make or a design opened from Library covers the screen under the floating
+   pills of the chat's Makes pane (makes-pane.css "Phones: full screen", makesPane.js createMakesPhoneBar); the page's own header gives
+   way to them. The gallery keeps its two columns of pictures with type badges, newest first, under the search box; the + in the page
+   header opens one sheet to start a design or a make (makesGallery.js openNewMakeSheet). */
+@media (max-width: 600px) {
+  .kairos-redesign :is(.makes-page, .design-page) {
+    position: fixed; inset: var(--window-controls-h, 0px) 0 0 0; z-index: 1150; display: flex; flex-direction: column; height: auto; background: var(--rd-ground);
+  }
+  .kairos-redesign [data-view="library"] .makes-page > .makes-page-header { display: none; }
+  .kairos-redesign [data-view="library"] .makes-page > .makes-page-body { margin: 0; border: 0; border-radius: 0; }
+  .kairos-redesign .design-page > .design-page-canvas { flex: 1; min-height: 0; }
+  .kairos-redesign [data-view="library"] .design-page > .design-page-header > :is(.design-back, .design-page-identity, .workspace-round) { display: none; }
+  .kairos-redesign [data-view="library"] .design-page > .design-page-header { display: flex; min-height: 0; padding: 0 12px 6px; border-bottom: 0; background: transparent; }
+  .kairos-redesign [data-view="library"] .makes-toolbar > .btn { display: none; }
+  .kairos-redesign [data-view="library"] .makes-toolbar { margin-bottom: 0; }
+}
