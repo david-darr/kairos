@@ -356,11 +356,15 @@ def _model_window_tokens(endpoint: dict, session_id: Optional[str] = None) -> in
     Code model (core/compaction_limits.py caps a 1M one at its usable window), a local connection's own cap,
     an API model's known capacity, else a conservative DEFAULT_REPLAY_WINDOW. Found live 2026-12-06: a chat
     of ~1,000,000 characters from Codex was replayed whole into Sonnet and could never be answered."""
-    model = ((session_manager.get_session(session_id) or {}).get("model_override") if session_id else None)         or endpoint.get("model")
+    model = ((session_manager.get_session(session_id) or {}).get("model_override") if session_id else None) or endpoint.get("model")
     window = None
     try:
         if endpoint.get("kind") == "claude_cli":
             window = compaction_limits.claude_window(model) or (model_catalog.get_model("claude_cli", model) or {}).get("context_window")
+            # The catalog says 1M for current models, yet that same chat (~250k-330k tokens) was refused as
+            # "Prompt is too long": a subscription session can run on a smaller window. Replay against the
+            # standard window, never more.
+            window = min(window or DEFAULT_REPLAY_WINDOW, DEFAULT_REPLAY_WINDOW)
         elif endpoint.get("kind") == "local":
             window = endpoint.get("num_ctx")
         elif endpoint.get("kind") == "api":
