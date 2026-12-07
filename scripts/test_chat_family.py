@@ -337,6 +337,31 @@ class FamilyTests(unittest.IsolatedAsyncioTestCase):
         app.dependency_overrides[require_user] = lambda: "bea"
         self.assertEqual((await self.client.get(f"/api/sessions/{root}/family")).status_code, 404, "not their chat")
 
+    async def test_the_family_route_counts_the_chats_designs_and_makes_as_their_lists_do(self):
+        """The toolbar's Designs and Makes buttons take these counts on a chat switch instead of reading both lists."""
+        from unittest.mock import patch
+        from core import chat_makes, design_store
+        root = self.parent(owner_user="ada")
+        app.dependency_overrides[require_user] = lambda: "ada"
+        designs = [{"id": "d1", "chat_ids": [root]}, {"id": "d2", "chat_ids": ["other"]}, {"id": "d3", "chat_ids": [root], "hidden": True}]
+        makes = [{"id": "m1", "owner": "ada"}, {"id": "m2", "owner": "bea"}]
+        with patch.object(design_store, "list_designs", return_value=designs), \
+             patch.object(design_store, "visible_to", side_effect=lambda d, user, admin: not d.get("hidden")), \
+             patch.object(chat_makes, "for_session", return_value=makes), \
+             patch("routes.session_routes.auth_manager.is_admin", return_value=False):
+            body = (await self.client.get(f"/api/sessions/{root}/family")).json()
+        self.assertEqual(body["outputs"], {"designs": 1, "makes": 1}, "this chat's visible designs, and only the owner's makes")
+        with patch.object(design_store, "list_designs", return_value=designs), \
+             patch.object(design_store, "visible_to", return_value=True), \
+             patch.object(chat_makes, "for_session", return_value=makes), \
+             patch("routes.session_routes.auth_manager.is_admin", return_value=True):
+            body = (await self.client.get(f"/api/sessions/{root}/family")).json()
+        self.assertEqual(body["outputs"], {"designs": 2, "makes": 2}, "an admin counts what an admin's lists show")
+        with patch.object(design_store, "list_designs", side_effect=OSError("unreadable")):
+            body = (await self.client.get(f"/api/sessions/{root}/family")).json()
+        self.assertIsNone(body["outputs"], "uncountable: the page reads the lists itself")
+        self.assertEqual(body["self"]["id"], root, "the family still answers")
+
     async def test_a_running_child_shows_working_and_stop_ends_it_without_waking_the_parent(self):
         root = self.parent()
         gate = asyncio.Event()

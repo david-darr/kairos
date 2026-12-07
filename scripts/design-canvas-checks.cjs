@@ -1222,4 +1222,6 @@ async function makesShots({ js, waitFor, delay, navigate, win, capture, phase })
   }
 }
 
-module.exports = { serve, run, makes, makesShots, BOARD_MODE_PROBE };
+// How many designs GET /api/designs?chat= lists for a chat here: the stand-in family answer carries it (ui-smoke.cjs).
+const designCount = chat => Object.keys(designs).filter(id => !designs[id].hidden && designs[id].chat === chat).length;
+module.exports = { serve, run, makes, makesShots, BOARD_MODE_PROBE, designCount };

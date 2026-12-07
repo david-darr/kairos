@@ -108,6 +108,10 @@ export function mountSessionRail({ header, side, getSessionId, open, tasks = nul
       reason = next.workspace || null;
       document.dispatchEvent(new CustomEvent('kairos:workspace-reason', { detail: { sessionId, reason } }));
     }
+    // How many designs and makes the chat has, for the toolbar's buttons (chatPaneToolbar.js), in the same answer.
+    if (next?.outputs && typeof next.outputs === 'object') {
+      document.dispatchEvent(new CustomEvent('kairos:chat-outputs', { detail: { sessionId, ...next.outputs } }));
+    }
     paint();
     if (contextPending && wide && shown()) { contextPending = false; body.querySelector('[data-rail-section="context"]')?.scrollIntoView({ block: 'nearest' }); }
     // Asked for by the person: once its rows are drawn, focus goes from the panel's header to the first chat in the list.

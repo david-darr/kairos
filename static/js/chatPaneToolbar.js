@@ -6,6 +6,33 @@ import { openBrowser, closeBrowser, isBrowserOpen } from './browserPane.js';
 import { openChatWorkspace, isChatWorkspaceOpen, workspaceChangedCount, refreshWorkspace, hasWorkspace, openWorkspaceFile } from './chatWorkspacePane.js';
 import { chatSidePanel } from './chatSidePanel.js';
 
+// How long a chat change waits for the Session Rail's counts before reading the design and make lists itself.
+const OUTPUTS_WAIT_MS = 2500;
+// The latest counts the Session Rail announced, per chat, kept here because a toolbar mounted after the announcement
+// (a chat opening) would otherwise miss it. A change to a chat's designs or makes drops its entry.
+const knownOutputs = new Map();
+let movedRuns = new Set();   // the chats whose run changed in the latest snapshot
+if (typeof document !== 'undefined') {
+  document.addEventListener('kairos:chat-outputs', event => {
+    const { sessionId, designs, makes } = event.detail || {};
+    if (sessionId) knownOutputs.set(sessionId, { designs: Number.isFinite(designs) ? designs : 0, makes: Number.isFinite(makes) ? makes : 0 });
+  });
+  const drop = event => { if (event.detail?.sessionId) knownOutputs.delete(event.detail.sessionId); else knownOutputs.clear(); };
+  document.addEventListener('kairos:design-changed', drop);
+  document.addEventListener('kairos:make-changed', drop);
+  // Which chats' runs moved on in each snapshot, remembered across toolbars (one is mounted per chat opened), so a
+  // toolbar asks again only for a run that changed, not for one that finished before it was there.
+  const runsSeen = new Map();
+  document.addEventListener('kairos:live-snapshot', event => {
+    const moved = new Set();
+    for (const [sid, run] of Object.entries(event.detail?.runs || {})) {
+      const key = `${run?.turnId || ''}:${run?.status || ''}:${run?.revision || 0}`;
+      if (runsSeen.has(sid) && runsSeen.get(sid) !== key) moved.add(sid);
+      runsSeen.set(sid, key);
+    }
+    movedRuns = moved;
+  });
+}
 const ICON_CODE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5 10.5 19"/></svg>';
 const ICON_GLOBE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
 
@@ -62,18 +89,29 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
     newWindow.hidden = menuItem.hidden = !window.jarvis?.openChatWindow || !getSessionId() || matchMedia('(max-width: 768px)').matches;
   }
   // Event-driven (2026-11-25): a chat's designs (and, since Makes unit B, its apps, documents, diagrams and code) are read when the
-  // chat changes and when one of them changes, not every second.
+  // chat changes and when one of them changes, not every second. On a chat change the counts come with the Session Rail's
+  // family read (`kairos:chat-outputs`, chatSessionRail.js), so a switch costs no requests here (g2's switch budget); only
+  // when that answer does not come (an older server, no rail) are the two lists read after a short wait.
+  let fallback = 0;
   async function refresh(force = false) {
     const sid = getSessionId();
-    if (sid !== session || force) {
+    if (sid !== session && !force) {
+      session = sid; ++revision; designs = makes = 0;
+      clearTimeout(fallback);
+      const known = sid && knownOutputs.get(sid);
+      if (known) ({ designs, makes } = known);
+      else if (sid) fallback = setTimeout(() => { if (!disposed && getSessionId() === sid) refresh(true); }, OUTPUTS_WAIT_MS);
+    } else if (sid !== session || force) {
       const changed = sid !== session; session = sid; const request = ++revision;
       if (changed) designs = makes = 0;
+      clearTimeout(fallback);
       if (sid) {
         const [found, made] = await Promise.all([api(`/api/designs?chat=${encodeURIComponent(sid)}`).catch(() => []),
           api(`/api/makes?chat=${encodeURIComponent(sid)}`).catch(() => [])]);
         if (disposed || request !== revision || getSessionId() !== sid) return;
         designs = Array.isArray(found) ? found.length : 0;
         makes = Array.isArray(made) ? made.length : 0;
+        knownOutputs.set(sid, { designs, makes });
       }
     }
     if (!disposed) paint();
@@ -83,10 +121,23 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
     if ((event.type === 'kairos:design-changed' || event.type === 'kairos:make-changed') && sid && sid !== getSessionId()) return;
     refresh(true);
   };
+  const outputs = event => {
+    const { sessionId: sid, designs: d, makes: m } = event.detail || {};
+    if (disposed || !sid || sid !== getSessionId()) return;
+    session = sid; ++revision; clearTimeout(fallback);
+    designs = Number.isFinite(d) ? d : 0;
+    makes = Number.isFinite(m) ? m : 0;
+    paint();
+  };
+  // A snapshot makes up for a dropped design packet, which only a chat whose run moved on since the last snapshot can have
+  // missed. Every chat's run is remembered, so switching to a chat whose run finished earlier asks nothing.
+  const snapshot = event => { if (movedRuns.has(getSessionId())) refresh(true); };
   document.addEventListener('kairos:design-changed', changedDesign);
   document.addEventListener('kairos:make-changed', changedDesign);
-  document.addEventListener('kairos:chat-session', changedDesign);
-  document.addEventListener('kairos:live-snapshot', changedDesign);  // a dropped design packet is made up for by the next snapshot
+  const switched = () => refresh();
+  document.addEventListener('kairos:chat-session', switched);
+  document.addEventListener('kairos:chat-outputs', outputs);
+  document.addEventListener('kairos:live-snapshot', snapshot);
   const REPAINT = ['kairos:chat-panes', 'kairos:background-ui', 'kairos:makes-changed', 'kairos:workspace-count', 'kairos:workspace-reason', 'kairos:chat-side-panel'];
   for (const event of REPAINT) document.addEventListener(event, paint);
   const wrote = event => {
@@ -106,8 +157,10 @@ export function mountChatPaneToolbar({ header, host, getSessionId, backgroundTas
   return () => { disposed = true; revision++; toolbar.remove(); newWindow.remove(); menuItem.remove();
     document.removeEventListener('kairos:design-changed', changedDesign);
     document.removeEventListener('kairos:make-changed', changedDesign);
-    document.removeEventListener('kairos:chat-session', changedDesign);
-    document.removeEventListener('kairos:live-snapshot', changedDesign);
+    document.removeEventListener('kairos:chat-session', switched);
+    document.removeEventListener('kairos:chat-outputs', outputs);
+    document.removeEventListener('kairos:live-snapshot', snapshot);
+    clearTimeout(fallback);
     for (const event of REPAINT) document.removeEventListener(event, paint);
     document.removeEventListener('kairos:open-workspace-file', openCard);
     document.removeEventListener('kairos:workspace-changed', wrote);

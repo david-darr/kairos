@@ -1,7 +1,7 @@
 {
  "built": {
-  "app.js": "e1edf7cde65a3f3089a6f4ee37381ff7e69745de4ed6c86b38f353c846c83777",
-  "fixtures.js": "7aab02015c007dc70e9f7a0e0c0ca5f33f500388da926ec9b0ef1caa04d2b6ec",
+  "app.js": "820183513e1c4fe54635d9c8c5d431393393688a5968dac5cf5f88887e3498d0",
+  "fixtures.js": "06b37cdd663c19b4a1abadeb4e0bb458ff0f9af61fbfbd17fcdf8109bb4a970d",
   "index.html": "f18c3ebfb0c4cce9864212fa700278a0c8c9e1273febe791213781709e61f714",
   "shim.js": "1600be44c99a0cedb40a9198cda8440c08003e807a74aa1779f8e315dd5a64a7",
   "static/css/account-switcher.css": "2c49551975602d8eeadefea2e1fbf4c649964326ddbb93a9819eafb5c7536926",
@@ -1227,7 +1227,7 @@
   "tabs/studio/view.css": "8a0ccf87630e1d16eacdaa7dc9cc2d0ebcaae0aaabf9751b01a254a3de955c68"
  },
  "sources": {
-  "demo/fixtures.js": "7aab02015c007dc70e9f7a0e0c0ca5f33f500388da926ec9b0ef1caa04d2b6ec",
+  "demo/fixtures.js": "06b37cdd663c19b4a1abadeb4e0bb458ff0f9af61fbfbd17fcdf8109bb4a970d",
   "demo/shim.js": "1600be44c99a0cedb40a9198cda8440c08003e807a74aa1779f8e315dd5a64a7",
   "scripts/build_site_demo.py": "b7ac7687cb13452ebd6e5db275997bcaa58bf18c7d224bdb558228c731e24cca",
   "static/css/account-switcher.css": "2c49551975602d8eeadefea2e1fbf4c649964326ddbb93a9819eafb5c7536926",
@@ -1581,12 +1581,12 @@
   "static/js/chatPaneLayout.js": "36966bf7e18237ac2f2519ee0c72c439c231e8def7bade5eb4716e63e079d49d",
   "static/js/chatPaneStack.js": "d89bc1d9d715a00e9490e218884342aec1f2a79f646aa586515f42e643d4baf6",
   "static/js/chatPaneState.js": "70d2455b097d1ce85f10ee52973f1803d6e58e677a02e1232ac01a725d4a9254",
-  "static/js/chatPaneToolbar.js": "5c834e16f66cab68cb5ea6cc87d55590703cc9a0419d7cc7ccd6032b5a0ef337",
+  "static/js/chatPaneToolbar.js": "e20f92a22c671b384bc010a2270e1c970c60b5c7405f480bdccbfd0184bec71d",
   "static/js/chatRailContext.js": "724a0ebc2665cb010eefc9e5f21041ea020f6dd0d470756d8ca2ace247490178",
   "static/js/chatRailSections.js": "a75e8a1d44d81ca1b47fbb472958b48cb9fcab37dcf27a9db7c10f9a09712a88",
   "static/js/chatReferences.js": "b2fc8c1cde6842d0086d428f531ce85fe34d527960e70e3a26d56b383d0e9e49",
   "static/js/chatScrollAnchor.js": "11cba2f191c6c8595159d312509d8e5224a2e90c4250c2f16e689dad6e6fa27e",
-  "static/js/chatSessionRail.js": "d79f0fb2dc7960c208f031a2e5288f7d99e7fdeee6641adfcf9150a502290895",
+  "static/js/chatSessionRail.js": "d5e21b41c248b467dddf475e66b2bb801e2790903d8efc4622a986a3664d15a4",
   "static/js/chatSidePanel.js": "0255b4005e400f973377ad41f189de22e2aee0a6f1045300079a813c85763b64",
   "static/js/chatStream.js": "5f58b5558d0047f15e05c87f2712d15c9615daff088b79b0dfe7f29cf092238b",
   "static/js/chatTimeline.js": "86cea48a4355adc763825edf1a34a9fdff7baf26a5c2b8cd8d2b5040a3377ff3",
