@@ -7,10 +7,13 @@ No Git executable is needed in the packaged app.
 import asyncio
 import difflib
 import hashlib
+import hmac
 import json
 import logging
 import os
 from pathlib import Path
+import re
+import stat
 import subprocess
 import tempfile
 import threading
@@ -18,8 +21,9 @@ import time
 import uuid
 import zlib
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
-from contextvars import copy_context
+from contextlib import ExitStack, asynccontextmanager
+from contextvars import ContextVar, copy_context
+from dataclasses import dataclass, field
 
 from core.constants import BASE_DIR, DATA_DIR
 from core.vault import resolve_vault_dir
@@ -41,22 +45,66 @@ MAX_FILE = 50 * 1024 * 1024
 MAX_TOTAL = 300 * 1024 * 1024
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist"}
 GIT_TIMEOUT = 20
-# Hash cache: a file whose (size, mtime_ns, inode) is unchanged since it was last
-# stored reuses its blob id instead of being read again. Like Git's racy-timestamp
-# rule, files modified within RACY_NS of the snapshot are always re-read, and every
-# FULL_REHASH_SECONDS the whole root is re-read so a missed in-place edit that kept
-# size and mtime can survive at most that long.
+# Hash cache: a file whose (size, mtime_ns, change time, USN, inode) is unchanged since it was last stored reuses
+# its blob id instead of being read again. POSIX: st_ctime moves on every write and cannot be set from user mode.
+# Windows: NTFS ChangeTime moves on every write but CAN be set back by a program (SetFileInformationByHandle),
+# so the file's USN (FSCTL_READ_FILE_USN_DATA, read from the open handle) is in the stamp as well wherever the
+# volume keeps a change journal; the journal assigns it, user mode cannot roll it back. Without a journal the
+# stamp rests on ChangeTime, and on a volume with neither (FAT, exFAT) on size, mtime and inode alone: there
+# the periodic full re-read, and the correction rule below, are the only guards. Like Git's racy-timestamp
+# rule, files touched within RACY_NS of the snapshot are always re-read.
+# Maintenance re-reads the whole root periodically even when no turns arrive.
 RACY_NS = 2_000_000_000
 FULL_REHASH_SECONDS = 600
-_seen: dict[str, dict[str, tuple[int, int, int, str]]] = {}
-_full_at: dict[str, float] = {}
-_seen_lock = threading.Lock()
-_source_warm_done = threading.Event()
-_source_warm_done.set()
-_source_warming: Path | None = None
+CACHE_VERSION = 3
+INDEX_MAX_BYTES = 64 * 1024 * 1024  # a larger index file is a cache miss, never read whole
+INDEX_MAX_ENTRIES = 1_000_000
+STALL_SECONDS = 120  # a maintenance scan that has not finished one file in this long is abandoned
+EVENT_MAX_BYTES = 256 * 1024 * 1024
+PARTIAL_FIRST = 64  # a cold warmup shares what it has read after this many files, then at double that, and so on
+SCAN_GRACE = 2.0  # at shutdown, how long a scan gets to notice the stop before it is abandoned
+_OID = re.compile(r"[0-9a-f]{40}")
+# name -> (size, mtime_ns, change_ns, usn, (device, inode), blob id)
+_Entries = dict[str, tuple[int, int, int, int, tuple[int, int], str]]
+
+
+@dataclass(frozen=True)
+class _Index:
+    verified_ns: int
+    entries: _Entries
+    partial: bool = False  # published by a scan that was stopped part-way: every entry was read, the tree is not covered
+
+
+@dataclass
+class _Watch:
+    root: Path
+    identity: str
+    account: str
+    repo: Path
+    index: _Index | None
+    retry_at: float = 0
+    generation: int = 0  # bumped on every publication; the index file holds `saved_generation`
+    saved_generation: int = 0
+    save_lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+_watches: dict[Path, _Watch] = {}
+_cache_lock = threading.Lock()
+_source_claim: tuple[Path, threading.Event] | None = None
 _turn_lock = threading.Lock()
 _active_roots: dict[str, list[int]] = {}  # active count and number of turns started on this root
 _active_turns: dict[str, tuple[str, int, bool]] = {}
+# Files whose cached blob id a full re-read proved wrong although every stamp matched: (repo -> name -> epoch).
+# A turn that started before the correction cannot trust the before-image it took for those names.
+_epoch = 0
+_corrections: dict[Path, dict[str, int]] = {}
+_interrupt: ContextVar = ContextVar("checkpoint_interrupt", default=None)
+_heartbeat: ContextVar = ContextVar("checkpoint_heartbeat", default=None)
+_verified_prefixes: ContextVar = ContextVar("checkpoint_verified_prefixes", default=None)
+_mac_cache: bytes | None = None
+_mac_failed = False
+_worker_active = False  # while maintain() runs it writes the indexes, so a turn does not
+_device_io = None
 
 
 class Conflict(Exception):
@@ -67,12 +115,61 @@ class ObjectTooLarge(ValueError):
     pass
 
 
-def _atomic_write(path: Path, data: bytes, *, same_if_present: bool = False) -> None:
+class _Stopped(Exception):
+    """The scan was told to stop (shutdown, or a turn took over the warmup)."""
+
+
+def _store_base() -> Path:
+    """The folder whose own location is trusted (the operator's data folder, or an account's folder). Everything
+    below it, in the checkpoint store, must be a real folder."""
+    return Path(os.path.abspath(Path(STORE).parent if STORE else store().parent))
+
+
+def _secure(path: Path, create: bool = False) -> Path:
+    """`path`, inside the checkpoint store, as a canonical path with no link or junction on the way below the
+    trusted base. A folder that is a link (a junction to another account's store, say) is refused, never
+    followed. With `create`, missing folders are made one at a time, each after the one above it was checked."""
+    base = _store_base()
+    try:
+        parts = Path(os.path.abspath(path)).relative_to(base).parts
+    except ValueError as error:
+        raise ValueError("Checkpoint path is outside its store.") from error
+    current = Path(os.path.realpath(base))
+    if not STORE and base.parent == Path(os.path.abspath(_accounts_dir())) and confined_files.linked(base):
+        raise ValueError("Account folder is a link.")
+    for index, part in enumerate(parts):
+        current /= part
+        try:
+            info = os.lstat(current)
+        except FileNotFoundError:
+            if not create:
+                return current.joinpath(*parts[index + 1:])
+            try:
+                os.mkdir(current)
+            except FileExistsError:
+                pass
+            info = os.lstat(current)
+        if (stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400
+                or not stat.S_ISDIR(info.st_mode)):
+            raise ValueError("The checkpoint store holds a link or a file where a folder belongs.")
+    return current
+
+
+def _accounts_dir() -> str:
+    from core import accounts
+    return accounts.ACCOUNTS_DIR
+
+
+def _atomic_write(path: Path, data: bytes, *, same_if_present: bool = False, secure: bool = True) -> None:
     """Write through a temp file. Turns running at once (a burst of bot routines) write the same objects and
     the same new repository's HEAD: on Windows the second os.replace onto a file the first is placing fails
     with access denied (WinError 5, 100-bot scale test, 2026-11-10). `same_if_present`: the content is fixed
-    by the name (an object, or HEAD and config), so a target that is already there is the same write."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    by the name (an object, or HEAD and config), so a target that is already there is the same write.
+    `secure`: the folder is checked link-free first (False for a folder the caller has just verified)."""
+    if secure:
+        path = _secure(path.parent, create=True) / path.name
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
         tmp.write(data)
         name = tmp.name
@@ -97,6 +194,64 @@ def _discard(name: str) -> None:
         pass
 
 
+def _held(handle, expected, guard) -> Path:
+    """Windows: the held folder's path right now, refused unless it is still where the caller opened it, is not
+    a link, and passes the privacy policy."""
+    win = confined_files.win
+    if win.attributes(handle) & 0x400:
+        raise ValueError("The folder became a link.")
+    current = Path(win.canonical(handle))
+    if expected is not None and current != Path(expected):
+        raise ValueError("The folder moved.")
+    if guard is not None:
+        guard(current)
+    return current
+
+
+def _replace_file(handle, leaf: str, data: bytes, expected=None, guard=None) -> None:
+    """Atomically place `data` as `leaf` in a folder the caller holds open. POSIX works through the folder's
+    descriptor. Windows has no create-relative call here, so it writes to the folder's path read from the held
+    handle immediately before the write, after confirming it is the folder the caller opened (`expected`), not
+    a link and allowed by `guard`, and confirms that again afterwards."""
+    if os.name == "nt":
+        _atomic_write(_held(handle, expected, guard) / leaf, data, secure=False)
+        _held(handle, expected, guard)
+        return
+    temp = f".{leaf}.{uuid.uuid4().hex}.tmp"
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=handle)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, leaf, src_dir_fd=handle, dst_dir_fd=handle)
+    except BaseException:
+        try:
+            os.unlink(temp, dir_fd=handle)
+        except OSError:
+            pass
+        raise
+
+
+def _unlink_in(handle, leaf: str, expected=None, guard=None) -> None:
+    if os.name == "nt":
+        os.unlink(_held(handle, expected, guard) / leaf)
+        _held(handle, expected, guard)
+    else:
+        os.unlink(leaf, dir_fd=handle)
+
+
+def _mkdir_in(handle, leaf: str, expected=None, guard=None) -> None:
+    try:
+        if os.name == "nt":
+            os.mkdir(_held(handle, expected, guard) / leaf)
+            _held(handle, expected, guard)
+        else:
+            os.mkdir(leaf, dir_fd=handle)
+    except FileExistsError:
+        pass
+
+
 def _repo(root: Path, identity=None, *, create=True, legacy=False) -> Path:
     if legacy:
         key_material = os.path.normcase(str(root))
@@ -106,10 +261,10 @@ def _repo(root: Path, identity=None, *, create=True, legacy=False) -> Path:
                 identity = opened.identity
         key_material = "root:" + identity
     key = hashlib.sha256(key_material.encode()).hexdigest()
-    repo = store() / "repos" / key
+    repo = _secure(store() / "repos" / key, create)
     if create and not (repo / "HEAD").exists():
-        _atomic_write(repo / "HEAD", b"ref: refs/heads/checkpoints\n")
-        _atomic_write(repo / "config", b"[core]\n\trepositoryformatversion = 0\n\tbare = true\n")
+        _atomic_write(repo / "HEAD", b"ref: refs/heads/checkpoints\n", secure=False)
+        _atomic_write(repo / "config", b"[core]\n\trepositoryformatversion = 0\n\tbare = true\n", secure=False)
     return repo
 
 
@@ -118,7 +273,12 @@ def _object(repo: Path, kind: str, body: bytes) -> str:
     oid = hashlib.sha1(raw).hexdigest()
     target = repo / "objects" / oid[:2] / oid[2:]
     if not target.exists():
-        _atomic_write(target, zlib.compress(raw), same_if_present=True)
+        verified = _verified_prefixes.get()  # a snapshot checks each objects/xx folder once
+        if verified is None or (repo, oid[:2]) not in verified:
+            _secure(target.parent, create=True)
+            if verified is not None:
+                verified.add((repo, oid[:2]))
+        _atomic_write(target, zlib.compress(raw), same_if_present=True, secure=False)
     return oid
 
 
@@ -130,7 +290,7 @@ def _read_object(repo: Path, oid: str, cap=MAX_FILE) -> tuple[str, bytes]:
     if len(oid) != 40 or any(c not in "0123456789abcdef" for c in oid):
         raise ValueError("invalid object id")
     limit = cap + 128  # object header
-    with (repo / "objects" / oid[:2] / oid[2:]).open("rb") as stream:
+    with (_secure(repo / "objects" / oid[:2]) / oid[2:]).open("rb") as stream:
         compressed = stream.read(limit + limit // 100 + 1024)
         if stream.read(1):
             raise ObjectTooLarge("Checkpoint object exceeds the size limit.")
@@ -157,27 +317,48 @@ def _kill_tree(process) -> None:
         process.kill()
 
 
+def _stop_git(process) -> None:
+    """Kill Git's whole tree and reap it, so no pipe or zombie outlives the scan."""
+    try:
+        _kill_tree(process)
+    except (OSError, subprocess.SubprocessError):
+        process.kill()
+    try:
+        process.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def _git_paths(root: Path) -> list[str] | None:
     if not (root / ".git").exists():
         return None
     # Git must not inherit the app's stdin: a pending read on it held Git for Windows'
     # real git.exe before main() for a minute. On timeout the whole tree goes, since
     # killing only the git.exe launcher left the real one holding the output pipes.
+    # The wait is in short slices so a stop (shutdown, a turn taking over the warmup) ends Git at once.
+    stopped = _interrupt.get()
     try:
         process = subprocess.Popen(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
                                    cwd=root, stdin=subprocess.DEVNULL,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except OSError:
         return None
+    deadline = time.monotonic() + GIT_TIMEOUT
+    done = False
     try:
-        stdout, _ = process.communicate(timeout=GIT_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        _kill_tree(process)
-        try:
-            process.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            pass
-        return None
+        while True:
+            try:
+                stdout, _ = process.communicate(timeout=0.2)
+                done = True
+                break
+            except subprocess.TimeoutExpired:
+                if stopped is not None and stopped():
+                    raise _Stopped()
+                if time.monotonic() >= deadline:
+                    return None
+    finally:
+        if not done:
+            _stop_git(process)
     if process.returncode:
         return None
     return [os.fsdecode(p) for p in stdout.split(b"\0") if p]
@@ -217,52 +398,289 @@ def _blob_stored(stored: dict[str, set[str]], objects: str, oid: str) -> bool:
     names = stored.get(oid[:2])
     if names is None:
         try:
-            names = set(os.listdir(os.path.join(objects, oid[:2])))
-        except OSError:
+            names = set(os.listdir(_secure(Path(objects) / oid[:2])))
+        except (OSError, ValueError):
             names = set()
         stored[oid[:2]] = names
     return oid[2:] in names
 
 
-def _snapshot(root: Path, stop: threading.Event | None = None, *, identity=None):
-    # An early turn can reuse the warmup once it finishes. Always take a
-    # fresh before snapshot so edits since warmup are included.
-    if (stop is None and _source_warming is not None
-            and root == Path(BASE_DIR).resolve() and _source_warming == store()):
-        _source_warm_done.wait()
+def _change_ns(stream, info) -> int:
+    """When the file was last changed, in Unix nanoseconds, from the open handle; 0 when the volume gives none.
+    Windows: NTFS ChangeTime (Python's st_ctime there is the creation time). POSIX: st_ctime."""
+    if os.name != "nt":
+        return info.st_ctime_ns
+    try:
+        import msvcrt
+        raw = confined_files.win.info(msvcrt.get_osfhandle(stream.fileno()), 0, 40)  # FILE_BASIC_INFO
+    except (OSError, ValueError):
+        return 0
+    ticks = int.from_bytes(raw[24:32], "little")
+    return (ticks - 116_444_736_000_000_000) * 100 if ticks > 116_444_736_000_000_000 else 0
+
+
+def _usn(stream) -> int:
+    """The file's current NTFS USN from the open handle (FSCTL_READ_FILE_USN_DATA), which the change journal
+    assigns and user mode cannot set; 0 where there is none (POSIX, no journal, other file systems)."""
+    global _device_io
+    if os.name != "nt":
+        return 0
+    try:
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+        if _device_io is None:
+            function = ctypes.WinDLL("kernel32", use_last_error=True).DeviceIoControl
+            function.restype = wintypes.BOOL
+            function.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID,
+                                 wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+            _device_io = function
+        buffer, returned = ctypes.create_string_buffer(256), wintypes.DWORD()
+        if not _device_io(msvcrt.get_osfhandle(stream.fileno()), 0x900EB, None, 0, buffer, len(buffer),
+                          ctypes.byref(returned), None):
+            return 0
+        raw = buffer.raw[:returned.value]
+        offset = {2: 24, 3: 40}.get(int.from_bytes(raw[4:6], "little"))  # USN_RECORD_V2 or V3
+        return int.from_bytes(raw[offset:offset + 8], "little") if offset and len(raw) >= offset + 8 else 0
+    except (OSError, ValueError):
+        return 0
+
+
+def _mac_key(create: bool = False) -> bytes | None:
+    """The key that authenticates the persisted index. It is derived from the install key, which is kept outside
+    every checkpoint store, so someone who can only write the store cannot forge an entry. None: no usable key,
+    and the index is neither saved nor trusted. Only maintenance (`create`) may make the key file; a turn only
+    uses one that exists. A failure is remembered and logged once."""
+    global _mac_cache, _mac_failed
+    if _mac_cache is None and not _mac_failed:
+        try:
+            from core import secret_storage
+            if not create and secret_storage._fernet is None and not os.path.exists(secret_storage._KEY_FILE):
+                return None
+            install_key = secret_storage._install_key_bytes()  # data/.secret_key
+            _mac_cache = hmac.new(install_key, b"kairos/file-checkpoints-stat-cache", hashlib.sha256).digest()
+        except Exception:
+            _mac_failed = True
+            logger.warning("No key is available to authenticate the checkpoint stat cache; it is not persisted.")
+            return None
+    return _mac_cache
+
+
+def _entry(row) -> tuple | None:
+    if type(row) is not list or len(row) != 7:
+        return None
+    size, mtime, change, usn, device, inode, oid = row
+    if (any(type(value) is not int for value in (size, mtime, change, usn, device, inode)) or size < 0 or usn < 0
+            or type(oid) is not str or not _OID.fullmatch(oid)):
+        return None
+    return size, mtime, change, usn, (device, inode), oid
+
+
+def _load_index(repo: Path, identity: str) -> _Index | None:
+    """The persisted index, or None for anything short of a complete, authentic, well-formed one. The file is
+    opened through the repository folder's handle (no link, regular files only) and read with a bound."""
+    key = _mac_key()
+    if key is None:
+        return None
+    try:
+        with confined_files.anchor(repo) as opened, opened.file("stat-cache") as (_, stream, info):
+            if info.st_size > INDEX_MAX_BYTES:
+                return None
+            raw = stream.read(INDEX_MAX_BYTES + 1)
+        if len(raw) > INDEX_MAX_BYTES:
+            return None
+        digest, body = raw.split(b"\n", 1)
+        if not hmac.compare_digest(hmac.new(key, body, hashlib.sha256).hexdigest().encode(), digest):
+            return None
+        version, saved_identity, saved_repo, verified_ns, partial, rows = json.loads(body)
+        if (version != CACHE_VERSION or saved_identity != identity or saved_repo != repo.name
+                or type(verified_ns) is not int or not 0 < verified_ns <= time.time_ns() or type(partial) is not bool
+                or type(rows) is not dict or len(rows) > INDEX_MAX_ENTRIES):
+            return None
+        entries = {}
+        for name, row in rows.items():
+            entry = _entry(row)
+            if entry is None or not name or len(name) > 4096:
+                return None
+            entries[name] = entry
+        return _Index(verified_ns, entries, partial)
+    except FileNotFoundError:
+        return None
+    except Exception:  # corrupt, hostile, oversized, a link or a FIFO in its place: all a cache miss
+        logger.debug("Ignoring the checkpoint stat cache in %s", repo, exc_info=True)
+        return None
+
+
+def _watch(repo: Path, root: Path, identity: str, account: str) -> _Watch:
+    with _cache_lock:
+        watch = _watches.get(repo)
+        if watch is not None:
+            watch.account = account  # The latest turn is the proof this account still owns the root.
+            if watch.root != root:
+                watch.root = root  # The same directory can have moved since the last turn.
+                watch.retry_at = 0
+            return watch
+    index = _load_index(repo, identity)
+    with _cache_lock:
+        return _watches.setdefault(repo, _Watch(root, identity, account, repo, index))
+
+
+def _write_index(repo: Path, watch: _Watch, index: _Index) -> None:
+    key = _mac_key()
+    if key is None:
+        return
+    rows = {name: [size, mtime, change, usn, device, inode, oid]
+            for name, (size, mtime, change, usn, (device, inode), oid) in index.entries.items()}
+    body = json.dumps([CACHE_VERSION, watch.identity, repo.name, index.verified_ns, index.partial, rows],
+                      separators=(",", ":")).encode()
+    repo = _secure(repo)
+    with confined_files.anchor(repo) as opened:
+        _replace_file(opened.handle, "stat-cache", hmac.new(key, body, hashlib.sha256).hexdigest().encode() + b"\n" + body,
+                      expected=opened.path)
+
+
+def _save_index(repo: Path, watch: _Watch, *, wait: bool = False) -> None:
+    """Write the newest published index. A foreground snapshot never waits for a write already under way: the
+    writer sees the newer generation when it finishes and writes that too, so a publication that overlaps a
+    save is not lost. `wait` (shutdown) blocks for the lock."""
+    while True:
+        if not watch.save_lock.acquire(blocking=wait):
+            return
+        try:
+            with _cache_lock:
+                index, generation = watch.index, watch.generation
+                if index is None or generation == watch.saved_generation:
+                    return
+            try:
+                _write_index(repo, watch, index)
+            except (OSError, ValueError):
+                logger.debug("Could not save checkpoint stat cache for %s", watch.root, exc_info=True)
+                return
+            with _cache_lock:
+                watch.saved_generation = max(watch.saved_generation, generation)
+        finally:
+            watch.save_lock.release()
+        with _cache_lock:
+            if watch.index is None or watch.generation == watch.saved_generation:
+                return
+
+
+def _save_soon(repo: Path, watch: _Watch) -> None:
+    """A turn leaves the index write to the maintenance thread; with none running (tests, scripts) it writes."""
+    if not _worker_active:
+        _save_index(repo, watch)
+
+
+def flush_indexes() -> None:
+    """Write every index not yet on disk (clean shutdown)."""
+    with _cache_lock:
+        pending = list(_watches.items())
+    for repo, watch in pending:
+        _save_index(repo, watch, wait=True)
+
+
+def _record_corrections(repo: Path, names: list[str]) -> None:
+    """Call with `_cache_lock` held, in the same section that publishes the corrected index."""
+    global _epoch
+    _epoch += 1
+    seen = _corrections.setdefault(repo, {})
+    for name in names:
+        seen[name] = _epoch
+    while len(seen) > 10_000:
+        del seen[next(iter(seen))]
+
+
+def _epoch_now() -> int:
+    with _cache_lock:
+        return _epoch
+
+
+def _corrected_since(repo: Path, epoch: int) -> set[str]:
+    with _cache_lock:
+        return {name for name, at in _corrections.get(repo, {}).items() if at > epoch}
+
+
+def _snapshot(root: Path, *, identity=None, interrupted=None, rehash=False):
+    if interrupted is None:
+        with _cache_lock:
+            claim = _source_claim
+        if claim is not None and root == Path(BASE_DIR).resolve() and claim[0] == store():
+            claim[1].set()
+    elif interrupted():
+        return None
     with confined_files.anchor(root) as opened:
         if identity is not None and opened.identity != identity:
             raise ValueError("Checkpoint root has changed.")
-        return _snapshot_open(root, opened, stop)
+        box = _heartbeat.get()
+        if box is not None:  # a maintenance scan: abandoned when it stalls, see _run_scan
+            base = interrupted
+            interrupted = lambda: box["abandoned"] or (base is not None and base())
+        token, seen = _interrupt.set(interrupted), _verified_prefixes.set(set())
+        try:
+            return _snapshot_open(root, opened, interrupted, rehash)
+        except _Stopped:
+            return None
+        finally:
+            _interrupt.reset(token)
+            _verified_prefixes.reset(seen)
 
 
-def _snapshot_open(root, opened, stop):
+def _snapshot_open(root, opened, interrupted, rehash):
     from core import accounts
-    privacy = confined_files.private_guard(accounts.effective_account())
+    account = accounts.effective_account()
+    privacy = confined_files.private_guard(account)
 
     def policy(path):
         privacy(path)
         if path.name.casefold() in SKIP_DIRS:
             raise ValueError("Excluded checkpoint path.")
 
+    def stopped():
+        return interrupted is not None and interrupted()
+
     policy(opened.path)
     repo = _repo(root, opened.identity)
-    key = str(repo)
+    watch = _watch(repo, root, opened.identity, account)
     start_ns = time.time_ns()
-    now = time.monotonic()
-    with _seen_lock:
-        full = now - _full_at.get(key, float("-inf")) >= FULL_REHASH_SECONDS
-        cache = {} if full else _seen.get(key, {})
-    fresh: dict[str, tuple[int, int, int, str]] = {}
+    with _cache_lock:
+        previous = watch.index
+    full = rehash or previous is None
+    cache = {} if full else previous.entries
+    prior = previous.entries if previous is not None else {}
+    # A turn that takes over a cold warmup picks up the entries the warmup has shared so far.
+    share = not rehash and (previous is None or previous.partial)
+    shared: _Index | None = None
+    warmup = interrupted is not None and not rehash and previous is None
+    next_share = PARTIAL_FIRST
+    fresh: _Entries = {}
     manifest: dict[str, str] = {}
     skipped: list[str] = []
+    corrections: list[str] = []
     stored: dict[str, set[str]] = {}
-    objects = os.fspath(repo / "objects")
+    objects = os.fspath(_secure(repo / "objects", create=True))
     root_str = os.fspath(root)
     total = 0
+
+    def publish_partial():
+        """A stopped cold pass keeps what it read: each entry was read in this pass."""
+        if fresh:
+            with _cache_lock:
+                if watch.index is None or watch.index.partial:
+                    watch.index = _Index(start_ns, dict(fresh), partial=True)
+                    watch.generation += 1
+        return None
+
+    box = _heartbeat.get()
     for name in _files(root, opened, policy):
-        if stop is not None and stop.is_set():
+        if box is not None:
+            box["beat"] = time.monotonic()
+        if stopped():
+            publish_partial()
+            _save_soon(repo, watch)
             return None
+        if warmup and len(fresh) >= next_share:
+            publish_partial()
+            next_share *= 2
         path = os.path.join(root_str, name)
         try:
             with opened.file(name.replace("\\", "/"), policy=policy) as (canonical, handle, info):
@@ -272,32 +690,67 @@ def _snapshot_open(root, opened, stop):
                 if size > cap:
                     skipped.append(posix)
                     continue
-                inode = (info.st_dev, info.st_ino)
-                stamp = (size, info.st_mtime_ns, inode)
+                change = _change_ns(handle, info)
+                usn = _usn(handle)
+                stamp = (size, info.st_mtime_ns, change, usn, (info.st_dev, info.st_ino))
+                # No change time (FAT, exFAT) leaves size, mtime and inode: see the comment on the cache.
+                settled = bool(info.st_ino) and max(info.st_mtime_ns, change) < start_ns - RACY_NS
                 hit = cache.get(posix)
-                if inode[1] and hit and hit[:3] == stamp and _blob_stored(stored, objects, hit[3]):
+                source = None
+                if hit is None and share:
+                    live = watch.index
+                    if live is not None and live is not previous:
+                        hit, source = live.entries.get(posix), live
+                if (hit and settled and hit[:5] == stamp and _blob_stored(stored, objects, hit[5])):
                     total += size
-                    manifest[posix] = hit[3]
+                    manifest[posix] = hit[5]
                     fresh[posix] = hit
+                    if source is not None and (shared is None or source.verified_ns < shared.verified_ns):
+                        shared = source
                     continue
                 body = handle.read(cap + 1)
                 if len(body) > cap:
                     skipped.append(posix)
                     continue
+                # A write that landed while the bytes were read leaves them describing no stamp we took.
+                after = os.fstat(handle.fileno())
+                stable = (after.st_size, after.st_mtime_ns, _change_ns(handle, after), _usn(handle)) == stamp[:4]
             total += len(body)
             oid = _object(repo, "blob", body)
             manifest[posix] = oid
-            if len(body) == size and info.st_mtime_ns < start_ns - RACY_NS:
+            if len(body) == size and settled and stable:
+                before = prior.get(posix)
+                if rehash and before and before[:5] == stamp and before[5] != oid:
+                    corrections.append(posix)  # every stamp matched, yet the bytes were not those cached
                 fresh[posix] = (*stamp, oid)
         except FileNotFoundError:
             continue
         except (OSError, ValueError) as exc:
             skipped.append(name)
             logger.warning("checkpoint skipped %s: %s", path, exc)
-    with _seen_lock:
-        _seen[key] = fresh
-        if full:
-            _full_at[key] = now
+    if stopped():
+        publish_partial()
+        _save_soon(repo, watch)
+        return None
+    verified = start_ns if full else previous.verified_ns
+    if shared is not None:
+        verified = min(verified, shared.verified_ns)
+    if corrections:
+        logger.warning("%d checkpoint cache entries were stale in %s; re-read", len(corrections), root)
+    with _cache_lock:
+        # Recorded and published in one section: a turn that reads the new epoch also sees the new index.
+        if corrections:
+            _record_corrections(repo, corrections)
+        # A completed rehash supersedes snapshots based on its old hashes.
+        # A turn finishing later with those hashes must never publish them again.
+        current = watch.index
+        if rehash or current is previous or (current is not None and current.partial):
+            if full or fresh != cache:
+                watch.index = _Index(verified, fresh)
+                watch.generation += 1
+    _save_soon(repo, watch)
+    if rehash:
+        return None  # Refresh the index without creating an unreferenced tree.
     return _tree(repo, manifest), manifest, skipped
 
 
@@ -332,11 +785,11 @@ def _commit(repo: Path, tree_oid: str, event_id: str, phase: str) -> str:
 def _event_path(event_id: str) -> Path:
     if len(event_id) != 32 or any(c not in "0123456789abcdef" for c in event_id):
         raise KeyError(event_id)
-    return store() / "events" / f"{event_id}.json"
+    return _secure(store() / "events") / f"{event_id}.json"
 
 
 def _save(event: dict) -> None:
-    _atomic_write(_event_path(event["id"]), json.dumps(event, ensure_ascii=False).encode())
+    _atomic_write(_event_path(event["id"]), json.dumps(event, ensure_ascii=False).encode())  # re-checks its folder
 
 
 def _app_folder(root: Path, vault: Path) -> bool:
@@ -394,27 +847,147 @@ def _snapshot_all(roots):
 
 
 def claim_source_warmup() -> bool:
-    """Mark the local dev checkout as warming before the warmup thread starts, so a send that arrives
-    first waits for it instead of repeating the cold snapshot. False for a packaged install (no checkout)."""
-    global _source_warming
+    """Reserve the dev-checkout warmup before its thread starts. A turn can take priority."""
+    global _source_claim
     if not (Path(BASE_DIR).resolve() / ".git").exists():
         return False
-    _source_warming = store()
-    _source_warm_done.clear()
-    return True
+    archive = store()
+    with _cache_lock:
+        if _source_claim is not None:
+            return False
+        _source_claim = archive, threading.Event()
+        return True
+
+
+def _run_scan(job, stop: threading.Event):
+    """Run one scan on a worker thread this one can walk away from. At shutdown the worker gets SCAN_GRACE
+    seconds to notice the stop; one stuck inside a filesystem call (a dead network share) is abandoned: it is a
+    daemon, it checks the stop and its abandonment before it publishes, and it cannot hold shutdown or the
+    interpreter. A scan that finishes no file for STALL_SECONDS is abandoned the same way, so one dead share
+    cannot stop maintenance of the other roots."""
+    outcome = {}
+    box = {"beat": time.monotonic(), "abandoned": False}
+
+    def target():
+        _heartbeat.set(box)
+        try:
+            outcome["value"] = job()
+        except BaseException as error:  # handed to the caller below
+            outcome["error"] = error
+
+    worker = threading.Thread(target=target, name=threading.current_thread().name, daemon=True)
+    worker.start()
+    while worker.is_alive():
+        worker.join(0.2)
+        if stop.is_set():
+            worker.join(SCAN_GRACE)
+            if worker.is_alive():
+                box["abandoned"] = True
+                logger.warning("A checkpoint scan is stuck in the filesystem; abandoning it at shutdown.")
+                return None
+            break
+        if worker.is_alive() and time.monotonic() - box["beat"] > STALL_SECONDS:
+            box["abandoned"] = True
+            logger.warning("A checkpoint scan made no progress for %s seconds; abandoning it.", STALL_SECONDS)
+            return None
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome.get("value")
 
 
 def warm_source(stop: threading.Event) -> None:
-    """Populate the local account's dev-checkout cache before its first turn (claimed by claim_source_warmup)."""
-    global _source_warming
+    """Populate the local cache unless a turn needs to snapshot the same checkout."""
+    global _source_claim
+    with _cache_lock:
+        claim = _source_claim
+
+    def interrupted():
+        return stop.is_set() or (claim is not None and claim[1].is_set())
+
     try:
-        if not stop.is_set():
-            _snapshot(Path(BASE_DIR).resolve(), stop)
+        _run_scan(lambda: _snapshot(Path(BASE_DIR).resolve(), interrupted=interrupted), stop)
     except Exception:
         logger.exception("could not warm file checkpoints for %s", BASE_DIR)
     finally:
-        _source_warming = None
-        _source_warm_done.set()
+        with _cache_lock:
+            if _source_claim is claim:
+                _source_claim = None
+
+
+def _refresh_due(stop: threading.Event) -> bool:
+    """Run one overdue verification on the maintenance thread, oldest first."""
+    now = time.time_ns()
+    cutoff = now - FULL_REHASH_SECONDS * 1_000_000_000
+    monotonic = time.monotonic()
+    with _cache_lock:
+        due = [(repo, watch) for repo, watch in _watches.items()
+               if watch.index is not None and watch.retry_at <= monotonic
+               and not cutoff < watch.index.verified_ns <= now]
+        if not due:
+            return False
+        repo, watch = min(due, key=lambda pair: pair[1].index.verified_ns)
+        root, account = watch.root, watch.account
+        watch.retry_at = monotonic + 1
+
+    def verify():
+        from core import accounts
+        from core.vault import chosen_vault_dir
+        if account not in accounts.all_accounts():
+            return "gone"  # a deleted account's watches end with its sessions
+        with accounts.as_account(account):
+            if _repo(root, watch.identity, create=False) != repo:
+                return "moved"  # this account's store is no longer where the watch was made
+            if accounts.has_machine_access() or root == Path(chosen_vault_dir()).resolve():
+                _snapshot(root, identity=watch.identity, interrupted=stop.is_set, rehash=True)
+                return "done"
+        return "refused"
+
+    try:
+        result = _run_scan(verify, stop)
+    except (OSError, ValueError):
+        logger.debug("Could not refresh checkpoint stat cache for %s", root, exc_info=True)
+        result = "failed"
+    if result == "done" or stop.is_set():
+        return True
+    with _cache_lock:
+        if result in ("gone", "moved"):
+            if _watches.get(repo) is watch:
+                del _watches[repo]
+        elif watch.root == root:
+            watch.retry_at = time.monotonic() + FULL_REHASH_SECONDS
+    return True
+
+
+def _flush_dirty() -> None:
+    with _cache_lock:
+        pending = [(repo, watch) for repo, watch in _watches.items()
+                   if watch.index is not None and watch.generation != watch.saved_generation]
+    for repo, watch in pending:
+        _save_index(repo, watch)
+
+
+def maintain(stop: threading.Event, warmup: bool) -> None:
+    """Refresh observed roots and write the indexes, even when chat is idle, until the backend stops."""
+    global _worker_active
+    _mac_key(create=True)  # the one place the key file may be made
+    _worker_active = True
+    try:
+        if warmup:
+            warm_source(stop)
+        while not stop.is_set():
+            try:
+                _flush_dirty()
+                if _refresh_due(stop):
+                    continue
+            except Exception:
+                logger.exception("Could not run checkpoint maintenance")
+            stop.wait(1)
+    finally:
+        _worker_active = False
+        try:
+            flush_indexes()  # a publication that overlapped a save is on disk before the process ends
+        except Exception:
+            logger.exception("Could not save the checkpoint stat caches")
 
 
 def _watch_turn(event_id, identity):
@@ -461,6 +1034,7 @@ def _start(source: str, workspace: str | None, bot: bool = False) -> dict | None
     watched = [(path, identity) for identity, path in verified.items()]
     if identity := event.get("workspace_identity"):
         _watch_turn(event["id"], identity)
+    epoch = _epoch_now()  # before any snapshot: a cache correction after this point may have changed a before-image
     try:
         for (root, identity), snapshot in zip(watched, _snapshot_all(watched)):
             if snapshot is None:
@@ -469,7 +1043,7 @@ def _start(source: str, workspace: str | None, bot: bool = False) -> dict | None
             repo = _repo(root, identity)
             event["roots"].append({"path": str(root), "identity": identity,
                                    "before": _commit(repo, tree, event["id"], "before"),
-                                   "before_files": manifest, "before_skipped": skipped})
+                                   "before_files": manifest, "before_skipped": skipped, "index_epoch": epoch})
         _save(event)
     except BaseException:
         _end_watch(event["id"])
@@ -486,11 +1060,19 @@ def _finish(event: dict) -> None:
     for root_info, snapshot in zip(event["roots"], snapshots):
         root = Path(root_info["path"])
         before = root_info.pop("before_files")
+        epoch = root_info.pop("index_epoch", None)
         if snapshot is None:
             root_info.update(changes=[], created_unprotected=[], after_skipped=[])
             continue
         tree, manifest, skipped = snapshot
-        root_info["after"] = _commit(_repo(root, root_info["identity"]), tree, event["id"], "after")
+        repo = _repo(root, root_info["identity"])
+        root_info["after"] = _commit(repo, tree, event["id"], "after")
+        if epoch is not None:
+            # A full re-read proved some cached before-images wrong while this turn ran: those files' before-image
+            # is not established, so they are never offered for restore (they show as skipped).
+            doubtful = _corrected_since(repo, epoch)
+            if doubtful:
+                root_info["before_skipped"] = sorted(set(root_info["before_skipped"]) | doubtful)
         root_info["created_unprotected"] = [name for name in skipped
                                              if name not in before and name not in root_info["before_skipped"]]
         unavailable = set(root_info["before_skipped"]) | set(skipped)
@@ -580,17 +1162,26 @@ def record_file_write(source: str, root: str, name: str, before: bytes | None, a
 
 def list_events(limit: int = 100, source: str | None = None) -> list[dict]:
     events = []
-    for path in (store() / "events").glob("*.json"):
-        try:
-            event = json.loads(path.read_text(encoding="utf-8"))
-            events.append({"id": event["id"], "created": event["created"], "finished": event.get("finished"),
-                           "source": event["source"],
-                           "status": event["status"], "roots": [{"path": r["path"], "identity": r.get("identity"),
-                           "changes": r.get("changes", []),
-                           "skipped": sorted(set(r.get("before_skipped", [])) | set(r.get("after_skipped", [])))}
-                           for r in event["roots"]]})
-        except (OSError, ValueError, KeyError):
-            logger.warning("invalid checkpoint record %s", path)
+    try:
+        folder = _secure(store() / "events")
+        with confined_files.anchor(folder) as opened:
+            names = [name for name in os.listdir(folder) if name.endswith(".json")]
+            for name in names:
+                try:
+                    event = _read_event_file(opened, name)
+                    events.append({"id": event["id"], "created": event["created"], "finished": event.get("finished"),
+                                   "source": event["source"],
+                                   "status": event["status"], "roots": [{"path": r["path"], "identity": r.get("identity"),
+                                   "changes": r.get("changes", []),
+                                   "skipped": sorted(set(r.get("before_skipped", [])) | set(r.get("after_skipped", [])))}
+                                   for r in event["roots"]]})
+                except (OSError, ValueError, KeyError):
+                    logger.warning("invalid checkpoint record %s", name)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        logger.warning("checkpoint events folder is a link or unreadable; not listing it")
+        return []
     recent = sorted((e for e in events if source is None or e['source'] == source),
                     key=lambda e: e['created'], reverse=True)[:limit]
     for event in recent:
@@ -603,9 +1194,19 @@ def list_events(limit: int = 100, source: str | None = None) -> list[dict]:
     return recent
 
 
+def _read_event_file(opened, name: str) -> dict:
+    with opened.file(name) as (_, stream, _):  # no link is followed, only a regular file is read
+        raw = stream.read(EVENT_MAX_BYTES + 1)
+    if len(raw) > EVENT_MAX_BYTES:
+        raise ValueError("Checkpoint record is too large.")
+    return json.loads(raw.decode("utf-8"))
+
+
 def _load_event(event_id: str) -> dict:
     try:
-        return json.loads(_event_path(event_id).read_text(encoding="utf-8"))
+        path = _event_path(event_id)
+        with confined_files.anchor(path.parent) as opened:
+            return _read_event_file(opened, path.name)
     except (OSError, ValueError) as exc:
         raise KeyError(event_id) from exc
 
@@ -628,12 +1229,14 @@ def read_blob(root: str | Path | confined_files.Root, oid: str, *, cap=MAX_FILE)
 
 
 def _event_repo(info, root):
-    return _repo(root, info.get("identity"), create=False, legacy=not info.get("identity"))
+    legacy = not info.get("identity")
+    return _repo(Path(root).resolve() if legacy else Path(root), info.get("identity"), create=False, legacy=legacy)
 
 
-def _current_blob_oid(root: Path, name: str) -> str | None:
+def _oid_in(opened, name: str, policy=None) -> str | None:
+    """The blob id of the file's current bytes, read through the held root and its privacy policy."""
     try:
-        with confined_files.anchor(root) as opened, opened.file(name) as (_, stream, _):
+        with opened.file(name, policy=policy) as (_, stream, _):
             body = stream.read(MAX_FILE + 1)
     except FileNotFoundError:
         return None
@@ -644,14 +1247,34 @@ def _current_blob_oid(root: Path, name: str) -> str | None:
     return blob_oid(body)
 
 
+def _current_blob_oid(root: Path, name: str, identity: str | None = None) -> str | None:
+    """The current blob id of `name` under the recorded root path. The path is never resolved: a link or junction
+    on the way, a root that is not the recorded one, or a private account folder is a Conflict."""
+    from core import accounts
+    try:
+        guard = confined_files.private_guard(accounts.effective_account())
+    except accounts.NoAccount as error:
+        raise Conflict("Sign in to check this file.") from error
+    try:
+        with confined_files.anchor(Path(root)) as opened:
+            guard(opened.path)
+            if identity and opened.identity != identity:
+                raise Conflict("Checkpoint root has changed.")
+            return _oid_in(opened, name, guard)
+    except FileNotFoundError:
+        return None
+    except (ValueError, OSError) as error:
+        raise Conflict(f"Unsafe path: {name}") from error
+
+
 def get_event(event_id: str) -> dict:
     event = _load_event(event_id)
     for root_info in event["roots"]:
-        root = Path(root_info["path"]).resolve()
+        root = Path(root_info["path"])
         repo = _event_repo(root_info, root)
         for change in root_info.get("changes", []):
             try:
-                current = _current_blob_oid(root, change["path"])
+                current = _current_blob_oid(root, change["path"], root_info.get("identity"))
                 change["restore_state"] = ("restored" if change.get("restored_at") else
                                            "available" if current == change["after"] else
                                            "at_before" if current == change["before"] else "changed_since")
@@ -676,12 +1299,28 @@ def get_event(event_id: str) -> dict:
     return event
 
 
+def _make_parents(opened, parts: list[str], guard) -> None:
+    for index in range(len(parts)):
+        try:
+            with opened.open("/".join(parts[:index + 1]), True, policy=guard):
+                continue
+        except FileNotFoundError:
+            pass
+        with opened.open("/".join(parts[:index]), True, policy=guard) as (path, handle, _):
+            _mkdir_in(handle, parts[index], path, guard)
+
+
 def restore(event_id: str, selections: list[dict]) -> list[dict]:
-    """Restore selected paths only when each still equals its after image."""
+    """Restore selected paths only when each still equals its after image. Every root is opened once, without
+    resolving or following any link, checked against the account's privacy policy and the recorded identity, and
+    the same open handles carry the conflict check and the writes. A root that was moved and whose old place is now
+    a junction is refused with a Conflict (deliberate: restore never follows it, even to the same directory);
+    the file can still be recovered from the moved folder by hand."""
+    from core import accounts
     event = _load_event(event_id)
     if event["status"] != "changed":
         raise Conflict("This checkpoint has no completed changes.")
-    chosen = []
+    picks = []
     seen = set()
     for selection in selections:
         root_name, name = selection.get("root"), selection.get("path")
@@ -694,29 +1333,51 @@ def restore(event_id: str, selections: list[dict]) -> list[dict]:
             raise Conflict("Selected file is not in this checkpoint.")
         if change.get("restored_at"):
             raise Conflict(f"Already restored: {name}")
-        root = Path(root_name).resolve()
-        path = root / name
-        if root_info.get("identity"):
-            with confined_files.anchor(root) as opened:
-                if opened.identity != root_info["identity"]:
-                    raise Conflict("Checkpoint root has changed.")
-        repo = _event_repo(root_info, root)
-        current = _current_blob_oid(root, name)
-        if current != change["after"]:
-            if current == change["before"]:
-                raise Conflict(f"Already at previous state: {name}")
-            raise Conflict(f"Changed since checkpoint: {name}")
-        old = _read_object(repo, change["before"])[1] if change["before"] else None
-        chosen.append((path, old, selection, change))
-    for path, old, _, _ in chosen:
-        if old is None:
-            path.unlink()
-        else:
-            _atomic_write(path, old)
-    for _, _, _, change in chosen:
+        picks.append((root_info, name, selection, change))
+    try:
+        guard = confined_files.private_guard(accounts.effective_account())
+    except accounts.NoAccount as error:
+        raise Conflict("Sign in to restore files.") from error
+    with ExitStack() as stack:
+        anchored = {}
+        for root_info, *_ in picks:
+            key = root_info["path"]
+            if key in anchored:
+                continue
+            try:
+                opened = stack.enter_context(confined_files.anchor(Path(key)))
+                guard(opened.path)
+            except (ValueError, OSError) as error:
+                raise Conflict("Checkpoint root has changed.") from error
+            if root_info.get("identity") and opened.identity != root_info["identity"]:
+                raise Conflict("Checkpoint root has changed.")
+            anchored[key] = opened
+        chosen = []
+        for root_info, name, selection, change in picks:
+            repo = _event_repo(root_info, Path(root_info["path"]))
+            current = _oid_in(anchored[root_info["path"]], name, guard)
+            if current != change["after"]:
+                if current == change["before"]:
+                    raise Conflict(f"Already at previous state: {name}")
+                raise Conflict(f"Changed since checkpoint: {name}")
+            old = _read_object(repo, change["before"])[1] if change["before"] else None
+            chosen.append((anchored[root_info["path"]], name, old, selection, change))
+        for opened, name, old, _, _ in chosen:
+            parts = name.split("/")
+            try:
+                if old is not None:
+                    _make_parents(opened, parts[:-1], guard)
+                with opened.open("/".join(parts[:-1]), True, policy=guard) as (path, handle, _):
+                    if old is None:
+                        _unlink_in(handle, parts[-1], path, guard)
+                    else:
+                        _replace_file(handle, parts[-1], old, path, guard)
+            except ValueError as error:
+                raise Conflict(f"Unsafe path: {name}") from error
+    for _, _, _, _, change in chosen:
         change["restored_at"] = time.time()
     try:
         _save(event)
     except OSError:
         logger.exception("files restored but checkpoint %s status could not be saved", event_id)
-    return [selection for _, _, selection, _ in chosen]
+    return [selection for _, _, _, selection, _ in chosen]
