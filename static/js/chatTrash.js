@@ -35,9 +35,11 @@ export const deletedLine = (title, result) => result?.trashed?.length || !result
   ? trashedLine(title, result?.trashed?.length || 1)
   : result.removed.length > 1 ? `"${title}" and ${plural(result.removed.length - 1, 'other chat')} deleted. They had no messages, so nothing was kept.` : `"${title}" deleted. It had no messages, so nothing was kept.`;
 
-/** Recently deleted, top level only: the head of each group that went together. Throws when it cannot be read. */
-export async function loadChatTrash(only = null) {
-  const listed = await api(TRASH, { toast: false });
+/** Recently deleted, top level only: the head of each group that went together. Throws when it cannot be read.
+ * `recent` reuses a read from the last 30 s (api.js apiRecent; any write drops it): enough for whether to show the
+ * button, so switching chats does not ask again (g2 counts the reads of a switch). The open list always reads fresh. */
+export async function loadChatTrash(only = null, { recent = false } = {}) {
+  const listed = recent ? await apiRecent(TRASH, { toast: false }) : await api(TRASH, { toast: false });
   return { items: (listed?.items || []).filter(item => item.group_head !== false && (!only || only(item))), days: listed?.retention_days || DAYS };
 }
 
@@ -111,7 +113,7 @@ export function chatTrashToggle({ host, covers = [], onChanged = () => {}, onTog
     return (bots || []).find(bot => bot.id === id)?.name || '';
   };
   async function sync() {
-    try { count = (await loadChatTrash(only)).items.length; } catch { count = 0; }
+    try { count = (await loadChatTrash(only, { recent: true })).items.length; } catch { count = 0; }
     if (disposed) return;
     paintButton();
     if (open && !host.querySelector('.chat-trash-row')) await draw();
