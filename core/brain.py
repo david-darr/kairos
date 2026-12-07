@@ -54,9 +54,12 @@ BOT_PROXY_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__
 TURN_MESSAGE_TIMEOUT_SECONDS = 180
 # Claude Code sends nothing while a shell command runs, so a command that declares its own time limit
 # (Bash/PowerShell `timeout`, in ms) gets that limit plus a margin before the silence counts as a stall,
-# up to this ceiling. Stop still ends the turn at any moment.
+# up to this ceiling. The limit is the command's own window, counted from when it was called: once that has
+# passed the call no longer holds the turn open, whether or not its result ever arrived. Time spent waiting
+# for the person's approval is not counted (the wait is checked this often). Stop still ends the turn at any moment.
 TOOL_WAIT_MARGIN_SECONDS = 60
 TOOL_WAIT_CEILING_SECONDS = 30 * 60
+APPROVAL_POLL_SECONDS = 5
 _TIMED_TOOLS = ("Bash", "PowerShell")
 
 
@@ -72,18 +75,25 @@ def _declared_tool_seconds(name, tool_input):
     return value / 1000
 
 
-def _silence_limit(tool_limits):
-    """How long to wait for the next message: the base limit, or longer while a timed tool runs."""
-    if not tool_limits:
-        return TURN_MESSAGE_TIMEOUT_SECONDS
-    longest = max(tool_limits.values()) + TOOL_WAIT_MARGIN_SECONDS
-    return max(TURN_MESSAGE_TIMEOUT_SECONDS, min(longest, TOOL_WAIT_CEILING_SECONDS))
-FOLLOWUP_GRACE_SECONDS = 15
-# A connector tool a run nobody watches may call without asking: one whose name says it only reads (review M2,
-# 2026-12-02). Everything else a named connector offers (send, reply, share, invite, post, create an event, an unknown
-# verb) waits for the owner's OK in the Inbox, after the blocked-recipient check.
-# One rule with the Connectors page's default tool modes (core/connector_modes.plain_read): a looking verb, and not
-# query, fetch or download (review S2), so a named connector's database query or fetch of any address waits too.
+def _tool_window(declared):
+    """How long an open shell call may keep the turn quiet: its declared limit plus the margin, capped."""
+    return min(declared + TOOL_WAIT_MARGIN_SECONDS, TOOL_WAIT_CEILING_SECONDS)
+
+
+def _silence_left(tool_limits, now, quiet_since):
+    """Seconds left before the silence counts as a stall.
+
+    `tool_limits`: open shell call -> [window, deadline]. The base limit runs from the last message
+    (`quiet_since`); each call adds its own deadline. A call whose deadline has passed is dropped here.
+    """
+    for call in [call for call, (_, deadline) in tool_limits.items() if deadline <= now]:
+        del tool_limits[call]
+    return max([quiet_since + TURN_MESSAGE_TIMEOUT_SECONDS, *(deadline for _, deadline in tool_limits.values())]) - now
+
+
+def _restart_tool_clocks(tool_limits, now):
+    for entry in tool_limits.values():
+        entry[1] = now + entry[0]
 
 
 def connector_key(name: str) -> str:
@@ -1018,20 +1028,28 @@ class Brain:
         answered_by = None   # the model the CLI says answered (AssistantMessage.model), for pricing
         untrusted_tool_ids: dict[str, str] = {}
         open_tools: set[str] = set()
-        tool_limits: dict[str, float] = {}   # open shell calls -> their declared time limit (seconds)
+        tool_limits: dict[str, list] = {}   # open shell calls -> [window, deadline], see _silence_left
         pending_next = None
         try:
             while True:
                 try:
                     pending_next = asyncio.ensure_future(response_iter.__anext__())
+                    quiet_since = time.monotonic()
                     while True:
-                        done, _ = await asyncio.wait({pending_next}, timeout=_silence_limit(tool_limits))
+                        now = time.monotonic()
+                        if permissions.waiting(self.surface):
+                            # Nothing runs while the person is being asked: neither the silence nor an open
+                            # command's own limit counts until they have answered.
+                            quiet_since = now
+                            _restart_tool_clocks(tool_limits, now)
+                        left = _silence_left(tool_limits, now, quiet_since)
+                        if left <= 0:
+                            raise asyncio.TimeoutError
+                        done, _ = await asyncio.wait({pending_next}, timeout=min(left, APPROVAL_POLL_SECONDS))
                         if done:
                             message = pending_next.result()
                             pending_next = None
                             break
-                        if not permissions.waiting(self.surface):
-                            raise asyncio.TimeoutError
                 except StopAsyncIteration:
                     raise RuntimeError("Claude Code ended before reporting completion")
                 except asyncio.TimeoutError:
@@ -1138,7 +1156,8 @@ class Brain:
                             open_tools.add(block_id)
                             declared = _declared_tool_seconds(name, tool_input)
                             if declared:
-                                tool_limits[block_id] = declared
+                                window = _tool_window(declared)
+                                tool_limits[block_id] = [window, time.monotonic() + window]
                             yield runs.tool_started(block_id, name, tool_input)
                         if block_id and name.startswith("mcp__"):
                             untrusted_tool_ids[block_id] = "MCP output"

@@ -99,6 +99,7 @@ function liveStream(sid, text) {
   };
   return { write, end(raw = '') { if (raw) write(raw); if (!ended) finish('failed', 'Connection ended early.'); }, stop() { finish('stopped'); } };
 }
+const mermaidLoads = { failing: 0, asked: [] };
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/') {
@@ -258,6 +259,10 @@ const server = http.createServer(async (req, res) => {
   }
   const target = path.resolve(root, '.' + url.pathname);
   if (!target.startsWith(path.join(root, 'static') + path.sep)) { res.writeHead(404); res.end(); return; }
+  if (url.pathname === '/static/js/vendor/mermaid-vendor.js') {
+    mermaidLoads.asked.push(url.search);
+    if (mermaidLoads.failing-- > 0) { res.writeHead(503); res.end(); return; }   // a load that fails, for the retry check
+  }
   try {
     res.setHeader('Content-Type', { '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' }[path.extname(target)] || 'application/octet-stream');
     res.end(fs.readFileSync(target));
@@ -1002,7 +1007,24 @@ app.whenReady().then(async () => {
     const diagrams = `${fence}mermaid\nflowchart LR\n  A[Start] --> B{Ok?}\n  B -->|yes| C[Done]\n${fence}\n\n`
       + `${fence}mermaid\nflowchart LR\n  X["<img src=x onerror=window.__xss=1>"] --> Y\n  click X call alert()\n  click Y "javascript:window.__xss=1"\n${fence}\n\n`
       + `${fence}mermaid\nflowchart LR\n  A -->\n${fence}\n`;
-    await js(`import('/static/js/chatContent.js').then(m => { const node=document.createElement('div'); node.id='mermaid-test'; document.body.append(node); m.renderMessageBody(node, ${JSON.stringify(diagrams)}, 's1'); })`);
+    // A library load that fails is not kept as the diagram's result: the block says so, asks again by itself after
+    // a short wait under a new address, and then draws (review S5).
+    assert.deepEqual(mermaidLoads.asked, [], 'The diagram library is not loaded before a reply has a diagram');
+    mermaidLoads.failing = 1;
+    const first = `${fence}mermaid\nflowchart LR\n  First --> Load\n${fence}\n`;
+    await js(`import('/static/js/chatContent.js').then(m => { const node=document.createElement('div'); node.id='mermaid-test'; document.body.append(node); m.renderMessageBody(node, ${JSON.stringify(first)}, 's1'); })`);
+    for (let i = 0; !(await js("!!document.querySelector('#mermaid-test .chat-mermaid-note')")); i++) {
+      if (i > 100) throw Error('Timed out waiting for the failed diagram library load to show');
+      await delay(20);
+    }
+    assert.match(await js("document.querySelector('#mermaid-test .chat-mermaid-note').textContent"), /library could not load/);
+    for (let i = 0; !(await js("!!document.querySelector('#mermaid-test .chat-mermaid.is-diagram img')")); i++) {
+      if (i > 300) throw Error('Timed out waiting for the diagram to draw after its library load was retried');
+      await delay(100);
+    }
+    assert.deepEqual(mermaidLoads.asked, ['', '?retry=1'], 'A failed library load is asked for once more, under a new address');
+    assert.equal(await js("document.querySelectorAll('#mermaid-test .chat-mermaid-note').length"), 0, 'The load failure note goes once the diagram has drawn');
+    await js(`import('/static/js/chatContent.js').then(m => m.renderMessageBody(document.querySelector('#mermaid-test'), ${JSON.stringify(diagrams)}, 's1'))`);
     for (let i = 0; !(await js("document.querySelectorAll('#mermaid-test .chat-mermaid:not(.is-pending)').length===3")); i++) {
       if (i > 300) throw Error('Timed out drawing Mermaid diagrams');   // the library is 5.6 MB; first load can take a few seconds
       await delay(100);
@@ -1018,6 +1040,64 @@ app.whenReady().then(async () => {
     assert.ok(await js(`!${good}.classList.contains('is-diagram') && getComputedStyle(${good}.querySelector('pre')).display!=='none' && ${good}.querySelector('.chat-mermaid-toggle').textContent==='Diagram'`), 'Code shows the source');
     await js(`import('/static/js/chatContent.js').then(m => m.renderMessageBody(document.querySelector('#mermaid-test'), ${JSON.stringify(fence + 'mermaid\nflowchart LR\n  A --> B\n')}, 's1', true, { live: true }))`);
     assert.equal(await js("document.querySelectorAll('#mermaid-test .chat-mermaid').length"), 0, 'A diagram still streaming in stays as code');
+    // The shapes a count of fence lines got wrong (review S2): "still open" is marked's own reading of the reply.
+    const body = 'flowchart LR\n  A --> B\n';
+    const indent = (text, by) => text.split('\n').map(line => line && by + line).join('\n');
+    const streaming = {
+      'in a nested list': `- a\n  - b\n\n${indent(fence + 'mermaid\n' + body, '    ')}`,
+      'under a "10." item': `10. step\n\n${indent(fence + 'mermaid\n' + body, '    ')}`,
+      'in a quote': indent(fence + 'mermaid\n' + body, '> '),
+      'after a block holding a ~~~ line': `${fence}text\n~~~\n${fence}\n\n${fence}mermaid\n${body}`,
+      'after a ~~~ block holding a fence line': `~~~text\n${fence}\n~~~\n\n~~~mermaid\n${body}`,
+      'with a longer fence than the line inside it': `${fence}${fence}mermaid\n${body}${fence}\n`,
+    };
+    for (const [shape, text] of Object.entries(streaming)) {
+      await js(`import('/static/js/chatContent.js').then(m => m.renderMessageBody(document.querySelector('#mermaid-test'), ${JSON.stringify(text)}, 's1', true, { live: true }))`);
+      assert.equal(await js("document.querySelectorAll('#mermaid-test .chat-mermaid').length + '/' + document.querySelectorAll('#mermaid-test pre code.language-mermaid').length"), '0/1', `A diagram still streaming in ${shape} stays as code`);
+    }
+    const closed = {
+      'in a nested list': `- a\n  - b\n\n${indent(fence + 'mermaid\n' + body + fence, '    ')}\n`,
+      'under a "10." item': `10. step\n\n${indent(fence + 'mermaid\n' + body + fence, '    ')}\n`,
+      'in a quote': indent(fence + 'mermaid\n' + body + fence, '> ') + '\n',
+      'after a block holding a ~~~ line': `${fence}text\n~~~\n${fence}\n\n${fence}mermaid\n${body}${fence}\n`,
+    };
+    for (const [shape, text] of Object.entries(closed)) {
+      await js(`import('/static/js/chatContent.js').then(m => m.renderMessageBody(document.querySelector('#mermaid-test'), ${JSON.stringify(text)}, 's1', true, { live: true }))`);
+      assert.equal(await js("document.querySelectorAll('#mermaid-test .chat-mermaid').length"), 1, `A finished diagram ${shape} draws while the rest of the reply streams`);
+    }
+    // The image cannot use the page's web fonts, so labels are measured and drawn in the system's (review S3).
+    await js(`(async () => { const style=document.createElement('style'); style.id='mermaid-font'; style.textContent='@font-face{font-family:"Jost";src:url("/static/fonts/Jost-Variable.woff2") format("woff2")}'; document.head.append(style); document.body.style.fontFamily='"Jost", "Segoe UI", sans-serif'; await document.fonts.load('16px "Jost"'); })()`);
+    await js(`import('/static/js/chatContent.js').then(m => m.renderMessageBody(document.querySelector('#mermaid-test'), ${JSON.stringify(fence + 'mermaid\nflowchart LR\n  Font[A label measured in a system font] --> Fits\n' + fence + '\n')}, 's1'))`);
+    for (let i = 0; !(await js("!!document.querySelector('#mermaid-test .chat-mermaid.is-diagram img')")); i++) {
+      if (i > 100) throw Error('Timed out drawing the font diagram');
+      await delay(100);
+    }
+    const fonts = await js(`${svgOf("document.querySelector('#mermaid-test .chat-mermaid')")}.then(t => [...t.matchAll(/font-family:([^;}]+)/g)].map(m => m[1]).join('|'))`);
+    assert.ok(fonts.includes('Segoe UI') && !/Jost/i.test(fonts), `A diagram names only fonts its image can use, got ${fonts}`);
+    await js("document.querySelector('#mermaid-font').remove(); document.body.style.fontFamily='';");
+    // A diagram that draws after the paint keeps a transcript that was at its end there, and leaves a reader who
+    // had scrolled up where they were (review S4).
+    await js(`(async () => { const anchor = await import('/static/js/chatScrollAnchor.js'), content = await import('/static/js/chatContent.js');
+      const scroller=document.createElement('div'); scroller.id='mermaid-scroll'; scroller.style.cssText='position:fixed;left:0;top:0;width:520px;height:300px;overflow:auto;z-index:99999;background:#fff';
+      const filler=document.createElement('div'); filler.style.height='900px'; const reply=document.createElement('div'); reply.className='msg-body';
+      scroller.append(filler, reply); document.body.append(scroller); window.__mermaidAnchor = anchor.keepReadingPosition(scroller);
+      content.renderMessageBody(reply, ${JSON.stringify(fence + 'mermaid\nflowchart TD\n  P1 --> P2 --> P3 --> P4 --> P5 --> P6\n' + fence + '\n')}, 's1');
+      scroller.scrollTop = scroller.scrollHeight; window.__mermaidBefore = scroller.scrollHeight; })()`);
+    for (let i = 0; !(await js("!!document.querySelector('#mermaid-scroll .chat-mermaid.is-diagram img')")); i++) {
+      if (i > 100) throw Error('Timed out drawing the end-of-transcript diagram');
+      await delay(100);
+    }
+    const pinned = await js("(async () => { const s=document.querySelector('#mermaid-scroll'), image=s.querySelector('img'); const early=s.scrollHeight; await image.decode(); return { grew: s.scrollHeight - window.__mermaidBefore, afterLoad: s.scrollHeight - early, gap: s.scrollHeight - s.scrollTop - s.clientHeight }; })()");
+    assert.ok(pinned.grew > 100, `The drawn diagram is taller than its code, got ${JSON.stringify(pinned)}`);
+    assert.equal(pinned.afterLoad, 0, 'The diagram block has its final height before its image has loaded');
+    assert.ok(pinned.gap < 2, `A transcript at its end stays there when a diagram draws, got ${JSON.stringify(pinned)}`);
+    await js(`import('/static/js/chatContent.js').then(m => { const s=document.querySelector('#mermaid-scroll'); m.renderMessageBody(s.querySelector('.msg-body'), ${JSON.stringify(fence + 'mermaid\nflowchart TD\n  Q1 --> Q2 --> Q3 --> Q4 --> Q5 --> Q6\n' + fence + '\n')}, 's1'); s.scrollTop = 40; })`);
+    for (let i = 0; !(await js("!!document.querySelector('#mermaid-scroll .chat-mermaid.is-diagram img')")); i++) {
+      if (i > 100) throw Error('Timed out drawing the scrolled-up diagram');
+      await delay(100);
+    }
+    assert.equal(await js("document.querySelector('#mermaid-scroll').scrollTop"), 40, 'A reader who scrolled up is not moved when a diagram draws');
+    await js("window.__mermaidAnchor(); delete window.__mermaidAnchor; delete window.__mermaidBefore; document.querySelector('#mermaid-scroll').remove()");
     await delay(300);
     assert.equal(await js("window.__xss || 0"), 0, 'Nothing in a diagram ran');
     await js("document.querySelector('#mermaid-test').remove()");

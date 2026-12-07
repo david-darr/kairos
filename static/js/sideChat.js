@@ -167,7 +167,8 @@ function build(session) {
       // A newer turn must never paint into this reply.
       if (bound && entry !== bound) return;
       if (!pane?.isConnected || sessionId !== id) return;
-      renderMessageBody(replyBody, entry.text || (entry.status === 'processing' ? '' : '(no reply)'), id, true);
+      renderMessageBody(replyBody, entry.text || (entry.status === 'processing' ? '' : '(no reply)'), id, true,
+        { live: entry.status === 'processing' });
       if (entry.permission && entry.permission.id !== shownPermission) {
         shownPermission = entry.permission.id;
         showPermissionPrompt(entry.permission, () => { entry.permission = null; });
