@@ -198,7 +198,7 @@
   .kairos-redesign .makes-pane.artifact-viewer.artifact-panel .artifact-toolbar { padding: 0 12px 8px; }
 
   .kairos-redesign .makes-phone-bar {
-    display: flex; flex-direction: column; gap: 8px; flex: none; box-sizing: border-box; min-width: 0;
+    display: flex; flex-direction: column; gap: 8px; flex: none; order: -1; box-sizing: border-box; min-width: 0;
     padding: calc(10px + var(--mobile-safe-top, env(safe-area-inset-top, 0px))) 12px 10px; color: var(--rd-ink); font-family: var(--rd-font-ui);
   }
   .kairos-redesign .makes-phone-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }

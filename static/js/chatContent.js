@@ -951,13 +951,14 @@ function createViewer(host, sessionId, opener, { parked = false, design = false 
     onView: mode => { if (current.active) setView(current, current.active, mode); },
     onZoom: direction => phoneZoom(current, direction),
   });
-  panel.append(phone.root);
   panel.addEventListener('design-view', () => { if (current?.active && makesPhoneOn()) syncControls(current); });
   const empty = el('div', { class: 'artifact-empty' }, [
     el('header', { class: 'artifact-header makes-head' }, [el('div', { class: 'makes-title' }, [el('h2', { text: 'Makes' })]), controls.root]),
     el('p', { class: 'meta', text: EMPTY_TEXT }),
   ]);
-  panel.append(empty);
+  // After the empty state, never the pane's first child: the desktop shell pads a pane's first child clear of the window buttons
+  // (chat-workspace.css). CSS puts the bar on top at a phone's width (order: -1).
+  panel.append(empty, phone.root);
   current = { panel, tabs, opener, controls, phone, empty, visible: true, wanted: true, maximized: false, transcripts: new Map(), completedEntries: new Map() };
   current.fullscreen = fullscreenPane(panel, { onChange: on => {
     controls.setFullscreen(on);
