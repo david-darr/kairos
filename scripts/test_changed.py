@@ -117,6 +117,8 @@ ELECTRON_SUITES = {
     "school-smoke": ["tabs/school/*", "scripts/school-smoke.cjs"],
     "usage-overlay-smoke": ["electron/usage-overlay*", "static/js/usage-overlay*.js", "static/css/usage-overlay*", "scripts/usage-overlay-smoke.cjs"],
     "roblox-smoke": ["tabs/roblox/*", "static/js/roblox*.js", "scripts/roblox-smoke.cjs"],
+    # The web capture's checked proxy and request rules (design-quality follow-up 24, security fix pass 2026-12-06).
+    "web-capture-checks": ["electron/webCaptureProxy.js", "electron/designRender.js", "scripts/web-capture-checks.cjs"],
     "video-render-smoke": ["electron/designRender.js", "static/motion/*", "core/video_*.py", "core/ffmpeg_tools.py",
                            "core/design_render_bridge.py", "routes/video_routes.py", "scripts/video_render_smoke.py",
                            "scripts/video-render-smoke.cjs"],

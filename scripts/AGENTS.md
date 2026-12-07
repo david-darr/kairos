@@ -65,5 +65,5 @@ Tests, Electron checks and helpers. Every suite runs on its own, with temp data
 - `fixtures/legacy-agents-v2/` is an Agents 2.0 data folder written by v2.2.0,
   for `test_bots_legacy_upgrade.py`.
 - Design quality: `test_design_quality.py` (offline); `run-design-bench.cjs` runs `design-bench.cjs` (real model turns
-  through the real render worker, under the Electron lock; never part of a test run); `build_design_kit.py` rebuilds
-  `core/design_kits/kairos/` when the app's look changes.
+  through the real render worker, under the Electron lock; never part of a test run). `test_design_references.py`
+  fails when the look files change; `build_design_kit.py --shots <folder>` (or `--confirm-unchanged`) rebuilds the kit.

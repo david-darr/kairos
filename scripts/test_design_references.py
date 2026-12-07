@@ -288,6 +288,39 @@ class ChatToolTests(unittest.TestCase):
             self.assertIn(word, spec.description)
 
 
+class KitFreshnessTests(unittest.TestCase):
+    """The Kairos kit's screenshots show the app's look; when the files that decide the look change, they are stale
+    (follow-up 24, 2026-12-06). This fails with the exact command to rebuild, so a redesign cannot ship with old pictures."""
+
+    def test_the_kit_matches_the_apps_current_look(self):
+        from core import design_grounding
+        message = design_grounding.stale("kairos")
+        self.assertIsNone(message, message)
+
+    def test_a_changed_look_file_is_caught_and_the_message_names_the_command(self):
+        from core import design_grounding
+        original = design_grounding.fingerprint("kairos")
+        theme = REPO / "static" / "css" / "kairos-theme.css"
+        real = Path.read_bytes
+        with patch.object(Path, "read_bytes", lambda self: real(self) + (b"/* new colour */" if self == theme else b"")):
+            self.assertNotEqual(design_grounding.fingerprint("kairos"), original)
+            message = design_grounding.stale("kairos")
+        self.assertIn("out of date", message)
+        self.assertIn("static/css/kairos-theme.css", message)
+        self.assertIn("scripts\\build_design_kit.py --shots", message)
+        self.assertIn("--confirm-unchanged", message)
+        self.assertEqual(design_grounding.fingerprint("kairos"), original, "line endings and nothing else are ignored")
+        self.assertIsNone(design_grounding.stale("nope"))
+
+    def test_the_build_script_documents_the_rebuild(self):
+        script = (REPO / "scripts" / "build_design_kit.py").read_text(encoding="utf-8")
+        for word in ("--shots", "--confirm-unchanged", "--check", "look_fingerprint"):
+            self.assertIn(word, script)
+        agents = (REPO / "scripts" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("build_design_kit.py", agents)
+        self.assertIn("test_design_references.py", agents)
+
+
 def tearDownModule():
     from core import session_manager_store
     session_manager_store.close()

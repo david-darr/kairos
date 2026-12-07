@@ -33,9 +33,9 @@ CHECK = (
     "5. Contrast and colour: does all text read easily, and is the accent kept for the one thing that matters?\n"
     "6. True to the brief and the references: the real names, numbers, logo and look the person gave or you gathered?\n"
     "7. Would a senior designer sign it, or does it look like a template? Name the weakest part and improve it.\n"
-    "Make at least one round of fixes from what you see before you reply. Do not describe the checklist in your reply.")
+    "Make at least one round of fixes from what you see before you reply. Do not describe the checklist, and do not narrate 'looks good' or 'fixing X' between tool calls: say nothing until the final link and one line.")
 AGAIN = ("LOOK at the picture: did that fix it, and what is the weakest part of the board now? Fix it with design_edit, "
-         "or move on when a senior designer would sign it.")
+         "or move on when a senior designer would sign it. Write no text between tool calls; your only reply is the link and one line.")
 UNSEEN = ("No picture: {why} You have not seen this board, so read design_outline closely for overlaps and "
           "overflow, and say in your reply that you could not check it as an image.")
 

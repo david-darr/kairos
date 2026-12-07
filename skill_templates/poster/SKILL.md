@@ -7,7 +7,7 @@ description: |
   asked to create, design or make a poster, flyer, or one-page promo graphic.
 license: MIT
 metadata:
-  version: "2.2.0"
+  version: "2.3.0"
 ---
 
 # Poster: a designed, legible poster on the Design canvas
@@ -41,13 +41,20 @@ layout is fine; never draw people, places or products as clip art in SVG or CSS 
    - one call to action on an accent fill with `var(--ds-on-accent)` text;
    - room for the picture (step 4). Never an empty box or grey bars.
 4. **Pictures, every time.** Right after `design_create`, get the poster's
-   picture: `image_generate` when an image connection exists; otherwise
-   `image_search` for the subject, then call it again with `use` set to the best
-   photo's id; or `image_treat` on a photo the person gave you. Place it with
-   `design_edit` (`<img src="assets/...">`, `object-fit: cover`, a scrim under
-   any text on it, and the credit line `image_search` gives). Only when no photo
-   fits the subject, use `image_pattern` for a texture behind the type. A
-   finished poster always has a picture or a texture.
+   picture: `image_generate` when an image connection exists, or `image_treat`
+   on a photo the person gave you. With neither, a stock photo is the exception,
+   not the default. Use `image_search` only when a result matches the brief
+   exactly (the same subject, the same count, the same mood: one saxophonist
+   is not "a live trio", a generic street is not "the Blue Door Cafe").
+   When no result fits, or you are unsure, draw one bold flat illustration in
+   code instead: inline `<svg>`, four to six confident shapes (the instruments,
+   the cup, the arch, the sun) in the look's colours with `var(--ds-accent)` for
+   the one focal shape, big enough to be the picture, bleeding to an edge.
+   Never a mismatched photo to fill the space. Place a photo with `design_edit`
+   (`<img src="assets/...">`, `object-fit: cover`, a scrim under any text on
+   it, and the credit line `image_search` gives). `image_pattern` gives a
+   texture behind the type. A finished poster always has a picture, an
+   illustration or a texture.
 5. **Look, then fix.** Every call returns the poster as a picture, with Measured
    lines and Notes (type below 20px, empty boxes, contrast, text cut off). Fix
    each with `design_edit`, then look at the picture as someone walking past

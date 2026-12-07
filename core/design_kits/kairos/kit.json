@@ -1,7 +1,8 @@
 {
   "id": "kairos",
   "name": "Kairos",
-  "updated": "2026-12-04",
+  "updated": "2026-12-06",
+  "look_fingerprint": "83c696f3ffd72e51",
   "summary": "Kairos as it looks today: a warm Night theme and a Parchment theme, a soft halftone dot ground, the Kip mascot, gold pill buttons and rounded cards.",
   "images": [
     {"file": "app-desktop-night.webp", "name": "Desktop app, Night theme",

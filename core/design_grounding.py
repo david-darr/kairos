@@ -38,6 +38,40 @@ def kit(kit_id: str) -> Optional[dict]:
     return data
 
 
+# The files that decide how the app and its website look. The kit's screenshots show them; when one changes, the
+# screenshots may be out of date (scripts/test_design_references.py fails until they are retaken or confirmed).
+# Other CSS (a tab's own layout) is left out on purpose: it changes weekly and rarely changes the look.
+LOOK_FILES = {"kairos": ("static/css/kairos-theme.css", "static/css/redesign.css", "static/css/redesign-shell.css",
+                         "static/css/redesign-sidebar.css", "static/css/mascot.css", "static/js/mascot.js",
+                         "docs/index.html", "docs/style.css", "static/img/kairos-logo.png")}
+REBUILD = (".venv\\Scripts\\python scripts\\build_design_kit.py --shots <folder of fresh app captures> (its --help names "
+           "the files to capture); if the look did not really change, .venv\\Scripts\\python scripts\\build_design_kit.py "
+           "--confirm-unchanged")
+
+
+def fingerprint(kit_id: str) -> str:
+    """A short hash of the look files' bytes (line endings ignored), in a fixed order."""
+    import hashlib
+    root = Path(__file__).resolve().parent.parent
+    digest = hashlib.sha256()
+    for name in LOOK_FILES.get(kit_id, ()):
+        digest.update(name.encode() + b"\x00" + (root / name).read_bytes().replace(b"\r\n", b"\n") + b"\x00")
+    return digest.hexdigest()[:16]
+
+
+def stale(kit_id: str) -> Optional[str]:
+    """None when the kit's screenshots were taken (or confirmed) against the app's current look files; otherwise
+    a plain sentence that names the exact command to rebuild."""
+    data = kit(kit_id)
+    if not data or kit_id not in LOOK_FILES:
+        return None
+    if data.get("look_fingerprint") == fingerprint(kit_id):
+        return None
+    return (f"The {data['name']} kit's screenshots are out of date: the app's look files ({', '.join(LOOK_FILES[kit_id])}) "
+            f"changed since they were taken (kit.json look_fingerprint {data.get('look_fingerprint') or 'missing'}, now "
+            f"{fingerprint(kit_id)}). Rebuild: {REBUILD}")
+
+
 def kit_ids() -> list[str]:
     return sorted(p.name for p in KITS_DIR.iterdir() if (p / "kit.json").is_file()) if KITS_DIR.is_dir() else []
 
@@ -117,6 +151,22 @@ def add_kit(design_id: str, kit_id: str) -> tuple[str, list[bytes]]:
 REFERENCES = {"title": "References", "format": "graphic", "orientation": "landscape"}
 
 
+def _board(heading: str, figures: list[str], columns: int = 3) -> str:
+    rows = "auto repeat(2, minmax(0, 1fr))" if columns > 1 else "auto minmax(0, 1fr)"
+    return (f'<main style="display: grid; grid-template-columns: repeat({columns}, 1fr); grid-template-rows: {rows}; '
+            'gap: 24px; width: 1600px; height: 1000px; padding: 40px; box-sizing: border-box; background: var(--ds-surface-2); '
+            'color: var(--ds-text); font-family: var(--ds-font-sans)">'
+            f'<h1 style="grid-column: 1 / -1; margin: 0; font-size: 30px; font-weight: 500">{heading}</h1>'
+            + "".join(figures) + '</main>')
+
+
+def _figure(asset: str, name: str, alt: str) -> str:
+    return ('<figure style="display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 8px; min-height: 0; margin: 0">'
+            f'<img src="{asset}" alt="{alt}" style="width: 100%; height: 100%; min-height: 0; '
+            'object-fit: contain; object-position: top; border-radius: 12px">'
+            f'<figcaption style="color: var(--ds-text-dim); font-size: 16px">{name}</figcaption></figure>')
+
+
 def references_board(design_id: str, kit_id: str) -> str:
     """The kit's pictures on one board, so the person sees what the design is built from. It is the design's
     starter board (a design keeps at least one) and goes away when the first real board is added."""
@@ -126,16 +176,17 @@ def references_board(design_id: str, kit_id: str) -> str:
     for name in [f for sheet in data.get("sheets", []) for f in sheet if f in names][:6]:
         raw = (KITS_DIR / kit_id / name).read_bytes()
         asset = design_store.add_asset(design_id, raw, name.rsplit(".", 1)[-1])
-        figures.append(
-            '<figure style="display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 8px; min-height: 0; margin: 0">'
-            f'<img src="{asset}" alt="{names[name]["alt"]}" style="width: 100%; height: 100%; min-height: 0; '
-            'object-fit: contain; object-position: top; border-radius: 12px">'
-            f'<figcaption style="color: var(--ds-text-dim); font-size: 16px">{names[name]["name"]}</figcaption></figure>')
-    return ('<main style="display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: auto repeat(2, minmax(0, 1fr)); '
-            'gap: 24px; width: 1600px; height: 1000px; padding: 40px; box-sizing: border-box; background: var(--ds-surface-2); '
-            'color: var(--ds-text); font-family: var(--ds-font-sans)">'
-            f'<h1 style="grid-column: 1 / -1; margin: 0; font-size: 30px; font-weight: 500">References: {data.get("name", kit_id)} '
-            'as it looks today</h1>' + "".join(figures) + '</main>')
+        figures.append(_figure(asset, names[name]["name"], names[name]["alt"]))
+    return _board(f'References: {data.get("name", kit_id)} as it looks today', figures)
+
+
+def web_board(asset: Optional[str], address: str) -> str:
+    """The starter board of a design that begins from a web page: the page's screenshot (or, when it could not be
+    captured, a plain note), for the person to see what the design is built from."""
+    label = re.sub(r"[<>\"&]", "", address)[:120]
+    figures = ([_figure(asset, label, f"A screenshot of {label}")] if asset else
+               ['<p style="margin: 0; color: var(--ds-text-dim); font-size: 24px">The page could not be captured.</p>'])
+    return _board(f"References: {label}", figures, columns=1)
 
 
 def add_files(design_id: str, files: list[tuple[Path, str]]) -> tuple[str, list[bytes]]:

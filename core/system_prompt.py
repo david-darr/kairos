@@ -59,12 +59,13 @@ _DESIGN_CANVAS_START = ("To design screens, pages, posters, slides, or a documen
                        "creative_direction, then use the Design canvas: design_create with that look, then design_edit by id.")
 DESIGN_CANVAS_LINE = ("\n\n" + _DESIGN_CANVAS_START + " "
                       "Also for a logo, icon or diagram (format graphic). Read the design-canvas skill first. "
-                      "Start from real references, never memory: the person's files (design_reference), the real "
-                      "product or site, and for anything about Kairos itself design_create kit=\"kairos\". "
+                      "Start from real references, never memory: the person's files (design_reference), a screenshot of "
+                      "the real product or site (design_reference url=), and for anything about Kairos itself design_create kit=\"kairos\". "
                       "Each board you write comes back as a picture: look at it and fix what is weak with design_edit "
-                      "before you reply, then reply with the design link and one line. "
+                      "before you reply, then reply with the design link and one line, with no text between tool calls. "
                       "Photos of people, places and things come from image_generate, image_search (openly licensed "
-                      "photos, credit on the board), image_treat or image_pattern, never clip art drawn in code; "
+                      "photos, credit on the board; only when the photo matches the brief exactly), image_treat or image_pattern; "
+                      "with no generator and no exact photo, draw one bold flat illustration in code rather than use a poor stock photo; "
                       "logos, icons, diagrams and flat illustration are drawn as inline SVG, with care. "
                       "To make a video, pick a look with creative_direction, then video_create with a beat sheet, video_preview, and video_render.")
 # 2026-10-28: the index of how-to skills for extending Kairos (skill_templates/kairos-developer).
