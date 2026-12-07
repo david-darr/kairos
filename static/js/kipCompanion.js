@@ -1,8 +1,9 @@
 // Kip as the rest of the app sees it (Kip K2, 2026-12-04): one shared read of GET /api/front-desk/companion, so the
 // sidebar row, the phone drawer and the chat header agree and the server is asked once, not once per piece.
-// The read is repeated on a timer, when a bot changes (jarvis:agents-changed) and when someone says Kip changed
+// The read is repeated on a timer (paused while Settings is open), when a bot changes (jarvis:agents-changed) and when someone says Kip changed
 // (kairos:kip-changed); every watcher is told only when the answer really differs.
 import { api } from './api.js';
+import { settingsOpen } from './settingsOpen.js';
 
 const POLL_MS = 30000;
 let value = null, loaded = false, timer = 0, inflight = null, started = false;
@@ -44,8 +45,17 @@ export function onCompanion(fn) {
 function start() {
   if (started) return;
   started = true;
-  const again = () => { clearTimeout(timer); timer = setTimeout(again, POLL_MS); if (!document.hidden) refreshCompanion(); };
+  // The timer pauses while Settings covers the app and catches up with one read when it closes, as settingsOpen.js
+  // promises (2026-12-07: g7's idle check caught this read behind Settings). Reads a change asks for still go out.
+  let missed = false;
+  const again = () => {
+    clearTimeout(timer); timer = setTimeout(again, POLL_MS);
+    if (document.hidden) return;
+    if (settingsOpen()) { missed = true; return; }
+    refreshCompanion();
+  };
   const soon = () => { refreshCompanion(); };
+  document.addEventListener('kairos:settings-visibility', event => { if (!event.detail?.open && missed) { missed = false; if (!document.hidden) soon(); } });
   document.addEventListener('jarvis:agents-changed', soon);
   document.addEventListener('kairos:kip-changed', soon);
   document.addEventListener('kairos:frontdesk-finished', soon);
