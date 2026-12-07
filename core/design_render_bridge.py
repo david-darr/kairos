@@ -157,6 +157,43 @@ async def sheet(path: str, w: int, h: int) -> bytes:
     return result
 
 
+_web_busy = False      # one page capture at a time: it shares the render queue with the person's own boards and videos
+WEB_SECONDS = 40       # the worker gives up on a page after 25 s (electron/designRender.js WEB_DEADLINE_MS)
+
+
+async def web(url: str, w: int = 1440, h: int = 900, max_h: int = 3000) -> bytes:
+    """A public web page's PNG (design_reference url=). The address was checked by core/design_web.check_url; the worker
+    checks it again for the page and every request it makes, in a fresh partition with no sign-in."""
+    global _web_busy
+    if not available():
+        raise Unavailable(NEEDS_APP)
+    if _web_busy:
+        raise Unavailable("Another page is being captured. Try again in a moment.")
+    _web_busy = True
+    try:
+        return await _web(url, w, h, max_h)
+    finally:
+        _web_busy = False
+
+
+async def _web(url: str, w: int, h: int, max_h: int) -> bytes:
+    job_id = secrets.token_hex(8)
+    future = asyncio.get_running_loop().create_future()
+    _pending[job_id] = future
+    await _q().put({"id": job_id, "kind": "web", "url": url, "w": int(w), "h": int(h), "max_h": int(max_h),
+                    "deadline_ms": (WEB_SECONDS - 15) * 1000})
+    try:
+        result = await asyncio.wait_for(future, timeout=WEB_SECONDS)
+    except asyncio.TimeoutError:
+        await _q().put({"id": job_id, "kind": "cancel"})
+        raise Unavailable("The page did not finish loading in time.") from None
+    finally:
+        _pending.pop(job_id, None)
+    if not result.startswith(b"\x89PNG"):
+        raise RuntimeError("The render window returned something other than a PNG.")
+    return result
+
+
 def _keep_height(design_id: str, slug: str, png: bytes, scale: int) -> None:
     """A website or email board's page, measured by the render window: the
     PNG is as tall as the page (electron/designRender.js), so the board takes

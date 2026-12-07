@@ -9,7 +9,7 @@ description: |
   or send as pages. Replaces hand-written ReportLab scripts.
 license: MIT
 metadata:
-  version: "1.2.0"
+  version: "1.3.0"
 ---
 
 # PDF document: real pages, designed, on the Design canvas
@@ -125,6 +125,9 @@ reason, date and signature lines.
 
 ## Notes
 
+- Space the sections: every section's label or heading starts at least 40px below the caption, chart or table above
+  it (a `margin-top` on the section, not on the previous block), so a label like "03 · TOP THREE PRODUCTS" never sits
+  against the line before it. Look at the picture for exactly this before you answer.
 - PDF needs the Kairos desktop app (it prints the pages); Word and the
   offline HTML zip work everywhere. If PDF says it needs the desktop app, offer
   Word and give the design link.

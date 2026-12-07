@@ -41,10 +41,11 @@ class ImageryTests(unittest.TestCase):
         from core.system_prompt import DESIGN_CANVAS_LINE
         # 2026-12-04: photos never as clip art in code, but logos, icons, diagrams and flat illustration are drawn.
         self.assertIn("Photos of people, places and things come from image_generate, image_search (openly licensed "
-                      "photos, credit on the board), image_treat or image_pattern, never clip art drawn in code; "
+                      "photos, credit on the board; only when the photo matches the brief exactly), image_treat or image_pattern; "
+                      "with no generator and no exact photo, draw one bold flat illustration in code rather than use a poor stock photo; "
                       "logos, icons, diagrams and flat illustration are drawn as inline SVG, with care.", DESIGN_CANVAS_LINE)
         repo = Path(__file__).resolve().parents[1]
-        for name, version in (("design-canvas", "2.0.0"), ("poster", "2.2.0"), ("pdf-document", "1.2.0")):
+        for name, version in (("design-canvas", "2.1.0"), ("poster", "2.3.0"), ("pdf-document", "1.3.0")):
             raw = (repo / "skill_templates" / name / "SKILL.md").read_bytes()
             self.assertNotIn(b"\r", raw)
             self.assertFalse(raw.startswith(bytes.fromhex("efbbbf")))

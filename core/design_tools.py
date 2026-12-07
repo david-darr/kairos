@@ -18,6 +18,7 @@ them through the bridge; the CLI bridge always accepts them.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Optional
@@ -162,8 +163,10 @@ NEXT_STEPS = ("Next: design_outline (see ids), design_edit (change elements by i
               "design_boards (rename, duplicate, delete, reorder, move boards), design_tokens (colours and type), "
               "design_reference (the person's attached files, or a brand kit, as real assets), "
               "design_snapshot (see a board again, or one element close up), design_export (zip, png, pdf or pptx).")
-REPLY_RULE = ("When the design is ready, your reply is the design link and one line on what you made. No walkthrough of "
-              "the sections, no list of what you checked or fixed.")
+REPLY_RULE = ("Write no text between tool calls: no \"building it now\", no \"fixing the spacing\", no results of your checks; "
+              "work silently. When the design is ready, your whole reply is the design link and one line, one sentence, on what you "
+              "made (put the one thing the person must decide or check, if any, in that sentence). No walkthrough of the "
+              "sections, no list of what you checked or fixed, no \"things to know\" list.")
 
 
 async def _seen(data: dict, slugs: list[str], *, again: bool = False, part: int = 1) -> tuple[str, list[bytes]]:
@@ -267,6 +270,8 @@ async def _creative_direction(args, ctx):
                    "kit": _str("A brand kit to ground the design in (kairos): its real screenshots, logo and mascot "
                                "go into the design's assets and are shown to you. Boards passed with it are not made."),
                    "theme": _str("With kit: the kit's theme for the colour tokens (kairos: night or parchment)"),
+                   "url": _str("A public web page to screenshot as the design's first reference (another brand's site, a "
+                               "page to redesign); like kit, boards passed with it are not made, so look first"),
                     "design_system": _str("A saved design system id, instead of a look"),
                     "boards": {"type": "array", "description": "Starter boards, in order (at most 12; a website page counts as its desktop and mobile pair)",
                                "items": {"type": "object", "properties": {
@@ -306,11 +311,39 @@ async def _design_create(args, ctx):
     kit_id = args.get("kit") or design_grounding.kit_for(f"{args.get('title') or ''} {args.get('brief') or ''}")
     if kit_id and not design_grounding.kit(str(kit_id)):
         return f"Not run: no brand kit `{kit_id}`. Kits: {', '.join(design_grounding.kit_ids()) or 'none'}."
-    held = bool(kit_id and args.get("boards"))
+    url = None if kit_id else (str(args.get("url") or "").strip() or None)
+    if url:
+        from core import design_web
+        try:
+            await asyncio.to_thread(design_web.check_url, url)   # refused before anything is created (a name lookup: off the event loop)
+        except design_web.Refused as error:
+            return f"Not run: {error}"
+    held = bool((kit_id or url) and args.get("boards"))
     data, notes = design_store.create(args.get("title") or "", owner=owner, chat_key_=key, by=_by(ctx),
                                       design_system=system_id,
-                                      boards=[design_grounding.REFERENCES] if kit_id else args.get("boards"),
+                                      boards=[design_grounding.REFERENCES] if (kit_id or url) else args.get("boards"),
                                       session_id=ctx.session_id)
+    if url:
+        try:
+            text, images, asset = await _capture_url(data, url)
+        except LookupError as error:
+            text, images, asset = str(error), [], None   # the design stays, with its starter board
+
+        def starter(draft, files):
+            slug = next(iter(draft["boards"]))
+            files[slug] = design_grounding.web_board(asset, url)
+            draft["boards"][slug]["placeholder"] = True
+            return None, "Showed the reference page"
+        design_store.change(data["id"], starter, by=_by(ctx), tool="design_create", session_id=ctx.session_id)
+        _taint(ctx)
+        return _result(
+            f"Created design {data['id']} \"{data['title']}\" (design system {data['design_system']}), with only a References board "
+            "(it goes away when you add the first real board)"
+            + (": the boards you passed were not made, because they were written before you had seen the reference. "
+               "Rewrite them from what the picture shows" if held else "")
+            + f".\n{text}\nNow add each board with design_add_board.\n"
+            f"Include this exact markdown link in your reply so the design opens as a card: {_link(data)}\n"
+            f"{REPLY_RULE}\n{NEXT_STEPS}", images)
     if kit_id:
         # Grounded first (2026-12-04): the real app and site are looked at before a single board is written.
         text, images = design_grounding.add_kit(data["id"], str(kit_id))
@@ -830,9 +863,12 @@ async def _design_snapshot(args, ctx):
           "look at them. kit=\"kairos\" adds Kairos's own current app screenshots, logo, Kip mascot and website with "
           "notes on how it looks today (use it for anything about Kairos itself; theme night or parchment sets the "
           "colour tokens). files adds images the person attached to this chat (their logo, screenshots, photos), by "
-          "file name; no files and no kit adds every attached image. Returns each asset path to use in <img>.",
+          "file name; no files and no kit adds every attached image. url takes a screenshot of a public web page "
+          "(another brand's site, a page to redesign) so you can see how it really looks; it needs the desktop app, "
+          "never reaches this computer or its network, and carries no sign-in. Returns each asset path to use in <img>.",
           _object({"design_id": _ID, "kit": _str("A brand kit id (kairos)"),
                    "theme": _str("With kit: a theme of the kit for the colour tokens (kairos: night or parchment)"),
+                   "url": _str("A public http or https page to screenshot as a reference picture"),
                    "files": {"type": "array", "items": {"type": "string"},
                              "description": "File names of images attached to this chat"}}),
           surfaces=ALL, effect=WRITE)
@@ -844,12 +880,45 @@ async def _design_reference(args, ctx):
         text, images = design_grounding.add_kit(data["id"], str(args["kit"]))
         theme = _apply_theme(data, str(args["kit"]), args.get("theme"), ctx)
         return _result(f"{text}\n{theme}", images)
+    if args.get("url"):
+        return await _reference_url(data, str(args["url"]), ctx)
     found, notes = _chat_references(ctx.session_id, args.get("files") or [])
     if not found:
         return ("Not run: " + (" ".join(notes) or "no image is attached to this chat.")
-                + f" Brand kits: {', '.join(design_grounding.kit_ids()) or 'none'} (pass kit).")
+                + f" Brand kits: {', '.join(design_grounding.kit_ids()) or 'none'} (pass kit); a web page: pass url.")
     text, images = design_grounding.add_files(data["id"], found)
     return _result(wrap_untrusted("design content", text) + _notes(notes), images)
+
+
+async def _capture_url(data: dict, url: str) -> tuple[str, list[bytes], str]:
+    """A public web page, captured by the desktop app's render worker as a fresh visitor and kept as one of the design's
+    assets: (what the model is told, the pictures it is shown, the asset path). Raises LookupError with the plain reason."""
+    from core import design_render_bridge, design_web
+    try:
+        address = await asyncio.to_thread(design_web.check_url, url)
+        png = await design_render_bridge.web(address, design_web.WIDTH, design_web.VIEW_HEIGHT, design_web.MAX_HEIGHT)
+    except design_web.Refused as error:
+        raise LookupError(f"Not run: {error}") from None
+    except design_render_bridge.Unavailable as error:
+        raise LookupError(f"Not run: {error}") from None
+    except RuntimeError as error:
+        raise LookupError(f"Not run: the page could not be captured ({str(error)[:160]}).") from None
+    try:
+        raw, ext, (w, h) = await asyncio.to_thread(design_web.to_asset, png)
+        shown = await asyncio.to_thread(design_web.views, raw)
+    except (design_web.Refused, OSError, ValueError) as error:
+        raise LookupError(f"Not run: the page picture could not be used ({str(error)[:120]}).") from None
+    asset = design_store.add_asset(data["id"], raw, ext)
+    cut = f" It is a long page: the picture stops at {design_web.MAX_HEIGHT}px." if h >= design_web.MAX_HEIGHT else ""
+    text = (f"Screenshot of {address[:200]}, {w}x{h}, now in this design's assets as {asset}. It is a reference: look at how "
+            "the page is built and keep what is true (names, copy, sections, brand marks); do not use the picture itself "
+            f"as the design's own artwork unless the person asked.{cut}")
+    return wrap_untrusted("web page screenshot", text), shown, asset
+
+
+async def _reference_url(data: dict, url: str, ctx: ToolContext):
+    text, images, _ = await _capture_url(data, url)
+    return _result(text, images)
 
 
 @register("design_comments",

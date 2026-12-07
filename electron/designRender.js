@@ -194,8 +194,108 @@ async function wholePage(win, w, h) {
   });
 }
 
+// A public web page as a picture, for design_reference url= (design-quality follow-up 24, 2026-12-06; security fix pass
+// the same day, review M1 S1 S2 S3 N1). The backend has already refused a bad address (core/design_web.py); every rule is
+// checked again here. The window lives in ONE fixed in-memory partition (no cookies, no sign-in; emptied after every job)
+// whose only way out is the checked proxy of electron/webCaptureProxy.js: it resolves a name once, refuses unless every
+// answer is public, and connects to the checked address, so a name that answers differently the second time (DNS
+// rebinding) has no second lookup to fool. The request filter below is the cheap first line (scheme, port, name,
+// request count, no service worker); the proxy counts the bytes. No permission, popup, download or WebRTC UDP.
+const { publicAddress, webTarget, createWebProxy } = require('./webCaptureProxy');
+const ipv4OrV6 = host => /^[\d.]+$/.test(host) || host.includes(':');
+const WEB_DEADLINE_MS = 25000;
+const WEB_MAX_REQUESTS = 400;
+const WEB_MAX_BYTES = 80 * 1024 * 1024;
+const WEB_PARTITION = 'kairos-web-render';   // no persist: prefix, so nothing is kept
+
+let webProxy = null;
+function defaultWebProxy() { return webProxy || (webProxy = createWebProxy()); }
+
+async function renderWeb(job, proxy = defaultWebProxy()) {
+  const first = webTarget(String(job.url || ''));
+  if (job.kind !== 'web' || !first.ok || !first.host) throw new Error('refused an invalid page address');
+  const clamp = (value, low, high) => Math.max(low, Math.min(high, Number(value) || low));
+  const w = clamp(job.w, 320, 1920), h = clamp(job.h, 400, 1400), maxH = clamp(job.max_h, h, 4000);
+  await proxy.listen();
+  proxy.begin(WEB_MAX_BYTES);
+  const isolated = session.fromPartition(WEB_PARTITION, { cache: false });
+  let requests = 0, domReady = false, failure = '';
+  await isolated.setProxy(proxy.proxyConfig());
+  isolated.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  isolated.setPermissionCheckHandler(() => false);
+  isolated.setDevicePermissionHandler(() => false);
+  isolated.on('will-download', event => event.preventDefault());
+  isolated.webRequest.onBeforeRequest((details, callback) => {
+    let ok = false;
+    try {
+      const target = webTarget(details.url);
+      // An address written as numbers must be public right here (the proxy checks again); names are the proxy's to resolve.
+      ok = target.ok && (!target.host || !(ipv4OrV6(target.host)) || publicAddress(target.host)) && ++requests <= WEB_MAX_REQUESTS && !proxy.stats.exceeded;
+    } catch { ok = false; }
+    callback({ cancel: !ok });
+  });
+  // No service worker: its script is fetched with a Service-Worker header. (Its fetches would meet the proxy too; it just has no reason to run in a capture.)
+  isolated.webRequest.onBeforeSendHeaders((details, callback) => {
+    const worker = Object.keys(details.requestHeaders || {}).some(name => name.toLowerCase() === 'service-worker');
+    callback(worker ? { cancel: true } : { requestHeaders: details.requestHeaders });
+  });
+  const win = new BrowserWindow({ show: false, width: w, height: h, useContentSize: true, frame: false, paintWhenInitiallyHidden: true,
+    webPreferences: { session: isolated, offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false,
+      javascript: true, webSecurity: true, spellcheck: false, backgroundThrottling: false, allowRunningInsecureContent: false,
+      additionalArguments: ['--blink-settings=dnsPrefetchingEnabled=false'] } });
+  try { win.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp'); } catch { /* the proxy still holds */ }
+  activeWindow = win; activeJob = job.id;
+  let timer = null;
+  const ended = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('the page did not finish loading in time')), Math.min(Number(job.deadline_ms) || WEB_DEADLINE_MS, WEB_DEADLINE_MS));
+    win.once('closed', () => reject(new Error('the page capture was cancelled')));
+  });
+  ended.catch(() => {});
+  const step = promise => Promise.race([promise, ended]);
+  try {
+    const [madeW, madeH] = win.getContentSize();
+    if (madeW !== w || madeH !== h) win.setContentSize(w, h);
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    win.webContents.setAudioMuted(true);
+    win.webContents.once('dom-ready', () => { domReady = true; });
+    // A refused or failed page ends in Chromium's own error page, which also fires dom-ready: a failed main frame is a failure.
+    win.webContents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => { if (isMainFrame) failure = description || String(code); });
+    // The proxy answers a refused plain-http page with a 403 that Chromium draws as an ordinary (empty) page, so every address
+    // the main frame went to, redirects included, is remembered and checked against the proxy's refusals below.
+    const hops = new Set([String(job.url)]);
+    for (const name of ['did-start-navigation', 'did-redirect-navigation']) win.webContents.on(name, (_event, url, _inPlace, isMainFrame) => { if (isMainFrame) hops.add(String(url)); });
+    // A heavy page may never finish loading; what has drawn by the deadline's first half is still a fair picture.
+    await step(Promise.race([win.loadURL(String(job.url)), new Promise(resolve => setTimeout(resolve, WEB_DEADLINE_MS * 0.6))]).catch(error => { failure = failure || String(error.message || error); }));
+    if (proxy.stats.exceeded) throw new Error('the page was too large to capture');
+    hops.add(win.webContents.getURL());
+    if (proxy.refusedAny([...hops])) throw new Error('the page went to an address that is not public');
+    if (failure || !domReady) throw new Error(`the page could not be loaded (${(failure || 'nothing drew').replace(/[^ -~]/g, ' ').slice(0, 80)})`);
+    await step(new Promise(resolve => setTimeout(resolve, 1200)));
+    await step(win.webContents.executeJavaScript('document.fonts.ready.then(() => 1)', true).catch(() => 1));
+    // Pictures that load as they scroll into view: one quick pass down the page, then back to the top.
+    await step(win.webContents.executeJavaScript(`(async () => { const step = innerHeight * 0.9; for (let y = 0, n = 0; y < Math.min(document.documentElement.scrollHeight, ${maxH}) && n < 8; y += step, n++) { scrollTo(0, y); await new Promise(r => setTimeout(r, 160)); } scrollTo(0, 0); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return 1; })()`, true).catch(() => 1));
+    const measured = Number(await step(win.webContents.executeJavaScript('Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)', true).catch(() => 0)));
+    const height = Math.max(h, Math.min(maxH, Math.round(measured) || h));
+    if (height !== h) win.setContentSize(w, height);
+    const image = (await step(wholePage(win, w, height))).resize({ width: w, height, quality: 'best' });   // the screen's scale (1.5 here) is not the page's
+    if (proxy.stats.exceeded) throw new Error('the page was too large to capture');
+    return { type: 'image/png', body: image.toPNG() };
+  } finally {
+    clearTimeout(timer);
+    if (!win.isDestroyed()) {
+      try { win.webContents.forcefullyCrashRenderer(); } catch { /* already gone */ }
+      win.destroy();
+    }
+    if (activeWindow === win) { activeWindow = null; activeJob = ''; }
+    proxy.end();
+    // Nothing of this page survives into the next one: storage (service workers too), cache, connections and resolved names.
+    await Promise.allSettled([isolated.clearStorageData(), isolated.clearCache(), isolated.clearHostResolverCache(), isolated.closeAllConnections()]);
+  }
+}
+
 async function renderJob(origin, job, backendUrl, token) {
   if (job.make === true) return renderMake(origin, job);
+  if (job.kind === 'web') return renderWeb(job);
   const video = job.kind === 'video';
   const sheet = job.kind === 'png' && SHEET_PATH.test(String(job.path || ''));
   const match = (video ? VIDEO_PATH : sheet ? SHEET_PATH : JOB_PATH).exec(String(job.path || ''));
@@ -275,6 +375,8 @@ async function renderJob(origin, job, backendUrl, token) {
       // A rectangle capture fails (UnknownVizError) on an offscreen window: take
       // the whole page, which is the board, and size it to 1x or 2x exactly.
       const scale = job.scale === 2 ? 2 : 1;
+      // A board taller than its window (a document) would show the window's own scrollbar down the right edge of the picture.
+      await win.webContents.executeJavaScript(`(() => { const s = document.createElement('style'); s.textContent = 'html, body { scrollbar-width: none !important } ::-webkit-scrollbar { display: none !important; width: 0 !important }'; document.head.append(s); return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(1)))); })()`, true).catch(() => 1);
       const image = (await wholePage(win, w, h)).resize({ width: w * scale, height: h * scale, quality: 'best' });
       return { type: 'image/png', body: image.toPNG() };
     }
@@ -418,4 +520,4 @@ function start({ backendUrl, token }) {
 
 function stop() { stopped = true; controller?.abort(); if (activeWindow && !activeWindow.isDestroyed()) activeWindow.destroy(); }
 
-module.exports = { start, stop, allowedRequest, renderMake, JOB_PATH, VIDEO_PATH, SHEET_PATH, THREE_PATH, MAKE_PATH, MAKE_DEADLINE_MS, KD_ID, HIDE_RULES };
+module.exports = { start, stop, allowedRequest, renderMake, renderWeb, publicAddress, webTarget, createWebProxy, WEB_PARTITION, JOB_PATH, VIDEO_PATH, SHEET_PATH, THREE_PATH, MAKE_PATH, MAKE_DEADLINE_MS, KD_ID, HIDE_RULES };

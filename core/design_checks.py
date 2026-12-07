@@ -169,9 +169,10 @@ def _imagery_notes(root: Element, fmt: str, assets: Optional[set[str]], credits:
                 drawn = True
     notes = []
     if fmt in ("poster", "social", "banner") and not picture:
-        notes.append(f"This {fmt} has no picture. Add one: image_generate (if connected), image_search for a licensed photo, "
-                     "image_treat on the person's photo, or image_pattern for a texture. A finished "
-                     f"{fmt} has a picture or a texture; place it with design_edit.")
+        notes.append(f"This {fmt} has no picture. Add one: image_generate (if connected), image_treat on the person's photo, "
+                     "image_search for a licensed photo only if it matches the brief exactly, or draw one bold flat "
+                     "illustration in code (inline svg, the look's colours); image_pattern gives a texture. A finished "
+                     f"{fmt} has a picture, an illustration or a texture; place it with design_edit.")
     text = _board_text(root).casefold()
     for name in sorted(used):
         if assets is not None and name not in assets:

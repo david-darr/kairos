@@ -2,7 +2,7 @@
 name: design-canvas
 description: Design websites, app screens, posters, slides, documents and PDFs, social posts, logos, icons and diagrams on Kairos's Design canvas with the design_* tools - grounded in real references, in a look chosen for the brief, looked at and fixed before the reply.
 metadata:
-  version: "2.0.0"
+  version: "2.1.0"
 ---
 
 # Design canvas
@@ -29,8 +29,13 @@ order, and none is optional:
    it the way the person will, find what is weak, fix it, look again. Never
    send a design you have not seen, and never say you did not look.
 
-**Your reply** is the design link the tool returns and one line on what you
-made. No section-by-section walkthrough, no list of what you checked.
+**Your reply** is the design link the tool returns and one sentence on what you
+made, and nothing else: no walkthrough, no list of what you checked or fixed,
+no "things to know". **Write no text between tool calls** (no "building it
+now", no "fixing the spacing", no "looks good"): every line you write between
+steps is shown to the person as part of the reply. Work silently, then send the
+one final message. A caveat that matters (a placeholder to fill, an assumption)
+goes inside that one sentence.
 
 ## References first
 
@@ -47,11 +52,15 @@ Before the first board, collect what the design must be true to:
   notes on how Kairos looks today; `theme: "night"` or `"parchment"` sets the
   colour tokens. Build from what the pictures show. Show the real screenshots
   in device frames instead of redrawing the app, and use the kit's Kip.
-- **Any other real product, brand or site.** Read it before you design it:
-  `browse` its live page for the real copy, sections and names; open the
-  source or files the person pointed at; use the `computer` browser's
-  screenshot if you have it. Use the real name, real copy and real numbers.
-  If you cannot reach it, say so in your one line and mark what you assumed.
+- **Any other real product, brand or site.** See it, then read it. For a
+  picture of how it looks, `design_reference` with `url` (or `design_create`
+  with `url` and no boards) screenshots the public page into the design's
+  assets and shows it to you, as a fresh visitor: no sign-in, never a page on
+  this computer or its network, and the top 3,000px of a long page. For the
+  real copy, sections and names, `browse` the page too; open the source or
+  files the person pointed at. Use the real name, real copy and real numbers.
+  The screenshot is a reference to learn from, not artwork to paste in. If you
+  cannot reach the page, say so in your one line and mark what you assumed.
 - **A redesign** keeps what is true (the content, the sections people use, the
   brand's marks) and changes how it looks. List the current sections first.
 
@@ -64,7 +73,10 @@ Use the person's own photos first: add them to the design's assets and use
 `image_treat` with the look's `image_treatment`. Next use `image_generate`
 when an image connection exists. Otherwise `image_search` for an openly
 licensed photo: search, pick one, call it again with `use` set to its id,
-and put the returned credit line on the board in small type.
+and put the returned credit line on the board in small type. Take a stock
+photo only if it matches the brief exactly (subject, count, mood); if it
+does not (one player for a "trio", a generic street for a named cafe), draw
+flat illustration in code in the look's colours instead (below).
 Use `image_pattern` with the look's `pattern` for backgrounds and textures.
 A type-led layout is always fine.
 
@@ -76,8 +88,9 @@ Place the returned path in `<img src="assets/...">` with real `alt` text and
 `object-fit: cover` in a sized frame. Text over a photo gets a scrim, a
 gradient from the look's `--ds-bg`, so contrast holds.
 
-A person, a place, food or a product is a real image (above), never clip art
-drawn in SVG or CSS. What is drawn in code, as inline `<svg>` and with care:
+A person, a place, food or a product is a real image (above) when a matching
+one exists; when none does, a bold flat illustration in the look's palette is
+better than a photo that does not fit, and never crude clip art. What is drawn in code, as inline `<svg>` and with care:
 logos and marks, icons, diagrams, charts' surroundings, patterns, device
 frames, and flat or geometric illustration in the look's own colours. Draw it
 on a grid, with a few confident shapes, consistent stroke widths and rounded
@@ -272,7 +285,7 @@ from across a room: a headline of two to five words at 160 to 320px, one image
 or illustration that carries the mood, and the facts (what, when, where, how
 much) grouped once in a clear block. Three type sizes. Use the whole board:
 bleed the picture or a colour to the edges, keep text 60 to 90px from them.
-Get a real picture (Pictures) or draw one bold illustration; never a board of
+Get a real picture that matches the brief (Pictures) or, with no image generator and no exact photo, draw one bold flat illustration in code; never a mismatched stock photo and never a board of
 only text on a flat ground unless type is the picture.
 
 **Slide deck** (`slides`). One idea per slide, said in the headline as a full

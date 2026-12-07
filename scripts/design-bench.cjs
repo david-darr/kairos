@@ -31,6 +31,9 @@ const PROMPTS = {
   poster: 'make a poster for a Saturday jazz brunch at the Blue Door Cafe: June 14, 10am to 2pm, a live trio, $25 at the door',
   deck: 'make a 5-slide pitch deck for Ledgerly, an invoicing app for freelancers: the problem, the solution, how it works, traction (2,100 signups in March, up from 700 in January) and the ask ($2M seed)',
   app: 'design the home screen of a habit tracker app called Streak: today\'s habits, a weekly streak chart and a quick-add button',
+  document: 'make a 2-page one-month report for Harbor Light Coffee, a neighbourhood roastery: a summary, sales by week (week 1 $4,200, week 2 $4,800, week 3 $5,100, week 4 $6,000), top three products and next month\'s plan',
+  logo: 'design a logo for Crumb, a small neighbourhood bakery: show a few concepts, then the chosen one on light, on dark, small, and as an app icon',
+  diagram: 'make a diagram of how a customer order flows through an online shop: cart, payment, stock check, packing, shipping, delivery, and what happens if payment fails or an item is out of stock',
 };
 const prompts = arg('prompts') ? JSON.parse(fs.readFileSync(arg('prompts'), 'utf8')) : PROMPTS;
 const only = (arg('only') || '').split(',').filter(Boolean);
@@ -117,8 +120,13 @@ async function runPrompt(name, endpointId) {
   catch (failure) { error = String(failure.message || failure); }
   const seconds = Math.round((Date.now() - started) / 1000);
   fs.writeFileSync(path.join(folder, 'reply.md'), reply || `[no reply: ${error}]`);
+  // /api/chat returns every line the model wrote in the turn; the person sees the saved final message as the reply and the
+  // earlier lines as steps. Measure that one (final.md), and keep the whole turn's text as `reply_chars`.
+  let final = '';
+  try { const saved = await api('GET', `/api/sessions/${session.id}`); final = [...(saved.messages || [])].reverse().find(m => m.role === 'assistant')?.content || ''; } catch { /* no session */ }
+  fs.writeFileSync(path.join(folder, 'final.md'), final);
   const boards = await exportBoards(session.id, folder);
-  const result = { name, prompt: prompts[name], session: session.id, seconds, error, boards, reply_chars: reply.length };
+  const result = { name, prompt: prompts[name], session: session.id, seconds, error, boards, reply_chars: reply.length, final_chars: final.length };
   fs.writeFileSync(path.join(folder, 'result.json'), JSON.stringify(result, null, 2));
   log(name, error ? 'FAILED ' + error : `done in ${seconds}s, ${boards.length} board(s)`);
   return result;

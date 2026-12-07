@@ -268,9 +268,10 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(any("grey placeholder bars" in n for n in self.notes(bars, poster)))
         grey = "".join(f'<div style="width: 300px; height: 14px; background: #DDDDDD"></div>' for _ in range(3))
         self.assertTrue(any("grey placeholder bars" in n for n in self.notes(grey, poster)))
-        no_picture = ["This poster has no picture. Add one: image_generate (if connected), image_search for a licensed photo, "
-                      "image_treat on the person's photo, or image_pattern for a texture. A finished "
-                      "poster has a picture or a texture; place it with design_edit."]
+        no_picture = ["This poster has no picture. Add one: image_generate (if connected), image_treat on the person's photo, "
+                      "image_search for a licensed photo only if it matches the brief exactly, or draw one bold flat "
+                      "illustration in code (inline svg, the look's colours); image_pattern gives a texture. A finished "
+                      "poster has a picture, an illustration or a texture; place it with design_edit."]
         # Decoration is not a placeholder, but it still leaves a poster without a picture.
         tree = "".join(f'<div style="position:absolute;left:0;top:-{40 + 20 * n}px;width:{220 - 40 * n}px;height:20px;background:var(--ds-accent)"></div>'
                        for n in range(4))
