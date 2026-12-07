@@ -1,0 +1,118 @@
+{
+ "categories": [
+  {
+   "name": "System prompt",
+   "tokens": 8200,
+   "color": "promptBorder",
+   "isDeferred": false
+  },
+  {
+   "name": "System tools",
+   "tokens": 14500,
+   "color": "promptBorder",
+   "isDeferred": false
+  },
+  {
+   "name": "MCP tools",
+   "tokens": 3100,
+   "color": "promptBorder",
+   "isDeferred": false
+  },
+  {
+   "name": "Custom agents",
+   "tokens": 400,
+   "color": "promptBorder",
+   "isDeferred": false
+  },
+  {
+   "name": "Memory files",
+   "tokens": 1900,
+   "color": "promptBorder",
+   "isDeferred": false
+  },
+  {
+   "name": "Skills",
+   "tokens": 600,
+   "color": "promptBorder",
+   "isDeferred": false
+  },
+  {
+   "name": "Messages",
+   "tokens": 21300,
+   "color": "promptBorder",
+   "isDeferred": false
+  },
+  {
+   "name": "Deferred tools",
+   "tokens": 5200,
+   "color": "promptBorder",
+   "isDeferred": true
+  },
+  {
+   "name": "Free space",
+   "tokens": 312000,
+   "color": "promptBorder",
+   "isDeferred": false
+  },
+  {
+   "name": "Autocompact buffer",
+   "tokens": 33000,
+   "color": "promptBorder",
+   "isDeferred": false
+  }
+ ],
+ "totalTokens": 50000,
+ "maxTokens": 367000,
+ "rawMaxTokens": 400000,
+ "percentage": 12.6,
+ "model": "claude-sonnet-5-5",
+ "isAutoCompactEnabled": true,
+ "autoCompactThreshold": 367000,
+ "memoryFiles": [
+  {
+   "path": "CLAUDE.md",
+   "type": "Project",
+   "tokens": 1900
+  }
+ ],
+ "mcpTools": [
+  {
+   "name": "search_vault",
+   "serverName": "hive_mind",
+   "tokens": 1200,
+   "isLoaded": true
+  },
+  {
+   "name": "read_note",
+   "serverName": "hive_mind",
+   "tokens": 800,
+   "isLoaded": true
+  },
+  {
+   "name": "send_mail",
+   "serverName": "hive_mind",
+   "tokens": 600,
+   "isLoaded": false
+  },
+  {
+   "name": "list_events",
+   "serverName": "calendar",
+   "tokens": 1100,
+   "isLoaded": true
+  }
+ ],
+ "agents": [
+  {
+   "agentType": "general-purpose",
+   "source": "built-in",
+   "tokens": 400
+  }
+ ],
+ "gridRows": [],
+ "apiUsage": {
+  "input_tokens": 6,
+  "output_tokens": 212,
+  "cache_creation_input_tokens": 1900,
+  "cache_read_input_tokens": 47100
+ }
+}

@@ -150,7 +150,11 @@ function contextCard(context, kind = null) {
     el('span', { class: 'usage-context-of', text: capacity ? `of ${formatShort(capacity)}` : 'window unknown' }),
     el('span', { class: 'usage-context-percent', text: percent !== null ? `${Math.round(percent)}%` : '' }),
   ]);
-  const parts = contextParts(context);
+  const selfBuilt = SELF_BUILT.includes(kind);
+  // Claude Code reports its own parts (`engine_parts`); Codex reports none. Kairos's own are `kairos_parts`.
+  const engine = selfBuilt && Array.isArray(context.engine_parts) ? context.engine_parts.filter(p => Number.isFinite(p?.tokens)) : [];
+  const sent = Array.isArray(context.kairos_parts) ? context.kairos_parts.filter(p => p?.label && Number.isFinite(p.tokens)) : [];
+  const parts = contextParts(selfBuilt ? { ...context, parts: engine.length ? engine : null } : context);
   const bar = el('div', { class: 'usage-context-bar', role: 'img',
     'aria-label': percent !== null ? `${percent}% of the context window in use` : 'Context in use' });
   const scale = capacity || context.used_tokens || 1;
@@ -165,8 +169,15 @@ function contextCard(context, kind = null) {
     el('span', { class: 'usage-context-label', text: label }),
     el('span', { class: 'usage-context-tokens', text: `${estimated ? '~' : ''}${formatShort(tokens)}` }),
   ])));
-  const split = parts.length > 1 ? 'Parts are estimated from what Kairos sends; the total is measured.'
-    : SELF_BUILT.includes(kind) ? 'This model builds its own requests, so only the total is known.' : '';
+  sent.forEach(part => list.append(el('li', { class: 'usage-context-part' }, [
+    el('span', { class: 'usage-context-dot', 'data-part': `sent-${part.key}`, 'aria-hidden': 'true' }),
+    el('span', { class: 'usage-context-label', text: part.label }),
+    el('span', { class: 'usage-context-tokens', text: `${part.estimated ? '~' : ''}${formatShort(part.tokens)}` }),
+  ])));
+  const split = engine.length ? 'Parts as the engine reports them; the total is from the last request.'
+    : parts.length > 1 ? 'Parts are estimated from what Kairos sends; the total is measured.'
+    : selfBuilt ? (sent.length ? 'This model builds its own requests, so only the total and what Kairos sends are known.'
+      : 'This model builds its own requests, so only the total is known.') : '';
   const measured = Number.isFinite(context.updated_at) ? `Measured ${new Date(context.updated_at * 1000).toLocaleString()}.` : '';
   const basis = [measured, context.estimated_occupancy ? 'Context use estimated by the provider after compaction.' : '',
     context.estimated_capacity ? 'Window size estimated.' : capacity ? 'Window size reported by the provider.' : '', split]
