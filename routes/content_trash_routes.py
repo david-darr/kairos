@@ -21,6 +21,10 @@ Delete forever (2026-12-02): POST /forever/ask gives a code to remove one of the
 now (core/content_trash.purge_item), carried out by the same desktop prompt or phone act. Owner only, not an admin;
 only an item already in Recently deleted. A desktop without it answers 404 here, which the iPhone app reads as "not
 offered". Studio's "Remove expired now" (action purge) is unchanged.
+
+Delete forever for a chat in Recently deleted (2026-12-06; core/chat_trash.py) uses the same code and the same two
+carriers: the ask is POST /api/chat-trash/forever/ask (routes/chat_trash_routes.py), which issues a code of kind "chat",
+and _run carries it out. Who may is core/chat_trash._may (whoever may open the chat), checked again when the code is used.
 """
 from __future__ import annotations
 
@@ -83,7 +87,7 @@ def _desktop_only(request: Request) -> None:
     bot_approval_routes._desktop_only(request)
 
 
-def _issue(user: str, action: str, kind, item_id, to, name: str) -> str:
+def _issue(user: str, action: str, kind, item_id, to, name: str, count: Optional[int] = None) -> str:
     now = time.time()
     nonce = secrets.token_urlsafe(24)
     with _nonces_lock:
@@ -92,7 +96,7 @@ def _issue(user: str, action: str, kind, item_id, to, name: str) -> str:
         while len(_nonces) >= MAX_NONCES:
             _nonces.pop(next(iter(_nonces)))
         _nonces[nonce] = {"account": accounts.effective_account(), "user": str(user), "action": action, "kind": kind, "id": item_id,
-                          "to": to, "name": name, "expires": now + NONCE_SECONDS}
+                          "to": to, "name": name, "count": count, "expires": now + NONCE_SECONDS}
     return nonce
 
 
@@ -210,6 +214,9 @@ def _run(held: dict, surface: str):
         return _call(content_trash.delete, kind, item_id, held["user"], surface)
     if action == "restore":
         return _call(content_trash.restore, kind, item_id, held["user"], surface)
+    if action == "forever" and kind == "chat":      # a chat in Recently deleted (routes/chat_trash_routes.py)
+        from core import chat_trash
+        return _call(chat_trash.purge_item, item_id, held["user"], surface)
     if action == "forever":
         return _call(content_trash.purge_item, kind, item_id, held["user"], surface)
     if action == "switch":
@@ -236,7 +243,15 @@ def act_phone(body: ActBody, request: Request, user: str = Depends(require_user)
 def describe_desktop(body: ActBody):
     """What a code is for, read by the desktop shell before its own prompt: its words come from here, not the page."""
     held = _held(body.nonce, take=False)
-    return {k: held[k] for k in ("action", "kind", "id", "name")} | {"to_name": _target_name(held)}
+    count = held.get("count")
+    if held["kind"] == "chat" and held["action"] == "forever":       # what goes with it may have changed since the ask
+        from core import chat_trash
+        with accounts.as_account(held["account"]):
+            try:
+                count = chat_trash.forever_count(held["id"], held["user"])
+            except LookupError:
+                pass
+    return {k: held[k] for k in ("action", "kind", "id", "name")} | {"to_name": _target_name(held), "count": count}
 
 
 def _target_name(held) -> Optional[str]:

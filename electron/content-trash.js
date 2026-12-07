@@ -15,6 +15,15 @@ function valid(request) {
 // The shell's own words, filled only with what the backend says the code is for.
 function promptFor(described) {
   const name = String(described.name || "").slice(0, 80);
+  // A chat in Recently deleted (2026-12-06): only Delete forever is asked here; moving a chat to the trash and
+  // restoring it need no prompt.
+  if (described.kind === "chat") {
+    const more = Number.isInteger(described.count) && described.count > 1 ? described.count - 1 : 0;
+    return { type: "warning", buttons: ["Cancel", "Delete forever"], defaultId: 0, cancelId: 0, noLink: true, title: "Delete chat forever",
+      message: `Delete the chat "${name}" forever?`,
+      detail: (more ? `Its messages and everything it kept are removed now, and ${more === 1 ? "1 other chat that was" : `${more} other chats that were`} deleted along with it. `
+        : "Its messages and everything it kept are removed now. ") + "This cannot be undone." };
+  }
   // A make or a design from Library > Makes (Makes unit D, 2026-11-30): deleted, restored, or (2026-12-02) deleted
   // forever from Recently deleted by its owner. The batch "Remove expired now" stays Studio's.
   if (described.kind === "make" || described.kind === "design") {

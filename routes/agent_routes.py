@@ -832,7 +832,7 @@ async def create_thread(agent_id: str, body: Optional[ThreadCreateBody] = None,
 
 @router.post("/{agent_id}/threads/delete")
 async def delete_threads(agent_id: str, body: ThreadDeleteBody, user: str = Depends(require_user)) -> dict:
-    return await bot_threads.delete_threads(_require(agent_id), body.thread_ids)
+    return await bot_threads.delete_threads(_require(agent_id), body.thread_ids, user)
 
 
 @router.post("/{agent_id}/threads/follow-model")

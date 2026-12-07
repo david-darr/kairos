@@ -265,12 +265,12 @@ class SessionManager:
         return session
 
     def append_message(self, session_id: str, role: str, content: str, status: str = "complete",
-                       extra: Optional[dict] = None) -> int:
+                       extra: Optional[dict] = None, include_trashed: bool = False) -> int:
         with store.transaction():
-            return self._append_message(session_id, role, content, status, extra)
+            return self._append_message(session_id, role, content, status, extra, include_trashed)
 
     def _append_message(self, session_id: str, role: str, content: str, status: str,
-                        extra: Optional[dict]) -> int:
+                        extra: Optional[dict], include_trashed: bool = False) -> int:
         """Add one turn to a conversation.
 
         Deliberately never loads the transcript to do it: the store hands
@@ -285,7 +285,7 @@ class SessionManager:
 
         Returns the message's index, for record_sent_text().
         """
-        header = store.get_session_header(session_id)
+        header = store.get_session_header(session_id, include_trashed=include_trashed)
         if header is None:
             raise KeyError(f"no such session: {session_id}")
         session, count = header
@@ -316,7 +316,7 @@ class SessionManager:
         if session.get("title") == "New Chat" and role == "user":
             session["title"] = content[:60]
 
-        store.append_message(session_id, count, message, session)
+        store.append_message(session_id, count, message, session, include_trashed=include_trashed)
         return count
 
     def edit_message_content(self, session_id: str, index: int, content: str) -> dict:
@@ -819,13 +819,15 @@ class SessionManager:
         """An agent deleted: its chats move into the Chats list, unchanged
         but no longer speaking as the agent on a fresh connection."""
         moved = 0
-        for header in store.list_sessions(agent_id=agent_id):
-            session = self._require(header["id"])
+        for session_id in store.agent_session_ids(agent_id):      # chats in Recently deleted too: restored, they are plain chats
+            session = store.get_session(session_id, include_trashed=True)
+            if session is None:
+                continue
             session["agent_id"] = None
             session["agent_prompt"] = None
             # The thread's place in a bot's conversation list goes with the bot.
             session.pop("thread", None)
-            store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED)
+            store.save_session(session, rebuild_messages_from=store.MESSAGES_UNCHANGED, include_trashed=True)
             moved += 1
         return moved
 
@@ -884,6 +886,32 @@ class SessionManager:
         # Its saved tool results go with it, unless another chat saved the same bytes.
         from core import context_results
         context_results.sweep()
+
+    def purge_trashed(self, session_id: str, cutoff: Optional[float] = None, sweep: bool = True) -> bool:
+        """Removes a chat in Recently deleted for good (core/chat_trash.py), with exactly what delete_session removes.
+        The store decides first, in one transaction, that it is still trashed (and, with `cutoff`, old enough); only
+        then are its computer, trajectory, background-task and saved-result leftovers cleared. False, and nothing
+        touched, for a chat that is live (restored meanwhile) or gone."""
+        if not store.purge_trashed(session_id, cutoff):
+            return False
+        self.clean_purged(session_id, sweep)
+        return True
+
+    def clean_purged(self, session_id: str, sweep: bool = True) -> None:
+        """What a chat removed for good leaves outside the store: its computer, trajectory, background tasks, app
+        preview and saved results. Run after the rows are gone, never while a lock is held."""
+        from services.forge_apps import forge_apps
+        from core.computer import manager
+        manager.forget(f"chat:{session_id}")
+        from core import computer_trajectory
+        computer_trajectory.delete_owner(f"chat:{session_id}")
+        from core import chat_tasks
+        chat_tasks.forget(session_id)
+        with forge_apps.lock:
+            forge_apps.forget(session_id)
+        if sweep:                  # a batch (core/chat_trash.py) sweeps once, after the whole batch
+            from core import context_results
+            context_results.sweep()
 
     def get_channel_session_id(self, channel_key: str) -> Optional[str]:
         """Look up a channel's already-pinned session without creating one

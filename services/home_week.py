@@ -31,7 +31,7 @@ def home_week(user: str, week: str | None = None) -> dict:
         return slots[(local.date() - start).days * 2 + (local.hour >= 12)]
 
     with store.transaction() as conn:
-        sessions = {row['id']: json.loads(row['doc']) for row in conn.execute('SELECT id, doc FROM sessions')}
+        sessions = {row['id']: json.loads(row['doc']) for row in conn.execute('SELECT id, doc FROM sessions WHERE trashed_at IS NULL')}
         messages = conn.execute("SELECT DISTINCT session_id, ts FROM messages WHERE role = 'user' AND ts >= ? AND ts < ?",
                                 (lower, upper)).fetchall()
 

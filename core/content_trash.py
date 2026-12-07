@@ -685,6 +685,8 @@ def sweep_all_accounts(now: float | None = None) -> int:
                 total += len(purge_expired(now))
         except Exception:
             logger.exception("content trash: the sweep failed for an account")
+    from core import chat_trash          # chats in Recently deleted go on the same daily pass (2026-12-06)
+    total += chat_trash.sweep_all_accounts(now)
     return total
 
 

@@ -134,7 +134,7 @@ function conversationsCard(ctx) {
   }
   async function removeThreads(ids) {
     if (!ids.length) return;
-    if (!(await confirmDialog({ title: `Delete ${ids.length} conversation${ids.length === 1 ? '' : 's'}?`, message: 'They are removed for good. A bot always keeps at least one.', confirmLabel: 'Delete' }))) return;
+    if (!(await confirmDialog({ title: `Delete ${ids.length} conversation${ids.length === 1 ? '' : 's'}?`, message: 'They go to Recently deleted for 30 days. A bot always keeps at least one.', confirmLabel: 'Delete' }))) return;
     try {
       const result = { deleted: [], busy: [], missing: [] };
       for (let at = 0; at < ids.length; at += 200) {

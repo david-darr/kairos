@@ -276,19 +276,26 @@ def update_thread(agent: dict, session_id: str, fields: dict) -> dict:
     return _row(session_manager.get_session(session_id), agent)
 
 
-async def delete_threads(agent: dict, thread_ids: list) -> dict:
-    """Delete some of the bot's threads. Busy ones (a turn running or an
+async def delete_threads(agent: dict, thread_ids: list, user: Optional[str] = None) -> dict:
+    """Delete some of the bot's threads (into Recently deleted for 30 days, like any chat: core/chat_trash.py). Busy ones (a turn running or an
     operation under way) stay; unknown ones are reported; the bot is never
     left with no thread, so if everything it has was asked for, one stays
     (its main, else the newest) and is listed under `kept`."""
-    from core import computer, notch_folders
+    from core import chat_trash
     from core.session_manager import session_manager
     from fastapi import HTTPException
-    from services import chat_live, chat_service
+    from services import chat_family, chat_live, chat_service
     ids = list(dict.fromkeys(thread_ids))
     headers = {h["id"]: h for h in session_manager.list_sessions(agent_id=agent["id"])}
     missing = [i for i in ids if i not in headers]
-    present = [i for i in ids if i in headers]
+    who = user or "local"
+    allowed = set()
+    for i in headers:
+        full = chat_family.store.get_session_header(i)
+        if full is not None and chat_trash.may(full[0], who):
+            allowed.add(i)
+    missing += [i for i in ids if i in headers and i not in allowed]       # not theirs to delete: as if not there
+    present = [i for i in ids if i in allowed]
     busy = [i for i in present if chat_live.is_processing(i)]
     doomed = [i for i in present if i not in busy]
     kept = []
@@ -305,10 +312,11 @@ async def delete_threads(agent: dict, thread_ids: list) -> dict:
             busy.append(session_id)
             continue
         try:
-            await computer.stop(f"chat:{session_id}")
-            await chat_service.close_session_brain(session_id)
-            session_manager.delete_session(session_id)
-            notch_folders.forget_session(session_id)
+            try:
+                await chat_trash.trash(session_id, who, "keep" if chat_family.descendants(session_id) else None)
+            except (KeyError, chat_family.Refused):
+                busy.append(session_id)
+                continue
             deleted.append(session_id)
         finally:
             chat_service.release_session(session_id)

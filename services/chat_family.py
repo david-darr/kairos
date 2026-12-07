@@ -346,6 +346,17 @@ async def _deliver(parent_id: str, report: dict, poll: float = 0.25, wait: float
         await asyncio.sleep(poll)
     parent = session_manager.get_session(parent_id)
     if parent is None:
+        gone = store.get_session_header(parent_id, include_trashed=True) is None
+        if gone:                                  # deleted for good: nowhere to deliver
+            _delivered(report)
+            return
+        # In Recently deleted: the report is saved into the chat (no turn starts) so restoring it brings the report back.
+        content = f"Report from \"{report['title']}\": {report['status']}"
+        extra = {"child_report": {key: report[key] for key in ("id", "title", "status", "line", "at")}}
+        try:
+            session_manager.append_message(parent_id, "user", content, extra=extra, include_trashed=True)
+        except KeyError:
+            pass
         _delivered(report)
         return
     content = f"Report from \"{report['title']}\": {report['status']}"
@@ -467,11 +478,13 @@ def can_delete(session: dict, user: str) -> bool:
 
 
 async def remove_children(session_id: str, choice: str) -> int:
-    """Before a chat is deleted: keep its children as top-level chats ("keep"), or delete every chat below it
-    ("delete"). Returns how many chats were moved or deleted. Either way, every chat below that is working is stopped
-    first, and its turn has ended before anything is moved or deleted (review N2). Re-parenting is a row-level write
-    (store.set_family) that a later save of the whole document cannot undo."""
-    from services import chat_live, chat_service
+    """Before a chat goes to Recently deleted (core/chat_trash.py): keep its children as top-level chats ("keep"), or
+    let every chat below it go with it ("delete"). Returns how many chats were moved or are to go. Either way, every
+    chat below that is working is stopped first, and its turn has ended before anything is moved (review N2). "keep"
+    re-parents the children, a row-level write (store.set_family) that a later save of the whole document cannot undo.
+    "delete" stops the live parts of each chat below (its computer and its brain) and leaves the move to the trash to
+    the caller, which trashes them together with this chat in one transaction (a crash cannot leave half a family)."""
+    from services import chat_live
     if choice not in ("keep", "delete"):
         raise Refused("Choose keep or delete for the chats this chat started.")
     below = descendants(session_id)
@@ -489,10 +502,7 @@ async def remove_children(session_id: str, choice: str) -> int:
                 if header:
                     store.set_family(under, header[0].get("parent_id"), child)
         return len(children)
+    from core import chat_trash
     for chat in reversed(below):
-        from core import computer, notch_folders
-        await computer.stop(f"chat:{chat}")
-        await chat_service.close_session_brain(chat)
-        session_manager.delete_session(chat)
-        notch_folders.forget_session(chat)
+        await chat_trash.stop_live_parts(chat)
     return len(below)

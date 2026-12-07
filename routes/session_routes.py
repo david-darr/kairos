@@ -475,26 +475,28 @@ async def session_rail(session_id: str, user: str = Depends(require_user)) -> di
 @idle_session
 async def delete_session(session_id: str, children: Optional[Literal["keep", "delete"]] = None,
                          user: str = Depends(require_user)) -> dict:
-    """A chat that started other chats asks first what happens to them (`children`: keep them as top-level chats,
-    or delete them with it); only its owner may delete it."""
+    """Deleting a chat moves it to Recently deleted for 30 days (core/chat_trash.py); it can be restored there, and
+    "Delete forever" there removes it at once. A chat that started other chats asks first what happens to them
+    (`children`: keep them as top-level chats, or delete them with it); only its owner may delete it."""
+    from core import chat_trash
     from services import chat_family
+    header = chat_family.store.get_session_header(session_id)
+    if header is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    # Whoever may restore or delete it forever from Recently deleted may put it there (the owner, an admin by
+    # chat_trash._may: whoever may open it; a forge chat is an admin's): otherwise it could not be got back.
+    if not chat_trash.may(header[0], user):
+        raise HTTPException(status_code=403, detail="Only the owner of this chat can delete it.")
     below = chat_family.descendants(session_id)
     if below:
-        if not chat_family.can_delete(session_manager.get_session(session_id) or {}, user):
-            raise HTTPException(status_code=403, detail="Only the owner of this chat can delete it and the chats it started.")
         if children is None:
             raise HTTPException(status_code=409, detail={"message": "This chat started other chats. Keep them, or delete them with it?",
                                                           "children": len(chat_family.store.children_of(session_id)),
                                                           "below": len(below)})
-        try:
-            await chat_family.remove_children(session_id, children)
-        except chat_family.Refused as problem:
-            raise HTTPException(status_code=409, detail=str(problem))
-    from core import computer
-    await computer.stop(f"chat:{session_id}")
-    await chat_service.close_session_brain(session_id)
-    session_manager.delete_session(session_id)
-    # A folder allowed "once" from the notch ends with its chat.
-    from core import notch_folders
-    notch_folders.forget_session(session_id)
-    return {"ok": True}
+    try:
+        moved = await chat_trash.trash(session_id, user, children)
+    except chat_family.Refused as problem:
+        raise HTTPException(status_code=409, detail=str(problem))
+    except KeyError:
+        raise HTTPException(status_code=404, detail="session not found")
+    return {"ok": True, "trashed": moved["trashed"], "retention_days": moved["retention_days"]}
