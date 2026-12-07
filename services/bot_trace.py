@@ -74,9 +74,10 @@ def detail(run_id, user, seen=None, depth=0):
     if row is None:
         # Detail may be outside the default 30-day window.
         import time
-        row = next((r for r in bot_usage.rows(time.time() - 366 * 86400, time.time(), user=user)
+        now = time.time()                                  # one clock read: two drifted past the 366-day cap
+        row = next((r for r in bot_usage.rows(now - 366 * 86400, now, user=user)
                     if r["run_id"] == run_id), None)
-    if row is None:
+    if row is None or store.run_of_trashed_chat(run_id):      # a chat in Recently deleted keeps its steps out of sight
         raise KeyError(run_id)
     seen = set() if seen is None else seen
     if run_id in seen or depth >= 20:

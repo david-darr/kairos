@@ -153,6 +153,11 @@ async def lifespan(_app: FastAPI):
                 content_trash.purge_expired()      # characters and styles in the trash for 30 days or more
             except Exception:
                 logging.getLogger(__name__).exception("content trash: the startup sweep failed")
+            try:
+                from core import chat_trash
+                chat_trash.purge_expired()         # chats in Recently deleted for 30 days or more
+            except Exception:
+                logging.getLogger(__name__).exception("chat trash: the startup sweep failed")
     vault_sync.sync_on_startup()
     if _RESTORED:  # a backup swapped in before the imports (core/backup.py)
         from core import events
@@ -408,6 +413,8 @@ from routes import style_pack_routes  # user-made style packs: brief, duplicate,
 app.include_router(style_pack_routes.router)
 from routes import content_trash_routes  # deleting, restoring and purging characters and styles: the person's own act
 app.include_router(content_trash_routes.router)
+from routes import chat_trash_routes  # Recently deleted chats: list, restore, the ask for Delete forever
+app.include_router(chat_trash_routes.router)
 app.include_router(design_routes.router)
 app.include_router(design_routes.systems_router)
 app.include_router(design_routes.render_router)

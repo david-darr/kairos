@@ -53,7 +53,7 @@ async function load(name) {
   let sid = null, refreshed = 0, deleted = 0, cleared = 0, created = 0;
   const actions = [];
   const ctx = { sessionId: () => sid, isAdmin: () => false,
-    refreshSessions: async () => { refreshed++; }, onCurrentSessionDeleted: () => { deleted++; },
+    refreshSessions: async () => { refreshed++; }, onCurrentSessionDeleted: () => { deleted++; }, deleteChat: async () => confirmed ? 'Chat moved to Recently deleted.' : false,
     onWorkspaceCleared: () => { cleared++; }, createSession: async () => { created++; },
     ...Object.fromEntries(['setup', 'compact', 'capture', 'computer', 'find'].map(name => [name, () => { actions.push(name); }])),
   };

@@ -52,8 +52,8 @@ def _save(session_id, content, suffix):
 
 def sweep(now=None) -> int:
     """Removes this account's saved originals that no existing chat recorded in the last RETENTION_SECONDS: a
-    deleted chat's results go with it (unless another chat saved the same bytes), and every result expires after
-    30 days. Run at startup, daily from _save(), and when a chat is deleted. Never raises."""
+    deleted chat's results go with it (unless another chat saved the same bytes; a chat in Recently deleted still owns
+    its results until it is removed for good), and every result expires after 30 days. Run at startup, daily from _save(), and when a chat is deleted. Never raises."""
     from core import session_manager_store as store
     now = time.time() if now is None else now
     try:
@@ -61,7 +61,7 @@ def sweep(now=None) -> int:
         _last_sweep[str(root)] = now
         if not root.is_dir():
             return 0
-        keep = {entry.get("path") for doc in store.session_docs() for entry in doc.get("chat_files") or []
+        keep = {entry.get("path") for doc in store.session_docs(include_trashed=True) for entry in doc.get("chat_files") or []
                 if entry.get("root") == str(root) and (entry.get("created_at") or 0) > now - RETENTION_SECONDS}
         removed = 0
         for path in root.iterdir():

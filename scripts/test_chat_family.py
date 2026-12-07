@@ -2,7 +2,8 @@
 
 A chat starts a child with start_chat; the child runs its own turn, unattended, and its answer comes back to the
 parent as a report that starts a parent turn. message_chat reaches only the caller's own children. Families are three
-levels deep at most. Deleting a parent asks what happens to its children, and only the owner may. The kill switch
+levels deep at most. Deleting a parent asks what happens to its children, and only the owner may (the delete moves them to Recently
+deleted, core/chat_trash.py). The kill switch
 refuses new children and stops running ones. A child stays in its account and with its owner.
 
 Run: .venv/Scripts/python.exe -B -X utf8 scripts/test_chat_family.py
@@ -33,6 +34,7 @@ from core.session_manager import session_manager  # noqa: E402
 from core.tool_registry import ToolContext  # noqa: E402
 from core.turn_taint import TurnTaint  # noqa: E402
 from routes import chat_routes, session_routes  # noqa: E402
+from core import chat_trash  # noqa: E402
 from services import chat_family, chat_live, chat_service  # noqa: E402
 
 app = FastAPI()
@@ -350,7 +352,7 @@ class FamilyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["child_report"]["status"], "stopped")
         self.assertNotIn(root, self.brains, "a stopped child's report is saved, not acted on")
 
-    async def test_deleting_a_parent_asks_keeps_or_deletes_its_children_and_only_the_owner_may(self):
+    async def test_deleting_a_parent_asks_keeps_or_deletes_its_children_and_only_someone_who_may_open_it_may(self):
         root = self.parent()
         chat_family.start_child(root, "Child")
         child = store.children_of(root)[0]
@@ -365,13 +367,15 @@ class FamilyTests(unittest.IsolatedAsyncioTestCase):
         owned["owner_user"] = "amy"
         store.save_session(owned)
         app.dependency_overrides[require_user] = lambda: "bea"
-        with patch("core.auth.auth_manager.is_admin", return_value=True):   # an admin, but not the owner
+        with patch("core.auth.auth_manager.is_admin", return_value=False):   # a member, and not the owner
             refused = await self.client.delete(f"/api/sessions/{root}?children=delete")
-        self.assertEqual(refused.status_code, 403)
+        self.assertEqual(refused.status_code, 404)
+        self.assertIsNotNone(session_manager.get_session(root))
         app.dependency_overrides[require_user] = lambda: "amy"
         kept = await self.client.delete(f"/api/sessions/{root}?children=keep")
         self.assertEqual(kept.status_code, 200, kept.text)
         self.assertIsNone(session_manager.get_session(root))
+        self.assertEqual(kept.json()["trashed"], [root], "only the parent: its children were kept")
         moved = session_manager.get_session(child)
         self.assertEqual((moved["parent_id"], moved["root_id"]), (None, None), "kept as a top-level chat")
         below = session_manager.get_session(grandchild)
@@ -381,10 +385,22 @@ class FamilyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(gone.status_code, 200, gone.text)
         self.assertIsNone(session_manager.get_session(child))
         self.assertIsNone(session_manager.get_session(grandchild))
+        # Deleting moves them to Recently deleted (core/chat_trash.py): the parent and its child together, restorable.
+        self.assertEqual(set(gone.json()["trashed"]), {child, grandchild})
+        self.assertEqual(store.trash_info(child)["trash_group"], store.trash_info(grandchild)["trash_group"])
+        self.assertIsNotNone(store.get_session(grandchild, include_trashed=True))
+        self.assertEqual(store.children_of(child), [], "a trashed chat is not its parent's child until restored")
+        self.assertEqual(store.children_of(child, include_trashed=True), [grandchild])
+        chat_trash.restore(child, "local")
+        self.assertEqual(session_manager.get_session(grandchild)["parent_id"], child)
+        self.assertIsNotNone(store.get_session(root, include_trashed=True), "the first delete of the parent is still in the trash")
 
     async def test_a_chat_without_children_deletes_as_before(self):
         lone = self.parent()
+        session_manager.append_message(lone, "user", "words, so it is worth keeping")   # an empty chat is removed for good instead
         self.assertEqual((await self.client.delete(f"/api/sessions/{lone}")).status_code, 200)
+        self.assertIsNone(session_manager.get_session(lone))
+        self.assertIsNotNone(store.trash_info(lone), "and now it waits in Recently deleted for 30 days")
 
     # -- the kill switch -----------------------------------------------------------------------------------------
 

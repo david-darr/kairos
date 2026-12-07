@@ -5,6 +5,7 @@ import { mountSessionRail } from '../chatSessionRail.js';
 import { mountChatSidePanel } from '../chatSidePanel.js';
 import { familyOrder, placeRow, foldButton, onFoldChange, familyCaption } from '../chatFamilyTree.js';
 import { deleteFamilyChoice } from '../chatFamilyDelete.js';
+import { chatTrashToggle, chatTrashChanged, deletedLine } from '../chatTrash.js';
 import { showConversationMenu, closeConversationMenu } from '../redesignConversations.js';
 import { mountMobileVoiceRow } from '../mobileVoiceRow.js';
 import { openConnectorsPopup, closeConnectorsPopup } from '../chatConnectorsPopup.js';
@@ -954,7 +955,13 @@ export async function render(container, tabId, options = {}) {
   const newBtn = el("button", { type: "button", class: "btn chat-new-btn", text: "New chat", onclick: startNewChat });
   newBtn.insertAdjacentHTML('afterbegin', ICON_PLUS);
   const sessionsList = el("div", { id: "sessions-list" });
-  sessionsPanel.append(projectPickerWrap, newBtn, sessionsList);
+  // Recently deleted (chatTrash.js): a button under New chat, there only when something was deleted, that swaps the list for the deleted chats.
+  const sessionsTrashHost = el("div", { id: "sessions-trash" });
+  const sessionsTrash = chatTrashToggle({ host: sessionsTrashHost, covers: [projectPickerWrap, newBtn, sessionsList], className: 'chat-sessions-trash-toggle',
+    onChanged: () => refreshSessions(sessionsList, messages),
+    onToggle: open => { const heading = sessionsPanel.querySelector('.mobile-drawer-heading h2'); if (heading) heading.textContent = open ? 'Recently deleted' : 'Conversations'; } });
+  sessionsPanel.append(projectPickerWrap, newBtn, el("div", { class: "chat-sessions-foot" }, [sessionsTrash.button]), sessionsList, sessionsTrashHost);
+  mountSubscriptions.push(() => sessionsTrash.dispose());
 
   // History has its own preference, independent of the global icon rail.
   const sessionsBackdrop = el("div", { class: "chat-sessions-backdrop hidden" });
@@ -3056,19 +3063,21 @@ export async function deleteSession(session) {
   if (family === null) return false;
   const ok = family ? true : await confirmDialog({
     title: "Delete this chat?",
-    message: `"${session.title}" and its full message history will be permanently deleted. This can't be undone.`,
+    message: `"${session.title}" moves to Recently deleted. You can restore it there for 30 days, then it is gone for good.`,
     confirmLabel: "Delete chat",
   });
   if (!ok) return false;
-  await api(`/api/sessions/${session.id}${family ? `?children=${family}` : ''}`, { method: "DELETE" });
+  const trashed = await api(`/api/sessions/${session.id}${family ? `?children=${family}` : ''}`, { method: "DELETE" });
   if (sideChatSessionId() === session.id) closeSideChat();
   if (activeSessionId === session.id) {
     activeSessionId = null; activeTimeline?.reset();
     const messages = document.getElementById('chat-messages');
     if (messages) messages.innerHTML = '';
   }
-  toast("Chat deleted", "success");
-  return true;
+  const line = deletedLine(session.title, trashed);
+  toast(line, "success");
+  chatTrashChanged();   // Recently deleted, in every chat list that shows it, now has something in it
+  return line;
 }
 
 export function startRename(item, session, sessionsList, messages, refresh = () => refreshSessions(sessionsList, messages)) {
@@ -3306,7 +3315,8 @@ async function sendMessage(messages, input, sendBtn, attachStrip) {
       sessionId: () => activeSessionId,
       createSession,
       refreshSessions: () => refreshSessions(sessionsList, messages),
-      onCurrentSessionDeleted: () => { activeSessionId = null; activeTimeline?.reset(); messages.innerHTML = ""; },
+      deleteChat: async id => deleteSession(await api(`/api/sessions/${encodeURIComponent(id)}`)),
+      onCurrentSessionDeleted: () => { activeSessionId = null; activeTimeline?.reset(); messages.innerHTML = ""; chatTrashChanged(); },
       onWorkspaceCleared: () => syncWorkspacePill(null),
     });
     messages.appendChild(entering(messageCard("assistant", output)));

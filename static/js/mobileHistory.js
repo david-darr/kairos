@@ -5,6 +5,7 @@ import { emptyState } from './kairosParts.js';
 import { ICONS } from './icons.js';
 import { workingChats, chatAge } from './redesignChatParts.js';
 import { familyOrder, foldButton, placeRow, onFoldChange } from './chatFamilyTree.js';
+import { chatTrashToggle } from './chatTrash.js';
 
 const saved = { query: '', working: false, model: '', scroll: 0 };
 export function mountHistory(page) {
@@ -29,14 +30,17 @@ export function mountHistory(page) {
   const outside = e => { if (!searchRow.contains(e.target)) closeFilters(); };
   document.addEventListener('click', outside);
   searchRow.addEventListener('keydown', e => { if (e.key === 'Escape' && !filters.hidden) { e.preventDefault(); closeFilters(); toggle.focus(); } });
-  page.append(searchRow, activity, recent, list);
+  // Recently deleted (chatTrash.js): a button under the search, there only when something was deleted, that swaps the list for the deleted chats.
+  const trashHost = el('div', { class: 'ms-history-trash' });
+  const trash = chatTrashToggle({ host: trashHost, covers: () => [searchRow, activity, recent, list], className: 'ms-history-trash-toggle', onChanged: () => refresh(), onToggle: open => { if (!open) draw(true); } });
+  page.append(searchRow, el('div', { class: 'ms-history-foot' }, [trash.button]), activity, recent, list, trashHost);
   const refresh = async () => {
     try { const value = await api('/api/sessions'); if (!disposed) { sessions = value; draw(true); } }
     catch { if (!disposed) toast('Could not refresh chats', 'error'); }
   };
   const closeRows = () => { opened?.classList.remove('ms-actions-open'); opened = null; };
   function draw(force = false) {
-    if (disposed) return;
+    if (disposed || trash.isOpen()) return;
     if (!force && list.querySelector('.session-rename-input')) return;
     pressCleanups.forEach(cancel => cancel()); pressCleanups = [];
     closeRows();
@@ -127,6 +131,6 @@ export function mountHistory(page) {
   }, dispose() {
     Object.assign(saved, { query: search.value, working, model, scroll: list.scrollTop });
     pressCleanups.forEach(cancel => cancel());
-    disposed = true; detach(); offFold(); clearTimeout(timer); document.removeEventListener('click', outside);
+    disposed = true; trash.dispose(); detach(); offFold(); clearTimeout(timer); document.removeEventListener('click', outside);
   } };
 }

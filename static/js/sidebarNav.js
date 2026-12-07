@@ -342,6 +342,7 @@ export function renderDesktopNav({ nav, items, groups, pinned, top = [], apps = 
   });
   const onChats = () => { clearTimeout(timer); timer = setTimeout(load, 200); };
   document.addEventListener('kairos:chat-session', onChats);
+  document.addEventListener('kairos:chat-trash', onChats);   // chats deleted or restored (chatTrash.js)
   const offFold = onFoldChange(() => paint());
   load();
 
@@ -395,7 +396,7 @@ export function renderDesktopNav({ nav, items, groups, pinned, top = [], apps = 
   cleanup = () => {
     disposed = true; clearTimeout(timer); clearTimeout(hideTimer); unsubscribe(); kip.dispose();
     watchPrimary.disconnect(); watchPage.disconnect(); watchRail.disconnect();
-    document.removeEventListener('kairos:chat-session', onChats); document.removeEventListener('kairos:chat-session', syncFresh); offFold();
+    document.removeEventListener('kairos:chat-session', onChats); document.removeEventListener('kairos:chat-trash', onChats); document.removeEventListener('kairos:chat-session', syncFresh); offFold();
     document.removeEventListener('kairos:chat-history', onHistory);
     document.removeEventListener('click', outside); document.removeEventListener('keydown', onKey);
     removeEventListener('resize', place);

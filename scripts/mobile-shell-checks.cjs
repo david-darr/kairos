@@ -157,7 +157,7 @@ module.exports = async ({ js, win, waitFor, capture, delay, navigate, writes, ov
   const before = writes.length;
   await js("(() => { const r = document.querySelector('.ms-history-row[data-session-id=s3]'); r.querySelector('.ms-row-more').click(); r.querySelectorAll('.ms-row-actions button')[1].click(); })()");
   await waitFor("!!document.querySelector('.modal-panel[role=dialog][aria-modal=true]')");
-  assert.ok(await js("document.querySelector('.modal-panel[role=dialog][aria-modal=true]').textContent.includes('permanently deleted')"), 'Delete asks for confirmation first');
+  assert.ok(await js("document.querySelector('.modal-panel[role=dialog][aria-modal=true]').textContent.includes('Recently deleted')"), 'Delete asks for confirmation first, and says it goes to Recently deleted');
   await js("[...document.querySelectorAll('.modal-panel[role=dialog][aria-modal=true] button')].find(b => b.textContent.trim() === 'Cancel').click()");
   await waitFor("!document.querySelector('.modal-panel[role=dialog][aria-modal=true]')");
   await delay(300);

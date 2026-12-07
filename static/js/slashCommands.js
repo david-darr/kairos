@@ -1,4 +1,4 @@
-import { api, confirmDialog } from './api.js';
+import { api } from './api.js';
 import { isComposingKey } from './composerKeyboard.js';
 import { getShortcutGroups, shortcutHelp } from './shortcuts.js';
 
@@ -70,14 +70,14 @@ export const COMMANDS = {
   },
   delete: {
     category: 'Chats', help: 'Delete the current chat after you confirm.', usage: '/delete',
-    details: 'Kairos asks you to confirm first. Deleting a chat removes its full message history and cannot be undone.',
+    details: 'Kairos asks you to confirm first. A deleted chat goes to Recently deleted, where you can restore it for 30 days.',
     handler: async (_args, ctx) => {
       if (!ctx.sessionId()) return NEED_CHAT;
       const id = ctx.sessionId();
-      const ok = await confirmDialog({ title: 'Delete this chat?', message: "This conversation and its full message history will be permanently deleted. This can't be undone.", confirmLabel: 'Delete chat' });
-      if (!ok) return 'Cancelled. Your chat was kept.';
-      await api(`/api/sessions/${id}`, { method: 'DELETE' });
-      ctx.onCurrentSessionDeleted(); await ctx.refreshSessions(); return 'Chat deleted.';
+      // The chat list's own delete: the confirmation, the question about the chats it started, and what was done.
+      const done = await ctx.deleteChat(id);
+      if (!done) return 'Cancelled. Your chat was kept.';
+      ctx.onCurrentSessionDeleted(); await ctx.refreshSessions(); return done;
     },
   },
   terminal: {

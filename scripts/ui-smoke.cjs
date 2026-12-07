@@ -82,6 +82,9 @@ const textControlsBackend = textControls.backend({ state: demoState, liveRuns, l
 // Nested chats and the Session Rail (chat-family-checks.cjs): its stand-in family answers only while demoState.chatFamily is set.
 const chatFamily = require('./chat-family-checks.cjs');
 const chatFamilyBackend = chatFamily.backend({ state: demoState, fixture, liveRuns, liveBroadcast, now });
+// Recently deleted chats (chat-trash-checks.cjs): its stand-in backend answers only while demoState.chatTrash is set.
+const chatTrash = require('./chat-trash-checks.cjs');
+const chatTrashBackend = chatTrash.backend({ state: demoState, fixture, now });
 // The always-on Session Rail (chat-rail-checks.cjs): its background tasks answer only while demoState.chatRail is set.
 const chatRail = require('./chat-rail-checks.cjs');
 const chatRailBackend = chatRail.backend({ state: demoState });
@@ -107,6 +110,7 @@ const server = http.createServer(async (req, res) => {
     if (designChecks.serve(url, req, res)) return;  // The Design canvas (design-canvas-checks.cjs).
     if (makesApps.serve(url, req, res)) return;  // A chat's makes and an app's sandboxed frame (makes-app-checks.cjs).
     if (chatFamilyBackend.serve(url, req, res)) return;  // Nested chats (chat-family-checks.cjs), only while it runs.
+    if (chatTrashBackend.serve(url, req, res)) return;  // Recently deleted chats (chat-trash-checks.cjs), only while it runs.
     if (chatWorkBackend.serve(url, req, res)) return;  // The work strip's chats (chat-work-checks.cjs), only while it runs.
     if (chatRailBackend.serve(url, req, res)) return;  // The Session Rail's background tasks (chat-rail-checks.cjs), only while it runs.
     // A chat's background tasks (static/js/backgroundTasks.js): none in the demo.
@@ -856,6 +860,13 @@ app.whenReady().then(async () => {
       console.log('Screenshots: ' + output);
       return;
     }
+    if (process.argv.includes('--chat-trash-only')) {  // Recently deleted chats (chat-trash-checks.cjs).
+      await chatTrash({ js, win, waitFor, delay, navigate, trash: chatTrashBackend, root });
+      assert.deepEqual(errors, [], 'No Recently deleted chats renderer errors');
+      fs.writeFileSync(path.join(output, 'result.json'), JSON.stringify({ passed: true, checks: ['recently deleted chats'], errors }, null, 2));
+      console.log('Screenshots: ' + output);
+      return;
+    }
     if (process.argv.includes('--chat-rail-only')) {  // The always-on Session Rail (chat-rail-checks.cjs).
       await chatRail({ js, win, waitFor, delay, navigate, reads, rail: chatRailBackend, root });
       assert.deepEqual(errors, [], 'No Session Rail renderer errors');
@@ -944,6 +955,7 @@ app.whenReady().then(async () => {
       await require('./chat-popups-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });
       // Nested chats and the Session Rail (the same run as --chat-family-only); it puts the window and look back.
       await chatFamily({ js, win, waitFor, delay, navigate, writes, family: chatFamilyBackend, root });
+      await chatTrash({ js, win, waitFor, delay, navigate, trash: chatTrashBackend, root });   // the same run as --chat-trash-only
       await chatRail({ js, win, waitFor, delay, navigate, reads, rail: chatRailBackend, root });   // the same run as --chat-rail-only
       await chatWork({ js, win, waitFor, delay, navigate, work: chatWorkBackend, root });   // and --chat-work-only
       await require('./chat-workspace-checks.cjs')({ js, win, waitFor, delay, navigate, demoState, root });  // the chat workspace pane

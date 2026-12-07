@@ -134,14 +134,14 @@ function conversationsCard(ctx) {
   }
   async function removeThreads(ids) {
     if (!ids.length) return;
-    if (!(await confirmDialog({ title: `Delete ${ids.length} conversation${ids.length === 1 ? '' : 's'}?`, message: 'They are removed for good. A bot always keeps at least one.', confirmLabel: 'Delete' }))) return;
+    if (!(await confirmDialog({ title: `Delete ${ids.length} conversation${ids.length === 1 ? '' : 's'}?`, message: 'They go to Recently deleted for 30 days. A bot always keeps at least one.', confirmLabel: 'Delete' }))) return;
     try {
       const result = { deleted: [], busy: [], missing: [] };
       for (let at = 0; at < ids.length; at += 200) {
         const batch = await api(`/api/agents/${ctx.agentId}/threads/delete`, { method: 'POST', body: JSON.stringify({ thread_ids: ids.slice(at, at + 200) }), toast: false });
         for (const key of Object.keys(result)) result[key].push(...(batch[key] || []));
       }
-      toast(`Deleted ${result.deleted.length}${result.busy.length ? `. ${result.busy.length} busy and kept` : ''}. A bot always keeps one conversation.`, 'success');
+      toast(`Moved ${result.deleted.length} to Recently deleted${result.busy.length ? `. ${result.busy.length} busy and kept` : ''}. A bot always keeps one conversation.`, 'success');
       picked.clear(); selecting = false; await ctx.refresh();
     } catch (error) { toast(messageOf(error), 'error'); }
   }

@@ -34,6 +34,16 @@ const shell = require('../electron/content-trash.js');
   assert.equal(foreverDesign.message, 'Delete the design "Habit app" forever?');
   assert.match(foreverDesign.detail, /This cannot be undone\./);
 
+  // A chat in Recently deleted (2026-12-06): Delete forever names the chat and says it cannot be undone.
+  const chat = shell.promptFor({ action: 'forever', kind: 'chat', name: 'Plan the launch' });
+  assert.equal(chat.message, 'Delete the chat "Plan the launch" forever?');
+  assert.match(chat.detail, /cannot be undone\./);
+  assert.doesNotMatch(chat.detail, /other chat/);
+  const family = shell.promptFor({ action: 'forever', kind: 'chat', name: 'Plan the launch', count: 3 });
+  assert.match(family.detail, /and 2 other chats that were deleted along with it/);
+  assert.match(shell.promptFor({ action: 'forever', kind: 'chat', name: 'x', count: 2 }).detail, /and 1 other chat that was deleted/);
+  assert.deepEqual([chat.buttons, chat.defaultId, chat.cancelId, chat.title], [['Cancel', 'Delete forever'], 0, 0, 'Delete chat forever']);
+
   const calls = [];
   const described = { action: 'delete', kind: 'character', id: 'abcdefabcdef', name: 'Pip from the backend', to_name: null };
   const fetch = async (url, init) => {

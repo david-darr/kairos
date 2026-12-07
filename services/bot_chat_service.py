@@ -898,7 +898,7 @@ def _search_worker(owner: str, q: str, bot_id: str | None, sid: str | None, limi
     needle = q.lower()
     with _SEARCH_SLOTS:
         with sstore.transaction() as conn:
-            clauses, args = ["s.agent_id IS NOT NULL", "m.role IN ('user','assistant')",
+            clauses, args = ["s.agent_id IS NOT NULL", "s.trashed_at IS NULL", "m.role IN ('user','assistant')",
                              "instr(lower(m.content), ?) > 0"], [needle]
             if bot_id:
                 clauses.append("s.agent_id = ?")

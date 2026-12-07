@@ -1672,8 +1672,9 @@ def decisions_csv(rows: list[dict]) -> str:
 # -- changing the level ------------------------------------------------------------------------
 
 def _threads_of(bot_id: str) -> list[str]:
-    from core.session_manager import session_manager
-    return [h["id"] for h in session_manager.list_sessions(agent_id=bot_id)]
+    from core import session_manager_store as sstore
+    # Chats in Recently deleted too: a level reset must reach a conversation that is restored later.
+    return sstore.agent_session_ids(bot_id)
 
 
 def _owned_thread(bot_id: str, thread_id: str, user: Optional[str]) -> dict:
@@ -1710,9 +1711,17 @@ def view(bot_id: str, thread_id: Optional[str] = None, user: Optional[str] = Non
             "commands": len(list_command_rules(bot_id)), "state_corrupt": state_corrupt()}
 
 
-def _set_thread_mode(thread_id: str, mode: Optional[str]) -> None:
-    from core.session_manager import session_manager
-    session_manager.set_thread(thread_id, approval_mode=mode)
+def _set_thread_mode(thread_id: str, mode: Optional[str], include_trashed: bool = False) -> None:
+    """Only a reset (all_threads) reaches a thread in Recently deleted, so a restored one keeps no override; a raise
+    to a trashed thread fails (commit_elevation then revokes it)."""
+    from core import session_manager_store as sstore
+
+    def apply(doc):
+        thread = dict(doc.get("thread") or {})
+        thread["approval_mode"] = mode
+        doc["thread"] = thread
+    if sstore.update_document(thread_id, apply, include_trashed=include_trashed) is None:
+        raise KeyError(f"no such session: {thread_id}")
 
 
 def _set_bot_mode(bot_id: str, mode: str) -> None:
@@ -1797,7 +1806,7 @@ def change_mode(bot_id: str, mode: Optional[str], *, scope: str = "bot", thread_
         _set_bot_mode(bot_id, mode)
         if scope == "all_threads":
             for each in threads:
-                _set_thread_mode(each, None)
+                _set_thread_mode(each, None, include_trashed=True)
     with _mutate() as data:
         data["revisions"][bot_id] = int(data["revisions"].get(bot_id, 0)) + 1
         if scope == "thread":

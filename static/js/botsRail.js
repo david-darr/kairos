@@ -509,7 +509,7 @@ export function mountBotsRail(nav, { popout = false } = {}) {
   async function deleteThreads(bot, ids, title = '') {
     const one = ids.length === 1;
     if (!await askConfirm(one ? `Delete "${title || 'this conversation'}"?` : `Delete ${ids.length} conversations?`,
-      'This cannot be undone. The main conversation, and one that is working, stay.', 'Delete')) return;
+      'They go to Recently deleted for 30 days. The main conversation, and one that is working, stay.', 'Delete')) return;
     try {
       const result = await api.remove(bot.id, ids);
       const data = threads.get(bot.id);
