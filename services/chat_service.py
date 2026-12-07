@@ -1805,6 +1805,11 @@ def _record_turn_telemetry(session_id: str, endpoint: dict, brain, turn_usage) -
             parts = context_breakdown.for_brain(live, state.get("used_tokens"))
             if parts:
                 state["parts"] = parts
+            # Claude Code and Codex build their own requests: what the engine reports by part, and what Kairos itself
+            # sends, each measured (core/context_report.py). Nothing is split by guess.
+            if endpoint.get("kind") in ("claude_cli", "codex_cli"):
+                from core import context_report
+                state.update(context_report.for_brain(live))
         session_manager.set_context_state(session_id, state)
     except Exception:
         logger.exception("context state update failed for session %s", session_id)

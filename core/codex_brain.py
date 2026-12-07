@@ -620,6 +620,10 @@ class CodexBrain:
             chat_id=self.session_id,
         )
 
+    def kairos_instructions(self) -> str:
+        """What Kairos tells Codex (its developer instructions), also measured for the context readout."""
+        return self._developer_instructions()
+
     def _developer_args(self) -> list[str]:
         # Codex 0.173 restores its developer message on resume and only
         # renders it again when building a new context window. Keep the

@@ -464,8 +464,8 @@ async def session_rail(session_id: str, user: str = Depends(require_user)) -> di
     # The Context section: the chat's own reading, as GET /context gives it (None until a turn has reported one).
     endpoint = model_endpoints.get_endpoint(session.get("model_endpoint_id") or "") or {}
     state = _display_context(session, endpoint) or {}
-    # With its parts (local and API chats only), the room kept for compaction and what is left until it (R2).
-    context = ({**{key: state.get(key) for key in ("used_tokens", "capacity_tokens", "percent", "parts", "measurement", "estimated_occupancy", "estimated_capacity")},
+    # With its parts (local and API chats), or what Claude Code reports and what Kairos sends (Claude Code and Codex), the room kept for compaction and what is left until it (R2).
+    context = ({**{key: state.get(key) for key in ("used_tokens", "capacity_tokens", "percent", "parts", "engine_parts", "engine_total_tokens", "kairos_parts", "measurement", "estimated_occupancy", "estimated_capacity")},
                 **_compaction(endpoint, state)}
                if isinstance(state.get("used_tokens"), (int, float)) else None)
     return {**await chat_rail.rail(session), "workspace": chat_workspace.reason(session), "context": context}

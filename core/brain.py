@@ -76,6 +76,8 @@ def connector_named(server: str, allowed) -> bool:
 # The SDK transport's per-JSON-line cap, read by services/chat_service.py as
 # well so the failure message can tell a user which attachment was over it.
 MAX_CLI_LINE_BYTES = 32 * 1024 * 1024
+# How long a turn waits for Claude Code's context breakdown before going without it.
+CONTEXT_REPORT_SECONDS = 5
 
 
 def _is_user_tab_source_path(path: str) -> bool:
@@ -191,6 +193,9 @@ class Brain:
         self.last_usage: dict | None = None
         self.last_turn_usage: runs.Usage | None = None
         self.context_model: str | None = None
+        # Claude Code's own context breakdown for the turn just finished (core/context_report.py), None when it
+        # could not be read.
+        self.context_report: dict | None = None
         self.compact_handler = None
         self.pending_compaction = None
         # Claude Code compacts its own context, inside a turn, when it decides
@@ -421,6 +426,12 @@ class Brain:
         mostly safety switches."""
         return self._client is not None and self._fingerprint(*self._tool_config()) != self.tool_fingerprint
 
+    def kairos_instructions(self) -> str:
+        """What Kairos appends to Claude Code's own system prompt (also measured for the context readout)."""
+        return (system_prompt.for_claude(self.is_admin, computer_available=bool(self.session_id or self.agent_id))
+                + projects.project_addendum(self.project_id) + _agent_addendum(self.agent_prompt)
+                + connector_accounts.prompt_note(self.integration_ids) + system_prompt.reply_guidance(self.reply_style))
+
     def _options(self) -> ClaudeAgentOptions:
         disabled, allowed_tools, mcp_servers = self._tool_config()
         self.tool_fingerprint = self._fingerprint(disabled, allowed_tools, mcp_servers)
@@ -514,11 +525,7 @@ class Brain:
             # conventions aren't lost) rather than relying purely on tool
             # *descriptions* to imply a model should proactively check
             # memory.
-            system_prompt={"type": "preset", "preset": "claude_code", "append": (
-                system_prompt.for_claude(self.is_admin, computer_available=bool(self.session_id or self.agent_id))
-                + projects.project_addendum(self.project_id) + _agent_addendum(self.agent_prompt)
-                + connector_accounts.prompt_note(self.integration_ids) + system_prompt.reply_guidance(self.reply_style)
-            )},
+            system_prompt={"type": "preset", "preset": "claude_code", "append": self.kairos_instructions()},
             # Lifecycle hooks (services/hook_service.py). Through the SDK's
             # own tool hooks, not can_use_tool: pre-approved tools never
             # reach can_use_tool, and a hook must see every call.
@@ -832,6 +839,7 @@ class Brain:
             self.turn_taint.mark(self.pending_reference_taint if isinstance(self.pending_reference_taint, str)
                                  else "selected reference")
             self.pending_reference_taint = False
+        self.context_report = None
         await self._client.query(user_text)
 
         async for item in self._message_events(self._client.receive_response().__aiter__()):
@@ -1181,11 +1189,27 @@ class Brain:
                     if usage:
                         yield usage
                     yield runs.result(complete, cli_session_id=self.cli_session_id)
+                    await self._read_context_report()
                     break
         finally:
             if pending_next is not None:
                 pending_next.cancel()
                 await asyncio.gather(pending_next, return_exceptions=True)
+
+    async def _read_context_report(self):
+        """Ask Claude Code for its own context breakdown (the Agent SDK's get_context_usage, what /context shows),
+        right after a turn. Best effort: it never fails or holds up a reply for long; unread, there is simply no
+        breakdown and the chat shows its total (core/context_report.py)."""
+        from core import context_report
+        self.context_report = None
+        client = self._client
+        if client is None or not hasattr(client, "get_context_usage"):
+            return
+        try:
+            self.context_report = context_report.claude_report(
+                await asyncio.wait_for(client.get_context_usage(), CONTEXT_REPORT_SECONDS))
+        except Exception:
+            logger.info("Claude Code gave no context breakdown for chat %s", self.session_id, exc_info=True)
 
     def _result_model_usage(self, message):
         from core.provider_usage import claude_model_delta, claude_model_snapshot
