@@ -1,5 +1,6 @@
 """Windows handle-relative filesystem reads for confined paths."""
 import ctypes as c
+import hashlib
 import msvcrt
 import os
 from ctypes import wintypes as w
@@ -82,16 +83,38 @@ _UNSUPPORTED = (1, 50, 87)  # ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR
 def identity(handle):
     """Volume serial and file ID, 48 hex characters.
 
-    FILE_ID_INFO where the file system offers it. Shares that do not (the WSL \\\\wsl.localhost 9P share)
-    fall back to BY_HANDLE_FILE_INFORMATION's 32-bit volume serial and 64-bit file index, laid out the same
-    way. A given share always answers the same way, so a folder's identity stays stable.
+    FILE_ID_INFO where the file system offers it. Shares that do not (the WSL 9P share) fall back to
+    BY_HANDLE_FILE_INFORMATION's 32-bit volume serial and 64-bit file index, laid out the same way.
+    On its own the fallback is not unique: see root_identity.
     """
+    return _identity(handle)[0]
+
+
+def _identity(handle):
     try:
-        return info(handle, 18, 24).hex()  # FILE_ID_INFO (volume serial and 128-bit file ID)
+        return info(handle, 18, 24).hex(), True  # FILE_ID_INFO (volume serial and 128-bit file ID)
     except OSError as error:
         if error.winerror not in _UNSUPPORTED:
             raise
-    return _legacy_identity(handle)
+    return _legacy_identity(handle), False
+
+
+def root_identity(handle):
+    """A folder's identity for as long as it exists: what checkpoints and the workspace key on.
+
+    With FILE_ID_INFO: volume serial, file ID and creation time (a deleted folder's ID can be reused).
+    Without it (measured on a live WSL 2 share, 2026-12-07): the volume serial is 0 on every distro and
+    mount, the file index is the Linux inode number, which repeats across distros and across mounts, and
+    the "creation time" is the earliest of the Linux times, so it moves whenever a file is added. There the
+    identity is the inode number plus the folder's canonical path, and no creation time. A WSL folder that
+    is renamed is therefore a new folder to its callers.
+    """
+    value, exact = _identity(handle)
+    if exact:
+        return value + ":" + info(handle, 0, 40)[:8].hex()  # FileBasicInfo creation time
+    server, share, *rest = canonical(handle).lstrip("\\").split("\\")
+    path = "\\".join([server.casefold(), share.casefold(), *rest])  # only the share's own names ignore case
+    return value + ":path:" + hashlib.sha256(path.encode("utf-16-le", "surrogatepass")).hexdigest()[:32]
 
 
 def _legacy_identity(handle):

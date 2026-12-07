@@ -97,7 +97,7 @@ def anchor(root):
             handle, _, _ = _open_child(stack, handle, part, True)
         if os.name == 'nt':
             canonical = Path(win.canonical(handle))
-            identity = win.identity(handle) + ':' + win.info(handle, 0, 40)[:8].hex()
+            identity = win.root_identity(handle)
         else:
             canonical = root
             info = os.fstat(handle)

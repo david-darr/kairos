@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -166,12 +167,12 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
                 query = AsyncMock()
                 async def receive_response(self):
                     yield AssistantMessage(content=[ToolUseBlock('t1', name, tool_input)], model='m', stop_reason='tool_use')
-                    await asyncio.sleep(.6)   # the command runs; Claude Code says nothing
+                    await asyncio.sleep(1)    # the command runs; Claude Code says nothing
                     yield UserMessage(content=[ToolResultBlock('t1', 'ok')])
-                    await asyncio.sleep(.3)   # back to the base limit once the command has finished
+                    await asyncio.sleep(.1)   # back to the base limit once the command has finished
                     yield ResultMessage(subtype='success', duration_ms=1, duration_api_ms=1, is_error=False, num_turns=1, session_id='sdk')
             return Client()
-        limits = patch.multiple('core.brain', TURN_MESSAGE_TIMEOUT_SECONDS=.4, TOOL_WAIT_MARGIN_SECONDS=.2,
+        limits = patch.multiple('core.brain', TURN_MESSAGE_TIMEOUT_SECONDS=.4, TOOL_WAIT_MARGIN_SECONDS=1,
                                 TOOL_WAIT_CEILING_SECONDS=5)
         with limits, patch.object(permissions, 'waiting', return_value=False):
             brain = Brain(session_id='test')
@@ -187,12 +188,75 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, 'timed out'):
                 _ = [event async for event in brain.events('hello')]
 
+    async def test_a_shell_call_whose_result_never_arrives_stops_holding_the_turn_open(self):
+        # Review S6, 2026-12-07: the call kept the long limit for the rest of the turn, so a real stall waited too.
+        from claude_agent_sdk import AssistantMessage, TextBlock, ToolUseBlock
+        seen = []
+        class Client:
+            query = AsyncMock()
+            async def receive_response(self):
+                yield AssistantMessage(content=[ToolUseBlock('t1', 'Bash', {'command': 'long', 'timeout': 500})], model='m', stop_reason='tool_use')
+                await asyncio.sleep(.9)   # inside the call's window (0.5 s + 0.5 s margin): still waiting
+                seen.append('moved on')
+                yield AssistantMessage(content=[TextBlock('The turn moved on without a result.')], model='m')
+                await asyncio.sleep(3)    # a stall: the window has passed, so only the base limit is left
+                seen.append('waited')
+                yield ResultMessage(subtype='success', duration_ms=1, duration_api_ms=1, is_error=False, num_turns=1, session_id='sdk')
+        limits = patch.multiple('core.brain', TURN_MESSAGE_TIMEOUT_SECONDS=.4, TOOL_WAIT_MARGIN_SECONDS=.5,
+                                TOOL_WAIT_CEILING_SECONDS=30)
+        with limits, patch.object(permissions, 'waiting', return_value=False):
+            brain = Brain(session_id='test')
+            brain._client = Client()
+            started = time.monotonic()
+            with self.assertRaisesRegex(RuntimeError, 'timed out'):
+                _ = [event async for event in brain.events('hello')]
+        self.assertEqual(seen, ['moved on'])
+        self.assertLess(time.monotonic() - started, 2.5)
+
+    async def test_waiting_for_approval_does_not_use_up_a_command_s_declared_time(self):
+        # Review S7, 2026-12-07: approved after a wait, the command was cut off with part of its own limit left.
+        from claude_agent_sdk import AssistantMessage, ToolUseBlock, UserMessage, ToolResultBlock
+        approved_at = []
+        class Client:
+            query = AsyncMock()
+            async def receive_response(self):
+                yield AssistantMessage(content=[ToolUseBlock('t1', 'Bash', {'command': 'long', 'timeout': 1000})], model='m', stop_reason='tool_use')
+                await asyncio.sleep(1.2)   # the person takes this long to approve
+                approved_at.append(time.monotonic())
+                await asyncio.sleep(1.2)   # then the command runs, inside its own 1 s + 0.5 s margin
+                yield UserMessage(content=[ToolResultBlock('t1', 'ok')])
+                yield ResultMessage(subtype='success', duration_ms=1, duration_api_ms=1, is_error=False, num_turns=1, session_id='sdk')
+        limits = patch.multiple('core.brain', TURN_MESSAGE_TIMEOUT_SECONDS=.4, TOOL_WAIT_MARGIN_SECONDS=.5,
+                                TOOL_WAIT_CEILING_SECONDS=30, APPROVAL_POLL_SECONDS=.05)
+        with limits, patch.object(permissions, 'waiting', side_effect=lambda surface: not approved_at):
+            brain = Brain(session_id='test')
+            brain._client = Client()
+            self.assertTrue([event async for event in brain.events('hello')])
+        # Without the approval wait the same command is still cut off at its own limit.
+        approved_at.append(0)
+        with limits, patch.object(permissions, 'waiting', return_value=False):
+            brain = Brain(session_id='test')
+            brain._client = Client()
+            with self.assertRaisesRegex(RuntimeError, 'timed out'):
+                _ = [event async for event in brain.events('hello')]
+
     def test_silence_limit_is_capped(self):
         from core import brain as brain_module
-        self.assertEqual(brain_module._silence_limit({}), brain_module.TURN_MESSAGE_TIMEOUT_SECONDS)
-        self.assertEqual(brain_module._silence_limit({'a': 10}), brain_module.TURN_MESSAGE_TIMEOUT_SECONDS)
-        self.assertEqual(brain_module._silence_limit({'a': 900, 'b': 10}), 900 + brain_module.TOOL_WAIT_MARGIN_SECONDS)
-        self.assertEqual(brain_module._silence_limit({'a': 10 ** 6}), brain_module.TOOL_WAIT_CEILING_SECONDS)
+        base, margin = brain_module.TURN_MESSAGE_TIMEOUT_SECONDS, brain_module.TOOL_WAIT_MARGIN_SECONDS
+        self.assertEqual(brain_module._silence_left({}, 100, 100), base)
+        self.assertEqual(brain_module._silence_left({}, 100 + base, 100), 0)
+        self.assertEqual(brain_module._tool_window(900), 900 + margin)
+        self.assertEqual(brain_module._tool_window(10 ** 6), brain_module.TOOL_WAIT_CEILING_SECONDS)
+        limits = {'short': [70, 170], 'long': [960, 1060]}
+        self.assertEqual(brain_module._silence_left(limits, 100, 100), 960)
+        # A message at 500 restarts only the base limit; each call keeps its own deadline, and a passed one goes.
+        self.assertEqual(brain_module._silence_left(limits, 500, 500), 560)
+        self.assertEqual(list(limits), ['long'])
+        self.assertEqual(brain_module._silence_left(limits, 1060, 1000), 1000 + base - 1060)
+        self.assertEqual(limits, {})
+        waiting = {'a': [960, 1060]}
+        brain_module._restart_tool_clocks(waiting, 400)
+        self.assertEqual(waiting, {'a': [960, 1360]})
         self.assertIsNone(brain_module._declared_tool_seconds('Bash', {'timeout': True}))
         self.assertIsNone(brain_module._declared_tool_seconds('Bash', {'timeout': '900000'}))
         self.assertEqual(brain_module._declared_tool_seconds('PowerShell', {'timeout': 900000}), 900)
