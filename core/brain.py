@@ -96,6 +96,14 @@ def _restart_tool_clocks(tool_limits, now):
         entry[1] = now + entry[0]
 
 
+FOLLOWUP_GRACE_SECONDS = 15
+# A connector tool a run nobody watches may call without asking: one whose name says it only reads (review M2,
+# 2026-12-02). Everything else a named connector offers (send, reply, share, invite, post, create an event, an unknown
+# verb) waits for the owner's OK in the Inbox, after the blocked-recipient check.
+# One rule with the Connectors page's default tool modes (core/connector_modes.plain_read): a looking verb, and not
+# query, fetch or download (review S2), so a named connector's database query or fetch of any address waits too.
+
+
 def connector_key(name: str) -> str:
     """One spelling for a connector, as an owner writes it ("Gmail", "claude.ai Gmail") or as Claude Code names its
     server ("claude_ai_Gmail")."""
