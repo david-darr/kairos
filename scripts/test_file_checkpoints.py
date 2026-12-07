@@ -1312,6 +1312,56 @@ class ReviewFixTests(_CacheCase):
             cp._load_event(event_id)
         self.assertEqual(cp.list_events(), [])
 
+    # Walker review: S1 (a held directory moved mid-walk), N1, N2.
+    def test_a_directory_renamed_during_the_walk_is_reopened_by_name(self):
+        for n in (1, 2, 3):
+            self.one_file(f"old {n}", f"d/a{n}.txt")
+        names = ["d/a1.txt", "d/a2.txt", "d/a3.txt"]
+
+        def listing(root, opened, policy):
+            yield names[0]
+            try:
+                os.rename(self.root / "d", self.root / "d-moved")
+            except OSError:
+                self.skipTest("a held directory cannot be renamed here")
+            (self.root / "d").mkdir()
+            (self.root / "d" / "a2.txt").write_text("new 2")
+            yield names[1]
+            yield names[2]
+
+        with patch.object(cp, "_files", listing):
+            manifest = cp._snapshot(self.root)[1]
+        self.assertEqual(cp.read_blob(self.root, manifest["d/a1.txt"]), b"old 1")
+        self.assertEqual(cp.read_blob(self.root, manifest["d/a2.txt"]), b"new 2", "not the moved directory's file")
+        self.assertNotIn("d/a3.txt", manifest, "that file is gone from the directory now at that name")
+
+    def test_a_directory_named_like_an_excluded_one_is_refused_before_it_is_opened(self):
+        self.one_file("x", "node_modules/pkg.txt")
+        opened_names = []
+        real = confined_files._open_child
+
+        def recording(stack, parent, name, directory, *args):
+            opened_names.append(name)
+            return real(stack, parent, name, directory, *args)
+
+        with patch.object(cp, "_files", lambda *a: iter(["node_modules/pkg.txt"])), \
+                patch.object(confined_files, "_open_child", recording):
+            manifest = cp._snapshot(self.root)[1]
+        self.assertEqual(manifest, {})
+        self.assertNotIn("node_modules", opened_names)
+
+    @unittest.skipUnless(os.name == "nt", "Windows canonical names")
+    def test_a_hard_linked_file_is_recorded_under_the_walked_name(self):
+        self.one_file("shared", "d1/x.txt")
+        (self.root / "d2").mkdir()
+        try:
+            os.link(self.root / "d1" / "x.txt", self.root / "d2" / "y.txt")
+        except OSError:
+            self.skipTest("hard links not permitted here")
+        for name in ("d2/y.txt", "d1/x.txt"):
+            with patch.object(cp, "_files", lambda *a, name=name: iter([name])):
+                self.assertEqual(list(cp._snapshot(self.root)[1]), [name])
+
 
 if __name__ == "__main__":
     unittest.main()
