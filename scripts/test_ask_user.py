@@ -158,6 +158,45 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaisesRegex(RuntimeError, 'timed out'):
                         _ = [event async for event in brain.events('hello')]
 
+    async def test_silence_clock_gives_a_running_shell_command_its_declared_limit(self):
+        # FedStack 2026-12-07: a WSL test loop declared 15 minutes and was cut off at the 3-minute silence limit.
+        from claude_agent_sdk import AssistantMessage, ToolUseBlock, UserMessage, ToolResultBlock
+        def client(tool_input, name='Bash'):
+            class Client:
+                query = AsyncMock()
+                async def receive_response(self):
+                    yield AssistantMessage(content=[ToolUseBlock('t1', name, tool_input)], model='m', stop_reason='tool_use')
+                    await asyncio.sleep(.6)   # the command runs; Claude Code says nothing
+                    yield UserMessage(content=[ToolResultBlock('t1', 'ok')])
+                    await asyncio.sleep(.3)   # back to the base limit once the command has finished
+                    yield ResultMessage(subtype='success', duration_ms=1, duration_api_ms=1, is_error=False, num_turns=1, session_id='sdk')
+            return Client()
+        limits = patch.multiple('core.brain', TURN_MESSAGE_TIMEOUT_SECONDS=.4, TOOL_WAIT_MARGIN_SECONDS=.2,
+                                TOOL_WAIT_CEILING_SECONDS=5)
+        with limits, patch.object(permissions, 'waiting', return_value=False):
+            brain = Brain(session_id='test')
+            brain._client = client({'command': 'long', 'timeout': 1000})
+            self.assertTrue([event async for event in brain.events('hello')])
+            for stalled in ({'command': 'long'}, {'command': 'long', 'timeout': 1000, 'run_in_background': True}):
+                brain = Brain(session_id='test')
+                brain._client = client(stalled)
+                with self.assertRaisesRegex(RuntimeError, 'timed out'):
+                    _ = [event async for event in brain.events('hello')]
+            brain = Brain(session_id='test')
+            brain._client = client({'timeout': 1000}, name='mcp__x__y')
+            with self.assertRaisesRegex(RuntimeError, 'timed out'):
+                _ = [event async for event in brain.events('hello')]
+
+    def test_silence_limit_is_capped(self):
+        from core import brain as brain_module
+        self.assertEqual(brain_module._silence_limit({}), brain_module.TURN_MESSAGE_TIMEOUT_SECONDS)
+        self.assertEqual(brain_module._silence_limit({'a': 10}), brain_module.TURN_MESSAGE_TIMEOUT_SECONDS)
+        self.assertEqual(brain_module._silence_limit({'a': 900, 'b': 10}), 900 + brain_module.TOOL_WAIT_MARGIN_SECONDS)
+        self.assertEqual(brain_module._silence_limit({'a': 10 ** 6}), brain_module.TOOL_WAIT_CEILING_SECONDS)
+        self.assertIsNone(brain_module._declared_tool_seconds('Bash', {'timeout': True}))
+        self.assertIsNone(brain_module._declared_tool_seconds('Bash', {'timeout': '900000'}))
+        self.assertEqual(brain_module._declared_tool_seconds('PowerShell', {'timeout': 900000}), 900)
+
     def test_question_push_contains_no_question_text(self):
         from contextlib import contextmanager
         class DB:

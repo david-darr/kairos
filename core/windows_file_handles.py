@@ -34,6 +34,7 @@ _process = _function(kernel, "GetCurrentProcess", w.HANDLE)
 _duplicate = _function(kernel, "DuplicateHandle", w.BOOL, w.HANDLE, w.HANDLE, w.HANDLE,
                        c.POINTER(w.HANDLE), w.DWORD, w.BOOL, w.DWORD)
 _info = _function(kernel, "GetFileInformationByHandleEx", w.BOOL, w.HANDLE, c.c_int, c.c_void_p, w.DWORD)
+_by_handle = _function(kernel, "GetFileInformationByHandle", w.BOOL, w.HANDLE, c.c_void_p)
 _final = _function(kernel, "GetFinalPathNameByHandleW", w.DWORD, w.HANDLE, w.LPWSTR, w.DWORD, w.DWORD)
 _open = _function(ntdll, "NtCreateFile", w.LONG, c.POINTER(w.HANDLE), w.DWORD, c.POINTER(ObjectAttributes),
                   c.POINTER(IoStatus), c.c_void_p, w.ULONG, w.ULONG, w.ULONG, w.ULONG, c.c_void_p, w.ULONG)
@@ -75,8 +76,32 @@ def attributes(handle):
     return int.from_bytes(info(handle, 9, 8)[:4], "little")  # FileAttributeTagInfo
 
 
+_UNSUPPORTED = (1, 50, 87)  # ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_INVALID_PARAMETER
+
+
 def identity(handle):
-    return info(handle, 18, 24).hex()  # FILE_ID_INFO (volume serial and 128-bit file ID)
+    """Volume serial and file ID, 48 hex characters.
+
+    FILE_ID_INFO where the file system offers it. Shares that do not (the WSL \\\\wsl.localhost 9P share)
+    fall back to BY_HANDLE_FILE_INFORMATION's 32-bit volume serial and 64-bit file index, laid out the same
+    way. A given share always answers the same way, so a folder's identity stays stable.
+    """
+    try:
+        return info(handle, 18, 24).hex()  # FILE_ID_INFO (volume serial and 128-bit file ID)
+    except OSError as error:
+        if error.winerror not in _UNSUPPORTED:
+            raise
+    return _legacy_identity(handle)
+
+
+def _legacy_identity(handle):
+    buffer = c.create_string_buffer(52)  # BY_HANDLE_FILE_INFORMATION
+    if not _by_handle(handle, buffer):
+        raise c.WinError(c.get_last_error())
+    raw = buffer.raw
+    serial = int.from_bytes(raw[28:32], "little")
+    index = int.from_bytes(raw[44:48], "little") << 32 | int.from_bytes(raw[48:52], "little")
+    return (serial.to_bytes(8, "little") + index.to_bytes(16, "little")).hex()
 
 
 def canonical(handle):
