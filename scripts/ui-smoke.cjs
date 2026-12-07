@@ -41,6 +41,9 @@ const g4Backend = require('./g4-backend.cjs')({ state: demoState, notes: calenda
 const botsBackends = fs.readdirSync(path.join(__dirname, 'fixtures')).filter(file => /^bots-.+-backend\.cjs$/.test(file)).sort()
   .map(file => require('./fixtures/' + file)({ state: demoState, data: calendarFixtures, now }));
 const imageBackend = require('./fixtures/bots-identity-backend.cjs')({ state: demoState, data: calendarFixtures, now });
+// The family and rail answers carry a chat's design and make counts, as the real ones do (routes/session_routes.py _outputs),
+// counted from the same stand-ins the lists come from; for a chat a check put makes in they are left out (the page reads the lists).
+demoState.chatOutputs = id => makesApps.hasMakes(id) ? undefined : { designs: designChecks.designCount(id), makes: 0 };
 const botsChecks = fs.readdirSync(__dirname).filter(file => /^bots-.+-checks\.cjs$/.test(file)).sort();
 const botsAnswer = (call) => { if (!demoState.botsLive) return undefined; for (const backend of botsBackends) { const answer = call(backend); if (answer !== undefined) return answer; } return undefined; };
 const computerImage = fs.readFileSync(path.join(root, 'static', 'img', 'computer-fixture.jpg')).toString('base64');

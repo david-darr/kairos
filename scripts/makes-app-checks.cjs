@@ -153,7 +153,9 @@ function startBackend() {
 }
 function stopBackend() { try { state.child?.kill(); } catch { /* gone */ } }
 
+const madeIn = new Set();   // chats a check has put makes in (any helper that adds one goes through call())
 async function call(method, route, body) {
+  if (method === 'POST' && route === '/__test/makes' && body?.session_id) madeIn.add(body.session_id);
   // The server prints its port once its socket is bound, a moment before uvicorn listens on it: a first call right at
   // start can be refused (seen with --makes-stream-only, 2026-12-01). Retried for a few seconds, then the error stands.
   for (let attempt = 0; ; attempt++) {
@@ -529,4 +531,6 @@ async function run({ js, win, waitFor, capture, delay, navigate, errors, writes,
   return shots;
 }
 
-module.exports = { serve, turn, run, state, stopBackend, call, addMake, addVersion, startBackend };  // call, addMake, addVersion: also makes-stream-checks.cjs (unit C)
+// Whether a check has put makes in this chat: a chat without any lists none (ui-smoke.cjs counts them for the family answer).
+const hasMakes = sessionId => madeIn.has(sessionId);
+module.exports = { serve, turn, run, state, stopBackend, call, addMake, addVersion, startBackend, hasMakes };  // call, addMake, addVersion: also makes-stream-checks.cjs (unit C)

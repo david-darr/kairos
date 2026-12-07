@@ -1,4 +1,6 @@
 """Session CRUD — the sidebar list, create/rename/delete surface."""
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, StrictInt
 from functools import wraps
@@ -11,6 +13,7 @@ from core.session_manager import session_manager
 from services import chat_controls, chat_service
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
+logger = logging.getLogger(__name__)
 
 
 def idle_session(fn):
@@ -441,14 +444,32 @@ async def append_message(session_id: str, body: AppendMessageRequest, user: str 
     return {"ok": True}
 
 
+def _outputs(session_id: str, user: str) -> Optional[dict]:
+    """How many designs and makes this chat has, counted as GET /api/designs?chat= and GET /api/makes?chat= list them
+    (same visibility), so the chat toolbar's Designs and Makes buttons cost no requests of their own on a chat switch
+    (g2's switch budget). None when either cannot be counted: the page then reads the lists itself."""
+    try:
+        from core import chat_makes, design_store
+        admin = auth_manager.is_admin(user)
+        designs = sum(1 for d in design_store.list_designs()
+                      if design_store.visible_to(d, user, admin) and session_id in (d.get("chat_ids") or []))
+        makes = sum(1 for d in chat_makes.for_session(session_id) if d.get("owner") == user or admin)
+        return {"designs": designs, "makes": makes}
+    except Exception:
+        logger.exception("could not count the designs and makes of chat %s", session_id)
+        return None
+
+
 @router.get("/{session_id}/family")
 async def session_family(session_id: str, user: str = Depends(require_user)) -> dict:
     """The Session Rail (services/chat_family.py): this chat's parent, itself and the chats below it, with status."""
     _require_owned(session_id, user)
     from services import chat_family, chat_workspace
     try:
-        # `workspace` says whether this chat has a reason to offer its workspace (no extra request for the page).
-        return {**chat_family.family(session_id), "workspace": chat_workspace.reason(session_manager.get_session(session_id))}
+        # `workspace` says whether this chat has a reason to offer its workspace, and `outputs` how many designs and
+        # makes it has (no extra requests for the page).
+        return {**chat_family.family(session_id), "workspace": chat_workspace.reason(session_manager.get_session(session_id)),
+                "outputs": _outputs(session_id, user)}
     except KeyError:
         raise HTTPException(status_code=404, detail="session not found")
 
@@ -468,7 +489,8 @@ async def session_rail(session_id: str, user: str = Depends(require_user)) -> di
     context = ({**{key: state.get(key) for key in ("used_tokens", "capacity_tokens", "percent", "parts", "engine_parts", "engine_total_tokens", "kairos_parts", "measurement", "estimated_occupancy", "estimated_capacity")},
                 **_compaction(endpoint, state)}
                if isinstance(state.get("used_tokens"), (int, float)) else None)
-    return {**await chat_rail.rail(session), "workspace": chat_workspace.reason(session), "context": context}
+    return {**await chat_rail.rail(session), "workspace": chat_workspace.reason(session), "context": context,
+            "outputs": _outputs(session_id, user)}
 
 
 @router.delete("/{session_id}")
