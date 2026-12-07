@@ -21,7 +21,7 @@ import time
 import uuid
 import zlib
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field
 
@@ -625,7 +625,141 @@ def _snapshot(root: Path, *, identity=None, interrupted=None, rehash=False):
             _verified_prefixes.reset(seen)
 
 
+class _Walker:
+    """Opens the files of one snapshot directory by directory. Each directory is opened once, relative to its
+    verified parent (no link or reparse point, a real directory, its canonical name from the handle, the
+    privacy policy on its path), and kept open while the next names stay inside it; a file is then opened once,
+    relative to its directory's handle, and that one handle serves the stat, the change time, the USN and the
+    read. The same checks run as in confined_files.Root.open, once per directory instead of once per file's
+    every ancestor. A held directory is re-checked on every reuse, at no extra call: on Windows the file's own
+    canonical path must have the directory's path as its parent; on POSIX the directory descriptor must still
+    be the object at its path. If the directory moved during the scan, the chain is dropped and reopened by
+    name from the root, so later names read what is there now, or drop out."""
+
+    def __init__(self, opened):
+        self.opened = opened
+        self.policy = None
+        # (requested name, actual name, handle, path, posix prefix, ExitStack, normalized path, (dev, ino))
+        self.chain = []
+
+    def close(self):
+        self._truncate(0)
+
+    def _truncate(self, keep):
+        while len(self.chain) > keep:
+            self.chain.pop()[5].close()
+
+    def _here(self):
+        if self.chain:
+            top = self.chain[-1]
+            return top[2], top[3], top[4] + "/", top[6]
+        return self.opened.handle, self.opened.path, "", os.path.normcase(str(self.opened.path))
+
+    def _enter(self, part):
+        handle, path, prefix, _ = self._here()
+        closer = ExitStack()
+        try:
+            confined_files.components(part)
+            if part.casefold() in SKIP_DIRS:
+                raise ValueError("Excluded checkpoint path.")
+            self.policy(path / part)
+            child, actual, _ = confined_files._open_child(closer, handle, part, True)
+            confined_files.components(actual)
+            path = path / actual
+            self.policy(path)
+            ident = None
+            if os.name != "nt":
+                info = os.fstat(child)
+                ident = (info.st_dev, info.st_ino)
+        except BaseException:
+            closer.close()
+            raise
+        self.chain.append((part, actual, child, path, prefix + actual, closer, os.path.normcase(str(path)), ident))
+
+    def _dir_in_place(self) -> bool:
+        if not self.chain:
+            return True
+        top = self.chain[-1]
+        if os.name == "nt":
+            return os.path.normcase(confined_files.win.canonical(top[2])) == top[6]
+        try:
+            now = os.lstat(top[3])
+        except OSError:
+            return False
+        return (now.st_dev, now.st_ino) == top[7]
+
+    def _locate(self, dirs):
+        keep = 0
+        while keep < len(self.chain) and keep < len(dirs) and self.chain[keep][0] == dirs[keep]:
+            keep += 1
+        self._truncate(keep)
+        for part in dirs[keep:]:
+            self._enter(part)
+
+    @contextmanager
+    def file(self, name):
+        if len(name) > 1024:
+            raise ValueError("Use a relative worktree path with forward slashes.")
+        *dirs, leaf = name.split("/")
+        confined_files.components(leaf)
+        if leaf.casefold() in SKIP_DIRS:
+            raise ValueError("Excluded checkpoint path.")
+        for attempt in (0, 1):
+            self._locate(dirs)
+            handle, _, prefix, expected = self._here()
+            stack = ExitStack()
+            try:
+                child, actual, stale = self._open_leaf(stack, handle, leaf, expected)
+            except BaseException:
+                stack.close()
+                raise
+            if not stale:
+                break
+            stack.close()
+            self._truncate(0)  # the directory moved: start again from the root, by name
+            if attempt:
+                raise ValueError("A directory moved during the scan.")
+        with stack:
+            confined_files.components(actual)
+            if os.name == "nt":
+                fd = confined_files.win.fd(confined_files.win.duplicate(child), False)
+            else:
+                fd = os.dup(child)
+            with os.fdopen(fd, "rb") as stream:
+                yield prefix + actual, stream, os.fstat(fd)
+
+    def _open_leaf(self, stack, handle, leaf, expected):
+        """(file handle, name to record, directory moved?). Windows: the handle's canonical path says where the
+        directory is and, for a hard link, may name another link: then the walked name is recorded, as the
+        handle was opened by that name under the verified directory."""
+        if os.name != "nt":
+            child, actual, _ = confined_files._open_child(stack, handle, leaf, False)
+            return child, actual, not self._dir_in_place()
+        win = confined_files.win
+        child = win.child(handle, leaf, False)
+        stack.callback(win.close, child)
+        attrs = win.attributes(child)
+        if attrs & 0x440:
+            raise ValueError("Links and special files cannot be opened.")
+        if attrs & 0x10:
+            raise ValueError("Unexpected file type.")
+        parent, actual = os.path.split(win.canonical(child))
+        if os.path.normcase(parent) == expected:
+            return child, actual, False
+        if self._dir_in_place():
+            return child, leaf, False  # another hard link's name came back: the directory is where it was
+        return child, leaf, True
+
+
 def _snapshot_open(root, opened, interrupted, rehash):
+    walker = _Walker(opened)
+    try:
+        return _snapshot_scan(root, opened, interrupted, rehash, walker)
+    finally:
+        walker.close()
+
+
+def _snapshot_scan(root, opened, interrupted, rehash, walker):
     from core import accounts
     account = accounts.effective_account()
     privacy = confined_files.private_guard(account)
@@ -639,6 +773,7 @@ def _snapshot_open(root, opened, interrupted, rehash):
         return interrupted is not None and interrupted()
 
     policy(opened.path)
+    walker.policy = policy
     repo = _repo(root, opened.identity)
     watch = _watch(repo, root, opened.identity, account)
     start_ns = time.time_ns()
@@ -683,8 +818,7 @@ def _snapshot_open(root, opened, interrupted, rehash):
             next_share *= 2
         path = os.path.join(root_str, name)
         try:
-            with opened.file(name.replace("\\", "/"), policy=policy) as (canonical, handle, info):
-                posix = '/'.join(canonical.parts[len(opened.path.parts):])
+            with walker.file(name.replace("\\", "/")) as (posix, handle, info):
                 size = info.st_size
                 cap = min(MAX_FILE, MAX_TOTAL - total)
                 if size > cap:
