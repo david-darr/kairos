@@ -321,5 +321,26 @@ class TurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Color: Blue', calls[1])
 
 
+class KillTreeTests(unittest.IsolatedAsyncioTestCase):
+    """A process that exits on its own just before taskkill runs is a confirmed stop (taskkill exit 128)."""
+
+    async def test_taskkill_not_found_counts_as_stopped(self):
+        from core import codex_brain
+
+        class Proc:
+            pid, returncode = 4242, None
+            def kill(self): pass
+            async def wait(self):
+                self.returncode = 0
+                return 0
+
+        for code, confirmed in [(0, True), (128, True), (1, False)]:
+            killer = AsyncMock()
+            killer.wait.return_value = code
+            with patch.object(codex_brain.sys, 'platform', 'win32'), \
+                 patch.object(codex_brain.asyncio, 'create_subprocess_exec', new=AsyncMock(return_value=killer)):
+                self.assertEqual(await codex_brain._kill_process_tree(Proc()), confirmed, code)
+
+
 if __name__ == '__main__':
     unittest.main()

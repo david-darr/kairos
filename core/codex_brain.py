@@ -179,7 +179,9 @@ async def _kill_process_tree(proc: asyncio.subprocess.Process) -> bool:
             "taskkill", "/T", "/F", "/PID", str(proc.pid),
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
         )
-        tree_killed = await killer.wait() == 0
+        # 128 is taskkill's "process not found": the process exited on its own between the check above and
+        # taskkill, which is the confirmed case at the top of this function (test_antigravity flaked on it under load).
+        tree_killed = await killer.wait() in (0, 128)
     if proc.returncode is None:
         proc.kill()
     await proc.wait()
