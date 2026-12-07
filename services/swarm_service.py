@@ -94,18 +94,20 @@ class SwarmService:
         return SwarmRuntime(self.store, self.directory / "systems", poll_interval=1, stop_timeout=12)
 
     async def _retry_start(self):
-        """Background retry for the Conflict case above. Reuses the same
-        SwarmRuntime instance — its start() is safe to call again as long as
-        the first attempt never set self.generation (Conflict raises before
-        that assignment), so nothing needs re-constructing. Only a Conflict
-        is worth retrying: it means the lease is still held, which is a fact
-        that can change on its own. Any other exception here means a real
-        problem, not a lease race, so it's reported and given up on exactly
-        like the single-attempt path above."""
+        """Background retry for the Conflict case above, with a fresh
+        SwarmRuntime each attempt: reusing one is unsafe once a failed attempt
+        has set its generation (a Conflict from _observe after acquiring),
+        since start() then refuses with "Runtime already started" forever.
+        Only a Conflict is worth retrying: it means the lease is still held,
+        which is a fact that can change on its own. Any other exception here
+        means a real problem, not a lease race, so it's reported and given up
+        on exactly like the single-attempt path above."""
         while True:
             await asyncio.sleep(RUNTIME_RETRY_SECONDS)
+            fresh = self._new_runtime()
             try:
-                await self.runtime.start()
+                await fresh.start()
+                self.runtime = fresh
             except Conflict:
                 continue
             except Exception as exc:
@@ -151,12 +153,15 @@ class SwarmService:
             await dead.close()
         except Exception:
             logger.exception("Swarm: closing the failed runtime raised; continuing with recovery")
+        told = False
         while True:
             fresh = self._new_runtime()
             try:
                 await fresh.start()
             except Conflict as exc:
-                logger.warning("Swarm runtime lease still held; retrying: %s", exc)
+                if not told:  # once, not every RUNTIME_RETRY_SECONDS for as long as another process holds it
+                    logger.warning("Swarm runtime lease still held; retrying every %ss: %s", RUNTIME_RETRY_SECONDS, exc)
+                    told = True
                 await asyncio.sleep(RUNTIME_RETRY_SECONDS)
                 continue
             except Exception as exc:
