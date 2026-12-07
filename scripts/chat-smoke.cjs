@@ -271,9 +271,11 @@ app.whenReady().then(async () => {
   const base = 'http://127.0.0.1:' + server.address().port;
   session.defaultSession.webRequest.onBeforeRequest((details, cb) => cb({ cancel: !details.url.startsWith(base + '/') && !details.url.startsWith('about:') && !details.url.startsWith('data:') }));
   const win = new BrowserWindow({ width: 1440, height: 900, show: false, useContentSize: true, webPreferences: { offscreen: true, contextIsolation: true, nodeIntegration: false } });
-  win.webContents.on('console-message', (details) => { if (details.level === 'error') errors.push(details.message); });
+  // Each error names the step that was running (2026-12-07: a rare ResizeObserver loop, seen only on a busy machine, gave no clue where).
+  let step = '';
+  win.webContents.on('console-message', (details) => { if (details.level === 'error') errors.push(details.message + (step ? ' (during: ' + step.slice(0, 160) + ')' : '')); });
   const js = async code => {
-    let timer;
+    step = code; let timer;
     try { return await Promise.race([win.webContents.executeJavaScript(code), new Promise((_, reject) => { timer = setTimeout(() => reject(Error('Renderer timeout: ' + code)), 10000); })]); }
     catch (error) { throw new Error(error.message + '\nRenderer expression: ' + code); }
     finally { clearTimeout(timer); }
