@@ -541,7 +541,7 @@ async def _render(project, aspect, job_id, mode="master"):
             "encoder": route["codec"], "encoder_label": route["label"], "renderer": renderer, "width": size[0], "height": size[1],
             **({"encoder_note": route["note"]} if route.get("note") else {})})
         state.update(status="ready", file=out.name, path=str(out), loudness=measured, notes=notes, narration=voice or None, fps=fps, frames=total,
-                     renderer=renderer, stage=_stage_info(project), seconds=round(video_store.duration(project), 2), width=size[0], height=size[1],
+                     renderer=renderer, stage=_stage_info(project, layouts), seconds=round(video_store.duration(project), 2), width=size[0], height=size[1],
                      encoder=route["codec"], encoder_label=route["label"],
                      url=f"/api/videos/{project['id']}/renders/{out.name}", **made, **checked)
     except asyncio.CancelledError:
@@ -559,9 +559,17 @@ async def _render(project, aspect, job_id, mode="master"):
                 lock.release()
 
 
-def _stage_info(project):
-    return {"renderer": video_blender.effective(project), "picked": project.get("renderer", "threejs")} \
-        if any(b["kind"] in ("stage", "voxel", "story") for b in project["beats"]) else None
+def _stage_info(project, layouts=()):
+    if not any(b["kind"] in ("stage", "voxel", "story", "shot") for b in project["beats"]):
+        return None
+    from core import style_packs
+    info = {"renderer": video_blender.effective(project), "picked": project.get("renderer", "threejs")}
+    # A film shot reports the quality tier the player drew it at on this machine (static/motion/film3d.js).
+    tier = next((e.get("tier") for sample in layouts for e in sample.get("elements", [])
+                 if isinstance(e, dict) and e.get("kind") == "shot" and e.get("tier") in style_packs.FILM_TIERS), None)
+    if tier:
+        info["tier"] = tier
+    return info
 
 
 async def preview(video_id, aspect, times=None):

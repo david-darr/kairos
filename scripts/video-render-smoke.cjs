@@ -1,5 +1,5 @@
 // A real narrated video render through the app's own render path. Run via run-electron-test.cjs:
-//   node scripts/run-electron-test.cjs video-render-smoke [--sample | --pack-a | --style-pack | --long-form | --pack-b | --pack-c | --story | --reference] [--tracks] [--models <kokoro folder>] [--speech-models <whisper folder>] [--keep <folder>] [--name <stem>]
+//   node scripts/run-electron-test.cjs video-render-smoke [--sample | --pack-a | --style-pack | --long-form | --pack-b | --pack-c | --story | --film | --reference] [--tracks] [--models <kokoro folder>] [--speech-models <whisper folder>] [--keep <folder>] [--name <stem>]
 // --reference (Reference Video Styles) reads a fixture reference clip, proposes an exact-match pack from it with a shaped flat
 // cast, renders the sample and checks its scorecard against the reference.
 // --tracks (Content Studio Editor step 3) puts an overlay track, a shape track and an audio clip over the beats and checks
@@ -63,6 +63,7 @@ app.whenReady().then(async () => {
   if (args.includes('--pack-b')) py.push('--pack-b');
   if (args.includes('--pack-c')) py.push('--pack-c');
   if (args.includes('--story')) py.push('--story');
+  if (args.includes('--film')) py.push('--film');
   if (args.includes('--preview')) py.push('--preview');
   if (args.includes('--tracks')) py.push('--tracks');
   if (args.includes('--reference')) py.push('--reference');
@@ -84,7 +85,7 @@ app.whenReady().then(async () => {
     narration: job.narration, notes: job.notes, sheets: result.sheets, sheet_match: result.sheet_match, pack: result.pack || null, kept: result.kept || null, long: result.long || null,
     renderer: job.renderer || null, capture_fps: job.capture_fps || null, capture_seconds: job.capture_seconds || null, frames: job.frames || null, fps: job.fps || null,
     measured: job.measured || null, overlay: result.overlay || null, motion: result.motion || null, exports: result.exports || null,
-    reference: result.reference || null };
+    reference: result.reference || null, stage: job.stage || null, file: job.file || null };
   // --workprint (Studio Film and Video Upgrade, S1 and S2): the half-size workprint first, then the master, each with its
   // delivery checks. --cpu keeps the workprint's encode on the processor (the route without an NVIDIA card).
   const brief = j => j && { file: j.file, mode: j.mode, size: `${j.width}x${j.height}`, encoder: j.encoder, renderer: j.renderer, frames: j.frames, capture_seconds: j.capture_seconds, capture_fps: j.capture_fps,
@@ -104,6 +105,13 @@ app.whenReady().then(async () => {
     }
   }
   if (args.includes('--preview')) return finish(0, 'Preview frames kept in ' + result.kept);
+  // The Cinematic film pack's acceptance film: shots only (no narration, no characters), drawn with three.js at a quality
+  // tier measured on this machine, 30 seconds at 30 frames a second.
+  if (args.includes('--film')) {
+    if (job.renderer !== 'threejs' || !job.stage || !['plain', 'low', 'standard', 'high'].includes(job.stage.tier)) return finish(1, 'The film did not report its renderer and tier: ' + JSON.stringify(job.stage));
+    if (job.seconds !== 30 || job.frames !== 900 || job.fps !== 30) return finish(1, `The film is ${job.seconds} s, ${job.frames} frames at ${job.fps} fps, not 30 s at 30.`);
+    return finish(0, `Film render passed: tier ${job.stage.tier}, ${job.capture_fps} frames a second captured.`);
+  }
   if (!job.narration || !job.narration.lines) return finish(1, 'The render has no narration track.');
   if (args.includes('--sound')) {
     const sound = job.narration.sound || {}, loud = job.loudness || {};

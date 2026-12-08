@@ -102,6 +102,13 @@ const voxProject = { id: voxId, owner: 'local', title: 'Blocks and stories', loo
   cast: [{ character: blockPip, version: 1 }, { character: rookId, version: 1 }, { character: fennId, version: 1 }],
   beats: [voxelBeat, ...storyBeats], music: { mood: 'calm', volume: .5 }, version: 1, updated: Date.now() / 1000, created: Date.now() / 1000 };
 const voxOriginal = structuredClone(voxProject);
+// The Cinematic film pack (Studio Film and Video Upgrade plan, S3): two film shots, stored as the server keeps them.
+const filmId = 'aaaa2222bbbb';
+const filmBeats = [
+  { id: 'f1', kind: 'shot', text: '', bars: 1, seconds: 4, shot: { seconds: 4, environment: 'mist', seed: 3, subject: { kind: 'hand', scale: 1 }, lighting: 'natural', into_next: 'dissolve', into_seconds: .8 } },
+  { id: 'f2', kind: 'shot', text: 'KAIROS', bars: 1, seconds: 3, shot: { seconds: 3, environment: 'river', seed: 0, lighting: 'natural', into_next: 'cut', text_at: .5 } }];
+const filmProject = { id: filmId, owner: 'local', title: 'Two shots', look: 'sport', bpm: 120, fps: 30, aspects: ['16:9'],
+  beats: structuredClone(filmBeats), music: { mood: 'calm', volume: .5 }, version: 1, updated: Date.now() / 1000, created: Date.now() / 1000 };
 // The app page carries the exact Content-Security-Policy the backend sends for "/" (core/middleware.py), so the
 // hashed three.js import map is checked in a real browser under the real policy.
 const appPolicy = (() => {
@@ -211,6 +218,9 @@ async function serve(req, res) {
     }
     if (p === `/api/videos/${sceneId}`) return json(res, req.method === 'PUT' ? Object.assign(sceneProject, body, { version: sceneProject.version + 1 }) : sceneProject);
     if (p === `/api/videos/${voxId}`) return json(res, req.method === 'PUT' ? Object.assign(voxProject, body, { version: voxProject.version + 1 }) : voxProject);
+    if (p === `/api/videos/${filmId}`) return json(res, req.method === 'PUT' ? Object.assign(filmProject, body, { version: filmProject.version + 1 }) : filmProject);
+    if (p === `/api/tab-studio/videos/${filmId}/resources`) return json(res, { assets: [], renders: [], jobs: [], thumbnail: null });
+    if (p === `/api/tab-studio/videos/${filmId}/waveform`) return json(res, { beats: {} });
     if (p === `/api/tab-studio/videos/${voxId}/resources`) return json(res, { assets: [], renders: [], jobs: [], thumbnail: null });
     if (p === `/api/tab-studio/videos/${voxId}/waveform`) return json(res, { beats: {} });
     const packCSpec = /^\/api\/characters\/([a-f0-9]{12})\/versions\/1$/.exec(p);
@@ -801,6 +811,28 @@ app.whenReady().then(async () => {
       assert.deepEqual((({ say, speaker, hold, gap }) => ({ say, speaker, hold, gap }))(lastVox().beats[2]), { say: undefined, speaker: undefined, hold: 1.2, gap: undefined });
       await pickBeat(0); await wait("!!document.querySelector('[data-voxel-form]')");
       win.setContentSize(390, 1000); await pause(400); await noOverflow(); await labels(); await capture('phone-voxel');
+      win.setContentSize(1440, 1000); await pause(300);
+
+      // The Cinematic film pack's Shot form: opening it writes nothing; real input writes exactly the shot schema.
+      const filmPuts = () => writes.filter(w => w.path === `/api/videos/${filmId}` && w.method === 'PUT');
+      await win.loadURL(base + '/#/studio/' + filmId); await wait("!!document.querySelector('.studio-stage canvas') && !!document.querySelector('[data-shot-form]')");
+      await devtools(); await blur(); await pause(1200);
+      assert.equal(filmPuts().length, 0, 'Opening a film shot in its form changes nothing');
+      assert.equal(await js("document.querySelector('[aria-label=\"Shot subject\"]').value"), 'hand');
+      const filmWrote = async test => { for (let n = 0; n < 100 && !test(filmPuts().at(-1)?.body.beats[0].shot); n++) await pause(100); assert.ok(test(filmPuts().at(-1)?.body.beats[0].shot), 'The shot was saved'); };
+      await choose('Shot environment', 'galaxy'); await filmWrote(s => s?.environment === 'galaxy');
+      await realClick(label('Set the camera path by hand')); await wait("document.querySelectorAll('[data-shot-key]').length === 2");
+      await clickButton('[data-shot-form]', 'Add a camera key'); await wait("document.querySelectorAll('[data-shot-key]').length === 3");
+      await choose('Key 2 ease', 'inout');
+      await choose('Shot transition', 'match');
+      await filmWrote(s => s?.into_next === 'match' && s.camera?.[1]?.ease === 'inout');
+      const shot = filmPuts().at(-1).body.beats[0].shot;
+      assert.equal(shot.environment, 'galaxy'); assert.equal(shot.into_next, 'match'); assert.equal(shot.seed, 3);
+      assert.deepEqual(shot.camera.map(k => [k.at, k.ease]), [[0, 'linear'], [.5, 'inout'], [1, 'linear']], 'The camera path is three keys in order');
+      assert.ok(shot.camera.every(k => k.pos.length === 3 && k.look.length === 3 && k.lens >= 12 && k.fstop >= .7));
+      assert.deepEqual(filmPuts().at(-1).body.beats[1], filmBeats[1], 'and leaves the other shot alone');
+      await capture('desktop-shot'); await noOverflow(); await labels();
+      win.setContentSize(390, 1000); await pause(400); await noOverflow(); await labels(); await capture('phone-shot');
       win.setContentSize(1440, 1000); await pause(300);
     }
 

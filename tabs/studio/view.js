@@ -6,6 +6,7 @@ import { sceneForm } from '/static/js/studioSceneForm.js';
 import { stageForm } from '/static/js/studioStageForm.js';
 import { voxelForm } from '/static/js/studioVoxelForm.js';
 import { storyForm } from '/static/js/studioStoryForm.js';
+import { shotForm, NEW_SHOT } from '/static/js/studioShotForm.js';
 import { clipForm } from '/static/js/studioClipForm.js';
 
 // Runtime URLs also work in the generated website demo, which keeps motion modules.
@@ -14,7 +15,7 @@ const LAYOUT_URL = '/static/motion/layout.js';  // read only: the copy safe area
 
 const BASE = '/api/tab-studio';
 const ASPECTS = ['16:9', '9:16', '1:1'];
-const KINDS = ['title', 'statement', 'big-number', 'list', 'image', 'quote', 'split', 'logo', 'end', 'scene', 'stage', 'voxel', 'story'];
+const KINDS = ['title', 'statement', 'big-number', 'list', 'image', 'quote', 'split', 'logo', 'end', 'scene', 'stage', 'voxel', 'story', 'shot'];
 const NEW_SCENE = { setting: 'meadow', shot: 'medium', cast: [], props: [] };
 // Pack B: a 3D studio shot (static/motion/stage.js): set tone, shot, 3D cast, stand-in people, glossy props, labels over heads.
 const NEW_STAGE = { set: 'lavender', shot: 'medium', cast: [], people: { count: 0 }, props: [], labels: [] };
@@ -126,9 +127,9 @@ async function preview(canvas, p, aspect, extra = {}) {
     player?.dispose?.();
     // A computer whose browser cannot draw WebGL (no GPU, a blocked context) still previews everything else: its 3D
     // shots show as stand-in cards of the same length. Renders are unchanged.
-    if (!p.beats.some(b => b.kind === 'stage' || b.kind === 'voxel' || b.kind === 'story') || /replaced before it was ready/.test(error.message)) throw error;
-    const flat = { ...p, characters, beats: p.beats.map(b => b.kind !== 'stage' && b.kind !== 'voxel' && b.kind !== 'story' ? b
-      : { ...b, kind: 'statement', stage: undefined, voxel: undefined, story: undefined, text: b.text || '3D shot', sub: '3D shot, drawn in the render' }) };
+    if (!p.beats.some(b => b.kind === 'stage' || b.kind === 'voxel' || b.kind === 'story' || b.kind === 'shot') || /replaced before it was ready/.test(error.message)) throw error;
+    const flat = { ...p, characters, beats: p.beats.map(b => b.kind !== 'stage' && b.kind !== 'voxel' && b.kind !== 'story' && b.kind !== 'shot' ? b
+      : { ...b, kind: 'statement', stage: undefined, voxel: undefined, story: undefined, shot: undefined, text: b.text || '3D shot', sub: '3D shot, drawn in the render' }) };
     delete flat.renderer;
     const stand = mount(canvas, flat, options);
     await stand.ready;
@@ -931,7 +932,7 @@ async function editor(host, id, looks, back, parentDisposed) {
   const addKind = select('Kind of beat to add', KINDS, 'statement', () => {});
   const beatsPanel = el('div', {}, [list, el('div', { class: 'ste-add' }, [addKind, button('Add beat', () => {
     if (state.p.beats.length >= maxBeats(state.p)) throw Error(`A video can have at most ${maxBeats(state.p)} beats.`);
-    changed(p => p.beats.splice(selected + 1, 0, { id: beatId(), kind: addKind.value, text: '', bars: 1, ...(addKind.value === 'scene' ? { scene: structuredClone(NEW_SCENE) } : {}), ...(addKind.value === 'stage' ? { stage: structuredClone(NEW_STAGE) } : {}), ...(addKind.value === 'voxel' ? { voxel: structuredClone(NEW_VOXEL) } : {}) }));
+    changed(p => p.beats.splice(selected + 1, 0, { id: beatId(), kind: addKind.value, text: '', bars: 1, ...(addKind.value === 'scene' ? { scene: structuredClone(NEW_SCENE) } : {}), ...(addKind.value === 'stage' ? { stage: structuredClone(NEW_STAGE) } : {}), ...(addKind.value === 'voxel' ? { voxel: structuredClone(NEW_VOXEL) } : {}), ...(addKind.value === 'shot' ? { shot: structuredClone(NEW_SHOT) } : {}) }));
     selectBeat(selected + 1);
   })]), el('p', { class: 'meta', text: 'Drag on the timeline or here to reorder. Alt + Up or Down moves a beat in this list.' })]);
   const assetsPanel = el('div', { class: 'ste-assets' });
@@ -1240,6 +1241,7 @@ async function editor(host, id, looks, back, parentDisposed) {
         if (v === 'scene') b.scene ||= structuredClone(NEW_SCENE); else delete b.scene;
         if (v === 'stage') b.stage ||= structuredClone(NEW_STAGE); else delete b.stage;
         if (v === 'voxel') b.voxel ||= structuredClone(NEW_VOXEL); else delete b.voxel;
+        if (v === 'shot') b.shot ||= structuredClone(NEW_SHOT); else delete b.shot;
         // A story beat's sounds live in story.sfx, so it cannot keep a sound design (core/video_sound.py).
         if (v === 'story') { b.story ||= structuredClone(NEW_STORY); delete b.sound; } else for (const k of ['story', 'speaker', 'flashback', 'gap', 'hold']) delete b[k];
       }); drawInspector(); drawProject();
@@ -1251,6 +1253,8 @@ async function editor(host, id, looks, back, parentDisposed) {
     // Pack C's blocky world shot and Pack C classic's Story Short shot, each in its own form (three.js only).
     if (kind === 'voxel') inspector.append(group('Blocky world', [voxelForm({ beat, path, cast: state.p.cast || [], names, forms, helpers: sceneHelpers })], { 'data-group': 'voxel' }));
     if (kind === 'story') inspector.append(group('Story shot', [storyForm({ beat, path, cast: state.p.cast || [], names, forms, helpers: sceneHelpers, beats: state.p.beats })], { 'data-group': 'story' }));
+    // The Cinematic film pack's shot: environment, subject, camera keys, air, grade and the hand-off to the next shot.
+    if (kind === 'shot') inspector.append(group('Film shot', [shotForm({ beat, path, helpers: sceneHelpers })], { 'data-group': 'shot' }));
     // Pictures.
     const upload = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', 'aria-label': 'Upload an image' });
     upload.addEventListener('change', async () => {

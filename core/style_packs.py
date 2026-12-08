@@ -22,6 +22,11 @@ tools read them from here.
   dialogue with each character's own voice, word-by-word captions, sepia flashbacks; static/motion/story.js); its voxel
   beats can also take `look: classic` in any aspect. three.js draws it (static/motion/classic3d.js). The distance rules hold:
   no other game's textures, skins, sounds or names, and the Evaluator's brand rule covers it like voxel-3d.
+- `cinematic-film` (Studio Film and Video Upgrade plan, step S3): film shots (kind shot) in built-in environments made
+  entirely in code (mist, snowy mountains, rain clouds, a spiral galaxy, a macro eye, a twilight river, black), each with
+  a keyframed camera (lens, focus, f-stop), light, air and a restrained grade, handed to the next by a dissolve, a match
+  cut, a particle dissolve, a zoom blur or a fade to black. three.js draws it (static/motion/film.js, film3d.js,
+  filmworlds.js) at a quality tier measured on the machine it runs on; Blender Cycles for masters is designed, not built.
 - `voxel-3d` (Pack C, build unit 6): a generic blocky world on our own palette (meadow, cave, village, sky island, ocean;
   day, dusk and night), soft bevelled blocks drawn instanced, and blocky original characters built from boxes from their
   character spec (form voxel) with pixel faces drawn in code. three.js only (static/motion/voxel.js, voxel3d.js): Pack C
@@ -42,6 +47,20 @@ was measured. Other machines are slower or faster; a machine's own long renders 
 from __future__ import annotations
 
 RENDERERS = ("2d-engine", "blender", "threejs")
+# The Cinematic film pack's shot (core/video_store.py _shot validates it; static/motion/film.js is the same lists in the
+# player, and a test keeps the two equal). Distances are metres. Bloom is capped hard: the brief says "no excessive glow".
+FILM_ENVIRONMENTS = ("mist", "mountains", "clouds", "galaxy", "eye", "river", "void")
+FILM_SUBJECTS = ("none", "hand", "ruler")
+FILM_LIGHTING = ("natural", "dawn", "day", "overcast", "dusk", "moonlit", "backlit")
+FILM_INTO = ("cut", "dissolve", "match", "particles", "zoomblur", "fade-black")
+FILM_EASES = ("linear", "in", "out", "inout")
+FILM_TONES = ("aces", "neutral")
+FILM_ATMOSPHERE = ("mist", "fog", "rain", "snow", "dust")
+FILM_TIERS = ("plain", "low", "standard", "high")
+FILM_SECONDS, FILM_CAMERA_KEYS, FILM_LENS, FILM_FOCUS, FILM_FSTOP = (1, 20), (2, 4), (12, 200), (.02, 5000), (.7, 32)
+FILM_REACH, FILM_SUBJECT_SCALE, FILM_EXPOSURE, FILM_INTO_SECONDS = 5000, (.25, 4), (-2, 2), (.2, 2)
+FILM_BLOOM_MAX, FILM_GRAIN_MAX, FILM_VIGNETTE_MAX = .35, .5, .6
+FILM_FPS, FILM_FPS_MEASURED = 33.9, "2026-12-07, the 30 s acceptance film at the high tier through the render worker, RTX 4090 (30.3 s with the encode)"
 ILLUSTRATED = "illustrated-stories"
 CRAYON = "crayon-explainers"
 ILLUSTRATED_DIRECTION = (
@@ -89,9 +108,12 @@ RENDER_SPEED = {
     # block scene each frame, sharp sun shadows); the whole 35.5 s Story Short took 187 to 196 s, most of it 17 Kokoro lines and
     # their whisper.cpp alignment. Two runs, on this RTX 4090 only.
     "threejs-classic": {"fps": 41.0, "measured": "2026-11-11, the 35.5 s Story Short sample (two pictures a frame) in three.js, RTX 4090"},
+    # The Cinematic film pack on three.js at the high tier (2x supersampling, 20 fog steps, 72 depth-of-field samples, 64
+    # cloud steps): capture through the render worker of the 30 s acceptance film (seven environments, seven hand-offs).
+    "threejs-film": {"fps": FILM_FPS, "measured": FILM_FPS_MEASURED},
 }
 # Which measured speed a pack's renderer uses: Pack C draws a whole world, so it has its own number.
-SPEED_KEYS = {("voxel-3d", "threejs"): "threejs-voxel", ("block-classic", "threejs"): "threejs-classic"}
+SPEED_KEYS = {("voxel-3d", "threejs"): "threejs-voxel", ("block-classic", "threejs"): "threejs-classic", ("cinematic-film", "threejs"): "threejs-film"}
 
 
 def speed_key(base: str, renderer: str) -> str:
@@ -130,6 +152,12 @@ BUILT_IN = {
                          "our own blocky characters and their pixel faces. Rendered with three.js only (built in; no Blender path). "
                          "This look draws children: say on the channel and each post whether it is made for kids. Characters are "
                          "approved from their sheet before a video can use them. Up to 8 minutes, or 20 in chapters."},
+    "cinematic-film": {"name": "Cinematic film", "available": True, "renderer": "threejs", "renderers": ["threejs"],
+                       "units_per_minute": 2.4, "max_seconds": 120, "characters": False,
+                       "note": "Film shots in environments made entirely in code (mist, snowy mountains, rain clouds, a spiral galaxy, "
+                               "a macro eye, a twilight river), each with a keyframed camera, lens and depth of field, light, air and a "
+                               "restrained grade, joined by dissolves, match cuts, particle dissolves, zoom blurs and fades. Rendered "
+                               "with three.js (built in) at a quality tier measured on this computer, so it runs on ordinary machines."},
     "block-classic": {"name": "Classic block", "available": True, "renderer": "threejs", "renderers": ["threejs"],
                       "units_per_minute": 1.6, "max_seconds": 480, "characters": True, "formats": ["story-short"],
                       "note": "The classic block world (pixel textures drawn in code, box clouds, a warm sun) with our own classic block "
