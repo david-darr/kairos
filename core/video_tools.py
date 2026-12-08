@@ -10,7 +10,7 @@ from core.tool_registry import ALL, READ, WRITE, ToolResult, _object, _str, regi
 from core.untrusted import wrap_untrusted
 
 LINKED_TOOLS = frozenset({"video_outline", "video_edit", "video_add_image", "video_preview", "video_render", "video_narrate",
-                          "video_submit_plan", "video_render_status"})
+                          "video_submit_plan", "video_render_status", "video_look_and_fix"})
 SCENES = ("Design a fresh cast for each video: pass cast=[{character: 'messenger', design: {name, form, family, outfit, shape}}] "
           "and use the same role key in scene cast and story speaker fields. Render these project-only designs directly. Vary names, "
           "silhouettes and colours to fit each story. Give every character distinct actions across its shots. For intentionally recurring "
@@ -544,6 +544,66 @@ async def _render_status(args, ctx):
                          + (" Call video_render to resume it." if stored["resumable"] else "")
                          + (f" File: /api/videos/{project['id']}/renders/{stored['file']}" if stored["status"] == "ready" and stored.get("file") else ""))
     return _safe(ctx, "\n".join(lines) or "No render of this video yet.")
+
+
+LOOK_WAIT_SECONDS = 1500     # how long one call waits for a look-and-fix run before handing back its job id
+
+
+def _chat_connection(ctx):
+    """The model connection this chat runs on: the look-and-fix loop looks with it when it can see pictures."""
+    if not ctx.session_id:
+        return None
+    from core.session_manager import session_manager
+    return (session_manager.get_session(ctx.session_id) or {}).get("model_endpoint_id")
+
+
+def _look_text(job, project):
+    from core import video_lookfix
+    lines = []
+    if job.get("estimate"):
+        lines.append("Before starting: " + job["estimate"]["text"])
+    if job["status"] != "ready":
+        lines.append(f"Look and fix {job['id']}: {job['status']}.")
+        if not job["status"].startswith("failed:"):
+            lines.append(f"Still running; watch it in [Studio](/videos/{project['id']}) or call video_look_and_fix with this job_id.")
+        return "\n".join(lines)
+    lines += (job.get("summary") or {}).get("lines") or []
+    run = next((r for r in video_lookfix.load(project["id"])["runs"] if r.get("id") == job.get("run")), None)
+    for p in (run or {}).get("passes") or []:
+        label = "Closing look" if p.get("closing") else f"Pass {p['n']}"
+        lines.append(f"{label} on version {p['reviewed_version']} ({p['workprint']}; shots drawn: {', '.join(p.get('rendered') or []) or 'none'}):")
+        lines += ["- " + video_lookfix._line(f) for f in p.get("findings") or []] or ["- no findings"]
+        if p.get("version_after"):
+            lines.append(f"Saved as version {p['version_after']}.")
+    if job.get("run"):
+        lines.append(f"Full record: /api/videos/{project['id']}/lookfix/{job['run']}.md")
+    lines.append("Nothing was published and no master was made; make the master with video_render(mode=master) when the person is happy.")
+    return "\n".join(lines)
+
+
+@register("video_look_and_fix", "The look-and-fix loop on a video: Kairos renders a workprint shot by shot, a model that can see pictures "
+          "(this chat's own connection) reads its contact sheets and the frames on both sides of every join, names what a viewer would "
+          "notice or miss at each place, fixes it with edits to the beats (never the look, cast, style pack or aspects), and re-renders "
+          "only the changed shots; up to 3 passes, each saved as a version in History, then a closing look says what is still open. "
+          "It never publishes and never makes the master. When this chat's connection cannot see pictures it says so and runs only "
+          "the mechanical checks, with no edits. Returns its estimate (looks, pictures, tokens, price where known), the findings of "
+          "every pass and a summary. A long run hands back a job_id: call again with it to follow.",
+          _object({"video_id": _ID, "aspect": _ASPECT, "job_id": _str("A look-and-fix job this tool returned, to follow it")}),
+          surfaces=ALL, effect=WRITE)
+@_guard
+async def _look_and_fix(args, ctx):
+    from core import video_lookfix
+    project = _video(args, ctx)
+    if args.get("job_id"):
+        job = video_render.status(args["job_id"])
+        if job["video_id"] != project["id"] or job.get("kind") != "lookfix":
+            raise LookupError("No such look-and-fix job for this video.")
+    else:
+        job = video_lookfix.start(project["id"], args.get("aspect") or project["aspects"][0], _chat_connection(ctx))
+    task = video_render._tasks.get(job["id"])
+    if task and not task.done():
+        await asyncio.wait({task}, timeout=LOOK_WAIT_SECONDS)
+    return _safe(ctx, _look_text(video_render.status(job["id"]), project))
 
 
 @register("video_submit_plan", "Send a long video's shot plan (its chapters, shots, words on screen and narration lines, with measured times) "

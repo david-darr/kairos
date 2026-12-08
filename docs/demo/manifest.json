@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "78efb65e7e57c10939f7cdd7eaeba77320e53fe3b36c0823c55659074ef71015",
+  "app.js": "6fb2dcb40c36ddbd07003723882ec5a1648cf2bf56db487608706d73a2184093",
   "fixtures.js": "06b37cdd663c19b4a1abadeb4e0bb458ff0f9af61fbfbd17fcdf8109bb4a970d",
   "index.html": "f18c3ebfb0c4cce9864212fa700278a0c8c9e1273febe791213781709e61f714",
   "shim.js": "1600be44c99a0cedb40a9198cda8440c08003e807a74aa1779f8e315dd5a64a7",
@@ -2926,6 +2926,6 @@
   "tabs/school/view.js": "089e7cf70b837e8169c0cdef22ffc7ea97098eaab246c5fc23621db31a88932b",
   "tabs/studio/tab.json": "b9d8257378aa63144ac9eae782f9d8c6b4594f70812f6651d636b560caf9cbaf",
   "tabs/studio/view.css": "6237ab82e53b9b9a874a4d1ea22cae4658b5f58d258658a373d23ccf1a701536",
-  "tabs/studio/view.js": "dc6d0f5fa527676ac5f12a495bcc26a5de0f9413699e4f103b7af5c21335a1d9"
+  "tabs/studio/view.js": "e2fc4c5e9278dbe0a0d2d789725aa4c577e98e418cddc1b96cd252032b75025a"
  }
 }

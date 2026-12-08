@@ -9,7 +9,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from core import (accounts, design_render, design_render_bridge, design_systems, ffmpeg_tools, video_agent, video_delivery, video_export,
-                  video_longform, video_media, video_plan, video_render, three_vendor, video_store)
+                  video_longform, video_lookfix, video_media, video_plan, video_render, three_vendor, video_store)
 from core.auth import auth_manager
 from core.middleware import get_current_user, require_user
 from core.constants import STATIC_DIR
@@ -508,7 +508,47 @@ async def render_frame(video_id: str, file: str, t: float = 0, user: str = Depen
 @router.get("/api/videos/{video_id}/history")
 async def history(video_id: str, user: str = Depends(require_user)):
     _video(video_id, user)
-    return video_store.history(video_id)
+    notes = video_lookfix.version_notes(video_id)     # each look-and-fix pass's version says what it found and fixed
+    return [{**p, "lookfix": notes[p["version"]]} if p.get("version") in notes else p for p in video_store.history(video_id)]
+
+
+# -- the look-and-fix loop (Studio Film and Video Upgrade, S6; core/video_lookfix.py) ---------------------------------------
+
+class LookFixBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    aspect: str = "16:9"
+    endpoint_id: Optional[str] = Field(None, max_length=80)
+
+
+def _lookfix_public(run):
+    return {k: run.get(k) for k in ("id", "aspect", "status", "started", "ended", "vision", "route", "stopped", "summary",
+                                    "start_version", "end_version", "final_workprint")} | {"passes": [
+        {k: p.get(k) for k in ("n", "closing", "reviewed_version", "version_after", "workprint", "rendered", "reused", "delivered",
+                               "looked", "findings", "changes", "error")} for p in run.get("passes") or []]}
+
+
+@router.get("/api/videos/{video_id}/lookfix")
+async def lookfix_state(video_id: str, aspect: Optional[str] = None, endpoint_id: Optional[str] = None, user: str = Depends(require_user)):
+    """The estimate before a run (looks, pictures, tokens, price where known, render time) and the latest runs."""
+    project = _video(video_id, user)
+    aspect = aspect if aspect in project["aspects"] else project["aspects"][0]
+    runs = video_lookfix.load(video_id)["runs"][-5:][::-1]
+    return {"estimate": _call(video_lookfix.estimate, video_id, aspect, endpoint_id), "runs": [_lookfix_public(r) for r in runs]}
+
+
+@router.post("/api/videos/{video_id}/lookfix")
+async def lookfix_start(video_id: str, body: LookFixBody, user: str = Depends(require_user)):
+    _video(video_id, user)
+    return _call(video_lookfix.start, video_id, body.aspect, body.endpoint_id)
+
+
+@router.get("/api/videos/{video_id}/lookfix/{run_id}.md")
+async def lookfix_page(video_id: str, run_id: str, user: str = Depends(require_user)):
+    project = _video(video_id, user)
+    run = next((r for r in video_lookfix.load(video_id)["runs"] if r.get("id") == run_id), None)
+    if run is None:
+        raise HTTPException(404, "No such look-and-fix run.")
+    return Response(video_lookfix.markdown(run, project.get("title")), media_type="text/markdown; charset=utf-8")
 
 
 @router.post("/api/videos/{video_id}/restore/{version}")
