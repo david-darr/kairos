@@ -655,6 +655,9 @@ app.whenReady().then(async () => {
     await js("document.querySelector('.studio-compare').scrollIntoView()");
     await capture('desktop-delivery');
     assert.equal(await js("document.querySelectorAll('.studio-download[data-render-mode=master] a[download]').length"), 3);
+    // The preview's own pixels beside the window capture: after a phone-width resize the offscreen window capture can show
+    // the frame empty (the same happens to desktop-ready on the base commit), while the canvas holds the picture.
+    fs.writeFileSync(path.join(output, 'desktop-render-canvas.png'), Buffer.from((await js("document.querySelector('.studio-stage canvas').toDataURL('image/png')")).split(',')[1], 'base64'));
     await capture('desktop-render');
     await tab('history');
     await wait("[...document.querySelectorAll('.studio-view button')].some(n=>n.textContent.startsWith('Restore version'))");

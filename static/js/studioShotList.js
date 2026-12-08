@@ -16,7 +16,7 @@ export function createShotList(actions) {
   const head = el('div', { class: 'ste-shots-head' });
   const grid = el('div', { class: 'ste-shot-grid', role: 'list', 'aria-label': 'Shot list' });
   const node = el('div', { class: 'ste-shots-body' }, [head, grid]);
-  let queue = [], drawing = false, wanted = new Set(), last = null, playing = -1, generation = 0;
+  let routeOpen = false, queue = [], drawing = false, wanted = new Set(), last = null, playing = -1, generation = 0;
 
   async function pump() {
     if (drawing) return;
@@ -54,9 +54,12 @@ export function createShotList(actions) {
     const sum = clips.length ? clips.at(-1).end : 0;
     head.replaceChildren(el('p', { class: 'ste-shots-count' }, [el('strong', { text: `${p.beats.length} ${p.beats.length === 1 ? 'shot' : 'shots'}` }),
       el('span', { class: 'meta', text: ` · ${clock(sum)} · ${aspect}` })]),
-    el('p', { class: 'meta ste-shots-route', 'data-shots-route': '', text: state.routeLine || '' }));
+    el('details', { class: 'ste-shots-route', open: routeOpen }, [el('summary', { text: "How a shot's own video is made" }),
+      el('p', { class: 'meta', 'data-shots-route': '', text: state.routeLine || '' })]));
+    head.querySelector('details').addEventListener('toggle', event => { routeOpen = event.target.open; });
     if (state.note) head.append(el('p', { class: 'meta', role: 'status', text: state.note }));
     wanted = new Set();
+    grid.style.setProperty('--ste-thumb-w', { '9:16': '78px', '1:1': '112px' }[aspect] || '144px');
     const cards = p.beats.map((beat, index) => card(beat, index, p.beats[index + 1], clips[index], index === selected, state));
     grid.replaceChildren(...cards);
     queue = queue.filter(job => wanted.has(job.key));
@@ -115,7 +118,7 @@ export function createShotList(actions) {
       row.append(el('span', { class: 'studio-error', role: 'alert', text: `The shot's video could not be made: ${job.error || job.status.slice(8)}` }));
       return row;
     }
-    if (!made) { row.dataset.segment = 'none'; row.append(el('span', { class: 'meta', text: 'No video of this shot yet. Regenerate makes one.' })); return row; }
+    if (!made) { row.dataset.segment = 'none'; row.append(el('span', { class: 'meta', text: 'No video of this shot yet.' })); return row; }
     row.dataset.segment = made.current ? 'current' : 'stale';
     const player = el('video', { class: 'ste-shot-player', src: made.url, controls: true, preload: 'metadata', playsinline: true, 'aria-label': `Video of shot ${n}` });
     player.hidden = !state.open?.has(beat.id);
@@ -126,7 +129,7 @@ export function createShotList(actions) {
         toggle.textContent = player.hidden ? 'Play its video' : 'Hide its video';
         toggle.setAttribute('aria-label', `${player.hidden ? 'Play' : 'Hide'} the video of shot ${n}`);
       } });
-    row.append(el('span', { class: 'meta', text: made.current ? `Its video is up to date (${Number(made.seconds || 0).toFixed(1)} s, sound included).` : 'Its video is out of date: the shot or a neighbour changed. Regenerate to make it again.' }), toggle, player);
+    row.append(el('span', { class: 'meta', text: made.current ? `Its video is up to date (${Number(made.seconds || 0).toFixed(1)} s, with sound).` : 'Its video is out of date: the shot or a neighbour changed.' }), toggle, player);
     return row;
   }
 
