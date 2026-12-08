@@ -12,8 +12,8 @@ import time
 from urllib.parse import quote
 import weakref
 from PIL import Image
-from core import (accounts, design_render, design_render_bridge, ffmpeg_tools, video_audio, video_blender, video_checks, video_longform,
-                  video_narration, video_plan, video_store)
+from core import (accounts, design_render, design_render_bridge, ffmpeg_tools, video_audio, video_blender, video_checks, video_delivery,
+                  video_longform, video_narration, video_plan, video_store)
 
 _jobs = {}
 _owners = {}  # job id -> the account that started it; a job is only visible to that account
@@ -54,9 +54,27 @@ def _aspect(project, aspect):
 
 
 LAYOUT_SAMPLES = 120   # the most layout samples the render worker takes (electron/designRender.js)
+# Workprint then master (Studio Film and Video Upgrade, step S2). A workprint is the whole film at half size with its real
+# soundtrack and full motion, made fast and kept as the baseline (<aspect>-wN.mp4): the worker hands each frame over at
+# half size, 3D shots draw without supersampling and with three.js whatever the video's renderer, and FFmpeg encodes at
+# its fastest setting. The master is the full render (<aspect>-vN.mp4). Both end with the delivery checks.
+MODES = ("master", "workprint")
+WORKPRINT_SCALE = .5
+WORKPRINT_CHUNK = 14400     # frames one worker job captures; a longer workprint is several jobs into one encoder
 
 
-def _job(project, aspect, job_id, times=None, frame_times=(), frames=None):
+def workprint_size(aspect):
+    w, h = video_store.ASPECTS[aspect]
+    return int(w * WORKPRINT_SCALE), int(h * WORKPRINT_SCALE)
+
+
+def _mode(mode):
+    if mode not in MODES:
+        raise ValueError("mode: choose workprint or master.")
+    return mode
+
+
+def _job(project, aspect, job_id, times=None, frame_times=(), frames=None, workprint=False):
     """The worker's job. Layout is sampled a quarter, half and three quarters into each beat, and at every frame
     kept for the checks (`frame_times`), so a sampled frame can be compared with what the rig drew there.
     `frames` = (first, count) renders only those frames of the video: one chapter of a long video
@@ -84,6 +102,9 @@ def _job(project, aspect, job_id, times=None, frame_times=(), frames=None):
            "preview": times is not None, "times": times or [], "layoutTimes": samples}
     if frames is not None:
         job.update(first=first, count=count)
+    if workprint:
+        job["path"] += "&ss=1"
+        job["scale"] = WORKPRINT_SCALE
     return job
 
 
@@ -300,16 +321,18 @@ def _register(job_id, state, coro):
     return status(job_id)
 
 
-def start(video_id, aspect, sample_of=None):
+def start(video_id, aspect, sample_of=None, mode="master"):
     """Return a reviewable job id immediately; fail before queuing without FFmpeg. The cast and style are checked and the
     job registered under the account's content lock (core/content_lock.py), so a render either registers before a
-    delete's guard looks (and holds the character or style as a running job) or is refused after the move."""
+    delete's guard looks (and holds the character or style as a running job) or is refused after the move.
+    mode "workprint" makes the fast half-size baseline instead of the master (see MODES above)."""
     from core import content_lock
+    _mode(mode)
     with content_lock.held():
-        return _start(video_id, aspect, sample_of)
+        return _start(video_id, aspect, sample_of, mode)
 
 
-def _start(video_id, aspect, sample_of):
+def _start(video_id, aspect, sample_of, mode="master"):
     project = video_store.get(video_id)
     _aspect(project, aspect)
     problems = cast_problems(project)
@@ -320,7 +343,8 @@ def _start(video_id, aspect, sample_of):
         raise ValueError("style_pack: " + " ".join(problems))
     # Pack B with Blender (core/video_blender.py) renders in parts like a long video, chaptered or not.
     renderer = video_blender.effective(project)
-    in_parts = video_store.chaptered(project) or renderer == "blender"
+    # A workprint is always one pass through the worker, drawn with three.js: no parts to keep, nothing to resume.
+    in_parts = mode == "master" and (video_store.chaptered(project) or renderer == "blender")
     if video_store.chaptered(project):
         # A long video renders chapter by chapter, resumably, and only after the person approved its plan.
         problems = video_plan.problems(project)
@@ -341,14 +365,14 @@ def _start(video_id, aspect, sample_of):
         _jobs[job["id"]]["uses"] = dependencies(project)       # still under the content lock
         return status(job["id"])
     job_id = secrets.token_hex(8)
-    state = {"id": job_id, "video_id": video_id, "aspect": aspect, "version": project["version"], "status": "queued",
+    state = {"id": job_id, "video_id": video_id, "aspect": aspect, "version": project["version"], "status": "queued", "mode": mode,
              # sample_of rides on every job, so adopt() lets the sample's own draft pack through (review finding)
              "uses": dependencies(project), "sample_of": sample_of}
-    return _register(job_id, state, _render(project, aspect, job_id))
+    return _register(job_id, state, _render(project, aspect, job_id, mode))
 
 
-async def render(video_id, aspect, sample_of=None):
-    job = start(video_id, aspect, sample_of)
+async def render(video_id, aspect, sample_of=None, mode="master"):
+    job = start(video_id, aspect, sample_of, mode)
     await _tasks[job["id"]]
     return status(job["id"])
 
@@ -363,8 +387,32 @@ async def _thread_done(function, *args):
         raise
 
 
-async def _render(project, aspect, job_id):
+async def deliver(state, project, out, *, lufs=-16, kind="master", loudness=None, made_with=None):
+    """The delivery checks on a finished render (core/video_delivery.py), recorded on its job: the report, and the
+    problems as errors. A render with problems is still kept and still "ready", marked "delivered with problems"."""
+    state["status"] = "checking the finished file"
+    try:
+        report = await _thread_done(lambda: video_delivery.deliver(
+            out, seconds=video_store.duration(project), frames=video_store.frame_count(project), fps=video_store.fps(project),
+            lufs=lufs, joins=video_delivery.joins_of(project), kind=kind, loudness=loudness, made_with=made_with))
+    except Exception as error:     # the checks themselves broke: say so as a problem, never as a pass
+        report = {"file": out.name, "kind": kind, "ok": False, "status": video_delivery.PROBLEMS, "checks": [], "passes": [],
+                  "failures": [f"The delivery checks could not run ({str(error)[:300]})."], "sheets": [], "stills": [],
+                  "audio_note": video_delivery.NOT_HEARD, "not_checked": [video_delivery.NOT_HEARD]}
+    return {"delivery": video_delivery.public(report, project["id"]), "delivered": report["status"], "problems": report["failures"]}
+
+
+def _upscaled(raw, size):
+    """A workprint's kept frame at the master's size, so the checks that read pixels at layout positions still line up."""
+    with Image.open(io.BytesIO(raw)) as image:
+        out = io.BytesIO()
+        image.convert("RGB").resize(size, Image.BILINEAR).save(out, "JPEG", quality=90)
+        return out.getvalue()
+
+
+async def _render(project, aspect, job_id, mode="master"):
     state = _jobs[job_id]
+    workprint = mode == "workprint"
     encoder = None
     temp = None
     lock = _machine()
@@ -384,24 +432,26 @@ async def _render(project, aspect, job_id):
         voice = {}
         await _thread_done(video_audio.write_wav, wav, project, voice)
         slug = aspect.replace(":", "-")
+        letter = "w" if workprint else "v"
         n = 1
-        while (folder / f"{slug}-v{n}.mp4").exists():
+        while (folder / f"{slug}-{letter}{n}.mp4").exists():
             n += 1
-        out = folder / f"{slug}-v{n}.mp4"
+        out = folder / f"{slug}-{letter}{n}.mp4"
         temp = out.with_name(out.stem + ".partial.mp4")
         fps = video_store.fps(project)
         lufs = video_audio.STORY_LUFS if video_audio.is_story(project) else -16
         loud = {"lufs": lufs} if lufs != -16 else {}      # only a Story Short changes the target
-        encoder = ffmpeg_tools.Encoder(temp, wav, fps=fps, **loud)
+        # A workprint encodes with what this computer has (the NVIDIA card only when it really works, else the processor).
+        route = await asyncio.to_thread(ffmpeg_tools.workprint_encoder) if workprint else dict(ffmpeg_tools.MASTER_ENCODER)
+        encoder = ffmpeg_tools.Encoder(temp, wav, fps=fps, **loud, **({"video_args": route["args"]} if workprint else {}))
         total = video_store.frame_count(project)
         indices = {round(i * (total - 1) / 11) for i in range(12)}
         sheet_indices = set(indices)
         # Overlay text clips (Content Studio Editor step 3): one more kept frame inside each, for the contrast check.
         from core import video_tracks
         indices |= video_tracks.check_frames(project, 0, total - 1)
-        job = _job(project, aspect, job_id, frame_times=[i / fps for i in indices])
         seen = 0
-        thumb_index = min(total - 1, thumb_frame(project, job["fps"]))
+        thumb_index = min(total - 1, thumb_frame(project, fps))
         samples, layouts, thumb = [], [], None
         state["status"] = f"rendering 0/{total}"
 
@@ -423,7 +473,16 @@ async def _render(project, aspect, job_id):
             state["status"] = f"rendering {seen}/{total}"
 
         captured = time.monotonic()
-        await design_render_bridge.video(job, consume)
+        if workprint:
+            # One worker job captures at most WORKPRINT_CHUNK frames; a long video's workprint is several, into one encoder.
+            for first in range(0, total, WORKPRINT_CHUNK):
+                count = min(WORKPRINT_CHUNK, total - first)
+                await design_render_bridge.video(
+                    _job(project, aspect, job_id if first == 0 else secrets.token_hex(8),
+                         frame_times=[i / fps for i in indices if first <= i < first + count],
+                         frames=(first, count) if total > WORKPRINT_CHUNK else None, workprint=True), consume)
+        else:
+            await design_render_bridge.video(_job(project, aspect, job_id, frame_times=[i / fps for i in indices]), consume)
         # The measured capture speed (frames a second through the render worker), for the render-speed estimates.
         state["capture_fps"] = round(total / max(1e-6, time.monotonic() - captured), 1)
         state["capture_seconds"] = round(time.monotonic() - captured, 2)
@@ -432,24 +491,39 @@ async def _render(project, aspect, job_id):
         encoder = None
         measured = await _thread_done(ffmpeg_tools.loudness, temp, *loud.values())
         frames_kept, times_kept = [f for _, f in samples], [i / fps for i, _ in samples]
+        if workprint:
+            frames_kept = await asyncio.to_thread(lambda: [_upscaled(f, video_store.ASPECTS[aspect]) for f in frames_kept])
         notes = video_checks.check(project, aspect, layouts, frames_kept, measured, voice or None)
-        notes += character_notes(project, layouts, frames_kept, times_kept)
+        if not workprint:     # the sheet-match check reads fine outlines: it runs on the master's full-size frames
+            notes += character_notes(project, layouts, frames_kept, times_kept)
         notes += video_checks.overlay_notes(project, aspect, layouts, frames_kept, times_kept)
         notes += pack_notes(project)
-        notes += video_blender.renderer_note(project)
-        sheet = folder / f"sheet-{slug}.png"
-        sheet.write_bytes(ffmpeg_tools.contact_sheet([f for i, f in samples if i in sheet_indices], 4))
-        thumb_path = folder / f"thumb-{slug}.png"
-        if thumb:
-            with Image.open(io.BytesIO(thumb)) as image:
-                image.thumbnail((480, 480))
-                image.save(thumb_path, "PNG")
+        if workprint and video_blender.wants_blender(project):
+            notes.append("Workprint drawn with three.js; the master uses Blender." if video_blender.effective(project) == "blender"
+                         else video_blender.renderer_note(project)[0])
+        elif not workprint:
+            notes += video_blender.renderer_note(project)
+        made = {}
+        if not workprint:     # the home card's picture and the 12-frame sheet belong to the master
+            sheet = folder / f"sheet-{slug}.png"
+            sheet.write_bytes(ffmpeg_tools.contact_sheet([f for i, f in samples if i in sheet_indices], 4))
+            thumb_path = folder / f"thumb-{slug}.png"
+            if thumb:
+                with Image.open(io.BytesIO(thumb)) as image:
+                    image.thumbnail((480, 480))
+                    image.save(thumb_path, "PNG")
+            made = {"sheet": sheet.name, "thumbnail": thumb_path.name}
         temp.replace(out)
-        video_store.mark_rendered(project["id"], state["version"], out.name)
+        if not workprint:     # only a master counts as this revision's finished render (exports and the delete guard read it)
+            video_store.mark_rendered(project["id"], state["version"], out.name)
+        size = workprint_size(aspect) if workprint else video_store.ASPECTS[aspect]
+        renderer = "threejs" if workprint and video_blender.effective(project) == "blender" else video_blender.effective(project)
+        checked = await deliver(state, project, out, lufs=lufs, kind=mode, loudness=measured, made_with={
+            "encoder": route["codec"], "encoder_label": route["label"], "renderer": renderer, "width": size[0], "height": size[1]})
         state.update(status="ready", file=out.name, path=str(out), loudness=measured, notes=notes, narration=voice or None, fps=fps, frames=total,
-                     renderer=video_blender.effective(project), stage=_stage_info(project),
-                     seconds=round(video_store.duration(project), 2),
-                     url=f"/api/videos/{project['id']}/renders/{out.name}", sheet=sheet.name, thumbnail=thumb_path.name)
+                     renderer=renderer, stage=_stage_info(project), seconds=round(video_store.duration(project), 2), width=size[0], height=size[1],
+                     encoder=route["codec"], encoder_label=route["label"],
+                     url=f"/api/videos/{project['id']}/renders/{out.name}", **made, **checked)
     except asyncio.CancelledError:
         state["status"] = "failed: cancelled"
     except Exception as error:

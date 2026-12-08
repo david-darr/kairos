@@ -614,6 +614,16 @@ async def main(args):
             elif args.long_form:
                 job = await long_form_run(project, result)
             else:
+                if args.workprint:
+                    # Workprint then master (Studio Film and Video Upgrade, S2): the fast half-size baseline first, timed.
+                    if args.cpu:
+                        os.environ["KAIROS_VIDEO_ENCODER"] = "libx264"     # the route a computer without an NVIDIA card takes
+                    started = time.time()
+                    first = await video_render.render(project["id"], spec["aspects"][0], mode="workprint")
+                    result["workprint"] = {**{k: v for k, v in first.items() if k != "path"}, "render_seconds": round(time.time() - started, 1)}
+                    if first["status"] != "ready":
+                        raise RuntimeError("workprint: " + first["status"])
+                    began = time.time()
                 job = await video_render.render(project["id"], spec["aspects"][0])
         finally:
             ticker.cancel()
@@ -672,6 +682,13 @@ async def main(args):
             slug = spec["aspects"][0].replace(":", "-")
             stem = args.name or "narrated-sample"
             shutil.copy2(job["path"], keep / f"{stem}.mp4")
+            if args.workprint:
+                # Both files with their delivery reports, contact sheets and join stills.
+                for name, label in ((result["workprint"]["file"], "workprint"), (job["file"], "master")):
+                    if label == "workprint":
+                        shutil.copy2(folder / name, keep / f"{stem}-workprint.mp4")
+                    shutil.copy2(folder / (name + ".delivery.json"), keep / f"{stem}-{label}-delivery.json")
+                    shutil.copytree(folder / (name + ".delivery"), keep / f"{stem}-{label}-delivery", dirs_exist_ok=True)
             if args.exports:
                 for fmt in ("webm", "gif"):
                     shutil.copy2(Path(job["path"]).with_suffix("." + fmt), keep / f"{stem}.{fmt}")
@@ -799,6 +816,8 @@ if __name__ == "__main__":
     parser.add_argument("--fps60", action="store_true")
     parser.add_argument("--exports", action="store_true")
     parser.add_argument("--reference", action="store_true")
+    parser.add_argument("--workprint", action="store_true")
+    parser.add_argument("--cpu", action="store_true")
     parser.add_argument("--speech-models", dest="speech_models")
     parsed = parser.parse_args()
     data = tempfile.mkdtemp(prefix="video-render-smoke-")

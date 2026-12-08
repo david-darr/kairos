@@ -1,0 +1,433 @@
+"""Delivery checks (S1) and workprint then master (S2), on small real files FFmpeg makes here. No Electron, no network.
+
+Needs FFmpeg and FFprobe on the machine (Kairos never installs them); the suite skips without them.
+"""
+import asyncio
+import base64
+import io
+import json
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from scripts.test_data_support import TestDataDirectory
+fixture = TestDataDirectory(prefix="video-delivery-test-")
+os.environ["JARVIS_DATA_DIR"] = fixture.name
+from PIL import Image, ImageDraw
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from core import (design_render_bridge as bridge, ffmpeg_tools, tab_api, tool_registry, video_delivery, video_export, video_render,
+                  video_store, video_tools)
+from core.middleware import require_user
+from routes import video_routes
+
+FFMPEG = ffmpeg_tools.find()
+READY = bool(FFMPEG and ffmpeg_tools.ffprobe())
+WORK = Path(fixture.name) / "clips"
+
+
+def clip(name, seconds=4.0, fps=30, audio=None, loud=True, size="320x180", extra=()):
+    """A small real MP4: a moving test picture and a tone, encoded as a render is. audio=None is the same length as the picture."""
+    WORK.mkdir(parents=True, exist_ok=True)
+    out = WORK / name
+    sound = seconds if audio is None else audio
+    argv = [FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate={fps}:duration={seconds}"]
+    if sound:
+        argv += ["-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={sound}"]
+    argv += ffmpeg_tools.VIDEO_ARGS
+    if sound:
+        argv += (ffmpeg_tools.AUDIO_ARGS if loud else ["-c:a", "aac", "-b:a", "192k", "-af", "volume=-30dB", "-ar", "48000"])
+    argv += [*extra, "-movflags", "+faststart", str(out)]
+    subprocess.run(argv, check=True, capture_output=True)
+    return out
+
+
+def by_id(report):
+    return {c["id"]: c for c in report["checks"]}
+
+
+def jpeg(size=(960, 540)):
+    im = Image.new("RGB", size, "#172536")
+    ImageDraw.Draw(im).rectangle((size[0] // 4, size[1] // 4, size[0] * 3 // 4, size[1] * 3 // 4), fill="white")
+    out = io.BytesIO()
+    im.save(out, "JPEG")
+    return out.getvalue()
+
+
+def make(**changes):
+    p = {"title": "A short story", "look": "sport", "bpm": 120, "fps": 30, "aspects": ["16:9"],
+         "beats": [{"id": "hook", "kind": "title", "bars": .5, "text": "Start here"},
+                   {"id": "end", "kind": "end", "bars": .5, "text": "Try it now"}],
+         "music": {"mood": "energetic", "volume": .7}, **changes}
+    return video_store.create(**p, owner="alice", chat_key_="chat-alice")
+
+
+@unittest.skipUnless(READY, "FFmpeg and FFprobe are needed for the delivery checks")
+class DeliveryChecks(unittest.TestCase):
+    def test_a_good_file_passes_every_check_and_writes_its_report(self):
+        good = clip("good.mp4", 4.0)
+        joins = [{"frame": 30, "before": "a", "after": "b"}, {"frame": 90, "before": "b", "after": "c"}]
+        report = video_delivery.deliver(good, seconds=4.0, frames=120, fps=30, joins=joins)
+        self.assertTrue(report["ok"], report["failures"])
+        self.assertEqual(report["status"], "delivered")
+        self.assertEqual([c["id"] for c in report["checks"]],
+                         ["decode", "duration", "frames", "av_length", "loudness", "true_peak", "sheets", "stills"])
+        self.assertEqual(report["failures"], [])
+        self.assertEqual(len(report["passes"]), 8)
+        # Always the line that the audio was measured, not listened to.
+        self.assertEqual(report["audio_note"], "The audio was measured, not listened to.")
+        self.assertIn(video_delivery.NOT_HEARD, report["not_checked"])
+        # The report is next to the render, with the paths of its sheets and stills.
+        stored = json.loads(video_delivery.report_path(good).read_text(encoding="utf-8"))
+        self.assertEqual(stored["file"], "good.mp4")
+        self.assertEqual([s["name"] for s in stored["sheets"]], ["sheet-001.png"])
+        self.assertEqual([s["name"] for s in stored["stills"]],
+                         ["first.jpg", "join-001-before.jpg", "join-001-after.jpg", "join-002-before.jpg", "join-002-after.jpg", "last.jpg"])
+        self.assertEqual([s["frame"] for s in stored["stills"]], [0, 29, 30, 89, 90, 119])
+        for item in stored["sheets"] + stored["stills"]:
+            self.assertTrue(Path(item["path"]).is_file(), item)
+        with Image.open(stored["stills"][0]["path"]) as first, Image.open(stored["stills"][-1]["path"]) as last:
+            self.assertEqual(first.size, (320, 180))
+            self.assertNotEqual(first.tobytes(), last.tobytes(), "the first and last frames are different frames")
+        self.assertEqual(video_delivery.load(good)["status"], "delivered")
+
+    def test_a_truncated_file_fails_the_decode_check(self):
+        whole = clip("whole.mp4", 4.0)
+        cut = WORK / "cut.mp4"
+        cut.write_bytes(whole.read_bytes()[:int(whole.stat().st_size * .6)])
+        report = video_delivery.deliver(cut, seconds=4.0, frames=120, fps=30)
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["status"], "delivered with problems")
+        self.assertFalse(by_id(report)["decode"]["ok"])
+        self.assertIn("does not play through cleanly", by_id(report)["decode"]["message"])
+        self.assertIn(by_id(report)["decode"]["message"], report["failures"])
+
+    def test_shorter_audio_fails_the_sound_and_picture_length_check(self):
+        short = clip("short-audio.mp4", 4.0, audio=3.0)
+        report = video_delivery.deliver(short, seconds=4.0, frames=120, fps=30)
+        checks = by_id(report)
+        self.assertTrue(checks["decode"]["ok"] and checks["duration"]["ok"] and checks["frames"]["ok"])
+        self.assertFalse(checks["av_length"]["ok"])
+        self.assertIn("The sound runs 3.", checks["av_length"]["message"])
+        self.assertEqual(report["status"], "delivered with problems")
+
+    def test_a_file_without_sound_fails(self):
+        silent = clip("no-audio.mp4", 2.0, audio=0)
+        checks = by_id(video_delivery.deliver(silent, seconds=2.0, frames=60, fps=30))
+        self.assertEqual(checks["av_length"]["message"], "The file has no sound.")
+        self.assertFalse(checks["loudness"]["ok"])
+
+    def test_a_wrong_duration_fails_length_and_frame_count(self):
+        wrong = clip("wrong-length.mp4", 3.0)
+        report = video_delivery.deliver(wrong, seconds=4.0, frames=120, fps=30)
+        checks = by_id(report)
+        self.assertFalse(checks["duration"]["ok"])
+        self.assertIn("runs 3.00 s but the timeline runs 4.00 s", checks["duration"]["message"])
+        self.assertFalse(checks["frames"]["ok"])
+        self.assertIn("has 90 frames; the timeline needs 120", checks["frames"]["message"])
+        self.assertTrue(checks["decode"]["ok"], "it is a sound file, only the wrong length")
+
+    def test_one_frame_out_is_inside_the_limit_two_are_not(self):
+        probed = {"seconds": 4.0, "video": {"seconds": 4.0, "frames": 120}, "audio": {"seconds": 4.0}}
+        self.assertTrue(all(c["ok"] for c in video_delivery.length_checks(probed, 4.0 + 1 / 30, 120, 30)))
+        self.assertFalse(video_delivery.length_checks(probed, 4.0 + 2 / 30, 120, 30)[0]["ok"])
+        late = {**probed, "audio": {"seconds": 4.0 - 2 / 30}}
+        self.assertFalse(video_delivery.length_checks(late, 4.0, 120, 30)[2]["ok"])
+
+    def test_sheets_paginate_across_the_whole_film(self):
+        long = clip("long.mp4", 16.4)
+        report = video_delivery.deliver(long, seconds=16.4, frames=492, fps=30)
+        self.assertTrue(report["ok"], report["failures"])
+        self.assertEqual([s["name"] for s in report["sheets"]], ["sheet-001.png", "sheet-002.png"])
+        self.assertEqual([(s["from"], s["to"]) for s in report["sheets"]], [(0.0, 15.0), (15.0, 16.4)])
+        with Image.open(report["sheets"][0]["path"]) as sheet:
+            self.assertEqual(sheet.size, (480 * 6, 270 * 5), "thirty 480-wide frames to a sheet, six across")
+        self.assertEqual(by_id(report)["sheets"]["count"], 2)
+
+    def test_quiet_sound_fails_loudness_and_a_hot_peak_fails_the_peak_check(self):
+        quiet = clip("quiet.mp4", 4.0, loud=False)
+        checks = by_id(video_delivery.deliver(quiet, seconds=4.0, frames=120, fps=30))
+        self.assertFalse(checks["loudness"]["ok"])
+        self.assertIn("quieter", checks["loudness"]["message"])
+        ok = video_delivery.loudness_checks({"input_i": -17.4, "input_tp": -1.0})
+        self.assertTrue(ok[0]["ok"] and ok[1]["ok"], "1.5 LU and -1.0 dBTP are inside the limits")
+        self.assertFalse(video_delivery.loudness_checks({"input_i": -17.6, "input_tp": -1.5})[0]["ok"])
+        hot = video_delivery.loudness_checks({"input_i": -16.0, "input_tp": -0.4})[1]
+        self.assertFalse(hot["ok"])
+        self.assertIn("over the -1 dBTP limit", hot["message"])
+        self.assertEqual(video_delivery.loudness_checks({"input_i": -14.2, "input_tp": -2.0}, -14)[0]["ok"], True)
+
+    def test_joins_come_from_the_beats(self):
+        project = {"bpm": 120, "fps": 30, "beats": [{"id": "a", "kind": "title", "bars": .5}, {"id": "b", "kind": "statement", "seconds": 2.01},
+                                                     {"id": "c", "kind": "end", "bars": 1}]}
+        self.assertEqual(video_delivery.joins_of(project),
+                         [{"frame": 30, "before": "a", "after": "b"}, {"frame": 91, "before": "b", "after": "c"}])
+
+    def test_the_public_report_has_links_and_no_disk_paths(self):
+        good = clip("public.mp4", 2.0)
+        report = video_delivery.deliver(good, seconds=2.0, frames=60, fps=30, made_with={"encoder": "libx264", "encoder_label": "x"})
+        shown = video_delivery.public(report, "012345abcdef")
+        self.assertNotIn(str(WORK), json.dumps(shown))
+        self.assertEqual(shown["sheets"][0]["url"], "/api/videos/012345abcdef/renders/public.mp4/delivery/sheet-001.png")
+        self.assertEqual(shown["made_with"]["encoder"], "libx264")
+        self.assertTrue(video_delivery.picture(good, "first.jpg").is_file())
+        for name in ("../public.mp4", "sheet-1.png", "first.jpg/..", "report.json"):
+            with self.assertRaises(LookupError):
+                video_delivery.picture(good, name)
+        self.assertTrue(video_delivery.frame_at(good, 1.0).startswith(b"\xff\xd8"))
+        lines = video_delivery.summary_lines(shown)
+        self.assertEqual(lines[0], "Delivery checks: all passed.")
+        self.assertEqual(lines[-1], "The audio was measured, not listened to.")
+
+    def test_exports_are_checked_against_their_master(self):
+        master = clip("16-9-v1.mp4", 3.0)
+        mov = video_export.mov(master, WORK / "16-9-v1.mov")
+        report = video_delivery.deliver_export(mov, master, "mov")
+        self.assertTrue(report["ok"], report["failures"])
+        self.assertEqual([c["id"] for c in report["checks"]], ["decode", "duration", "frames", "av_length"])
+        made = video_export.gif(master, WORK / "16-9-v1.gif", 0., 2.0)
+        gif = video_delivery.deliver_export(WORK / "16-9-v1.gif", master, "gif", seconds=made["seconds"])
+        self.assertTrue(gif["ok"], gif["failures"])
+        self.assertIn("Sound: a GIF has none.", gif["not_checked"])
+        # An export cut short is caught against its master.
+        short = clip("short.mp4", 2.0)
+        bad = video_delivery.deliver_export(video_export.mov(short, WORK / "short.mov"), master, "mov")
+        self.assertFalse(bad["ok"])
+        self.assertIn("the MP4 it was made from", bad["failures"][0])
+
+
+@unittest.skipUnless(READY, "FFmpeg is needed for the encoder checks")
+class EncoderChoice(unittest.TestCase):
+    """The workprint encoder is picked by what this computer's FFmpeg can really do; nothing needs a GPU."""
+    def setUp(self):
+        ffmpeg_tools._encoders.clear()
+        self.addCleanup(ffmpeg_tools._encoders.clear)
+        self.addCleanup(os.environ.pop, "KAIROS_VIDEO_ENCODER", None)
+        os.environ.pop("KAIROS_VIDEO_ENCODER", None)
+
+    def test_without_nvenc_the_workprint_encodes_on_the_processor(self):
+        with patch.object(ffmpeg_tools, "_nvenc_works", return_value=False) as probe:
+            picked = ffmpeg_tools.workprint_encoder()
+            self.assertEqual(picked["codec"], "libx264")
+            self.assertEqual(picked["args"], ffmpeg_tools.WORKPRINT_VIDEO_ARGS)
+            self.assertIn("ultrafast", picked["args"])
+            self.assertNotIn("h264_nvenc", picked["args"])
+            self.assertIn("processor", picked["label"])
+            ffmpeg_tools.workprint_encoder()
+            self.assertEqual(probe.call_count, 1, "found once and remembered")
+        # The processor route really encodes a half-size workprint with sound, and the file passes its checks.
+        wav = WORK / "tone.wav"
+        WORK.mkdir(parents=True, exist_ok=True)
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=2", "-ac", "2", str(wav)],
+                       check=True, capture_output=True)
+        out = WORK / "cpu-workprint.mp4"
+        encoder = ffmpeg_tools.Encoder(out, wav, fps=30, video_args=picked["args"])
+        frame = jpeg()
+        for _ in range(60):
+            encoder.write(frame)
+        encoder.finish()
+        probed = ffmpeg_tools.probe(out)
+        self.assertEqual((probed["video"]["width"], probed["video"]["height"], probed["video"]["frames"]), (960, 540, 60))
+        report = video_delivery.deliver(out, seconds=2.0, frames=60, fps=30, kind="workprint")
+        self.assertTrue(report["ok"], report["failures"])
+
+    def test_nvenc_listed_but_not_working_falls_back(self):
+        real = subprocess.run
+
+        def run(argv, *args, **kwargs):
+            if "-encoders" in argv:
+                return subprocess.CompletedProcess(argv, 0, b" V....D h264_nvenc           NVIDIA NVENC H.264 encoder (codec h264)\n", b"")
+            if "h264_nvenc" in argv:     # the test encode: no NVIDIA card, or a driver too old
+                return subprocess.CompletedProcess(argv, 1, b"", b"Cannot load nvcuda.dll")
+            return real(argv, *args, **kwargs)
+        with patch.object(ffmpeg_tools.subprocess, "run", side_effect=run):
+            self.assertFalse(ffmpeg_tools._nvenc_works(FFMPEG))
+            self.assertEqual(ffmpeg_tools.workprint_encoder()["codec"], "libx264")
+
+    def test_nvenc_is_used_only_when_listed_and_its_test_encode_works(self):
+        def run(argv, *args, **kwargs):
+            if "-encoders" in argv:
+                return subprocess.CompletedProcess(argv, 0, b" V....D libx264              H.264\n V....D h264_nvenc           NVIDIA\n", b"")
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+        with patch.object(ffmpeg_tools.subprocess, "run", side_effect=run):
+            self.assertEqual(ffmpeg_tools.workprint_encoder()["codec"], "h264_nvenc")
+        ffmpeg_tools._encoders.clear()
+
+        def absent(argv, *args, **kwargs):
+            return subprocess.CompletedProcess(argv, 0, b" V....D libx264              H.264\n", b"")
+        with patch.object(ffmpeg_tools.subprocess, "run", side_effect=absent) as calls:
+            self.assertEqual(ffmpeg_tools.workprint_encoder()["codec"], "libx264")
+            self.assertEqual(calls.call_count, 1, "no test encode when FFmpeg does not list it")
+
+    def test_the_setting_keeps_it_on_the_processor(self):
+        os.environ["KAIROS_VIDEO_ENCODER"] = "libx264"
+        with patch.object(ffmpeg_tools, "_nvenc_works", return_value=True) as probe:
+            self.assertEqual(ffmpeg_tools.workprint_encoder()["codec"], "libx264")
+            probe.assert_not_called()
+
+    def test_the_master_never_depends_on_a_graphics_card(self):
+        self.assertEqual(ffmpeg_tools.MASTER_ENCODER["codec"], "libx264")
+        self.assertIn("libx264", ffmpeg_tools.VIDEO_ARGS)
+
+
+@unittest.skipUnless(READY, "FFmpeg and FFprobe are needed for the render checks")
+class WorkprintThenMaster(unittest.IsolatedAsyncioTestCase):
+    """The render path with a stand-in worker and the real encoder: a workprint, then a master, each with its report."""
+    async def asyncSetUp(self):
+        bridge._queue = None
+        bridge._pending.clear()
+        bridge._video_parts.clear()
+        ffmpeg_tools._encoders.clear()
+        self.stream = bridge.worker_stream()
+        await anext(self.stream)
+
+    async def asyncTearDown(self):
+        await self.stream.aclose()
+        bridge._queue = None
+        ffmpeg_tools._encoders.clear()
+
+    async def worker(self, seen):
+        packet = {}
+        while packet.get("kind") != "video":     # the stream also carries keep-alives and cancels
+            line = await anext(self.stream)
+            packet = json.loads(line.split("data: ")[1]) if "data: " in line else {}
+        seen.append(packet)
+        total = packet["frames"]
+        size = (packet["w"] // 2, packet["h"] // 2) if packet.get("scale") == .5 else (packet["w"], packet["h"])
+        frame = base64.b64encode(jpeg(size)).decode()
+        for part, offset in enumerate(range(0, total, 15)):
+            raw = json.dumps({"frames": [frame] * min(15, total - offset), "layouts": []}).encode()
+            self.assertTrue(await bridge.complete_video(packet["id"], raw, part))
+        self.assertTrue(await bridge.complete_video(packet["id"], json.dumps({"frames": total}).encode()))
+
+    async def test_workprint_then_master(self):
+        p = make()
+        folder = video_store._folder(p["id"]) / "renders"
+        with self.assertRaises(ValueError):
+            video_render.start(p["id"], "16:9", mode="draft")
+        seen = []
+        with patch.object(bridge, "available", return_value=True), patch.object(ffmpeg_tools, "_nvenc_works", return_value=False):
+            work = asyncio.create_task(self.worker(seen))
+            first = await video_render.render(p["id"], "16:9", mode="workprint")
+            await work
+        self.assertEqual(first["status"], "ready", first)
+        self.assertEqual((first["mode"], first["file"]), ("workprint", "16-9-w1.mp4"))
+        # The worker was asked for half-size frames and no supersampling; the file is half size, fast settings, real sound.
+        self.assertEqual(seen[0]["scale"], .5)
+        self.assertTrue(seen[0]["path"].endswith("&ss=1"))
+        self.assertEqual((seen[0]["w"], seen[0]["h"]), (1920, 1080), "the page still lays out at the master's size")
+        self.assertEqual((first["width"], first["height"]), (960, 540))
+        self.assertEqual(first["encoder"], "libx264")
+        probed = ffmpeg_tools.probe(folder / "16-9-w1.mp4")
+        self.assertEqual((probed["video"]["width"], probed["video"]["height"]), (960, 540))
+        self.assertIsNotNone(probed["audio"])
+        self.assertEqual(first["delivered"], "delivered", first["problems"])
+        self.assertEqual(first["delivery"]["kind"], "workprint")
+        self.assertEqual(first["delivery"]["made_with"]["encoder_label"], "this computer's processor (libx264)")
+        self.assertEqual(len([s for s in first["delivery"]["stills"] if s.get("join")]), 2, "both sides of the one join")
+        self.assertTrue((folder / "16-9-w1.mp4.delivery.json").is_file())
+        self.assertTrue((folder / "16-9-w1.mp4.delivery" / "sheet-001.png").is_file())
+        # A workprint is the baseline, not the finished render: no thumbnail, and exports still need a master.
+        self.assertFalse((folder / "thumb-16-9.png").exists())
+        self.assertFalse((folder / "rendered.json").exists())
+        self.assertEqual(video_export._ready_master(p["id"], "16:9", first["version"]), (None, None))
+
+        with patch.object(bridge, "available", return_value=True):
+            work = asyncio.create_task(self.worker(seen))
+            master = await video_render.render(p["id"], "16:9")
+            await work
+        self.assertEqual(master["status"], "ready", master)
+        self.assertEqual((master["mode"], master["file"]), ("master", "16-9-v1.mp4"))
+        self.assertNotIn("scale", seen[1])
+        self.assertNotIn("ss=1", seen[1]["path"])
+        self.assertEqual((master["width"], master["height"]), (1920, 1080))
+        self.assertEqual(master["delivered"], "delivered", master["problems"])
+        self.assertTrue((folder / "16-9-w1.mp4").is_file(), "the workprint is kept beside the master")
+        self.assertTrue((folder / "thumb-16-9.png").is_file())
+        self.assertEqual(video_export._ready_master(p["id"], "16:9", master["version"])[0], folder / "16-9-v1.mp4")
+
+        # Studio lists both, with each file's report, and the routes serve the report, its pictures and a frame at a time.
+        listed = tab_api.video_resources(p["id"], "alice")
+        self.assertIn("16-9-w1.mp4", listed["renders"])
+        self.assertIn("16-9-v1.mp4", listed["renders"])
+        self.assertEqual({k: v["status"] for k, v in listed["delivery"].items()}, {"16-9-w1.mp4": "delivered", "16-9-v1.mp4": "delivered"})
+        self.assertNotIn(str(folder), json.dumps(listed["delivery"]))
+        app = FastAPI()
+        app.include_router(video_routes.router)
+        app.dependency_overrides[require_user] = lambda: "alice"
+        client = TestClient(app)
+        base = f"/api/videos/{p['id']}/renders"
+        self.assertEqual(client.get(f"{base}/16-9-w1.mp4").status_code, 200)
+        report = client.get(f"{base}/16-9-w1.mp4/delivery")
+        self.assertEqual(report.status_code, 200)
+        self.assertEqual(report.json()["audio_note"], "The audio was measured, not listened to.")
+        self.assertEqual(client.get(report.json()["sheets"][0]["url"]).headers["content-type"], "image/png")
+        self.assertEqual(client.get(f"{base}/16-9-w1.mp4/delivery/first.jpg").status_code, 200)
+        self.assertEqual(client.get(f"{base}/16-9-w1.mp4/delivery/..%2F16-9-w1.mp4").status_code, 404)
+        self.assertEqual(client.get(f"{base}/16-9-w9.mp4/delivery").status_code, 404)
+        for name in ("16-9-w1.mp4", "16-9-v1.mp4"):
+            shot = client.get(f"{base}/{name}/frame?t=0.5")
+            self.assertEqual((shot.status_code, shot.headers["content-type"]), (200, "image/jpeg"))
+        self.assertEqual(client.get(f"{base}/16-9-w1.mp4/frame?t=99").status_code, 404)
+        job = client.get(f"/api/video-jobs/{first['id']}").json()
+        self.assertEqual((job["delivered"], job["mode"]), ("delivered", "workprint"))
+        self.assertNotIn("path", job)
+        self.assertEqual(client.post(f"/api/videos/{p['id']}/render", json={"aspect": "16:9", "mode": "rough"}).status_code, 422)
+        self.assertEqual(client.post(f"/api/videos/{p['id']}/render", json={"aspect": "16:9", "mode": "workprint", "format": "gif"}).status_code, 422)
+
+    async def test_a_bad_file_finishes_delivered_with_problems(self):
+        p = make()
+
+        class Encoder:     # an encoder that drops the last second: the file is real, and too short
+            def __init__(self, path, wav, fps=30, **_):
+                self.real = ffmpeg_tools_Encoder(path, wav, fps=fps)
+                self.count = 0
+
+            def write(self, raw):
+                self.count += 1
+                if self.count <= 30:
+                    self.real.write(raw)
+
+            def finish(self):
+                return self.real.finish()
+
+            def abort(self):
+                self.real.abort()
+        ffmpeg_tools_Encoder = ffmpeg_tools.Encoder
+        seen = []
+        with patch.object(bridge, "available", return_value=True), patch.object(ffmpeg_tools, "Encoder", Encoder):
+            work = asyncio.create_task(self.worker(seen))
+            job = await video_render.render(p["id"], "16:9")
+            await work
+        self.assertEqual(job["status"], "ready", "the job finishes and the file is kept")
+        self.assertEqual(job["delivered"], "delivered with problems")
+        self.assertTrue(any("frames; the timeline needs 60" in text for text in job["problems"]), job["problems"])
+        self.assertFalse(job["delivery"]["ok"])
+        lines = video_tools._delivery_lines(job)
+        self.assertTrue(lines[0].startswith("Delivery checks: DELIVERED WITH PROBLEMS"))
+        self.assertIn("The audio was measured, not listened to.", lines)
+
+
+class ToolText(unittest.TestCase):
+    def test_the_model_is_told_to_make_a_workprint_first(self):
+        tool = tool_registry._REGISTRY["video_render"]
+        self.assertIn("video_render(mode=workprint)", video_tools.FLOW)
+        self.assertLess(video_tools.FLOW.index("mode=workprint"), video_tools.FLOW.index("mode=master"))
+        self.assertIn("mode=workprint", tool.description)
+        schema = json.dumps(tool.schema if hasattr(tool, "schema") else tool.parameters)
+        self.assertIn('"workprint"', schema)
+        self.assertIn('"master"', schema)
+        self.assertEqual(video_render._mode("master"), "master")
+        self.assertNotIn("—", video_tools.FLOW)
+
+
+if __name__ == "__main__":
+    try:
+        unittest.main()
+    finally:
+        fixture.cleanup()

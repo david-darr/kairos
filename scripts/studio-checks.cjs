@@ -236,7 +236,7 @@ async function serve(req, res) {
       Object.assign(project, structuredClone(prior), { version: project.version + 1 }); return json(res, project);
     }
     if (p === `/api/videos/${id}/render`) {
-      const job = { id: 'job' + (jobs.length + 1), video_id: id, aspect: body.aspect, status: 'rendering 0/180', polls: 0, ...(body.format && body.format !== 'mp4' ? { kind: 'export', format: body.format, status: 'rendering the MP4 first' } : {}) };
+      const job = { id: 'job' + (jobs.length + 1), video_id: id, aspect: body.aspect, mode: body.mode || 'master', status: 'rendering 0/180', polls: 0, ...(body.format && body.format !== 'mp4' ? { kind: 'export', format: body.format, status: 'rendering the MP4 first' } : {}) };
       jobs.push(job); return json(res, job);
     }
     if (p.startsWith('/api/video-jobs/')) {
@@ -248,11 +248,26 @@ async function serve(req, res) {
         if (job.status === 'ready' && job.kind === 'export') {
           const slug = job.aspect.replace(':', '-'); Object.assign(job, { file: `${slug}-v1.${job.format}`, bytes: 1572864, seconds_spent: 4.2, notes: [] });
         } else if (job.status === 'ready') {
-          const slug = job.aspect.replace(':', '-'); job.file = `${slug}-v1.mp4`; job.notes = ['The end card stays still.'];
-          if (!renders.includes(job.file)) renders.push(job.file, `sheet-${slug}.png`, 'soundtrack.wav');
+          const slug = job.aspect.replace(':', '-'), work = job.mode === 'workprint'; job.file = `${slug}-${work ? 'w' : 'v'}1.mp4`; job.notes = ['The end card stays still.'];
+          // The delivery checks (core/video_delivery.py): the master passes, the workprint has one failed check.
+          const base = `/api/videos/${id}/renders/${job.file}/delivery/`;
+          const checks = [{ id: 'decode', label: 'Plays through', ok: true, message: 'Every frame and all the sound decode without an error.' },
+            { id: 'av_length', label: 'Sound and picture length', ok: !work, message: work ? 'The sound runs 5.20 s and the picture 6.00 s: 0.80 s apart, and one frame (0.033 s) is the limit.' : 'Sound and picture are the same length (sound 6.00 s, picture 6.00 s).' }];
+          job.delivered = work ? 'delivered with problems' : 'delivered';
+          job.delivery = { file: job.file, kind: job.mode, ok: !work, status: job.delivered, checks, passes: checks.filter(c => c.ok).map(c => c.message), failures: checks.filter(c => !c.ok).map(c => c.message),
+            made_with: { encoder: 'libx264', encoder_label: "this computer's processor (libx264)", renderer: '2d-engine', width: work ? 960 : 1920, height: work ? 540 : 1080 },
+            sheets: [{ name: 'sheet-001.png', from: 0, to: 6, url: base + 'sheet-001.png' }],
+            stills: [{ name: 'first.jpg', what: 'first frame', frame: 0, time: 0, url: base + 'first.jpg' }, { name: 'join-001-before.jpg', what: 'before a join', join: 1, frame: 59, time: 1.967, url: base + 'join-001-before.jpg' }],
+            audio_note: 'The audio was measured, not listened to.', not_checked: ['The audio was measured, not listened to.'] };
+          if (!renders.includes(job.file)) renders.push(job.file, ...(work ? [] : [`sheet-${slug}.png`, 'soundtrack.wav']));
         }
       }
       return json(res, job);
+    }
+    // A delivery picture or a compare frame of a finished render: a flat picture stands in.
+    if (/^\/api\/videos\/[a-f0-9]{12}\/renders\/[^/]+\/(delivery\/[^/]+|frame)$/.test(p)) {
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' });
+      return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270"><rect width="480" height="270" fill="#31506b"/></svg>');
     }
     if (p === '/api/tab-studio/chat') return json(res, { session_id: 's1' });
     if (p === '/api/chat/live/events') {  // The chat's live stream: an open, quiet event stream.
@@ -484,12 +499,41 @@ app.whenReady().then(async () => {
     await wait("document.querySelector('.studio-stage canvas')?.height===1920");
     assert.ok(await js("(() => { const f = document.querySelector('.ste-frame').getBoundingClientRect(); return Math.abs(f.width / f.height - 9 / 16) < .02; })()"), 'The preview keeps its aspect');
     await tab('render');
-    await click('Render 16:9');
+    await click('Make master');
     await wait("document.querySelector('.studio-job')?.textContent.includes('rendering')");
     await wait("document.querySelector('.studio-job')?.textContent.includes('encoding')");
     await wait("!!document.querySelector('.studio-download video')");
+    assert.equal(writes.filter(w => w.path === `/api/videos/${id}/render`).at(-1).body.mode, 'master', 'Make master asks for the master');
     assert.equal(await js("document.querySelectorAll('.studio-download a[download]').length"), 3);
     assert.ok(await js("document.querySelector('.studio-job').textContent.includes('end card stays still')"));
+    // The delivery panel: the master's checks passed, as pass rows, with the line that the audio was not listened to.
+    assert.equal(await js("document.querySelector('.studio-download[data-render-mode=master] .studio-delivery').dataset.delivery"), 'ok');
+    assert.equal(await js("document.querySelectorAll('.studio-download[data-render-mode=master] .studio-delivery-rows li[data-ok=true]').length"), 2);
+    assert.ok(await js("document.querySelector('.studio-delivery').textContent.includes('The audio was measured, not listened to.')"));
+    assert.ok(await js("document.querySelector('.studio-delivery').textContent.includes(\"encoded on this computer's processor (libx264)\")"), 'The panel says which route made the file');
+    // Workprint then master: a workprint is listed beside the master, its failed check is an error, not a note.
+    await click('Make workprint');
+    await wait("!!document.querySelector('.studio-workprint video')");
+    assert.equal(writes.filter(w => w.path === `/api/videos/${id}/render`).at(-1).body.mode, 'workprint', 'Make workprint asks for a workprint');
+    assert.equal(await js("document.querySelector('.studio-workprint .studio-delivery').dataset.delivery"), 'problems');
+    assert.ok(await js("document.querySelector('.studio-workprint .studio-delivery h5').textContent.startsWith('Delivered with problems')"));
+    assert.ok(await js("document.querySelector('.studio-workprint li[data-ok=false]').textContent.includes('0.80 s apart')"));
+    assert.ok(await js("[...document.querySelectorAll('.studio-job strong')].some(n => /Workprint MP4.*delivered with problems/.test(n.textContent))"), 'The job is marked delivered with problems');
+    // Sheets and stills open full size.
+    await js("document.querySelector('.studio-workprint .studio-delivery details').open = true");
+    await wait("!!document.querySelector('.studio-workprint .studio-delivery-picture img')");
+    await js("document.querySelector('.studio-workprint .studio-delivery-picture').click()");
+    await wait("!!document.querySelector('dialog.studio-lightbox[open] img')");
+    await capture('desktop-delivery-lightbox');
+    await js("document.querySelector('dialog.studio-lightbox button').click()");
+    await wait("!document.querySelector('dialog.studio-lightbox')");
+    // The two-up compare: the same time from the workprint and the master.
+    assert.ok(await js("(() => { const a = document.querySelector('.studio-compare img[data-compare=workprint]'), b = document.querySelector('.studio-compare img[data-compare=master]'); return a.src.includes('16-9-w1.mp4/frame?t=') && b.src.includes('16-9-v1.mp4/frame?t=') && a.src.split('?')[1] === b.src.split('?')[1]; })()"), 'Workprint and master frames at the same time');
+    await js("document.querySelector('.studio-compare').scrollIntoView()");
+    await capture('desktop-delivery');
+    await js("document.querySelector('.studio-workprint .studio-delivery').scrollIntoView()");
+    await capture('desktop-delivery-panel');
+    assert.equal(await js("document.querySelectorAll('.studio-download[data-render-mode=master] a[download]').length"), 3);
     await capture('desktop-render');
     await tab('history');
     await wait("[...document.querySelectorAll('.studio-view button')].some(n=>n.textContent.startsWith('Restore version'))");

@@ -1442,7 +1442,7 @@ async function editor(host, id, looks, back, parentDisposed) {
     const stopped = job.status === 'paused' || job.status === 'interrupted' || job.status === 'failed' || job.status.startsWith('failed:');
     const done = (job.chapters || []).filter(c => c.state === 'done').length, count = (job.chapters || []).length;
     const overall = job.frames_total ? Math.round((job.frames_done ?? (job.chapters || []).reduce((n, c) => n + (c.state === 'done' ? c.frames : c.done || 0), 0)) / job.frames_total * 100) : 0;
-    const head = job.status === 'ready' ? 'Ready' : stopped ? (STOPPED[job.status] || 'Failed') : job.status === 'joining' ? 'Joining the chapters' : job.status === 'narrating' ? 'Narrating' : `Rendering ${overall}%`;
+    const head = job.status === 'ready' ? (job.delivered === 'delivered with problems' ? 'Delivered with problems' : 'Ready') : stopped ? (STOPPED[job.status] || 'Failed') : job.status === 'joining' ? 'Joining the chapters' : job.status === 'narrating' ? 'Narrating' : `Rendering ${overall}%`;
     const facts = [`${done} of ${count} chapters done`];
     if (job.fps) facts.push(`${Number(job.fps).toFixed(1)} frames a second`);
     if (!stopped && job.status !== 'ready' && job.eta_seconds) facts.push(minutes(job.eta_seconds));
@@ -1462,10 +1462,90 @@ async function editor(host, id, looks, back, parentDisposed) {
     for (const note of job.notes || []) item.append(el('p', { text: typeof note === 'string' ? note : JSON.stringify(note), class: 'studio-note' }));
     return item;
   }
+  // -- delivery checks (core/video_delivery.py): what was checked on the finished file, as pass and fail rows, with the
+  // contact sheets and the stills at the joins. A failed check is an error here, not a note.
+  function showPicture(url, caption) {
+    const dialog = el('dialog', { class: 'studio-lightbox', 'aria-label': caption });
+    const close = el('button', { type: 'button', class: 'btn', text: 'Close' });
+    close.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => dialog.remove());
+    dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+    dialog.append(el('div', { class: 'studio-actions' }, [el('strong', { text: caption }), close]), el('img', { src: url, alt: caption }));
+    host.append(dialog); dialog.showModal(); close.focus();
+  }
+  function pictureGrid(items, captionOf) {
+    return el('div', { class: 'studio-delivery-pictures' }, items.map(item => {
+      const caption = captionOf(item);
+      const open = el('button', { type: 'button', class: 'studio-delivery-picture', 'aria-label': `Open ${caption} full size`, title: caption },
+        [el('img', { src: item.url, alt: caption, loading: 'lazy' }), el('span', { class: 'meta', text: caption })]);
+      open.addEventListener('click', () => showPicture(item.url, caption));
+      return open;
+    }));
+  }
+  const timeLabel = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
+  function deliveryPanel(report) {
+    if (!report) return null;
+    const failed = (report.checks || []).filter(c => !c.ok).length;
+    const box = el('section', { class: 'studio-delivery', 'aria-label': 'Delivery checks', 'data-delivery': report.ok ? 'ok' : 'problems', 'data-delivery-file': report.file || '' }, [
+      el('h5', { text: report.ok ? 'Delivery checks passed' : `Delivered with problems (${failed || report.failures.length})` })]);
+    const rows = el('ul', { class: 'studio-delivery-rows' });
+    for (const check of report.checks || []) rows.append(el('li', { 'data-ok': String(check.ok) }, [
+      el('span', { class: 'studio-delivery-mark', text: check.ok ? 'Pass' : 'Fail' }), el('strong', { text: check.label }), el('span', { text: check.message })]));
+    // The checks themselves could not run: the reason is the only row.
+    if (!(report.checks || []).length) for (const text of report.failures || []) rows.append(el('li', { 'data-ok': 'false' }, [
+      el('span', { class: 'studio-delivery-mark', text: 'Fail' }), el('strong', { text: 'Checks' }), el('span', { text })]));
+    box.append(rows);
+    const made = report.made_with;
+    const facts = [report.audio_note];
+    if (made?.encoder_label) facts.push(`Made at ${made.width} x ${made.height}, encoded on ${made.encoder_label}` +
+      ({ blender: ', 3D shots drawn by Blender', threejs: ', 3D shots drawn by three.js' }[made.renderer] || '') + '.');
+    for (const text of (report.not_checked || []).filter(t => t !== report.audio_note)) facts.push(text);
+    box.append(el('p', { class: 'meta', text: facts.filter(Boolean).join(' ') }));
+    const keep = (key, summary, body) => {
+      const id = `${report.file}:${key}`, details = el('details', { class: 'disclosure-panel' }, [el('summary', { text: summary })]);
+      // The pictures load only when the person opens the section, and it stays open across redraws.
+      const fill = () => { if (!details.dataset.filled) { details.dataset.filled = '1'; details.append(body()); } };
+      view.deliveryOpen ||= {};
+      if (view.deliveryOpen[id]) { details.open = true; fill(); }
+      details.addEventListener('toggle', () => { view.deliveryOpen[id] = details.open; if (details.open) fill(); });
+      return details;
+    };
+    if (report.sheets?.length) box.append(keep('sheets', `Contact sheets of the whole video (${report.sheets.length})`,
+      () => pictureGrid(report.sheets, s => `Contact sheet, ${timeLabel(s.from)} to ${timeLabel(s.to)}`)));
+    if (report.stills?.length) box.append(keep('stills', `First, last and join frames (${report.stills.length})`,
+      () => pictureGrid(report.stills, s => s.join ? `${s.what === 'before a join' ? 'Before' : 'After'} join ${s.join} at ${timeLabel(s.time)}` : `${s.what === 'first frame' ? 'First' : 'Last'} frame`)));
+    return box;
+  }
+  const deliveryOf = file => jobs.find(j => j.file === file && j.status === 'ready' && j.delivery)?.delivery || resources.delivery?.[file] || null;
+  // Workprint and master side by side at the same time: one still from each finished file.
+  function comparePanel(workprints, masters) {
+    if (!workprints.length || !masters.length) return null;
+    const pick = view.compare ||= {};
+    if (!workprints.includes(pick.work)) pick.work = workprints.at(-1);
+    if (!masters.includes(pick.master)) pick.master = masters.find(f => f.split('-v')[0] === pick.work.split('-w')[0]) || masters.at(-1);
+    if (!Number.isFinite(pick.t)) pick.t = Math.round(time * 10) / 10;
+    const frameUrl = file => `${endpoint}/renders/${file}/frame?t=${Math.max(0, Number(pick.t) || 0).toFixed(3)}`;
+    const left = el('img', { alt: 'Workprint frame', 'data-compare': 'workprint' }), right = el('img', { alt: 'Master frame', 'data-compare': 'master' });
+    const show = () => { left.src = frameUrl(pick.work); right.src = frameUrl(pick.master); };
+    const at = el('input', { type: 'number', min: '0', max: String(Math.max(0, total() - .05).toFixed(2)), step: '0.1', value: String(pick.t), 'aria-label': 'Compare at this time, in seconds' });
+    at.addEventListener('change', () => { pick.t = Math.min(Math.max(0, Number(at.value) || 0), Math.max(0, total() - .05)); at.value = String(pick.t); show(); });
+    show();
+    return el('section', { class: 'ste-group studio-compare', 'aria-label': 'Compare workprint and master', 'data-group': 'compare' }, [el('h4', { text: 'Compare workprint and master' }),
+      el('p', { class: 'meta', text: 'The same moment from each file, side by side.' }),
+      el('div', { class: 'studio-actions' }, [select('Workprint to compare', workprints, pick.work, value => { pick.work = value; show(); }),
+        select('Master to compare', masters, pick.master, value => { pick.master = value; show(); }),
+        el('label', { class: 'studio-compare-time' }, [el('span', { class: 'meta', text: 'Time (s)' }), at]),
+        button('Use the playhead', () => { pick.t = Math.round(time * 10) / 10; at.value = String(pick.t); show(); })]),
+      el('div', { class: 'studio-compare-pair' }, [el('figure', {}, [left, el('figcaption', { class: 'meta', text: 'Workprint' })]), el('figure', {}, [right, el('figcaption', { class: 'meta', text: 'Master' })])])]);
+  }
   function drawJobs() {
+    const chosen = ['all', ...state.p.aspects].includes(view.renderAspect) ? view.renderAspect : state.p.aspects[0];
+    const renderAspect = select('Aspect to render', [...state.p.aspects.map(a => [a, a]), ...(state.p.aspects.length > 1 ? [['all', 'All chosen aspects']] : [])], chosen, value => { view.renderAspect = value; });
+    const wanted = () => renderAspect.value === 'all' ? state.p.aspects : [renderAspect.value];
     queue.replaceChildren(el('h3', { text: 'Render queue and downloads' }), el('div', { class: 'studio-actions' }, [
-      ...ASPECTS.map(a => button('Render ' + a, () => startRender([a]))), button('Render chosen aspects', () => startRender(state.p.aspects)),
-    ]), el('p', { class: 'meta', text: `MP4 at ${state.p.fps || 30} frames a second, the file YouTube posting uses.` }));
+      renderAspect, button('Make workprint', () => startRender(wanted(), 'workprint'), { title: 'The whole video at half size with its real sound, made fast' }),
+      button('Make master', () => startRender(wanted(), 'master'), { class: 'btn primary', title: 'The full-size MP4' }),
+    ]), el('p', { class: 'meta', text: `Make a workprint first: the whole video at half size with its real sound, made fast, to check before the master. The master is the full-size MP4 at ${state.p.fps || 30} frames a second, the file YouTube posting uses. Every finished file is checked.` }));
     // Step 6: other formats, encoded from the MP4 of this version (rendered first when it is not there yet).
     const exportAspect = select('Export aspect', state.p.aspects, view.aspect && state.p.aspects.includes(view.aspect) ? view.aspect : state.p.aspects[0], () => {});
     const work = Number.isFinite(view.inPoint) || Number.isFinite(view.outPoint);
@@ -1491,8 +1571,9 @@ async function editor(host, id, looks, back, parentDisposed) {
     }
     for (const job of jobs) {
       if (job.kind === 'long') { queue.append(longJob(job)); continue; }
-      const what = job.kind === 'export' ? `${job.aspect} · ${String(job.format).toUpperCase()}` : `${job.aspect} · MP4 ${job.fps || state.p.fps || 30} fps`;
-      const item = el('article', { class: 'card studio-job', 'data-job-id': job.id, 'data-job-kind': job.kind || 'render' }, [el('strong', { text: `${what} · ${job.status}` })]);
+      const what = job.kind === 'export' ? `${job.aspect} · ${String(job.format).toUpperCase()}` : `${job.aspect} · ${job.mode === 'workprint' ? 'Workprint' : 'Master'} MP4 ${job.fps || state.p.fps || 30} fps`;
+      const said = job.status === 'ready' && job.delivered === 'delivered with problems' ? 'delivered with problems' : job.status;
+      const item = el('article', { class: 'card studio-job', 'data-job-id': job.id, 'data-job-kind': job.kind || 'render', 'data-job-mode': job.mode || '' }, [el('strong', { text: `${what} · ${said}` })]);
       if (job.status === 'ready' && job.kind === 'export') item.append(el('p', { class: 'meta', text: `${megabytes(job.bytes)}${job.fps ? `, ${job.fps} frames a second, ${job.long_side} px` : ''}, made in ${Number(job.seconds_spent || 0).toFixed(1)} s` }),
         el('a', { class: 'btn', href: endpoint + '/renders/' + job.file, download: job.file, text: `Download ${String(job.format).toUpperCase()}` }));
       if (job.status === 'ready' && job.kind !== 'export' && job.capture_seconds) item.append(el('p', { class: 'meta', text: `${job.frames} frames captured in ${job.capture_seconds.toFixed(1)} s (${job.capture_fps} a second).` }));
@@ -1500,24 +1581,37 @@ async function editor(host, id, looks, back, parentDisposed) {
       if (match) item.append(el('progress', { max: match[2], value: match[1], 'aria-label': 'Frames rendered' }));
       if (!job.status.startsWith('failed:') && job.status !== 'ready') item.append(button('Cancel render', async () => { Object.assign(job, await write(`/api/video-jobs/${job.id}/cancel`, {})); drawJobs(); }));
       for (const note of job.notes || []) item.append(el('p', { text: typeof note === 'string' ? note : JSON.stringify(note), class: 'studio-note' }));
+      // An export's checks show on its job; an MP4's show with its file below.
+      if (job.kind === 'export' && job.status === 'ready') { const checks = deliveryPanel(job.delivery); if (checks) item.append(checks); }
       queue.append(item);
     }
-    const files = [...new Set([...resources.renders, ...jobs.filter(j => j.status === 'ready').map(j => j.file)])].filter(f => /^(16-9|9-16|1-1)-v\d+\.mp4$/.test(f));
-    for (const file of files) {
+    const files = [...new Set([...resources.renders, ...jobs.filter(j => j.status === 'ready').map(j => j.file)])].filter(f => /^(16-9|9-16|1-1)-[vw]\d+\.mp4$/.test(f));
+    const workprints = files.filter(f => /-w\d+\.mp4$/.test(f)), masters = files.filter(f => /-v\d+\.mp4$/.test(f));
+    const compare = comparePanel(workprints, masters);
+    if (compare) queue.append(compare);
+    for (const file of workprints) {
+      const report = deliveryOf(file);
+      queue.append(el('article', { class: 'card studio-download studio-workprint', 'data-render-file': file, 'data-render-mode': 'workprint' }, [el('h4', { text: `${file} · Workprint` }),
+        el('video', { src: endpoint + '/renders/' + file, controls: true, preload: 'metadata', 'aria-label': `Workprint ${file}` }),
+        el('div', { class: 'studio-actions' }, [el('a', { class: 'btn', href: endpoint + '/renders/' + file, download: file, text: 'Download workprint' })]),
+        ...[deliveryPanel(report)].filter(Boolean)]));
+    }
+    for (const file of masters) {
       const url = endpoint + '/renders/' + file, slug = file.split('-v')[0];
       const links = el('div', { class: 'studio-actions' });
       const extras = resources.renders.includes(file.replace(/\.mp4$/, '.chapters.txt')) ? [['Download chapter list', file.replace(/\.mp4$/, '.chapters.txt')]] : [];
       for (const fmt of ['webm', 'mov', 'gif']) { const other = file.replace(/\.mp4$/, '.' + fmt); if (resources.renders.includes(other) || jobs.some(j => j.file === other && j.status === 'ready')) extras.push([`Download ${fmt.toUpperCase()}`, other]); }
       for (const [label, name] of [['Download MP4', file], ['Download contact sheet', `sheet-${slug}.png`], ['Download soundtrack (WAV)', 'soundtrack.wav'], ...extras]) links.append(el('a', { class: 'btn', href: endpoint + '/renders/' + name, download: name, text: label }));
-      queue.append(el('article', { class: 'card studio-download' }, [el('h4', { text: file }), el('video', { src: url, controls: true, preload: 'metadata', 'aria-label': `Rendered video ${file}` }), links]));
+      queue.append(el('article', { class: 'card studio-download', 'data-render-file': file, 'data-render-mode': 'master' }, [el('h4', { text: `${file} · Master` }), el('video', { src: url, controls: true, preload: 'metadata', 'aria-label': `Rendered video ${file}` }), links,
+        ...[deliveryPanel(deliveryOf(file))].filter(Boolean)]));
     }
   }
-  async function startRender(aspects) {
+  async function startRender(aspects, mode = 'master') {
     if (!await save()) throw Error('Fix the highlighted fields before rendering.');
     if (!aspects.length || aspects.some(a => !state.p.aspects.includes(a))) throw Error('Choose these aspects in the project fields first.');
     if (state.p.chapters?.length) { await loadPlan(); if (plan?.status !== 'approved') { drawJobs(); throw Error('Approve the shot plan first: a long video renders only after you approve it.'); } }
     for (const a of aspects) {
-      const job = await write(endpoint + '/render', { aspect: a });
+      const job = await write(endpoint + '/render', { aspect: a, mode });
       // Starting a long render that is already running returns that job; keep one card per job.
       const at = jobs.findIndex(j => j.id === job.id); if (at >= 0) jobs[at] = job; else jobs.push(job);
       rememberJobs(id, jobs); drawJobs();
