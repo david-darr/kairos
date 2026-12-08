@@ -773,7 +773,7 @@ async def _style_list(args, ctx):
 def _style_schema():
     from core import style_pack_brief
     look = ("design_look (a Studio look id), palette (dawn, mint, dusk, night, paper or {sky: [top, bottom], far, mid, near, ground, "
-            "prop, ink, glow} as hex), families (round, square, triangle), outline (4-14, or 0 for no outlines with a flat people "
+            "prop, ink, glow} as hex), families (round, square, triangle), outline (4-14, or 0 for no outlines with a role-figure "
             "cast), lighting (flat, soft, glow)")
     return _object({
         "brief": _str("The person's written brief in their words, kept as the director brief (needed for a new style)"),

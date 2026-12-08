@@ -1617,6 +1617,7 @@ async function editor(host, id, looks, back, parentDisposed) {
       if (match) item.append(el('progress', { max: match[2], value: match[1], 'aria-label': 'Frames rendered' }));
       if (!job.status.startsWith('failed:') && job.status !== 'ready') item.append(button('Cancel render', async () => { Object.assign(job, await write(`/api/video-jobs/${job.id}/cancel`, {})); drawJobs(); }));
       for (const note of job.notes || []) item.append(el('p', { text: typeof note === 'string' ? note : JSON.stringify(note), class: 'studio-note' }));
+      if (job.kind === 'lookfix' && job.run) item.append(el('a', { class: 'btn', href: `${endpoint}/lookfix/${encodeURIComponent(job.run)}.md`, target: '_blank', rel: 'noopener', 'data-lookfix-run': job.run, text: 'Findings, pass by pass' }));
       // An export's checks show on its job; an MP4's show with its file below.
       if (job.kind === 'export' && job.status === 'ready') { const checks = deliveryPanel(job.delivery); if (checks) item.append(checks); }
       queue.append(item);

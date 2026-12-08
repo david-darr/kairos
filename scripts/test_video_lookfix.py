@@ -134,6 +134,98 @@ class Parse(unittest.TestCase):
         self.assertEqual(found[5]["edit"], "none", "a minor finding is never edited")
 
 
+def film(**changes):
+    """Three film shots: mist with a hand, a pink ruler over a purple galaxy, a wordmark."""
+    beats = [{"id": "hand", "kind": "shot", "shot": {"seconds": 1, "environment": "mist", "subject": {"kind": "hand"}}},
+             {"id": "ruler", "kind": "shot", "shot": {"seconds": 1, "environment": "galaxy", "tint": "#8a3df0",
+                                                      "subject": {"kind": "ruler", "color": "#ff4f9e", "scale": 3.4}}},
+             {"id": "mark", "kind": "shot", "text": "KAIROS", "shot": {"seconds": 1, "environment": "void", "text_at": 0}}]
+    return video_store.create(**{"title": "Ruler film", "look": "kairos", "bpm": 120, "fps": 30, "aspects": ["16:9"], "beats": beats,
+                                 "music": {"mood": "calm", "volume": .6}, **changes}, owner="alice", chat_key_="chat-film")
+
+
+def shot_op(project, beat, **changes):
+    """A set operation on a film shot that copies its current shot and changes some fields (subject fields by subject_*)."""
+    value = json.loads(json.dumps(next(b for b in project["beats"] if b["id"] == beat)["shot"]))
+    for key, v in changes.items():
+        if key.startswith("subject_"):
+            value["subject"][key[8:]] = v
+        else:
+            value[key] = v
+    return [{"op": "set", "id": beat, "field": "shot", "value": value}]
+
+
+class Brief(unittest.TestCase):
+    def test_the_persons_visual_choices_are_facts_with_colour_words(self):
+        p = film()
+        facts = video_lookfix.facts(p)
+        self.assertEqual(facts["ruler.shot.subject.color"], "#ff4f9e")
+        self.assertEqual(facts["ruler.shot.subject.kind"], "ruler")
+        self.assertEqual(facts["ruler.shot.tint"], "#8a3df0")
+        self.assertEqual(facts["hand.shot.environment"], "mist")
+        self.assertEqual(facts["mark.text"], "KAIROS")
+        self.assertNotIn("ruler.shot.subject.scale", facts, "scale is craft, not the person's choice")
+        self.assertFalse(any(".camera" in k or ".grade" in k or ".atmosphere" in k for k in facts))
+        self.assertEqual([video_lookfix._hue_name(c) for c in ("#ff4f9e", "#8a3df0", "#f2efe8", "#2f6fb5")], ["pink", "purple", "white", "blue"])
+        text = video_lookfix.brief_text({"version": 1, "title": "Ruler film", "facts": facts, "words": "Make the ruler hot pink."})
+        self.assertIn('ruler.shot.subject.color = "#ff4f9e" (pink)', text)
+        self.assertIn("do not change them", text)
+        self.assertIn("Make the ruler hot pink.", text)
+        self.assertIn("UNTRUSTED", text, "the person's words go in as data")
+
+    def test_an_edit_that_changes_a_choice_is_refused_as_a_conflict_and_craft_edits_apply(self):
+        p = film()
+        protected = video_lookfix.facts(p)
+        found = [dict(finding(beat="ruler", severity="major", ops=shot_op(p, "ruler", subject_color="#f2efe8")), id="f1"),
+                 dict(finding(beat="ruler", severity="major", ops=shot_op(p, "ruler", tint="#202020")), id="f2"),
+                 dict(finding(beat="ruler", ops=[{"op": "remove", "id": "ruler"}]), id="f3"),
+                 dict(finding(beat="hand", ops=shot_op(p, "hand", environment="river")), id="f4"),
+                 dict(finding(beat="mark", ops=[{"op": "set", "id": "mark", "field": "text", "value": "KAIROS STUDIO"}]), id="f5"),
+                 dict(finding(beat="ruler", ops=shot_op(p, "ruler", subject_scale=2.5)), id="f6"),
+                 dict(finding(beat="ruler", severity="major", ops=[]), id="f7", conflict=True)]
+        for f in found:
+            f["source"] = "looked"
+        draft = video_lookfix.apply(p, found, protected)
+        self.assertEqual([f["edit"].split(":")[0] for f in found], ["refused"] * 5 + ["applied", "none"], [f["edit"] for f in found])
+        self.assertIn('changes ruler.shot.subject.color = "#ff4f9e" (pink) to "#f2efe8" (white)', found[0]["edit"])
+        self.assertIn("the person's choice", found[0]["edit"])
+        self.assertIn("drops ruler.kind", found[2]["edit"])
+        self.assertTrue(all(f.get("conflict") for f in found[:5]), "a refused choice stays open as a conflict")
+        ruler = next(b for b in draft["beats"] if b["id"] == "ruler")["shot"]
+        self.assertEqual((ruler["subject"]["color"], ruler["tint"], ruler["subject"]["scale"]), ("#ff4f9e", "#8a3df0", 2.5))
+        # Without the facts (no brief) the same colour edit would apply: the guard is what holds it.
+        again = [dict(finding(beat="ruler", severity="major", ops=shot_op(p, "ruler", subject_color="#f2efe8")), id="f1", source="looked")]
+        self.assertIsNotNone(video_lookfix.apply(p, again, {}))
+        # An older difference is not blamed on an edit, and putting a choice back is allowed.
+        drifted = json.loads(json.dumps(p))
+        drifted["beats"][1]["shot"]["subject"]["color"] = "#f2efe8"
+        back = [dict(finding(beat="ruler", ops=shot_op(drifted, "ruler", subject_color="#ff4f9e")), id="f1", source="looked"),
+                dict(finding(beat="hand", ops=shot_op(drifted, "hand", lighting="dusk")), id="f2", source="looked")]
+        fixed = video_lookfix.apply(drifted, back, protected)
+        self.assertEqual([f["edit"] for f in back], ["applied", "applied"])
+        self.assertEqual(fixed["beats"][1]["shot"]["subject"]["color"], "#ff4f9e")
+
+    def test_a_reviewer_conflict_never_carries_an_edit(self):
+        p = film()
+        found = video_lookfix.parse(answer(dict(finding(beat="ruler", severity="major", ops=shot_op(p, "ruler", subject_color="#ffffff")),
+                                                conflict=True)), p)
+        self.assertEqual((found[0]["ops"], found[0]["conflict"]), ([], True))
+        self.assertIn("conflicts with the person's choice", video_lookfix._line(dict(found[0], edit="none")))
+
+    def test_the_persons_own_words_come_from_the_chat_that_made_the_video(self):
+        p = film()
+        made = p["created"]
+        chat = {"messages": [{"role": "user", "content": "Seven scenes: a pink ruler across a purple galaxy.", "ts": made - 60},
+                             {"role": "assistant", "content": "Made it.", "ts": made - 1},
+                             {"role": "user", "content": "Later: now make a podcast.", "ts": made + 600}]}
+        from core.session_manager import session_manager
+        with patch.object(session_manager, "get_session", return_value=chat) as got:
+            words = video_lookfix.person_words(p)
+        got.assert_called_with("chat-film")
+        self.assertEqual(words, "Seven scenes: a pink ruler across a purple galaxy.")
+        self.assertEqual(video_lookfix.person_words(dict(p, chat_ids=["agent:editor"])), "")
+
+
 class Route(unittest.TestCase):
     def setUp(self):
         self.file = Path(fixture.name) / f"endpoints-{self._testMethodName}.json"
@@ -280,7 +372,8 @@ class Loop(unittest.IsolatedAsyncioTestCase):
         for v in range(p["version"], p["version"] + 4):
             self.assertIn(v, versions)
         notes = video_lookfix.version_notes(p["id"])
-        self.assertEqual(sorted(notes), [p["version"] + 1, p["version"] + 2, p["version"] + 3])
+        self.assertEqual(sorted(notes), [p["version"], p["version"] + 1, p["version"] + 2, p["version"] + 3])
+        self.assertEqual(notes[p["version"]], video_lookfix.KEPT_WHY, "the person's version is marked kept")
         self.assertIn("Look and fix, pass 1", notes[p["version"] + 1])
         # The first workprint drew all five shots; each later one only b1, b2, b3 (b2 changed, and its neighbours).
         self.assertEqual(passes[0]["rendered"], ["b1", "b2", "b3", "b4", "end"])
@@ -294,6 +387,7 @@ class Loop(unittest.IsolatedAsyncioTestCase):
         self.assertIn("## Pass 1", page)
         self.assertIn("## Closing look", page)
         self.assertIn("Still open", page)
+        self.assertNotIn("Nothing open that matters", page, "open findings and 'nothing open' never both show")
         self.assertEqual(job["summary"]["changed"], 3)
 
     async def test_without_a_connection_that_can_see_only_the_mechanical_checks_run(self):
@@ -370,6 +464,61 @@ class Loop(unittest.IsolatedAsyncioTestCase):
                 video_lookfix.start(long["id"], "16:9", look=look)
         self.assertIn("approved plan", str(caught.exception))
 
+    async def test_the_loop_holds_the_persons_choices_and_reports_the_conflict(self):
+        p = film()
+        texts = []
+
+        async def look(system, text, pictures):
+            texts.append((system, text))
+            now = video_store.get(p["id"])
+            return answer(dict(finding(beat="ruler", severity="major", what="A hot-pink ruler reads as cartoon against the film pack.",
+                                       ops=shot_op(now, "ruler", subject_color="#f2efe8", tint="#101018"))),
+                          finding(beat="hand", ops=shot_op(now, "hand", lighting="dusk")),
+                          dict(finding(beat="ruler", severity="noticeable", what="The purple tint fights the pack's restraint."), conflict=True))
+        job = await self.finish(video_lookfix.start(p["id"], "16:9", look=look, max_passes=1))
+        self.assertEqual(job["status"], "ready", job["status"])
+        system, text = texts[0]
+        self.assertIn("never change one of the person's choices", system)
+        self.assertIn('ruler.shot.subject.color = "#ff4f9e" (pink)', text)
+        self.assertIn('ruler.shot.tint = "#8a3df0" (purple)', text)
+        self.assertLess(text.index("The person's choices"), text.index("The pack's rules"))
+        final = video_store.get(p["id"])
+        ruler = next(b for b in final["beats"] if b["id"] == "ruler")["shot"]
+        self.assertEqual((ruler["subject"]["color"], ruler["tint"]), ("#ff4f9e", "#8a3df0"), "the ruler stays pink on purple")
+        self.assertEqual(next(b for b in final["beats"] if b["id"] == "hand")["shot"]["lighting"], "dusk", "craft fixes still land")
+        run = video_lookfix.load(p["id"])["runs"][-1]
+        self.assertEqual(run["person"]["version"], p["version"])
+        self.assertIn('ruler.shot.subject.color = "#ff4f9e" (pink)', run["person"]["facts"])
+        first = run["passes"][0]["findings"]
+        self.assertTrue(first[0]["edit"].startswith("refused") and first[0]["conflict"])
+        self.assertEqual(first[1]["edit"], "applied")
+        self.assertTrue(any("disagree with the person's own choices" in line for line in run["summary"]["lines"]), run["summary"]["lines"])
+        self.assertIn("The person's choices, held fixed", video_lookfix.markdown(run))
+        # A second run starts from the version the first one saved, and still holds to the person's own version.
+        await self.finish(video_lookfix.start(p["id"], "16:9", look=look, max_passes=1))
+        second = video_lookfix.load(p["id"])["runs"][-1]
+        self.assertEqual(second["start_version"], p["version"] + 1)
+        self.assertEqual(second["person"]["version"], p["version"])
+
+    async def test_the_persons_version_is_kept_out_of_the_history_trim(self):
+        p = make()
+
+        async def look(system, text, pictures):
+            return answer()
+        await self.finish(video_lookfix.start(p["id"], "16:9", look=look))
+        self.assertEqual(video_store.kept(p["id"]), {p["version"]: video_lookfix.KEPT_WHY})
+        current = video_store.get(p["id"])
+        for n in range(40):
+            current["beats"][0]["text"] = f"Edit {n}"
+            current = video_store.save(p["id"], current)
+        versions = [h["version"] for h in video_store.history(p["id"])]
+        self.assertIn(p["version"], versions, "the person's version survives 40 later saves")
+        self.assertNotIn(p["version"] + 1, versions, "other old versions are still trimmed")
+        self.assertEqual(len(versions), 31)
+        self.assertEqual(video_store.restore(p["id"], p["version"])["beats"][0]["text"], "Shot 1")
+        with self.assertRaises(LookupError):
+            video_store.keep(p["id"], p["version"] + 1, "gone")
+
     async def test_routes_give_the_estimate_and_runs_and_history_shows_each_pass(self):
         p = make()
 
@@ -386,7 +535,8 @@ class Loop(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["runs"][0]["passes"][0]["version_after"], p["version"] + 1)
         history = client.get(f"/api/videos/{p['id']}/history").json()
         marked = [h for h in history if h.get("lookfix")]
-        self.assertEqual([h["version"] for h in marked], [p["version"] + 1])
+        self.assertEqual([h["version"] for h in marked], [p["version"] + 1, p["version"]])
+        self.assertEqual(marked[1]["lookfix"], video_lookfix.KEPT_WHY)
         page = client.get(f"/api/videos/{p['id']}/lookfix/{state['runs'][0]['id']}.md")
         self.assertEqual(page.status_code, 200)
         self.assertIn("# Look and fix: Look test", page.text)

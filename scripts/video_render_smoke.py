@@ -798,6 +798,14 @@ async def lookfix_run(project, aspect, result, args):
                          "passes": [{k: p.get(k) for k in ("n", "closing", "reviewed_version", "version_after", "workprint", "rendered", "reused",
                                                            "delivered", "looked", "error")} | {"findings": len(p.get("findings") or [])}
                                     for p in run["passes"]]}
+    # The person's choices: every one the run started with is still there at the end, and their version is kept.
+    start = next(h for h in video_store.history(project["id"]) if h["version"] == run["start_version"])
+    held = video_lookfix.facts(start)
+    result["lookfix"]["choices"] = {"held": len(held), "changed": video_lookfix.protected_changes(held, video_store.get(project["id"])),
+                                    "kept_versions": sorted(video_store.kept(project["id"])), "person": run.get("person"),
+                                    "conflicts": [video_lookfix._line(f) for p in run["passes"] for f in p.get("findings") or [] if f.get("conflict")]}
+    if result["lookfix"]["choices"]["changed"]:
+        raise RuntimeError("look and fix changed the person's choices: " + "; ".join(result["lookfix"]["choices"]["changed"]))
     folder = video_store._folder(project["id"]) / "renders"
     if args.keep:
         keep = Path(args.keep)
@@ -836,7 +844,7 @@ async def reference_setup(result):
     began = time.time()
     report, images, sheet = await asyncio.to_thread(style_reference.analyse_locked, clip, True)
     report = style_reference.save(report, images, sheet, by="render smoke")
-    meta, found = style_pack_brief.propose({"name": "Reference clouds", "summary": "Flat people explain clouds, matched to a reference."},
+    meta, found = style_pack_brief.propose({"name": "Reference clouds", "summary": "Role figures explain clouds, matched to a reference."},
                                            "Match this clip exactly: the same look and pacing, characters as close as you can.",
                                            REFERENCE_CAST, [], by="render smoke", reference=report["id"], match="exact",
                                            exact_requested=True)

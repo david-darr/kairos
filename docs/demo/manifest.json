@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "6fb2dcb40c36ddbd07003723882ec5a1648cf2bf56db487608706d73a2184093",
+  "app.js": "e925de0ebd2c7d426c257928c55c8f2ee563e5b5c5087e00f7ea9d4189ed0041",
   "fixtures.js": "06b37cdd663c19b4a1abadeb4e0bb458ff0f9af61fbfbd17fcdf8109bb4a970d",
   "index.html": "f18c3ebfb0c4cce9864212fa700278a0c8c9e1273febe791213781709e61f714",
   "shim.js": "1600be44c99a0cedb40a9198cda8440c08003e807a74aa1779f8e315dd5a64a7",
@@ -100,7 +100,7 @@
   "static/css/top-blur.css": "8cf380a7f8c515f93feb9ee1e66934d94d4ef1a004f230b9f346e48741695973",
   "static/css/vault.css": "91d25d18479129288f6a964d8d227d67bcb7d17b8c09e278216a12300cf1cc8a",
   "static/data/bots-ready.json": "441cf99da3a0ef69d0994ed012cd5323078287b406967f4e2e9fc18857673844",
-  "static/data/bots-teams.json": "a9240215b9e5ee6cfe72e4cae230a0c5c6b645be02f86967041c60ad3749d85c",
+  "static/data/bots-teams.json": "7f1fc7ad9ae4d1f998399350896e777dd9ced8cd1145fb078a54dd0ca5ecd0ca",
   "static/fonts/CormorantGaramond-Italic-Variable.woff2": "d7caff90bca006d6cf4a46f2d7a5710a8db4b3c36220a6e1a03aa61fe1143eb7",
   "static/fonts/CormorantGaramond-OFL.txt": "6f5a41d57400577a50aae88475b11f292f3d7de78ee7d5113c69577331d8ad31",
   "static/fonts/Geist-OFL.txt": "c683bfbcc7e087f5d37a54ef628f10387c451a83ddc459b151403a164ac46c90",
@@ -1333,7 +1333,7 @@
   "static/css/top-blur.css": "8cf380a7f8c515f93feb9ee1e66934d94d4ef1a004f230b9f346e48741695973",
   "static/css/vault.css": "91d25d18479129288f6a964d8d227d67bcb7d17b8c09e278216a12300cf1cc8a",
   "static/data/bots-ready.json": "441cf99da3a0ef69d0994ed012cd5323078287b406967f4e2e9fc18857673844",
-  "static/data/bots-teams.json": "a9240215b9e5ee6cfe72e4cae230a0c5c6b645be02f86967041c60ad3749d85c",
+  "static/data/bots-teams.json": "7f1fc7ad9ae4d1f998399350896e777dd9ced8cd1145fb078a54dd0ca5ecd0ca",
   "static/fonts/CormorantGaramond-Italic-Variable.woff2": "d7caff90bca006d6cf4a46f2d7a5710a8db4b3c36220a6e1a03aa61fe1143eb7",
   "static/fonts/CormorantGaramond-OFL.txt": "6f5a41d57400577a50aae88475b11f292f3d7de78ee7d5113c69577331d8ad31",
   "static/fonts/Geist-OFL.txt": "c683bfbcc7e087f5d37a54ef628f10387c451a83ddc459b151403a164ac46c90",
@@ -2926,6 +2926,6 @@
   "tabs/school/view.js": "089e7cf70b837e8169c0cdef22ffc7ea97098eaab246c5fc23621db31a88932b",
   "tabs/studio/tab.json": "b9d8257378aa63144ac9eae782f9d8c6b4594f70812f6651d636b560caf9cbaf",
   "tabs/studio/view.css": "6237ab82e53b9b9a874a4d1ea22cae4658b5f58d258658a373d23ccf1a701536",
-  "tabs/studio/view.js": "e2fc4c5e9278dbe0a0d2d789725aa4c577e98e418cddc1b96cd252032b75025a"
+  "tabs/studio/view.js": "59503772e2036fa82154d5b89f4d9c0036d36e31a16670efb37c64c65c5466f4"
  }
 }
