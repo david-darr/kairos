@@ -26,6 +26,11 @@ Rook hangs off a cliff and calls for help; Fenn comes, and a sepia flashback sho
 Fenn crying; Fenn says one cold line, waves and leaves; Juno comes, and a flashback shows Rook pushing her birthday cake
 into her face; she leaves too; Rook's hand slips and, falling, he asks for a like and a subscribe. Cartoon slapstick: no
 one is hurt on screen, and no line names an animal or a child in danger (the Evaluator's distress-hook rule).
+
+A 2.5D world pack gets a short vertical sample (9:16, punch captions) in its own sets: up to three of its flat characters
+walk from a field to a market, the camera always moving and their actions and sound effects on the narration's words.
+The story is general and harmless (people swapped what they had spare, and a meeting place grew into a market); it makes
+no dated claim.
 """
 from __future__ import annotations
 
@@ -201,6 +206,70 @@ def beats_voxel(data) -> list[dict]:
     ]
 
 
+TITLE_WORLD = "Where markets came from"
+ASPECT_WORLD = "9:16"
+LINES_WORLD = {
+    "field": "Long ago, people grew more food than they could eat.",
+    "swap": "So they swapped the extra with their neighbours.",
+    "market": "Soon everyone met in one busy place to trade.",
+    "town": "And that meeting place slowly grew into a market town.",
+}
+
+
+def beats_world(data) -> list[dict]:
+    """A 2.5D world pack's sample: four world beats in up to three of its sets, cast from its characters (up to three),
+    each beat's camera always moving, actions with sound effects on the words."""
+    scenes = data["scenes"]
+    cut = lambda *wanted: _pick(wanted, scenes["transitions"])       # noqa: E731
+    place = lambda *wanted: _pick(wanted, scenes["settings"])         # noqa: E731
+    shot = lambda *wanted: _pick(wanted, scenes["shots"])             # noqa: E731
+    move = lambda *wanted: _pick(wanted, scenes["cameras"])           # noqa: E731
+    when = lambda *wanted: _pick(wanted, scenes.get("times") or ["day"])   # noqa: E731
+    props = scenes["props"]
+    prop = lambda kind, **more: [{"kind": kind, **more}] if kind in props else []   # noqa: E731
+    ids = [e["character"] for e in data["characters"]][:3]
+    spots = [(-.5, .25), (.1, .45), (.55, .2)]
+
+    def cast(facing=None, **more):
+        out = [{"character": c, "x": x, "y": y, "facing": "camera"} for c, (x, y) in zip(ids, spots)]
+        if facing is not None and len(out) > 1:
+            out[1]["facing"] = 0
+        for i, extra in more.items():
+            out[int(i[1:])].update(extra)
+        return out
+
+    def key(word, shot_, move_, on="all"):
+        out = {"shot": shot_, "move": move_, "on": on}
+        if word is not None:
+            out["at"] = {"word": word}
+        return out
+
+    def act(word, on, action=None, expression=None, sfx=None):
+        out = {"at": {"word": word}, "on": min(on, len(ids) - 1)}
+        out.update({k: v for k, v in (("action", action), ("expression", expression), ("sfx", sfx)) if v})
+        return out
+    one = 0 if len(ids) < 2 else 1
+    first, second = place("countryside", "street"), place("market", "street")
+    return [
+        {"id": "field", "kind": "world", "transition": cut("cut"), "say": LINES_WORLD["field"],
+         "world": {"set": first, "time": when("day"), "seed": 7, "extras": 3, "props": prop("box", x=-.2, y=.95),
+                   "cast": cast(), "camera": [key(None, shot("wide"), move("dolly", "push")), key(5, shot("medium"), move("push", "orbit"), on=0)],
+                   "actions": [act(1, 0, "wave", "happy", "pop"), act(6, 0, "point", sfx="whoosh")]}},
+        {"id": "swap", "kind": "world", "transition": cut("whip", "cut"), "say": LINES_WORLD["swap"],
+         "world": {"set": first, "time": when("day"), "seed": 7, "extras": 3, "props": prop("box", x=-.2, y=.95),
+                   "cast": cast(facing=0), "camera": [key(None, shot("medium"), move("orbit", "push"), on=one), key(4, shot("close"), move("push"), on=one)],
+                   "actions": [act(2, one, "shrug", "happy", "pop"), act(5, 0, "nod", "happy", "steps")]}},
+        {"id": "market", "kind": "world", "transition": cut("cut"), "say": LINES_WORLD["market"],
+         "world": {"set": second, "time": when("day"), "seed": 3, "extras": 6, "props": prop("coins", x=.55, y=.12),
+                   "cast": cast(), "camera": [key(None, shot("wide"), move("crane", "pull")), key(5, shot("medium"), move("dolly", "push"))],
+                   "actions": [act(1, 0, "jump", "surprised", "impact"), act(6, 2, "wave", "happy", "pop")]}},
+        {"id": "town", "kind": "world", "transition": cut("cut"), "say": LINES_WORLD["town"],
+         "world": {"set": second, "time": when("dusk", "day"), "seed": 3, "extras": 6, "props": prop("coins", x=.55, y=.12),
+                   "cast": cast(), "camera": [key(None, shot("medium"), move("pull", "orbit")), key(6, shot("wide"), move("crane", "pull"))],
+                   "actions": [act(3, 0, "point", "happy", "sting"), act(8, one, "jump", "happy", "pop")]}},
+    ]
+
+
 TITLE_STORY = "Rook Hangs On"
 ASPECT_STORY = "9:16"
 
@@ -291,6 +360,8 @@ def beats(data) -> list[dict]:
         return beats_3d(data)
     if data["base"] == "voxel-3d" and data["characters"]:
         return beats_voxel(data)
+    if data["base"] == "world-25d" and data["characters"]:
+        return beats_world(data)
     cam = lambda *wanted: _pick(wanted, scenes["cameras"])         # noqa: E731
     cut = lambda *wanted: _pick(wanted, scenes["transitions"])     # noqa: E731
     if data["base"] == "motion-type" or not data["characters"]:
@@ -412,14 +483,17 @@ def project_options(data, pack_id, version) -> dict:
             options["narration"]["speed"] = speed
     if data["base"] == "flat-2d" and data["characters"]:
         options["palette"] = data["look"]["palette"] if isinstance(data["look"]["palette"], str) else "dawn"
-    elif data["base"] not in ("glossy-3d", "voxel-3d", "block-classic") or not data["characters"]:
+    elif data["base"] not in ("glossy-3d", "voxel-3d", "block-classic", "world-25d") or not data["characters"]:
         options.pop("cast", None)
     options.update(aspects=[aspect_of(data)], style_pack={"id": pack_id, "version": version})
     return options
 
 
 def aspect_of(data) -> str:
-    """A classic block pack's sample is a Story Short (9:16); every other pack's is 16:9."""
+    """A classic block pack's sample is a Story Short (9:16) and a 2.5D world pack's a vertical short; every other pack's
+    is 16:9."""
+    if data["base"] == "world-25d" and data["characters"]:
+        return ASPECT_WORLD
     return ASPECT_STORY if data["base"] == "block-classic" and data["characters"] else ASPECT
 
 
@@ -465,7 +539,7 @@ async def make(pack_id, version, owner: str, by: str = "") -> dict:
         return {**meta, "step": "sheets"}
     style_pack_store.set_sample_status(pack_id, version, "rendering")
     try:
-        title = {"glossy-3d": TITLE_3D, "voxel-3d": TITLE_VOXEL, "block-classic": TITLE_STORY}.get(data["base"], TITLE) if data["characters"] else TITLE
+        title = {"glossy-3d": TITLE_3D, "voxel-3d": TITLE_VOXEL, "block-classic": TITLE_STORY, "world-25d": TITLE_WORLD}.get(data["base"], TITLE) if data["characters"] else TITLE
         project = video_store.create(title, owner=owner, beats=copy.deepcopy(beats(data)), **project_options(data, pack_id, version))
         aspect = aspect_of(data)
         job = await video_render.render(project["id"], aspect, sample_of=(pack_id, version))

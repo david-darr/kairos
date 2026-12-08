@@ -41,6 +41,15 @@ export const STORY_FX = ['fuse', 'blast', 'splat', 'fall', 'pop'];
 export const STORY_PROPS = ['crate', 'cake', 'lantern', 'balloon', 'table'];
 export const STORY_SFX = ['boom', 'splat', 'sting', 'riser', 'pop', 'whoosh', 'impact', 'steps', 'gasp'];
 export const STORY_MAX_CAST = 4, STORY_MAX_SHOTS = 3, STORY_MAX_FX = 4, STORY_MAX_PROPS = 6, STORY_MAX_SFX = 6, STORY_MAX_KEYS = 8;
+// The 2.5D World pack's world shot (core/video_world.py validate_world; static/motion/world.js, world3d.js).
+export const WORLD_SETS = ['street', 'office', 'hall', 'market', 'countryside'];
+export const WORLD_TIMES = ['day', 'dusk', 'night'];
+export const WORLD_SHOTS = ['wide', 'medium', 'close', 'low', 'high', 'top'];
+export const WORLD_MOVES = ['push', 'orbit', 'dolly', 'crane', 'pull', 'hold'];
+export const WORLD_PROPS = ['lamp', 'coins', 'box', 'papers', 'tree', 'smoke', 'barrel', 'sign', 'bench', 'lantern'];
+export const WORLD_FACINGS = ['camera', 'left', 'right', 'away'];
+export const WORLD_SFX = ['boom', 'splat', 'sting', 'riser', 'pop', 'whoosh', 'impact', 'steps', 'gasp'];
+export const WORLD_MAX_CAST = 6, WORLD_MAX_EXTRAS = 8, WORLD_MAX_PROPS = 10, WORLD_MAX_CAMERA = 8, WORLD_MAX_ACTIONS = 24;
 export const STORY_GAP = [.1, 1.6], STORY_HOLD = [.4, 4];
 export const STORY_FACES = ['camera', 'left', 'right', 'away'];
 // The words of a line as the captions show them (core/video_store.py clause_words): a word cue {word: n} counts these.
@@ -80,6 +89,7 @@ export function beatLabel(b) {
   if (b.kind === 'scene') return b.scene?.setting ? `${b.scene.setting}, ${b.scene.shot || 'medium'} shot` : 'Scene';
   if (b.kind === 'stage') return b.stage?.set ? `3D ${b.stage.set} set, ${b.stage.shot || 'medium'} shot` : '3D stage';
   if (b.kind === 'voxel') return b.voxel?.world ? `Blocky ${b.voxel.world.replace('-', ' ')}, ${b.voxel.time || 'day'}, ${b.voxel.shot || 'medium'} shot` : 'Blocky world';
+  if (b.kind === 'world') return `${(b.world?.set || 'street')} world, ${b.world?.time || 'day'}`;
   if (b.kind === 'shot') return `Film shot, ${(b.shot?.environment || 'mist')}${b.shot?.subject?.kind && b.shot.subject.kind !== 'none' ? ' with a ' + b.shot.subject.kind : ''}`;
   if (b.kind === 'story') return b.say ? `${b.flashback ? 'Flashback: ' : ''}${b.say}` : `Story shot, ${b.story?.place || 'meadow'}`;
   return 'No text';

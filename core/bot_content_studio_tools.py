@@ -315,7 +315,10 @@ def _pick(args, ctx, bot, role):
                  "Keep other companies' game names and assets out of the post and record whether it is made for kids.")
     elif base == "flat-2d":
         tail += " Use scene beats and original project characters with form flat or 2d."
-    if base in ("glossy-3d", "voxel-3d", "block-classic", "flat-2d"):
+    elif base == "world-25d":
+        tail += (" Use world beats (a 3D set, a camera path, word-timed actions with sound effects) with original project "
+                 "characters with form flat, and narration caption_style punch.")
+    if base in ("glossy-3d", "voxel-3d", "block-classic", "flat-2d", "world-25d"):
         tail += (" Design a cast for this episode in video_create with {character: role_key, design: {...}} entries. "
                  "Use the role keys in the shots and give every character more than one action. Project designs render without a sheet.")
     if card:
@@ -419,7 +422,7 @@ def _pack_matches(post, render_ref):
     in a user-made pack is made in that pack's approved version."""
     user_pack = post["style_pack"] not in formats.STYLE_PACKS
     base = _base(post["style_pack"])
-    if base not in style_packs.SCENE_PRESETS and base not in ("flat-2d", "glossy-3d", "voxel-3d", "block-classic") and not user_pack:
+    if base not in style_packs.SCENE_PRESETS and base not in ("flat-2d", "glossy-3d", "voxel-3d", "block-classic", "world-25d") and not user_pack:
         return
     match = _STUDIO_RENDER.match((render_ref or "").strip())
     if not match:
@@ -449,6 +452,9 @@ def _pack_matches(post, render_ref):
     elif base == "block-classic":
         if not any(b["kind"] in ("story", "voxel") for b in project["beats"]) or not project.get("cast"):
             raise StudioError("a Classic block post needs story beats (or classic voxel beats) with cast block characters; this video has none")
+    elif base == "world-25d":
+        if not any(b["kind"] == "world" for b in project["beats"]) or not project.get("cast"):
+            raise StudioError("a 2.5D World post needs world beats with cast flat characters; this video has none")
     elif base != "flat-2d":
         return
     elif not any(b["kind"] == "scene" for b in project["beats"]) or not project.get("cast"):

@@ -2,10 +2,11 @@ import { clamp, range, inOut, hash } from './kit.js';
 import { normalizeStage } from './stage.js';
 import { normalizeVoxel } from './voxel.js';
 import { normalizeStory, balanceCoverage } from './classic.js';
+import { normalizeWorld } from './world.js';
 import { normalizeShot, handOff, spans } from './film.js';
 
 export const SIZES = { '16:9': [1920, 1080], '9:16': [1080, 1920], '1:1': [1080, 1080] };
-export const KINDS = ['title', 'statement', 'big-number', 'list', 'image', 'quote', 'split', 'logo', 'end', 'scene', 'stage', 'voxel', 'story', 'shot'];
+export const KINDS = ['title', 'statement', 'big-number', 'list', 'image', 'quote', 'split', 'logo', 'end', 'scene', 'stage', 'voxel', 'story', 'shot', 'world'];
 export const CAMERAS = ['still', 'push', 'pull', 'pan', 'shake'];
 export const TRANSITIONS = ['cut', 'whip', 'zoom', 'flip', 'dither', 'mosaic', 'wipe'];
 export const LIMITS = { beats: 100, text: 180, sub: 160, number: 24, item: 100, items: 5, minBpm: 40, maxBpm: 240, minBars: .25, maxBars: 16 };
@@ -19,7 +20,8 @@ export function assetName(value) {
 }
 // Caption styles (step 7): the whole line, or the line with its current word in the accent colour (highlight) or on an
 // accent box (box). A word style needs the line's words aligned (core/video_align.py); a line without them keeps line captions.
-export const CAPTION_STYLES = ['line', 'highlight', 'box'];
+// Punch (the 2.5D World pack, world.js punchAt): one or two bold outlined words at a time, on the word.
+export const CAPTION_STYLES = ['line', 'highlight', 'box', 'punch'];
 // The caption's words: the part's text split on spaces, counting only pieces with a letter or digit (as the server does).
 export const isWord = piece => /[\p{L}\p{N}_]/u.test(piece);
 function attachWords(captions, words, start) {
@@ -76,6 +78,15 @@ export function normalizeProject(input = {}) {
       result.lead = Number.isFinite(b.spoken?.lead) ? b.spoken.lead : .06;
       result.speech = Number.isFinite(b.spoken?.seconds) ? b.spoken.seconds : 0;
       result.speechEnd = result.lead + result.speech;
+      result.words = Array.isArray(b.spoken?.words) ? b.spoken.words.filter(w => Array.isArray(w) && Number.isFinite(w[0])).map(([a, z]) => ({ start: start + a, end: start + z })) : [];
+    }
+    // A 2.5D World shot (static/motion/world.js): its set, cast, camera path and word-timed actions, the mouth shapes and
+    // the line's words with their times (the actions and camera keys land on them).
+    if (kind === 'world') {
+      result.world = normalizeWorld(b.world);
+      result.say = str(b.say, 400);
+      result.mouth = typeof b.spoken?.mouth === 'string' && /^[XAEOMF]{1,2000}$/.test(b.spoken.mouth) ? b.spoken.mouth : '';
+      result.lead = .25; result.speech = Number.isFinite(b.spoken?.seconds) ? b.spoken.seconds : 0;
       result.words = Array.isArray(b.spoken?.words) ? b.spoken.words.filter(w => Array.isArray(w) && Number.isFinite(w[0])).map(([a, z]) => ({ start: start + a, end: start + z })) : [];
     }
     // A film shot (the Cinematic film pack, static/motion/film.js): its environment, camera path, air, grade and hand-off.
@@ -259,7 +270,7 @@ export function listMarker(box) {
 export const TYPE = {
   title: [210, 270], statement: [150, 195], 'big-number': [525, 750],
   list: [135, 165], quote: [135, 180], end: [180, 240],
-  image: [135, 180], split: [135, 180], logo: [150, 195], scene: [56, 104], stage: [56, 104], voxel: [56, 104], story: [56, 104], shot: [56, 104]
+  image: [135, 180], split: [135, 180], logo: [150, 195], scene: [56, 104], stage: [56, 104], voxel: [56, 104], story: [56, 104], shot: [56, 104], world: [56, 104]
 };
 export function compositionAt(beats, index) {
   let previous = -1;
@@ -351,6 +362,7 @@ export function beatLayout(beat, aspect, measure, style = {}) {
     case 'stage':
     case 'voxel':
     case 'story':
+    case 'world':
       // The scene carries the shot; its words are a short label across the top, clear of the cast.
       add(beat.text, .03, 0, .94, portrait ? .1 : .15, 'title', 0, TYPE.scene);
       for (const box of boxes) Object.assign(box, { align: 'center', composition: 'center' });

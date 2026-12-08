@@ -500,6 +500,11 @@ async def main(args):
             # The Cinematic film pack's acceptance film (core/film_sample.py): shots only, no narration and no characters.
             from core import film_sample
             spec = {"title": film_sample.TITLE, "characters": [], "beats": film_sample.beats(), **film_sample.options()}
+        if args.world:
+            # The 2.5D World pack's acceptance sample (scripts/world_sample.py): four flat characters in three 3D sets.
+            import world_sample
+            spec = {"title": world_sample.TITLE, "characters": world_sample.characters(), "beats": world_sample.beats(),
+                    **world_sample.project_options()}
         pack3d = args.pack_b or args.pack_c or args.story
         reference_pack = await reference_setup(result) if args.reference else None
         if reference_pack:
@@ -544,7 +549,7 @@ async def main(args):
                 sheets.append({"id": meta["id"], "name": meta["name"], "metrics": character_store.version_of(meta, entry["version"])["metrics"]})
                 character_store.decide(meta["id"], entry["version"], True, "render smoke (test approval in a temporary store)")
         for family in spec.get("characters", []):
-            meta = character_store.create(character_store.starter(family), by="smoke")
+            meta = character_store.create(family if isinstance(family, dict) else character_store.starter(family), by="smoke")
             meta = await character_sheet.submit(meta["id"], 1)
             sheets.append({"id": meta["id"], "name": meta["name"], "metrics": meta["versions"][0]["metrics"]})
             character_store.decide(meta["id"], 1, True, "render smoke (test approval in a temporary store)")
@@ -552,7 +557,7 @@ async def main(args):
         beats = json.loads(json.dumps(spec["beats"]))
         if cast:
             for beat in beats:
-                for member in beat.get("scene", {}).get("cast", []):
+                for member in beat.get("scene", beat.get("world", {})).get("cast", []):
                     member["character"] = cast[member["character"]]
         options = {k: v for k, v in spec.items() if k not in ("title", "characters", "beats")}
         if cast:
@@ -560,6 +565,12 @@ async def main(args):
         if args.sound:
             add_sound(beats, options)
         project = None if args.style_pack or args.long_form or pack3d else video_store.create(spec["title"], owner="smoke", beats=beats, **options)
+        if args.world and args.preview:
+            keep = args.keep or tempfile.mkdtemp(prefix="world-preview-")
+            looked = await world_sample.preview(project, keep)
+            result.update(ok=True, job={"status": "ready", "seconds": video_store.duration(video_store.get(project["id"])), "narration": {"lines": 1},
+                                        "notes": looked["notes"]}, kept=str(keep), preview=True, sheets=sheets)
+            return
         if args.tracks:
             project = await add_tracks(project)
         if args.fps60 and not args.motion:
@@ -660,6 +671,9 @@ async def main(args):
             raise RuntimeError(job["status"])
         project = video_store.get(project["id"])
         folder = video_store._folder(project["id"]) / "renders"
+        if args.world:
+            from core import video_world
+            result["world"] = {"rule": video_world.rule_check(project), "deterministic": await world_sample.deterministic(project)}
         result.update(ok=True, project=project, files=sorted(p.name for p in folder.iterdir()), sheet_match=checked)
         if args.tracks:
             # The overlay is in the encoded video: the title card's colour is the look's background, where the beat shows
@@ -856,6 +870,7 @@ if __name__ == "__main__":
     parser.add_argument("--exports", action="store_true")
     parser.add_argument("--sound", action="store_true")
     parser.add_argument("--reference", action="store_true")
+    parser.add_argument("--world", action="store_true")
     parser.add_argument("--workprint", action="store_true")
     parser.add_argument("--cpu", action="store_true")
     parser.add_argument("--speech-models", dest="speech_models")

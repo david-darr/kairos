@@ -52,7 +52,7 @@ SAMPLES_PER_CHAPTER = 4
 SHEET_SAMPLES = 12
 YOUTUBE_MIN_CHAPTERS, YOUTUBE_MIN_SECONDS = 3, 10   # YouTube's chapter rules (support.google.com/youtube/answer/9884579)
 ENGINE_FILES = ("engine.js", "kit.js", "layout.js", "rig.js", "flatpeople.js", "scene.js", "stage.js", "stage3d.js", "overlay.js", "voxel.js", "voxel3d.js",
-                "film.js", "film3d.js", "filmworlds.js")
+                "film.js", "film3d.js", "filmworlds.js", "world.js", "world3d.js")
 _engine = {}
 
 

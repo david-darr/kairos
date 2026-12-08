@@ -55,6 +55,10 @@ def synthesize(project, report=None):
         from core import video_narration
         voice, stats = video_narration.track(p, SR)
         music = _mix(music, voice, stats, p["music"]["volume"], report)
+    if any(b["kind"] == "world" for b in p["beats"]):
+        # The 2.5D World pack's word-timed sound effects (core/video_world.py), each on its action's exact moment.
+        from core import video_world
+        music = video_world.mix_sfx(p, music, report)
     return _sounds(p, music, report)
 
 

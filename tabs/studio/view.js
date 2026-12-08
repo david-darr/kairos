@@ -6,6 +6,7 @@ import { sceneForm } from '/static/js/studioSceneForm.js';
 import { stageForm } from '/static/js/studioStageForm.js';
 import { voxelForm } from '/static/js/studioVoxelForm.js';
 import { storyForm } from '/static/js/studioStoryForm.js';
+import { worldForm, NEW_WORLD } from '/static/js/studioWorldForm.js';
 import { shotForm, NEW_SHOT } from '/static/js/studioShotForm.js';
 import { clipForm } from '/static/js/studioClipForm.js';
 
@@ -15,7 +16,7 @@ const LAYOUT_URL = '/static/motion/layout.js';  // read only: the copy safe area
 
 const BASE = '/api/tab-studio';
 const ASPECTS = ['16:9', '9:16', '1:1'];
-const KINDS = ['title', 'statement', 'big-number', 'list', 'image', 'quote', 'split', 'logo', 'end', 'scene', 'stage', 'voxel', 'story', 'shot'];
+const KINDS = ['title', 'statement', 'big-number', 'list', 'image', 'quote', 'split', 'logo', 'end', 'scene', 'stage', 'voxel', 'story', 'shot', 'world'];
 const NEW_SCENE = { setting: 'meadow', shot: 'medium', cast: [], props: [] };
 // Pack B: a 3D studio shot (static/motion/stage.js): set tone, shot, 3D cast, stand-in people, glossy props, labels over heads.
 const NEW_STAGE = { set: 'lavender', shot: 'medium', cast: [], people: { count: 0 }, props: [], labels: [] };
@@ -127,9 +128,9 @@ async function preview(canvas, p, aspect, extra = {}) {
     player?.dispose?.();
     // A computer whose browser cannot draw WebGL (no GPU, a blocked context) still previews everything else: its 3D
     // shots show as stand-in cards of the same length. Renders are unchanged.
-    if (!p.beats.some(b => b.kind === 'stage' || b.kind === 'voxel' || b.kind === 'story' || b.kind === 'shot') || /replaced before it was ready/.test(error.message)) throw error;
-    const flat = { ...p, characters, beats: p.beats.map(b => b.kind !== 'stage' && b.kind !== 'voxel' && b.kind !== 'story' && b.kind !== 'shot' ? b
-      : { ...b, kind: 'statement', stage: undefined, voxel: undefined, story: undefined, shot: undefined, text: b.text || '3D shot', sub: '3D shot, drawn in the render' }) };
+    if (!p.beats.some(b => b.kind === 'stage' || b.kind === 'voxel' || b.kind === 'story' || b.kind === 'shot' || b.kind === 'world') || /replaced before it was ready/.test(error.message)) throw error;
+    const flat = { ...p, characters, beats: p.beats.map(b => b.kind !== 'stage' && b.kind !== 'voxel' && b.kind !== 'story' && b.kind !== 'shot' && b.kind !== 'world' ? b
+      : { ...b, kind: 'statement', stage: undefined, voxel: undefined, story: undefined, shot: undefined, world: undefined, text: b.text || '3D shot', sub: '3D shot, drawn in the render' }) };
     delete flat.renderer;
     const stand = mount(canvas, flat, options);
     await stand.ready;
@@ -932,7 +933,7 @@ async function editor(host, id, looks, back, parentDisposed) {
   const addKind = select('Kind of beat to add', KINDS, 'statement', () => {});
   const beatsPanel = el('div', {}, [list, el('div', { class: 'ste-add' }, [addKind, button('Add beat', () => {
     if (state.p.beats.length >= maxBeats(state.p)) throw Error(`A video can have at most ${maxBeats(state.p)} beats.`);
-    changed(p => p.beats.splice(selected + 1, 0, { id: beatId(), kind: addKind.value, text: '', bars: 1, ...(addKind.value === 'scene' ? { scene: structuredClone(NEW_SCENE) } : {}), ...(addKind.value === 'stage' ? { stage: structuredClone(NEW_STAGE) } : {}), ...(addKind.value === 'voxel' ? { voxel: structuredClone(NEW_VOXEL) } : {}), ...(addKind.value === 'shot' ? { shot: structuredClone(NEW_SHOT) } : {}) }));
+    changed(p => p.beats.splice(selected + 1, 0, { id: beatId(), kind: addKind.value, text: '', bars: 1, ...(addKind.value === 'scene' ? { scene: structuredClone(NEW_SCENE) } : {}), ...(addKind.value === 'stage' ? { stage: structuredClone(NEW_STAGE) } : {}), ...(addKind.value === 'voxel' ? { voxel: structuredClone(NEW_VOXEL) } : {}), ...(addKind.value === 'shot' ? { shot: structuredClone(NEW_SHOT) } : {}), ...(addKind.value === 'world' ? { world: structuredClone(NEW_WORLD) } : {}) }));
     selectBeat(selected + 1);
   })]), el('p', { class: 'meta', text: 'Drag on the timeline or here to reorder. Alt + Up or Down moves a beat in this list.' })]);
   const assetsPanel = el('div', { class: 'ste-assets' });
@@ -1241,6 +1242,7 @@ async function editor(host, id, looks, back, parentDisposed) {
         if (v === 'scene') b.scene ||= structuredClone(NEW_SCENE); else delete b.scene;
         if (v === 'stage') b.stage ||= structuredClone(NEW_STAGE); else delete b.stage;
         if (v === 'voxel') b.voxel ||= structuredClone(NEW_VOXEL); else delete b.voxel;
+        if (v === 'world') b.world ||= structuredClone(NEW_WORLD); else delete b.world;
         if (v === 'shot') b.shot ||= structuredClone(NEW_SHOT); else delete b.shot;
         // A story beat's sounds live in story.sfx, so it cannot keep a sound design (core/video_sound.py).
         if (v === 'story') { b.story ||= structuredClone(NEW_STORY); delete b.sound; } else for (const k of ['story', 'speaker', 'flashback', 'gap', 'hold']) delete b[k];
@@ -1252,6 +1254,8 @@ async function editor(host, id, looks, back, parentDisposed) {
     if (kind === 'stage') inspector.append(group('3D stage', [stageForm({ beat, path, cast: state.p.cast || [], names, forms, helpers: sceneHelpers })], { 'data-group': 'stage' }));
     // Pack C's blocky world shot and Pack C classic's Story Short shot, each in its own form (three.js only).
     if (kind === 'voxel') inspector.append(group('Blocky world', [voxelForm({ beat, path, cast: state.p.cast || [], names, forms, helpers: sceneHelpers })], { 'data-group': 'voxel' }));
+    // The 2.5D World pack's shot: flat people in a 3D set, a camera path and actions on words (three.js only).
+    if (kind === 'world') inspector.append(group('2.5D world', [worldForm({ beat, path, cast: state.p.cast || [], names, forms, helpers: sceneHelpers })], { 'data-group': 'world' }));
     if (kind === 'story') inspector.append(group('Story shot', [storyForm({ beat, path, cast: state.p.cast || [], names, forms, helpers: sceneHelpers, beats: state.p.beats })], { 'data-group': 'story' }));
     // The Cinematic film pack's shot: environment, subject, camera keys, air, grade and the hand-off to the next shot.
     if (kind === 'shot') inspector.append(group('Film shot', [shotForm({ beat, path, helpers: sceneHelpers })], { 'data-group': 'shot' }));
@@ -1350,7 +1354,8 @@ async function editor(host, id, looks, back, parentDisposed) {
   // with the app's own speech recognition (core/video_align.py). A line it cannot align with confidence keeps line captions.
   function captionsGroup() {
     const narration = state.p.narration || { voice: 'af_heart', captions: true };
-    const styleNames = [['line', 'Whole line'], ['highlight', 'Line, the word being said in the accent colour'], ['box', 'Line, the word being said on an accent box']];
+    const styleNames = [['line', 'Whole line'], ['highlight', 'Line, the word being said in the accent colour'], ['box', 'Line, the word being said on an accent box'],
+      ['punch', 'One or two bold words at a time, on the word']];
     const style = select('Caption style', styleNames, narration.caption_style || 'line', v => {
       changed(p => { p.narration = { ...(p.narration || { voice: 'af_heart', captions: true }) }; if (v === 'line') delete p.narration.caption_style; else p.narration.caption_style = v; });
       drawProject();
@@ -1376,7 +1381,7 @@ async function editor(host, id, looks, back, parentDisposed) {
     const box = group('Cast', [], { 'data-group': 'cast' });
     const cast = state.p.cast || [];
     const used = new Set(state.p.beats.flatMap(b => b.kind === 'scene' ? (b.scene?.cast || []).map(m => m.character) : b.kind === 'stage' ? (b.stage?.cast || []).map(m => m.character)
-      : b.kind === 'voxel' ? (b.voxel?.cast || []).map(m => m.character) : b.kind === 'story' ? [...(b.story?.cast || []).map(m => m.character), ...(b.speaker ? [b.speaker] : [])] : []));
+      : b.kind === 'voxel' ? (b.voxel?.cast || []).map(m => m.character) : b.kind === 'story' ? [...(b.story?.cast || []).map(m => m.character), ...(b.speaker ? [b.speaker] : [])] : b.kind === 'world' ? (b.world?.cast || []).map(m => m.character) : []));
     if (state.p.beats.some(b => b.kind === 'scene') || cast.length) box.append(field('Scene palette', select('Scene palette', PALETTES, state.p.palette || 'dawn', v => changed(p => { p.palette = v; })), 'palette'));
     cast.forEach((entry, i) => {
       const known = accountCharacters?.find(c => c.id === entry.character), name = names[entry.character] || known?.name || 'Character';
