@@ -188,5 +188,71 @@ class RuleCheck(unittest.TestCase):
         self.assertIn("plain 2D painter", video_world.rule_notes(good, [{"elements": [{"kind": "world", "visible": 0, "plain": True}]}])[0])
 
 
+class UserPacks(unittest.TestCase):
+    """User-made style packs on the 2.5D World base: three.js only, its own sets, shots, moves and times as the rules, flat
+    people as the cast, punch captions, and a vertical sample that keeps to the pack's rules."""
+
+    def test_the_world_base_takes_its_own_rules_on_three_js_only(self):
+        from core import style_pack_store
+        spec = style_pack_store.validate({"name": "World", "renderer": "threejs", "base": "world-25d"})
+        self.assertEqual(spec["scenes"]["settings"], list(video_world.SETS))
+        self.assertEqual(spec["scenes"]["cameras"], list(video_world.MOVES))
+        self.assertEqual(spec["scenes"]["times"], list(video_world.TIMES))
+        with self.assertRaises(ValueError):
+            style_pack_store.validate({"name": "W", "renderer": "blender", "base": "world-25d"})
+        with self.assertRaises(ValueError):
+            style_pack_store.validate({"name": "W", "renderer": "threejs", "base": "world-25d", "scenes": {"settings": ["meadow"]}})
+        with self.assertRaises(ValueError):
+            style_pack_store.validate({"name": "W", "renderer": "threejs", "base": "world-25d", "scenes": {"cameras": ["still"]}})
+        self.assertEqual(style_pack_store.cast_form(spec), "flat")
+        self.assertEqual(style_pack_store.video_defaults(spec)["narration"]["caption_style"], "punch")
+        self.assertEqual(style_packs.SPEED_KEYS[("world-25d", "threejs")], "threejs-world")
+
+    def test_a_world_pack_casts_flat_people_only(self):
+        from core import style_pack_store
+        glossy = character_store.create(character_store.starter_3d("round", name="Glossy W"), by="test")["id"]
+        flat = character_store.create(character_store.starter_flat("round", name="Flat W"), by="test")["id"]
+        spec = style_pack_store.validate({"name": "W", "renderer": "threejs", "base": "world-25d",
+                                          "characters": [{"character": glossy, "version": 1}, {"character": flat, "version": 1}]})
+        problems = style_pack_store.check_characters(spec)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("2.5D world", problems[0])
+
+    def test_the_starter_and_its_sample_keep_the_rules(self):
+        from core import style_pack_sample, style_pack_store
+        spec = style_pack_store.validate(copy.deepcopy(style_pack_store.STARTER_WORLD))
+        self.assertEqual((spec["renderer"], spec["base"]), ("threejs", "world-25d"))
+        self.assertNotIn("\u2014", json_text(style_pack_store.STARTER_WORLD))
+        ids = [character_store.create(character_store.starter_flat(f, name=f"World {f}"), by="test")["id"] for f in ("round", "triangle", "square")]
+        data = {**spec, "characters": [{"character": c, "version": 1} for c in ids]}
+        beats = style_pack_sample.beats(data)
+        self.assertEqual({b["kind"] for b in beats}, {"world"})
+        self.assertEqual(style_pack_sample.aspect_of(data), "9:16")
+        options = style_pack_sample.project_options(data, "aaaaaaaaaaaa", 1)
+        self.assertEqual(options["narration"]["caption_style"], "punch")
+        self.assertEqual([e["character"] for e in options["cast"]], ids)
+        p = video_store.validate({"id": "0123456789ab", "title": style_pack_sample.TITLE_WORLD, "look": "nordic", "beats": beats,
+                                  **{k: v for k, v in options.items() if k != "style_pack"}})
+        self.assertTrue(all(len(b["world"]["cast"]) == 3 for b in p["beats"]))
+        self.assertEqual([n for n in style_pack_store.rule_notes(p, data) if "lasts" not in n and "opening" not in n], [])
+        # A narrower pack's sample stays inside its own sets and moves.
+        narrow = style_pack_store.validate({**copy.deepcopy(style_pack_store.STARTER_WORLD), "characters": data["characters"],
+                                            "scenes": {"settings": ["street"], "shots": ["wide", "medium"], "cameras": ["push"], "transitions": ["cut"], "times": ["night"], "props": []}})
+        beats = style_pack_sample.beats(narrow)
+        p = video_store.validate({"id": "0123456789ab", "title": "W", "look": "nordic", "beats": beats,
+                                  **{k: v for k, v in style_pack_sample.project_options(narrow, "aaaaaaaaaaaa", 1).items() if k != "style_pack"}})
+        self.assertEqual([n for n in style_pack_store.rule_notes(p, narrow) if "lasts" not in n and "opening" not in n], [])
+        moved = copy.deepcopy(p)
+        moved["beats"][0]["world"]["set"] = "office"
+        moved["beats"][0]["world"]["camera"][0]["move"] = "orbit"
+        notes = style_pack_store.rule_notes(moved, narrow)
+        self.assertTrue(any("office" in n for n in notes) and any("orbit camera" in n for n in notes), notes)
+
+
+def json_text(value):
+    import json
+    return json.dumps(value, ensure_ascii=False)
+
+
 if __name__ == "__main__":
     unittest.main()

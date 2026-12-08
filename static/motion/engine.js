@@ -128,7 +128,7 @@ export function mount(canvas, input, options = {}) {
     const key = `${beat.id}:${seconds.toFixed(5)}`;
     if (!poses.has(key)) {
       if (poses.size > 64) poses.clear();
-      poses.set(key, beat.kind === 'world' ? worldPose(modelOf(beat), beat, seconds, w, h, { feet: project.captioned ? band.y / h - .05 : .84, before: worldBefore(beat) })
+      poses.set(key, beat.kind === 'world' ? worldPose(modelOf(beat), beat, seconds, w, h, { feet: project.captioned ? band.y / h - (project.captionStyle === 'punch' ? .02 : .05) : .84, before: worldBefore(beat) })
         : classicOf(beat) ? storyPose(modelOf(beat), asStory(beat), seconds, storyRect.w, storyRect.h)
         : (beat.kind === 'voxel' ? voxelPose : stagePose)(modelOf(beat), beat, seconds, w, h, project.captioned));
     }

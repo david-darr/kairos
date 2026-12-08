@@ -144,7 +144,7 @@ function crate(b, x, y, z, s, color = '#c8964f') {
 
 const BUILDINGS = ['#e9b872', '#d98570', '#8fb8d8', '#b7c58a', '#c9a3d0', '#e6d2a8', '#9fc9b5'];
 function street(b, r, night) {
-  b.box(0, 8, -.25, 70, 30, .25, '#bdb7aa', { outline: false }); b.box(0, -9.2, -.3, 70, 15, .25, '#55545f', { outline: false });
+  b.box(0, 10.7, -.25, 70, 24.6, .25, '#bdb7aa', { outline: false }); b.box(0, -9.2, -.3, 70, 15, .25, '#55545f', { outline: false });
   b.box(0, -1.75, -.25, 70, .3, .3, '#8d8a84');
   for (let x = -30; x <= 30; x += 4) b.box(x, -6, -.049, 1.8, .22, .01, '#e9e4d2', { outline: false });
   for (let x = -33; x <= 33; x += 3) b.box(x, 2, -.004, .04, 7, .01, '#a8a297', { outline: false });
@@ -304,6 +304,57 @@ function prop(b, p, r, night) {
   } else if (p.kind === 'smoke') { b.cyl(x, y, 0, .7 * s, .7 * s, .22 * s, '#4a4957'); b.cone(x, y, .2 * s, .46 * s, .46 * s, .6 * s, '#ff9d3c', { lit: false, outline: false, cast: false, anim: { kind: 'pulse', amp: .18, rate: 9, phase: x } }); b.smoke(x, y, .8 * s, 1.5 * s, '#dcd8e2'); }
 }
 
+// The near ground, between the lens and the cast (y from -7 to -.8, where nobody stands): paving, a road crossing,
+// flagstones, grass tufts, stones, a rug or a runner. Without it the lower part of a portrait frame, under the punch
+// captions, was bare ground. Flat or very low (tufts at most .3 m) where the camera looks; anything taller stands at
+// |x| >= 5.5, off to the sides, so a close or low camera never looks through it. Built from its own seed, so the set
+// itself (and every earlier world) is unchanged behind it.
+function foreground(b, set, r, night) {
+  const flat = (x, y, z, w, d, color, rot = 0) => b.box(x, y, z, w, d, .012, color, { outline: false, cast: false, rot: [0, 0, rot] });
+  const stone = (x, y, s, color) => b.ball(x, y, -.04, s, s * .8, s * .32, color, { outline: false, cast: false });
+  const tuft = (x, y, s, color) => { for (let k = 0; k < 3; k++) b.cone(x + (k - 1) * .1 * s, y + (k % 2) * .06, 0, .15 * s, .15 * s, (.24 + .08 * (k % 2)) * s, color, { outline: false, cast: false, rot: [0, (k - 1) * .4, 0], anim: sway(x * 3 + k, .012) }); };
+  const grid = (x0, x1, y0, y1, cw, cd, fn) => { for (let y = y0; y < y1; y += cd) for (let x = x0 + (Math.round((y - y0) / cd) % 2) * cw / 2; x < x1; x += cw) fn(x, y); };
+  const side = () => (r() < .5 ? -1 : 1) * (5.6 + r() * 2.5);
+  if (set === 'street') {
+    // The road shows in front of the kerb now: a zebra crossing, the lane line, a manhole, a drain, a puddle.
+    for (let i = 0; i < 6; i++) flat(-2.4 + i * 1, -4.7, -.05, .55, 5, '#ece8dc');
+    for (const x of [-9, -6, 6, 9]) flat(x, -3.4, -.05, 1.6, .16, '#f2b233');
+    b.cyl(3.7, -3, -.05, 1.05, 1.05, .02, '#3d3c47', { outline: false, cast: false }); b.cyl(3.7, -3, -.04, .8, .8, .02, '#4a4957', { outline: false, cast: false });
+    b.box(-3.9, -2.05, -.05, 1, .4, .02, '#2f2e38', { outline: false, cast: false });
+    for (let k = 0; k < 5; k++) b.box(-4.3 + k * .2, -2.05, -.04, .06, .34, .02, '#6b6a75', { outline: false, cast: false });
+    b.cyl(-2.9, -5.9, -.05, 1.8, .9, .012, night ? '#3c4a78' : '#9fb6c9', { outline: false, cast: false });
+    for (let y = -1.2; y < 5.5; y += 1.5) flat(0, y, -.004, 70, .04, '#a8a297');
+    for (const x of [-7.2, -5.6, 5.6, 7.2]) { b.cyl(x, -1.35, 0, .24, .24, .72, '#3b3a46'); b.cyl(x, -1.35, .5, .25, .25, .08, '#ece8dc', { outline: false, cast: false }); }
+    for (let i = 0; i < 7; i++) flat(-5 + r() * 10, -1.5 + r() * 1.1, .002, .14, .09, ['#e2a23c', '#c9744f'][i % 2], r() * 3);
+  } else if (set === 'market') {
+    // Flagstones laid in rows, a striped mat, dropped fruit and straw; baskets of fruit off to the sides.
+    grid(-7.5, 7.5, -7, -.8, .95, .72, (x, y) => { if (r() < .82) flat(x + (r() - .5) * .08, y + (r() - .5) * .06, -.002, .8, .58, ['#d2b98b', '#e4d0a6', '#c9ad7d'][Math.floor(r() * 3)], (r() - .5) * .08); });
+    flat(1.6, -2.9, .012, 2.4, 1.5, '#c8493f'); for (let k = 0; k < 4; k++) flat(.7 + k * .6, -2.9, .026, .18, 1.5, '#f2b233');
+    for (let i = 0; i < 6; i++) b.ball(-3 + r() * 6, -1.3 - r() * 4, 0, .17, .17, .15, ['#e2574c', '#f2b233', '#7bbf4d', '#ef8a3c'][i % 4], { outline: false, cast: false });
+    for (let i = 0; i < 16; i++) flat(-5 + r() * 10, -1 - r() * 5.5, .03, .3, .03, '#e6c46a', r() * 3);
+    for (let i = 0; i < 4; i++) { const x = side(), y = -1.4 - r() * 3; b.cyl(x, y, 0, .8, .8, .42, '#b08e62'); for (let f = 0; f < 4; f++) b.ball(x + (f % 2 - .5) * .3, y + (f < 2 ? -.12 : .12), .38, .3, .3, .26, ['#e2574c', '#f2b233', '#7bbf4d', '#ef8a3c'][(i + f) % 4], { cast: false }); }
+  } else if (set === 'countryside') {
+    // Grass tufts and darker patches, stones along the path's edge, clover; low bushes off to the sides.
+    const pathX = y => -1.5 + Math.sin((y + 8) / 3.2 * .7) * 1.6;
+    for (let i = 0; i < 12; i++) b.cyl(-7 + r() * 14, -6.5 + r() * 5.5, -.004, 1.2 + r(), .7 + r() * .5, .01, '#80b85e', { outline: false, cast: false });
+    for (let i = 0; i < 70; i++) { const x = -7.5 + r() * 15, y = -7 + r() * 6.2; if (Math.abs(x - pathX(y)) > 1.4) tuft(x, y, .7 + r() * .4, r() < .5 ? '#5fa757' : '#4f9c57'); }
+    for (let i = 0; i < 26; i++) { const y = -7 + r() * 6.4, edge = (i % 2 ? 1 : -1) * (1.15 + r() * .2); stone(pathX(y) + edge, y, .16 + r() * .16, r() < .5 ? '#c9c2b5' : '#a9a397'); }
+    for (let i = 0; i < 30; i++) { const x = -7 + r() * 14, y = -7 + r() * 6; if (Math.abs(x - pathX(y)) > 1.4) b.ball(x, y, .02, .09, .09, .06, ['#ffffff', '#f2b233', '#d9588e'][i % 3], { outline: false, cast: false }); }
+    for (let i = 0; i < 5; i++) { const x = side(), y = -1.5 - r() * 3.5; b.ball(x, y, 0, 1.1 + r() * .4, .9, .7, '#5fa757', { anim: sway(i + 4, .02) }); }
+  } else if (set === 'office') {
+    // A rug with a border in front of the desks, and a tall plant either side.
+    flat(0, -2.6, .002, 6, 3.4, '#3c4a6b'); flat(0, -2.6, .016, 5.5, 2.9, '#d98570'); flat(0, -2.6, .03, 4.8, 2.2, '#3c4a6b');
+    for (let k = 0; k < 5; k++) flat(-1.6 + k * .8, -2.6, .044, .22, .22, '#f2b233', Math.PI / 4);
+    for (const x of [-6.4, 6.6]) { b.cyl(x, -1.6, 0, .7, .7, .7, '#c9744f'); for (let i = 0; i < 3; i++) b.ball(x + (i - 1) * .25, -1.6, .8 + i * .35, .8, .8, .7, i % 2 ? '#4f9c57' : '#5fb064', { anim: sway(x + i, .03) }); }
+  } else if (set === 'hall') {
+    // A red runner with gold edges up the middle of the floor, stone inlays and a gold sun set into the floor near the lens.
+    flat(0, 1, .002, 2.6, 16, '#b8413c'); for (const sx of [-1, 1]) flat(sx * 1.15, 1, .016, .12, 16, '#f2b233');
+    b.cyl(-4, -3.6, -.004, 2.2, 2.2, .012, '#d4b24a', { outline: false, cast: false }); b.cyl(-4, -3.6, .004, 1.5, 1.5, .012, '#cfc3ad', { outline: false, cast: false });
+    for (let x = -6; x <= 6; x += 2) for (let y = -6; y <= -2; y += 2) if (Math.abs(x) > 1.4) flat(x, y, .002, .42, .42, '#b3a78f', Math.PI / 4);
+    for (const x of [-6.2, 6.2]) { b.box(x, -1.8, 0, .7, .7, .9, '#e6dcc8'); b.cyl(x, -1.8, .9, .8, .8, .25, '#8d6a55'); }
+  }
+}
+
 const SKY = {
   day: { top: '#4f9be0', horizon: '#cfeaf7', below: '#b9d3c4', key: '#fff6e6', keyPower: 2.6, fill: '#dfeaff', ground: '#b9a98a', fillPower: 1.25, sun: [-.42, -.55, .72], disc: '#fff7d6', fog: '#cfeaf7', far: 95 },
   dusk: { top: '#4b3f86', horizon: '#ffb37a', below: '#c98a6a', key: '#ffc48a', keyPower: 2.3, fill: '#c9b3e6', ground: '#a8806a', fillPower: 1.05, sun: [.6, -.4, .32], disc: '#ffd9a0', fog: '#f2b092', far: 80 },
@@ -317,11 +368,13 @@ export function worldModel(beat, characters = {}) {
   const info = BUILD[w.set](b, r, night);
   const pr = seededRandom(`${w.set}:${w.seed}:props`);
   for (const p of w.props) prop(b, p, pr, night);
+  foreground(b, w.set, seededRandom(`${w.set}:${w.seed}:near`), night);
   const sky = { ...SKY[w.time] };
   if (info.enclosed) Object.assign(sky, { top: '#f1ebe1', horizon: '#e8dfd2', below: '#c9a77a', fog: '#e8dfd2', far: 200, keyPower: sky.keyPower * .8, fillPower: sky.fillPower * 1.15 });
   const cast = w.cast.map((m, index) => ({ index, key: `c${index}`, character: m.character, member: m, spec: inkSpec(characters[m.character]?.spec, w.faces),
     home: [m.x * 4, .3 + m.y * 3.5], height: (characters[m.character]?.spec?.kind === 'robot' ? 1.5 : 1.7) * m.scale })).filter(a => a.spec);
-  // Passers-by: walkers along the set's path and people standing at its spots, the same ones in every beat of the set.
+  // Passers-by: walkers along the set's path and people standing at its spots, the same people in every beat of the set
+  // (each keeps clear of the beat's cast in the picture: extrasFor).
   const xr = seededRandom(`${w.set}:${w.seed}:extras`), extras = [];
   for (let i = 0; i < w.extras; i++) {
     const walker = info.crowd && (i % 2 === 0 || i >= info.spots.length), spot = info.spots[i % info.spots.length];
@@ -420,7 +473,68 @@ function memberAt(model, beat, actor, t) {
   }
   return { x, y, walking, heading, ...state };
 }
+// The passers-by of a beat drawn at w x h. Each keeps out of the part of the picture the cast takes in the beat's own
+// camera keys (early, middle and late in each): a walker
+// paces up and down a free stretch of its path instead of crossing behind the cast, and one standing there steps aside.
+// Worked out once per beat and size; the same at the same moment, so frames stay deterministic.
+function extrasFor(model, beat, w, h, frame) {
+  const id = `${w}x${h}:${frame.feet}`, cache = model.clear || (Object.defineProperty(model, 'clear', { value: {} }), model.clear);
+  if (cache[id]) return cache[id];
+  const keys = cameraPath(beat), length = beat.end - beat.start, shots = [];
+  keys.forEach((key, i) => {
+    const end = Math.max(key.start, Math.min(length, keys[i + 1]?.start ?? length));
+    for (const u of [.15, .5, .85]) {
+      const t = key.start + (end - key.start) * u, cast = model.cast.map(a => ({ a, ...memberAt(model, beat, a, t) })), places = [];
+      for (const c of cast) places[c.a.index] = { x: c.x, y: c.y, height: c.a.height };
+      const dense = places.filter(Boolean);
+      if (dense.length) shots.push({ camera: keyPose(key, key.n, places.map(p => p || dense[0]), t - key.start, w, h, frame), cast });
+    }
+  });
+  const taken = (y, height) => {
+    const out = [];
+    for (const { camera, cast } of shots) for (const c of cast) {
+      const box = figureBox(camera, { x: c.x, y: c.y, z: 0, height: c.a.height }, w, h);
+      if (!box) continue;
+      const lo = box.x, hi = box.x + box.w;
+      let run = null;
+      for (let x = -20; x <= 20.001; x += .1) {
+        const e = figureBox(camera, { x, y, z: 0, height }, w, h), hit = !!e && e.x < hi && e.x + e.w > lo && e.y < box.y + box.h && e.y + e.h > box.y;
+        if (hit) run = run ? [run[0], x] : [x, x]; else if (run) { out.push(run); run = null; }
+      }
+      if (run) out.push(run);
+    }
+    out.sort((p, q) => p[0] - q[0]);
+    const merged = [];
+    for (const r of out) if (merged.length && r[0] <= merged.at(-1)[1] + .15) merged.at(-1)[1] = Math.max(merged.at(-1)[1], r[1]); else merged.push([r[0] - .05, r[1] + .05]);
+    return merged;
+  };
+  return (cache[id] = clearOf(model.extras.map(e => ({ ...e })), taken));
+}
+function clearOf(extras, taken) {
+  for (const e of extras) {
+    const y = e.walker ? e.y : e.spot[1], busy = taken(y, e.height);
+    if (e.walker) {
+      // The free stretches of the path; the walker keeps to the one it starts in (else the longest), pacing it end to end.
+      let free = [[e.span[0] - 3, e.span[1] + 3]];
+      for (const [a, b] of busy) free = free.flatMap(([f0, f1]) => [[f0, Math.min(f1, a)], [Math.max(f0, b), f1]]).filter(([f0, f1]) => f1 - f0 > .01);
+      const length = e.span[1] - e.span[0] + 6, start = ((e.offset % length) + length) % length + e.span[0] - 3;
+      const path = free.find(([a, b]) => start >= a && start <= b) || [...free].sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0];
+      if (!path) { e.walker = false; e.spot = [e.span[1] + 6, y]; e.habit = 'idle'; }
+      else if (path[1] - path[0] < 2.5) { e.walker = false; e.spot = [(path[0] + path[1]) / 2, y]; }
+      else e.path = path;
+    } else {
+      const inside = busy.find(([a, b]) => e.spot[0] > a && e.spot[0] < b);
+      if (inside) e.spot = [e.spot[0] - inside[0] < inside[1] - e.spot[0] ? inside[0] : inside[1], e.spot[1]];
+    }
+  }
+  return extras;
+}
 function extraAt(e, clock) {
+  if (e.walker && e.path) {
+    const [a, b] = e.path, length = b - a, u = ((e.offset + Math.abs(e.speed) * clock) % (2 * length) + 2 * length) % (2 * length);
+    const out = u < length, x = e.speed > 0 ? (out ? a + u : b - (u - length)) : (out ? b - u : a + (u - length));
+    return { x, y: e.y, action: 'walk', heading: [(e.speed > 0) === out ? 1 : -1, 0], since: 0, expression: 'neutral' };
+  }
   if (e.walker) {
     const span = e.span[1] - e.span[0] + 6, x = (((e.offset + e.speed * clock) % span) + span) % span + e.span[0] - 3;
     return { x, y: e.y, action: 'walk', heading: [Math.sign(e.speed), 0], since: 0, expression: 'neutral' };
@@ -515,7 +629,7 @@ export function worldPose(model, beat, t, w, h, opts = {}) {
   };
   const actors = cast.map(c => figure(c.actor.key, { character: c.actor.character }, c.x, c.y, c.actor.height,
     { ...c, action: c.walking ? 'walk' : c.action, facing: c.actor.member.facing }, c.actor.index, c.actor.member.speaking && !!beat.mouth && !c.walking, false));
-  for (const e of model.extras) { const s = extraAt(e, clock); actors.push(figure(e.key, {}, s.x, s.y, e.height, { ...s, facing: 'camera' }, e.index, false, true)); }
+  for (const e of extrasFor(model, beat, w, h, frame)) { const s = extraAt(e, clock); actors.push(figure(e.key, {}, s.x, s.y, e.height, { ...s, facing: 'camera' }, e.index, false, true)); }
   for (const a of actors) a.box = figureBox(camera, a, w, h);
   return { beat: beat.id, t, clock, length, camera, actors };
 }

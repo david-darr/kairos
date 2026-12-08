@@ -497,7 +497,7 @@ export function portStatus(port) {
 }
 
 // The server's style pack list names them; this is the fallback where it is not loaded (services/content_studio/formats.py).
-const PACK_NAMES = { 'motion-type': 'Motion type', 'flat-2d': 'Flat 2D explainer', 'glossy-3d': 'Glossy 3D mascot', 'voxel-3d': 'Blocky voxel 3D' };
+const PACK_NAMES = { 'motion-type': 'Motion type', 'flat-2d': 'Flat 2D explainer', 'glossy-3d': 'Glossy 3D mascot', 'voxel-3d': 'Blocky voxel 3D', 'world-25d': '2.5D World' };
 export function packName(id, packs) {
   return (packs || []).find(p => p.id === id)?.name || PACK_NAMES[id] || id || '';
 }
@@ -823,13 +823,15 @@ export function packFacts(spec, renderers) {
   return [
     ['Look', spec.base === 'glossy-3d' ? `Glossy 3D studio with a 3D mascot, design look ${spec.look.design_look}`
       : spec.base === 'voxel-3d' ? `Blocky world of soft toy blocks with blocky characters, design look ${spec.look.design_look}`
+      : spec.base === 'world-25d' ? `Flat characters with ink outlines and white faces in 3D sets, punch captions, design look ${spec.look.design_look}`
       : `${spec.base === 'flat-2d' ? 'Flat 2D with characters' : 'Motion type'}, ${palette}, ${spec.look.lighting} light, design look ${spec.look.design_look}`],
     ...(spec.base === 'glossy-3d' ? [['3D renderer', rendererText(spec.renderer, renderers)]] : []),
+    ...(spec.base === 'world-25d' ? [['3D renderer', 'three.js, built into Kairos, at a quality tier measured on this machine (a plain 2D painter without WebGL2). No Blender option.']] : []),
     ...(spec.base === 'voxel-3d' ? [['3D renderer', 'three.js, built into Kairos. The blocky world has no Blender option.'],
       ['Audience', 'This look draws children. Each channel and post says whether its videos are made for kids before they go up.']] : []),
     ['Characters', spec.characters.length ? `${spec.characters.length} in its set (${spec.look.families.join(', ')} families)` : 'None'],
-    [spec.base === 'glossy-3d' ? 'Studio sets' : spec.base === 'voxel-3d' ? 'Worlds' : 'Scenes', `${spec.scenes.settings.join(', ')}; ${spec.scenes.shots.join(', ')} shots`
-      + (spec.base === 'voxel-3d' && spec.scenes.times ? `; ${spec.scenes.times.join(', ')}` : '')],
+    [spec.base === 'glossy-3d' ? 'Studio sets' : spec.base === 'voxel-3d' ? 'Worlds' : spec.base === 'world-25d' ? 'Sets' : 'Scenes', `${spec.scenes.settings.join(', ')}; ${spec.scenes.shots.join(', ')} shots`
+      + (['voxel-3d', 'world-25d'].includes(spec.base) && spec.scenes.times ? `; ${spec.scenes.times.join(', ')}` : '')],
     ['Camera and cuts', `${spec.scenes.cameras.join(', ')}; ${spec.scenes.transitions.join(', ')}`],
     ['Pacing', `${spec.pacing.words_per_second} words a second, shots of ${spec.pacing.shot_seconds[0]} to ${spec.pacing.shot_seconds[1]} s, hook in ${spec.pacing.hook_seconds} s`],
     ['Captions', spec.captions.on ? `On, ${spec.captions.case === 'upper' ? 'upper case' : 'sentence case'}` : 'Off'],

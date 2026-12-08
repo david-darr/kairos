@@ -52,7 +52,8 @@ RENDERERS = ("2d-engine", "blender", "threejs")
 # The built-in pack each renderer's user packs are drawn by (the last is the default). Pack B (glossy-3d) runs on three.js,
 # built in, or on Blender when it is installed (core/blender_tools.py); a Blender pack still renders, with three.js and a
 # plain note, on a machine without Blender.
-BASES = {"2d-engine": ("motion-type", "flat-2d"), "blender": ("glossy-3d",), "threejs": ("block-classic", "voxel-3d", "glossy-3d")}
+# The 2.5D World pack (world-25d) is three.js only, like Pack C: a world pack never asks for Blender.
+BASES = {"2d-engine": ("motion-type", "flat-2d"), "blender": ("glossy-3d",), "threejs": ("block-classic", "voxel-3d", "world-25d", "glossy-3d")}
 SETTINGS = ("meadow", "city", "space", "room", "ocean", "lab")
 SHOTS = ("wide", "medium", "close")
 PROPS = ("sun", "moon", "star", "cloud", "lightbulb", "heart", "book", "planet", "drop", "leaf", "gear", "arrow",
@@ -67,6 +68,9 @@ VOXEL_PROPS = ("gem", "lantern", "crate", "flag", "ball", "star")
 VOXEL_TIMES = ("day", "dusk", "night")
 # Pack C classic (static/motion/classic.js): its places, props, times and the Story Short's shots.
 from core.style_packs import STORY_PLACES, STORY_PROPS, STORY_TIMES, STORY_SHOTS   # noqa: E402
+# The 2.5D World pack (core/video_world.py): its sets, shots, props, camera moves and times take the place of settings,
+# shots, props, cameras and times.
+from core.video_world import SETS as WORLD_SETS, SHOTS as WORLD_SHOTS, PROPS as WORLD_PROPS, MOVES as WORLD_MOVES, TIMES as WORLD_TIMES  # noqa: E402
 TRANSITIONS = ("cut", "whip", "zoom", "flip", "dither", "mosaic", "wipe")
 MOODS = ("energetic", "calm", "warm", "dark", "playful")
 LIGHTING = ("flat", "soft", "glow")
@@ -77,7 +81,7 @@ ORIGINS = ("brief", "duplicate", "starter", "import", "shared", "reference")
 SPEC_FIELDS = ("name", "summary", "renderer", "base", "look", "characters", "scenes", "pacing", "captions", "music",
                "voice", "director_brief")
 LOOK_FIELDS = ("design_look", "palette", "families", "outline", "lighting")
-SCENE_FIELDS = ("settings", "shots", "props", "cameras", "transitions", "times")    # times: voxel-3d only
+SCENE_FIELDS = ("settings", "shots", "props", "cameras", "transitions", "times")    # times: voxel-3d, block-classic, world-25d
 PACING_FIELDS = ("words_per_second", "shot_seconds", "hook_seconds")
 HEX = re.compile(r"#[0-9a-f]{6}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 '&(),.:!?+-]{0,59}")
@@ -214,14 +218,15 @@ def validate(spec: dict) -> dict:
         _error("characters", "the motion-type base has no characters; use the flat-2d base for a character set.")
     scenes = s.setdefault("scenes", {})
     _fields(scenes, "scenes", SCENE_FIELDS)
-    voxel, classic = s["base"] == "voxel-3d", s["base"] == "block-classic"
+    voxel, classic, world = s["base"] == "voxel-3d", s["base"] == "block-classic", s["base"] == "world-25d"
     settings, props = (VOXEL_WORLDS, VOXEL_PROPS) if voxel else (STORY_PLACES, STORY_PROPS) if classic else \
-        (STAGE_SETS, STAGE_PROPS) if s["base"] == "glossy-3d" else (SETTINGS, PROPS)
-    rules = [("settings", settings), ("shots", STORY_SHOTS if classic else SHOTS), ("props", props), ("cameras", CAMERAS), ("transitions", TRANSITIONS)]
-    if voxel or classic:
-        rules.append(("times", STORY_TIMES if classic else VOXEL_TIMES))
+        (WORLD_SETS, WORLD_PROPS) if world else (STAGE_SETS, STAGE_PROPS) if s["base"] == "glossy-3d" else (SETTINGS, PROPS)
+    rules = [("settings", settings), ("shots", STORY_SHOTS if classic else WORLD_SHOTS if world else SHOTS), ("props", props),
+             ("cameras", WORLD_MOVES if world else CAMERAS), ("transitions", TRANSITIONS)]
+    if voxel or classic or world:
+        rules.append(("times", STORY_TIMES if classic else WORLD_TIMES if world else VOXEL_TIMES))
     elif "times" in scenes:
-        _error("scenes.times", "only a blocky world pack (voxel-3d or block-classic) has times of day.")
+        _error("scenes.times", "only a blocky world or 2.5D world pack (voxel-3d, block-classic, world-25d) has times of day.")
     for key, allowed in rules:
         scenes[key] = _subset(scenes.get(key, list(allowed)), f"scenes.{key}", allowed, 0 if key == "props" else 1)
     pacing = s.setdefault("pacing", {})
@@ -268,11 +273,11 @@ def validate(spec: dict) -> dict:
 
 
 # Which character form each base casts, and the plain names used in messages.
-FORM_OF_BASE = {"flat-2d": "2d", "glossy-3d": "3d", "voxel-3d": "voxel", "block-classic": "block"}
+FORM_OF_BASE = {"flat-2d": "2d", "glossy-3d": "3d", "voxel-3d": "voxel", "block-classic": "block", "world-25d": "flat"}
 # A flat-2d pack casts the geometric mascots (2d) or flat people (flat, 2026-11-14): both are drawn by the 2D engine.
 FORMS_OF_BASE = {**{base: (form,) for base, form in FORM_OF_BASE.items()}, "flat-2d": ("2d", "flat")}
 FORM_NAMES = {"2d": "flat (2D)", "3d": "glossy 3D", "voxel": "blocky", "block": "classic block", "flat": "flat people"}
-BASE_NAMES = {"flat-2d": "flat 2D", "glossy-3d": "glossy 3D", "voxel-3d": "blocky world", "block-classic": "classic block"}
+BASE_NAMES = {"flat-2d": "flat 2D", "glossy-3d": "glossy 3D", "voxel-3d": "blocky world", "block-classic": "classic block", "world-25d": "2.5D world"}
 
 
 def check_characters(spec) -> list[str]:
@@ -724,6 +729,29 @@ def video_defaults(data) -> dict:
         out["cast"] = [dict(e) for e in data["characters"]]
     if data["base"] == "glossy-3d":
         out["renderer"] = data["renderer"]        # three.js or Blender; a channel's own choice can override it
+    if data["base"] == "world-25d" and data["captions"]["on"]:
+        out["narration"]["caption_style"] = "punch"     # the 2.5D World look: one or two bold words at a time
+    return out
+
+
+def _world_notes(label, world, data, allowed_cast) -> list[str]:
+    """Where a world beat strays from a 2.5D World pack's sets, times, shots, camera moves, props and cast."""
+    scenes, name, out = data["scenes"], data["name"], []
+    if world.get("set") not in scenes["settings"]:
+        out.append(f"{label} is set in {world.get('set')}, outside the {name} pack's settings.")
+    if world.get("time", "day") not in scenes.get("times", WORLD_TIMES):
+        out.append(f"{label} is set at {world.get('time')}, outside the {name} pack's times of day.")
+    for key in world.get("camera", []):
+        if key.get("shot") not in scenes["shots"]:
+            out.append(f"{label} is a {key.get('shot')} shot, outside the {name} pack's shots.")
+        if key.get("move") not in scenes["cameras"]:
+            out.append(f"{label} uses the {key.get('move')} camera, which the {name} pack does not use.")
+    for prop in world.get("props", []):
+        if prop.get("kind") not in scenes["props"]:
+            out.append(f"{label} shows a {prop.get('kind')}, outside the {name} pack's props.")
+    for member in world.get("cast", []):
+        if member.get("character") not in allowed_cast:
+            out.append(f"{label} casts a character that is not in the {name} pack's character set.")
     return out
 
 
@@ -736,7 +764,9 @@ def rule_notes(project, data) -> list[str]:
     low, high = data["pacing"]["shot_seconds"]
     for i, b in enumerate(project["beats"]):
         label = f"Beat {b['id']}"
-        if b.get("camera", "still") not in scenes["cameras"]:
+        if b["kind"] == "world":
+            notes += _world_notes(label, b.get("world") or {}, data, allowed_cast)
+        elif b.get("camera", "still") not in scenes["cameras"]:
             notes.append(f"{label} uses the {b.get('camera')} camera, which the {data['name']} pack does not use.")
         if i < len(project["beats"]) - 1 and b.get("transition", "cut") not in scenes["transitions"]:
             notes.append(f"{label} uses the {b.get('transition')} transition, which the {data['name']} pack does not use.")
@@ -920,10 +950,44 @@ STARTER_CLASSIC = {
     "voice": {"voice": "af_heart"},
     "director_brief": STARTER_CLASSIC_BRIEF,
 }
+# The 2.5D World pack's starter: flat people with thick ink outlines and white faces in code-built 3D sets, a camera that
+# never stops, word-timed actions and sound effects, punch captions. Our own characters and sets; a generic name.
+STARTER_WORLD_ID = "world-story-explainer"
+STARTER_WORLD_BRIEF = (
+    "2.5D world explainer. Short vertical explainers about history, money and how things came to be, told by a small cast "
+    "of our own flat characters walking through simple 3D places.\n\n"
+    "Before any spending: research and fact-check every claim and keep a source for each; write the script and a "
+    "timestamped shot plan, and get them approved.\n\n"
+    "Look: flat characters with thick dark outlines and pure white faces, standing in 3D sets built from simple shapes with "
+    "toon light and matching outlines: a street, an office, a hall, a market, the countryside, by day, at dusk or at night. "
+    "Passers-by and drifting leaves, dust or birds keep the background alive. Never another channel's characters, sets, "
+    "logos, titles or catchphrases.\n\n"
+    "Characters: three or more on screen most of the time, each from its approved sheet. They react on the narration's "
+    "words: a wave, a point, a jump, a shrug, a change of face, each with its sound effect.\n\n"
+    "Camera: always moving. A wide shot to set the place, a medium shot to explain, a close push for the surprising fact; "
+    "orbits, dollies and cranes that travel on from one beat to the next in the same place, a whip or zoom to change place.\n\n"
+    "Captions: one or two bold words at a time, on the words as they are said.\n\n"
+    "Pacing: about two and a half words a second, the hook in the first three seconds, a new picture every second or two.")
+STARTER_WORLD = {
+    "name": "2.5D world explainer",
+    "summary": "Vertical explainers with our own flat, ink-outlined characters in 3D sets, a moving camera and punch captions.",
+    "renderer": "threejs", "base": "world-25d",
+    "look": {"design_look": "nordic", "families": ["round", "triangle", "square"], "outline": 7, "lighting": "soft",
+             "palette": {"sky": ["#4f9be0", "#cfeaf7"], "far": "#8fc46a", "mid": "#e9b872", "near": "#d98570",
+                         "ground": "#bdb7aa", "prop": "#f2b233", "ink": "#17141c", "glow": "#ffffff"}},
+    "scenes": {"settings": list(WORLD_SETS), "shots": list(WORLD_SHOTS), "props": list(WORLD_PROPS), "cameras": list(WORLD_MOVES),
+               "transitions": ["cut", "whip", "zoom"], "times": list(WORLD_TIMES)},
+    "pacing": {"words_per_second": 2.6, "shot_seconds": [2, 7], "hook_seconds": 4},
+    "captions": {"on": True, "case": "upper"},
+    "music": {"mood": "playful", "volume": .5},
+    "voice": {"voice": "af_heart"},
+    "director_brief": STARTER_WORLD_BRIEF,
+}
 STARTERS = {STARTER_ID: {"spec": STARTER, "characters": STARTER_CHARACTERS},
             STARTER_3D_ID: {"spec": STARTER_3D, "characters": ("round",), "form": "3d"},
             STARTER_VOXEL_ID: {"spec": STARTER_VOXEL, "characters": ("round",), "form": "voxel"},
-            STARTER_CLASSIC_ID: {"spec": STARTER_CLASSIC, "characters": ("square", "round", "triangle"), "form": "block"}}
+            STARTER_CLASSIC_ID: {"spec": STARTER_CLASSIC, "characters": ("square", "round", "triangle"), "form": "block"},
+            STARTER_WORLD_ID: {"spec": STARTER_WORLD, "characters": ("round", "triangle", "square"), "form": "flat"}}
 
 
 def _character_for(data: dict, by: str) -> dict:
@@ -948,9 +1012,9 @@ def _character_for(data: dict, by: str) -> dict:
 
 
 def default_cast(data: dict, by: str = "") -> dict:
-    """A flat-2d, glossy-3d or voxel-3d pack with no character set gets one per family it allows (up to three): the newest
-    approved character of that family and form (flat for 2D, flat people for a flat-2d pack with no outlines, 3D for Pack B,
-    blocky for Pack C) in this account, else
+    """A flat-2d, glossy-3d, voxel-3d or world-25d pack with no character set gets one per family it allows (up to three):
+    the newest approved character of that family and form (flat for 2D, flat people for a flat-2d pack with no outlines or a
+    2.5D world pack, 3D for Pack B, blocky for Pack C) in this account, else
     Kairos's own starting design for it (made here as a draft)."""
     if data["base"] not in FORM_OF_BASE or data["characters"]:
         return data

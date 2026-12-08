@@ -95,7 +95,7 @@ def beats():
                                _act(8, 0, "jump", "happy", "boom"), _act(11, 1, "nod", "happy", "sting")]}},
         {"id": "today", "kind": "world", "transition": "cut",
          "say": "Today, that same small idea still moves money around the whole world.",
-         "world": {**STREET, "cast": [_who(3, .1, .5), _who(1, .2, .2), _who(0, .65, .45, facing=1)],
+         "world": {**STREET, "cast": [_who(3, -.15, .65), _who(1, .2, .2), _who(0, .65, .45, facing=1)],
                    "camera": [_cam(None, "wide", "pull"), _cam(4, "medium", "orbit", on=0), _cam(8, "close", "push", on=1, side=.3)],
                    "actions": [_act(0, 0, "wave", sfx="whoosh"), _act(4, 2, "think", "thinking", "pop"),
                                _act(7, 1, "point", sfx="impact"), _act(9, 0, "nod", "happy"),

@@ -78,6 +78,29 @@ const path = require('node:path');
   assert.equal(pose(A, jumpAt + 2.5).actors[0].action, 'idle', 'the action ends after its seconds');
   assert.equal(pose(A, 3.9).actors[1].expression, 'surprised', 'an expression change stays');
   assert.equal(pose(A, 1).actors[1].state.facing === 'left' || pose(A, 1).actors[1].state.facing === 'right', true);
+  // Passers-by keep out of the cast's part of the picture: across the beat no passer-by covers a cast member's box by
+  // more than a sliver (they pace a free stretch of their path or step aside), and none stands in front of one.
+  let worst = 0, seen = 0;
+  for (let f = 0; f < 4 * 30; f++) {
+    const all = pose(A, f / 30).actors, cast3 = all.filter(a => !a.extra && a.box), extras = all.filter(a => a.extra && W.onScreen(a, h));
+    seen += extras.length;
+    for (const e of extras) for (const c of cast3) {
+      const ix = Math.max(0, Math.min(e.box.x + e.box.w, c.box.x + c.box.w) - Math.max(e.box.x, c.box.x)), iy = Math.max(0, Math.min(e.box.y + e.box.h, c.box.y + c.box.h) - Math.max(e.box.y, c.box.y));
+      const share = ix * iy / (e.box.w * e.box.h);
+      if (share > .05) assert.ok(e.box.depth > c.box.depth, 'a passer-by never stands in front of the cast');
+      worst = Math.max(worst, share);
+    }
+  }
+  assert.ok(worst < .3, `passers-by keep clear of the cast (largest cover ${worst.toFixed(2)})`);
+  assert.equal(JSON.stringify(pose(A, 2.2).actors.map(a => [a.x, a.y])), JSON.stringify(W.worldPose(W.worldModel(A, characters), A, 2.2, w, h, opts).actors.map(a => [a.x, a.y])), 'the same places from a fresh model');
+
+  // The near ground is dressed in every set (no bare ground under the captions), and kept low where the camera looks:
+  // within |x| < 5.5 nothing in front of the cast stands taller than a grass tuft.
+  for (const set of W.SETS) {
+    const near = W.worldModel({ ...A, world: { ...A.world, set } }, characters).prims.filter(p => p.pos[1] < -.8 && p.pos[1] > -7.5 && Math.abs(p.pos[0]) < 8 && p.size[0] < 8 && p.size[1] < 8 && p.pos[2] - p.size[2] / 2 < .5);
+    assert.ok(near.length >= 8, `${set}: the near ground has detail (${near.length})`);
+    for (const p of near) if (Math.abs(p.pos[0]) < 5.5) assert.ok(p.pos[2] + p.size[2] / 2 <= .36, `${set}: low near the lens (${p.shape} at ${p.pos.map(v => v.toFixed(2))})`);
+  }
   const events = W.beatEvents(A);
   assert.ok(events.every((e, i) => !i || e.t >= events[i - 1].t), 'events in time order');
   assert.equal(events.filter(e => e.kind === 'camera').length, 3); assert.equal(events.filter(e => e.kind === 'action').length, 2);
