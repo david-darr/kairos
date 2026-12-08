@@ -301,8 +301,8 @@ class WordCaptionFieldTests(unittest.TestCase):
 
     def test_engine_reads_the_same_words(self):
         layout = (ROOT / "static/motion/layout.js").read_text(encoding="utf-8")
-        self.assertIn("export const CAPTION_STYLES = ['line', 'highlight', 'box'];", layout)
-        self.assertEqual(video_store.CAPTION_STYLES, ("line", "highlight", "box"))
+        self.assertIn("export const CAPTION_STYLES = ['line', 'highlight', 'box', 'punch'];", layout)
+        self.assertEqual(video_store.CAPTION_STYLES, ("line", "highlight", "box", "punch"))
 
 
 if __name__ == "__main__":

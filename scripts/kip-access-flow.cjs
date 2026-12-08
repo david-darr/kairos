@@ -141,6 +141,8 @@ module.exports = async ({ js, waitFor, delay, win, capture, demoState, call, vis
       await win.setContentSize(width, height); await delay(600);
       await js("document.querySelector('.kc-details').click()");
       await waitFor("!!document.querySelector('#kc-panel[data-view=details] .kp-account')", 8000);
+      // The account row can draw before its button (gate run 2026-12-08): wait for the button itself.
+      await waitFor("[...document.querySelectorAll('#kc-panel .sp-btn')].some(n => n.textContent === 'Add an account')", 8000);
       await js("[...document.querySelectorAll('#kc-panel .sp-btn')].find(n => n.textContent === 'Add an account').click()");
       await sheetOpen(); await delay(400);
       if (width === 390) {
