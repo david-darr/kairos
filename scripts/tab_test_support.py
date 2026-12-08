@@ -44,3 +44,17 @@ class TemporaryDirectory:
 
     def __exit__(self, *args):
         self.cleanup()
+
+
+def mark_delivered(path, failures=(), notes=(), kind="master"):
+    """Write the delivery report a real render leaves next to its file (core/video_delivery.py), for a stand-in video
+    file: passed, or with these failures. Dated ahead, so a test may rewrite the file's bytes afterwards."""
+    import json
+    import time
+    path = Path(path)
+    report = {"file": path.name, "kind": kind, "checked_at": time.time() + 86400, "ok": not failures,
+              "status": "delivered with problems" if failures else "delivered", "checks": [], "passes": [],
+              "failures": list(failures), "notes": list(notes), "sheets": [], "stills": [],
+              "audio_note": "The audio was measured, not listened to."}
+    path.with_name(path.name + ".delivery.json").write_text(json.dumps(report), encoding="utf-8")
+    return report

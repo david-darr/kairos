@@ -194,6 +194,13 @@ async function serve(req, res) {
         frames_done: 360, frames_total: 720, fps: 41.5, eta_seconds: 9, polls: 0, resumed: true, reused: 1 };
       return json(res, longJob);
     }
+    // Check this file (core/video_delivery.check_existing): the long render here has no report, as one made before the checks.
+    if (p === `/api/videos/${longId}/renders/16-9-v1.mp4/check`) {
+      const checks = [{ id: 'decode', label: 'Plays through', ok: true, message: 'Every frame and all the sound decode without an error.' },
+        { id: 'loudness', label: 'Loudness', ok: true, note: true, message: 'Loudness reads -19.0 LUFS against a target of -16. This clip is under 10 seconds, too short to measure loudness reliably, so this is a note, not a failure.' }];
+      return json(res, { file: '16-9-v1.mp4', kind: 'master', ok: true, status: 'delivered', checks, passes: [checks[0].message], failures: [], notes: [checks[1].message], sheets: [], stills: [],
+        audio_note: 'The audio was measured, not listened to.', not_checked: ['The audio was measured, not listened to.'] });
+    }
     if (p === '/api/video-jobs/long1') {
       longJob.polls++;
       if (longJob.polls >= 2) {
@@ -1043,6 +1050,14 @@ app.whenReady().then(async () => {
     await wait("document.querySelector('.studio-long-job')?.dataset.longStatus==='ready'");
     await wait("[...document.querySelectorAll('.studio-download a[download]')].some(a=>a.textContent==='Download chapter list')");
     await noOverflow(); await labels();
+    // A render with no delivery report (made before the checks) says it cannot be posted yet, and Check this file checks it.
+    assert.equal(await js("document.querySelector('.studio-download[data-render-file=\"16-9-v1.mp4\"] .studio-delivery').dataset.delivery"), 'unchecked');
+    assert.ok(await js("document.querySelector('.studio-download[data-render-file=\"16-9-v1.mp4\"] .studio-delivery').textContent.includes('Content cannot post it yet')"));
+    await click('Check this file');
+    await wait("document.querySelector('.studio-download[data-render-file=\"16-9-v1.mp4\"] .studio-delivery')?.dataset.delivery==='ok'");
+    assert.ok(writes.some(w => w.path === `/api/videos/${longId}/renders/16-9-v1.mp4/check`), 'Check this file asks the backend to check the file');
+    assert.equal(await js("document.querySelector('.studio-download[data-render-file=\"16-9-v1.mp4\"] li[data-note] .studio-delivery-mark').textContent"), 'Note', 'A short clip loudness miss is a note');
+    await capture('long-checked');
     await tab('beat');
     // Step 6: exports. WebM, MOV and a GIF of the work area, made from the MP4 of this version.
     await win.loadURL(base + '/#/studio/' + id); await wait("!!document.querySelector('.studio-stage canvas')");

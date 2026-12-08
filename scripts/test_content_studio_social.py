@@ -30,7 +30,7 @@ from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.tab_test_support import TemporaryDirectory
+from scripts.tab_test_support import TemporaryDirectory, mark_delivered
 
 _DATA = TemporaryDirectory(prefix="kairos-studio-social-", dir=tempfile.gettempdir())
 os.environ["JARVIS_DATA_DIR"] = _DATA.name
@@ -322,6 +322,7 @@ class Base(unittest.TestCase):
             os.remove(self.renders / name)
         self.video_bytes = b"stand-in vertical video " * 50
         (self.renders / "9-16-v1.mp4").write_bytes(self.video_bytes)
+        mark_delivered(self.renders / "9-16-v1.mp4")
         for p in (patch.object(prepare, "probe", probe_short), patch.object(social_auth, "_sleep", no_sleep)):
             p.start()
             self.addCleanup(p.stop)
@@ -678,6 +679,29 @@ class InstagramPosting(Base):
         super().setUp()
         self.connect_instagram()
         self.post = self.approved(self.ig)
+
+    def test_a_render_delivered_with_problems_or_never_checked_is_not_sent(self):
+        report = self.renders / "9-16-v1.mp4.delivery.json"
+        mark_delivered(self.renders / "9-16-v1.mp4", failures=["The file does not play through cleanly: FFmpeg stopped on an error."])
+        r = self.d.post(f"{P}/posts/{self.post['id']}/publish-instagram")
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertIn("delivered with problems", r.json()["detail"])
+        self.assertIn("does not play through cleanly", r.json()["detail"])
+        os.remove(report)
+        r = self.d.post(f"{P}/posts/{self.post['id']}/publish-instagram")
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertIn("has not had its delivery checks", r.json()["detail"])
+        self.assertEqual(MOCK.containers, [], "nothing reached Instagram")
+        # Prepared while it was good, gone bad since: the API post reads the report again.
+        mark_delivered(self.renders / "9-16-v1.mp4")
+        prepare.prepare(studio, self.post["id"], "david")
+        mark_delivered(self.renders / "9-16-v1.mp4", failures=["The file has no sound."])
+        r = self.d.post(f"{P}/posts/{self.post['id']}/publish-instagram")
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertIn("The file has no sound.", r.json()["detail"])
+        self.assertEqual(MOCK.containers, [])
+        mark_delivered(self.renders / "9-16-v1.mp4")
+        self.assertEqual(self.d.post(f"{P}/posts/{self.post['id']}/publish-instagram").status_code, 200)
 
     def test_a_reel_goes_through_container_upload_status_and_publish(self):
         r = self.d.post(f"{P}/posts/{self.post['id']}/publish-instagram")

@@ -150,10 +150,32 @@ class DeliveryChecks(unittest.TestCase):
         self.assertEqual(by_id(report)["sheets"]["count"], 2)
 
     def test_quiet_sound_fails_loudness_and_a_hot_peak_fails_the_peak_check(self):
-        quiet = clip("quiet.mp4", 4.0, loud=False)
-        checks = by_id(video_delivery.deliver(quiet, seconds=4.0, frames=120, fps=30))
+        quiet = clip("quiet.mp4", 12.0, loud=False)
+        report = video_delivery.deliver(quiet, seconds=12.0, frames=360, fps=30)
+        checks = by_id(report)
         self.assertFalse(checks["loudness"]["ok"])
         self.assertIn("quieter", checks["loudness"]["message"])
+        self.assertEqual(report["status"], "delivered with problems")
+
+    def test_a_loudness_miss_on_a_clip_under_ten_seconds_is_a_note(self):
+        quiet = clip("quiet-short.mp4", 4.0, loud=False)
+        report = video_delivery.deliver(quiet, seconds=4.0, frames=120, fps=30)
+        loud = by_id(report)["loudness"]
+        self.assertTrue(loud["ok"] and loud["note"])
+        self.assertIn("a note, not a failure", loud["message"])
+        self.assertEqual(report["status"], "delivered", report["failures"])
+        self.assertEqual(report["notes"], [loud["message"]])
+        self.assertNotIn(loud["message"], report["passes"])
+        self.assertIn("Note: " + loud["message"], video_delivery.summary_lines(report))
+        # Ten seconds and over it is a failure again; the peak, the length and the sound's length fail at any length.
+        self.assertFalse(video_delivery.loudness_checks({"input_i": -20.0, "input_tp": -3.0}, -16, 10.0)[0]["ok"])
+        short = video_delivery.loudness_checks({"input_i": -20.0, "input_tp": -0.2}, -16, 4.0)
+        self.assertTrue(short[0]["note"])
+        self.assertFalse(short[1]["ok"])
+        self.assertNotIn("note", video_delivery.loudness_checks({"input_i": -16.2, "input_tp": -2.0}, -16, 4.0)[0])
+        cut = clip("short-and-wrong.mp4", 4.0, audio=3.0, loud=False)
+        checks = by_id(video_delivery.deliver(cut, seconds=5.0, frames=150, fps=30))
+        self.assertFalse(checks["duration"]["ok"] or checks["frames"]["ok"] or checks["av_length"]["ok"])
         ok = video_delivery.loudness_checks({"input_i": -17.4, "input_tp": -1.0})
         self.assertTrue(ok[0]["ok"] and ok[1]["ok"], "1.5 LU and -1.0 dBTP are inside the limits")
         self.assertFalse(video_delivery.loudness_checks({"input_i": -17.6, "input_tp": -1.5})[0]["ok"])
@@ -199,6 +221,78 @@ class DeliveryChecks(unittest.TestCase):
         bad = video_delivery.deliver_export(video_export.mov(short, WORK / "short.mov"), master, "mov")
         self.assertFalse(bad["ok"])
         self.assertIn("the MP4 it was made from", bad["failures"][0])
+
+
+@unittest.skipUnless(READY, "FFmpeg and FFprobe are needed for the delivery checks")
+class PublishGate(unittest.TestCase):
+    """What publishing reads (Content Studio refuses a file that publish_block names a reason for), and Check this file."""
+    def test_a_passed_file_may_go_a_failed_one_is_named_and_an_unchecked_one_waits(self):
+        good = clip("gate-good.mp4", 2.0)
+        self.assertEqual(video_delivery.publish_block(good), video_delivery.UNCHECKED, "no report yet: unchecked")
+        self.assertIn("Check this file", video_delivery.UNCHECKED)
+        video_delivery.deliver(good, seconds=2.0, frames=60, fps=30)
+        self.assertIsNone(video_delivery.publish_block(good))
+        cut = clip("gate-cut.mp4", 4.0, audio=3.0)
+        video_delivery.deliver(cut, seconds=4.0, frames=120, fps=30)
+        why = video_delivery.publish_block(cut)
+        self.assertIn("delivered with problems, so it cannot be posted", why)
+        self.assertIn("The sound runs 3.00 s and the picture 4.00 s", why, "the failed check is named")
+        self.assertIn("render it again", why)
+
+    def test_a_note_never_blocks_a_workprint_does_and_a_changed_file_is_unchecked_again(self):
+        quiet = clip("gate-quiet.mp4", 4.0, loud=False)
+        report = video_delivery.deliver(quiet, seconds=4.0, frames=120, fps=30)
+        self.assertTrue(report["notes"])
+        self.assertIsNone(video_delivery.publish_block(quiet), "a short clip's loudness note does not block")
+        draft = clip("16-9-w1.mp4", 2.0)
+        video_delivery.deliver(draft, seconds=2.0, frames=60, fps=30, kind="workprint")
+        self.assertIn("workprint", video_delivery.publish_block(draft))
+        good = clip("gate-changed.mp4", 2.0)
+        video_delivery.deliver(good, seconds=2.0, frames=60, fps=30)
+        later = video_delivery.load(good)["checked_at"] + 60
+        os.utime(good, (later, later))
+        self.assertEqual(video_delivery.publish_block(good), video_delivery.UNCHECKED, "the file changed after its checks")
+
+    def test_check_this_file_checks_an_old_render_against_its_timeline(self):
+        project = make()                                   # two half-bar beats at 120 bpm: 2 s, 60 frames, one join
+        renders = video_store._folder(project["id"]) / "renders"
+        renders.mkdir(parents=True, exist_ok=True)
+        old = clip("old-master.mp4", 2.0)
+        os.replace(old, renders / "16-9-v1.mp4")
+        app = FastAPI()
+        app.include_router(video_routes.router)
+        app.dependency_overrides[require_user] = lambda: "alice"
+        client = TestClient(app)
+        base = f"/api/videos/{project['id']}/renders"
+        self.assertEqual(client.get(f"{base}/16-9-v1.mp4/delivery").status_code, 404, "made before the checks: no report")
+        self.assertIsNone(tab_api.video_resources(project["id"], "alice")["delivery"].get("16-9-v1.mp4"))
+        checked = client.post(f"{base}/16-9-v1.mp4/check")
+        self.assertEqual(checked.status_code, 200, checked.text)
+        report = checked.json()
+        self.assertTrue(report["ok"], report["failures"])
+        self.assertEqual(report["expected"]["frames"], 60)
+        self.assertEqual(len([s for s in report["stills"] if "join" in s]), 2, "both sides of the one join")
+        self.assertNotIn(str(renders), checked.text)
+        self.assertIsNone(video_delivery.publish_block(renders / "16-9-v1.mp4"))
+        self.assertEqual(client.post(f"{base}/16-9-v9.mp4/check").status_code, 404)
+        self.assertEqual(client.post(f"{base}/thumb-16-9.png/check").status_code, 404)
+        # A render of an earlier edit: the timeline is a different length now, so the file is checked on its own and says so.
+        os.replace(clip("older.mp4", 3.0), renders / "16-9-v2.mp4")
+        own = video_delivery.check_existing(renders / "16-9-v2.mp4", project)
+        self.assertTrue(own["ok"], own["failures"])
+        self.assertEqual(own["expected"]["frames"], 90)
+        self.assertTrue(any("edited after this file was rendered" in line for line in own["not_checked"]))
+        # A broken old file is found by the same button, and stays blocked.
+        os.replace(clip("old-cut.mp4", 2.0, audio=1.0), renders / "16-9-v3.mp4")
+        bad = client.post(f"{base}/16-9-v3.mp4/check").json()
+        self.assertFalse(bad["ok"])
+        self.assertIn("cannot be posted", video_delivery.publish_block(renders / "16-9-v3.mp4"))
+        # Any other file a post names (no Studio timeline) and another format beside its MP4.
+        loose = video_delivery.check_existing(clip("loose.mp4", 2.0))
+        self.assertTrue(loose["ok"], loose["failures"])
+        self.assertTrue(any("no Studio timeline" in line for line in loose["not_checked"]))
+        mov = video_export.mov(renders / "16-9-v1.mp4", renders / "16-9-v1.mov")
+        self.assertTrue(video_delivery.check_existing(mov, project)["ok"])
 
 
 @unittest.skipUnless(READY, "FFmpeg is needed for the encoder checks")
@@ -291,7 +385,7 @@ class WorkprintThenMaster(unittest.IsolatedAsyncioTestCase):
         bridge._queue = None
         ffmpeg_tools._encoders.clear()
 
-    async def worker(self, seen):
+    async def worker(self, seen, strict=True):
         packet = {}
         while packet.get("kind") != "video":     # the stream also carries keep-alives and cancels
             line = await anext(self.stream)
@@ -302,7 +396,10 @@ class WorkprintThenMaster(unittest.IsolatedAsyncioTestCase):
         frame = base64.b64encode(jpeg(size)).decode()
         for part, offset in enumerate(range(0, total, 15)):
             raw = json.dumps({"frames": [frame] * min(15, total - offset), "layouts": []}).encode()
-            self.assertTrue(await bridge.complete_video(packet["id"], raw, part))
+            taken = await bridge.complete_video(packet["id"], raw, part)
+            if not taken and not strict:
+                return False     # the render gave this job up (its encoder failed)
+            self.assertTrue(taken)
         self.assertTrue(await bridge.complete_video(packet["id"], json.dumps({"frames": total}).encode()))
 
     async def test_workprint_then_master(self):
@@ -379,6 +476,85 @@ class WorkprintThenMaster(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("path", job)
         self.assertEqual(client.post(f"/api/videos/{p['id']}/render", json={"aspect": "16:9", "mode": "rough"}).status_code, 422)
         self.assertEqual(client.post(f"/api/videos/{p['id']}/render", json={"aspect": "16:9", "mode": "workprint", "format": "gif"}).status_code, 422)
+
+    async def test_nvenc_failing_mid_workprint_retries_once_on_the_processor(self):
+        p = make()
+        real, made = ffmpeg_tools.Encoder, []
+
+        class Encoder:     # the NVIDIA encoder dies on its 20th frame; any other encoder is the real one
+            def __new__(cls, path, wav, **options):
+                made.append(options.get("video_args"))
+                if "h264_nvenc" not in (options.get("video_args") or []):
+                    return real(path, wav, **options)
+                return super().__new__(cls)
+
+            def __init__(self, path, wav, **options):
+                self.path, self.count = Path(path), 0
+                self.path.write_bytes(b"partial")
+
+            def write(self, raw):
+                self.count += 1
+                if self.count == 20:
+                    raise RuntimeError("FFmpeg could not encode the frame: [h264_nvenc] OpenEncodeSessionEx failed: out of memory (10)")
+
+            def finish(self):
+                raise AssertionError("the failed encoder is never finished")
+
+            def abort(self):
+                self.path.unlink(missing_ok=True)
+
+        async def both(seen):
+            self.assertFalse(await self.worker(seen, strict=False))
+            await self.worker(seen)
+        seen = []
+        with patch.object(bridge, "available", return_value=True), patch.object(ffmpeg_tools, "_nvenc_works", return_value=True) as probe, \
+                patch.object(ffmpeg_tools, "Encoder", Encoder):
+            self.assertEqual(ffmpeg_tools.workprint_encoder()["codec"], "h264_nvenc")
+            work = asyncio.create_task(both(seen))
+            job = await video_render.render(p["id"], "16:9", mode="workprint")
+            await work
+            # The session stays on the processor: no second try on the card, no new test encode.
+            again = ffmpeg_tools.workprint_encoder()
+            self.assertEqual((again["codec"], again["failed"]["codec"]), ("libx264", "h264_nvenc"))
+            self.assertEqual(probe.call_count, 1)
+        self.assertEqual(job["status"], "ready", job)
+        self.assertEqual(len(seen), 2, "the frames were captured again for the retry")
+        self.assertNotEqual(seen[0]["id"], seen[1]["id"])
+        self.assertIn("h264_nvenc", made[0])
+        self.assertEqual(made[1], ffmpeg_tools.WORKPRINT_VIDEO_ARGS)
+        self.assertEqual(len(made), 2, "one retry, not a loop")
+        self.assertEqual(job["encoder"], "libx264")
+        self.assertEqual(job["encoder_retry"], ffmpeg_tools.FAILED_NOTE)
+        self.assertEqual(job["delivery"]["made_with"]["encoder_note"], ffmpeg_tools.FAILED_NOTE)
+        self.assertIn(ffmpeg_tools.FAILED_NOTE, video_tools._delivery_lines(job))
+        self.assertEqual(job["delivered"], "delivered", job["problems"])
+        self.assertEqual(job["frames"], 60)
+        probed = ffmpeg_tools.probe(video_store._folder(p["id"]) / "renders" / job["file"])
+        self.assertEqual(probed["video"]["frames"], 60)
+        self.assertEqual(list((video_store._folder(p["id"]) / "renders").glob("*.partial.mp4")), [])
+
+    async def test_a_processor_encode_that_fails_is_not_retried(self):
+        p = make()
+        made = []
+
+        class Encoder:
+            def __init__(self, path, wav, **options):
+                made.append(1)
+                self.path = Path(path)
+
+            def write(self, raw):
+                raise RuntimeError("FFmpeg could not encode the frame: no space left on device")
+
+            def abort(self):
+                self.path.unlink(missing_ok=True)
+        seen = []
+        with patch.object(bridge, "available", return_value=True), patch.object(ffmpeg_tools, "_nvenc_works", return_value=False), \
+                patch.object(ffmpeg_tools, "Encoder", Encoder):
+            work = asyncio.create_task(self.worker(seen, strict=False))
+            job = await video_render.render(p["id"], "16:9", mode="workprint")
+            await work
+        self.assertTrue(job["status"].startswith("failed: FFmpeg could not encode"), job["status"])
+        self.assertEqual(len(made), 1)
 
     async def test_a_bad_file_finishes_delivered_with_problems(self):
         p = make()

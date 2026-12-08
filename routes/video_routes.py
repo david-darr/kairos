@@ -466,6 +466,24 @@ async def delivery_report(video_id: str, file: str, user: str = Depends(require_
     return report
 
 
+@router.post("/api/videos/{video_id}/renders/{file}/check")
+async def check_render_file(video_id: str, file: str, user: str = Depends(require_user)):
+    """Check this file: runs the delivery checks on a render that is already on disk (one made before Kairos checked
+    finished files) and stores its report, so it can be posted or is shown with its problems."""
+    project = _video(video_id, user)
+    path = _render_file(video_id, file)
+    if path.suffix not in (".mp4", ".webm", ".mov", ".gif"):
+        raise HTTPException(404, "Render not found")
+    if any(j.get("file") == file and j.get("status") not in ("ready", "paused") and not str(j.get("status", "")).startswith("failed")
+           for j in video_render.jobs_for(video_id)):
+        raise HTTPException(409, "This file is still being made. Check it when the render is done.")
+    try:
+        report = await asyncio.to_thread(video_delivery.check_existing, path, project)
+    except Exception as error:
+        raise HTTPException(409, f"The checks could not run on this file ({video_delivery.why(error, path)}).") from None
+    return video_delivery.public(report, video_id)
+
+
 @router.get("/api/videos/{video_id}/renders/{file}/delivery/{name}")
 async def delivery_picture(video_id: str, file: str, name: str, user: str = Depends(require_user)):
     _video(video_id, user)

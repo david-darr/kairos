@@ -94,11 +94,33 @@ def workprint_encoder(refresh=False) -> dict:
         raise RuntimeError(MISSING)
     forced = os.environ.get("KAIROS_VIDEO_ENCODER", "").strip().lower()
     key = (exe, forced)
+    if "failed" in _encoders and not refresh:     # it failed in a real render this session: stay on the processor
+        return dict(_encoders["failed"])
+    if refresh:
+        _encoders.pop("failed", None)
     if refresh or key not in _encoders:
         codec = "h264_nvenc" if forced != "libx264" and _nvenc_works(exe) else "libx264"
         _encoders[key] = {"codec": codec, "label": ENCODER_LABELS[codec],
                           "args": list(WORKPRINT_NVENC_ARGS if codec == "h264_nvenc" else WORKPRINT_VIDEO_ARGS)}
     return dict(_encoders[key])
+
+
+FAILED_NOTE = ("The NVIDIA graphics card's encoder failed during a render, so this file was made on the processor instead. "
+               "Kairos keeps encoding on the processor until it is restarted.")
+
+
+def encoder_failed(codec, reason="") -> dict:
+    """An encoder that passed its test and then failed in a real render: every FFmpeg's choice falls back to the
+    processor for the rest of this session. Returns the encoder to use now, with a `note` that says what happened."""
+    if codec != "h264_nvenc":
+        raise ValueError("Only the NVIDIA encoder has a fallback.")
+    exe = find()
+    fallback = {"codec": "libx264", "label": ENCODER_LABELS["libx264"], "args": list(WORKPRINT_VIDEO_ARGS),
+                "note": FAILED_NOTE, "failed": {"codec": codec, "reason": str(reason)[-300:]}}
+    for key in [k for k in _encoders] + [(exe, os.environ.get("KAIROS_VIDEO_ENCODER", "").strip().lower())]:
+        _encoders[key] = fallback
+    _encoders["failed"] = fallback
+    return dict(fallback)
 
 
 MASTER_ENCODER = {"codec": "libx264", "label": ENCODER_LABELS["libx264"]}

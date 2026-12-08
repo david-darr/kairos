@@ -61,6 +61,13 @@ def _budget(seconds):
     return max(180, int((seconds or 0) * 6) + 120)
 
 
+def why(error, file) -> str:
+    """An error in a few words for a report or a message: never the folder the file is in."""
+    file = Path(file)
+    text = str(error).replace(str(file), file.name).replace(str(file.parent), "").replace(file.parent.as_posix(), "")
+    return " ".join(text.split())[:200]
+
+
 def _result(key, label, ok, message, **extra):
     return {"id": key, "label": label, "ok": bool(ok), "message": message, **extra}
 
@@ -125,18 +132,30 @@ def length_checks(probed, seconds, frames, fps, audio=True, against="the timelin
     return out
 
 
-def loudness_checks(measured, lufs=-16) -> list[dict]:
-    """Loudness and true peak against the target, from core/ffmpeg_tools.loudness's reading."""
+SHORT_CLIP_SECONDS = 10     # under this, integrated loudness is not a reliable reading: a miss is a note, not a failure
+
+
+def loudness_checks(measured, lufs=-16, seconds=None) -> list[dict]:
+    """Loudness and true peak against the target, from core/ffmpeg_tools.loudness's reading. On a clip under ten seconds
+    (`seconds`) a loudness miss is a note, not a failure: integrated loudness needs more sound than that to be reliable.
+    The peak level is a failure at any length."""
+    short = seconds is not None and seconds < SHORT_CLIP_SECONDS
     i, tp = (measured or {}).get("input_i"), (measured or {}).get("input_tp")
     out = []
     if i is None or not math.isfinite(i):
         out.append(_result("loudness", "Loudness", False, "The loudness could not be measured (the sound may be silent)."))
     else:
         ok = abs(i - lufs) <= LU_TOLERANCE
-        out.append(_result("loudness", "Loudness", ok,
-                           f"Loudness is {i:.1f} LUFS; the target is {lufs:g}, give or take {LU_TOLERANCE:g}." if ok else
-                           f"Loudness is {i:.1f} LUFS but the target is {lufs:g}, give or take {LU_TOLERANCE:g}: it will sound "
-                           f"{'quieter' if i < lufs else 'louder'} than other videos.", lufs=round(i, 2), target=lufs))
+        if not ok and short:
+            out.append(_result("loudness", "Loudness", True,
+                               f"Loudness reads {i:.1f} LUFS against a target of {lufs:g}. This clip is under {SHORT_CLIP_SECONDS} seconds, "
+                               "too short to measure loudness reliably, so this is a note, not a failure.",
+                               note=True, lufs=round(i, 2), target=lufs))
+        else:
+            out.append(_result("loudness", "Loudness", ok,
+                               f"Loudness is {i:.1f} LUFS; the target is {lufs:g}, give or take {LU_TOLERANCE:g}." if ok else
+                               f"Loudness is {i:.1f} LUFS but the target is {lufs:g}, give or take {LU_TOLERANCE:g}: it will sound "
+                               f"{'quieter' if i < lufs else 'louder'} than other videos.", lufs=round(i, 2), target=lufs))
     if tp is None or not math.isfinite(tp):
         out.append(_result("true_peak", "Peak level", False, "The peak level could not be measured."))
     else:
@@ -215,7 +234,8 @@ def _finish(file, kind, checks, expected, measured, sheets=(), kept=(), not_chec
     folder = folder_of(file)
     report = {"file": Path(file).name, "kind": kind, "checked_at": time.time(), "ok": not failures,
               "status": PROBLEMS if failures else DELIVERED, "made_with": made_with or None, "expected": expected, "measured": measured, "checks": checks,
-              "passes": [c["message"] for c in checks if c["ok"]], "failures": failures,
+              "passes": [c["message"] for c in checks if c["ok"] and not c.get("note")], "failures": failures,
+              "notes": [c["message"] for c in checks if c.get("note")],
               "folder": str(folder) if (sheets or kept) else None,
               "sheets": [{"name": p.name, "path": str(p), "from": round(i * SHEET_SECONDS, 2),
                           "to": round(min((i + 1) * SHEET_SECONDS, expected.get("seconds") or (i + 1) * SHEET_SECONDS), 2)}
@@ -226,7 +246,7 @@ def _finish(file, kind, checks, expected, measured, sheets=(), kept=(), not_chec
     return report
 
 
-def deliver(file, *, seconds, frames, fps, lufs=-16, joins=(), kind="master", loudness=None, made_with=None) -> dict:
+def deliver(file, *, seconds, frames, fps, lufs=-16, joins=(), kind="master", loudness=None, made_with=None, not_checked=()) -> dict:
     """Run every delivery check on a finished render and write its report next to it. Never raises for a bad file:
     a check that cannot run is a failed check. `made_with` ({encoder, encoder_label, renderer, width, height}) is kept
     in the report, so Studio can say which route made the file."""
@@ -240,14 +260,14 @@ def deliver(file, *, seconds, frames, fps, lufs=-16, joins=(), kind="master", lo
         measured["probe"] = probed
         checks += length_checks(probed, seconds, frames, fps)
     except Exception as error:
-        checks.append(_result("duration", "Length", False, f"The file could not be read to check its length ({str(error)[:200]})."))
+        checks.append(_result("duration", "Length", False, f"The file could not be read to check its length ({why(error, file)})."))
     try:
         if loudness is None:
             loudness = ffmpeg_tools.loudness(file, lufs)
         measured["loudness"] = loudness
-        checks += loudness_checks(loudness, lufs)
+        checks += loudness_checks(loudness, lufs, seconds)
     except Exception as error:
-        checks.append(_result("loudness", "Loudness", False, f"The loudness could not be measured ({str(error)[:200]})."))
+        checks.append(_result("loudness", "Loudness", False, f"The loudness could not be measured ({why(error, file)})."))
     try:
         sheets = contact_sheets(file, folder, seconds)
         need = max(1, math.ceil(max(1, round(seconds * SHEET_FPS)) / (SHEET_COLS * SHEET_ROWS)))
@@ -257,7 +277,7 @@ def deliver(file, *, seconds, frames, fps, lufs=-16, joins=(), kind="master", lo
                               f"{SHEET_FPS} frames a second." if ok else
                               f"The contact sheets do not cover the whole film: {len(sheets)} made, {need} needed.", count=len(sheets)))
     except Exception as error:
-        checks.append(_result("sheets", "Contact sheets", False, f"The contact sheets could not be made ({str(error)[:200]})."))
+        checks.append(_result("sheets", "Contact sheets", False, f"The contact sheets could not be made ({why(error, file)})."))
     try:
         kept = stills(file, folder, frames, fps, joins, seconds)
         count = len({s["join"] for s in kept if "join" in s})
@@ -266,10 +286,10 @@ def deliver(file, *, seconds, frames, fps, lufs=-16, joins=(), kind="master", lo
                               count=len(kept)))
     except Exception as error:
         checks.append(_result("stills", "Stills at the joins", False,
-                              f"The first, last and join frames could not all be saved ({str(error)[:200]})."))
+                              f"The first, last and join frames could not all be saved ({why(error, file)})."))
         kept = []
     return _finish(file, kind, checks, {"seconds": round(seconds, 4), "frames": frames, "fps": fps, "lufs": lufs}, measured, sheets, kept,
-                   ["The picture was checked by measurement only: look at the contact sheets and the join stills."], made_with)
+                   ["The picture was checked by measurement only: look at the contact sheets and the join stills.", *not_checked], made_with)
 
 
 def deliver_export(file, master, fmt, *, lufs=-16, seconds=None, fps=None) -> dict:
@@ -293,14 +313,81 @@ def deliver_export(file, master, fmt, *, lufs=-16, seconds=None, fps=None) -> di
         elif fmt == "webm":
             loud = ffmpeg_tools.loudness(file, lufs)
             measured["loudness"] = loud
-            checks += loudness_checks(loud, lufs)
+            checks += loudness_checks(loud, lufs, source["seconds"])
         else:
             not_checked.append("Loudness: the sound is the master's, copied bit for bit.")
     except Exception as error:
-        checks.append(_result("duration", "Length", False, f"The file could not be read to check it ({str(error)[:200]})."))
+        checks.append(_result("duration", "Length", False, f"The file could not be read to check it ({why(error, file)})."))
     expected = {"seconds": round(measured["master"]["seconds"], 4) if measured.get("master") and measured["master"]["seconds"] else None,
                 "master": master.name, "lufs": lufs}
     return _finish(file, "export", checks, expected, measured, not_checked=not_checked)
+
+
+WORKPRINT_NAME = re.compile(r"(?:16-9|9-16|1-1)-w[1-9][0-9]*\.mp4")
+
+
+def target_lufs(project) -> float:
+    """The loudness a video's renders aim for: a Story Short has its own target."""
+    from core import video_audio
+    return video_audio.STORY_LUFS if video_audio.is_story(project) else -16
+
+
+def check_existing(file, project=None, lufs=None) -> dict:
+    """The delivery checks on a file that is already on disk (Studio's "Check this file"): a render made before Kairos
+    checked finished files, or any file a post names. A Studio MP4 is checked against its video's timeline when the two
+    still have the same number of frames; when the video was edited since, or the file is not a Studio render, it is
+    checked on its own (plays through, sound and picture the same length, loudness, sheets and stills) and the report
+    says the length was not compared. Another format (WebM, MOV, GIF) is checked against the MP4 beside it."""
+    file = Path(file)
+    fmt = file.suffix.lower().lstrip(".")
+    if lufs is None:
+        lufs = target_lufs(project) if project is not None else -16
+    # A file FFprobe cannot read at all (or no FFprobe on this computer) raises here and stays unchecked, the same for
+    # every format: no report is written that a later check would have to overwrite.
+    probed = ffmpeg_tools.probe(file)
+    if fmt != "mp4":
+        master = file.with_suffix(".mp4")
+        ffmpeg_tools.probe(master)
+        return deliver_export(file, master, fmt, lufs=lufs, seconds=probed["seconds"] if fmt == "gif" else None)
+    kind = "workprint" if WORKPRINT_NAME.fullmatch(file.name) else "master"
+    video = probed.get("video") or {}
+    if project is not None:
+        from core import video_store
+        if video.get("frames") == video_store.frame_count(project):
+            return deliver(file, seconds=video_store.duration(project), frames=video_store.frame_count(project), fps=video_store.fps(project),
+                           lufs=lufs, joins=joins_of(project), kind=kind)
+    fps = video.get("fps") or 30
+    frames = video.get("frames") or max(1, round((probed.get("seconds") or 0) * fps))
+    reason = ("the video was edited after this file was rendered" if project is not None else "this file has no Studio timeline to compare with")
+    return deliver(file, seconds=probed.get("seconds") or frames / fps, frames=frames, fps=fps, lufs=lufs, kind=kind,
+                   not_checked=[f"Length against the timeline: {reason}, so the file was checked on its own."])
+
+
+UNCHECKED = ("This video file has not had its delivery checks, so it cannot be posted yet (it was made before Kairos checked "
+             "finished files, or it changed since). Press Check this file, in Publishing or in Studio's Render tab, or render it again.")
+
+
+def publish_block(file) -> str | None:
+    """Why a finished file may not be posted, in plain words, or None when it may. A file with failed checks is refused
+    and the failures are named; a file with no report, or one changed since its report, is unchecked and refused until
+    it is checked or rendered again; a workprint is a draft. Notes (a short clip's loudness) never block."""
+    file = Path(file)
+    report = load(file)
+    try:
+        changed = report is not None and file.stat().st_mtime > float(report.get("checked_at") or 0) + 2
+    except (OSError, TypeError, ValueError):
+        changed = True
+    if report is None or changed:
+        return UNCHECKED
+    if report.get("kind") == "workprint":
+        return "This file is a workprint, a half-size draft. Make the master in Studio and post that."
+    failures = [str(text) for text in report.get("failures") or []]
+    if failures or not report.get("ok"):
+        named = " ".join(failures[:6]) or "The delivery checks did not finish."
+        more = f" And {len(failures) - 6} more." if len(failures) > 6 else ""
+        return (f"This video was delivered with problems, so it cannot be posted. {named}{more} "
+                "Fix this in Studio and render it again.")
+    return None
 
 
 def load(file) -> dict | None:
@@ -346,6 +433,9 @@ def summary_lines(report) -> list[str]:
         return []
     lines = ["Delivery checks: " + ("all passed." if report["ok"] else "DELIVERED WITH PROBLEMS. Fix these and render again:")]
     lines += ["- " + text for text in report["failures"]]
+    lines += ["Note: " + text for text in report.get("notes") or []]
+    if (report.get("made_with") or {}).get("encoder_note"):
+        lines.append(report["made_with"]["encoder_note"])
     if report.get("sheets"):
         lines.append(f"{len(report['sheets'])} contact sheet{'s' if len(report['sheets']) != 1 else ''} across the whole film and "
                      f"{len(report.get('stills') or [])} stills (first, last, both sides of every join) are in Studio's Render tab.")

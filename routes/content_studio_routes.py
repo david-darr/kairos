@@ -758,6 +758,15 @@ def prepare_post(post_id: int, body: PrepareBody = PrepareBody(), user: str = De
     return _run(prepare.prepare, studio, post_id, user, body.schedule_at)
 
 
+@router.post("/posts/{post_id}/check-render")
+async def check_render(post_id: int, user: str = Depends(require_user)):
+    """Check this file: runs the delivery checks on a post's video files that have none, so it can be posted (or says why not)."""
+    try:
+        return await asyncio.to_thread(prepare.check_render, studio, post_id)
+    except StudioError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+
+
 @router.get("/preparations/{prep_id}")
 def preparation(prep_id: int, user: str = Depends(require_user)):
     return _run(studio.get_preparation, prep_id)

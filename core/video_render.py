@@ -472,23 +472,42 @@ async def _render(project, aspect, job_id, mode="master"):
                 seen += 1
             state["status"] = f"rendering {seen}/{total}"
 
-        captured = time.monotonic()
-        if workprint:
-            # One worker job captures at most WORKPRINT_CHUNK frames; a long video's workprint is several, into one encoder.
-            for first in range(0, total, WORKPRINT_CHUNK):
-                count = min(WORKPRINT_CHUNK, total - first)
-                await design_render_bridge.video(
-                    _job(project, aspect, job_id if first == 0 else secrets.token_hex(8),
-                         frame_times=[i / fps for i in indices if first <= i < first + count],
-                         frames=(first, count) if total > WORKPRINT_CHUNK else None, workprint=True), consume)
-        else:
-            await design_render_bridge.video(_job(project, aspect, job_id, frame_times=[i / fps for i in indices]), consume)
-        # The measured capture speed (frames a second through the render worker), for the render-speed estimates.
-        state["capture_fps"] = round(total / max(1e-6, time.monotonic() - captured), 1)
-        state["capture_seconds"] = round(time.monotonic() - captured, 2)
-        state["status"] = "encoding"
-        await asyncio.to_thread(encoder.finish)
-        encoder = None
+        for attempt in (1, 2):
+            captured = time.monotonic()
+            try:
+                if workprint:
+                    # One worker job captures at most WORKPRINT_CHUNK frames; a long video's workprint is several, into one encoder.
+                    for first in range(0, total, WORKPRINT_CHUNK):
+                        count = min(WORKPRINT_CHUNK, total - first)
+                        await design_render_bridge.video(
+                            _job(project, aspect, job_id if first == 0 and attempt == 1 else secrets.token_hex(8),
+                                 frame_times=[i / fps for i in indices if first <= i < first + count],
+                                 frames=(first, count) if total > WORKPRINT_CHUNK else None, workprint=True), consume)
+                else:
+                    await design_render_bridge.video(_job(project, aspect, job_id, frame_times=[i / fps for i in indices]), consume)
+                # The measured capture speed (frames a second through the render worker), for the render-speed estimates.
+                state["capture_fps"] = round(total / max(1e-6, time.monotonic() - captured), 1)
+                state["capture_seconds"] = round(time.monotonic() - captured, 2)
+                state["status"] = "encoding"
+                await asyncio.to_thread(encoder.finish)
+                encoder = None
+                break
+            except RuntimeError as error:
+                # The NVIDIA encoder passed its test encode and then failed in the middle of this workprint (a driver's
+                # session limit, a card taken away): make the workprint once more on the processor, and keep this
+                # session off the card (core/ffmpeg_tools.encoder_failed). Anything else is the render's own failure.
+                if not (workprint and attempt == 1 and route["codec"] == "h264_nvenc" and str(error).startswith("FFmpeg")):
+                    raise
+                if encoder:
+                    await asyncio.to_thread(encoder.abort)
+                    encoder = None
+                route = await asyncio.to_thread(ffmpeg_tools.encoder_failed, "h264_nvenc", str(error))
+                seen, thumb = 0, None
+                samples.clear()
+                layouts.clear()
+                state["encoder_retry"] = route["note"]
+                state["status"] = f"rendering 0/{total}"
+                encoder = ffmpeg_tools.Encoder(temp, wav, fps=fps, **loud, video_args=route["args"])
         measured = await _thread_done(ffmpeg_tools.loudness, temp, *loud.values())
         frames_kept, times_kept = [f for _, f in samples], [i / fps for i, _ in samples]
         if workprint:
@@ -519,7 +538,8 @@ async def _render(project, aspect, job_id, mode="master"):
         size = workprint_size(aspect) if workprint else video_store.ASPECTS[aspect]
         renderer = "threejs" if workprint and video_blender.effective(project) == "blender" else video_blender.effective(project)
         checked = await deliver(state, project, out, lufs=lufs, kind=mode, loudness=measured, made_with={
-            "encoder": route["codec"], "encoder_label": route["label"], "renderer": renderer, "width": size[0], "height": size[1]})
+            "encoder": route["codec"], "encoder_label": route["label"], "renderer": renderer, "width": size[0], "height": size[1],
+            **({"encoder_note": route["note"]} if route.get("note") else {})})
         state.update(status="ready", file=out.name, path=str(out), loudness=measured, notes=notes, narration=voice or None, fps=fps, frames=total,
                      renderer=renderer, stage=_stage_info(project), seconds=round(video_store.duration(project), 2), width=size[0], height=size[1],
                      encoder=route["codec"], encoder_label=route["label"],

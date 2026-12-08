@@ -1,6 +1,6 @@
 {
  "built": {
-  "app.js": "838a327601b47815b366b96d62f96e55d2ff9ab2d2cf751ff5cd8efd93b9c9d2",
+  "app.js": "caab4536487233c90966affaeeffdb76a01bf16ee8e14f5481d28935b1abd618",
   "fixtures.js": "06b37cdd663c19b4a1abadeb4e0bb458ff0f9af61fbfbd17fcdf8109bb4a970d",
   "index.html": "f18c3ebfb0c4cce9864212fa700278a0c8c9e1273febe791213781709e61f714",
   "shim.js": "1600be44c99a0cedb40a9198cda8440c08003e807a74aa1779f8e315dd5a64a7",
@@ -357,7 +357,7 @@
   "static/motion/blocks.js": "867554b7755156ec0cd76ffa9774a37b4c03427eb2c658adbd2ba532a7f43b31",
   "static/motion/classic.js": "2914b3f2117397726b09053ce6300ad8773651a6c949f1d3cf2cf0e93fa9d7ce",
   "static/motion/classic3d.js": "4cfba09e16e597777cb757a48a003c0fa4fc1a270fc016e4b0a399205f47abcd",
-  "static/motion/engine.js": "a8496a94c4b504e411d7259a581db9a83b2fe9f46e8f26cc1498a1122ee92b5f",
+  "static/motion/engine.js": "4f97bed56683bb6a3962f91eb27803d979b819c5490007a079da9a3f40081bc7",
   "static/motion/flatpeople.js": "d8363225bf815150db28cac11e204f6d91f6c30923226e3ebf7f2af37ffa9dff",
   "static/motion/illustrated.js": "89233841254e8aed5db0e9bf3a74b957d5cb14dd15896b2919d414cd3d9f95e2",
   "static/motion/kit.js": "8a2eccc3fd73d4051fd2bd01eefc4f3874ab001ce586c305ab9b7c5f1da3ce9c",
@@ -1225,7 +1225,7 @@
   "static/vendor/three/three.module.js": "9052042d676cb0fdc1ddfefe193053f34b7ac0513a616fdac4535d49987812ea",
   "tabs/crm/view.css": "55c515046e1065ca57b20ee80b539031910d44d746b2d1ad1344952dc9193c0e",
   "tabs/school/view.css": "a42659d1155db93d0e81bf03ce65d0c64f066621a00b874a70388f9356bba9ed",
-  "tabs/studio/view.css": "8a0ccf87630e1d16eacdaa7dc9cc2d0ebcaae0aaabf9751b01a254a3de955c68"
+  "tabs/studio/view.css": "6237ab82e53b9b9a874a4d1ea22cae4658b5f58d258658a373d23ccf1a701536"
  },
  "sources": {
   "demo/fixtures.js": "06b37cdd663c19b4a1abadeb4e0bb458ff0f9af61fbfbd17fcdf8109bb4a970d",
@@ -1760,7 +1760,7 @@
   "static/js/speechSegments.js": "b76625563cb913b6bba00a3f5a8c2284b0ee62c76a59615bd2e82b0d7e75032d",
   "static/js/storePublish.js": "58ddd702fef6e0bc429428ff7ee635cb19e5ba11c56f1c70aa71dcaacaeb4cf7",
   "static/js/studioClipForm.js": "8663c92b792fad63262d21bca9295a07797a2f426a41117deebb17b5fd3dfe6f",
-  "static/js/studioContent.js": "d9b5ad4edf032f4862897f23ffeaf8cb81e433337df6aa5b3cd3c7b593b29cb5",
+  "static/js/studioContent.js": "26a1649a1756ab6edfbca802b896ac8164f66cbf08f0ac648ee23afc6cdd4c78",
   "static/js/studioContentModel.js": "629bb330fafd521a180e88c9a903d9122eac989b90ff56fd3b80d2da34a30d9d",
   "static/js/studioEditorModel.js": "0bac797ce9d4967dbbed91b5d10d501fe9ecfbbf83f621791c071f2df1cc44a4",
   "static/js/studioHandsOff.js": "f90243c05bae0348d995902643e022fcf5e694fe185f3da0f59e854f4847ebc7",
@@ -2038,7 +2038,7 @@
   "static/motion/blocks.js": "867554b7755156ec0cd76ffa9774a37b4c03427eb2c658adbd2ba532a7f43b31",
   "static/motion/classic.js": "2914b3f2117397726b09053ce6300ad8773651a6c949f1d3cf2cf0e93fa9d7ce",
   "static/motion/classic3d.js": "4cfba09e16e597777cb757a48a003c0fa4fc1a270fc016e4b0a399205f47abcd",
-  "static/motion/engine.js": "a8496a94c4b504e411d7259a581db9a83b2fe9f46e8f26cc1498a1122ee92b5f",
+  "static/motion/engine.js": "4f97bed56683bb6a3962f91eb27803d979b819c5490007a079da9a3f40081bc7",
   "static/motion/flatpeople.js": "d8363225bf815150db28cac11e204f6d91f6c30923226e3ebf7f2af37ffa9dff",
   "static/motion/illustrated.js": "89233841254e8aed5db0e9bf3a74b957d5cb14dd15896b2919d414cd3d9f95e2",
   "static/motion/kit.js": "8a2eccc3fd73d4051fd2bd01eefc4f3874ab001ce586c305ab9b7c5f1da3ce9c",
@@ -2911,7 +2911,7 @@
   "tabs/school/view.css": "a42659d1155db93d0e81bf03ce65d0c64f066621a00b874a70388f9356bba9ed",
   "tabs/school/view.js": "089e7cf70b837e8169c0cdef22ffc7ea97098eaab246c5fc23621db31a88932b",
   "tabs/studio/tab.json": "b9d8257378aa63144ac9eae782f9d8c6b4594f70812f6651d636b560caf9cbaf",
-  "tabs/studio/view.css": "8a0ccf87630e1d16eacdaa7dc9cc2d0ebcaae0aaabf9751b01a254a3de955c68",
-  "tabs/studio/view.js": "1f189ddfedc346baeac2ea6a1097a287fe53094e434f76820a17b4e62c9fdf76"
+  "tabs/studio/view.css": "6237ab82e53b9b9a874a4d1ea22cae4658b5f58d258658a373d23ccf1a701536",
+  "tabs/studio/view.js": "f3e8561c34b1a68c084a5a21cdd8fd2b6ed528a4a67ebd2dbfe506e194934b05"
  }
 }

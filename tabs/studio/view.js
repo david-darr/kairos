@@ -1489,8 +1489,8 @@ async function editor(host, id, looks, back, parentDisposed) {
     const box = el('section', { class: 'studio-delivery', 'aria-label': 'Delivery checks', 'data-delivery': report.ok ? 'ok' : 'problems', 'data-delivery-file': report.file || '' }, [
       el('h5', { text: report.ok ? 'Delivery checks passed' : `Delivered with problems (${failed || report.failures.length})` })]);
     const rows = el('ul', { class: 'studio-delivery-rows' });
-    for (const check of report.checks || []) rows.append(el('li', { 'data-ok': String(check.ok) }, [
-      el('span', { class: 'studio-delivery-mark', text: check.ok ? 'Pass' : 'Fail' }), el('strong', { text: check.label }), el('span', { text: check.message })]));
+    for (const check of report.checks || []) rows.append(el('li', { 'data-ok': String(check.ok), ...(check.note ? { 'data-note': 'true' } : {}) }, [
+      el('span', { class: 'studio-delivery-mark', text: check.note ? 'Note' : check.ok ? 'Pass' : 'Fail' }), el('strong', { text: check.label }), el('span', { text: check.message })]));
     // The checks themselves could not run: the reason is the only row.
     if (!(report.checks || []).length) for (const text of report.failures || []) rows.append(el('li', { 'data-ok': 'false' }, [
       el('span', { class: 'studio-delivery-mark', text: 'Fail' }), el('strong', { text: 'Checks' }), el('span', { text })]));
@@ -1499,6 +1499,7 @@ async function editor(host, id, looks, back, parentDisposed) {
     const facts = [report.audio_note];
     if (made?.encoder_label) facts.push(`Made at ${made.width} x ${made.height}, encoded on ${made.encoder_label}` +
       ({ blender: ', 3D shots drawn by Blender', threejs: ', 3D shots drawn by three.js' }[made.renderer] || '') + '.');
+    if (made?.encoder_note) facts.push(made.encoder_note);
     for (const text of (report.not_checked || []).filter(t => t !== report.audio_note)) facts.push(text);
     box.append(el('p', { class: 'meta', text: facts.filter(Boolean).join(' ') }));
     const keep = (key, summary, body) => {
@@ -1515,6 +1516,21 @@ async function editor(host, id, looks, back, parentDisposed) {
     if (report.stills?.length) box.append(keep('stills', `First, last and join frames (${report.stills.length})`,
       () => pictureGrid(report.stills, s => s.join ? `${s.what === 'before a join' ? 'Before' : 'After'} join ${s.join} at ${timeLabel(s.time)}` : `${s.what === 'first frame' ? 'First' : 'Last'} frame`)));
     return box;
+  }
+  // A render made before Kairos checked finished files has no report: it cannot be posted until it is checked.
+  function uncheckedPanel(file) {
+    const status = el('p', { class: 'studio-delivery-note', role: 'status', text: 'This file has not had its delivery checks, so Content cannot post it yet.' });
+    const check = el('button', { class: 'btn', type: 'button', text: 'Check this file', 'aria-label': `Check ${file}`, 'data-check-file': file });
+    check.addEventListener('click', async () => {
+      check.disabled = true; status.textContent = 'Checking the file. This can take a minute.';
+      try {
+        const report = await write(endpoint + '/renders/' + file + '/check', {});
+        resources.delivery = { ...(resources.delivery || {}), [file]: report };
+        drawJobs();
+        toast(report.ok ? 'The file passed its checks.' : 'The file was checked and has problems.');
+      } catch (error) { status.textContent = error?.message || 'The checks could not run.'; check.disabled = false; }
+    });
+    return el('section', { class: 'studio-delivery', 'data-delivery': 'unchecked', 'aria-label': 'Delivery checks' }, [el('h5', { text: 'Not checked yet' }), status, check]);
   }
   const deliveryOf = file => jobs.find(j => j.file === file && j.status === 'ready' && j.delivery)?.delivery || resources.delivery?.[file] || null;
   // Workprint and master side by side at the same time: one still from each finished file.
@@ -1602,8 +1618,9 @@ async function editor(host, id, looks, back, parentDisposed) {
       const extras = resources.renders.includes(file.replace(/\.mp4$/, '.chapters.txt')) ? [['Download chapter list', file.replace(/\.mp4$/, '.chapters.txt')]] : [];
       for (const fmt of ['webm', 'mov', 'gif']) { const other = file.replace(/\.mp4$/, '.' + fmt); if (resources.renders.includes(other) || jobs.some(j => j.file === other && j.status === 'ready')) extras.push([`Download ${fmt.toUpperCase()}`, other]); }
       for (const [label, name] of [['Download MP4', file], ['Download contact sheet', `sheet-${slug}.png`], ['Download soundtrack (WAV)', 'soundtrack.wav'], ...extras]) links.append(el('a', { class: 'btn', href: endpoint + '/renders/' + name, download: name, text: label }));
+      const report = deliveryOf(file);
       queue.append(el('article', { class: 'card studio-download', 'data-render-file': file, 'data-render-mode': 'master' }, [el('h4', { text: `${file} · Master` }), el('video', { src: url, controls: true, preload: 'metadata', 'aria-label': `Rendered video ${file}` }), links,
-        ...[deliveryPanel(deliveryOf(file))].filter(Boolean)]));
+        ...[report ? deliveryPanel(report) : uncheckedPanel(file)].filter(Boolean)]));
     }
   }
   async function startRender(aspects, mode = 'master') {

@@ -76,3 +76,5 @@
 .studio-compare-pair img{display:block;width:100%;background:var(--surface-2);border-radius:var(--radius);min-height:60px}
 .studio-compare-time{display:flex;align-items:center;gap:6px}
 .studio-view .studio-compare-time input{width:90px}
+.studio-delivery-note{margin:0 0 6px;font-size:12px;color:var(--text-dim,var(--text))}
+.studio-delivery-rows li[data-note] .studio-delivery-mark{color:var(--warn);border-color:var(--warn)}

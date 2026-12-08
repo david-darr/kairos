@@ -612,7 +612,9 @@ async def main(args):
                     result["reference"]["origin"] = style_pack_store.version_of(meta, pack_version).get("reference")
                     result["reference"]["grant"] = style_pack_store.version_of(meta, pack_version).get("exact_grant")
             elif args.long_form:
-                job = await long_form_run(project, result)
+                if args.workprint and args.cpu:
+                    os.environ["KAIROS_VIDEO_ENCODER"] = "libx264"
+                job = await long_form_run(project, result, args.workprint)
             else:
                 if args.workprint:
                     # Workprint then master (Studio Film and Video Upgrade, S2): the fast half-size baseline first, timed.
@@ -748,10 +750,12 @@ async def reference_setup(result):
     return meta
 
 
-async def long_form_run(project, result):
+async def long_form_run(project, result, workprint=False):
     """The long render through the app's own path, with one deliberate stop and resume: the plan is sent and test-approved
     (only the person approves in the app), the render starts, is cancelled halfway into its second chapter, and is
-    started again, which reuses the first chapter's part and renders the rest. Times are kept for the report."""
+    started again, which reuses the first chapter's part and renders the rest. Times are kept for the report. With
+    `workprint`, the half-size workprint of the whole chaptered video is made first (after the plan is approved, as the
+    master), so both delivery reports are real: the workprint's one pass and the master's join of its chapter parts."""
     from core import video_longform, video_narration, video_plan, video_render
     began = time.time()
     project = await asyncio.to_thread(video_narration.prepare, project["id"])
@@ -763,6 +767,12 @@ async def long_form_run(project, result):
         refused = str(error)
     video_plan.submit(project["id"], by="render smoke")
     video_plan.decide(project["id"], True, "render smoke (test approval in a temporary store)")
+    if workprint:
+        began_workprint = time.time()
+        made = await video_render.render(project["id"], "16:9", mode="workprint")
+        result["workprint"] = {**{k: v for k, v in made.items() if k != "path"}, "render_seconds": round(time.time() - began_workprint, 1)}
+        if made["status"] != "ready":
+            raise RuntimeError("workprint: " + made["status"])
     first = video_render.start(project["id"], "16:9")
     started = time.time()
     while True:

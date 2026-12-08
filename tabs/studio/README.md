@@ -102,9 +102,18 @@ first frame, the last frame and both sides of every beat join. The report is
 saved next to the file (`<file>.delivery.json`, pictures in
 `<file>.delivery/`) and shown as the Delivery panel: pass and fail rows,
 which route made the file, sheets and stills that open full size. A failed
-check marks the job "delivered with problems"; the file is kept. Compare
+check marks the job "delivered with problems"; the file is kept. On a clip
+under 10 seconds a loudness miss is a note, not a failure (decode, length and
+sound against picture still fail). If the NVIDIA encoder fails in the middle of
+a workprint, the workprint is made once more on the processor and Kairos stays
+on the processor until it restarts; the Delivery panel says so. Compare
 shows one frame from a workprint and a master at the same time.
-Publishing is outside this tab.
+Publishing is outside this tab, but it reads these reports (David,
+2026-12-07): a file delivered with problems is refused by Prepare post, the
+YouTube, TikTok and Instagram posts and hands-off posting, with the failed
+checks named; a file with no report (made before the checks) is unchecked and
+refused until Check this file (here, or in Content's Publishing) runs the
+checks on it (`POST /api/videos/<id>/renders/<file>/check`). Notes never block.
 
 Open in chat (in Ask Kairos) opens a chat owned by the signed-in person and
 linked to this video, with the request as an editable draft. It does not send
