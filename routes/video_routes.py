@@ -9,7 +9,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from core import (accounts, design_render, design_render_bridge, design_systems, ffmpeg_tools, video_agent, video_delivery, video_export,
-                  video_longform, video_lookfix, video_media, video_plan, video_render, three_vendor, video_store)
+                  video_longform, video_lookfix, video_media, video_plan, video_render, video_shots, three_vendor, video_store)
 from core.auth import auth_manager
 from core.middleware import get_current_user, require_user
 from core.constants import STATIC_DIR
@@ -503,6 +503,54 @@ async def render_frame(video_id: str, file: str, t: float = 0, user: str = Depen
     except LookupError as error:
         raise HTTPException(404, str(error).strip("'")) from None
     return Response(raw, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
+# -- Studio's shot list (core/video_shots.py, S7): each shot's own video, the preview's sound, the render route --------
+
+class ShotBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    aspect: str = "16:9"
+
+
+@router.get("/api/videos/{video_id}/shots")
+async def shot_videos(video_id: str, aspect: str = "16:9", user: str = Depends(require_user)):
+    """Each shot's own short workprint for one aspect, and whether it still shows the saved version of that shot."""
+    _video(video_id, user)
+    return {"aspect": aspect, "shots": await asyncio.to_thread(_call, video_shots.segments, video_id, aspect)}
+
+
+@router.post("/api/videos/{video_id}/shots/{beat_id}/render")
+async def render_shot(video_id: str, beat_id: str, body: ShotBody, user: str = Depends(require_user)):
+    """Draw one shot again as a short workprint with its stretch of the soundtrack (polled at /api/video-jobs/<id>)."""
+    _video(video_id, user)
+    return _call(video_shots.start_segment, video_id, body.aspect, beat_id)
+
+
+@router.get("/api/videos/{video_id}/shots/{name}")
+async def shot_video(video_id: str, name: str, user: str = Depends(require_user)):
+    _video(video_id, user)
+    return FileResponse(_call(video_shots.segment_file, video_id, name), media_type="video/mp4", headers={"Cache-Control": "private, no-cache"})
+
+
+@router.get("/api/videos/{video_id}/preview-sound")
+async def preview_sound(video_id: str, user: str = Depends(require_user)):
+    """The saved version's real soundtrack for the editor's preview (lines not spoken yet are silent and listed)."""
+    _video(video_id, user)
+    return await asyncio.to_thread(_call, video_shots.preview_sound, video_id)
+
+
+@router.get("/api/videos/{video_id}/preview-sound/{name}")
+async def preview_sound_file(video_id: str, name: str, user: str = Depends(require_user)):
+    _video(video_id, user)
+    path = _call(video_shots.preview_sound_file, video_id, name)
+    return FileResponse(path, media_type="audio/mp4" if path.suffix == ".m4a" else "audio/wav", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@router.get("/api/videos/{video_id}/render-route")
+async def render_route(video_id: str, aspect: Optional[str] = None, user: str = Depends(require_user)):
+    """Which route a workprint and a master take on this computer: size, what draws the 3D shots, the encoder."""
+    project = _video(video_id, user)
+    return await asyncio.to_thread(video_shots.render_route, project, aspect)
 
 
 @router.get("/api/videos/{video_id}/history")

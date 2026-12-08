@@ -133,6 +133,10 @@ def _mix(music, voice, stats, volume, report):
     bed = 0.
     if m_level > 0 and speaking > 0:
         bed = speaking * 10 ** (BED_DB / 20) * (volume / .7) / m_level
+    elif speaking <= 0:
+        from core import video_narration
+        if video_narration.skipping():     # Studio's preview before any line is spoken: the music as an unnarrated video has it
+            bed = 1.
     duck = _envelope(active, frame)
     duck = np.pad(duck[:n], (0, max(0, n - len(duck))), constant_values=1.0)
     mix = music * (np.float32(bed) * duck)[:, None] + voice[:, None]

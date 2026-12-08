@@ -105,6 +105,8 @@ def chapter_keys(project, aspect, renderer=None, spans=None, extra=None) -> list
     shared = {"engine": engine_hash(), "look": project["look"], "tokens": _look(project["look"]), "aspect": aspect,
               "bpm": project["bpm"], "captions": (project.get("narration") or {}).get("captions", True),
               "palette": project.get("palette"), "cast": project.get("cast"), "style_pack": project.get("style_pack")}
+    if video_store.word_captions(project):   # kept out of line-style keys, so their parts keep their names
+        shared["narration"] = project["narration"]    # the style, and the voice and speed that time a highlighted word
     if video_store.fps(project) != 30:   # kept out of 30 fps keys, so parts made before 60 fps keep their names
         shared["fps"] = video_store.fps(project)
     if renderer == "blender":       # kept out of older keys, so unit 4's three-free parts keep their names
