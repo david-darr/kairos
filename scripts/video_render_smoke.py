@@ -52,6 +52,14 @@ MP4 (and a ProRes MOV, measured only), keeping the WebM and GIF with --keep.
 
 Sound designed to picture (Studio Film and Video Upgrade, S4): --sound renders the cloud sample (--sample) with the
 cinematic score, ambience beds, sounds on the cuts and a fade to black, and --keep also keeps its soundtrack WAV.
+
+The look-and-fix loop (S6): --lookfix runs core/video_lookfix on the video (use it with --film or --world) instead of a
+plain render: a shot-by-shot workprint, a look by a model that can see pictures, edits, re-renders of only the changed
+shots, up to three passes and a closing look, then the master of the final version (made here for viewing; the loop
+itself never makes one). --vision-claude adds a Claude Code connection to the temporary account, so the machine's own
+signed-in Claude CLI looks (real model calls, counted against that sign-in); without it no connection can see pictures
+and the loop runs only the mechanical checks. --keep keeps the pass-by-pass findings (Markdown and JSON), the first and
+the last workprint's contact sheets and join pictures (before and after), every workprint and the final master.
 """
 import argparse
 import asyncio
@@ -652,6 +660,8 @@ async def main(args):
                     result["reference"]["scorecard_text"] = style_pack_sample.scorecard_line(sample)
                     result["reference"]["origin"] = style_pack_store.version_of(meta, pack_version).get("reference")
                     result["reference"]["grant"] = style_pack_store.version_of(meta, pack_version).get("exact_grant")
+            elif args.lookfix:
+                job = await lookfix_run(project, spec["aspects"][0], result, args)
             elif args.long_form:
                 if args.workprint and args.cpu:
                     os.environ["KAIROS_VIDEO_ENCODER"] = "libx264"
@@ -825,6 +835,61 @@ REFERENCE_CAST = [
      "shape": {"head_shape": "dome", "eye_style": "bar", "mouth_style": "grille", "antenna": "twin", "hand_style": "claw"}}]
 
 
+async def lookfix_run(project, aspect, result, args):
+    """--lookfix: the loop as Studio's button runs it, then the master of the version it ended on."""
+    from core import model_endpoints, video_lookfix, video_render, video_store
+    endpoint_id = None
+    if args.vision_claude:
+        endpoint_id = model_endpoints.create_endpoint("Claude Code", kind="claude_cli")["id"]
+    started = time.time()
+    job = video_lookfix.start(project["id"], aspect, endpoint_id)
+    await video_render._tasks[job["id"]]
+    job = video_render.status(job["id"])
+    if job["status"] != "ready":
+        raise RuntimeError("look and fix: " + job["status"])
+    run = video_lookfix.load(project["id"])["runs"][-1]
+    result["lookfix"] = {"seconds": round(time.time() - started, 1), "estimate": job.get("estimate"), "route": job.get("route"),
+                         "stopped": run.get("stopped"), "summary": run.get("summary"),
+                         "passes": [{k: p.get(k) for k in ("n", "closing", "reviewed_version", "version_after", "workprint", "rendered", "reused",
+                                                           "delivered", "looked", "error")} | {"findings": len(p.get("findings") or [])}
+                                    for p in run["passes"]]}
+    # The person's choices: every one the run started with is still there at the end, and their version is kept.
+    start = next(h for h in video_store.history(project["id"]) if h["version"] == run["start_version"])
+    held = video_lookfix.facts(start)
+    result["lookfix"]["choices"] = {"held": len(held), "changed": video_lookfix.protected_changes(held, video_store.get(project["id"])),
+                                    "kept_versions": sorted(video_store.kept(project["id"])), "person": run.get("person"),
+                                    "conflicts": [video_lookfix._line(f) for p in run["passes"] for f in p.get("findings") or [] if f.get("conflict")]}
+    if result["lookfix"]["choices"]["changed"]:
+        raise RuntimeError("look and fix changed the person's choices: " + "; ".join(result["lookfix"]["choices"]["changed"]))
+    folder = video_store._folder(project["id"]) / "renders"
+    if args.keep:
+        keep = Path(args.keep)
+        keep.mkdir(parents=True, exist_ok=True)
+        stem = args.name or "lookfix"
+        title = video_store.get(project["id"])["title"]
+        (keep / f"{stem}-findings.md").write_bytes(video_lookfix.markdown(run, title).encode("utf-8"))
+        (keep / f"{stem}-run.json").write_bytes(json.dumps(run, indent=2, ensure_ascii=False).encode("utf-8"))
+        first, last = run["passes"][0]["workprint"], run["passes"][-1]["workprint"]
+        for label, name in (("before", first), ("after", last)):
+            report = video_delivery_load(folder / name)
+            for sheet in report.get("sheets") or []:
+                shutil.copy2(sheet["path"], keep / f"{stem}-{label}-{sheet['name']}")
+            shown, _ = video_lookfix.pictures(report)
+            for n, picture in enumerate(shown, 1):
+                if picture["kind"] != "sheet":
+                    (keep / f"{stem}-{label}-{picture['kind']}-{n}.jpg").write_bytes(picture["jpeg"])
+        for p in run["passes"]:
+            shutil.copy2(folder / p["workprint"], keep / f"{stem}-pass{p['n']}-{p['workprint']}")
+    # The master of the final version, for viewing (the loop never makes one itself).
+    master = await video_render.render(project["id"], aspect)
+    return master
+
+
+def video_delivery_load(path):
+    from core import video_delivery
+    return video_delivery.load(path) or {}
+
+
 async def reference_setup(result):
     """--reference: the fixture clip read into a report and an exact-match pack proposed from it, as style_propose does."""
     from core import style_pack_brief, style_pack_store, style_reference
@@ -834,7 +899,7 @@ async def reference_setup(result):
     began = time.time()
     report, images, sheet = await asyncio.to_thread(style_reference.analyse_locked, clip, True)
     report = style_reference.save(report, images, sheet, by="render smoke")
-    meta, found = style_pack_brief.propose({"name": "Reference clouds", "summary": "Flat people explain clouds, matched to a reference."},
+    meta, found = style_pack_brief.propose({"name": "Reference clouds", "summary": "Role figures explain clouds, matched to a reference."},
                                            "Match this clip exactly: the same look and pacing, characters as close as you can.",
                                            REFERENCE_CAST, [], by="render smoke", reference=report["id"], match="exact",
                                            exact_requested=True)
@@ -930,6 +995,8 @@ if __name__ == "__main__":
     parser.add_argument("--workprint", action="store_true")
     parser.add_argument("--cpu", action="store_true")
     parser.add_argument("--speech-models", dest="speech_models")
+    parser.add_argument("--lookfix", action="store_true")
+    parser.add_argument("--vision-claude", action="store_true", dest="vision_claude")
     parsed = parser.parse_args()
     data = tempfile.mkdtemp(prefix="video-render-smoke-")
     os.environ["JARVIS_DATA_DIR"] = data

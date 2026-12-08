@@ -1294,12 +1294,32 @@ def save(video_id, project, expected_version=None):
 
 
 def _pinned_versions(video_id) -> set:
-    """The revisions of this video that a queued or running render plays (its player reads them from history)."""
+    """The revisions of this video kept out of the 30-version trim: the ones a queued or running render plays (its
+    player reads them from history), and the ones kept for good (keep())."""
+    out = {int(v) for v in kept(video_id)}
     try:
         from core import video_render
-        return {int(j["version"]) for j in video_render.live_jobs() if j.get("video_id") == video_id}
+        return out | {int(j["version"]) for j in video_render.live_jobs() if j.get("video_id") == video_id}
     except Exception:
-        return set()
+        return out
+
+
+def kept(video_id) -> dict:
+    """{version: why} for the revisions kept for good (beside history, not in it)."""
+    data = read_json(str(_folder(video_id) / "kept.json"), {})
+    return {int(k): str(v) for k, v in data.items() if str(k).isdigit()} if isinstance(data, dict) else {}
+
+
+def keep(video_id, version, why):
+    """Keep one revision in History for good, outside the 30-version trim. The look-and-fix loop keeps the person's own
+    version it starts from, so its passes can never push that version out."""
+    with _lock("video:" + video_id):
+        get(video_id)
+        if not (_folder(video_id) / "history" / f"{int(version)}.json").is_file():
+            raise LookupError("That video version is no longer in history.")
+        data = {str(k): v for k, v in kept(video_id).items()}
+        data.setdefault(str(int(version)), why)
+        write_json_atomic(str(_folder(video_id) / "kept.json"), data)
 
 
 def history(video_id):

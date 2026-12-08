@@ -74,6 +74,13 @@ class StudioTeamTests(unittest.TestCase):
             self.assertEqual(row, team.template_entry(), f"{path} is stale: regenerate it from services/studio_team_package.py")
             pkg.normalize(row["package"])
 
+    def test_the_editor_casts_role_figures_never_flat_people(self):
+        # Locked 2026-12-08: people and robots are role figures; flat people are retired, so no bot is offered the form.
+        self.assertIn("Form role draws people and robots as role figures", team.CHARACTERS_EDITOR)
+        self.assertIn("Flat people (form flat) are retired", team.CHARACTERS_EDITOR)
+        self.assertNotIn("Form flat draws", json.dumps(self.value))
+        self.assertNotIn("Form flat draws", (ROOT / "static/data/bots-teams.json").read_text(encoding="utf-8"))
+
     def test_import_makes_seven_bots_team_room_routines_cap_and_ask(self):
         result = self.install()
         self.assertEqual(sorted(r["name"] for r in result["created"]), sorted(NAMES))

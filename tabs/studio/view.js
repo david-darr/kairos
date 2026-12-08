@@ -1570,7 +1570,7 @@ async function editor(host, id, looks, back, parentDisposed) {
     historyHost.replaceChildren(el('p', { role: 'status', text: 'Loading versions...' }));
     try {
       const history = await api(endpoint + '/history');
-      historyHost.replaceChildren(...history.map(p => el('div', { class: 'studio-actions' }, [el('span', { text: `Version ${p.version} · ${new Date(p.updated * 1000).toLocaleString()}` }), button('Restore version ' + p.version, async () => {
+      historyHost.replaceChildren(...history.map(p => el('div', { class: 'studio-actions' }, [el('span', { text: `Version ${p.version} · ${new Date(p.updated * 1000).toLocaleString()}` }), ...(p.lookfix ? [el('p', { class: 'meta', 'data-lookfix-version': p.version, text: p.lookfix })] : []), button('Restore version ' + p.version, async () => {
         if (!await confirmDialog({ title: 'Restore this version?', message: 'This saves the older version as a new version. Your current version stays in history.', confirmLabel: 'Restore', danger: false })) return;
         if (!await save()) throw Error('Fix the highlighted fields first.');
         state.p = await write(endpoint + `/restore/${p.version}`, {}); state.dirty = false; state.undo = []; state.redo = []; selected = 0;
@@ -1820,7 +1820,8 @@ async function editor(host, id, looks, back, parentDisposed) {
     queue.replaceChildren(el('h3', { text: 'Render queue and downloads' }), modeSwitch,
       el('p', { class: 'ste-route', role: 'status', 'data-route-mode': mode, 'data-route-aspect': routeAspect, text: routeText(mode, routeAspect) }),
       el('div', { class: 'studio-actions' }, [renderAspect, button(mode === 'master' ? 'Make master' : 'Make workprint', () => startRender(wanted(), mode),
-        { class: 'btn primary', 'data-make': mode, title: mode === 'master' ? 'The full-size MP4' : 'The whole video at half size with its real sound, made fast' })]),
+        { class: 'btn primary', 'data-make': mode, title: mode === 'master' ? 'The full-size MP4' : 'The whole video at half size with its real sound, made fast' }),
+        button('Look and fix', () => startLookFix(wanted()[0]), { title: 'Kairos makes a workprint, looks at its sheets and joins, fixes what matters and re-renders only the changed shots (up to 3 passes, each a version in History)' })]),
       el('p', { class: 'meta', text: `Make a workprint first: the whole video at half size with its real sound, made fast, to check before the master. The master is the full-size MP4 at ${state.p.fps || 30} frames a second, the file YouTube posting uses. Every finished file is checked; the Delivery tab has each report.` }));
     // Step 6: other formats, encoded from the MP4 of this version (rendered first when it is not there yet).
     const exportAspect = select('Export aspect', state.p.aspects, view.aspect && state.p.aspects.includes(view.aspect) ? view.aspect : state.p.aspects[0], () => {});
@@ -1848,7 +1849,7 @@ async function editor(host, id, looks, back, parentDisposed) {
     for (const job of jobs) {
       if (job.kind === 'shot') continue;      // a shot's own video shows on its card in the shot list
       if (job.kind === 'long') { queue.append(longJob(job)); continue; }
-      const what = job.kind === 'export' ? `${job.aspect} · ${String(job.format).toUpperCase()}` : `${job.aspect} · ${job.mode === 'workprint' ? 'Workprint' : 'Master'} MP4 ${job.fps || state.p.fps || 30} fps`;
+      const what = job.kind === 'export' ? `${job.aspect} · ${String(job.format).toUpperCase()}` : job.kind === 'lookfix' ? `${job.aspect} · Look and fix` : `${job.aspect} · ${job.mode === 'workprint' ? 'Workprint' : 'Master'} MP4 ${job.fps || state.p.fps || 30} fps`;
       const said = job.status === 'ready' && job.delivered === 'delivered with problems' ? 'delivered with problems' : job.status;
       const item = el('article', { class: 'card studio-job', 'data-job-id': job.id, 'data-job-kind': job.kind || 'render', 'data-job-mode': job.mode || '' }, [el('strong', { text: `${what} · ${said}` })]);
       if (job.status === 'ready' && job.kind === 'export') item.append(el('p', { class: 'meta', text: `${megabytes(job.bytes)}${job.fps ? `, ${job.fps} frames a second, ${job.long_side} px` : ''}, made in ${Number(job.seconds_spent || 0).toFixed(1)} s` }),
@@ -1858,6 +1859,7 @@ async function editor(host, id, looks, back, parentDisposed) {
       if (match) item.append(el('progress', { max: match[2], value: match[1], 'aria-label': 'Frames rendered' }));
       if (!job.status.startsWith('failed:') && job.status !== 'ready') item.append(button('Cancel render', async () => { Object.assign(job, await write(`/api/video-jobs/${job.id}/cancel`, {})); drawJobs(); }));
       for (const note of job.notes || []) item.append(el('p', { text: typeof note === 'string' ? note : JSON.stringify(note), class: 'studio-note' }));
+      if (job.kind === 'lookfix' && job.run) item.append(el('a', { class: 'btn', href: `${endpoint}/lookfix/${encodeURIComponent(job.run)}.md`, target: '_blank', rel: 'noopener', 'data-lookfix-run': job.run, text: 'Findings, pass by pass' }));
       // An export's checks show on its job; an MP4's show with its file below.
       if (job.kind === 'export' && job.status === 'ready') { const checks = deliveryPanel(job.delivery); if (checks) item.append(checks); }
       queue.append(item);
@@ -1895,6 +1897,14 @@ async function editor(host, id, looks, back, parentDisposed) {
       const at = jobs.findIndex(j => j.id === job.id); if (at >= 0) jobs[at] = job; else jobs.push(job);
       rememberJobs(id, jobs); drawJobs();
     }
+  }
+  // The look-and-fix loop (S6, core/video_lookfix.py): its estimate first, then a job in the queue like a render.
+  async function startLookFix(aspectChoice) {
+    if (!await save()) throw Error('Fix the highlighted fields before Kairos looks at the video.');
+    const info = await api(endpoint + '/lookfix?aspect=' + encodeURIComponent(aspectChoice));
+    if (!await confirmDialog({ title: 'Look and fix?', message: info.estimate.text + ' Nothing is published and no master is made.', confirmLabel: 'Start', danger: false })) return;
+    const job = await write(endpoint + '/lookfix', { aspect: aspectChoice });
+    jobs.push(job); rememberJobs(id, jobs); drawJobs();
   }
   async function startExport(aspectChoice, format, range = null) {
     if (!await save()) throw Error('Fix the highlighted fields before exporting.');

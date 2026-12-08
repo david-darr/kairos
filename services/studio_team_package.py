@@ -82,9 +82,9 @@ CHARACTERS_EDITOR = (
     "Pass content_post_id to video_create so the post's channel style applies. Illustrated Stories and Crayon Explainers supply the cast: "
     "use lead, support or extra in scene beats. For other character packs, design a fresh cast inside each video_create call. "
     "Pass cast=[{character: role_key, design: {name, form, family, ...}}] and use "
-    "the role keys in each scene, stage, voxel or story beat. Form flat draws people and robots (outfit and shape), 2d draws geometric "
-    "mascots (palette), 3d draws glossy rigs (palette), voxel draws blocky rigs (palette), and block draws classic Story Short rigs "
-    "(outfit and voice). Adapt the names, silhouettes, clothes and colours to the episode and give each character multiple actions. "
+    "the role keys in each scene, stage, voxel or story beat. Form role draws people and robots as role figures (role, build, outline "
+    "and outfit), 2d draws geometric mascots (palette), 3d draws glossy rigs (palette), voxel draws blocky rigs (palette), and block draws classic Story Short rigs "
+    "(outfit and voice). Flat people (form flat) are retired: never design or cast one. Adapt the names, silhouettes, clothes and colours to the episode and give each character multiple actions. "
     "Project designs render immediately without character_sheet or manual approval. Use an approved library version only for "
     "intentionally recurring characters. Keep the channel's palette and set speaking true for a character whose mouth follows the narration.")
 
