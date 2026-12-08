@@ -96,10 +96,12 @@ def spans_of(project) -> list[dict]:
              "end": video_store.duration(project), "first_frame": 0, "frames": total}]
 
 
-def chapter_keys(project, aspect, renderer=None) -> list[str]:
-    """The key of each chapter's part (see the module notes): equal keys draw equal frames."""
+def chapter_keys(project, aspect, renderer=None, spans=None, extra=None) -> list[str]:
+    """The key of each chapter's part (see the module notes): equal keys draw equal frames. `spans` (default: the
+    chapters) and `extra` (more settings that change the frames, such as a workprint's size and encoder) let another
+    kind of part use the same key: core/video_shotcache.py keys each shot of a workprint this way."""
     renderer = renderer or video_blender.effective(project)
-    beats, spans = project["beats"], spans_of(project)
+    beats, spans = project["beats"], spans if spans is not None else spans_of(project)
     shared = {"engine": engine_hash(), "look": project["look"], "tokens": _look(project["look"]), "aspect": aspect,
               "bpm": project["bpm"], "captions": (project.get("narration") or {}).get("captions", True),
               "palette": project.get("palette"), "cast": project.get("cast"), "style_pack": project.get("style_pack")}
@@ -107,6 +109,8 @@ def chapter_keys(project, aspect, renderer=None) -> list[str]:
         shared["fps"] = video_store.fps(project)
     if renderer == "blender":       # kept out of older keys, so unit 4's three-free parts keep their names
         shared.update(renderer="blender", samples=video_blender.SAMPLES)
+    if extra:
+        shared.update(extra)
     keys = []
     for span in spans:
         first, last = span["first"], span["last"]

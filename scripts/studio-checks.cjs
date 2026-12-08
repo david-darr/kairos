@@ -256,6 +256,23 @@ async function serve(req, res) {
       const job = { id: 'job' + (jobs.length + 1), video_id: id, aspect: body.aspect, mode: body.mode || 'master', status: 'rendering 0/180', polls: 0, ...(body.format && body.format !== 'mp4' ? { kind: 'export', format: body.format, status: 'rendering the MP4 first' } : {}) };
       jobs.push(job); return json(res, job);
     }
+    // The look-and-fix loop (core/video_lookfix.py): its estimate, a job in the queue, and the run's findings page.
+    if (p === `/api/videos/${id}/lookfix` && req.method !== 'POST') return json(res, { estimate: { text: 'Up to 3 passes and a closing look: at most 4 looks by Claude Code, each with 3 pictures (about 11,000 tokens in). Included in the plan Claude Code is signed in with; no per-token bill.' }, runs: [] });
+    if (p === `/api/videos/${id}/lookfix`) {
+      const job = { id: 'look' + (jobs.length + 1), video_id: id, aspect: body.aspect, kind: 'lookfix', mode: 'workprint', status: 'queued', polls: 0 };
+      jobs.push(job); return json(res, job);
+    }
+    if (p === `/api/videos/${id}/lookfix/lrun1.md`) { res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8' }); return res.end('# Look and fix: Spring season\n\n## Pass 1\n'); }
+    if (p.startsWith('/api/video-jobs/') && jobs.find(j => j.id === p.split('/')[3])?.kind === 'lookfix') {
+      const job = jobs.find(j => j.id === p.split('/')[3]);
+      if (p.endsWith('/cancel')) job.status = 'failed: cancelled';
+      else if (!job.status.startsWith('failed:')) {
+        job.polls++; job.run = 'lrun1';
+        job.status = job.polls === 1 ? 'looking (pass 1 of 3)' : job.polls === 2 ? 'rendering 30/180' : 'ready';
+        if (job.status === 'ready') Object.assign(job, { file: '16-9-w2.mp4', notes: ['Stopped after pass 2: nothing open matters.', 'Found 2 things by looking over 2 looks; changed 2 in 1 new version.'] });
+      }
+      return json(res, job);
+    }
     if (p.startsWith('/api/video-jobs/')) {
       const job = jobs.find(j => j.id === p.split('/')[3]);
       if (p.endsWith('/cancel')) job.status = 'failed: cancelled';
@@ -553,6 +570,33 @@ app.whenReady().then(async () => {
     await js("document.querySelector('.studio-workprint .studio-delivery').scrollIntoView()");
     await capture('desktop-delivery-panel');
     assert.equal(await js("document.querySelectorAll('.studio-download[data-render-mode=master] a[download]').length"), 3);
+    // Look and fix: the estimate in a confirm dialog first (Cancel starts nothing), then Start queues a job with its own
+    // label, its summary when ready, and a link to the run's findings page.
+    await click('Look and fix');
+    await wait("!!document.querySelector('.confirm-panel')");
+    assert.ok(await js("document.querySelector('.confirm-panel').textContent.includes('Look and fix?')"), 'The dialog names the loop');
+    assert.ok(await js("document.querySelector('.confirm-panel').textContent.includes('at most 4 looks by Claude Code')"), 'The dialog shows the estimate');
+    assert.ok(await js("document.querySelector('.confirm-panel').textContent.includes('Nothing is published and no master is made.')"));
+    await js("[...document.querySelectorAll('.confirm-panel button')].find(n=>n.textContent==='Cancel').click()");
+    await wait("!document.querySelector('.confirm-panel')");
+    assert.equal(writes.filter(w => w.path === `/api/videos/${id}/lookfix`).length, 0, 'Cancel starts no run');
+    await click('Look and fix');
+    await wait("!!document.querySelector('.confirm-panel')");
+    await capture('desktop-lookfix-estimate');
+    await js("[...document.querySelectorAll('.confirm-panel button')].find(n=>n.textContent==='Start').click()");
+    await wait("!!document.querySelector('.studio-job[data-job-kind=lookfix]')");
+    const lookWrites = writes.filter(w => w.path === `/api/videos/${id}/lookfix`);
+    assert.equal(lookWrites.length, 1, 'Start asks for one run');
+    assert.ok(project.aspects.includes(lookWrites[0].body.aspect) && Object.keys(lookWrites[0].body).join() === 'aspect', 'The run is for one chosen aspect, and the body is only that');
+    assert.ok(await js("document.querySelector('.studio-job[data-job-kind=lookfix] strong').textContent.includes('Look and fix')"), 'The job card says Look and fix');
+    await wait("document.querySelector('.studio-job[data-job-kind=lookfix] strong')?.textContent.includes('ready')", 600);
+    assert.ok(await js("document.querySelector('.studio-job[data-job-kind=lookfix]').textContent.includes('nothing open matters')"), 'The summary shows on the job');
+    const runLink = await js("document.querySelector('.studio-job[data-job-kind=lookfix] a[data-lookfix-run]')?.getAttribute('href')");
+    assert.equal(runLink, `/api/videos/${id}/lookfix/lrun1.md`, 'The link opens the run page');
+    assert.equal(await js("document.querySelector('.studio-job[data-job-kind=lookfix] a[data-lookfix-run]').textContent"), 'Findings, pass by pass');
+    assert.ok((await js(`fetch(${JSON.stringify(`/api/videos/${id}/lookfix/lrun1.md`)}).then(r => r.text())`)).startsWith('# Look and fix: Spring season'), 'The run page is served');
+    await js("document.querySelector('.studio-job[data-job-kind=lookfix]').scrollIntoView()");
+    await capture('desktop-lookfix-job');
     await capture('desktop-render');
     await tab('history');
     await wait("[...document.querySelectorAll('.studio-view button')].some(n=>n.textContent.startsWith('Restore version'))");
@@ -1123,7 +1167,7 @@ app.whenReady().then(async () => {
     console.log(JSON.stringify({ ok: true, output, writes: writes.length, checks: ['projects', 'FFmpeg banner', 'docked panes', 'safe-area guides', 'live canvas', 'edit and PUT', 'inline validation', 'reorder', 'undo',
       'timeline clip sizes', 'zoom button, keys and fit', 'playhead drag', 'snapping and Shift', 'clip selection opens the inspector', 'clip drag reorder', 'edge trim in half bars',
       'Space, J/K/L, frame steps, beat edges, I/O, Alt+X, Delete, Ctrl+D, Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y, Alt+arrows, N, G, ?', 'keys in fields', 'aspect', 'render progress', 'downloads',
-      'history confirmation', 'pane persistence per person', 'both themes', 'phone stacked view', 'scene inspector round trip', 'scene undo and redo', 'stage inspector round trip', 'voxel and story forms: unchanged on open, real input, exact schema, line toggles speaker and hold', 'cast picker', 'waveform and music lanes',
+      'look and fix: estimate dialog, cancel, start, job label, summary, run page link', 'history confirmation', 'pane persistence per person', 'both themes', 'phone stacked view', 'scene inspector round trip', 'scene undo and redo', 'stage inspector round trip', 'voxel and story forms: unchanged on open, real input, exact schema, line toggles speaker and hold', 'cast picker', 'waveform and music lanes',
       'chat card', 'recovery', 'long video chapters, markers, plan gate and resume', '3D preview under the real policy',
       'tracks: add, drag, trim both edges, split, lanes, lock, hide, ripple, undo, sound, image', 'Ask Kairos: comment pin, run, undo, dry run',
       'step 5: track rename in place, canvas move, snap guide, nudges, scale, turn, keyframes (A, drag, row drag, copy, paste, delete, [ ], ease)',

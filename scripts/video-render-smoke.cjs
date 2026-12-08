@@ -1,5 +1,5 @@
 // A real narrated video render through the app's own render path. Run via run-electron-test.cjs:
-//   node scripts/run-electron-test.cjs video-render-smoke [--sample | --pack-a | --style-pack | --long-form | --pack-b | --pack-c | --story | --film | --reference | --world] [--tracks] [--models <kokoro folder>] [--speech-models <whisper folder>] [--keep <folder>] [--name <stem>]
+//   node scripts/run-electron-test.cjs video-render-smoke [--sample | --pack-a | --style-pack | --long-form | --pack-b | --pack-c | --story | --film | --reference | --world] [--lookfix [--vision-claude]] [--tracks] [--models <kokoro folder>] [--speech-models <whisper folder>] [--keep <folder>] [--name <stem>]
 // --reference (Reference Video Styles) reads a fixture reference clip, proposes an exact-match pack from it with a shaped flat
 // cast, renders the sample and checks its scorecard against the reference.
 // --tracks (Content Studio Editor step 3) puts an overlay track, a shape track and an audio clip over the beats and checks
@@ -41,7 +41,7 @@ function finish(code, message) {
   exitAfterFlush(code);
 }
 process.on('unhandledRejection', error => finish(1, error.stack));
-setTimeout(() => finish(1, 'Video render smoke timed out'), args.includes('--long-form') ? 3540000 : 400000);
+setTimeout(() => finish(1, 'Video render smoke timed out'), args.includes('--long-form') || args.includes('--lookfix') ? 3540000 : 400000);
 // The worker's offscreen windows are the only windows; the suite ends itself, not the last window closing.
 app.on('window-all-closed', () => {});
 app.on('browser-window-created', (_event, win) => {
@@ -68,7 +68,7 @@ app.whenReady().then(async () => {
   if (args.includes('--tracks')) py.push('--tracks');
   if (args.includes('--reference')) py.push('--reference');
   if (args.includes('--world')) py.push('--world');
-  for (const name of ['--motion', '--fps60', '--exports', '--workprint', '--cpu', '--sound']) if (args.includes(name)) py.push(name);
+  for (const name of ['--motion', '--fps60', '--exports', '--workprint', '--cpu', '--sound', '--lookfix', '--vision-claude']) if (args.includes(name)) py.push(name);
   for (const name of ['--models', '--keep', '--name', '--renderer', '--speech-models']) if (flag(name)) py.push(name, flag(name));
   backend = spawn(python, py, { cwd: ROOT, env: { ...process.env, KAIROS_RENDER_TOKEN: token }, stdio: 'inherit', windowsHide: true });
   const exited = new Promise(resolve => backend.on('exit', code => resolve(code)));
