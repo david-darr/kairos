@@ -18,8 +18,9 @@ const PARTITION = 'persist:design-render';
 // Render tokens name the account they were made for (core/design_render.sign): expiry.mac.account.mac.
 const JOB_PATH = /^\/api\/designs\/([a-f0-9]{12})\/boards\/([a-z0-9][a-z0-9-]{0,47})\/render\?rt=[0-9]{10}\.[A-Za-z0-9_-]{24}\.[a-z0-9]{1,32}\.[A-Za-z0-9_-]{24}(?:&v=\d{1,6})?$/;
 // `&layer=overlay` is the Blender renderer's overlay pass (core/video_blender.py): the same player with its 3D stage
-// shots left transparent, captured as PNG with alpha and the 3D pose of every frame.
-const VIDEO_PATH = /^\/api\/videos\/([a-f0-9]{12})\/player\?aspect=(16%3A9|9%3A16|1%3A1)&rt=[0-9]{10}\.[A-Za-z0-9_-]{24}\.[a-z0-9]{1,32}\.[A-Za-z0-9_-]{24}&v=[1-9][0-9]*(&layer=overlay)?$/;
+// shots left transparent, captured as PNG with alpha and the 3D pose of every frame. `&ss=1` is a workprint
+// (core/video_render.py): the 3D shots draw without the render's 2x supersampling.
+const VIDEO_PATH = /^\/api\/videos\/([a-f0-9]{12})\/player\?aspect=(16%3A9|9%3A16|1%3A1)&rt=[0-9]{10}\.[A-Za-z0-9_-]{24}\.[a-z0-9]{1,32}\.[A-Za-z0-9_-]{24}&v=[1-9][0-9]*(&layer=overlay)?(&ss=1)?$/;
 // Pack B's 3D stage (static/motion/stage3d.js) loads three.js and only these example files from static/vendor/three
 // (each listed with its hash in static/vendor/three/VENDORED.txt).
 // The Story Short's caption face, served by the design-font route from the bundled Brutalist look (core/video_routes.py).
@@ -102,13 +103,13 @@ function allowedRequest(raw, origin, designId, videoId = '', playerPath = '', lo
   try {
     const url = new URL(raw);
     if (url.origin !== origin || url.username || url.password) return false;
-    if (characterId) return url.pathname + url.search === playerPath || /^\/static\/motion\/(kit|layout|rig|flatpeople|sheet|sheet3d|stage|stage3d|voxel|voxel3d|blocks|classic|classic3d)\.js$/.test(url.pathname) || THREE_PATH.test(url.pathname);
+    if (characterId) return url.pathname + url.search === playerPath || /^\/static\/motion\/(kit|layout|film|rig|flatpeople|sheet|sheet3d|stage|stage3d|voxel|voxel3d|blocks|classic|classic3d)\.js$/.test(url.pathname) || THREE_PATH.test(url.pathname);
     if (videoId) {
       return (url.pathname + url.search === playerPath) ||
         (url.pathname.startsWith(`/api/videos/${videoId}/assets/`) && /^\/api\/videos\/[a-f0-9]{12}\/assets\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(url.pathname)) ||
         // A video clip's decoded frames (core/video_media.py), by number.
         (url.pathname.startsWith(`/api/videos/${videoId}/assets/media/`) && /^\/api\/videos\/[a-f0-9]{12}\/assets\/media\/[a-f0-9]{64}\/\d{1,6}\.jpg$/.test(url.pathname)) ||
-        /^\/static\/motion\/(engine|kit|layout|rig|flatpeople|scene|illustrated|stage|stage3d|overlay|voxel|voxel3d|blocks|classic|classic3d|story|world|world3d)\.js$/.test(url.pathname) || THREE_PATH.test(url.pathname) ||
+        /^\/static\/motion\/(engine|kit|layout|rig|flatpeople|scene|illustrated|stage|stage3d|overlay|voxel|voxel3d|blocks|classic|classic3d|story|film|film3d|filmworlds|world|world3d)\.js$/.test(url.pathname) || THREE_PATH.test(url.pathname) ||
         // The Story Short's caption font (Pack C classic): Archivo Black, bundled under the OFL, whatever the video's look.
         url.pathname === STORY_FONT ||
         (url.pathname.startsWith(`/api/design-fonts/${look}/`) && /^\/api\/design-fonts\/[a-z0-9_-]+\/[A-Za-z0-9_.-]+\.(woff2?|ttf|otf)$/.test(url.pathname));
@@ -313,6 +314,8 @@ async function renderJob(origin, job, backendUrl, token) {
   if (video && (!/^[a-z0-9_-]{1,60}$/.test(current.look) || ![30, 60].includes(job.fps) || !Number.isInteger(job.frames) || job.frames < 1 || job.frames > 72000)) throw new Error('refused invalid video timing');
   // Only the overlay pass captures PNG with alpha, and only from the overlay player.
   if (video && job.alpha !== undefined && (job.alpha !== true || !match[3] || job.preview)) throw new Error('refused an invalid overlay job');
+  // A workprint captures each frame at half size (job.scale 0.5): never the overlay pass, never a preview.
+  if (video && job.scale !== undefined && (job.scale !== 0.5 || job.alpha !== undefined || job.preview)) throw new Error('refused an invalid workprint job');
   if (video && !job.preview) {
     const first = job.first ?? 0, count = job.count ?? job.frames;
     if (!Number.isInteger(first) || !Number.isInteger(count) || first < 0 || count < 1 || count > 28800 || first + count > job.frames) throw new Error('refused invalid video frame range');
@@ -425,7 +428,10 @@ async function captureVideo(win, job, backendUrl, token) {
     if (stopped || win.isDestroyed()) throw new Error('video cancelled');
     const grab = alpha
       ? `Promise.resolve(window.kdDrawFrame(${times[i]})).then(() => JSON.stringify([document.getElementById('kd-canvas').toDataURL('image/png'), window.kdPose(${times[i]})]))`
-      : `Promise.resolve(window.kdDrawFrame(${times[i]})).then(() => document.getElementById('kd-canvas').toDataURL('image/jpeg', 0.92))`;
+      : job.scale === 0.5
+        // A workprint: the frame is drawn as always, then handed over at half size (a quarter of the pixels to encode and send).
+        ? `Promise.resolve(window.kdDrawFrame(${times[i]})).then(() => { const c = document.getElementById('kd-canvas'); const s = window.kdHalf || (window.kdHalf = Object.assign(document.createElement('canvas'), { width: c.width / 2, height: c.height / 2 })); const g = s.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, s.width, s.height); return s.toDataURL('image/jpeg', 0.85); })`
+        : `Promise.resolve(window.kdDrawFrame(${times[i]})).then(() => document.getElementById('kd-canvas').toDataURL('image/jpeg', 0.92))`;
     let data = await evaluate(grab);
     if (alpha) { const [image, pose] = JSON.parse(data); data = image; poses.push(pose); }
     if (typeof data !== 'string' || !data.startsWith(`data:${mime};base64,`)) throw new Error(`motion player did not return a ${alpha ? 'PNG' : 'JPEG'}`);

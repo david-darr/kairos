@@ -123,6 +123,8 @@ def render_file(render_ref):
         raise PostingError("The rendered video file is missing. Render it again in Studio.", 409)
     if os.path.getsize(path) > MAX_BYTES:
         raise PostingError("The video is over 256 MB; post it with Prepare post.", 413)
+    from . import prepare
+    prepare.delivered(path, PostingError)      # delivered with problems, or never checked: not uploaded
     return path
 
 

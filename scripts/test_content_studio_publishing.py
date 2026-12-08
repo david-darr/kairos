@@ -24,7 +24,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.tab_test_support import TemporaryDirectory
+from scripts.tab_test_support import TemporaryDirectory, mark_delivered
 
 _DATA = TemporaryDirectory(prefix="kairos-studio-pub-", dir=tempfile.gettempdir())
 os.environ["JARVIS_DATA_DIR"] = _DATA.name
@@ -122,6 +122,7 @@ class Base(unittest.TestCase):
             os.remove(self.renders / name)
         for name in ("16-9-v2.mp4", "9-16-v2.mp4", "9-16-v2.mov", "16-9-v1.mp4", "9-16-v1.mp4"):
             (self.renders / name).write_bytes(b"stand-in video " + name.encode())
+            mark_delivered(self.renders / name)
         from PIL import Image
         Image.new("RGB", (1080, 1920), (40, 90, 200)).save(self.renders / "thumb-9-16.png")
         Image.new("RGB", (1920, 1080), (40, 90, 200)).save(self.renders / "thumb-16-9.png")
@@ -212,6 +213,7 @@ class PrepareAssembly(Base):
         (Path(_DATA.name) / "gen").mkdir(exist_ok=True)
         with patch("core.image_gen.generated_files_dir", lambda: str(Path(_DATA.name) / "gen")):
             (Path(_DATA.name) / "gen" / "wide.mp4").write_bytes(b"x")
+            mark_delivered(Path(_DATA.name) / "gen" / "wide.mp4")
             post = self.approved(self.tt, ref="/generated-files/wide.mp4", title="Wide one")
             with patch.object(prepare, "probe", lambda p: {"seconds": 700.0, "width": 1920, "height": 1080}):
                 pkg = prepare.prepare(studio, post["id"], "david")["package"]
@@ -266,6 +268,83 @@ class PrepareAssembly(Base):
             prepare.prepare(studio, post["id"], "david", notifier=notifier)
         self.assertEqual(len(sent), 1)
         self.assertIn("stops before Post, which you press yourself", sent[0][1])
+
+
+class DeliveryGate(Base):
+    """Publishing refuses a render delivered with problems (core/video_delivery.py), and one that was never checked."""
+    FAILED = "The sound runs 3.00 s and the picture 4.00 s: 1.00 s apart, and one frame (0.033 s) is the limit."
+
+    def mark_all(self, **how):
+        for name in ("16-9-v2.mp4", "9-16-v2.mp4", "9-16-v2.mov"):
+            mark_delivered(self.renders / name, **how)
+
+    def test_a_render_delivered_with_problems_is_refused_and_the_failed_check_is_named(self):
+        post = self.approved(self.tt)
+        self.mark_all(failures=[self.FAILED])
+        with self.assertRaisesRegex(StudioError, "delivered with problems, so it cannot be posted. The sound runs 3.00 s"):
+            prepare.prepare(studio, post["id"], "david")
+        r = self.d.post(f"{P}/posts/{post['id']}/prepare", json={})
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("render it again", r.json()["detail"])
+        self.assertIsNone(studio.preparation_for(post["id"]), "nothing was prepared")
+        item = publishing.dashboard(studio)["items"][0]
+        self.assertEqual(item["render_check"]["state"], "problems")
+        self.assertEqual(item["next"], {"who": "you", "what": item["render_check"]["text"]})
+        # A file that went bad after it was prepared never reaches the upload page either.
+        self.mark_all()
+        prep_id = prepare.prepare(studio, post["id"], "david")["id"]
+        self.mark_all(failures=[self.FAILED])
+        with self.assertRaisesRegex(StudioError, "delivered with problems"):
+            prepare.fill_plan(studio, prep_id)
+        self.assertEqual(publishing.dashboard(studio)["items"][0]["render_check"]["state"], "problems")
+
+    def test_a_render_that_passed_is_prepared_and_a_note_never_blocks(self):
+        post = self.approved(self.tt)
+        self.mark_all(notes=["Loudness reads -19.0 LUFS against a target of -16. This clip is under 10 seconds, too short to measure "
+                             "loudness reliably, so this is a note, not a failure."])
+        prep = prepare.prepare(studio, post["id"], "david")
+        self.assertEqual(prep["package"]["problems"], [])
+        self.assertEqual(prepare.fill_plan(studio, prep["id"])["fields"][0]["name"], prep["package"]["file"]["name"])
+        self.assertEqual(publishing.dashboard(studio)["items"][0]["render_check"]["state"], "ok")
+
+    def test_a_render_with_no_report_is_unchecked_until_check_this_file_runs(self):
+        post = self.approved(self.tt)
+        for name in os.listdir(self.renders):
+            if name.endswith(".delivery.json"):
+                os.remove(self.renders / name)
+        with self.assertRaisesRegex(StudioError, "has not had its delivery checks"):
+            prepare.prepare(studio, post["id"], "david")
+        item = self.d.get(f"{P}/publishing").json()["items"][0]
+        self.assertEqual(item["render_check"]["state"], "unchecked")
+        self.assertIn("Check this file", item["next"]["what"])
+        # Check this file: the stand-in bytes here are not a video, so the checks cannot run and it stays unchecked.
+        out = self.d.post(f"{P}/posts/{post['id']}/check-render")
+        self.assertEqual(out.status_code, 200, out.text)
+        self.assertIn("The checks could not run on this file", out.json()["blocker"])
+        self.assertNotIn(str(self.renders), out.text)
+        self.assertNotIn(self.renders.name + "\\\\", out.text, "no folder of the disk in the message")
+        self.assertEqual(publishing.dashboard(studio)["items"][0]["render_check"]["state"], "unchecked")
+        # With files the checks can read, it checks each one that has no report, and the post can be prepared.
+        from core import video_delivery
+        seen = []
+
+        def stand_in(path, project=None, lufs=None):
+            seen.append(Path(path).name)
+            return mark_delivered(path)
+        with patch.object(video_delivery, "check_existing", stand_in):
+            out = self.d.post(f"{P}/posts/{post['id']}/check-render").json()
+        self.assertEqual(seen, ["16-9-v2.mp4", "9-16-v2.mp4", "9-16-v2.mov"], "the MP4s first, then the other formats")
+        self.assertIsNone(out["blocker"])
+        self.assertEqual(out["audio_note"], "The audio was measured, not listened to.")
+        self.assertEqual(self.d.post(f"{P}/posts/{post['id']}/prepare", json={}).status_code, 200)
+        self.assertEqual(self.b.post(f"{P}/posts/{post['id']}/check-render").status_code, 404, "another account's post")
+
+    def test_a_workprint_is_never_posted(self):
+        (self.renders / "9-16-w1.mp4").write_bytes(b"half-size draft")
+        mark_delivered(self.renders / "9-16-w1.mp4", kind="workprint")
+        post = self.approved(self.tt, ref=f"/api/videos/{VIDEO}/renders/9-16-w1.mp4", title="A draft")
+        with self.assertRaisesRegex(StudioError, "workprint, a half-size draft"):
+            prepare.prepare(studio, post["id"], "david")
 
 
 class Dashboard(Base):

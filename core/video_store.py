@@ -34,10 +34,10 @@ def videos_dir() -> str:
 
 
 ASPECTS = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080)}
-KINDS = ("title", "statement", "big-number", "list", "image", "quote", "split", "logo", "end", "scene", "stage", "voxel", "story", "world")
+KINDS = ("title", "statement", "big-number", "list", "image", "quote", "split", "logo", "end", "scene", "stage", "voxel", "story", "shot", "world")
 CAMERAS = ("still", "push", "pull", "pan", "shake")
 TRANSITIONS = ("cut", "whip", "zoom", "flip", "dither", "mosaic", "wipe")
-MOODS = ("energetic", "calm", "warm", "dark", "playful")
+MOODS = ("energetic", "calm", "warm", "dark", "playful", "cinematic")   # cinematic: the score in core/video_sound.py
 ASSET = re.compile(r"assets/[a-f0-9]{64}\.(?:png|jpg|gif|webp)")
 FIELDS = {"id", "title", "look", "bpm", "fps", "aspects", "beats", "music", "narration", "cast", "palette", "style_pack", "chapters",
           "renderer", "tracks", "style_preset"}
@@ -139,7 +139,8 @@ def validate(project: dict) -> dict:
         _error("beats", f"give 1 to {most} beats.")
     ids = set()
     allowed = {"id", "kind", "bars", "text", "sub", "number", "items", "image", "camera", "transition", "treatment",
-               "say", "spoken", "seconds", "scene", "stage", "voxel", "story", "speaker", "flashback", "gap", "hold", "world"}
+               "say", "spoken", "seconds", "scene", "stage", "voxel", "story", "speaker", "flashback", "gap", "hold", "sound", "shot",
+               "world"}
     for i, b in enumerate(beats):
         path = f"beats[{i}]"
         if not isinstance(b, dict):
@@ -162,8 +163,8 @@ def validate(project: dict) -> dict:
         if "say" in b:
             _say(b["say"], path + ".say")
             b.setdefault("bars", 1)   # a narrated beat lasts as long as its line; bars only matter without one
-        elif b.get("kind") == "story":
-            b.setdefault("bars", 1)   # a story shot without a line lasts its hold
+        elif b.get("kind") in ("story", "shot"):
+            b.setdefault("bars", 1)   # a story shot without a line lasts its hold, a film shot its own seconds
         _number(b.get("bars"), path + ".bars", .5, 8)
         if b["bars"] * 2 != int(b["bars"] * 2):
             _error(path + ".bars", "use half-bar steps (0.5, 1, 1.5...).")
@@ -197,6 +198,12 @@ def validate(project: dict) -> dict:
             _voxel(b.get("voxel"), path + ".voxel")
         elif "voxel" in b:
             _error(path + ".voxel", "only a voxel beat (Pack C, blocky world) has a voxel; set kind to voxel or remove it.")
+        if "sound" in b:
+            _sound(b, path + ".sound")
+        if b["kind"] == "shot":
+            _shot(b.get("shot"), path + ".shot")
+        elif "shot" in b:
+            _error(path + ".shot", "only a shot beat (the Cinematic film pack) has a shot; set kind to shot or remove it.")
         if b["kind"] == "world":
             # The 2.5D World pack (core/video_world.py): flat characters in a 3D set, a moving camera, word-timed actions.
             from core import video_world
@@ -224,6 +231,9 @@ def validate(project: dict) -> dict:
             p.pop("renderer")
         elif p["renderer"] not in RENDERERS_3D:
             _error("renderer", "choose threejs (built in) or blender (only when Blender is installed); it draws the 3D stage beats.")
+        elif p["renderer"] == "blender" and any(b["kind"] == "shot" for b in beats):
+            _error("renderer", "a video with film shots (kind shot) renders with three.js: the Blender Cycles route for film shots is "
+                               "designed but not built yet. Leave renderer out or use threejs.")
         elif p["renderer"] == "blender" and any(b["kind"] in ("voxel", "story") for b in beats):
             _error("renderer", "a video with blocky world beats (voxel, pastel or classic) or a Story Short renders with three.js only: "
                                "Blender is not built for Pack C (its pixel faces change every frame, and a Story Short draws two pictures "
@@ -263,6 +273,45 @@ def validate(project: dict) -> dict:
         _error("music.mood", "choose " + ", ".join(MOODS) + ".")
     _number(music.get("volume"), "music.volume", 0, 1)
     return p
+
+
+def _sound(b, path):
+    """A beat's sound design (core/video_sound.py), all optional: the ambience bed under the shot and its level, hits at
+    times in the shot, whether the score builds to this shot's start (mark), and the sound of the cut to the next shot
+    when it should differ from the picture's transition. A beat without `sound` is untouched."""
+    from core import video_sound
+    v = b["sound"]
+    if b.get("kind") == "story":
+        _error(path, "a story beat's sounds go in story.sfx; remove sound.")
+    if not isinstance(v, dict):
+        _error(path, "give ambience, level, events, mark or transition.")
+    for key in sorted(v.keys() - {"ambience", "level", "events", "mark", "transition"}):
+        _error(f"{path}.{key}", "unknown sound field; use ambience, level, events, mark or transition.")
+    v.setdefault("ambience", "none")
+    if v["ambience"] not in video_sound.AMBIENCES:
+        _error(path + ".ambience", "choose " + ", ".join(video_sound.AMBIENCES) + ".")
+    v.setdefault("level", .5)
+    _number(v["level"], path + ".level", 0, 1)
+    events = v.setdefault("events", [])
+    if not isinstance(events, list) or len(events) > video_sound.MAX_EVENTS:
+        _error(path + ".events", f"give at most {video_sound.MAX_EVENTS} events, each {{t, kind, level}}.")
+    for j, e in enumerate(events):
+        where = f"{path}.events[{j}]"
+        if not isinstance(e, dict) or e.keys() - {"t", "kind", "level"}:
+            _error(where, "give {t, kind, level}: the seconds into the shot the sound hits, what it is, and how loud (0 to 1).")
+        if e.get("kind") not in video_sound.EVENT_KINDS:
+            _error(where + ".kind", "choose " + ", ".join(video_sound.EVENT_KINDS) + ".")
+        e.setdefault("t", 0)
+        _number(e["t"], where + ".t", 0, 120)
+        e.setdefault("level", .7)
+        _number(e["level"], where + ".level", 0, 1)
+    if "mark" in v:
+        if not isinstance(v["mark"], bool):
+            _error(path + ".mark", "use true or false.")
+        if not v["mark"]:
+            v.pop("mark")
+    if "transition" in v and v["transition"] not in video_sound.TRANSITION_SOUNDS:
+        _error(path + ".transition", "choose " + ", ".join(video_sound.TRANSITION_SOUNDS) + ".")
 
 
 def _scene(value, path):
@@ -493,6 +542,114 @@ def _voxel(value, path):
         _number(prop["x"], where + ".x", -1, 1)
         _number(prop["depth"], where + ".depth", 0, 1)
     _shot_labels(value, path)
+
+
+def _hex(value, path):
+    if not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        _error(path, "give a colour as #rrggbb.")
+
+
+def _shot(value, path):
+    """A film shot (the Cinematic film pack; static/motion/film.js is the same schema in the player, film3d.js draws it):
+    seconds, a built-in environment, an optional subject, a keyframed camera path of 2 to 4 keys (position, look-at, lens
+    in mm, focus distance in metres, f-stop, each with an ease), a lighting preset, the air (mist, fog, rain, snow, dust as
+    amounts from 0 to 1), the grade (tone curve, exposure, grain, bloom with a hard cap, vignette) and how it hands to the
+    next beat. Distances are metres in every environment. Whatever is left out takes the environment's own default."""
+    from core import style_packs as sp
+    if not isinstance(value, dict):
+        _error(path, "give seconds, environment, subject, camera, lighting, atmosphere, grade and into_next.")
+    known = {"seconds", "environment", "seed", "tint", "subject", "camera", "lighting", "atmosphere", "grade", "into_next", "into_seconds", "text_at"}
+    for key in sorted(value.keys() - known):
+        _error(f"{path}.{key}", "unknown shot field; use " + ", ".join(sorted(known)) + ".")
+    value.setdefault("seconds", 4)
+    _number(value["seconds"], path + ".seconds", *sp.FILM_SECONDS)
+    value.setdefault("environment", "mist")
+    if value["environment"] not in sp.FILM_ENVIRONMENTS:
+        _error(path + ".environment", "choose " + ", ".join(sp.FILM_ENVIRONMENTS) + ".")
+    value.setdefault("seed", 0)
+    if isinstance(value["seed"], bool) or not isinstance(value["seed"], int) or not 0 <= value["seed"] <= 999:
+        _error(path + ".seed", "give a whole number from 0 to 999; it varies the environment.")
+    if "tint" in value:
+        _hex(value["tint"], path + ".tint")
+    if "subject" in value:
+        subject = value["subject"]
+        if not isinstance(subject, dict):
+            _error(path + ".subject", "give {kind, color, scale}.")
+        for key in sorted(subject.keys() - {"kind", "color", "scale"}):
+            _error(f"{path}.subject.{key}", "unknown subject field; use kind, color or scale.")
+        if subject.get("kind") not in sp.FILM_SUBJECTS:
+            _error(path + ".subject.kind", "choose " + ", ".join(sp.FILM_SUBJECTS) + ".")
+        if "color" in subject:
+            _hex(subject["color"], path + ".subject.color")
+        subject.setdefault("scale", 1)
+        _number(subject["scale"], path + ".subject.scale", *sp.FILM_SUBJECT_SCALE)
+    if "camera" in value:
+        keys = value["camera"]
+        low, high = sp.FILM_CAMERA_KEYS
+        if not isinstance(keys, list) or not low <= len(keys) <= high:
+            _error(path + ".camera", f"give {low} to {high} camera keys, each {{at, pos, look, lens, focus, fstop, ease}}; "
+                                     "leave camera out for the environment's own move.")
+        last = -1.
+        for i, key in enumerate(keys):
+            where = f"{path}.camera[{i}]"
+            if not isinstance(key, dict):
+                _error(where, "give {at, pos, look, lens, focus, fstop, ease}.")
+            for name in sorted(key.keys() - {"at", "pos", "look", "lens", "focus", "fstop", "ease"}):
+                _error(f"{where}.{name}", "unknown camera key field; use at, pos, look, lens, focus, fstop or ease.")
+            key.setdefault("at", round(i / (len(keys) - 1), 4))
+            _number(key["at"], where + ".at", 0, 1)
+            if key["at"] <= last:
+                _error(where + ".at", "camera keys go in order: each at (0 to 1 along the shot) is later than the one before.")
+            last = key["at"]
+            for name in ("pos", "look"):
+                point = key.get(name)
+                if not isinstance(point, list) or len(point) != 3:
+                    _error(f"{where}.{name}", "give [x, y, z] in metres (y is up; the default camera looks along -z).")
+                for j, n in enumerate(point):
+                    _number(n, f"{where}.{name}[{j}]", -sp.FILM_REACH, sp.FILM_REACH)
+            if key["pos"] == key["look"]:
+                _error(where + ".look", "the camera cannot look at the point it stands on.")
+            key.setdefault("lens", 35)
+            _number(key["lens"], where + ".lens", *sp.FILM_LENS)
+            if "focus" in key:
+                _number(key["focus"], where + ".focus", *sp.FILM_FOCUS)
+            key.setdefault("fstop", 4)
+            _number(key["fstop"], where + ".fstop", *sp.FILM_FSTOP)
+            key.setdefault("ease", "linear")
+            if key["ease"] not in sp.FILM_EASES:
+                _error(where + ".ease", "choose " + ", ".join(sp.FILM_EASES) + ".")
+        if keys[0]["at"] != 0 or keys[-1]["at"] != 1:
+            _error(path + ".camera", "the first camera key is at 0 and the last at 1.")
+    value.setdefault("lighting", "natural")
+    if value["lighting"] not in sp.FILM_LIGHTING:
+        _error(path + ".lighting", "choose " + ", ".join(sp.FILM_LIGHTING) + ".")
+    if "atmosphere" in value:
+        air = value["atmosphere"]
+        if not isinstance(air, dict):
+            _error(path + ".atmosphere", "give amounts from 0 to 1 for any of " + ", ".join(sp.FILM_ATMOSPHERE) + ".")
+        for key in sorted(air.keys() - set(sp.FILM_ATMOSPHERE)):
+            _error(f"{path}.atmosphere.{key}", "unknown kind of air; use " + ", ".join(sp.FILM_ATMOSPHERE) + ".")
+        for key, amount in air.items():
+            _number(amount, f"{path}.atmosphere.{key}", 0, 1)
+    if "grade" in value:
+        grade = value["grade"]
+        if not isinstance(grade, dict):
+            _error(path + ".grade", "give tone, exposure, grain, bloom and vignette.")
+        for key in sorted(grade.keys() - {"tone", "exposure", "grain", "bloom", "vignette"}):
+            _error(f"{path}.grade.{key}", "unknown grade field; use tone, exposure, grain, bloom or vignette.")
+        if "tone" in grade and grade["tone"] not in sp.FILM_TONES:
+            _error(path + ".grade.tone", "choose " + ", ".join(sp.FILM_TONES) + ".")
+        for key, (low, high) in (("exposure", sp.FILM_EXPOSURE), ("grain", (0, sp.FILM_GRAIN_MAX)), ("bloom", (0, sp.FILM_BLOOM_MAX)),
+                                 ("vignette", (0, sp.FILM_VIGNETTE_MAX))):
+            if key in grade:
+                _number(grade[key], f"{path}.grade.{key}", low, high)
+    value.setdefault("into_next", "cut")
+    if value["into_next"] not in sp.FILM_INTO:
+        _error(path + ".into_next", "choose " + ", ".join(sp.FILM_INTO) + ".")
+    if "into_seconds" in value:
+        _number(value["into_seconds"], path + ".into_seconds", *sp.FILM_INTO_SECONDS)
+    if "text_at" in value:
+        _number(value["text_at"], path + ".text_at", 0, sp.FILM_SECONDS[1])
 
 
 def _ref(value, path, say, most=60):
@@ -923,6 +1080,8 @@ def _timing(b, narration, path, voice=None):
         b.pop("spoken", None)
         if b["kind"] == "story":
             b["seconds"] = math.ceil(b["hold"] * 30 - 1e-6) / 30
+        elif b["kind"] == "shot":
+            b["seconds"] = math.ceil(b["shot"]["seconds"] * 30 - 1e-6) / 30    # a film shot lasts its own seconds, on a frame
         return
     LEAD = lead_of(b)
     spoken = b.get("spoken")

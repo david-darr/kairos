@@ -148,6 +148,10 @@ class ValidationTests(unittest.TestCase):
                     p["beats"][0]["world"] = {}      # the 2.5D World pack: every world field has its default
                 else:
                     p["beats"][0].pop("world", None)
+                if kind == "shot":
+                    p["beats"][0]["shot"] = {}       # the Cinematic film pack: every shot field has its default
+                else:
+                    p["beats"][0].pop("shot", None)
                 for transition in video_store.TRANSITIONS:
                     p["beats"][0]["transition"] = transition
                     video_store.validate(p)
@@ -273,7 +277,7 @@ class AudioTests(unittest.TestCase):
             rendered.append(samples.tobytes())
             self.assertTrue(np.isfinite(samples).all())
             self.assertGreater(np.max(np.abs(samples)), .1)
-        self.assertEqual(len(set(rendered)), 5)
+        self.assertEqual(len(set(rendered)), len(video_store.MOODS))
         self.assertEqual(np.max(np.abs(video_audio.synthesize(project(music={"mood": "calm", "volume": 0})))), 0)
 
     def test_non_cut_transition_adds_one_shot(self):
@@ -1009,6 +1013,30 @@ class NarrationTrackTests(unittest.TestCase):
         self.assertIn('00:00.0-00:0', plan)
         self.assertIn('says: "Clouds are heavy. They still float, though, all day long."', plan)
         self.assertNotIn("estimated", plan)
+
+    def test_a_last_part_that_rounds_past_the_line_is_kept_inside_it(self):
+        # Seen on the long-form sample (2026-12-07): the line measured 4.003 s but its last part ended at 4.004 s after
+        # rounding, and video_store refused the save. Here the line is 24,010 samples (1.0004 s, stored as 1.0) and its
+        # last part ends at 1.001 s.
+        p = make(**{k: v for k, v in narrated().items() if k not in ("id", "title", "look", "beats")}, beats=narrated()["beats"])
+        samples = (np.sin(np.arange(24010) / 24000 * 2 * np.pi * 220) * .3 * 32767).astype("<i2")
+
+        def speak(say, voice, synthesize=None, speed=1.):
+            return samples, [[0.0, 0.452, "First part."], [0.632, 1.001, "Second part."]]
+        with patch.object(video_narration, "speak", speak):
+            saved = video_narration.prepare(p["id"], FakeVoice())
+        for b in saved["beats"]:
+            if "say" not in b:
+                continue
+            spoken, lead = b["spoken"], video_store.lead_of(b)
+            self.assertEqual(spoken["seconds"], 1.0)
+            for start, end, _ in spoken["parts"]:
+                self.assertLessEqual(end, lead + spoken["seconds"] + 1e-9)
+                self.assertEqual(end, round(end, 3), "stored to the millisecond, no float tail")
+                self.assertEqual(start, round(start, 3))
+            self.assertEqual(spoken["parts"][-1][1], round(lead + 1.0, 3))
+        again = video_store.validate(video_store.get(p["id"]))      # the store accepts what narration saved
+        self.assertEqual([b.get("spoken") for b in again["beats"]], [b.get("spoken") for b in saved["beats"]])
 
     def test_a_pronunciation_edit_respeaks_only_the_lines_it_touches(self):
         from core import pronunciations
@@ -1923,6 +1951,129 @@ class LongToolTests(unittest.TestCase):
         self.assertIn("Chapter 3 at", sent)
         self.assertIn("No render of this video yet", self.call("video_render_status", {"video_id": p["id"]}))
         self.assertIn("approves its shot plan", tool_registry._REGISTRY["video_create"].description)
+
+
+class FilmShotTests(unittest.TestCase):
+    """The Cinematic film pack's `shot` beat (Studio Film and Video Upgrade plan, step S3): core/video_store.py _shot."""
+
+    def film(self, **shot):
+        return project(beats=[{"id": "a", "kind": "shot", "shot": {"environment": "mist", **shot}},
+                              {"id": "b", "kind": "shot", "shot": {"environment": "river"}}])
+
+    def bad(self, p, path):
+        with self.assertRaises(ValueError) as caught:
+            video_store.validate(p)
+        self.assertTrue(str(caught.exception).startswith(path + ":"), str(caught.exception))
+
+    def keys(self, *changes):
+        keys = [{"at": 0, "pos": [0, 0, 1], "look": [0, 0, 0], "lens": 50, "fstop": 2.8},
+                {"at": 1, "pos": [0, 0, .5], "look": [0, 0, 0], "lens": 85, "focus": .5, "fstop": 4, "ease": "inout"}]
+        for i, change in enumerate(changes):
+            keys[i].update(change)
+        return keys
+
+    def test_defaults_and_seconds(self):
+        p = video_store.validate(self.film(seconds=2.51))
+        shot = p["beats"][0]["shot"]
+        self.assertEqual((shot["lighting"], shot["into_next"], shot["seed"]), ("natural", "cut", 0))
+        self.assertNotIn("camera", shot, "a shot without camera keys keeps the environment's own move")
+        # A shot lasts its own seconds, rounded up to a whole frame at 30 fps.
+        self.assertAlmostEqual(p["beats"][0]["seconds"], 76 / 30)
+        self.assertAlmostEqual(video_store.duration(p), 76 / 30 + 4)
+
+    def test_the_acceptance_film(self):
+        from core import film_sample
+        p = video_store.validate(film_sample.project())
+        self.assertEqual(video_store.duration(p), 30)
+        self.assertEqual([b["shot"]["environment"] for b in p["beats"]], ["mist", "mountains", "clouds", "galaxy", "eye", "galaxy", "river", "void"])
+        self.assertEqual([b["shot"]["into_next"] for b in p["beats"]], ["particles", "dissolve", "particles", "match", "zoomblur", "match", "fade-black", "cut"])
+        self.assertEqual((p["fps"], p["aspects"], p["beats"][-1]["text"]), (30, ["16:9"], "KAIROS"))
+
+    def test_every_choice_is_accepted(self):
+        for environment in style_packs.FILM_ENVIRONMENTS:
+            for subject in style_packs.FILM_SUBJECTS:
+                video_store.validate(self.film(environment=environment, subject={"kind": subject, "color": "#ff4f9e", "scale": 2}))
+        for lighting in style_packs.FILM_LIGHTING:
+            for into in style_packs.FILM_INTO:
+                video_store.validate(self.film(lighting=lighting, into_next=into, into_seconds=1))
+        video_store.validate(self.film(camera=self.keys(), atmosphere={k: .5 for k in style_packs.FILM_ATMOSPHERE},
+                                       grade={"tone": "neutral", "exposure": -1, "grain": .5, "bloom": .35, "vignette": .6}, tint="#8a3df0", seed=999, text_at=1))
+        four = [{"at": a, "pos": [0, 0, 5 - a], "look": [0, 0, 0], "ease": e} for a, e in zip((0, .3, .6, 1), style_packs.FILM_EASES)]
+        video_store.validate(self.film(camera=four))
+
+    def test_camera_keys(self):
+        for camera, path in [
+                (self.keys()[:1], "beats[0].shot.camera"),
+                (self.keys() * 3, "beats[0].shot.camera"),
+                ("push", "beats[0].shot.camera"),
+                (self.keys({"at": .2}), "beats[0].shot.camera"),                      # the first key is at 0
+                (self.keys({}, {"at": .8}), "beats[0].shot.camera"),                  # the last is at 1
+                (self.keys({}, {"at": 0}), "beats[0].shot.camera[1].at"),             # in order
+                (self.keys({"pos": [0, 0]}), "beats[0].shot.camera[0].pos"),
+                (self.keys({"pos": [0, 0, 9000]}), "beats[0].shot.camera[0].pos[2]"),
+                (self.keys({"pos": [0, 0, float("nan")]}), "beats[0].shot.camera[0].pos[2]"),
+                (self.keys({"look": [0, 0, 1]}), "beats[0].shot.camera[0].look"),     # looking at where it stands
+                (self.keys({"lens": 8}), "beats[0].shot.camera[0].lens"),
+                (self.keys({"lens": 400}), "beats[0].shot.camera[0].lens"),
+                (self.keys({}, {"focus": 0}), "beats[0].shot.camera[1].focus"),
+                (self.keys({"fstop": .5}), "beats[0].shot.camera[0].fstop"),
+                (self.keys({"fstop": 64}), "beats[0].shot.camera[0].fstop"),
+                (self.keys({"ease": "bounce"}), "beats[0].shot.camera[0].ease"),
+                (self.keys({"roll": 3}), "beats[0].shot.camera[0].roll")]:
+            self.bad(self.film(camera=camera), path)
+
+    def test_bounds_and_unknown_fields(self):
+        for shot, path in [
+                ({"seconds": .5}, "beats[0].shot.seconds"), ({"seconds": 21}, "beats[0].shot.seconds"),
+                ({"environment": "desert"}, "beats[0].shot.environment"), ({"seed": 1000}, "beats[0].shot.seed"), ({"seed": 1.5}, "beats[0].shot.seed"),
+                ({"tint": "purple"}, "beats[0].shot.tint"), ({"subject": {"kind": "sword"}}, "beats[0].shot.subject.kind"),
+                ({"subject": {"kind": "hand", "scale": 9}}, "beats[0].shot.subject.scale"), ({"subject": {"kind": "hand", "pose": "fist"}}, "beats[0].shot.subject.pose"),
+                ({"lighting": "neon"}, "beats[0].shot.lighting"), ({"atmosphere": {"smoke": .5}}, "beats[0].shot.atmosphere.smoke"),
+                ({"atmosphere": {"rain": 1.5}}, "beats[0].shot.atmosphere.rain"), ({"grade": {"tone": "filmic"}}, "beats[0].shot.grade.tone"),
+                # "No excessive glow": bloom is capped, whatever is asked for.
+                ({"grade": {"bloom": .36}}, "beats[0].shot.grade.bloom"), ({"grade": {"bloom": 1}}, "beats[0].shot.grade.bloom"),
+                ({"grade": {"grain": .6}}, "beats[0].shot.grade.grain"), ({"grade": {"exposure": 3}}, "beats[0].shot.grade.exposure"),
+                ({"grade": {"glow": 1}}, "beats[0].shot.grade.glow"),
+                ({"into_next": "wipe"}, "beats[0].shot.into_next"), ({"into_seconds": .1}, "beats[0].shot.into_seconds"), ({"into_seconds": 3}, "beats[0].shot.into_seconds"),
+                ({"script": "alert(1)"}, "beats[0].shot.script")]:
+            self.bad(self.film(**shot), path)
+        self.bad(project(beats=[{"id": "a", "kind": "shot", "shot": "mist"}]), "beats[0].shot")
+
+    def test_only_a_shot_beat_has_a_shot_and_blender_is_refused(self):
+        p = project()
+        p["beats"][0]["shot"] = {}
+        self.bad(p, "beats[0].shot")
+        self.bad({**self.film(), "renderer": "blender"}, "renderer")
+
+    def test_the_player_and_the_validator_share_one_vocabulary(self):
+        source = (ROOT / "static/motion/film.js").read_text(encoding="utf-8")
+        def listed(name):
+            return tuple(re.findall(r"'([^']+)'", re.search(rf"export const {name} = \[([^\]]*)\]", source).group(1)))
+        for name, values in (("ENVIRONMENTS", style_packs.FILM_ENVIRONMENTS), ("SUBJECTS", style_packs.FILM_SUBJECTS), ("LIGHTING", style_packs.FILM_LIGHTING),
+                             ("INTO", style_packs.FILM_INTO), ("CAMERA_EASES", style_packs.FILM_EASES), ("TONES", style_packs.FILM_TONES),
+                             ("ATMOSPHERE", style_packs.FILM_ATMOSPHERE), ("TIERS", style_packs.FILM_TIERS)):
+            self.assertEqual(listed(name), values, name)
+        limits = re.search(r"export const LIMITS = \{(.*?)\};", source, re.S).group(1)
+        for text in ("seconds: [1, 20]", "keys: [2, 4]", "lens: [12, 200]", "focus: [.02, 5000]", "fstop: [.7, 32]", "pos: 5000", "bloom: .35", "grain: .5",
+                     "vignette: .6", "exposure: [-2, 2]", "into: [.2, 2]", "scale: [.25, 4]", "seed: [0, 999]"):
+            self.assertIn(text, limits)
+        self.assertEqual((style_packs.FILM_SECONDS, style_packs.FILM_CAMERA_KEYS, style_packs.FILM_LENS, style_packs.FILM_FOCUS, style_packs.FILM_FSTOP),
+                         ((1, 20), (2, 4), (12, 200), (.02, 5000), (.7, 32)))
+        self.assertEqual((style_packs.FILM_BLOOM_MAX, style_packs.FILM_GRAIN_MAX, style_packs.FILM_VIGNETTE_MAX, style_packs.FILM_REACH), (.35, .5, .6, 5000))
+        # Every environment the validator accepts has a builder and a default camera in the player.
+        worlds = (ROOT / "static/motion/filmworlds.js").read_text(encoding="utf-8")
+        for environment in style_packs.FILM_ENVIRONMENTS:
+            self.assertIn(f"{environment}: {environment if environment != 'mountains' else 'mountain'}World".replace("clouds: cloudsWorld", "clouds: cloudWorld"), worlds)
+            self.assertRegex(source, rf"\n  {environment}: \{{ anchor:")
+
+    def test_the_render_reports_the_tier_and_the_pack_is_registered(self):
+        p = video_store.validate(self.film())
+        layouts = [{"time": 1, "elements": [{"beat": "a", "kind": "shot", "tier": "low"}]}]
+        self.assertEqual(video_render._stage_info(p, layouts), {"renderer": "threejs", "picked": "threejs", "tier": "low"})
+        self.assertEqual(video_render._stage_info(p, [{"time": 1, "elements": [{"kind": "shot", "tier": "ultra"}]}]), {"renderer": "threejs", "picked": "threejs"})
+        pack = style_packs.BUILT_IN["cinematic-film"]
+        self.assertEqual((pack["name"], pack["renderer"], pack["renderers"]), ("Cinematic film", "threejs", ["threejs"]))
+        self.assertIn("threejs-film", style_packs.RENDER_SPEED)
 
 
 if __name__ == "__main__":

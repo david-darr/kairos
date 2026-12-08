@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.tab_test_support import TemporaryDirectory
+from scripts.tab_test_support import TemporaryDirectory, mark_delivered
 
 _DATA = TemporaryDirectory(prefix="kairos-studio-yt-", dir=tempfile.gettempdir())
 os.environ["JARVIS_DATA_DIR"] = _DATA.name
@@ -572,6 +572,7 @@ class YouTubePostingAndTrends(YouTubeAnalytics):
             # One file per channel: the policy checks refuse one video on two of the team's channels.
             with open(os.path.join(folder, f"abc123_black-holes-{channel_id}.mp4"), "wb") as f:
                 f.write(video)
+            mark_delivered(os.path.join(folder, f"abc123_black-holes-{channel_id}.mp4"))
             post = studio.create_post(channel_id, "Black <holes> explained", script_ref="beats", caption="Why light cannot escape.")
             studio.edit_post(post["id"], render_ref=f"/generated-files/abc123_black-holes-{channel_id}.mp4", render_status="ok", tags=tags)
             studio.submit_for_approval(post["id"])
@@ -637,6 +638,31 @@ class YouTubePostingAndTrends(YouTubeAnalytics):
         self.assertEqual((body["asked_privacy"], body["privacy"], body["kept_private"]), ("public", "private", True))
         self.assertIn("API audit", body["note"])
         self.assertEqual(self.fake.uploads[0][0]["status"]["privacyStatus"], "public")
+
+    def test_publish_refuses_a_render_delivered_with_problems_or_never_checked(self):
+        from core import image_gen
+        ids, _ = self.studio_setup(self.david_id)
+        post_id = self.approved_post(self.david_id, ids["@alpha"])
+        self.d.post(f"{P}/posts/{post_id}/approve")
+        self.connect_posting(self.d)
+        with accounts.as_account(self.david_id):
+            video = os.path.join(image_gen.generated_files_dir(), f"abc123_black-holes-{ids['@alpha']}.mp4")
+        mark_delivered(video, failures=["The picture has 118 frames; the timeline needs 120."])
+        r = self.d.post(f"{P}/posts/{post_id}/publish-youtube")
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertIn("delivered with problems, so it cannot be posted", r.json()["detail"])
+        self.assertIn("118 frames", r.json()["detail"])
+        self.assertIn("delivered with problems", self.d.get(f"{P}/posts/{post_id}").json()["direct_post_blocker"])
+        os.remove(video + ".delivery.json")
+        r = self.d.post(f"{P}/posts/{post_id}/publish-youtube")
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertIn("has not had its delivery checks", r.json()["detail"])
+        self.assertEqual(self.fake.uploads, [], "nothing was uploaded")
+        # A note never blocks: the same file, checked and passed with a note, goes up.
+        mark_delivered(video, notes=["Loudness reads -19.0 LUFS; too short to measure reliably, so this is a note, not a failure."])
+        r = self.d.post(f"{P}/posts/{post_id}/publish-youtube")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(len(self.fake.uploads), 1)
 
     def test_publish_refuses_what_it_cannot_send_safely(self):
         ids, _ = self.studio_setup(self.david_id, handles=("@alpha", "@stranger"))

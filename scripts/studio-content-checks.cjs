@@ -65,7 +65,9 @@ const NEXT = { drafted: ['team', 'The Script Writer writes the script.'], awaiti
   waiting_for_you: ['you', 'Check the TikTok page and press Post yourself, then paste the live link (Mark posted).'], posted: ['team', 'Its numbers are tracked.'],
   failed: ['you', 'Fix it and try again: The upload page could not be filled.'], rejected: ['you', 'Redraft it or leave it.'] };
 function pubData() {
-  const items = store.pubItems.map(i => ({ ...i, next: { who: NEXT[i.state][0], what: NEXT[i.state][1] }, week: monday }));
+  // A video file delivered with problems, or never checked, holds an approved or prepared post (services/content_studio/publishing.py).
+  const held = i => i.render_check && i.render_check.state !== 'ok' && ['approved', 'prepared'].includes(i.state);
+  const items = store.pubItems.map(i => ({ ...i, next: held(i) ? { who: 'you', what: i.render_check.text } : { who: NEXT[i.state][0], what: NEXT[i.state][1] }, week: monday }));
   const counts = {}; for (const i of items) counts[i.state] = (counts[i.state] || 0) + 1;
   return { items, counts, labels: {}, now, this_week: monday, page_reads: pageReadsData() };
 }
@@ -195,6 +197,8 @@ function content(method, p, body) {
   if (p === '/analytics/pages/read' || p === '/analytics/pages/try-again') return [200, { started: true, ...pageReadsData() }];
   if (/^\/preparations\/\d+$/.test(p)) return [200, prepFor(id)];
   if (/^\/posts\/\d+\/prepare$/.test(p)) { const i = store.pubItems.find(x => x.post_id === id); Object.assign(i, { state: 'prepared', prep_id: 40 + id, route: 'api', routes: ['api', 'browser'], checklist }); return [200, prepFor(40 + id)]; }
+  if (/^\/posts\/\d+\/check-render$/.test(p)) { const i = store.pubItems.find(x => x.post_id === id); i.render_check = { state: 'ok', text: '', file: '16-9-v1.mp4' };
+    return [200, { post_id: id, files: [{ name: '16-9-v1.mp4', checked: true, status: 'delivered', failures: [], notes: [], blocker: null }], blocker: null, audio_note: 'The audio was measured, not listened to.' }]; }
   if (/^\/posts\/\d+\/schedule$/.test(p)) { const i = store.pubItems.find(x => x.post_id === id); i.scheduled_at = body.at; i.when = body.at || i.approved_at; return [200, prepFor(i.prep_id)]; }
   if (p === '/approvals') return [200, { posts: store.approvals, characters: pending(), style_packs: pendingPacks(), plans: store.plans }];
   if (p === '/watch') return [200, { findings: store.findings }];
@@ -985,6 +989,28 @@ app.whenReady().then(async () => {
     for (let n = 0; n < 100 && !last('/publish-tiktok'); n++) await pause(50);
     assert.deepEqual(last('/publish-tiktok').body, { privacy_level: 'SELF_ONLY', allow_comment: true, allow_duet: false, allow_stitch: false, consent: true });
     store.pubItems = store.pubItems.filter(i => i.post_id !== 37); store.social.connections = [];
+    // Delivery checks hold a post (David, 2026-12-07): a render never checked shows Check this file and no Prepare post; a
+    // render delivered with problems names the failed check and offers no Post button. Check this file runs the checks.
+    const unchecked = "This video file has not had its delivery checks, so it cannot be posted yet (it was made before Kairos checked finished files, or it changed since). Press Check this file, in Publishing or in Studio's Render tab, or render it again.";
+    const problems = 'This video was delivered with problems, so it cannot be posted. The sound runs 3.00 s and the picture 4.00 s. Fix this in Studio and render it again.';
+    store.pubItems.push(pubItem(38, 'Old render', 'youtube', 'approved', { approved_at: at(2, 12), render_check: { state: 'unchecked', text: unchecked, file: '16-9-v1.mp4' } }),
+      pubItem(39, 'Bad render', 'youtube', 'prepared', { prep_id: 12, route: 'api', routes: ['api', 'browser'], approved_at: at(2, 13), render_check: { state: 'problems', text: problems, file: '16-9-v2.mp4' } }));
+    await openContent(); await tab('publishing');
+    await wait("!!document.querySelector('.sc-pub[data-pub=\"38\"]') && !!document.querySelector('.sc-pub[data-pub=\"39\"]')");
+    const actionsOf = n => js(`[...document.querySelectorAll('[data-pub="${n}"] .sc-actions button')].map(b=>b.textContent)`);
+    assert.ok((await actionsOf(38)).includes('Check this file'), 'an unchecked render offers Check this file');
+    assert.ok(!(await actionsOf(38)).includes('Prepare post'), 'an unchecked render cannot be prepared');
+    assert.ok(!(await actionsOf(39)).includes('Post to YouTube'), 'a render with problems offers no Post');
+    assert.ok(!(await actionsOf(39)).includes('Check this file'), 'a render already checked is not offered the check again');
+    assert.ok((await js("document.querySelector('[data-pub=\"39\"]').textContent")).includes('The sound runs 3.00 s and the picture 4.00 s'), 'the failed check is named');
+    assert.ok((await js("document.querySelector('[data-pub=\"38\"]').textContent")).includes('has not had its delivery checks'));
+    await capture('publishing-delivery-held'); await noOverflow(); await labels();
+    await js("document.querySelector('button[aria-label=\"Check the video file of Old render on YouTube\"]').click()");
+    for (let n = 0; n < 100 && !last('/posts/38/check-render'); n++) await pause(50);
+    assert.deepEqual(last('/posts/38/check-render').body, {});
+    await wait("[...document.querySelectorAll('[data-pub=\"38\"] .sc-actions button')].some(b=>b.textContent==='Prepare post')");
+    assert.ok(!(await actionsOf(38)).includes('Check this file'), 'checked and passed: ready to prepare');
+    store.pubItems = store.pubItems.filter(i => i.post_id !== 38 && i.post_id !== 39);
     await openContent();
 
     // 5b. Formats: cards with every number and its date, ports with what changes and the checks. It only reads.

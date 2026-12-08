@@ -13,6 +13,9 @@ of STORY_VOICE_DB while speaking, a soft piano bed synthesized here at STORY_BED
 flashbacks; music volume 0 turns it off), and one sound effect per event from the beats' `sfx` (boom, splat, sting, riser,
 pop, whoosh, impact, steps, gasp), every one synthesized in code here: nothing is downloaded. A soft clip keeps the peaks;
 the encoder then brings the file to -14 LUFS (STORY_LUFS) instead of -16.
+
+Sound designed to picture (core/video_sound.py) takes over when a video asks for it (the "cinematic" music mood, or a
+beat with `sound`): a score fitted to the cuts, ambience beds and transition sounds. Every other video is made here as before.
 """
 from pathlib import Path
 import wave
@@ -42,6 +45,11 @@ def synthesize(project, report=None):
     p = validate(project)
     if is_story(p):
         return _sounds(p, _story(p, report), report)
+    from core import video_sound
+    if video_sound.designed(p):
+        # Sound designed to picture (core/video_sound.py): the cinematic score, ambience beds, sounds on the cuts.
+        # A video that uses none of it takes the lines below, exactly as before.
+        return _sounds(p, video_sound.mix(p, report), report)
     music = _music(p)
     if narrated(p):
         from core import video_narration
@@ -149,7 +157,7 @@ def _mix(music, voice, stats, volume, report):
     return mix.astype(np.float32)
 
 
-def _music(p):
+def _music(p, transitions=True):
     seconds = duration(p)
     count = round(seconds * SR)
     mix = np.zeros((count, 2), dtype=np.float32)
@@ -218,7 +226,7 @@ def _music(p):
             voice(b * bar, bar, pad, (index - 1) * .6)
     boundary = 0
     for b in p["beats"]:
-        if boundary > 0 and b.get("transition", "cut") != "cut":
+        if transitions and boundary > 0 and b.get("transition", "cut") != "cut":
             def whoosh(t):
                 x = t / .35
                 noise = rng.uniform(-1, 1, len(t))

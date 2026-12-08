@@ -102,6 +102,13 @@ const voxProject = { id: voxId, owner: 'local', title: 'Blocks and stories', loo
   cast: [{ character: blockPip, version: 1 }, { character: rookId, version: 1 }, { character: fennId, version: 1 }],
   beats: [voxelBeat, ...storyBeats], music: { mood: 'calm', volume: .5 }, version: 1, updated: Date.now() / 1000, created: Date.now() / 1000 };
 const voxOriginal = structuredClone(voxProject);
+// The Cinematic film pack (Studio Film and Video Upgrade plan, S3): two film shots, stored as the server keeps them.
+const filmId = 'aaaa2222bbbb';
+const filmBeats = [
+  { id: 'f1', kind: 'shot', text: '', bars: 1, seconds: 4, shot: { seconds: 4, environment: 'mist', seed: 3, subject: { kind: 'hand', scale: 1 }, lighting: 'natural', into_next: 'dissolve', into_seconds: .8 } },
+  { id: 'f2', kind: 'shot', text: 'KAIROS', bars: 1, seconds: 3, shot: { seconds: 3, environment: 'river', seed: 0, lighting: 'natural', into_next: 'cut', text_at: .5 } }];
+const filmProject = { id: filmId, owner: 'local', title: 'Two shots', look: 'sport', bpm: 120, fps: 30, aspects: ['16:9'],
+  beats: structuredClone(filmBeats), music: { mood: 'calm', volume: .5 }, version: 1, updated: Date.now() / 1000, created: Date.now() / 1000 };
 // The app page carries the exact Content-Security-Policy the backend sends for "/" (core/middleware.py), so the
 // hashed three.js import map is checked in a real browser under the real policy.
 const appPolicy = (() => {
@@ -194,6 +201,13 @@ async function serve(req, res) {
         frames_done: 360, frames_total: 720, fps: 41.5, eta_seconds: 9, polls: 0, resumed: true, reused: 1 };
       return json(res, longJob);
     }
+    // Check this file (core/video_delivery.check_existing): the long render here has no report, as one made before the checks.
+    if (p === `/api/videos/${longId}/renders/16-9-v1.mp4/check`) {
+      const checks = [{ id: 'decode', label: 'Plays through', ok: true, message: 'Every frame and all the sound decode without an error.' },
+        { id: 'loudness', label: 'Loudness', ok: true, note: true, message: 'Loudness reads -19.0 LUFS against a target of -16. This clip is under 10 seconds, too short to measure loudness reliably, so this is a note, not a failure.' }];
+      return json(res, { file: '16-9-v1.mp4', kind: 'master', ok: true, status: 'delivered', checks, passes: [checks[0].message], failures: [], notes: [checks[1].message], sheets: [], stills: [],
+        audio_note: 'The audio was measured, not listened to.', not_checked: ['The audio was measured, not listened to.'] });
+    }
     if (p === '/api/video-jobs/long1') {
       longJob.polls++;
       if (longJob.polls >= 2) {
@@ -204,6 +218,9 @@ async function serve(req, res) {
     }
     if (p === `/api/videos/${sceneId}`) return json(res, req.method === 'PUT' ? Object.assign(sceneProject, body, { version: sceneProject.version + 1 }) : sceneProject);
     if (p === `/api/videos/${voxId}`) return json(res, req.method === 'PUT' ? Object.assign(voxProject, body, { version: voxProject.version + 1 }) : voxProject);
+    if (p === `/api/videos/${filmId}`) return json(res, req.method === 'PUT' ? Object.assign(filmProject, body, { version: filmProject.version + 1 }) : filmProject);
+    if (p === `/api/tab-studio/videos/${filmId}/resources`) return json(res, { assets: [], renders: [], jobs: [], thumbnail: null });
+    if (p === `/api/tab-studio/videos/${filmId}/waveform`) return json(res, { beats: {} });
     if (p === `/api/tab-studio/videos/${voxId}/resources`) return json(res, { assets: [], renders: [], jobs: [], thumbnail: null });
     if (p === `/api/tab-studio/videos/${voxId}/waveform`) return json(res, { beats: {} });
     const packCSpec = /^\/api\/characters\/([a-f0-9]{12})\/versions\/1$/.exec(p);
@@ -236,7 +253,7 @@ async function serve(req, res) {
       Object.assign(project, structuredClone(prior), { version: project.version + 1 }); return json(res, project);
     }
     if (p === `/api/videos/${id}/render`) {
-      const job = { id: 'job' + (jobs.length + 1), video_id: id, aspect: body.aspect, status: 'rendering 0/180', polls: 0, ...(body.format && body.format !== 'mp4' ? { kind: 'export', format: body.format, status: 'rendering the MP4 first' } : {}) };
+      const job = { id: 'job' + (jobs.length + 1), video_id: id, aspect: body.aspect, mode: body.mode || 'master', status: 'rendering 0/180', polls: 0, ...(body.format && body.format !== 'mp4' ? { kind: 'export', format: body.format, status: 'rendering the MP4 first' } : {}) };
       jobs.push(job); return json(res, job);
     }
     if (p.startsWith('/api/video-jobs/')) {
@@ -248,11 +265,26 @@ async function serve(req, res) {
         if (job.status === 'ready' && job.kind === 'export') {
           const slug = job.aspect.replace(':', '-'); Object.assign(job, { file: `${slug}-v1.${job.format}`, bytes: 1572864, seconds_spent: 4.2, notes: [] });
         } else if (job.status === 'ready') {
-          const slug = job.aspect.replace(':', '-'); job.file = `${slug}-v1.mp4`; job.notes = ['The end card stays still.'];
-          if (!renders.includes(job.file)) renders.push(job.file, `sheet-${slug}.png`, 'soundtrack.wav');
+          const slug = job.aspect.replace(':', '-'), work = job.mode === 'workprint'; job.file = `${slug}-${work ? 'w' : 'v'}1.mp4`; job.notes = ['The end card stays still.'];
+          // The delivery checks (core/video_delivery.py): the master passes, the workprint has one failed check.
+          const base = `/api/videos/${id}/renders/${job.file}/delivery/`;
+          const checks = [{ id: 'decode', label: 'Plays through', ok: true, message: 'Every frame and all the sound decode without an error.' },
+            { id: 'av_length', label: 'Sound and picture length', ok: !work, message: work ? 'The sound runs 5.20 s and the picture 6.00 s: 0.80 s apart, and one frame (0.033 s) is the limit.' : 'Sound and picture are the same length (sound 6.00 s, picture 6.00 s).' }];
+          job.delivered = work ? 'delivered with problems' : 'delivered';
+          job.delivery = { file: job.file, kind: job.mode, ok: !work, status: job.delivered, checks, passes: checks.filter(c => c.ok).map(c => c.message), failures: checks.filter(c => !c.ok).map(c => c.message),
+            made_with: { encoder: 'libx264', encoder_label: "this computer's processor (libx264)", renderer: '2d-engine', width: work ? 960 : 1920, height: work ? 540 : 1080 },
+            sheets: [{ name: 'sheet-001.png', from: 0, to: 6, url: base + 'sheet-001.png' }],
+            stills: [{ name: 'first.jpg', what: 'first frame', frame: 0, time: 0, url: base + 'first.jpg' }, { name: 'join-001-before.jpg', what: 'before a join', join: 1, frame: 59, time: 1.967, url: base + 'join-001-before.jpg' }],
+            audio_note: 'The audio was measured, not listened to.', not_checked: ['The audio was measured, not listened to.'] };
+          if (!renders.includes(job.file)) renders.push(job.file, ...(work ? [] : [`sheet-${slug}.png`, 'soundtrack.wav']));
         }
       }
       return json(res, job);
+    }
+    // A delivery picture or a compare frame of a finished render: a flat picture stands in.
+    if (/^\/api\/videos\/[a-f0-9]{12}\/renders\/[^/]+\/(delivery\/[^/]+|frame)$/.test(p)) {
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' });
+      return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270"><rect width="480" height="270" fill="#31506b"/></svg>');
     }
     if (p === '/api/tab-studio/chat') return json(res, { session_id: 's1' });
     if (p === '/api/chat/live/events') {  // The chat's live stream: an open, quiet event stream.
@@ -484,12 +516,41 @@ app.whenReady().then(async () => {
     await wait("document.querySelector('.studio-stage canvas')?.height===1920");
     assert.ok(await js("(() => { const f = document.querySelector('.ste-frame').getBoundingClientRect(); return Math.abs(f.width / f.height - 9 / 16) < .02; })()"), 'The preview keeps its aspect');
     await tab('render');
-    await click('Render 16:9');
+    await click('Make master');
     await wait("document.querySelector('.studio-job')?.textContent.includes('rendering')");
     await wait("document.querySelector('.studio-job')?.textContent.includes('encoding')");
     await wait("!!document.querySelector('.studio-download video')");
+    assert.equal(writes.filter(w => w.path === `/api/videos/${id}/render`).at(-1).body.mode, 'master', 'Make master asks for the master');
     assert.equal(await js("document.querySelectorAll('.studio-download a[download]').length"), 3);
     assert.ok(await js("document.querySelector('.studio-job').textContent.includes('end card stays still')"));
+    // The delivery panel: the master's checks passed, as pass rows, with the line that the audio was not listened to.
+    assert.equal(await js("document.querySelector('.studio-download[data-render-mode=master] .studio-delivery').dataset.delivery"), 'ok');
+    assert.equal(await js("document.querySelectorAll('.studio-download[data-render-mode=master] .studio-delivery-rows li[data-ok=true]').length"), 2);
+    assert.ok(await js("document.querySelector('.studio-delivery').textContent.includes('The audio was measured, not listened to.')"));
+    assert.ok(await js("document.querySelector('.studio-delivery').textContent.includes(\"encoded on this computer's processor (libx264)\")"), 'The panel says which route made the file');
+    // Workprint then master: a workprint is listed beside the master, its failed check is an error, not a note.
+    await click('Make workprint');
+    await wait("!!document.querySelector('.studio-workprint video')");
+    assert.equal(writes.filter(w => w.path === `/api/videos/${id}/render`).at(-1).body.mode, 'workprint', 'Make workprint asks for a workprint');
+    assert.equal(await js("document.querySelector('.studio-workprint .studio-delivery').dataset.delivery"), 'problems');
+    assert.ok(await js("document.querySelector('.studio-workprint .studio-delivery h5').textContent.startsWith('Delivered with problems')"));
+    assert.ok(await js("document.querySelector('.studio-workprint li[data-ok=false]').textContent.includes('0.80 s apart')"));
+    assert.ok(await js("[...document.querySelectorAll('.studio-job strong')].some(n => /Workprint MP4.*delivered with problems/.test(n.textContent))"), 'The job is marked delivered with problems');
+    // Sheets and stills open full size.
+    await js("document.querySelector('.studio-workprint .studio-delivery details').open = true");
+    await wait("!!document.querySelector('.studio-workprint .studio-delivery-picture img')");
+    await js("document.querySelector('.studio-workprint .studio-delivery-picture').click()");
+    await wait("!!document.querySelector('dialog.studio-lightbox[open] img')");
+    await capture('desktop-delivery-lightbox');
+    await js("document.querySelector('dialog.studio-lightbox button').click()");
+    await wait("!document.querySelector('dialog.studio-lightbox')");
+    // The two-up compare: the same time from the workprint and the master.
+    assert.ok(await js("(() => { const a = document.querySelector('.studio-compare img[data-compare=workprint]'), b = document.querySelector('.studio-compare img[data-compare=master]'); return a.src.includes('16-9-w1.mp4/frame?t=') && b.src.includes('16-9-v1.mp4/frame?t=') && a.src.split('?')[1] === b.src.split('?')[1]; })()"), 'Workprint and master frames at the same time');
+    await js("document.querySelector('.studio-compare').scrollIntoView()");
+    await capture('desktop-delivery');
+    await js("document.querySelector('.studio-workprint .studio-delivery').scrollIntoView()");
+    await capture('desktop-delivery-panel');
+    assert.equal(await js("document.querySelectorAll('.studio-download[data-render-mode=master] a[download]').length"), 3);
     await capture('desktop-render');
     await tab('history');
     await wait("[...document.querySelectorAll('.studio-view button')].some(n=>n.textContent.startsWith('Restore version'))");
@@ -751,6 +812,28 @@ app.whenReady().then(async () => {
       await pickBeat(0); await wait("!!document.querySelector('[data-voxel-form]')");
       win.setContentSize(390, 1000); await pause(400); await noOverflow(); await labels(); await capture('phone-voxel');
       win.setContentSize(1440, 1000); await pause(300);
+
+      // The Cinematic film pack's Shot form: opening it writes nothing; real input writes exactly the shot schema.
+      const filmPuts = () => writes.filter(w => w.path === `/api/videos/${filmId}` && w.method === 'PUT');
+      await win.loadURL(base + '/#/studio/' + filmId); await wait("!!document.querySelector('.studio-stage canvas') && !!document.querySelector('[data-shot-form]')");
+      await devtools(); await blur(); await pause(1200);
+      assert.equal(filmPuts().length, 0, 'Opening a film shot in its form changes nothing');
+      assert.equal(await js("document.querySelector('[aria-label=\"Shot subject\"]').value"), 'hand');
+      const filmWrote = async test => { for (let n = 0; n < 100 && !test(filmPuts().at(-1)?.body.beats[0].shot); n++) await pause(100); assert.ok(test(filmPuts().at(-1)?.body.beats[0].shot), 'The shot was saved'); };
+      await choose('Shot environment', 'galaxy'); await filmWrote(s => s?.environment === 'galaxy');
+      await realClick(label('Set the camera path by hand')); await wait("document.querySelectorAll('[data-shot-key]').length === 2");
+      await clickButton('[data-shot-form]', 'Add a camera key'); await wait("document.querySelectorAll('[data-shot-key]').length === 3");
+      await choose('Key 2 ease', 'inout');
+      await choose('Shot transition', 'match');
+      await filmWrote(s => s?.into_next === 'match' && s.camera?.[1]?.ease === 'inout');
+      const shot = filmPuts().at(-1).body.beats[0].shot;
+      assert.equal(shot.environment, 'galaxy'); assert.equal(shot.into_next, 'match'); assert.equal(shot.seed, 3);
+      assert.deepEqual(shot.camera.map(k => [k.at, k.ease]), [[0, 'linear'], [.5, 'inout'], [1, 'linear']], 'The camera path is three keys in order');
+      assert.ok(shot.camera.every(k => k.pos.length === 3 && k.look.length === 3 && k.lens >= 12 && k.fstop >= .7));
+      assert.deepEqual(filmPuts().at(-1).body.beats[1], filmBeats[1], 'and leaves the other shot alone');
+      await capture('desktop-shot'); await noOverflow(); await labels();
+      win.setContentSize(390, 1000); await pause(400); await noOverflow(); await labels(); await capture('phone-shot');
+      win.setContentSize(1440, 1000); await pause(300);
     }
 
     // Steps 3 and 4: tracks and clips on the timeline, the clip inspector, sounds, then Ask Kairos with comment pins,
@@ -999,6 +1082,14 @@ app.whenReady().then(async () => {
     await wait("document.querySelector('.studio-long-job')?.dataset.longStatus==='ready'");
     await wait("[...document.querySelectorAll('.studio-download a[download]')].some(a=>a.textContent==='Download chapter list')");
     await noOverflow(); await labels();
+    // A render with no delivery report (made before the checks) says it cannot be posted yet, and Check this file checks it.
+    assert.equal(await js("document.querySelector('.studio-download[data-render-file=\"16-9-v1.mp4\"] .studio-delivery').dataset.delivery"), 'unchecked');
+    assert.ok(await js("document.querySelector('.studio-download[data-render-file=\"16-9-v1.mp4\"] .studio-delivery').textContent.includes('Content cannot post it yet')"));
+    await click('Check this file');
+    await wait("document.querySelector('.studio-download[data-render-file=\"16-9-v1.mp4\"] .studio-delivery')?.dataset.delivery==='ok'");
+    assert.ok(writes.some(w => w.path === `/api/videos/${longId}/renders/16-9-v1.mp4/check`), 'Check this file asks the backend to check the file');
+    assert.equal(await js("document.querySelector('.studio-download[data-render-file=\"16-9-v1.mp4\"] li[data-note] .studio-delivery-mark').textContent"), 'Note', 'A short clip loudness miss is a note');
+    await capture('long-checked');
     await tab('beat');
     // Step 6: exports. WebM, MOV and a GIF of the work area, made from the MP4 of this version.
     await win.loadURL(base + '/#/studio/' + id); await wait("!!document.querySelector('.studio-stage canvas')");

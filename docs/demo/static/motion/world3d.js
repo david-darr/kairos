@@ -286,8 +286,19 @@ export class WorldRenderer {
 }
 Object.assign(WorldRenderer, { m: new THREE.Matrix4(), q: new THREE.Quaternion(), e: new THREE.Euler(), v: new THREE.Vector3(), s: new THREE.Vector3() });
 
-// The plain fallback for a machine without WebGL2: the same world painted flat in 2D, far to near (each primitive as its
-// box's outline shape in its colour with an ink line), the people drawn straight on the canvas. No shading or shadows.
+// The plain fallback for a machine without WebGL2: the same world painted flat in 2D. Each primitive is the outline of
+// its true shape (a box's corners, a cylinder's or cone's rims, a ball's surface) clipped at the lens, so ground that
+// runs behind the camera still shows; the floor's flat pieces go down first, then everything upright far to near with
+// the people, in its colour with an ink line; the air's dots and the birds on top. No shading or shadows.
+const RIM = Array.from({ length: 16 }, (_, i) => [Math.cos(i / 16 * Math.PI * 2) / 2, Math.sin(i / 16 * Math.PI * 2) / 2]);
+const BALL = [[0, 0, .5], [0, 0, -.5]];
+for (const lat of [-.42, -.21, 0, .21, .42]) for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2, r = Math.sqrt(.25 - lat * lat); BALL.push([Math.cos(a) * r, Math.sin(a) * r, lat]); }
+const SHAPE = {
+  box: [-.5, .5].flatMap(x => [-.5, .5].flatMap(y => [[x, y, -.5], [x, y, .5]])),
+  cyl: RIM.flatMap(([x, y]) => [[x, y, -.5], [x, y, .5]]), cone: [...RIM.map(([x, y]) => [x, y, -.5]), [0, 0, .5]],
+  pyramid: [[-.5, -.5, -.5], [.5, -.5, -.5], [.5, .5, -.5], [-.5, .5, -.5], [0, 0, .5]], sphere: BALL,
+};
+const NEAR = .2;
 export class PlainWorld {
   constructor(width, height) {
     this.w = width; this.h = height; this.lost = 0;
@@ -298,35 +309,72 @@ export class PlainWorld {
   build() {}
   calibrate() { return 'plain'; }
   dispose() {}
+  // A primitive's outline on screen (null when it is wholly behind the lens) and the depth of its nearest point.
+  outline(p, a, cam, f) {
+    const { w, h } = this, [rx, ry, rz] = a.rot, world = [], depth = [];
+    for (const [ux, uy, uz] of SHAPE[p.shape] || SHAPE.box) {
+      let x = ux * p.size[0] * a.scale, y = uy * p.size[1] * a.scale, z = uz * p.size[2] * a.scale, t;
+      t = y * Math.cos(rx) - z * Math.sin(rx); z = y * Math.sin(rx) + z * Math.cos(rx); y = t;
+      t = x * Math.cos(ry) + z * Math.sin(ry); z = -x * Math.sin(ry) + z * Math.cos(ry); x = t;
+      t = x * Math.cos(rz) - y * Math.sin(rz); y = x * Math.sin(rz) + y * Math.cos(rz); x = t;
+      const q = [a.pos[0] + x, a.pos[1] + y, a.pos[2] + z];
+      world.push(q); depth.push((q[0] - cam.pos[0]) * f[0] + (q[1] - cam.pos[1]) * f[1] + (q[2] - cam.pos[2]) * f[2]);
+    }
+    const front = world.filter((q, i) => depth[i] > NEAR);
+    if (!front.length) return null;
+    const pts = front.map(q => project(cam, q, w, h));
+    // Where the shape crosses the lens plane: every segment from a point in front to one behind (the shape is convex, so
+    // these and the points in front outline what is in front of the lens).
+    if (front.length < world.length) for (let i = 0; i < world.length; i++) for (let j = 0; j < world.length; j++) {
+      if (!(depth[i] > NEAR) || depth[j] > NEAR) continue;
+      const u = (depth[i] - NEAR * 1.01) / (depth[i] - depth[j]);
+      pts.push(project(cam, world[i].map((v, k) => v + (world[j][k] - v) * u), w, h));
+    }
+    return { hull: hullOf(pts.filter(q => Number.isFinite(q[0]) && Number.isFinite(q[1]))), nearest: Math.max(NEAR, Math.min(...depth)) };
+  }
   render(model, pose) {
     const { g, w, h } = this, cam = pose.camera, sky = model.sky;
-    const far = [cam.pos[0] + (cam.target[0] - cam.pos[0]) * 1e4, cam.pos[1] + (cam.target[1] - cam.pos[1]) * 1e4, 0];
+    const fl = Math.hypot(cam.target[0] - cam.pos[0], cam.target[1] - cam.pos[1], cam.target[2] - cam.pos[2]) || 1;
+    const f = [0, 1, 2].map(i => (cam.target[i] - cam.pos[i]) / fl);
+    const far = [cam.pos[0] + f[0] * 1e4, cam.pos[1] + f[1] * 1e4, 0];
     const horizon = Math.max(0, Math.min(h, project({ ...cam }, far, w, h)[1] || h * .5));
     const grad = g.createLinearGradient(0, 0, 0, horizon); grad.addColorStop(0, sky.top); grad.addColorStop(1, sky.horizon);
     g.fillStyle = grad; g.fillRect(0, 0, w, horizon);
     g.fillStyle = model.prims[0]?.color || sky.below; g.fillRect(0, horizon, w, h - horizon);
-    const items = [];
+    const floor = [], items = [];
     for (const p of model.prims) {
-      const a = primAt(p, pose.clock), [rx, ry, rz] = a.rot, pts = [];
-      for (const sx of [-.5, .5]) for (const sy of [-.5, .5]) for (const sz of [-.5, .5]) {
-        let x = sx * p.size[0] * a.scale, y = sy * p.size[1] * a.scale, z = sz * p.size[2] * a.scale, t;
-        t = y * Math.cos(rx) - z * Math.sin(rx); z = y * Math.sin(rx) + z * Math.cos(rx); y = t;
-        t = x * Math.cos(ry) + z * Math.sin(ry); z = -x * Math.sin(ry) + z * Math.cos(ry); x = t;
-        t = x * Math.cos(rz) - y * Math.sin(rz); y = x * Math.sin(rz) + y * Math.cos(rz); x = t;
-        pts.push(project(cam, [a.pos[0] + x, a.pos[1] + y, a.pos[2] + z], w, h));
-      }
-      if (pts.some(q => !(q[2] > .2))) continue;
-      items.push({ depth: Math.hypot(a.pos[0] - cam.pos[0], a.pos[1] - cam.pos[1], a.pos[2] - cam.pos[2]), hull: hullOf(pts), p });
+      const a = primAt(p, pose.clock), shape = this.outline(p, a, cam, f), hull = shape?.hull;
+      if (!hull || hull.length < 3) continue;
+      // Far to near by the middle of its centre and its nearest point: a dome sunk into its building goes down first, and
+      // the building's front then covers the part inside.
+      const depth = ((a.pos[0] - cam.pos[0]) * f[0] + (a.pos[1] - cam.pos[1]) * f[1] + (a.pos[2] - cam.pos[2]) * f[2] + shape.nearest) / 2;
+      // The floor's flat pieces (ground, paving, rugs, road paint) lie under everything upright, the higher on top.
+      if (p.size[2] * a.scale <= .3 && a.pos[2] + p.size[2] / 2 <= .06 && !p.rot[0] && !p.rot[1]) floor.push({ top: a.pos[2] + p.size[2] / 2, depth, hull, p });
+      else items.push({ depth, hull, p });
     }
+    floor.sort((a, b) => a.top - b.top || b.depth - a.depth);
     const specs = new Map([...model.cast, ...model.extras].map(a => [a.key, a.spec]));
     for (const a of pose.actors) if (a.box && specs.get(a.key)) items.push({ depth: a.box.depth, actor: a, spec: specs.get(a.key) });
     items.sort((a, b) => b.depth - a.depth);
     g.lineJoin = 'round';
-    for (const item of items) {
+    for (const item of [...floor, ...items]) {
       if (item.actor) { const b = item.actor.box; drawCharacter(g, item.spec, b.x + b.w / 2, b.y + b.h, b.h, item.actor.state); continue; }
       g.beginPath(); item.hull.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath();
       g.fillStyle = item.p.color; g.fill();
-      if (item.p.outline) { g.strokeStyle = INK; g.lineWidth = Math.max(1.5, w / 1080 * 3 * Math.min(1.3, 11 / item.depth)); g.stroke(); }
+      if (item.p.outline) { g.strokeStyle = INK; g.lineWidth = Math.max(1.5, w / 1080 * 3 * Math.min(1.3, 11 / Math.max(.5, item.depth))); g.stroke(); }
+    }
+    // The air's life: dust, pollen or leaves as dots, and the birds as small ink wings.
+    const perMetre = h / 2 / Math.tan(fovs(cam.lens, w, h).v / 2);       // pixels a metre at depth 1
+    for (const d of particlesAt(model, pose.clock, .5)) {
+      const [x, y, z] = project(cam, d.pos, w, h);
+      if (!(z > NEAR)) continue;
+      g.fillStyle = d.color; g.beginPath(); g.arc(x, y, Math.max(1, d.size / 2 * perMetre / z), 0, Math.PI * 2); g.fill();
+    }
+    g.strokeStyle = INK; g.lineCap = 'round';
+    for (const b of birdsAt(model, pose.clock)) {
+      const [x, y, z] = project(cam, b.pos, w, h), s = b.size * .5 * perMetre / Math.max(1, z);
+      if (!(z > NEAR) || s < 1) continue;
+      g.lineWidth = Math.max(1.2, s * .18); g.beginPath(); g.moveTo(x - s, y - s * b.flap * .6); g.lineTo(x, y); g.lineTo(x + s, y - s * b.flap * .6); g.stroke();
     }
     return this.out;
   }

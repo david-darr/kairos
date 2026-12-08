@@ -59,11 +59,25 @@ SCENES = ("Design a fresh cast for each video: pass cast=[{character: 'messenger
           "action, expression, sfx boom|splat|sting|riser|pop|whoosh|impact|steps|gasp, seconds}}. Keep the camera moving (a key every 3 "
           "or 4 words, few holds), something new about every second (an action, an expression or a sound on a word, about 8 sounds per "
           "10 s), three or more people in frame often, and use narration caption_style punch. Consecutive world beats in the same set "
-          "with transition cut continue one camera move; change sets with whip or zoom. The render notes report the pack's rule check. ")
+          "with transition cut continue one camera move; change sets with whip or zoom. The render notes report the pack's rule check. "
+          "Cinematic film (three.js only; a photoreal-leaning film of shots, no characters): each beat is kind shot with shot={seconds 1 to "
+          "20; environment: " + ", ".join(style_packs.FILM_ENVIRONMENTS) + " (all built in code; void is black, for a wordmark); seed 0-999; "
+          "tint #rrggbb (a galaxy's or an iris's colour); subject {kind: " + "|".join(style_packs.FILM_SUBJECTS) + ", color, scale}; camera: 2 to "
+          "4 keys of {at 0 to 1 (first 0, last 1), pos [x, y, z], look [x, y, z] in metres, lens 12-200 mm, fstop 0.7-32, focus (metres; "
+          "leave out to follow the subject), ease " + "|".join(style_packs.FILM_EASES) + "}, or leave camera out for the environment's own move "
+          "(each environment has its own scale: an eye is millimetres, mountains kilometres); lighting: " + "|".join(style_packs.FILM_LIGHTING)
+          + "; atmosphere: amounts 0 to 1 of " + ", ".join(style_packs.FILM_ATMOSPHERE) + "; grade {tone aces|neutral, exposure -2 to 2, grain, "
+          f"bloom (capped at {style_packs.FILM_BLOOM_MAX}: no excessive glow), vignette}}; into_next: " + "|".join(style_packs.FILM_INTO)
+          + " with into_seconds 0.2 to 2 (match lines the two subjects up; particles and zoomblur join two shots)}. A shot's text shows as a "
+          "white wordmark (use it on a void shot to end on). Say the film as one shot leading to the next, restrained: no cartoon, no glow. ")
 FLOW = ("Workflow: creative_direction(type=video) -> video_create with a beat sheet (one idea per beat, "
         "3 to 8 words on screen, 1 to 2 bars each, end card last; vary the kinds: at most half statements, a big-number "
         "for a figure, a list, a quote, and an image or split beat with a photo from image_search) -> video_preview -> "
-        "fix with video_edit -> video_render. ")
+        "fix with video_edit -> video_render(mode=workprint): the whole film at half size with its real sound, made fast -> "
+        "read its delivery checks, fix with video_edit and make another workprint until nothing is wrong -> "
+        "video_render(mode=master) for the full-size file. Every render ends with delivery checks on the finished file "
+        "(it decodes, its length and frame count match the timeline, sound and picture are the same length, loudness and "
+        "peak level); a failed check is an error to fix, not a note. ")
 NARRATION = ("Narration: give a beat a say line (what the narrator speaks over it, one or two short sentences, at most "
              f"{video_store.SAY_LIMIT} characters, no clause over {video_store.CLAUSE_LIMIT} without a comma) and the video is "
              "voiced by Kokoro, locally and free. Each line's spoken length sets its beat's length (bars are ignored there); "
@@ -80,6 +94,13 @@ LONG = ("Long videos (a weekly YouTube video): split a narrated video into chapt
         "approves its shot plan: run video_narrate, then video_submit_plan, and wait for them. video_render then starts the render and "
         "returns at once; chapters render one by one, and a stopped render resumes at its first unfinished chapter (call video_render "
         "again). Follow it with video_render_status. ")
+SOUND = ("Sound design (optional): music mood cinematic gives a score fitted to the cuts (bar lines on the cuts, a build to a "
+         "marked shot, home on the last one) instead of the loop. A beat's sound={ambience: none, wind, rain, water, river, room, "
+         "space, city, forest or fire; level 0-1 (default 0.5); events: up to 8 of {t seconds into the beat, kind boom|splat|sting|"
+         "riser|pop|whoosh|impact|steps|gasp|sub|shimmer|swell, level}; mark true on the shot the score should build to; transition: "
+         "the sound of the cut to the next beat (cut, whip, zoom, match, particles, dissolve, fade, none) when it should differ from "
+         "the picture's}. Beds crossfade across cuts, transition sounds peak on the cut, the narration ducks all of it. Everything is "
+         "synthesized; nothing is downloaded. ")
 PACKS = ("For Content Studio, give content_post_id to use the post's style and channel settings. "
          "For standalone videos use an approved user pack, illustrated-stories or crayon-explainers. "
          "These two built-ins cast scene roles lead, support and extra automatically. Crayon Explainers uses "
@@ -174,7 +195,7 @@ _NARRATION = {"type": "object", "properties": {"voice": _str("Kokoro voice id, e
                                                                  "description": "line (default), highlight (the word being said in the accent colour) or box (on an accent box); word styles fall back to line captions where the words cannot be aligned"}}}
 
 
-@register("video_create", FLOW + NARRATION + LONG + SCENES + PACKS + "Create a video project with a chosen look and beats; returns a Studio link. Pick a look with creative_direction(type=video) first.",
+@register("video_create", FLOW + NARRATION + LONG + SCENES + SOUND + PACKS + "Create a video project with a chosen look and beats; returns a Studio link. Pick a look with creative_direction(type=video) first.",
           _object({"title": _str("Video title"), "look": _str("Look id from creative_direction"),
                    "beats": {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": video_store.NARRATED_MAX_BEATS},
                    "narration": _NARRATION,
@@ -245,7 +266,7 @@ async def _create(args, ctx):
         defaults = style_pack_store.video_defaults(data)
         defaults.pop("cast", None)  # The pack's sample cast does not carry over to new videos.
         beats_in = args.get("beats") or [b for c in args.get("chapters") or [] if isinstance(c, dict) for b in c.get("beats") or []]
-        if not any(isinstance(b, dict) and b.get("kind") in ("scene", "stage", "voxel", "story", "world") for b in beats_in):
+        if not any(isinstance(b, dict) and b.get("kind") in ("scene", "stage", "voxel", "story", "shot", "world") for b in beats_in):
             defaults.pop("renderer", None)
         for field, value in defaults.items():
             args.setdefault(field, value)
@@ -308,7 +329,7 @@ def edit(project, ops, agent=False):
             draft[op["field"]] = op["value"]
         elif kind == "set":
             if op.get("field") not in ("kind", "bars", "text", "sub", "number", "items", "image", "camera", "transition", "treatment", "say", "scene", "stage", "voxel",
-                                       "story", "speaker", "flashback", "gap", "hold", "world") or "value" not in op:
+                                       "story", "speaker", "flashback", "gap", "hold", "shot", "world") or "value" not in op:
                 raise ValueError(f"ops[{n}].field: choose a beat field from video_outline and give value.")
             if op["field"] == "say" and op["value"] in (None, ""):
                 draft["beats"][index(op.get("id"))].pop("say", None)   # an empty line takes the narration off that beat
@@ -342,7 +363,7 @@ def edit(project, ops, agent=False):
 
 @register("video_edit", "Change a video atomically. ops: set {op:set,id,field,value} (field say sets or, with an empty value, removes a narration line); "
           "insert {op:insert,before|after,beat}; remove {op:remove,id}; move {op:move,id,before|after}; "
-          "project {op:project,field,value} for title,look,bpm,fps (30 or 60),aspects,music,narration ({voice, captions, caption_style: line|highlight|box|punch}),cast,palette,style_pack ({id, version}),chapters ([{id, title, start}]),renderer (threejs or blender); a scene beat's whole scene is set with field scene, a stage beat's with field stage, a voxel beat's with field voxel, a world beat's with field world. "
+          "project {op:project,field,value} for title,look,bpm,fps (30 or 60),aspects,music,narration ({voice, captions, caption_style: line|highlight|box|punch}),cast,palette,style_pack ({id, version}),chapters ([{id, title, start}]),renderer (threejs or blender); a scene beat's whole scene is set with field scene, a stage beat's with field stage, a voxel beat's with field voxel, a film shot's with field shot. "
           + video_tracks.OP_HELP +
           "Use beat, track and clip ids from video_outline. A bad operation changes nothing. Preview again after edits.",
           _object({"video_id": _ID, "ops": {"type": "array", "items": {"type": "object"}}}, ("ops",)), surfaces=ALL, effect=WRITE)
@@ -405,14 +426,20 @@ async def _preview(args, ctx):
 
 
 @register("video_render", FLOW + "Encode the video to MP4 with original music, and the narration and captions when beats have say lines. aspect may be all. "
-          "Queues a job visible in Studio, waits for it (about 10 minutes per aspect, longer for a long narrated video), then returns the real download link, loudness and checks.",
-          _object({"video_id": _ID, "aspect": {"type": "string", "enum": list(video_store.ASPECTS) + ["all"]}}), surfaces=ALL, effect=WRITE)
+          "mode=workprint makes the fast half-size baseline first (kept in Studio beside the master); mode=master (the default) is the full-size file. "
+          "Queues a job visible in Studio, waits for it (about 10 minutes per aspect, longer for a long narrated video), then returns the real download link, "
+          "loudness, checks and the delivery checks on the finished file.",
+          _object({"video_id": _ID, "aspect": {"type": "string", "enum": list(video_store.ASPECTS) + ["all"]},
+                   "mode": {"type": "string", "enum": list(video_render.MODES),
+                            "description": "workprint: half size, fast, real sound, the baseline to review first. master (default): the full-size file."}}),
+          surfaces=ALL, effect=WRITE)
 @_guard
 async def _render(args, ctx):
     project = _video(args, ctx)
     aspects = project["aspects"] if args.get("aspect") == "all" else [args.get("aspect") or project["aspects"][0]]
+    mode = video_render._mode(args.get("mode") or "master")
     lines = []
-    if video_store.chaptered(project):
+    if video_store.chaptered(project) and mode == "master":
         # A long render takes many minutes: start (or resume) it and return; video_render_status follows it.
         for aspect in aspects:
             job = video_render.start(project["id"], aspect)
@@ -420,8 +447,8 @@ async def _render(args, ctx):
                          f"[Studio](/videos/{project['id']}) or with video_render_status. " + _estimate(project))
         return _safe(ctx, "\n".join(lines))
     for aspect in aspects:
-        job = video_render.start(project["id"], aspect)
-        lines.append(f"Job {job['id']} ({aspect}); watch progress in [Studio](/videos/{project['id']}).")
+        job = video_render.start(project["id"], aspect, mode=mode) if mode == "workprint" else video_render.start(project["id"], aspect)
+        lines.append(f"{'Workprint job' if mode == 'workprint' else 'Job'} {job['id']} ({aspect}); watch progress in [Studio](/videos/{project['id']}).")
         try:
             await asyncio.wait_for(asyncio.shield(video_render._tasks[job["id"]]), timeout=video_render.wait_seconds(project))
         except asyncio.TimeoutError:
@@ -439,7 +466,19 @@ async def _render(args, ctx):
         if result.get("file"):
             lines.append(f"Studio render link: /api/videos/{project['id']}/renders/{result['file']}")
         lines += result["notes"]
+        lines += _delivery_lines(result)
+        if mode == "workprint":
+            lines.append("This is the workprint (half size). When it is right, call video_render with mode=master for the full-size file.")
     return _safe(ctx, "\n".join(lines))
+
+
+def _delivery_lines(job):
+    """The delivery checks of a finished job, in plain lines (core/video_delivery.py)."""
+    from core import video_delivery
+    lines = video_delivery.summary_lines(job.get("delivery"))
+    if lines and job.get("encoder_label"):
+        lines.append(f"Encoded on {job['encoder_label']}.")
+    return lines
 
 
 def _estimate(project):
@@ -455,6 +494,7 @@ def _job_text(job, project):
         line = f"{job['aspect']}: {job['status']}"
         if job["status"] == "ready" and job.get("file"):
             line += f"; render link: /api/videos/{project['id']}/renders/{job['file']}"
+            line = "\n".join([line + (" (workprint)" if job.get("mode") == "workprint" else ""), *_delivery_lines(job)])
         return line
     done = sum(c["state"] == "done" for c in job["chapters"])
     lines = [f"{job['aspect']}: {job['status']}; chapters {done}/{len(job['chapters'])} done"
@@ -466,6 +506,7 @@ def _job_text(job, project):
         lines += [f"Render link (use it as render_ref): /api/videos/{project['id']}/renders/{job['file']}",
                   "Loudness: " + json.dumps(job.get("loudness")), "YouTube chapters:\n" + (job.get("chapters_text") or "")]
         lines += job.get("notes") or []
+        lines += _delivery_lines(job)
     elif job["status"] == "paused" or job["status"].startswith("failed:"):
         lines.append("Call video_render again to resume at the first unfinished chapter.")
     return "\n".join(lines)
@@ -674,7 +715,7 @@ def _style_schema():
         "scenes": {"type": "object", "description": "settings, shots, props, cameras, transitions: the subsets the style uses"},
         "pacing": {"type": "object", "description": "words_per_second (1.5-4), shot_seconds [shortest, longest], hook_seconds"},
         "captions": {"type": "object", "description": "on (true/false), case (sentence or upper)"},
-        "music": {"type": "object", "description": "mood (energetic, calm, warm, dark, playful), volume 0-1"},
+        "music": {"type": "object", "description": "mood (energetic, calm, warm, dark, playful, cinematic), volume 0-1"},
         "voice": {"type": "object", "description": "voice: a Kokoro voice id"},
         "cast": style_pack_brief.CAST_SCHEMA, "cannot_match": style_pack_brief.LIMITS_SCHEMA,
         **style_pack_brief.REFERENCE_SCHEMA, "note": _str("What changed and why")})

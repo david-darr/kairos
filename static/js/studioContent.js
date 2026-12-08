@@ -701,6 +701,14 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     try { const { switchMode } = await import('./app.js'); await switchMode('browse'); } catch { /* stays here; the tab is open in Browse */ }
   }
 
+  // Check this file: the delivery checks on a render made before Kairos checked finished files. It can take a minute.
+  async function checkRender(item) {
+    toast('Checking the video file. This can take a minute.');
+    const out = await send(`/posts/${item.post_id}/check-render`);
+    toast(out.blocker || `The video file passed its checks. ${out.audio_note}`, out.blocker ? 'error' : undefined);
+    await reload();
+  }
+
   async function prepareItem(item, schedule) {
     const prep = await send(`/posts/${item.post_id}/prepare`, schedule ? { schedule_at: schedule } : {});
     toast(M.prepareText(prep));
@@ -798,10 +806,13 @@ export async function mountContent(host, { signal, openVideos } = {}) {
   function itemActions(item, { inDialog = false, close = () => {} } = {}) {
     const out = [], label = `${item.title} on ${M.platformName(item.platform)}`;
     const after = fn => async () => { close(); await fn(); };
+    // The delivery checks on the file that would go out: a file with problems, or one never checked, is not posted.
+    const held = item.render_check && item.render_check.state !== 'ok';
+    if (item.render_check?.state === 'unchecked') out.push(btn('Check this file', after(() => checkRender(item)), 'primary', { 'aria-label': `Check the video file of ${label}`, 'data-check-render': '' }));
     if (item.state === 'awaiting_approval') out.push(btn('Go to Approvals', after(() => select('approvals')), 'primary', { 'aria-label': `Go to Approvals for ${label}` }));
-    if (item.state === 'approved') out.push(btn('Prepare post', after(() => prepareItem(item)), 'primary', { 'aria-label': `Prepare ${label}` }));
+    if (item.state === 'approved' && !held) out.push(btn('Prepare post', after(() => prepareItem(item)), 'primary', { 'aria-label': `Prepare ${label}` }));
     if (['prepared', 'waiting_for_you', 'failed'].includes(item.state)) {
-      const blocked = item.problems?.length;
+      const blocked = item.problems?.length || held;
       const apiPending = item.fill?.stage === 'api_pending';   // sent through TikTok's API, waiting for its link
       if (item.platform === 'youtube' && item.routes?.includes('api') && !blocked) out.push(btn('Post to YouTube', after(() => postToYouTube(item)), 'primary', { 'aria-label': `Post ${label} to YouTube` }));
       if (item.platform === 'tiktok' && item.routes?.includes('api') && !blocked && !apiPending) out.push(btn('Post to TikTok', after(() => tiktokPostDialog(item)), 'primary', { 'aria-label': `Post ${label} to TikTok` }));
@@ -1314,7 +1325,7 @@ export async function mountContent(host, { signal, openVideos } = {}) {
     const name = textInput('Name', { maxlength: '60', value: spec.name });
     const summary = el('textarea', { rows: 2, 'aria-label': 'Summary', maxlength: '300' }); summary.value = spec.summary || '';
     const brief = el('textarea', { rows: 12, 'aria-label': 'Director brief', maxlength: '12000' }); brief.value = spec.director_brief || '';
-    const mood = selectOf('Music mood', [['energetic', 'Energetic'], ['calm', 'Calm'], ['warm', 'Warm'], ['dark', 'Dark'], ['playful', 'Playful']], spec.music.mood);
+    const mood = selectOf('Music mood', [['energetic', 'Energetic'], ['calm', 'Calm'], ['warm', 'Warm'], ['dark', 'Dark'], ['playful', 'Playful'], ['cinematic', 'Cinematic']], spec.music.mood);
     const caseSel = selectOf('Caption case', [['sentence', 'Sentence case'], ['upper', 'Upper case']], spec.captions.case);
     const captions = selectOf('Captions', [['on', 'On'], ['off', 'Off']], spec.captions.on ? 'on' : 'off');
     const voice = textInput('Narrator voice', { maxlength: '40', value: spec.voice.voice });

@@ -1,9 +1,11 @@
 // A real narrated video render through the app's own render path. Run via run-electron-test.cjs:
-//   node scripts/run-electron-test.cjs video-render-smoke [--sample | --pack-a | --style-pack | --long-form | --pack-b | --pack-c | --story | --reference | --world] [--tracks] [--models <kokoro folder>] [--speech-models <whisper folder>] [--keep <folder>] [--name <stem>]
+//   node scripts/run-electron-test.cjs video-render-smoke [--sample | --pack-a | --style-pack | --long-form | --pack-b | --pack-c | --story | --film | --reference | --world] [--tracks] [--models <kokoro folder>] [--speech-models <whisper folder>] [--keep <folder>] [--name <stem>]
 // --reference (Reference Video Styles) reads a fixture reference clip, proposes an exact-match pack from it with a shaped flat
 // cast, renders the sample and checks its scorecard against the reference.
 // --tracks (Content Studio Editor step 3) puts an overlay track, a shape track and an audio clip over the beats and checks
 // they reach the encoded video and the soundtrack.
+// --sound renders the cloud sample with the cinematic score, ambience beds and sounds on the cuts (core/video_sound.py) and
+// checks the sound report and the loudness; with --keep it also keeps the soundtrack WAV.
 // --long-form renders a 3 to 5 minute chaptered video in the starter pack, stops it in its second chapter and resumes it (up to an hour).
 // Electron runs only the app's render worker (electron/designRender.js); scripts/video_render_smoke.py serves the
 // player and renders with core/video_render.render on a free loopback port, with temporary data. Without --models a
@@ -61,11 +63,12 @@ app.whenReady().then(async () => {
   if (args.includes('--pack-b')) py.push('--pack-b');
   if (args.includes('--pack-c')) py.push('--pack-c');
   if (args.includes('--story')) py.push('--story');
+  if (args.includes('--film')) py.push('--film');
   if (args.includes('--preview')) py.push('--preview');
   if (args.includes('--tracks')) py.push('--tracks');
   if (args.includes('--reference')) py.push('--reference');
   if (args.includes('--world')) py.push('--world');
-  for (const name of ['--motion', '--fps60', '--exports']) if (args.includes(name)) py.push(name);
+  for (const name of ['--motion', '--fps60', '--exports', '--workprint', '--cpu', '--sound']) if (args.includes(name)) py.push(name);
   for (const name of ['--models', '--keep', '--name', '--renderer', '--speech-models']) if (flag(name)) py.push(name, flag(name));
   backend = spawn(python, py, { cwd: ROOT, env: { ...process.env, KAIROS_RENDER_TOKEN: token }, stdio: 'inherit', windowsHide: true });
   const exited = new Promise(resolve => backend.on('exit', code => resolve(code)));
@@ -83,10 +86,40 @@ app.whenReady().then(async () => {
     narration: job.narration, notes: job.notes, sheets: result.sheets, sheet_match: result.sheet_match, pack: result.pack || null, kept: result.kept || null, long: result.long || null,
     renderer: job.renderer || null, capture_fps: job.capture_fps || null, capture_seconds: job.capture_seconds || null, frames: job.frames || null, fps: job.fps || null,
     measured: job.measured || null, overlay: result.overlay || null, motion: result.motion || null, exports: result.exports || null,
-    reference: result.reference || null, world: result.world || null };
+    reference: result.reference || null, stage: job.stage || null, file: job.file || null, world: result.world || null };
+  // --workprint (Studio Film and Video Upgrade, S1 and S2): the half-size workprint first, then the master, each with its
+  // delivery checks. --cpu keeps the workprint's encode on the processor (the route without an NVIDIA card).
+  const brief = j => j && { file: j.file, mode: j.mode, size: `${j.width}x${j.height}`, encoder: j.encoder, renderer: j.renderer, frames: j.frames, capture_seconds: j.capture_seconds, capture_fps: j.capture_fps,
+    render_seconds: j.render_seconds, delivered: j.delivered, problems: j.problems, loudness: j.loudness,
+    checks: (j.delivery?.checks || []).map(c => `${c.ok ? 'pass' : 'FAIL'} ${c.label}: ${c.message}`), sheets: j.delivery?.sheets?.length, stills: j.delivery?.stills?.length, audio_note: j.delivery?.audio_note };
+  if (args.includes('--workprint')) Object.assign(summary, { workprint: brief(result.workprint), master: brief({ ...job, render_seconds: result.render_seconds }) });
   console.log(JSON.stringify(summary, null, 2));
+  if (args.includes('--workprint')) {
+    const w = result.workprint || {};
+    if (w.mode !== 'workprint' || !/-w\d+\.mp4$/.test(w.file || '')) return finish(1, 'No workprint was made first.');
+    if (w.width * 2 !== job.width || w.height * 2 !== job.height) return finish(1, `The workprint is ${w.width}x${w.height}, not half of ${job.width}x${job.height}.`);
+    if (args.includes('--cpu') && w.encoder !== 'libx264') return finish(1, `The workprint was encoded with ${w.encoder}, not on the processor.`);
+    for (const [label, j] of [['workprint', w], ['master', job]]) {
+      if (j.delivered !== 'delivered') return finish(1, `The ${label} was delivered with problems: ${(j.problems || []).join(' ')}`);
+      if (!(j.delivery?.sheets?.length >= 1) || !(j.delivery?.stills?.length >= 2)) return finish(1, `The ${label} has no contact sheets or stills.`);
+      if (j.delivery.audio_note !== 'The audio was measured, not listened to.') return finish(1, `The ${label}'s report does not say the audio was not listened to.`);
+    }
+  }
   if (args.includes('--preview')) return finish(0, 'Preview frames kept in ' + result.kept);
+  // The Cinematic film pack's acceptance film: shots only (no narration, no characters), drawn with three.js at a quality
+  // tier measured on this machine, 30 seconds at 30 frames a second.
+  if (args.includes('--film')) {
+    if (job.renderer !== 'threejs' || !job.stage || !['plain', 'low', 'standard', 'high'].includes(job.stage.tier)) return finish(1, 'The film did not report its renderer and tier: ' + JSON.stringify(job.stage));
+    if (job.seconds !== 30 || job.frames !== 900 || job.fps !== 30) return finish(1, `The film is ${job.seconds} s, ${job.frames} frames at ${job.fps} fps, not 30 s at 30.`);
+    return finish(0, `Film render passed: tier ${job.stage.tier}, ${job.capture_fps} frames a second captured.`);
+  }
   if (!job.narration || !job.narration.lines) return finish(1, 'The render has no narration track.');
+  if (args.includes('--sound')) {
+    const sound = job.narration.sound || {}, loud = job.loudness || {};
+    if (!sound.score || !(sound.ambience || []).length || !(sound.transitions || []).length) return finish(1, 'The render did not use the sound design: ' + JSON.stringify(sound));
+    if (!(Math.abs(loud.input_i + 16) < 1 && loud.input_tp <= -1)) return finish(1, 'Loudness off target: ' + JSON.stringify(loud));
+    return finish(0, `Sound designed to picture: ${sound.ambience.join(', ')} beds, ${sound.transitions.length} sounds on the cuts, ${loud.input_i} LUFS, ${loud.input_tp} dBTP.`);
+  }
   const match = result.sheet_match || {};
   if (args.includes('--crayon')) {
     if (!match.frames_with_illustrations || !result.project.cast.every(entry => entry.design)) {

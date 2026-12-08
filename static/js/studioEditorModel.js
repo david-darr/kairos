@@ -90,6 +90,7 @@ export function beatLabel(b) {
   if (b.kind === 'stage') return b.stage?.set ? `3D ${b.stage.set} set, ${b.stage.shot || 'medium'} shot` : '3D stage';
   if (b.kind === 'voxel') return b.voxel?.world ? `Blocky ${b.voxel.world.replace('-', ' ')}, ${b.voxel.time || 'day'}, ${b.voxel.shot || 'medium'} shot` : 'Blocky world';
   if (b.kind === 'world') return `${(b.world?.set || 'street')} world, ${b.world?.time || 'day'}`;
+  if (b.kind === 'shot') return `Film shot, ${(b.shot?.environment || 'mist')}${b.shot?.subject?.kind && b.shot.subject.kind !== 'none' ? ' with a ' + b.shot.subject.kind : ''}`;
   if (b.kind === 'story') return b.say ? `${b.flashback ? 'Flashback: ' : ''}${b.say}` : `Story shot, ${b.story?.place || 'meadow'}`;
   return 'No text';
 }

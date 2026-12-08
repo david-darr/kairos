@@ -72,7 +72,7 @@ from core.style_packs import STORY_PLACES, STORY_PROPS, STORY_TIMES, STORY_SHOTS
 # shots, props, cameras and times.
 from core.video_world import SETS as WORLD_SETS, SHOTS as WORLD_SHOTS, PROPS as WORLD_PROPS, MOVES as WORLD_MOVES, TIMES as WORLD_TIMES  # noqa: E402
 TRANSITIONS = ("cut", "whip", "zoom", "flip", "dither", "mosaic", "wipe")
-MOODS = ("energetic", "calm", "warm", "dark", "playful")
+MOODS = ("energetic", "calm", "warm", "dark", "playful", "cinematic")
 LIGHTING = ("flat", "soft", "glow")
 CAPTION_CASES = ("sentence", "upper")
 PALETTE_LAYERS = ("far", "mid", "near", "ground", "prop", "ink", "glow")

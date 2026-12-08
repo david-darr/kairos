@@ -209,7 +209,8 @@ class StudioTests(unittest.TestCase):
         overlay = (ROOT / "static/motion/overlay.js").read_text(encoding="utf-8")
         self.assertEqual(js_list(overlay, "COLORS"), list(video_tracks.COLORS))
         for path in ("tabs/studio/view.js", "static/js/studioEditorModel.js", "static/js/studioTimeline.js", "static/js/studioSceneForm.js", "static/js/studioStageForm.js",
-                     "static/js/studioVoxelForm.js", "static/js/studioStoryForm.js", "static/js/studioWorldForm.js",
+                     "static/js/studioVoxelForm.js", "static/js/studioStoryForm.js", "static/js/studioShotForm.js",
+                     "static/js/studioWorldForm.js",
                      "static/js/studioClipForm.js", "static/motion/overlay.js", "static/css/studio-editor.css"):
             self.assertNotIn("—", (ROOT / path).read_text(encoding="utf-8"), path + " has an em-dash")
 

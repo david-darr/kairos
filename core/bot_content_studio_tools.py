@@ -1063,7 +1063,7 @@ _PACK_SCHEMA = {
     "scenes": {"type": "object", "description": "settings, shots, props, cameras, transitions: the subsets the pack uses"},
     "pacing": {"type": "object", "description": "words_per_second (1.5-4), shot_seconds [shortest, longest], hook_seconds"},
     "captions": {"type": "object", "description": "on (true/false), case (sentence or upper)"},
-    "music": {"type": "object", "description": "mood (energetic, calm, warm, dark, playful), volume 0-1"},
+    "music": {"type": "object", "description": "mood (energetic, calm, warm, dark, playful, cinematic), volume 0-1"},
     "voice": {"type": "object", "description": "voice: a Kokoro voice id; a channel keeps one voice"},
 }
 _add("content_studio_style_packs", "Read the style packs: the built-in ones, this account's own packs with each version's status, and the starter "

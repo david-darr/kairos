@@ -178,6 +178,31 @@ class On(Case):
         self.tick(publishers=self.publishers(fail=True))
         self.assertEqual(len(self.sent), before, "nothing new, nothing sent")
 
+    def test_a_video_delivered_with_problems_or_never_checked_waits_and_a_note_never_holds_it(self):
+        from unittest.mock import patch
+        from scripts.tab_test_support import mark_delivered
+        folder = Path(self.dir) / "gen"
+        folder.mkdir()
+        video = folder / "moon.mp4"
+        video.write_bytes(b"stand-in video")
+        post = self.queued(self.yt, "Moon")
+        self.store._update("posts", post, render_ref="/generated-files/moon.mp4")
+        self.store.approve(post, by="david")
+        with patch("core.image_gen.generated_files_dir", lambda: str(folder)):
+            mark_delivered(video, failures=["The file has no sound."])
+            self.tick()
+            self.assertEqual(self.posted, [])
+            why = handsoff.gate(self.store, post, spend=NOT_CAPPED)
+            self.assertIn("delivered with problems, so it cannot be posted. The file has no sound.", why)
+            os.remove(str(video) + ".delivery.json")
+            self.tick()
+            self.assertEqual(self.posted, [])
+            self.assertIn("has not had its delivery checks", handsoff.gate(self.store, post, spend=NOT_CAPPED))
+            mark_delivered(video, notes=["Loudness reads -19.0 LUFS; this clip is under 10 seconds, so this is a note, not a failure."])
+            self.assertIsNone(handsoff.gate(self.store, post, spend=NOT_CAPPED))
+            self.tick()
+            self.assertEqual([p for p, _ in self.posted], [post])
+
     def test_a_retirement_proposal_is_raised_and_still_needs_the_person(self):
         self.store.add_decision("retire", "niche", 1, "Space", "awaiting_user", "executor", reason="Behind for two reviews")
         result = self.tick()

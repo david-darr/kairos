@@ -51,7 +51,8 @@ TYPICAL_FPS = 45.0     # measured 47.6 and 48.2 on the 3.5-minute Flat 2D sample
 SAMPLES_PER_CHAPTER = 4
 SHEET_SAMPLES = 12
 YOUTUBE_MIN_CHAPTERS, YOUTUBE_MIN_SECONDS = 3, 10   # YouTube's chapter rules (support.google.com/youtube/answer/9884579)
-ENGINE_FILES = ("engine.js", "kit.js", "layout.js", "rig.js", "flatpeople.js", "scene.js", "stage.js", "stage3d.js", "overlay.js", "voxel.js", "voxel3d.js", "world.js", "world3d.js")
+ENGINE_FILES = ("engine.js", "kit.js", "layout.js", "rig.js", "flatpeople.js", "scene.js", "stage.js", "stage3d.js", "overlay.js", "voxel.js", "voxel3d.js",
+                "film.js", "film3d.js", "filmworlds.js", "world.js", "world3d.js")
 _engine = {}
 
 
@@ -517,9 +518,15 @@ async def _join(project, aspect, spans, keys, parts, state):
         video_store.mark_rendered(video_id, project["version"], out.name)
         if video_store.chaptered(project):
             chapters_file(video_id, out.name).write_text(text + "\n", encoding="utf-8")
+        # The delivery checks on the joined file (core/video_delivery.py): problems are errors on the job, not notes.
+        w, h = video_store.ASPECTS[aspect]
+        checked = await video_render.deliver(state, project, out, kind="master", loudness=measured, made_with={
+            "encoder": ffmpeg_tools.MASTER_ENCODER["codec"], "encoder_label": ffmpeg_tools.MASTER_ENCODER["label"],
+            "renderer": state.get("renderer") or video_blender.effective(project), "width": w, "height": h})
     finally:
         temp.unlink(missing_ok=True)
-    return {"file": out.name, "path": str(out), "loudness": measured, "notes": list(dict.fromkeys(notes)), "narration": voice or None,
+    return {**checked, "mode": "master", "encoder": ffmpeg_tools.MASTER_ENCODER["codec"], "encoder_label": ffmpeg_tools.MASTER_ENCODER["label"],
+            "file": out.name, "path": str(out), "loudness": measured, "width": w, "height": h, "notes": list(dict.fromkeys(notes)), "narration": voice or None,
             "seconds": round(video_store.duration(project), 2), "url": f"/api/videos/{video_id}/renders/{out.name}",
             "sheet": f"sheet-{slug}.png", "thumbnail": f"thumb-{slug}.png", "chapters_text": text,
             "chapters_file": chapters_file(video_id, out.name).name if video_store.chaptered(project) else None,
