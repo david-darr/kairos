@@ -416,6 +416,8 @@ async function serve(req, res) {
   } catch { res.writeHead(404); res.end(); }
 }
 async function acquireLock() {
+  // Started by run-electron-test.cjs or test_changed.py, which already hold the machine-wide lock (2026-12-08).
+  if (process.env.JARVIS_ELECTRON_LOCK_HELD) return;
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   for (let n = 0; n < 120; n++) {
     try { fs.mkdirSync(lock); ownsLock = true; return; } catch (error) { if (error.code !== 'EEXIST') throw error; }

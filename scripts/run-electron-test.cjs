@@ -46,7 +46,9 @@ function takeLock() {
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   let told = false;
   for (;;) {
-    try { fs.mkdirSync(lock); heldLock = lock; fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, started: new Date().toISOString() })); break; }
+    try { fs.mkdirSync(lock); heldLock = lock; fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, started: new Date().toISOString() }));
+      // 2026-12-08: the suite it starts inherits this, so a suite with its own lock (studio-checks) does not wait on ours.
+      process.env.JARVIS_ELECTRON_LOCK_HELD = '1'; break; }
     catch (error) {
       if (error.code !== 'EEXIST') throw error;
       // 2026-11-10: a runner that is force-killed never runs its exit handler, so its lock

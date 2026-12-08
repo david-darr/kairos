@@ -371,6 +371,8 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     assert.ok(sgrid.tails, 'every control stays inside the panel');
     await capture('desktop-kip-settings');
     const stored = async () => (await call(`/api/agents/${bot.id}`)).body.agent || (await call(`/api/agents/${bot.id}`)).body;
+    // A switch shows its new state before the save lands; wait for the bot's record, not the switch.
+    const savedAs = async (key, want) => { for (let i = 0; i < 30 && (await stored())[key] !== want; i++) await new Promise(r => setTimeout(r, 200)); return (await stored())[key]; };
     const setSelect = (id, value) => js(`(() => { const s = document.querySelector(${JSON.stringify(id)}); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event('change', { bubbles: true })); return s.value; })()`);
     const settle = () => waitFor("!!document.querySelector('#kp-approval') && !document.querySelector('#kp-approval').disabled", 6000);
     // Each setting saves to the bot's own record, the one the old settings sheet wrote.
@@ -385,13 +387,13 @@ module.exports = async ({ js, waitFor, delay, navigate, win, capture, demoState,
     const sw = label => `document.querySelector('#kc-panel [role=switch][aria-label="${label}"]')`;
     await js(`${sw('Speak its replies')}.click()`);
     await waitFor(`${sw('Speak its replies')}.getAttribute('aria-checked') === 'true'`, 6000);
-    assert.equal((await stored()).speak_replies, true, 'speak its replies saved');
+    assert.equal(await savedAs('speak_replies', true), true, 'speak its replies saved');
     await js(`${sw('Tell me when it needs me')}.click()`);
     await waitFor(`${sw('Tell me when it needs me')}.getAttribute('aria-checked') === 'false'`, 6000);
-    assert.equal((await stored()).notifications, false, 'alerts off saved');
+    assert.equal(await savedAs('notifications', false), false, 'alerts off saved');
     await js(`${sw('Remember things')}.click()`);
     await waitFor(`${sw('Remember things')}.getAttribute('aria-checked') === 'false'`, 6000);
-    assert.equal((await stored()).memory_enabled, false, 'memory off saved');
+    assert.equal(await savedAs('memory_enabled', false), false, 'memory off saved');
     // The app-wide Kip style is the Appearance setting itself.
     await setSelect('#kp-style', 'pixel');
     assert.equal(await js("import('/static/js/appearance.js').then(m => m.getAppearance().kip)"), 'pixel', 'Kip style is the Appearance setting');

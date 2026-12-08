@@ -305,6 +305,8 @@ async function serve(req, res) {
   } catch { res.writeHead(404); res.end(); }
 }
 async function acquireLock() {
+  // Started by run-electron-test.cjs or test_changed.py, which already hold the machine-wide lock (2026-12-08).
+  if (process.env.JARVIS_ELECTRON_LOCK_HELD) return;
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   for (let n = 0; n < 120; n++) {
     try { fs.mkdirSync(lock); ownsLock = true; return; } catch (error) { if (error.code !== 'EEXIST') throw error; }
@@ -333,8 +335,8 @@ app.whenReady().then(async () => {
     const js = code => win.webContents.executeJavaScript(code);
     // Renderer errors go to the log, so a failed check says why.
     win.webContents.on('console-message', (...args) => { const e = args[0], level = e.level ?? args[1], message = e.message ?? args[2]; if (level === 'error' || level === 3) console.error('renderer: ' + message); });
-    const wait = async expression => {
-      for (let n = 0; n < 300; n++) { if (await js(expression)) return; await pause(50); }
+    const wait = async (expression, tries = 300) => {
+      for (let n = 0; n < tries; n++) { if (await js(expression)) return; await pause(50); }
       throw Error('Timed out: ' + expression);
     };
     const click = async text => { await js(`[...document.querySelectorAll('.studio-view button')].find(b=>b.textContent===${JSON.stringify(text)}).click()`); await pause(100); };
@@ -1096,12 +1098,15 @@ app.whenReady().then(async () => {
     await tab('render');
     await wait("!!document.querySelector('[data-group=exports]')");
     await click('Export WebM');
-    await wait("[...document.querySelectorAll('.studio-job[data-job-kind=export] a[download]')].some(a => a.textContent === 'Download WEBM')");
+    // An export takes three job polls, 3 s apart, after the save: give it 30 s, not the usual 15.
+    await wait("[...document.querySelectorAll('.studio-job[data-job-kind=export] a[download]')].some(a => a.textContent === 'Download WEBM')", 600);
     assert.equal(writes.filter(w => w.path === `/api/videos/${id}/render`).at(-1).body.format, 'webm', 'The export asks for WebM');
     const ruler0 = await box('.ste-lane.ste-ruler');
     await blur(); await tap({ x: await timeX(1), y: ruler0.cy }); await blur(); await press('i');
     await tap({ x: await timeX(2.5), y: ruler0.cy }); await blur(); await press('o'); await tab('render');
-    await js("[...document.querySelectorAll('[data-group=exports] button')].find(b => b.textContent.startsWith('Export GIF')).click()"); await pause(400);
+    await js("[...document.querySelectorAll('[data-group=exports] button')].find(b => b.textContent.startsWith('Export GIF')).click()");
+    // The export saves first, then asks: wait for the ask itself, not a fixed pause.
+    for (let n = 0; n < 200 && writes.filter(w => w.path === `/api/videos/${id}/render`).at(-1).body.format !== 'gif'; n++) await pause(50);
     const gifAsk = writes.filter(w => w.path === `/api/videos/${id}/render`).at(-1).body;
     assert.equal(gifAsk.format, 'gif', 'The GIF export'); assert.ok(Math.abs(gifAsk.start - 1) < .05 && Math.abs(gifAsk.end - 2.5) < .05, 'of the work area: ' + JSON.stringify(gifAsk));
     await js("document.querySelector('[data-group=exports]').scrollIntoView({ block: 'center' })"); await capture('desktop-exports');
