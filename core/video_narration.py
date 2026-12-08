@@ -225,7 +225,7 @@ def prepare(video_id, synthesize=None):
         # Each part's end and the line's length are rounded separately: the last end can land a millisecond past the
         # rounded length, which video_store refuses. Keep every end inside the line.
         measured[b["id"]] = {"key": key, "seconds": seconds,
-                             "parts": [[round(lead + s, 3), min(round(lead + e, 3), lead + seconds), t] for s, e, t in parts]}
+                             "parts": [[round(lead + s, 3), round(min(lead + e, lead + seconds), 3), t] for s, e, t in parts]}
         if b["kind"] in TALKING:
             # A speaking character's mouth follows this line's own audio envelope (core/video_mouth.py).
             measured[b["id"]]["mouth"] = video_mouth.for_beat(samples, lead, RATE)

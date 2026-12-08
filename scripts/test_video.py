@@ -1006,6 +1006,30 @@ class NarrationTrackTests(unittest.TestCase):
         self.assertIn('says: "Clouds are heavy. They still float, though, all day long."', plan)
         self.assertNotIn("estimated", plan)
 
+    def test_a_last_part_that_rounds_past_the_line_is_kept_inside_it(self):
+        # Seen on the long-form sample (2026-12-07): the line measured 4.003 s but its last part ended at 4.004 s after
+        # rounding, and video_store refused the save. Here the line is 24,010 samples (1.0004 s, stored as 1.0) and its
+        # last part ends at 1.001 s.
+        p = make(**{k: v for k, v in narrated().items() if k not in ("id", "title", "look", "beats")}, beats=narrated()["beats"])
+        samples = (np.sin(np.arange(24010) / 24000 * 2 * np.pi * 220) * .3 * 32767).astype("<i2")
+
+        def speak(say, voice, synthesize=None, speed=1.):
+            return samples, [[0.0, 0.452, "First part."], [0.632, 1.001, "Second part."]]
+        with patch.object(video_narration, "speak", speak):
+            saved = video_narration.prepare(p["id"], FakeVoice())
+        for b in saved["beats"]:
+            if "say" not in b:
+                continue
+            spoken, lead = b["spoken"], video_store.lead_of(b)
+            self.assertEqual(spoken["seconds"], 1.0)
+            for start, end, _ in spoken["parts"]:
+                self.assertLessEqual(end, lead + spoken["seconds"] + 1e-9)
+                self.assertEqual(end, round(end, 3), "stored to the millisecond, no float tail")
+                self.assertEqual(start, round(start, 3))
+            self.assertEqual(spoken["parts"][-1][1], round(lead + 1.0, 3))
+        again = video_store.validate(video_store.get(p["id"]))      # the store accepts what narration saved
+        self.assertEqual([b.get("spoken") for b in again["beats"]], [b.get("spoken") for b in saved["beats"]])
+
     def test_a_pronunciation_edit_respeaks_only_the_lines_it_touches(self):
         from core import pronunciations
         old_path = pronunciations.PATH
